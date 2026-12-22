@@ -277,7 +277,7 @@ fn pads(
             .padstack
             .layers
             .iter()
-            .filter(|(id, _)| copper.is_copper(id))
+            .filter(|(id, _)| copper.in_stack(id))
             .filter_map(|(id, l)| match l {
                 LayerShape::Shape {
                     shape,
@@ -799,12 +799,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         "board thickness must be known",
                     )
                 })?;
-                // A layer without a side stands for all copper; it is not in the stack.
-                let copper_layers = b
-                    .layers
-                    .values()
-                    .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
-                    .count();
+                let copper_layers = copper.count();
                 growth.points(out.len(), "outline", &points)?;
                 out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers}));
                 for (i, h) in region.holes.iter().enumerate() {
@@ -835,6 +830,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         if !b.layers.is_empty() {
             loss(&mut notes, &format!("{bp}/layers"));
         }
+        copper.outside_stack(&bp, &mut notes);
+        growth.report(&notes)?;
         if !b.footprints.is_empty() {
             loss(&mut notes, &format!("{bp}/footprints"));
         }
@@ -929,7 +926,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 .padstack
                 .layers
                 .iter()
-                .filter(|(id, _)| copper.is_copper(id))
+                .filter(|(id, _)| copper.in_stack(id))
                 .filter_map(|(_, l)| match l {
                     LayerShape::Shape {
                         shape,

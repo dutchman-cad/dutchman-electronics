@@ -30,11 +30,14 @@ pub(super) struct Copper<'a> {
     by_id: BTreeMap<&'a str, &'static str>,
     /// Every copper layer ID from the top down; empty when the strata do not give the order.
     order: Vec<&'a str>,
+    /// The inner copper layers that the stack does not have, with the number of objects on each.
+    outside: BTreeMap<&'a str, u64>,
 }
 
 impl<'a> Copper<'a> {
     /// Outer layers are named by their side. Inner layers are named only when the strata give
-    /// the order of all of them; the order of their IDs means nothing.
+    /// their order; the order of their IDs means nothing. An inner layer that the strata do not
+    /// list has no name, and takes none from the others.
     pub(super) fn new(board: &'a Board) -> Self {
         let copper = |l: &&Layer| l.kind == LayerKind::Copper;
         let mut names: Vec<_> = board
@@ -56,30 +59,67 @@ impl<'a> Copper<'a> {
             .collect();
         let mut order = Vec::new();
         if let [(_, Side::Top), inner @ .., (_, Side::Bottom)] = stack.as_slice() {
-            let internal: BTreeSet<&str> = board
-                .layers
-                .iter()
-                .filter(|(_, l)| copper(l) && l.side == Side::Internal)
-                .map(|(id, _)| id.as_str())
-                .collect();
             let listed: BTreeSet<&str> = inner.iter().map(|(id, _)| *id).collect();
-            if listed == internal && inner.len() == internal.len() {
+            let internal = inner.iter().all(|(_, side)| *side == Side::Internal);
+            if internal && listed.len() == inner.len() {
                 names.extend(inner.iter().map(|(id, _)| *id).zip(INNER));
                 order = stack.iter().map(|(id, _)| *id).collect();
             }
         }
         let by_id = names.iter().copied().collect();
+        let outside = if order.is_empty() {
+            BTreeMap::new()
+        } else {
+            copper_outside_stack(board)
+        };
         Copper {
             board,
             names,
             by_id,
             order,
+            outside,
         }
     }
 
     /// How many copper layers one pad or via may look at.
     pub(super) fn named(&self) -> u64 {
         self.names.len().max(self.order.len()) as u64
+    }
+
+    /// How many copper layers the board has: those of the stack, or every one with a side when the
+    /// strata do not give the order.
+    pub(super) fn count(&self) -> usize {
+        if !self.order.is_empty() {
+            return self.order.len();
+        }
+        // A layer without a side stands for all copper; it is not in the stack.
+        let layers = self.board.layers.values();
+        layers
+            .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
+            .count()
+    }
+
+    /// Notes each inner copper layer that has copper and is not in the stack, with the number of
+    /// objects on it.
+    pub(super) fn outside_stack(&self, path: &str, notes: &mut Vec<Note>) {
+        for (&id, &count) in &self.outside {
+            if count == 0 {
+                continue;
+            }
+            let layer = self.board.layers.get(id);
+            let name = layer.and_then(|l| l.name.as_deref()).unwrap_or(id);
+            let mut note = Note::new(
+                "target.feature_dropped",
+                Stage::Encode,
+                format!(
+                    "The stack of the board does not have the inner copper layer {name:?}, so the \
+                     copper of {count} object(s) on it is left out"
+                ),
+            )
+            .with_path(format!("{path}/layers/{id}"));
+            note.count = count;
+            notes.push(note);
+        }
     }
 
     /// The copper layers from `start` down to `end` with their names, and whether they are the
@@ -109,6 +149,11 @@ impl<'a> Copper<'a> {
             .is_some_and(|l| l.kind == LayerKind::Copper)
     }
 
+    /// Whether a layer is copper, and not one that the stack does not have.
+    pub(super) fn in_stack(&self, id: &str) -> bool {
+        self.is_copper(id) && !self.outside.contains_key(id)
+    }
+
     /// Whether a layer stands for all copper: a copper layer without a side.
     fn is_all_copper(&self, id: &str) -> bool {
         self.is_copper(id)
@@ -133,7 +178,7 @@ impl<'a> Copper<'a> {
     ) {
         let unnamed = || {
             let mut copper = self.board.layers.iter().filter(|(id, _)| {
-                self.is_copper(id) && !self.is_all_copper(id) && !padstack.layers.contains_key(*id)
+                self.in_stack(id) && !self.is_all_copper(id) && !padstack.layers.contains_key(*id)
             });
             copper.any(|(id, _)| !self.by_id.contains_key(id.as_str()))
         };

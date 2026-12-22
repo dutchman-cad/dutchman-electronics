@@ -324,3 +324,55 @@ fn objects_on_a_layer_outside_the_stack_are_left_out_and_counted() {
         );
     }
 }
+
+/// The place of the layer byte in the one pad of `one-plated-pad`: a type byte, then blocks of a
+/// `u32` length and that many bytes. The fifth block starts with the layer.
+fn pad_layer_at(data: &[u8]) -> usize {
+    let mut at = 1;
+    for _ in 0..4 {
+        let length = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        at += 4 + usize::try_from(length).unwrap();
+    }
+    at + 4
+}
+
+/// The arc, fill, region, pad, and text of our one-object boards, moved in memory to a mid layer
+/// that the stack does not have. Each is left out with a note that counts it and names the layer.
+#[test]
+fn every_kind_of_object_outside_the_stack_is_counted() {
+    for (board, streams, what) in [
+        ("one-arc", &["/Arcs6/Data"][..], "arc(s)"),
+        ("one-fill", &["/Fills6/Data"][..], "fill(s)"),
+        (
+            "one-region",
+            &["/Regions6/Data", "/ShapeBasedRegions6/Data"][..],
+            "region(s) of KIND 0",
+        ),
+        ("one-plated-pad", &["/Pads6/Data"][..], "pad(s)"),
+        ("one-text", &["/Texts6/Data"][..], "text(s)"),
+    ] {
+        let mut moved = file(board);
+        for stream in streams {
+            moved = changed(moved, stream, |data| {
+                let at = if *stream == "/Pads6/Data" {
+                    pad_layer_at(data)
+                } else {
+                    5
+                };
+                data[at] = 5;
+            });
+        }
+        let out = read(&moved);
+        assert!(out.board.copper.is_empty(), "{board}");
+        assert!(out.board.texts.is_empty(), "{board}");
+        let wanted =
+            format!("1 {what} on Mid-Layer 4 (mid-layer 4, not in the layer stack) not read yet");
+        let found = out.notes.iter().filter(|n| n.message == wanted);
+        assert_eq!(
+            found.map(|n| n.severity).collect::<Vec<_>>(),
+            [Severity::Dropped],
+            "{board}: {:?}",
+            out.notes
+        );
+    }
+}

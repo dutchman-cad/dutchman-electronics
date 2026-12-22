@@ -51,6 +51,14 @@ impl<'a> Layers<'a> {
         };
         for (id, layer) in &board.layers {
             match layer.kind {
+                // KiCad has no place for an inner layer that is not in the stack.
+                LayerKind::Copper
+                    if layer.side == Side::Internal
+                        && !stack.is_empty()
+                        && !stack.iter().any(|(listed, _)| listed == id) =>
+                {
+                    continue;
+                }
                 LayerKind::Copper => layers.copper.entry(layer.side).or_default().push(id),
                 LayerKind::SolderMask => layers.mask.entry(layer.side).or_default().push(id),
                 LayerKind::Paste if matches!(layer.side, Side::Top | Side::Bottom) => {

@@ -1,6 +1,6 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
-use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
+use dutchman_board_model::{check, copper_outside_stack, Curve, CurveUse, Document, Point};
 use serde_json::Value;
 
 mod annotations;
@@ -165,6 +165,61 @@ fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
             (id.clone(), name)
         })
         .collect()
+}
+
+/// The name of a layer for a note, in quotes: its own, or its ID when it has none.
+fn layer_label(board: &dutchman_board_model::Board, id: &str) -> String {
+    let own = board.layers.get(id).and_then(|l| l.name.as_deref());
+    format!("{:?}", own.unwrap_or(id))
+}
+
+/// The message for the layer names that KiCad replaces with its own. Two layers may have one name
+/// here, and each has a KiCad name of its own. `None` when no copper layer has another name.
+fn shown_names(board: &dutchman_board_model::Board, copper: &[(String, String)]) -> Option<String> {
+    let renamed: Vec<String> = copper
+        .iter()
+        .filter(|(id, name)| {
+            let own = board.layers.get(id).and_then(|l| l.name.as_ref());
+            own.is_some_and(|own| own != name)
+        })
+        .map(|(id, name)| format!("{name} is {}", layer_label(board, id)))
+        .collect();
+    (!renamed.is_empty()).then(|| {
+        format!(
+            "KiCad's own names stand for the copper layers, and other layer data is not written: {}",
+            renamed.join("; ")
+        )
+    })
+}
+
+/// Notes each inner copper layer that has copper and is not in the stack, with the number of
+/// objects on it. Without a stack KiCad can have, every inner object has its own note.
+fn outside_stack(
+    board: &dutchman_board_model::Board,
+    copper: &[(String, String)],
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    if copper.is_empty() {
+        return;
+    }
+    for (id, count) in copper_outside_stack(board) {
+        if count == 0 {
+            continue;
+        }
+        let mut note = Note::new(
+            "target.feature_dropped",
+            Stage::Encode,
+            format!(
+                "The stack of the board does not have the inner copper layer {}, so the copper of \
+                 {count} object(s) on it is left out",
+                layer_label(board, id)
+            ),
+        )
+        .with_path(format!("{path}/layers/{id}"));
+        note.count = count;
+        notes.push(note);
+    }
 }
 
 fn stack(
@@ -433,7 +488,9 @@ fn vias(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    use dutchman_board_model::{DrillProfile, DrillSpan, LayerShape, Plating, Shape, ViaType};
+    use dutchman_board_model::{
+        DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side, ViaType,
+    };
     for (id, via) in &board.vias {
         growth.report(notes)?;
         let field = format!("{path}/vias/{id}");
@@ -454,7 +511,14 @@ fn vias(
             };
             let (_, from) = copper.get(start)?;
             let (_, to) = copper.get(end)?;
-            if via.padstack.layers.len() != end - start + 1 {
+            // An inner layer that is not in the stack is no part of the via.
+            let outside = |id: &String| {
+                let layer = board.layers.get(id);
+                layer.is_some_and(|l| l.kind == LayerKind::Copper && l.side == Side::Internal)
+                    && !copper.iter().any(|(listed, _)| listed == id)
+            };
+            let described = via.padstack.layers.keys().filter(|id| !outside(id));
+            if described.count() != end - start + 1 {
                 return None;
             }
             let mut size = None;
@@ -659,6 +723,7 @@ fn write_board(
             }
         }
     }
+    let copper = copper_names(board);
     let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
@@ -678,6 +743,13 @@ fn write_board(
             {
                 let path = format!("/boards/{id}/{key}");
                 dropped(&mut notes, &path);
+                if key == "layers" {
+                    if let (Some(note), Some(names)) =
+                        (notes.last_mut(), shown_names(board, &copper))
+                    {
+                        note.message = names;
+                    }
+                }
                 // Whole objects left out are named one by one.
                 match v {
                     Value::Object(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
@@ -697,7 +769,8 @@ fn write_board(
             }
         }
     }
-    let copper = copper_names(board);
+    outside_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+    growth.report(&notes)?;
     let stack_output = stack(
         board,
         &copper,
