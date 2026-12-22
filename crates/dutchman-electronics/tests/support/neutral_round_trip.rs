@@ -1027,6 +1027,7 @@ impl Trip {
                     && o.as_deref() == Some(owner.as_str())
             });
         let path = self.pad_path(i, item);
+        let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
         let round = *shape == PadShape::Round && size_x == size_y;
         let oval = matches!(shape, PadShape::Round | PadShape::Oval) && !round;
         let in_envelope = match (self.target, all, hole) {
