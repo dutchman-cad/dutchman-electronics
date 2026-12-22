@@ -526,7 +526,7 @@ of [the reader notes](../tscircuit.md).
 | Surface pad, the face without its copper | Nothing | A setting of the pad's own that differs from the face with its copper |
 | Plated pad, both faces open by one margin | As for a surface pad | |
 | Plated pad that is tented, or whose faces differ | Nothing | The tenting, and each margin that is not zero. tscircuit's view always opens the mask over a plated pad |
-| Pad that is written as a hole | Nothing | Tenting, and a margin that is not zero |
+| Pad that is written as a hole without copper | An opening that reaches past the hole, alike on both faces: `is_covered_with_solder_mask` set to true, and `soldermask_margin` from the edge of the hole, on each `pcb_hole`. The margin is around the copper inside the hole, or around the hole of a pad without any. An opening inside the hole needs nothing | Tenting of a side; an opening past the hole that is tented or differs between the faces, or around copper that is not one circle about the hole |
 | Margin that is a share of the pad's size | Nothing | The margin |
 | Solder paste of a surface pad, on a face with copper | See [solder paste](#more-pad-shapes-and-curved-silkscreen) | |
 | Other solder paste settings | Nothing | The setting, except the board's own rule on a face where a surface pad has no copper |

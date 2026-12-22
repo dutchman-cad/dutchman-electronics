@@ -22,11 +22,12 @@ from pathlib import Path
 import re
 import sys
 
-from kicad_acceptance import (ParseError, TOLERANCE, cell_text, near, neutral_holes, pads, pair,
-                              placed, the_board, turned, where)
+from kicad_acceptance import (AREA_TOLERANCE, ParseError, Shape, TOLERANCE, cell_text, near,
+                              neutral_holes, neutral_openings, neutral_pads, open_count, pads, pair,
+                              placed, source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
-           'paste', 'parts')
+           'paste', 'parts', 'mask', 'connections')
 # The layers whose drawings are not silkscreen, and the elements that hold them.
 SHEETS = ('courtyard', 'fabrication', 'mechanical')
 ELEMENTS = {'courtyard': 'pcb_courtyard_', 'fabrication': 'pcb_fabrication_note_',
@@ -1264,12 +1265,17 @@ class Notes:
 
     def __init__(self, notes, adapted, counted=()):
         self.paths, self.dropped, self.bounds = set(), set(), {}
+        # The paths of losses as the neutral document has them, for the columns that compare with
+        # it.
+        self.document = set()
         # Notes that stand for more objects than the paths they list, and what they still may
         # excuse in each layer.
         self.counted = [(count, [self.source_path(p, adapted) for p in paths])
                         for count, paths in counted]
         self.spares = {}
         for code, path, *bound in notes:
+            if code in ('target.feature_dropped', 'target.intent_flattened'):
+                self.document.add(path)
             path = self.source_path(path, adapted)
             self.paths.add(path)
             if code == 'target.feature_dropped':
@@ -2032,6 +2038,393 @@ def compare_outline(source, written, notes):
     return cell
 
 
+# --- Solder mask ----------------------------------------------------------------------------
+
+def mask_fields(e, face, board):
+    """The margin by which the fields of an element open the mask on one face, or None when they
+    cover it."""
+    if e['type'] == 'pcb_via':
+        side = 'top' if face == 'F' else 'bottom'
+        tented = e.get(f'tented_on_{side}', e.get('is_tented'))
+        if tented is None:
+            tented = (board or {}).get(f'default_via_tented_on_{side}', False)
+        return None if tented else 0.0
+    if any(e.get(f'soldermask_margin_{side}') is not None
+           for side in ('left', 'top', 'right', 'bottom')):
+        raise ParseError('a mask margin for each side')
+    if e.get('is_covered_with_solder_mask'):
+        return e.get('soldermask_margin')
+    return 0.0
+
+
+def mask_faces(elements):
+    """Each element that says something about the mask, on each face that it is on."""
+    board = next((e for e in elements if e['type'] == 'pcb_board'), None)
+    found = []
+    for e in elements:
+        kind = e['type']
+        if kind == 'pcb_via':
+            every = e.get('through_hole', True)
+            faces = [f for f, side, end in (('F', 'top', 'topmost_drill_layer'),
+                                            ('B', 'bottom', 'bottommost_drill_layer'))
+                     if every or e.get(end) == side]
+            shape = circle(e['x'], e['y'], e['outer_diameter'])
+        elif kind == 'pcb_smtpad':
+            faces = {'top': ['F'], 'bottom': ['B']}.get(e['layer'], [])
+            shape = written_copper(e)
+        elif kind == 'pcb_plated_hole':
+            faces, shape = ['F', 'B'], written_copper(e)
+        elif kind == 'pcb_hole':
+            faces, shape = ['F', 'B'], written_hole(e)
+        else:
+            continue
+        contours = drawing(shape)
+        found += [{'face': face, 'via': kind == 'pcb_via', 'hole': kind == 'pcb_hole',
+                   'contours': contours,
+                   'at': center(contours), 'margin': mask_fields(e, face, board)}
+                  for face in faces]
+    return found
+
+
+def opened(parts):
+    """The bounds of the openings of these elements and the range of their area. The definitions
+    give a margin and do not say whether it rounds a sharp corner, so the range allows both."""
+    boxes, low, high = [], 0.0, 0.0
+    for part in parts:
+        margin, contours = part['margin'], part['contours']
+        x0, y0, x1, y1 = bounds(contours)
+        if min(x1 - x0, y1 - y0) + 2 * margin <= NOTHING:
+            continue
+        boxes.append((x0 - margin, y0 - margin, x1 + margin, y1 + margin))
+        area = area_of(contours)
+        if margin:
+            area += length_of(contours) * margin
+        low += area
+        high += area + (8 if margin < 0 else 4) * margin * margin
+    if not boxes:
+        return None
+    return ((min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes),
+             max(b[3] for b in boxes)), low, high)
+
+
+def mask_noted(item, path, paths):
+    """Whether a note names what the source says of this opening."""
+    field = item['field'].removesuffix('/absolute').removesuffix('/ratio')
+    named = {path, field, field.rsplit('/', 1)[0], *item['paths']}
+    return not named.isdisjoint(paths)
+
+
+def compare_mask(document, elements, notes):
+    """The solder mask opening over each pad and via, on each face of which the source says
+    something."""
+    board_id, board = the_board(document)
+    items = [item for item in neutral_openings(board_id, board)[0]
+             if item['layer'].endswith('.Mask')]
+    spots = {pad['path']: pad['spot'] for pad in with_spot(neutral_pads(board_id, board))}
+    for via_id, via in board.get('vias', {}).items():
+        spots[f'/boards/{board_id}/vias/{via_id}'] = xy(via['position'])
+    # The openings that one pad draws on one face are one comparison.
+    groups = {}
+    for item in items:
+        path = item['field'].split('/padstack/')[0]
+        groups.setdefault((path, item['layer']), []).append(item)
+
+    def cell_of(point):
+        return math.floor(point[0] / TOLERANCE), math.floor(point[1] / TOLERANCE)
+
+    written = mask_faces(elements)
+    grid = {}
+    for part in written:
+        grid.setdefault((part['face'], part['via'], *cell_of(part['at'])), []).append(part)
+    cell = Cell(len(groups))
+    used = set()
+    for (path, layer), group in groups.items():
+        item, face, via = group[0], layer[0], '/vias/' in path
+        spot = spots[path]
+        x, y = cell_of(spot)
+        here = [p for i in (-1, 0, 1) for j in (-1, 0, 1)
+                for p in grid.get((face, via, x + i, y + j), ())
+                if id(p) not in used and math.dist(p['at'], spot) <= TOLERANCE]
+        wanted = [i['want'] for i in group if not i['closed'] and i['want']]
+        label = f'mask of {item["label"]} at {where(*spot)}'
+        noted = any(mask_noted(i, path, notes.document) for i in group)
+        # Pads may lie on top of each other, so of the elements here we take one that fits, and
+        # no other pad takes it again.
+        choices = [[p] for p in here]
+        if not choices and wanted:
+            # A pad in pieces has an element for each of them, away from its middle.
+            x0, y0 = (min(w['bounds'][k] for w in wanted) for k in (0, 1))
+            x1, y1 = (max(w['bounds'][k] for w in wanted) for k in (2, 3))
+            pieces = [p for p in written if p['face'] == face and p['via'] == via
+                      and id(p) not in used
+                      and x0 <= p['at'][0] <= x1 and y0 <= p['at'][1] <= y1]
+            choices = [pieces] if pieces else []
+        if not choices:
+            if not all(i['closed'] for i in group):
+                cell.differ(noted, f'{label}: no element')
+            continue
+        differences = [mask_difference(group, parts) for parts in choices]
+        best = next((i for i, text in enumerate(differences) if text is None), 0)
+        used.update(id(p) for p in choices[best])
+        if differences[best] is not None:
+            cell.differ(noted, f'{label}: {differences[best]}')
+    return cell
+
+
+def mask_difference(group, parts):
+    """How the opening of these elements differs from what the items of one pad and face ask for,
+    or None."""
+    got = opened([p for p in parts if p['margin'] is not None])
+    wanted = [i['want'] for i in group if not i['closed'] and i['want']]
+    problem = next((i['problem'] for i in group if i['problem']), None)
+    # Over a hole there is nothing to cover, so an opening that ends inside it is the hole.
+    if len(parts) == 1 and parts[0]['hole'] and parts[0]['margin'] == 0 and not problem:
+        x0, y0, x1, y1 = bounds(parts[0]['contours'])
+        tented = any(i['closed'] and '/tenting/' in i['field'] for i in group)
+        if not tented and all(w['bounds'][0] >= x0 - TOLERANCE and w['bounds'][1] >= y0 - TOLERANCE
+                              and w['bounds'][2] <= x1 + TOLERANCE
+                              and w['bounds'][3] <= y1 + TOLERANCE for w in wanted):
+            return None
+    if problem:
+        return f'a margin where {problem}' if any(p['margin'] for p in parts) else None
+    if all(i['closed'] for i in group):
+        return 'open, expected covered' if got else None
+    if not got:
+        return 'covered, expected open'
+    box_of, low, high = got
+    want = [min(w['bounds'][k] for w in wanted) for k in (0, 1)] \
+        + [max(w['bounds'][k] for w in wanted) for k in (2, 3)]
+    least, most = (sum(w['area'][k] for w in wanted) for k in (0, 1))
+    slack = AREA_TOLERANCE + sum(w['length'] for w in wanted) * TOLERANCE
+    if any(w['inside'] for w in wanted):
+        fits = (all(box_of[k] >= want[k] - TOLERANCE for k in (0, 1))
+                and all(box_of[k] <= want[k] + TOLERANCE for k in (2, 3)))
+    else:
+        fits = all(near(a, b) for a, b in zip(box_of, want))
+    if fits and least - slack <= high and low <= most + slack:
+        return None
+    return (f'{box_of[2] - box_of[0]:.3f} x {box_of[3] - box_of[1]:.3f} mm open, expected '
+            f'{want[2] - want[0]:.3f} x {want[3] - want[1]:.3f} mm')
+
+
+# --- Connections ----------------------------------------------------------------------------
+
+def copper_shape(shape):
+    """A shape of the file as copper that `open_count` can take."""
+    if isinstance(shape, dict) and near(2 * shape['r'], min(shape['w'], shape['h']), NOTHING):
+        long = max(shape['w'], shape['h']) / 2 - shape['r']
+        dx, dy = turned(long, 0.0, shape['turn'] + (90 if shape['h'] > shape['w'] else 0))
+        x, y = shape['x'], shape['y']
+        return Shape([((x - dx, y - dy), (x + dx, y + dy))], shape['r'])
+    return Shape([(a, b) for c in drawing(shape) for a, b in zip(c, c[1:] + c[:1])], filled=True)
+
+
+def copper_order(elements):
+    board = next((e for e in elements if e['type'] == 'pcb_board'), None)
+    count = board['num_layers'] if board else 2
+    return ['top', *(f'inner{i}' for i in range(1, count - 1)), 'bottom']
+
+
+def written_nodes(elements):
+    """The copper of the file: (net names, port, node), where a node is (layer, shape) pairs that
+    are one piece."""
+    nets = {e['source_net_id']: e['name'] for e in elements if e['type'] == 'source_net'}
+    traces = {e['source_trace_id']: e for e in elements if e['type'] == 'source_trace'}
+    ports = {e['pcb_port_id']: e['source_port_id'] for e in elements if e['type'] == 'pcb_port'}
+    on_port = {}
+    for trace in traces.values():
+        for port in trace['connected_source_port_ids']:
+            on_port.setdefault(port, set()).update(trace['connected_source_net_ids'])
+    order = copper_order(elements)
+
+    def named(ids):
+        return sorted({nets[i] for i in ids})
+
+    def of_trace(e):
+        trace = traces.get(e.get('source_trace_id'))
+        return trace['connected_source_net_ids'] if trace else []
+
+    found = []
+    for e in elements:
+        kind = e['type']
+        if kind in ('pcb_smtpad', 'pcb_plated_hole'):
+            port = e.get('pcb_port_id')
+            names = named(on_port.get(ports[port], ()) if port else ())
+            if not names:
+                continue
+            copper = copper_shape(written_copper(e))
+            if kind == 'pcb_smtpad':
+                node = [(e['layer'], copper)]
+            else:
+                barrel = copper_shape(written_hole(e))
+                node = ([(layer, copper) for layer in e['layers']]
+                        + [(layer, barrel) for layer in order])
+            found.append((names, port, node))
+        elif kind == 'pcb_via':
+            ids = set(of_trace(e)) | ({e['source_net_id']} if e.get('source_net_id') else set())
+            ring = copper_shape(circle(e['x'], e['y'], e['outer_diameter']))
+            barrel = copper_shape(circle(e['x'], e['y'], e['hole_diameter']))
+            span = order
+            if not e.get('through_hole', True):
+                first, last = sorted(order.index(e[end]) for end in
+                                     ('topmost_drill_layer', 'bottommost_drill_layer'))
+                span = order[first:last + 1]
+            found.append((named(ids), None, [(layer, ring) for layer in e['layers']]
+                          + [(layer, barrel) for layer in span]))
+        elif kind == 'pcb_copper_pour':
+            if e['shape'] == 'polygon':
+                contours = [[xy(p) for p in e['points']]]
+            elif e['shape'] == 'brep':
+                rings = e['brep_shape']
+                contours = [bulged(rings['outer_ring']), *map(bulged, rings['inner_rings'])]
+            else:
+                raise ParseError(f'unknown pour shape {e["shape"]}')
+            chords = [(a, b) for c in contours for a, b in zip(c, c[1:] + c[:1])]
+            ids = [e['source_net_id']] if e.get('source_net_id') else []
+            found.append((named(ids), None, [(e['layer'], Shape(chords, filled=True))]))
+        elif kind == 'pcb_trace':
+            names = named(of_trace(e))
+            route = e['route']
+            for a, b in zip(route, route[1:]):
+                if a['route_type'] == 'wire':
+                    layer, width = a['layer'], a['width']
+                elif a['route_type'] == 'via' and b['route_type'] == 'wire':
+                    layer, width = a['to_layer'], b['width']
+                else:
+                    raise ParseError('unsupported trace route point')
+                found.append((names, None, [(layer, Shape([(xy(a), xy(b))], width / 2))]))
+            for a in route:
+                if a['route_type'] == 'via':
+                    point = Shape([(xy(a), xy(a))], a.get('outer_diameter', 0.0) / 2)
+                    found.append((names, None, [(a['from_layer'], point),
+                                                (a['to_layer'], point)]))
+    return found
+
+
+def opens(found, joined):
+    """The connections that each net of the file still needs. The elements of each port in
+    `joined` are one piece."""
+    nodes = {}
+    for names, port, node in found:
+        for name in names:
+            own = nodes.setdefault(name, {})
+            key = ('port', port) if port in joined else ('node', len(own))
+            own.setdefault(key, []).extend(node)
+    return {name: open_count(list(own.values())) for name, own in nodes.items()}
+
+
+def source_ports(board_id, board):
+    """The pads of the document by place: (path, net name or None, place)."""
+    places = []
+    for path, component, pad_id, pad in pads(board_id, board):
+        placement = component['placement']
+        reference = component.get('pad_nets', {}).get(pad_id) or {}
+        net = (board['nets'][reference['id']]['net_name']
+               if reference.get('state') == 'net' else None)
+        for offset in [{}, *(d.get('offset') or {} for d in pad.get('drills', []))]:
+            x, y = turned(offset.get('x', 0.0), offset.get('y', 0.0), pad.get('rotation', 0.0))
+            places.append((path, net, placed(placement, x + pad['position']['x'],
+                                             y + pad['position']['y'])))
+    return places
+
+
+def compare_ports(cell, board_id, board, elements, paths):
+    """Every `pcb_port` and `source_port` of a pad is on the net of the pad, and a pad element of
+    a pad on a net has a port. `paths` has the notes. Returns the pads of the document at each
+    port, by the port's ID."""
+    nets = {e['source_net_id']: e['name'] for e in elements if e['type'] == 'source_net'}
+    known = {e['source_port_id'] for e in elements if e['type'] == 'source_port'}
+    on_port = {}
+    for trace in elements:
+        if trace['type'] == 'source_trace':
+            for port in trace['connected_source_port_ids']:
+                on_port.setdefault(port, set()).update(trace['connected_source_net_ids'])
+
+    def cell_of(point):
+        return math.floor(point[0] / TOLERANCE), math.floor(point[1] / TOLERANCE)
+
+    grid = {}
+    for place in source_ports(board_id, board):
+        grid.setdefault(cell_of(place[2]), []).append(place)
+    def at(point):
+        x, y = cell_of(point)
+        return [p for i in (-1, 0, 1) for j in (-1, 0, 1) for p in grid.get((x + i, y + j), ())
+                if math.dist(p[2], point) <= TOLERANCE]
+
+    for e in elements:
+        if e['type'] in ('pcb_smtpad', 'pcb_plated_hole') and not e.get('pcb_port_id'):
+            point = center(drawing(written_copper(e)))
+            here = at(point)
+            if here and all(net is not None and f'{path}/net' not in paths
+                            for path, net, _ in here):
+                cell.wrong.append(f'pad at {where(*point)}: no port, on net {here[0][1]}')
+    found, used = {}, set()
+    for port in elements:
+        if port['type'] != 'pcb_port':
+            continue
+        label = f'port at {where(port["x"], port["y"])}'
+        source = port['source_port_id']
+        used.add(source)
+        names = sorted({nets[i] for i in on_port.get(source, ())})
+        if source not in known:
+            cell.wrong.append(f'{label}: no source_port')
+        here = at(xy(port))
+        found[port['pcb_port_id']] = [path for path, net, _ in here if [net] == names]
+        if len(names) != 1:
+            cell.wrong.append(f'{label}: on {len(names)} nets')
+        elif here and not found[port['pcb_port_id']]:
+            cell.wrong.append(f'{label}: on net {names[0]}, not the net of its pad')
+    cell.wrong += [f'source_port {port} has no pcb_port' for port in sorted(known - used)]
+    return found
+
+
+def unheld_copper(board_id, board, paths):
+    """The document without the copper that Circuit JSON cannot hold and that a note names, or
+    None when there is none. No plated pad of `pcb_plated_hole.ts` has a square hole, a list of
+    holes, or a span, and `pcb_hole.ts` has no copper."""
+    def unheld(drills):
+        square = any(d['plating'] == 'plated' and d['profile']['type'] == 'square'
+                     for d in drills)
+        return square or no_element_for(drills)
+
+    gone = {path for path, _, _, pad in pads(board_id, board)
+            if path in paths and unheld(pad.get('drills', []))}
+    if not gone:
+        return None
+    components = {
+        i: {**c, 'pad_nets': {pad: net for pad, net in c.get('pad_nets', {}).items()
+                              if f'/boards/{board_id}/components/{i}/pads/{pad}' not in gone}}
+        for i, c in board.get('components', {}).items()}
+    return {**board, 'components': components}
+
+
+def compare_connections(document, elements, notes):
+    """The open connections of each net in the source and in the file, by the copper that touches,
+    and the nets of the ports."""
+    board_id, board = the_board(document)
+    wanted = source_connections(board_id, board)
+    cell = Cell(len(wanted))
+    at_port = compare_ports(cell, board_id, board, elements, notes.document)
+    found = written_nodes(elements)
+    got = opens(found, ())
+    differ = [name for name in sorted(set(wanted) | set(got))
+              if wanted.get(name, 0) != got.get(name, 0)]
+    if not differ:
+        return cell
+    # What Circuit JSON cannot say: a pad in several pieces (an element of `pcb_smtpad.ts` has one
+    # outline), and the pads of `unheld_copper`.
+    pieces = {port for port, paths in at_port.items()
+              if any(f'{path}/padstack/layers' in notes.document for path in paths)}
+    held = unheld_copper(board_id, board, notes.document)
+    without = source_connections(board_id, held) if held else wanted
+    joined = opens(found, pieces) if pieces else got
+    for name in differ:
+        want = wanted.get(name, 0)
+        excused = joined.get(name, 0) == without.get(name, 0)
+        cell.differ(excused, f'net {name}: {got.get(name, 0)} open, {want} in the source')
+    return cell
+
+
 # --- Running --------------------------------------------------------------------------------
 
 def load(path):
@@ -2114,6 +2507,9 @@ def compare(source, elements, notes):
         'paste': compare_paste(source['paste'], elements, notes),
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
+    document = source.get('document')
+    for name, column in (('mask', compare_mask), ('connections', compare_connections)):
+        cells[name] = column(document, elements, notes) if document else Cell()
     return {name: cell.result() for name, cell in cells.items()}
 
 
@@ -2143,8 +2539,11 @@ def check_board(path):
         if beside('source').exists():
             source = source_board(load(beside('source')))
             notes = adapted_notes(load(beside('notes')))
+            if beside('neutral').exists():
+                source['document'] = load(beside('neutral'))
         else:
-            source = neutral_source(load(beside('neutral')))
+            document = load(beside('neutral'))
+            source = {**neutral_source(document), 'document': document}
             report = load(beside('report'))['notes']
             notes = Notes([(note['code'], path, note.get('error_bound'))
                            for note in report for path in note['field_paths']], False,

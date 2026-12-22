@@ -408,6 +408,62 @@ fn plated(board: &mut Value, shape: &Value, profile: &Value) {
 }
 
 #[test]
+fn a_hole_without_copper_keeps_a_mask_opening_past_it() {
+    // The hole is 1 across. A margin is around the copper, and the hole's margin is around the hole.
+    let number = || vec!["/number"];
+    for (copper, tented, top, bottom, opening, lost) in [
+        (1.0, false, 0.2, 0.2, Some(0.2), number()),
+        (0.5, false, 0.4, 0.4, Some(0.15), number()),
+        // This one ends inside the hole.
+        (0.5, false, 0.2, 0.2, None, number()),
+        (1.0, false, 0.0, 0.0, None, number()),
+        (
+            1.0,
+            false,
+            0.2,
+            0.05,
+            None,
+            vec!["/number", "/padstack/margins"],
+        ),
+        (
+            1.0,
+            true,
+            0.1,
+            0.1,
+            None,
+            vec!["/number", "/padstack/margins", "/padstack/tenting"],
+        ),
+    ] {
+        let (elements, notes) = written(|board| {
+            let circle = json!({"type":"circle","diameter":copper});
+            plated(board, &circle, &json!({"type":"round","diameter":1}));
+            let pad = pad(board, "plated");
+            pad["drills"][0]["plating"] = json!("unplated");
+            pad["padstack"]["tenting"] = json!({"mask_top": tented, "mask_bottom": tented});
+            pad["padstack"]["margins"] =
+                json!({"mask_top": {"absolute": top}, "mask_bottom": {"absolute": bottom}});
+            board["components"]["c"]["pad_nets"] = json!({});
+        });
+        let own = format!("{PLATED}/drills/0");
+        let hole = elements.iter().find(|e| e["pcb_hole_id"] == own.as_str());
+        let hole = hole.unwrap();
+        near(&hole["hole_diameter"], 1.0);
+        let covered = hole.get("is_covered_with_solder_mask");
+        match opening {
+            Some(margin) => {
+                assert_eq!(covered.and_then(Value::as_bool), Some(true));
+                near(&hole["soldermask_margin"], margin);
+            }
+            None => {
+                assert!(covered.is_none(), "{hole}");
+                assert!(hole.get("soldermask_margin").is_none(), "{hole}");
+            }
+        }
+        assert_eq!(noted(&notes, PLATED), lost, "{copper} {top} {bottom}");
+    }
+}
+
+#[test]
 fn a_plated_pad_keeps_its_rounded_corners() {
     let round = json!({"type":"round","diameter":0.8});
     let slot = json!({"type":"slot","width":0.5,"length":1.2,"rotation":20});
