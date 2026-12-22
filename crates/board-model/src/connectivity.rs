@@ -12,7 +12,8 @@ use crate::{
 const MAX_ITEMS: usize = 200_000;
 const MAX_VERTICES: usize = 1_000_000;
 const MAX_WORK: usize = 20_000_000;
-const CHORD_ERROR: f64 = 0.0001;
+/// The chord tolerance the overlays use, so a curve is flattened no finer than they do.
+const CHORD_ERROR: f64 = 0.003;
 
 /// Counts include only named nets with copper in the model, in name order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -183,6 +184,7 @@ impl RTreeObject for Edge {
 struct Shape {
     polygon: Polygon<f64>,
     edges: RTree<Edge>,
+    bounds: AABB<[f64; 2]>,
 }
 impl Shape {
     fn new(polygon: Polygon<f64>) -> Self {
@@ -191,9 +193,16 @@ impl Shape {
             .flat_map(|ring| ring.lines())
             .map(Edge)
             .collect();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for c in &polygon.exterior().0 {
+            lo = [lo[0].min(c.x), lo[1].min(c.y)];
+            hi = [hi[0].max(c.x), hi[1].max(c.y)];
+        }
         Self {
             polygon,
             edges: RTree::bulk_load(edges),
+            bounds: AABB::from_corners(lo, hi),
         }
     }
     /// Whether the two boundaries touch or cross.
@@ -217,9 +226,30 @@ impl Shape {
     /// Whether `other` lies in this area. Only for boundaries that do not meet: then one point
     /// of `other` decides for all of it.
     fn holds(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
-        budget.work(self.edges.size())?;
-        let point = other.polygon.exterior().0.first();
-        Ok(point.is_some_and(|c| self.polygon.intersects(c)))
+        budget.work(1)?;
+        let Some(c) = other.polygon.exterior().0.first() else {
+            return Ok(false);
+        };
+        let [lo_x, lo_y] = self.bounds.lower();
+        let [hi_x, hi_y] = self.bounds.upper();
+        if c.x < lo_x || c.x > hi_x || c.y < lo_y || c.y > hi_y {
+            return Ok(false);
+        }
+        // Crossing count of a ray toward +x over the edges whose boxes it passes: the outer
+        // ring and the holes together give an odd count exactly inside the area.
+        let ray = AABB::from_corners([c.x, c.y], [hi_x, c.y]);
+        let mut inside = false;
+        for edge in self.edges.locate_in_envelope_intersecting(&ray) {
+            budget.work(1)?;
+            let Line { start: a, end: b } = edge.0;
+            if (a.y > c.y) != (b.y > c.y) {
+                let x = a.x + (c.y - a.y) * (b.x - a.x) / (b.y - a.y);
+                if x > c.x {
+                    inside = !inside;
+                }
+            }
+        }
+        Ok(inside)
     }
     fn touches(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
         Ok(self.edges_meet(other, budget)?
@@ -1052,6 +1082,52 @@ mod contact_tests {
 
     fn circle(diameter: f64) -> Contour {
         Hole::Round { diameter }.outline(Point { x: 0.0, y: 0.0 }, 0.0)
+    }
+
+    #[test]
+    fn fifty_thousand_pads_and_tracks_check_quickly() {
+        // 100 rows of 250 plated pads, 2 mm apart, each joined to its right neighbor by a
+        // track: 25,000 pads and 25,000 tracks, and one island per row.
+        let mut copper = Vec::new();
+        for row in 0..100 {
+            for column in 0..250 {
+                let x = f64::from(column) * 2.0;
+                let y = f64::from(row) * 2.0;
+                let net = Some(format!("N{row}"));
+                copper.push(CopperItem::Via {
+                    protection: Default::default(),
+                    at: Point { x, y },
+                    diameter: 1.2,
+                    drill: 0.6,
+                    layers: None,
+                    net: net.clone(),
+                    tented: [None; 2],
+                    mask_expansion: [None; 2],
+                });
+                if column < 249 {
+                    copper.push(CopperItem::Track {
+                        layer: 0,
+                        from: Point { x, y },
+                        to: Point { x: x + 2.0, y },
+                        width: 0.3,
+                        net,
+                    });
+                }
+            }
+        }
+        let board = Board {
+            layers: layers(),
+            copper,
+            ..Board::default()
+        };
+        let start = std::time::Instant::now();
+        let (result, notes) = check(&board);
+        let elapsed = start.elapsed();
+        assert!(result.complete, "{notes:?}");
+        assert_eq!(result.nets.len(), 100);
+        assert!(result.nets.values().all(|&n| n == 1));
+        assert!(result.shorts.is_empty());
+        assert!(elapsed.as_secs_f64() < 2.0, "took {elapsed:?}");
     }
 
     #[test]

@@ -50,7 +50,8 @@ crossing a land boundary
 withholds the check because the ring would not be a valid polygon. Empty shape
 lists describe known empty copper; an invalid or empty contour does not.
 
-Circular boundaries use chords with at most 0.0001 mm radial error. Contacts
+Circular boundaries use chords with at most 0.003 mm radial error, the tolerance the
+overlays use. Contacts
 within that distance can be sensitive to the approximation. Coordinates must be
 finite and within 10 million millimeters of the origin. Contours are expected to
 be valid areas supplied by the reader; this check does not repair polygons.
@@ -62,8 +63,8 @@ source items and expanded pieces, 256 layers, 1,000,000 sampled vertices, and
 20,000,000 work units. Each shape's edges have their own R-tree, so a contact
 test compares only edges whose bounding boxes overlap. Each compared pair costs a
 unit. When no edges meet, one point of each shape decides whether it lies inside
-the other, which costs the other shape's edge count. Drill tests are charged to
-the same budget. Original contour counts multiplied by layer
+the other, found by counting the edges a ray from that point crosses, one unit each.
+Drill tests are charged to the same budget. Original contour counts multiplied by layer
 count are conservatively bounded before copying geometry. An arc may use at most
 100,000 chords. Dense overlaps therefore stop at a bounded budget.
 
