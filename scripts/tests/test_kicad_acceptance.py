@@ -193,6 +193,23 @@ class JobAndBoardTests(unittest.TestCase):
         with self.assertRaises(check.ParseError):
             check.parse_job('{"GeneralSpecs": {}}')
 
+    def test_reads_each_sublayer_of_a_dielectric(self):
+        text = '''(kicad_pcb (setup (stackup (layer "F.Cu" (thickness 0.035))
+            (layer "dielectric 1" (type "core") (thickness 0.11) (material "MatA")
+                (epsilon_r 4.1) (loss_tangent 0.011) addsublayer (thickness 0.13)
+                (material "MatB") (epsilon_r 3.3) (loss_tangent 0.013))
+            (layer "B.Cu" (thickness 0.035)))))'''
+        sheets = check.saved_dielectrics(check.parse_board(text))
+        self.assertEqual([(s['thickness'], s['material'], s['epsilon_r'], s['loss_tangent'])
+                          for s in sheets],
+                         [('0.11', 'MatA', '4.1', '0.011'), ('0.13', 'MatB', '3.3', '0.013')])
+        cell = check.Cell()
+        stratum = {'material': 'MatA', 'dielectric_constant': 4.1, 'loss_tangent': 0.011}
+        check.compare_materials(cell, '/p', 'sheet', stratum, sheets[0], losses())
+        self.assertEqual(cell.wrong, [])
+        check.compare_materials(cell, '/p', 'sheet', stratum, sheets[1], losses())
+        self.assertEqual(len(cell.wrong), 3)
+
     def test_reads_zones_without_rule_areas(self):
         text = r'''(kicad_pcb (zone (net "A \"(1)\"")) (zone (keepout)) (zone (layer "F.Cu"))
             (footprint "f" (zone (net "B"))))'''

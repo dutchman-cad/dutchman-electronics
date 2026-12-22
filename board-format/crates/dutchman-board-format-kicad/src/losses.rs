@@ -570,21 +570,15 @@ pub(super) fn via(
     Ok(())
 }
 
-/// The value that every one of these strata states, if they all state the same one.
-fn common<'a, T: PartialEq>(
-    strata: &[(usize, &'a Stratum)],
-    value: impl Fn(&'a Stratum) -> Option<T>,
-) -> Option<T> {
-    let mut stated = strata.iter().map(|(_, s)| value(s));
-    let first = stated.next()??;
-    stated.all(|v| v.as_ref() == Some(&first)).then_some(first)
-}
-
-/// The material values of one sheet of the stack, as the tokens that follow its thickness. Each
-/// value of its strata that is not written gets a note.
+/// The material values of one sheet or sublayer of the stack, as the tokens that follow its
+/// thickness. Each value of its stratum that is not written gets a note. `further` marks a
+/// sublayer after the first one. KiCad 10.0.9 drops the constants of such a sublayer when it names
+/// no material (`tests/data/k10-sublayer-defaults.kicad_pcb`).
 pub(super) fn sheet(
     name: &str,
-    strata: &[(usize, &Stratum)],
+    further: bool,
+    i: usize,
+    stratum: &Stratum,
     path: &str,
     notes: &mut Vec<Note>,
 ) -> Result<String, Refusal> {
@@ -592,10 +586,11 @@ pub(super) fn sheet(
     let masked = name.ends_with(".Mask");
     // Dielectrics and masks hold a material and its two constants; copper sheets hold none.
     let holds = dielectric || masked;
-    let material =
-        common(strata, |s| s.material.as_deref().filter(|m| !m.is_empty())).filter(|_| holds);
-    let constant = common(strata, |s| s.dielectric_constant).filter(|_| holds);
-    let tangent = common(strata, |s| s.loss_tangent).filter(|_| holds);
+    let own = stratum.material.as_deref().filter(|m| !m.is_empty());
+    let material = own.filter(|_| holds);
+    let unnamed = further && material.is_none();
+    let constant = stratum.dielectric_constant.filter(|_| holds && !unnamed);
+    let tangent = stratum.loss_tangent.filter(|_| holds && !unnamed);
     let mut tokens = String::new();
     if let Some(material) = material {
         tokens.push_str(&format!(" (material {})", quoted(material)));
@@ -606,60 +601,62 @@ pub(super) fn sheet(
     if let Some(tangent) = tangent {
         tokens.push_str(&format!(" (loss_tangent {tangent})"));
     }
-    for (i, stratum) in strata {
-        let field = format!("{path}/strata/{i}");
-        let own = stratum.material.as_deref().filter(|m| !m.is_empty());
-        // Copper as the material of a copper sheet says no more than the sheet does.
-        let copper = name.ends_with(".Cu") && own.is_some_and(|m| m.eq_ignore_ascii_case("copper"));
-        for (key, left) in [
-            ("material", own.is_some() && material.is_none() && !copper),
-            (
-                "dielectric_constant",
-                stratum.dielectric_constant.is_some() && constant.is_none(),
-            ),
-            (
-                "loss_tangent",
-                stratum.loss_tangent.is_some() && tangent.is_none(),
-            ),
-        ] {
-            if left {
-                lost(
-                    notes,
-                    format!("{field}/{key}"),
-                    format!("The {key} of this sheet of the stack is not written"),
-                );
-            }
-        }
-        if stratum
-            .name
-            .as_deref()
-            .is_some_and(|n| !n.is_empty() && n != name)
-        {
+    let field = format!("{path}/strata/{i}");
+    // Copper as the material of a copper sheet says no more than the sheet does.
+    let copper = name.ends_with(".Cu") && own.is_some_and(|m| m.eq_ignore_ascii_case("copper"));
+    for (key, left) in [
+        ("material", own.is_some() && material.is_none() && !copper),
+        (
+            "dielectric_constant",
+            stratum.dielectric_constant.is_some() && constant.is_none(),
+        ),
+        (
+            "loss_tangent",
+            stratum.loss_tangent.is_some() && tangent.is_none(),
+        ),
+    ] {
+        if left {
+            let why = if unnamed {
+                ": KiCad keeps it on a further sublayer only with a material"
+            } else {
+                ""
+            };
             lost(
                 notes,
-                format!("{field}/name"),
-                "KiCad names the sheets of the stack itself, so this sheet's name is not written",
+                format!("{field}/{key}"),
+                format!("The {key} of this sheet of the stack is not written{why}"),
             );
         }
-        rest(
-            serde_json::to_value(stratum),
-            &[
-                "id",
-                "name",
-                "layer",
-                "z_top",
-                "z_bottom",
-                "thickness",
-                "material",
-                "dielectric_constant",
-                "loss_tangent",
-                "finish",
-            ],
-            &field,
-            "sheet of the stack",
-            notes,
-        )?;
     }
+    if stratum
+        .name
+        .as_deref()
+        .is_some_and(|n| !n.is_empty() && n != name)
+    {
+        lost(
+            notes,
+            format!("{field}/name"),
+            "KiCad names the sheets of the stack itself, so this sheet's name is not written",
+        );
+    }
+    rest(
+        serde_json::to_value(stratum),
+        &[
+            "id",
+            "name",
+            "layer",
+            "z_top",
+            "z_bottom",
+            "thickness",
+            "material",
+            "dielectric_constant",
+            "loss_tangent",
+            "finish",
+        ],
+        &field,
+        "sheet of the stack",
+        notes,
+    )?;
     Ok(tokens)
 }
 

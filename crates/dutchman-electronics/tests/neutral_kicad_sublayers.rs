@@ -1,0 +1,86 @@
+//! Dielectrics that touch are written as the sublayers of one KiCad dielectric, and the written
+//! board reads back with the same heights. The sheets are 0.11, 0.13, and 0.17 mm, and they stand
+//! in place of the first 0.2 mm dielectric of `six-layer-board.json`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+#![cfg(feature = "kicad")]
+use board_model::{Board, LayerKind};
+use dutchman_board_core::Budget;
+use dutchman_board_model::Document;
+use serde_json::{json, Value};
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.001
+}
+
+/// The written board, with the first dielectric as `sheets`.
+fn written(sheets: &[Value]) -> Vec<u8> {
+    let mut doc: Value = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/six-layer-board.json"
+    ))
+    .unwrap();
+    let board = doc["boards"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap();
+    let first = board["stackup"]["strata"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|s| s["layer"].is_null())
+        .unwrap();
+    board["stackup"]["strata"]
+        .as_array_mut()
+        .unwrap()
+        .splice(first..=first, sheets.iter().cloned());
+    let doc: Document = serde_json::from_value(doc).unwrap();
+    dutchman_board_format_kicad::encode(&doc, &Budget::default(), false)
+        .unwrap()
+        .bytes
+}
+
+fn read(bytes: &[u8]) -> Board {
+    kicad_pcb::read_with(bytes, &Default::default())
+        .unwrap()
+        .board
+}
+
+#[test]
+fn sublayers_read_back_with_the_height_of_each() {
+    let bytes = written(&[
+        json!({"id":"d1","thickness":0.11,"material":"MatA","dielectric_constant":4.1,
+            "loss_tangent":0.011}),
+        json!({"id":"d2","thickness":0.13,"material":"MatB","dielectric_constant":3.3,
+            "loss_tangent":0.013}),
+        json!({"id":"d3","thickness":0.17,"material":"MatC","dielectric_constant":3.7,
+            "loss_tangent":0.017}),
+    ]);
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert_eq!(
+        text.matches(" addsublayer (thickness ").count(),
+        2,
+        "{text}"
+    );
+    let board = read(&bytes);
+    // 1.6 mm, and 0.11 + 0.13 + 0.17 mm in place of 0.1 mm.
+    assert!(
+        near(board.thickness.unwrap(), 1.91),
+        "{:?}",
+        board.thickness
+    );
+    let inner = board
+        .layers
+        .iter()
+        .find(|l| l.kind == LayerKind::Copper && l.name == "In1.Cu")
+        .unwrap();
+    // The top of In1.Cu lies under the three sheets.
+    let position = inner.position.unwrap();
+    assert!(near(position.depth, 0.41), "{position:?}");
+}

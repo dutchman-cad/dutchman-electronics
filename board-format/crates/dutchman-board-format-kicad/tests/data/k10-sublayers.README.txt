@@ -1,0 +1,19 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-sublayers: one dielectric of three sheets
+
+KiCad version: 10.0.9 (file version 20260206). We edited the first dielectric of
+k10-four-layer-stackup by hand, opened the board in KiCad 10.0.9, and saved it
+(kicad-cli pcb upgrade --force). The file is the saved copy. KiCad saved each value below
+unchanged, and its Gerber job file lists the three sheets as "F.Cu/In1.Cu (1/3)" to "(3/3)",
+each with its thickness and material.
+
+The layer "dielectric 1", of type prepreg, top first:
+
+  Sheet  Thickness (mm)  Material  epsilon_r  loss_tangent
+  1      0.11            MatA      4.1        0.011
+  2      0.13            MatB      3.3        0.013
+  3      0.17            MatC      3.7        0.017
+
+Each further sheet follows the word addsublayer inside the same layer. A form that puts a list
+(addsublayer ...) there instead was dropped by KiCad when it saved.

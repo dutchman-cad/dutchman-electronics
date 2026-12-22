@@ -34,7 +34,7 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 |---|---|---|
 | loads | `pcb drc --format json --refill-zones --save-board` | KiCad must read the file, write its report, and save its own copy. Rule violations are counted in the JSON; they are not failures |
 | nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin |
-| stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask |
+| stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask. For each dielectric sheet, sublayers included, also the material and the constants that the document states, from the saved copy |
 | drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, plating, and the first and last copper layer it joins |
 | tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle |
 | vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
