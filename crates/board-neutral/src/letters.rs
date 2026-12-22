@@ -29,17 +29,10 @@ pub(crate) enum Letters {
     /// The areas of its letters, and how far their edges may stray from the curves, in mm. A text
     /// of a KiCad board has the points KiCad itself draws, and no such number.
     Areas(Vec<n::Region>, Option<f64>),
-    /// It stays text in KiCad's own stroke font, with this pen.
-    Editable(Pen),
+    /// It stays text in KiCad's own stroke font.
+    Editable,
     /// It is left out, for this reason.
     LeftOut(String),
-}
-
-/// What makes a KiCad stroke text as wide as it is.
-pub(crate) struct Pen {
-    pub width: Option<f64>,
-    pub bold: bool,
-    pub italic: bool,
 }
 
 /// Draws the texts on copper of one board, within limits for all of them together.
@@ -56,26 +49,6 @@ fn shown(text: &str) -> String {
         start.push('…');
     }
     format!("{start:?}")
-}
-
-/// The pen of a text in KiCad's stroke font; `None` for every other font.
-fn kicad_pen(font: &b::TextFont) -> Option<Pen> {
-    let b::TextFont::Stroke { width, font } = font else {
-        return None;
-    };
-    let (bold, italic) = match font {
-        b::StrokeFont::KiCad => (false, false),
-        b::StrokeFont::KiCadBold => (true, false),
-        b::StrokeFont::KiCadItalic => (false, true),
-        b::StrokeFont::KiCadBoldItalic => (true, true),
-        b::StrokeFont::Default | b::StrokeFont::SansSerif | b::StrokeFont::Serif => return None,
-    };
-    Some(Pen {
-        // Zero stands for the pen the font takes by itself.
-        width: (*width > 0.0).then_some(*width),
-        bold,
-        italic,
-    })
 }
 
 /// Whether a text box may break a line of this text, which only the font's widths tell.
@@ -161,16 +134,19 @@ impl<'a> Drawer<'a> {
         }
         let name = match &text.font {
             b::TextFont::TrueType { name, .. } => name,
-            b::TextFont::Stroke { .. } => {
-                return Ok(match kicad_pen(&text.font) {
-                    Some(_) if may_wrap(text) => {
-                        left_out("we do not know where its text box breaks the lines")
-                    }
-                    Some(pen) => Letters::Editable(pen),
-                    None => left_out(
+            b::TextFont::Stroke { font, .. } => {
+                use b::StrokeFont as F;
+                return Ok(match font {
+                    F::Default | F::SansSerif | F::Serif => left_out(
                         "it uses a stroke font of the design program, and we do not have its \
                          exact letters",
                     ),
+                    _ if may_wrap(text) => {
+                        left_out("we do not know where its text box breaks the lines")
+                    }
+                    F::KiCad | F::KiCadBold | F::KiCadItalic | F::KiCadBoldItalic => {
+                        Letters::Editable
+                    }
                 });
             }
         };

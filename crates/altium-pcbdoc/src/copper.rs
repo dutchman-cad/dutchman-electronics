@@ -365,6 +365,8 @@ pub(crate) struct CopperLayers {
     /// What copies of the net names may still take.
     pub(crate) net_copies: NameCopies,
     mapped: std::collections::BTreeMap<u8, usize>,
+    /// Whether the objects on mechanical layers are read as drawings.
+    mechanical: bool,
     pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
     /// layer byte, in mm.
@@ -590,11 +592,28 @@ impl CopperLayers {
             polygon_nets: Vec::new(),
             net_copies: NameCopies::default(),
             mapped: Default::default(),
+            mechanical: false,
             original_layers: Vec::new(),
             pull_backs,
             mech,
             net_unknown: Default::default(),
         }
+    }
+
+    /// Reads the objects on mechanical layers as drawings from here on.
+    pub(crate) fn draw_mechanical(&mut self) {
+        self.mechanical = true;
+    }
+
+    /// Whether an area on this layer is a drawing.
+    fn is_drawing(&self, number: u8) -> bool {
+        self.mapped.contains_key(&number)
+            || layer_number::overlay_side(number).is_some()
+            || self.is_drawn_mechanical(number)
+    }
+
+    fn is_drawn_mechanical(&self, number: u8) -> bool {
+        self.mechanical && layer_number::is_mechanical(number)
     }
 
     pub(crate) fn apply_mapping(
@@ -772,27 +791,34 @@ impl CopperLayers {
     }
 
     /// The index in `layers` for a text on layer byte `number`: a copper layer or an overlay layer
-    /// (see [`Self::overlay_layer`]). `None` for any other layer.
+    /// (see [`Self::overlay_layer`]). `None` for a layer whose drawings are not read.
     pub(crate) fn text_layer(&mut self, number: u8) -> Option<usize> {
         self.copper_index(number)
             .or_else(|| self.overlay_layer(number))
     }
 
     /// The index in `layers` for an overlay layer (byte 33 or 34), which is
-    /// added as silkscreen the first time something on it is read. `None` for any other layer.
+    /// added as silkscreen the first time something on it is read, or for a mechanical layer
+    /// after [`Self::draw_mechanical`]. `None` for any other layer.
     pub(crate) fn overlay_layer(&mut self, number: u8) -> Option<usize> {
         if let Some(index) = self.mapped.get(&number) {
             return Some(*index);
         }
-        let side = layer_number::overlay_side(number)?;
+        let (kind, side) = match layer_number::overlay_side(number) {
+            Some(side) => (LayerKind::Silkscreen, Some(side)),
+            None if self.is_drawn_mechanical(number) => {
+                (LayerKind::Other, self.mech(number).and_then(|m| m.side))
+            }
+            None => return None,
+        };
         if let Some(index) = self.others.get(&number) {
             return Some(*index);
         }
         self.names.get(usize::from(number))?.as_ref()?;
         let layer = Layer {
             name: self.name(number),
-            kind: LayerKind::Silkscreen,
-            side: Some(side),
+            kind,
+            side,
             position: None,
             purpose: None,
             pair: None,
@@ -1933,10 +1959,7 @@ pub(crate) fn regions(
                     net,
                 });
             }
-            (None, Some("0"))
-                if layers.mapped.contains_key(&region.layer)
-                    || layer_number::overlay_side(region.layer).is_some() =>
-            {
+            (None, Some("0")) if layers.is_drawing(region.layer) => {
                 if let Some(layer) = layers.overlay_layer(region.layer) {
                     graphics.push(Graphic::Area {
                         layer,

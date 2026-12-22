@@ -955,6 +955,13 @@ fn read_design_board(
             )
             .map_err(|e| e.to_string());
     }
+    // A design file keeps what is drawn on the mechanical layers. A package shows a finished board.
+    #[cfg(feature = "altium")]
+    if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
+        return altium_pcbdoc::Altium
+            .read_with_mechanical(&input.bytes)
+            .map_err(|e| e.to_string());
+    }
     // `read_board` shows KiCad's texts as its STEP export does, which leaves board properties
     // unexpanded.
     #[cfg(feature = "kicad")]

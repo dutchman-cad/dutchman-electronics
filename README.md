@@ -198,6 +198,10 @@ The parameters of an Altium project become KiCad text variables. A board with no
 project file gets the board file only. If something goes wrong, we write neither file. We write
 no schematic.
 
+In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,
+so they move with it. Its designator is the footprint's own reference, where your board shows it.
+Drawings and texts on the mechanical layers of an Altium board come along too.
+
 **This is an early version, and part of a board can stay behind.** For example, a design rule
 for only some of the nets does not come along yet. After each conversion we print how many
 things did not carry over, by kind and with the first few names. Read that list before you use

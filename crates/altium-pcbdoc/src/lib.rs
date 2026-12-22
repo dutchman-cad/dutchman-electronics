@@ -205,6 +205,25 @@ impl InputFormat for Altium {
         bytes: &[u8],
         mapping: &board_model::LayerMap,
     ) -> Result<ReadOutcome, ReadError> {
+        self.read_board(bytes, mapping, false)
+    }
+}
+
+impl Altium {
+    /// Reads a board as [`InputFormat::read`] does, and also the drawings and texts on its
+    /// mechanical layers: courtyards, assembly drawings, and whatever else the designer drew
+    /// there. Each is on its own layer of kind [`board_model::LayerKind::Other`]. A design file
+    /// keeps them; the solid of a board does not show them.
+    pub fn read_with_mechanical(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        self.read_board(bytes, &board_model::LayerMap::default(), true)
+    }
+
+    fn read_board(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+        mechanical: bool,
+    ) -> Result<ReadOutcome, ReadError> {
         let streams = list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
         let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
@@ -329,6 +348,9 @@ impl InputFormat for Altium {
         layers.note_unnumbered(&mut notes);
         let mid_layers = layers.mid_layers();
         layers.apply_mapping(mapping, &mut notes)?;
+        if mechanical {
+            layers.draw_mechanical();
+        }
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
         let mut drills = Vec::new();

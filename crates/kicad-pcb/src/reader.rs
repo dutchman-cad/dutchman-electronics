@@ -1015,8 +1015,9 @@ impl Reader {
         let line_pitch = Some(KICAD_LINE_PITCH);
         // A footprint's text is drawn readable: KiCad's STEP export turns one whose angle lies in
         // (90, 270] a half turn about its anchor, justification unchanged. A board text is drawn
-        // at its angle as stored (docs/kicad-text-metrics.md, "Footprint texts read upright").
-        let rotation_deg = if owner.is_some() {
+        // at its angle as stored, and so is a footprint text with `(unlocked yes)`
+        // (docs/kicad-text-metrics.md, "Footprint texts read upright").
+        let rotation_deg = if owner.is_some() && !node.is_yes("unlocked") {
             upright_angle(spot.angle)
         } else {
             spot.angle

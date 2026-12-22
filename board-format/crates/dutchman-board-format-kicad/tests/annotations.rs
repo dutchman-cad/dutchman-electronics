@@ -185,17 +185,47 @@ fn a_layer_without_a_counterpart_is_left_out_with_a_note() {
         assert!(!text.contains("(gr_text") && !text.contains("(start 1 -1)"));
         assert!(dropped(&encoded, "graphics/g") && dropped(&encoded, "texts/t"));
     }
-    // Our boards show four user layers, so a fifth mechanical layer has none.
+    // KiCad has 45 user layers, so one more mechanical layer has none.
     let mut value = board();
-    for i in 1..=5 {
-        let id = format!("m{i}");
+    for i in 1..=46 {
+        let id = format!("m{i:02}");
         let b = &mut value["boards"]["b1"];
         b["layers"][&id] = json!({"kind": "mechanical", "side": "none"});
         b["texts"][&id] = text(&id);
     }
     let (text, encoded) = write(&value);
-    assert!(text.contains("(layer \"User.4\")"));
-    assert!(!dropped(&encoded, "texts/m4") && dropped(&encoded, "texts/m5"));
+    assert!(text.contains("(127 \"User.45\" user)") && text.contains("(layer \"User.45\")"));
+    assert!(!dropped(&encoded, "texts/m45") && dropped(&encoded, "texts/m46"));
+}
+
+#[test]
+fn a_user_layer_keeps_the_name_of_its_mechanical_layer() {
+    let mut value = board();
+    for (id, name) in [
+        ("m1", "Top \"Glue\""),
+        ("m2", "Notes"),
+        // Each of these names is taken, or is one of KiCad's own.
+        ("m3", "Notes"),
+        ("m4", "F.Cu"),
+        ("m5", "F.Silkscreen"),
+        ("m6", " "),
+    ] {
+        let b = &mut value["boards"]["b1"];
+        b["layers"][id] = json!({"kind": "mechanical", "side": "none", "name": name});
+        b["texts"][id] = text(id);
+    }
+    let (text, encoded) = write(&value);
+    for entry in [
+        "(39 \"User.1\" user \"Top \\\"Glue\\\"\")",
+        "(41 \"User.2\" user \"Notes\")",
+        "(43 \"User.3\" user)",
+        "(45 \"User.4\" user)",
+        "(47 \"User.5\" user)",
+        "(49 \"User.6\" user)",
+    ] {
+        assert_eq!(text.matches(entry).count(), 1, "{entry}\n{text}");
+    }
+    assert!(!any_note(&encoded, "texts"));
 }
 
 #[test]
@@ -334,10 +364,141 @@ fn footprint_drawings_are_reflected_onto_the_other_side() {
     ));
     assert!(bottom.contains("(fp_poly (pts (xy -2 -1) (xy 2 1) (xy 2 -1))"));
     assert!(bottom.contains("(layer \"B.Fab\")"));
-    // 180 + 30 degrees is not upright, so the text turns to 30 and its anchor changes ends.
-    assert!(bottom.contains("(fp_text user \"AB\" (at 1 2 30) (layer \"B.SilkS\")"));
-    assert!(bottom.contains("(justify right mirror)"));
-    assert!(flattened(&encoded, "components/r/texts/t/rotation"));
+    // 180 + 30 degrees is not upright, so KiCad must not turn the text.
+    assert!(bottom.contains("(fp_text user \"AB\" (at 1 2 210) (unlocked yes) (layer \"B.SilkS\")"));
+    assert!(bottom.contains("(justify left mirror)"));
+    assert!(!any_note(&encoded, "components/r/texts"));
+}
+
+/// What the footprint of the only part holds, one object per line, and what follows it.
+fn around_footprint(text: &str) -> (&str, &str) {
+    let start = text.find("(footprint ").unwrap();
+    let end = start + text[start..].find("\n)\n").unwrap();
+    (&text[start..end], &text[end..])
+}
+
+#[test]
+fn what_a_part_owns_on_the_board_is_written_in_its_footprint() {
+    let own = |mut value: Value| {
+        value["owner"] = json!({"kind": "component", "id": "r"});
+        value
+    };
+    for (side, layer, name) in [("top", "silk", "F.SilkS"), ("bottom", "silk_b", "B.SilkS")] {
+        let mut value = part(side, json!({}), json!({}));
+        let b = &mut value["boards"]["b1"];
+        b["components"]["r"]["placement"]["rotation"] = json!(90);
+        b["graphics"] = json!({
+            // From (20, 10), a quarter turn back takes (0, 2) to (2, 0) and (-1, 0) to (0, 1).
+            "line": own(path(layer, 0.15, json!([line([20.0, 12.0], [19.0, 10.0])]))),
+            "arc": own(path(layer, 0.2, json!([{"curve": {"type": "arc",
+                "center": {"x": 20, "y": 13}, "radius": 1, "start_angle": 0, "sweep": 90}}]))),
+            "free": path(layer, 0.1, json!([line([1.0, 1.0], [2.0, 1.0])])),
+        });
+        let mut label = own(text(layer));
+        label["position"] = json!({"x": 20, "y": 14});
+        label["rotation"] = json!(-90);
+        b["texts"] = json!({"label": label, "free": text(layer)});
+        let (text, encoded) = write(&value);
+        let (inside, outside) = around_footprint(&text);
+        // KiCad turns the footprint of a bottom part and does not mirror it.
+        for want in [
+            format!("(fp_line (start 2 0) (end 0 -1) (stroke (width 0.15) (type default)) (layer \"{name}\"))"),
+            // The arc starts at (21, 13) and ends at (20, 14).
+            "(fp_arc (start 3 1) ".to_string(),
+            " (end 4 0) (stroke (width 0.2)".to_string(),
+            format!("(fp_text user \"AB\" (at 4 0 270) (unlocked yes) (layer \"{name}\")"),
+        ] {
+            assert!(inside.contains(&want), "{side}: {want}\n{inside}");
+        }
+        assert!(outside.contains("(gr_line (start 1 -1) (end 2 -1)"));
+        assert_eq!(outside.matches("(gr_text ").count(), 1);
+        assert!(!outside.contains("(gr_arc ") && !any_note(&encoded, "graphics"));
+        assert!(!any_note(&encoded, "texts"), "{:?}", encoded.notes);
+    }
+}
+
+#[test]
+fn an_owner_that_is_not_written_keeps_its_note() {
+    let mut value = part("top", json!({}), json!({}));
+    let b = &mut value["boards"]["b1"];
+    b["components"]["r"]["placement"]["side"] = json!("internal");
+    let mut mark = path("silk", 0.15, json!([line([20.0, 12.0], [19.0, 10.0])]));
+    mark["owner"] = json!({"kind": "component", "id": "r"});
+    b["graphics"] = json!({"mark": mark});
+    let mut label = text("silk");
+    label["owner"] = json!({"kind": "layer", "id": "silk"});
+    b["texts"] = json!({"label": label});
+    let (text, encoded) = write(&value);
+    assert!(text.contains("(gr_line (start 20 -12) (end 19 -10)"));
+    assert!(text.contains("(gr_text \"AB\" (at 5 -6 0)"));
+    assert!(dropped(&encoded, "graphics/mark/owner") && dropped(&encoded, "texts/label/owner"));
+}
+
+#[test]
+fn a_field_takes_the_place_of_the_text_that_shows_it() {
+    let mut value = part("top", json!({}), json!({}));
+    let b = &mut value["boards"]["b1"];
+    b["components"]["r"]["placement"]["rotation"] = json!(0);
+    b["components"]["r"]["value"] = json!("10k");
+    let label = |words: &str, layer: &str, x: f64| {
+        let mut label = text(layer);
+        label["text"] = json!(words);
+        label["position"] = json!({"x": x, "y": 11});
+        label["owner"] = json!({"kind": "component", "id": "r"});
+        label
+    };
+    b["texts"] = json!({
+        "a": label("R1", "fab", 21.0),
+        "b": label("R1", "silk", 22.0),
+        "c": label("R1", "silk", 23.0),
+        "d": label("10k", "fab", 24.0),
+        "e": label("R10", "silk", 25.0),
+    });
+    let (text, encoded) = write(&value);
+    let effects = "(effects (font (size 1.5 1.5) (thickness 0.2))))";
+    for want in [
+        // The silkscreen shows the designator, so the field is there and not on F.Fab.
+        "(property \"Reference\" \"R1\" (at 2 -1 0) (layer \"F.SilkS\")",
+        "(property \"Value\" \"10k\" (at 4 -1 0) (layer \"F.Fab\")",
+        "(fp_text user \"R1\" (at 1 -1 0) (layer \"F.Fab\")",
+        "(fp_text user \"R1\" (at 3 -1 0) (layer \"F.SilkS\")",
+        "(fp_text user \"R10\" (at 5 -1 0) (layer \"F.SilkS\")",
+    ] {
+        assert_eq!(
+            text.matches(&format!("{want} {effects}")).count(),
+            1,
+            "{want}\n{text}"
+        );
+    }
+    assert_eq!(text.matches("(property ").count(), 2);
+    assert_eq!(text.matches("(fp_text ").count(), 3);
+    assert!(!text.contains("(hide yes)") && !any_note(&encoded, "texts"));
+
+    // A hidden text shows nothing, so the field is hidden too, on the side of its part.
+    let mut value = part("bottom", json!({}), json!({}));
+    let b = &mut value["boards"]["b1"];
+    let mut hidden = label("R1", "silk_b", 21.0);
+    hidden["visible"] = json!(false);
+    b["texts"] = json!({"a": hidden});
+    let (text, encoded) = write(&value);
+    assert!(text.contains(
+        "(property \"Reference\" \"R1\" (at 0 0 30) (layer \"B.SilkS\") (hide yes) \
+         (effects (font (size 1.27 1.27)) (justify mirror)))"
+    ));
+    assert!(dropped(&encoded, "texts/a"));
+}
+
+#[test]
+fn a_text_in_kicads_own_font_has_no_font_note() {
+    let mut value = board();
+    let mut own = text("silk");
+    own["font"] = json!({"type": "stroke", "name": "KiCad Font"});
+    let mut other = text("silk");
+    other["font"] = json!({"type": "stroke", "name": "Default"});
+    value["boards"]["b1"]["texts"] = json!({"own": own, "other": other});
+    let (_, encoded) = write(&value);
+    assert!(!any_note(&encoded, "texts/own"));
+    assert!(dropped(&encoded, "texts/other/font"));
 }
 
 #[test]

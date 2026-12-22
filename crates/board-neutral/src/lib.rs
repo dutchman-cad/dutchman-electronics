@@ -8,6 +8,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod copper;
+mod drawings;
 mod drawn;
 mod fit;
 mod letters;
@@ -22,9 +23,6 @@ pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
 /// The most validation findings one refusal names; it gives the exact number of all of them.
 const MAX_NAMED_FINDINGS: usize = 8;
-
-/// What every text loses that stays a text.
-const TEXT_LOSSES: &str = "Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.";
 
 /// A board that has no valid neutral document.
 fn invalid(message: impl std::fmt::Display) -> Refusal {
@@ -91,6 +89,19 @@ impl<'a> Lookup<'a> {
                 .filter_map(|(i, l)| Some((i, l.side?)))
                 .collect(),
         }
+    }
+
+    /// The component that owns a drawing, by its designator, or why it has no owner.
+    fn owner(&self, designator: &str) -> Result<usize, String> {
+        if self.repeated.contains(designator) {
+            return Err(format!(
+                "More than one part is named {designator:?}, and the source does not say which one \
+                 this drawing belongs to."
+            ));
+        }
+        self.components.get(designator).copied().ok_or_else(|| {
+            format!("No part of the board is named {designator:?}, so this drawing has no owner.")
+        })
     }
 
     /// Whether the source draws only the plane on this layer, and no ring for a plated hole. The
@@ -757,23 +768,24 @@ fn build(
     let lookup = Lookup::new(board);
     let stack = &lookup.stack;
     for (i, l) in board.layers.iter().enumerate() {
-        let kind = match l.kind {
+        let drawn = drawings::layer_kind(l);
+        let kind = drawn.unwrap_or(match l.kind {
             b::LayerKind::Copper | b::LayerKind::Plane => "copper",
             b::LayerKind::Silkscreen => "silkscreen",
             b::LayerKind::SolderMask => "solder_mask",
             b::LayerKind::Paste => "paste",
             b::LayerKind::Outline => "outline",
             b::LayerKind::Other => "mechanical",
-        };
+        });
         let side = match l.side {
             Some(b::Side::Top) => "top",
             Some(b::Side::Bottom) => "bottom",
             None if lookup.places.contains_key(&i) => "internal",
             None => "none",
         };
-        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(invalid)?);
-        if l.position.is_some() || l.purpose.is_some() || l.pair.is_some() || l.counts.is_some() {
-            dropped(&mut doc, &format!("/layers/{i}"), "Physical position, purpose, pairing, and source counts are outside this adapter envelope.");
+        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"roles":drawings::roles(l),"paired_layer":drawings::partner(board, i).map(|p| format!("layer-{p}")),"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(invalid)?);
+        if let Some(message) = drawings::layer_losses(board, i, l) {
+            dropped(&mut doc, &format!("/layers/{i}"), message);
         }
     }
     let mut named = BTreeSet::new();
@@ -896,14 +908,14 @@ fn build(
                 owner,
             ),
         };
-        out.graphics.insert(format!("graphic-{i}"), serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?);
-        if owner.is_some() {
-            dropped(
-                &mut doc,
-                &format!("/graphics/{i}/owner"),
-                "Graphic ownership is outside this envelope.",
-            );
+        let mut graphic: n::Graphic = serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?;
+        if let Some(name) = owner {
+            match lookup.owner(name) {
+                Ok(part) => graphic.owner = Some(drawings::part(part)),
+                Err(reason) => dropped(&mut doc, &format!("/graphics/{i}/owner"), reason),
+            }
         }
+        out.graphics.insert(format!("graphic-{i}"), graphic);
         limits.check(1, &doc)?;
     }
     // What a piece of copper without a net name is on.
@@ -1125,7 +1137,6 @@ fn build(
         }
         let kind = board.layers.get(t.layer).map(|l| l.kind);
         let copper = kind.filter(|k| matches!(k, b::LayerKind::Copper | b::LayerKind::Plane));
-        let mut pen = None;
         if let Some(kind) = copper {
             match drawer.draw(t, kind, &mut limits)? {
                 letters::Letters::Areas(regions, tolerance) => {
@@ -1150,7 +1161,7 @@ fn build(
                     limits.check(1, &doc)?;
                     continue;
                 }
-                letters::Letters::Editable(own) => pen = Some(own),
+                letters::Letters::Editable => {}
             }
         }
         let anchor = match (t.anchor.horizontal, t.anchor.vertical) {
@@ -1165,17 +1176,14 @@ fn build(
             (b::HorizontalAnchor::Right, _) => "bottom_right",
         };
         let mut text: n::Text = serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?;
-        let mut message = String::from(TEXT_LOSSES);
-        if let Some(pen) = pen {
-            text.pen_width = pen.width;
-            text.bold = pen.bold.then_some(true);
-            text.italic = pen.italic.then_some(true);
-            message.push_str(
-                " It is on copper in KiCad's own stroke font: a program that draws other letters \
-                 may let them touch other copper.",
-            );
+        drawings::set_font(&t.font, &mut text);
+        text.owner = t
+            .component
+            .filter(|c| *c < board.components.len())
+            .map(drawings::part);
+        if let Some(message) = drawings::text_losses(t, copper.is_some()) {
+            dropped(&mut doc, &path_of(i), message);
         }
-        dropped(&mut doc, &path_of(i), message);
         out.texts.insert(format!("text-{i}"), text);
         limits.check(1, &doc)?;
     }

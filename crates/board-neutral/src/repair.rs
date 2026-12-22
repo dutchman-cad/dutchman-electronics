@@ -666,6 +666,14 @@ fn turned(contour: &[n::CurveUse]) -> n::Path {
 fn leave_out(doc: &mut n::Document, object: &Object, found: &[&Finding], stuck: Option<Stuck>) {
     if let Some(board) = doc.boards.get_mut("board") {
         remove(board, object);
+        if let Object::Part(id) = object {
+            let freed = without_owner(board, id);
+            doc.notes.extend(freed.into_iter().map(|path| {
+                let message =
+                    "The part this belongs to was left out, so it is on the board itself.";
+                Note::new("target.feature_dropped", Stage::Encode, message).with_path(path)
+            }));
+        }
     }
     if let Object::Rule(id) = object {
         // The source record named the rule that is gone.
@@ -700,6 +708,23 @@ fn leave_out(doc: &mut n::Document, object: &Object, found: &[&Finding], stuck: 
     let message = format!("This {what} was left out{reason}.{crossing}{besides}");
     doc.notes
         .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(object.path()));
+}
+
+/// Frees the drawings and texts of a part that is gone, and gives the paths of their owners.
+fn without_owner(board: &mut n::Board, part: &str) -> Vec<String> {
+    let mut freed = Vec::new();
+    let graphics = board.graphics.iter_mut();
+    let graphics = graphics.map(|(id, g)| ("graphics", id, &mut g.owner));
+    let texts = board.texts.iter_mut();
+    let texts = texts.map(|(id, t)| ("texts", id, &mut t.owner));
+    for (kind, id, owner) in graphics.chain(texts) {
+        let own = |o: &n::ObjectRef| o.kind == n::ObjectKind::Component && o.id == part;
+        if owner.as_ref().is_some_and(own) {
+            *owner = None;
+            freed.push(format!("/boards/board/{kind}/{id}/owner"));
+        }
+    }
+    freed
 }
 
 fn remove(board: &mut n::Board, object: &Object) {

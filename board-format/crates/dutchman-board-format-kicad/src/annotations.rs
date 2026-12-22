@@ -1,12 +1,12 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, points, ring, Arcs};
-use super::pad_shapes::one_turn;
-use super::{curve, point, quoted};
+use super::pad_shapes::{num, one_turn};
+use super::{curve, fit, point, quoted};
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    Anchor, Board, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id, LayerKind,
-    ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
+    Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
+    LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,36 +29,18 @@ const LAYER_TABLE: &[(&str, &str)] = &[
     ("B.CrtYd", "(29 \"B.CrtYd\" user \"B.Courtyard\")"),
     ("F.Fab", "(35 \"F.Fab\" user)"),
     ("B.Fab", "(33 \"B.Fab\" user)"),
-    ("User.1", "(39 \"User.1\" user)"),
-    ("User.2", "(41 \"User.2\" user)"),
-    ("User.3", "(43 \"User.3\" user)"),
-    ("User.4", "(45 \"User.4\" user)"),
 ];
-/// The user layers our boards show, in order.
-const USER_LAYERS: [&str; 4] = ["User.1", "User.2", "User.3", "User.4"];
+/// The most user layers of a KiCad board, `User.1` (39), `User.2` (41), and so on. KiCad 10.0.9
+/// opened and saved a board of ours with all 45.
+const USER_LAYERS: usize = 45;
+/// The font name of a text that KiCad draws in its own letters.
+const KICAD_FONT: &str = "KiCad Font";
 
 const OUTSIDE: &str = "Outside the KiCad board writer envelope";
 const NO_LAYER: &str = "The layer has no KiCad layer that keeps its kind and side";
 const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
 const SHAPE: &str =
     "A drawing is written with a known stroke width and with lines, circular arcs, and circles";
-
-/// Adds each layer that a written object names to the layer table, once.
-pub(super) fn list_layers(output: &mut String) {
-    let Some(at) = output.find(LAST_LAYER) else {
-        return;
-    };
-    let (table, objects) = output.split_at(at);
-    let mut missing = String::new();
-    for (name, entry) in LAYER_TABLE {
-        // A quotation mark inside a written string is escaped, so this matches tokens only.
-        if objects.contains(&format!("(layer \"{name}\"")) && !table.contains(*entry) {
-            missing.push_str(entry);
-            missing.push(' ');
-        }
-    }
-    output.insert_str(at, &missing);
-}
 
 /// The first line of the physical stack, and what follows its last sheet.
 const STACK_START: &str = "(setup (stackup\n";
@@ -112,12 +94,15 @@ pub(super) fn complete_stack(output: &mut String, notes: &mut Vec<Note>, path: &
     output.insert_str(start.saturating_add(STACK_START.len()), &top);
 }
 
-/// How a footprint-local object reaches the board.
+/// How an object reaches the frame of the footprint it is written in.
 #[derive(Clone, Copy)]
 struct Local {
     mirror: bool,
     bottom: bool,
     rotation: f64,
+    /// For an object of the board that the part owns: where the part is. The object has board
+    /// coordinates and the layer it is on, so it takes no reflection.
+    around: Option<Point>,
 }
 
 impl Local {
@@ -126,11 +111,28 @@ impl Local {
             mirror: placement.mirror == Some(true),
             bottom: placement.side == Side::Bottom,
             rotation: placement.rotation,
+            around: None,
         }
     }
 
-    /// The reflection that also applies to pads. KiCad applies the rotation itself.
+    /// The frame of a part for what the board itself holds of it.
+    fn owned(placement: &Placement) -> Local {
+        Local {
+            mirror: false,
+            bottom: false,
+            rotation: placement.rotation,
+            around: Some(placement.position),
+        }
+    }
+
+    /// The reflection that also applies to pads. KiCad applies the rotation itself, to the parts
+    /// of both faces alike, so an object in board coordinates is turned back by it.
     fn point(self, p: Point) -> Point {
+        if let Some(origin) = self.around {
+            let (x, y) = (p.x - origin.x, p.y - origin.y);
+            let (sin, cos) = sin_cos(self.rotation);
+            return Point::new(num(x * cos + y * sin), num(y * cos - x * sin));
+        }
         Point::new(
             if self.mirror { -p.x } else { p.x },
             if self.bottom { -p.y } else { p.y },
@@ -140,6 +142,9 @@ impl Local {
     fn curve(self, used: &CurveUse) -> Option<CurveUse> {
         let odd = self.mirror != self.bottom;
         let angle = |a: f64| {
+            if self.around.is_some() {
+                return one_turn(a, -self.rotation);
+            }
             let a = if self.mirror { 180.0 - a % 360.0 } else { a };
             if self.bottom {
                 -a
@@ -213,12 +218,90 @@ impl Local {
     }
 }
 
+/// The sine and cosine of an angle in degrees, exact for a quarter turn.
+fn sin_cos(angle: f64) -> (f64, f64) {
+    let angle = angle.rem_euclid(360.0);
+    if angle == 0.0 {
+        (0.0, 1.0)
+    } else if angle == 90.0 {
+        (1.0, 0.0)
+    } else if angle == 180.0 {
+        (0.0, -1.0)
+    } else if angle == 270.0 {
+        (-1.0, 0.0)
+    } else {
+        angle.to_radians().sin_cos()
+    }
+}
+
+/// What the board holds of one part.
+#[derive(Default)]
+struct Owned<'a> {
+    graphics: Vec<(&'a Id, &'a Graphic)>,
+    texts: Vec<(&'a Id, &'a Text)>,
+}
+
+/// The part whose footprint an object of the board is written in, if it has one.
+fn owner<'a>(board: &'a Board, owner: Option<&'a ObjectRef>) -> Option<&'a Id> {
+    let owner = owner.filter(|o| o.kind == ObjectKind::Component)?;
+    let part = board.components.get(&owner.id)?;
+    let placed = matches!(part.placement.side, Side::Top | Side::Bottom)
+        && board.footprints.contains_key(&part.footprint);
+    placed.then_some(&owner.id)
+}
+
+/// A mechanical layer's KiCad layer and its line in the layer table.
+struct UserLayer {
+    name: String,
+    entry: String,
+}
+
+/// The user layer of each mechanical layer that holds a drawing, in ID order. Its own name goes
+/// into the table when it cannot be taken for another layer.
+fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id, UserLayer> {
+    let mechanical = used.into_iter().filter_map(|id| {
+        let layer = board.layers.get(id)?;
+        (layer.kind == LayerKind::Mechanical).then_some((id, layer))
+    });
+    let mut taken = BTreeSet::new();
+    let mut users = BTreeMap::new();
+    for (i, (id, layer)) in mechanical.take(USER_LAYERS).enumerate() {
+        let name = format!("User.{}", i + 1);
+        let given = layer.name.as_deref().map(str::trim).unwrap_or_default();
+        let free = !given.is_empty() && !like_kicad(given) && taken.insert(given);
+        let own = if free {
+            format!(" {}", quoted(given))
+        } else {
+            String::new()
+        };
+        let entry = format!("({} \"{name}\" user{own})", 39 + 2 * i);
+        users.insert(id, UserLayer { name, entry });
+    }
+    users
+}
+
+/// Whether a name is one that KiCad gives a layer: `Edge.Cuts`, `In1.Cu`, `User.2`.
+fn like_kicad(name: &str) -> bool {
+    let ends = |end: &str| name.ends_with(end);
+    ends(".Cu")
+        || name.starts_with("User.")
+        || matches!(name, "Edge.Cuts" | "Margin")
+        || LAYER_TABLE
+            .iter()
+            .any(|(_, entry)| entry.contains(&format!("\"{name}\"")))
+}
+
 /// Writes the text and graphics of one board and of its footprints.
 pub(super) struct Writer<'a> {
     board: &'a Board,
+    /// The path of the board in the document.
+    path: String,
     copper: &'a [(String, String)],
-    /// The user layer of each mechanical layer that holds a drawing, in ID order.
-    users: BTreeMap<&'a Id, &'static str>,
+    users: BTreeMap<&'a Id, UserLayer>,
+    /// What the board holds of each part that is written.
+    owned: BTreeMap<&'a Id, Owned<'a>>,
+    /// The paths of the texts of the current part that its fields show.
+    shown: BTreeSet<String>,
     budget: &'a Budget,
     meter: WorkMeter,
     report: NoteMeter,
@@ -229,6 +312,7 @@ impl<'a> Writer<'a> {
         board: &'a Board,
         copper: &'a [(String, String)],
         budget: &'a Budget,
+        path: String,
     ) -> Writer<'a> {
         let footprints = board.footprints.values();
         let used: BTreeSet<&Id> = footprints
@@ -239,51 +323,173 @@ impl<'a> Writer<'a> {
             .chain(board.graphics.values().map(|g| &g.layer))
             .chain(board.texts.values().map(|t| &t.layer))
             .collect();
-        let mechanical = used.into_iter().filter(|id| {
-            let layer = board.layers.get(*id);
-            layer.is_some_and(|l| l.kind == LayerKind::Mechanical)
-        });
+        let mut owned: BTreeMap<&Id, Owned> = BTreeMap::new();
+        for (id, graphic) in &board.graphics {
+            if let Some(part) = owner(board, graphic.owner.as_ref()) {
+                owned.entry(part).or_default().graphics.push((id, graphic));
+            }
+        }
+        for (id, text) in &board.texts {
+            if let Some(part) = owner(board, text.owner.as_ref()) {
+                owned.entry(part).or_default().texts.push((id, text));
+            }
+        }
         Writer {
             board,
+            path,
             copper,
-            users: mechanical.zip(USER_LAYERS).collect(),
+            users: user_layers(board, used),
+            owned,
+            shown: BTreeSet::new(),
             budget,
             meter: WorkMeter::new(budget),
             report: NoteMeter::default(),
         }
     }
 
-    /// Writes the board's own graphics and texts, in ID order.
+    /// Adds each layer that a written object names to the layer table, once.
+    pub(super) fn list_layers(&self, output: &mut String) {
+        let Some(at) = output.find(LAST_LAYER) else {
+            return;
+        };
+        let (table, objects) = output.split_at(at);
+        let mut missing = String::new();
+        let known = LAYER_TABLE.iter().copied();
+        let users = self.users.values();
+        let users = users.map(|u| (u.name.as_str(), u.entry.as_str()));
+        for (name, entry) in known.chain(users) {
+            // A quotation mark inside a written string is escaped, so this matches tokens only.
+            if objects.contains(&format!("(layer \"{name}\"")) && !table.contains(entry) {
+                missing.push_str(entry);
+                missing.push(' ');
+            }
+        }
+        output.insert_str(at, &missing);
+    }
+
+    /// Writes the graphics and texts that no part owns, in ID order.
     pub(super) fn board(
         &mut self,
         output: &mut String,
         notes: &mut Vec<Note>,
-        path: &str,
     ) -> Result<(), Refusal> {
-        for (id, graphic) in &self.board.graphics {
-            self.graphic(
-                &format!("{path}/graphics/{id}"),
-                graphic,
-                None,
-                output,
-                notes,
-            )?;
+        let board = self.board;
+        for (id, graphic) in &board.graphics {
+            if owner(board, graphic.owner.as_ref()).is_none() {
+                let path = format!("{}/graphics/{id}", self.path);
+                self.graphic(&path, graphic, None, output, notes)?;
+            }
         }
-        for (id, text) in &self.board.texts {
-            self.text(&format!("{path}/texts/{id}"), text, None, output, notes)?;
+        for (id, text) in &board.texts {
+            if owner(board, text.owner.as_ref()).is_none() {
+                let path = format!("{}/texts/{id}", self.path);
+                self.text(&path, text, None, None, output, notes)?;
+            }
         }
         Ok(())
     }
 
-    /// Writes one occurrence's footprint graphics and texts, in ID order.
+    /// Writes the designator and the value of a part. A field takes the place of the text that
+    /// shows it on the board, on the silkscreen if there is one, so that no text is there twice.
+    /// Without such a text the field is hidden: KiCad 10.0.9 shows a field that has no place.
+    pub(super) fn fields(
+        &mut self,
+        id: &Id,
+        component: &Component,
+        footprint: &Footprint,
+        output: &mut String,
+        notes: &mut Vec<Note>,
+    ) -> Result<(), Refusal> {
+        self.shown.clear();
+        let placement = &component.placement;
+        for (name, word, layer) in [
+            ("Reference", Some(&component.designator), "SilkS"),
+            ("Value", component.value.as_ref(), "Fab"),
+        ] {
+            let Some(word) = word else {
+                continue;
+            };
+            match self.showing(id, footprint, placement, word)? {
+                Some((path, text, local)) => {
+                    self.text(&path, text, Some(local), Some(name), output, notes)?;
+                    self.shown.insert(path);
+                }
+                None => output.push_str(&fit::hidden_field(name, word, layer, placement)),
+            }
+        }
+        Ok(())
+    }
+
+    /// The text of a part that shows this word and no field has yet: its path, and its frame.
+    fn showing<'t>(
+        &mut self,
+        id: &Id,
+        footprint: &'t Footprint,
+        placement: &Placement,
+        word: &str,
+    ) -> Result<Option<(String, &'t Text, Local)>, Refusal>
+    where
+        'a: 't,
+    {
+        if word.trim().is_empty() {
+            return Ok(None);
+        }
+        let owned = self.owned.get(id).into_iter().flat_map(|o| &o.texts);
+        let owned = owned.map(|(text_id, text)| {
+            let path = format!("{}/texts/{text_id}", self.path);
+            (path, *text, Local::owned(placement))
+        });
+        let own = footprint.texts.iter().map(|(text_id, text)| {
+            let path = format!("{}/components/{id}/texts/{text_id}", self.path);
+            (path, text, Local::new(placement))
+        });
+        let mut found = None;
+        let mut looked_at = 0;
+        for (path, text, local) in owned.chain(own) {
+            looked_at += 1;
+            let shows = text.text == word
+                && text.expression.is_none()
+                && text.visible != Some(false)
+                && !self.shown.contains(&path)
+                && self.layer(&text.layer, Some(local)).is_some();
+            if !shows {
+                continue;
+            }
+            let layer = self.board.layers.get(&text.layer);
+            if layer.is_some_and(|l| l.kind == LayerKind::Silkscreen) {
+                found = Some((path, text, local));
+                break;
+            }
+            found = found.or(Some((path, text, local)));
+        }
+        self.meter.spend(looked_at)?;
+        Ok(found)
+    }
+
+    /// Writes one occurrence's footprint graphics and texts, and those the board holds of it, in
+    /// ID order.
     pub(super) fn footprint(
         &mut self,
+        id: &Id,
         footprint: &Footprint,
         placement: &Placement,
         output: &mut String,
         notes: &mut Vec<Note>,
-        path: &str,
     ) -> Result<(), Refusal> {
+        let path = format!("{}/components/{id}", self.path);
+        if let Some(owned) = self.owned.remove(id) {
+            let local = Some(Local::owned(placement));
+            for (id, graphic) in owned.graphics {
+                let path = format!("{}/graphics/{id}", self.path);
+                self.graphic(&path, graphic, local, output, notes)?;
+            }
+            for (id, text) in owned.texts {
+                let path = format!("{}/texts/{id}", self.path);
+                if !self.shown.contains(&path) {
+                    self.text(&path, text, local, None, output, notes)?;
+                }
+            }
+        }
         let local = Some(Local::new(placement));
         for (id, graphic) in &footprint.graphics {
             self.graphic(
@@ -295,7 +501,10 @@ impl<'a> Writer<'a> {
             )?;
         }
         for (id, text) in &footprint.texts {
-            self.text(&format!("{path}/texts/{id}"), text, local, output, notes)?;
+            let path = format!("{path}/texts/{id}");
+            if !self.shown.contains(&path) {
+                self.text(&path, text, local, None, output, notes)?;
+            }
         }
         Ok(())
     }
@@ -320,14 +529,16 @@ impl<'a> Writer<'a> {
             LayerKind::Silkscreen => "SilkS",
             LayerKind::Fabrication => "Fab",
             LayerKind::Courtyard => "CrtYd",
-            LayerKind::Mechanical => return self.users.get(id).map(|n| (*n).to_string()),
+            LayerKind::Mechanical => return self.users.get(id).map(|u| u.name.clone()),
             // A user layer would come back as mechanical, and Edge.Cuts would cut the board.
             LayerKind::Unclassified | LayerKind::Outline | LayerKind::Dielectric => return None,
         };
         let top = match layer.side {
             Side::Top => true,
             Side::Bottom => false,
-            Side::Internal if layer.kind == LayerKind::Copper && local.is_none() => {
+            Side::Internal
+                if layer.kind == LayerKind::Copper && local.is_none_or(|l| l.around.is_some()) =>
+            {
                 let found = self.copper.iter().find(|(c, _)| c == id);
                 return found.map(|(_, name)| name.clone());
             }
@@ -446,16 +657,18 @@ impl<'a> Writer<'a> {
                 ("source_ref", graphic.source_ref.is_some()),
                 ("locked", graphic.locked.is_some()),
             ],
-            graphic.owner.as_ref(),
+            graphic.owner.as_ref().filter(|_| !is_owned(local)),
         );
         Ok(())
     }
 
+    /// Writes a text, or the field of this name in its place.
     fn text(
         &mut self,
         path: &str,
         text: &Text,
         local: Option<Local>,
+        field: Option<&str>,
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
@@ -472,16 +685,10 @@ impl<'a> Writer<'a> {
         }
         let content = shown(path, text, self.budget, notes)?;
         let placed = Placed::new(text, local);
-        if placed.turned {
-            flattened(
-                notes,
-                &format!("{path}/rotation"),
-                "KiCad keeps footprint text upright, so it is written a half turn round in the same place",
-            );
-        }
-        output.push_str(&match local {
-            Some(_) => format!("(fp_text user {}", quoted(&content)),
-            None => format!("(gr_text {}", quoted(&content)),
+        output.push_str(&match (field, local) {
+            (Some(name), _) => format!("(property {} {}", quoted(name), quoted(&content)),
+            (None, Some(_)) => format!("(fp_text user {}", quoted(&content)),
+            (None, None) => format!("(gr_text {}", quoted(&content)),
         });
         let locked = local.is_none() && text.locked == Some(true);
         if locked {
@@ -492,8 +699,13 @@ impl<'a> Writer<'a> {
         } else {
             ""
         };
+        let unlocked = if placed.unlocked {
+            " (unlocked yes)"
+        } else {
+            ""
+        };
         output.push_str(&format!(
-            " (at {} {}) (layer \"{layer}\"{knockout}) (effects (font",
+            " (at {} {}){unlocked} (layer \"{layer}\"{knockout}) (effects (font",
             point(placed.position),
             placed.angle
         ));
@@ -515,7 +727,7 @@ impl<'a> Writer<'a> {
         output.push_str("))\n");
         self.check(output, notes)?;
         match &text.font {
-            Some(FontRef::Stroke { .. }) => dropped(
+            Some(FontRef::Stroke { name, .. }) if name != KICAD_FONT => dropped(
                 notes,
                 &format!("{path}/font"),
                 "KiCad draws the text in its own stroke font",
@@ -552,7 +764,7 @@ impl<'a> Writer<'a> {
                 // An unlocked board text is one without the token.
                 ("locked", local.is_some() && text.locked.is_some()),
             ],
-            text.owner.as_ref(),
+            text.owner.as_ref().filter(|_| !is_owned(local)),
         );
         Ok(())
     }
@@ -617,7 +829,8 @@ struct Placed {
     angle: f64,
     mirrored: bool,
     anchor: Anchor,
-    turned: bool,
+    /// KiCad turns footprint text that would read upside down, unless it is unlocked.
+    unlocked: bool,
 }
 
 impl Placed {
@@ -628,7 +841,7 @@ impl Placed {
             angle: text.rotation + 0.0,
             mirrored: text.mirror == Some(true),
             anchor: text.anchor,
-            turned: false,
+            unlocked: false,
         };
         let Some(local) = local else {
             return placed;
@@ -644,13 +857,13 @@ impl Placed {
             placed.angle = 180.0 - placed.angle;
             placed.mirrored = !placed.mirrored;
         }
-        // The stored angle of a footprint text includes the footprint's own.
-        placed.angle = one_turn(placed.angle, local.rotation).rem_euclid(360.0);
-        if placed.angle > 90.0 && placed.angle <= 270.0 {
-            placed.angle = (placed.angle + 180.0).rem_euclid(360.0);
-            placed.anchor = opposite(placed.anchor);
-            placed.turned = true;
+        // The stored angle of a footprint text includes the footprint's own, which the angle of
+        // a text of the board has already.
+        if local.around.is_none() {
+            placed.angle = one_turn(placed.angle, local.rotation);
         }
+        placed.angle = num(placed.angle.rem_euclid(360.0));
+        placed.unlocked = placed.angle > 90.0 && placed.angle <= 270.0;
         placed
     }
 
@@ -674,19 +887,9 @@ impl Placed {
     }
 }
 
-/// The anchor that keeps a text over the same place after a half turn.
-fn opposite(anchor: Anchor) -> Anchor {
-    match anchor {
-        Anchor::TopLeft => Anchor::BottomRight,
-        Anchor::TopCenter => Anchor::BottomCenter,
-        Anchor::TopRight => Anchor::BottomLeft,
-        Anchor::MiddleLeft => Anchor::MiddleRight,
-        Anchor::Center => Anchor::Center,
-        Anchor::MiddleRight => Anchor::MiddleLeft,
-        Anchor::BottomLeft => Anchor::TopRight,
-        Anchor::BottomCenter => Anchor::TopCenter,
-        Anchor::BottomRight => Anchor::TopLeft,
-    }
+/// Whether an object of the board is written in the footprint of its part.
+fn is_owned(local: Option<Local>) -> bool {
+    local.is_some_and(|l| l.around.is_some())
 }
 
 /// How many curves a drawing has.

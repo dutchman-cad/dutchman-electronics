@@ -317,7 +317,7 @@ pub(super) fn one_turn(a: f64, b: f64) -> f64 {
 }
 
 /// A computed number without rounding noise: a millionth of a micrometer, and no negative zero.
-fn num(value: f64) -> f64 {
+pub(super) fn num(value: f64) -> f64 {
     let rounded = (value * 1e9).round() / 1e9;
     if rounded == 0.0 {
         0.0

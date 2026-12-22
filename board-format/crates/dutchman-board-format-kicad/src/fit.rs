@@ -2,7 +2,7 @@
 //! evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
-use dutchman_board_model::{Board, Component, Footprint, Id, Side, VariantOverride};
+use dutchman_board_model::{Board, Component, Footprint, Id, Placement, Side, VariantOverride};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What KiCad calls the board without a variant, so no variant may have that name.
@@ -122,6 +122,22 @@ impl<'a> Variants<'a> {
     }
 }
 
+/// A field of a footprint that the board does not show. The place and the size are ours: they are
+/// those of the hidden fields of our boards.
+pub(super) fn hidden_field(name: &str, text: &str, layer: &str, placement: &Placement) -> String {
+    let (side, mirror) = if placement.side == Side::Bottom {
+        ("B", " (justify mirror)")
+    } else {
+        ("F", "")
+    };
+    format!(
+        "(property {} {} (at 0 0 {}) (layer \"{side}.{layer}\") (hide yes) (effects (font (size 1.27 1.27)){mirror}))\n",
+        quoted(name),
+        quoted(text),
+        placement.rotation
+    )
+}
+
 /// Writes a component's properties as hidden fields, and its do-not-populate mark.
 pub(super) fn part(
     component: &Component,
@@ -131,12 +147,6 @@ pub(super) fn part(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    let bottom = component.placement.side == Side::Bottom;
-    let (layer, mirror) = if bottom {
-        ("B.Fab", " (justify mirror)")
-    } else {
-        ("F.Fab", "")
-    };
     for (name, text) in &component.properties {
         growth.check(output, notes)?;
         // A JSON pointer escapes these two characters, which an ID rarely has and a name may.
@@ -157,13 +167,7 @@ pub(super) fn part(
         if text.contains("${") {
             dropped(notes, &field, "KiCad reads this literal text as a variable");
         }
-        // The place and the size are ours: they are those of the hidden fields of our boards.
-        output.push_str(&format!(
-            "(property {} {} (at 0 0 {}) (layer \"{layer}\") (hide yes) (effects (font (size 1.27 1.27)){mirror}))\n",
-            quoted(name),
-            quoted(text),
-            component.placement.rotation
-        ));
+        output.push_str(&hidden_field(name, text, "Fab", &component.placement));
     }
     if component.fitted == Some(false) {
         // The words KiCad 10.0.9 itself saves for a part of each kind.
