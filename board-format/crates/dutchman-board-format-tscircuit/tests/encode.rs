@@ -179,3 +179,18 @@ fn absent_pad_number_makes_no_port() {
     // The pad stays, but no port name is made up for it.
     assert_eq!(ports(&document), (1, true));
 }
+
+#[test]
+fn a_schematic_is_reported_as_left_out() {
+    let doc: Document = serde_json::from_str(include_str!(
+        "../../../examples/valid/schematic-two-resistors.json"
+    ))
+    .unwrap();
+    let output = encode(&doc, &Budget::default(), false).unwrap();
+    assert!(output
+        .notes
+        .iter()
+        .any(|n| n.code == "target.feature_dropped"
+            && n.field_paths.iter().any(|p| p == "/schematics")));
+    assert!(encode(&doc, &Budget::default(), true).is_err());
+}

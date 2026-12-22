@@ -199,3 +199,18 @@ fn partial_vias_require_a_written_stack() {
             .any(|n| n.field_paths.contains(&format!("/boards/b1/vias/{id}"))));
     }
 }
+
+#[test]
+fn a_schematic_is_reported_as_left_out() {
+    let doc: Document = serde_json::from_str(include_str!(
+        "../../../examples/valid/schematic-two-resistors.json"
+    ))
+    .unwrap();
+    let output = encode(&doc, &Budget::default(), false).unwrap();
+    assert!(output
+        .notes
+        .iter()
+        .any(|n| n.code == "target.feature_dropped"
+            && n.field_paths.iter().any(|p| p == "/schematics")));
+    assert!(encode(&doc, &Budget::default(), true).is_err());
+}
