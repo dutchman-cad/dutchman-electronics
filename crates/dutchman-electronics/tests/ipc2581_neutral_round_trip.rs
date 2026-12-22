@@ -59,8 +59,11 @@ fn side(board: &Board, layer: usize) -> Option<Side> {
     board.layers[layer].side
 }
 
+/// The name of a check, and the check.
+type Check<'a> = (&'a str, fn(&Trip));
+
 /// Runs the checks on every file, and names every file that fails and not only the first.
-fn every_board(target: Target, checks: &[(&str, fn(&Trip))]) {
+fn every_board(target: Target, checks: &[Check]) {
     let mut failed = Vec::new();
     for path in boards() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();

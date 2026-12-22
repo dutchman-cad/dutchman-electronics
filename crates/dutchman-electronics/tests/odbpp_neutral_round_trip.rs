@@ -137,9 +137,10 @@ fn join_drilled_pads(trip: &mut Trip) {
         if let Some((_, layers)) = pads.iter_mut().find(|(first, _)| *first == whole) {
             assert!(layers.insert(on), "{}: {whole:?}", trip.label);
             let path = format!("/copper/{i}");
-            let noted = trip.notes.iter().any(|n| {
-                n.code == "target.intent_flattened" && n.field_paths.iter().any(|p| *p == path)
-            });
+            let noted = trip
+                .notes
+                .iter()
+                .any(|n| n.code == "target.intent_flattened" && n.field_paths.contains(&path));
             assert!(noted, "{}: {path}", trip.label);
             trip.joined.insert(i);
         } else {
@@ -162,8 +163,11 @@ fn join_drilled_pads(trip: &mut Trip) {
     });
 }
 
+/// The name of a check, and the check.
+type Check<'a> = (&'a str, fn(&Trip));
+
 /// Runs the checks on every export, and names every one that fails and not only the first.
-fn every_export(target: Target, checks: &[(&str, fn(&Trip))]) {
+fn every_export(target: Target, checks: &[Check]) {
     let mut failed = Vec::new();
     for name in EXPORTS {
         let Ok(there_and_back) = catch_unwind(|| trip(name, target)) else {

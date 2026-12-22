@@ -409,12 +409,15 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     assert!(!summary.contains("design rule min"), "{summary}");
 }
 
+/// Names and values.
+type Pairs<'a> = &'a [(&'a str, &'a str)];
+
 #[test]
 fn project_parameters_become_text_variables() {
     let scratch = Scratch::new("variables");
     // The boards' README files: all-features.PrjPcb and k10-text-vars.kicad_pro, each beside its
     // board, hold these.
-    let cases: [(PathBuf, &str, &[(&str, &str)]); 2] = [
+    let cases: [(PathBuf, &str, Pairs); 2] = [
         (
             altium("all-features.PcbDoc"),
             "a",

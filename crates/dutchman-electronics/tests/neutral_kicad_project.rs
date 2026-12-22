@@ -13,6 +13,9 @@ use dutchman_board_format_kicad::encode_project;
 use dutchman_board_model::{Board, Document};
 use serde_json::Value;
 
+/// Names and values.
+type Pairs<'a> = &'a [(&'a str, &'a str)];
+
 fn document(attributes: &[(&str, &str)]) -> Document {
     let mut doc = Document::new("p");
     doc.boards.insert("b".into(), Board::default());
@@ -25,7 +28,7 @@ fn document(attributes: &[(&str, &str)]) -> Document {
 
 #[test]
 fn the_written_file_has_the_form_and_values_of_our_projects() {
-    let cases: [(&str, &str, &[(&str, &str)]); 2] = [
+    let cases: [(&str, &str, Pairs); 2] = [
         (
             "k10-all-features.kicad_pro",
             include_str!("../../kicad-pcb/tests/boards/k10-all-features.kicad_pro"),

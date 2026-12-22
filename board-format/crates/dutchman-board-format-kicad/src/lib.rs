@@ -14,6 +14,7 @@ mod unused_layers;
 pub use project::{combine_notes, encode_project, encode_with_project};
 
 /// A staged artifact and the additional encode losses.
+#[derive(Debug)]
 pub struct Encoded {
     pub bytes: Vec<u8>,
     pub notes: Vec<Note>,

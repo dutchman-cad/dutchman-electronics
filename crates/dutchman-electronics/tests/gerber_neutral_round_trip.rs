@@ -104,8 +104,11 @@ fn trip(set: Set, target: Target) -> Trip {
     neutral_round_trip::trip(&label, read, target)
 }
 
+/// The name of a check, and the check.
+type Check<'a> = (&'a str, fn(&Trip));
+
 /// Runs the checks on every set, and names every set that fails and not only the first.
-fn every_set(target: Target, checks: &[(&str, fn(&Trip))]) {
+fn every_set(target: Target, checks: &[Check]) {
     let mut failed = Vec::new();
     for set in SETS {
         let name = format!("{} with drills {:?}", set.folder, set.drills);

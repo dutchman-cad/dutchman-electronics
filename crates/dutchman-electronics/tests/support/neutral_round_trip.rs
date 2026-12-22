@@ -1297,9 +1297,10 @@ impl Trip {
         let drawings = self.drawings(item);
         if drawings.first().is_some_and(|first| *first != i) {
             let path = format!("/copper/{i}");
-            let noted = self.notes.iter().any(|n| {
-                n.code == "target.intent_flattened" && n.field_paths.iter().any(|p| *p == path)
-            });
+            let noted = self
+                .notes
+                .iter()
+                .any(|n| n.code == "target.intent_flattened" && n.field_paths.contains(&path));
             assert!(noted, "{}: {path} has no note: {item:?}", self.label);
             return;
         }
