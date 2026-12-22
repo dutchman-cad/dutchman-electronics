@@ -262,3 +262,59 @@ fn a_pair_that_is_not_mutual_has_a_note() {
         "{note}"
     );
 }
+
+#[test]
+fn circuit_json_keeps_part_lines_in_board_coordinates() {
+    for name in ["small-board", "one-resistor-silkscreen"] {
+        let doc = converted(&read(name));
+        let encoded =
+            dutchman_board_format_tscircuit::encode(&doc, &Budget::default(), false).unwrap();
+        let elements: serde_json::Value = serde_json::from_slice(&encoded.bytes).unwrap();
+        for (id, graphic) in &board(&doc).graphics {
+            let path = format!("/boards/board/graphics/{id}");
+            let expected = graphic
+                .owner
+                .as_ref()
+                .map(|o| format!("board/{}", o.id))
+                .unwrap_or_default();
+            let written: Vec<_> = elements
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| {
+                    [
+                        "pcb_silkscreen_line_id",
+                        "pcb_silkscreen_path_id",
+                        "pcb_silkscreen_circle_id",
+                        "pcb_silkscreen_rect_id",
+                    ]
+                    .iter()
+                    .any(|key| {
+                        e.get(*key)
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|p| p == path || p.starts_with(&format!("{path}/")))
+                    })
+                })
+                .collect();
+            assert!(!written.is_empty(), "{name}: {path}");
+            for e in written {
+                assert_eq!(e["pcb_component_id"], expected);
+                if name == "one-resistor-silkscreen" && graphic.owner.is_some() {
+                    for (key, value) in [
+                        ("x1", 24.0),
+                        ("y1", 15.8),
+                        ("x2", 26.0),
+                        ("y2", 15.8),
+                        ("stroke_width", 0.15),
+                    ] {
+                        assert!((e[key].as_f64().unwrap() - value).abs() <= 0.001);
+                    }
+                }
+            }
+            assert!(!encoded
+                .notes
+                .iter()
+                .any(|n| n.field_paths.contains(&format!("{path}/owner"))));
+        }
+    }
+}

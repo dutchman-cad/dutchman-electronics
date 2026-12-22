@@ -896,5 +896,41 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(entry['reason'])
 
 
+class SilkPartTests(unittest.TestCase):
+    def compare(self, part):
+        source = [{'key': '/graphics/0', 'side': 'top', 'width': 0.15,
+                   'part': 'R1', 'circle': None, 'area': None,
+                   'lines': [{'points': [(24, 15.8), (26, 15.8)],
+                              'fields': ['/geometry/path/0']}]}]
+        elements = [
+            {'type': 'source_component', 'source_component_id': 's', 'name': 'R1'},
+            {'type': 'pcb_component', 'pcb_component_id': 'c', 'source_component_id': 's'},
+            {'type': 'pcb_silkscreen_line', 'pcb_component_id': part, 'layer': 'top',
+             'x1': 24, 'y1': 15.8, 'x2': 26, 'y2': 15.8, 'stroke_width': 0.15}]
+        return check.compare_silk(source, [], elements, check.Notes([], False))
+
+    def test_right_part(self):
+        self.assertEqual(self.compare('c').wrong, [])
+
+    def test_wrong_part(self):
+        self.assertTrue(any('in R2, expected R1' in s for s in self.compare('R2').wrong))
+
+    def test_no_part(self):
+        self.assertTrue(any('in no part, expected R1' in s for s in self.compare('').wrong))
+
+    def test_the_part_of_a_text_and_of_an_object_in_the_document(self):
+        board = source()
+        board['board']['components'] = [{'designator': 'R1', 'side': 'Top'}]
+        board['board']['layers'].append({'kind': 'Silkscreen', 'side': 'Top', 'position': None})
+        silk = len(board['board']['layers']) - 1
+        board['board']['texts'] = [{'layer': silk, 'content': 'A', 'height': 1.0, 'component': part,
+                                    'at': {'x': 1.0, 'y': 2.0}} for part in (0, None)]
+        self.assertEqual([t['part'] for t in check.source_board(board)['silk_texts']], ['R1', ''])
+        document = {'components': {'c': {'designator': 'R2'}}}
+        for owner, expected in ((None, ''), ({'kind': 'component', 'id': 'c'}, 'R2'),
+                                ({'kind': 'graphic', 'id': 'c'}, '')):
+            self.assertEqual(check.part_of(document, {'owner': owner}), expected)
+
+
 if __name__ == '__main__':
     unittest.main()

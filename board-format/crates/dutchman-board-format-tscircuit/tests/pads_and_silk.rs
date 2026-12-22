@@ -394,3 +394,44 @@ fn paste_is_written_in_the_shapes_we_have_seen() {
         assert!(noted(&notes, "target.feature_dropped", &lost));
     }
 }
+
+#[test]
+fn silkscreen_links_only_a_written_component() {
+    for mirror in [false, true] {
+        let (elements, notes) = written(|board| {
+            board["graphics"]["circle"]["owner"] = json!({"kind":"component","id":"c"});
+            board["components"]["c"]["placement"]["mirror"] = json!(mirror);
+        });
+        let circle = element(
+            &elements,
+            "pcb_silkscreen_circle_id",
+            "/boards/b/graphics/circle",
+        )
+        .unwrap();
+        assert_eq!(circle["pcb_component_id"], if mirror { "" } else { "b/c" });
+        assert_eq!(
+            noted(
+                &notes,
+                "target.feature_dropped",
+                "/boards/b/graphics/circle/owner"
+            ),
+            mirror
+        );
+    }
+}
+
+#[test]
+fn text_with_the_target_font_and_no_other_loss_has_no_note() {
+    let (_, notes) = written(|board| {
+        board["texts"] = json!({"label": {
+            "layer":"silk", "text":"R1", "position":{"x":24,"y":15.8},
+            "size":1, "rotation":0, "anchor":"center",
+            "font":{"type":"stroke","name":"tscircuit2024"},
+            "owner":{"kind":"component","id":"c"}
+        }});
+    });
+    assert!(!notes.iter().any(|n| n
+        .field_paths
+        .iter()
+        .any(|p| p.starts_with("/boards/b/texts/label"))));
+}

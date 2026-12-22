@@ -261,3 +261,23 @@ upload boards, or treat anonymous sample files as evidence. If forbidden materia
 is encountered, stop, delete fetched material, and record the incident in
 [the provenance log](../provenance-log.md). No forbidden material was used for
 this proposal. Permissive source reuse needs attribution and retained notices.
+
+Circuit JSON silkscreen ownership: we write the emitted component's ID on lines, paths,
+circles, rectangles, and texts. Other owners retain an encode loss note. Ownership does not
+move coordinates into the component frame: coordinates remain in the board frame. Our CC0
+one-resistor-silkscreen fixture places its owned line at (24, 15.8) to (26, 15.8) mm,
+width 0.150 mm (Altium test boards README.txt, lines 318–320); the writer test checks those
+same board coordinates. The small-board fixture checks R1, R2, and R3 ownership and free
+drawings. A text with no lost field gets no encode note; a stated different font gets a
+font loss note. An unstated font is not a lost field.
+
+| Field | Evidence (measured from vendored definitions) |
+| --- | --- |
+| Line component ID | third_party/circuit-json/src/pcb/pcb_silkscreen_line.ts:16, `pcb_component_id: z.string(),` |
+| Path component ID | third_party/circuit-json/src/pcb/pcb_silkscreen_path.ts:14, `pcb_component_id: z.string(),` |
+| Circle component ID | third_party/circuit-json/src/pcb/pcb_silkscreen_circle.ts:18, `pcb_component_id: z.string(),` |
+| Rectangle component ID | third_party/circuit-json/src/pcb/pcb_silkscreen_rect.ts:11, `pcb_component_id: z.string(),` |
+| Text component ID | third_party/circuit-json/src/pcb/pcb_silkscreen_text.ts:19–22, optional string, “Owning component, omitted for board- or group-level text” |
+
+The current Circuit JSON reader does not restore silkscreen owners, so this envelope
+preserves ownership in the written file, without claiming ownership round trips.

@@ -632,9 +632,31 @@ fn connectivity(
     }
     Ok(())
 }
+/// The components of the file, by their ID in the document. A drawing or text can only name one of
+/// these as its part; it keeps its board coordinates, because only the name is new.
+struct Parts<'b>(BTreeMap<&'b str, String>);
+
+impl<'b> Parts<'b> {
+    fn written(b: &'b Board, bid: &str, out: &[Value]) -> Parts<'b> {
+        let places = places(out, |e| {
+            e.get("pcb_component_id")
+                .filter(|_| e.get("type").and_then(Value::as_str) == Some("pcb_component"))
+        });
+        let ids = b
+            .components
+            .keys()
+            .map(|id| (id.as_str(), format!("{bid}/{id}")));
+        Parts(ids.filter(|(_, id)| places.contains_key(id)).collect())
+    }
+
+    fn of(&self, owner: Option<&ObjectRef>) -> Option<&str> {
+        let owner = owner.filter(|o| o.kind == ObjectKind::Component)?;
+        self.0.get(owner.id.as_str()).map(String::as_str)
+    }
+}
 fn text_elements(
     b: &Board,
-    bp: &str,
+    (bp, parts): (&str, &Parts),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
     growth: &mut Growth,
@@ -665,7 +687,8 @@ fn text_elements(
             Anchor::BottomCenter => "bottom_center",
             Anchor::BottomRight => "bottom_right",
         };
-        let mut e = json!({"type":kind,"pcb_component_id":"","font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
+        let owner = parts.of(t.owner.as_ref());
+        let mut e = json!({"type":kind,"pcb_component_id":owner.unwrap_or(""),"font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
         if let Some(fields) = e.as_object_mut() {
             fields.insert(format!("{kind}_id"), json!(path));
         }
@@ -674,12 +697,21 @@ fn text_elements(
             &serialized(t),
             &[
                 "text", "size", "layer", "anchor", "position", "rotation", "mirror", "knockout",
+                "owner", "font",
             ],
             &path,
             notes,
         );
-        // The target font is fixed, even when the source leaves its font unknown.
-        loss(notes, &format!("{path}/font"));
+        if t.owner.is_some() && owner.is_none() {
+            loss(notes, &format!("{path}/owner"));
+        }
+        // Only a stated, different font is lost.
+        if let Some(font) = &t.font {
+            if !matches!(font, FontRef::Stroke { name, namespace: None, version: None } if name == "tscircuit2024")
+            {
+                loss(notes, &format!("{path}/font"));
+            }
+        }
     }
     Ok(())
 }
@@ -1001,10 +1033,18 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         }
         areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
         areas::pours(&copper, bid, &mut out, &mut notes, &mut work, &mut growth)?;
-        silk::graphics(b, &bp, &mut out, &mut notes, &mut work, &mut growth)?;
+        let parts = Parts::written(b, bid, &out);
+        silk::graphics(
+            b,
+            (&bp, &parts),
+            &mut out,
+            &mut notes,
+            &mut work,
+            &mut growth,
+        )?;
         growth.check(&out, &notes)?;
         connectivity(b, bid, &mut out, &mut notes, &mut work, &mut growth)?;
-        text_elements(b, &bp, &mut out, &mut notes, &mut growth)?;
+        text_elements(b, (&bp, &parts), &mut out, &mut notes, &mut growth)?;
         growth.check(&out, &notes)?;
     }
     if strict
