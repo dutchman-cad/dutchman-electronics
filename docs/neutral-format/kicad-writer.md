@@ -15,8 +15,9 @@ and so on, then `B.Cu`. Tracks, vias, zones, copper regions, keepouts, and the s
 all use these names. An odd count, more than 32 layers, another side order, or a layer
 that is in the stack twice stays outside the envelope: we then write outer copper only,
 and note each inner track, each via, each inner area, and the stackup. The physical
-stackup is added only when every stratum has a known thickness. We preserve dielectric
-and outer solder mask thicknesses.
+stackup is added only when every stratum has a known thickness and the strata are in the
+order [our boards show](#order-of-the-physical-stack). We preserve dielectric and outer solder
+mask thicknesses.
 Copper table entries use canonical names and signal declarations; other copper
 purposes remain reported as losses. We leave dielectric type absent because the
 neutral model does not distinguish core from prepreg. Independent application
@@ -126,6 +127,22 @@ The neutral `four-layer-vias.json` example records these dimensions and the
 blind and buried dimensions from `via-tenting-spans.README.txt`.
 Readback tests compare positions, diameters, drills, layer names, and nets
 within 0.001 mm.
+
+## Order of the physical stack
+
+We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends with `B.Cu` and
+`B.Mask`, and has one dielectric between each two copper layers. Either mask may be missing.
+
+- Dielectrics that touch become one of the same total height, with `target.intent_flattened`
+  notes at the thickness of the first and at each of the others.
+- With a stratum in any other place we leave the physical stack out, with a note at that stratum.
+  The layer table and the nominal thickness stay.
+- The dielectrics are named `dielectric 1`, `dielectric 2`, and so on from the top. Their own
+  names, materials, and dielectric constants are not written; the note on the stackup covers them.
+
+| Written form | Measured |
+|---|---|
+| Mask, copper, and dielectric in this order, each with `thickness` | `k10-four-layer-stackup.kicad_pcb` |
 
 ## Layer numbers
 

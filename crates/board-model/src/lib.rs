@@ -1058,6 +1058,34 @@ pub struct Stack {
     pub part_plane: [f64; 2],
 }
 
+/// What a [`Stratum`] is made of, as far as the board needs to know.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StratumKind {
+    Copper,
+    /// A core, a prepreg, or any other insulating sheet.
+    Dielectric,
+    SolderMask,
+}
+
+/// One material sheet of the board, as the file states it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stratum {
+    pub kind: StratumKind,
+    /// The name the source file uses, e.g. "Dielectric 1".
+    pub name: String,
+    /// In mm, always more than zero.
+    pub thickness: f64,
+    /// The index in [`Board::layers`] of the copper layer that this sheet is. `None` for every
+    /// other kind.
+    pub layer: Option<usize>,
+    /// The material's name, when the file gives one.
+    pub material: Option<String>,
+    /// The relative permittivity (Dk), a number without a unit, when the file gives one.
+    pub dielectric_constant: Option<f64>,
+}
+
 /// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1129,6 +1157,11 @@ pub struct Board {
     /// `None` then means only that the file does not say. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub nets_stated: bool,
+    /// Every sheet the board is made of, from the top face down, with nothing left out between
+    /// two of them. Empty (the default) when the reader does not know all of them; a list with a
+    /// gap is never given. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub strata: Vec<Stratum>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

@@ -265,7 +265,9 @@ fn via_spans_and_types_follow_the_stack() {
     let board = &doc.boards["board"];
     let names: Vec<_> = {
         let stack = board.stackup.as_ref().unwrap();
-        let copper = stack.strata.iter().filter_map(|s| s.layer.as_ref());
+        let copper = (stack.strata.iter())
+            .filter_map(|s| s.layer.as_ref())
+            .filter(|id| board.layers[*id].kind == dutchman_board_model::LayerKind::Copper);
         copper
             .map(|id| board.layers[id].name.clone().unwrap())
             .collect()

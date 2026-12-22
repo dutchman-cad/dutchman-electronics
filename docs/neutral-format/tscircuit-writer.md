@@ -55,7 +55,9 @@ as approximations as described below.
 Unknown drill spans and plating never become through holes. When the nominal
 thickness is missing, we use the distance between the outer faces of the outer
 copper layers, with a `source.recovery_applied` note at `nominal_thickness`. When
-those faces are unknown too, we refuse a polygon board. Multiple boards refuse rather than becoming
+those faces are unknown too, we refuse a polygon board. The board element has a thickness, a
+material, and a number of layers, but no list of sheets. We write the thickness and the number of
+layers, and a note at `/stackup/strata` says that the sheets are left out. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express
 the omitted semantics. Designed zones and stale saved fills are not exported;
 the copper areas section covers current fills.

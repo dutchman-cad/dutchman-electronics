@@ -36,6 +36,33 @@ fn settings(item: &b::CopperItem) -> Option<Settings> {
     }
 }
 
+/// The first solder mask layer that the board lists on this side.
+fn listed(board: &b::Board, side: b::Side) -> Option<usize> {
+    let on_side = |l: &b::Layer| l.kind == b::LayerKind::SolderMask && l.side == Some(side);
+    board.layers.iter().position(on_side)
+}
+
+/// The ID of the solder mask layer on this side. A board that lists none gets one, the same that
+/// a drawn mask opening on this side gets.
+pub(crate) fn layer(
+    board: &b::Board,
+    side: b::Side,
+    out: &mut n::Board,
+) -> Result<String, Refusal> {
+    if let Some(j) = listed(board, side) {
+        return Ok(format!("layer-{j}"));
+    }
+    let id = format!("mask-{side:?}");
+    let layer = json!({
+        "attributes": {},
+        "kind": "solder_mask",
+        "side": if side == b::Side::Top { "top" } else { "bottom" },
+    });
+    let layer = serde_json::from_value(layer).map_err(invalid)?;
+    out.layers.insert(id.clone(), layer);
+    Ok(id)
+}
+
 /// The mask layers of the board, and how many items took the board's expansion.
 pub(crate) struct Masks {
     /// Layer IDs, top and bottom.
@@ -55,30 +82,14 @@ impl Masks {
             vias: 0,
         };
         for (i, (side, id)) in SIDES.into_iter().zip(&mut masks.layers).enumerate() {
-            let listed = board
-                .layers
-                .iter()
-                .position(|l| l.kind == b::LayerKind::SolderMask && l.side == Some(side));
-            if let Some(j) = listed {
-                *id = Some(format!("layer-{j}"));
-                continue;
-            }
+            let listed = listed(board, side).is_some();
             let needed = board.copper.iter().filter_map(settings).any(|(tent, own)| {
                 board.solder_mask_expansion.is_some()
                     || tent.get(i).is_some_and(Option::is_some)
                     || own.get(i).is_some_and(Option::is_some)
             });
-            if needed {
-                // The same layer that a drawn mask opening on this side gets.
-                let name = format!("mask-{side:?}");
-                let layer = json!({
-                    "attributes": {},
-                    "kind": "solder_mask",
-                    "side": if side == b::Side::Top { "top" } else { "bottom" },
-                });
-                let layer = serde_json::from_value(layer).map_err(invalid)?;
-                out.layers.insert(name.clone(), layer);
-                *id = Some(name);
+            if listed || needed {
+                *id = Some(layer(board, side, out)?);
             }
         }
         Ok(masks)
