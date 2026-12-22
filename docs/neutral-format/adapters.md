@@ -25,14 +25,15 @@ The command is unchanged. This is a limited milestone 2 envelope.
 | Components | Designator, nonempty value, footprint name, position, rotation, and side; bodies, height, source kind, and fitted state get encode-loss notes when present |
 | Variants | Outside this envelope: `target.feature_dropped` |
 | Free models, appearance, and board mask expansion | Outside this initial envelope: `target.feature_dropped` per populated field |
+| Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance` or `track_width`), with its source kind and scope as attributes. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. Only the [Altium reader](../altium-design-rules.md) supplies rules |
 | Reader notes | Decode notes: `source.unsupported_dropped` for dropped data; `legacy.unclassified` for other diagnostics |
 
 We split major arcs and full turns into two exact arcs of at most 180 degrees.
 Winding normalization reverses traversal without changing the curve carrier.
 We keep coordinates in millimeters and degrees, Y up, without recentering.
 IDs follow collection order; net IDs use the reader's explicit net names. We do
-not infer connectivity from touching geometry. Rules, designed pour boundaries,
-pad numbers, and reusable padstack definitions absent from the reader remain unknown.
+not infer connectivity from touching geometry. Net classes, differential pairs, designed pour
+boundaries, pad numbers, and reusable padstack definitions absent from the reader remain unknown.
 
 We test all committed Altium boards for conversion, validation, route counts,
 and via counts. The one-track board supplies independent README.txt checks for

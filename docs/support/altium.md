@@ -31,6 +31,9 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 | Flex and rigid-flex boards | Approximated | We read the board as one flat rigid board with nothing folded. Its thickness comes from one layer stack: that of the region locked in 3D, else the first stack, counting only that stack's own layers (`rigid-flex` reads 1.6 mm, `flex` 0.19 mm). A Degraded note names each region with its stack, thickness, and bend lines (angle, radius). The [flex tests][flex] check both boards. The file does not say whether a bend is shown folded. |
 | Mechanical-layer drawing objects | Noted and left out | We count and name omitted objects on the tested mechanical layers. The [mechanical tests][mechanical] also document the paired component-outline cases we do retain. |
 | Keepout objects | Noted and left out | We report these as placement/routing rules, not copper. [Keepout tests][holes] verify both the Keep-Out layer and object flags. |
+| Track width and clearance rules | Read exactly | We keep every rule with its name, kind, scopes, priority, and fields as written, and read these two kinds' values for all objects ([rule tests][rules], within 0.001 mm). |
+| Other design rules and narrower scopes | Noted and left out | They stay as written in the neutral document, with a note. No test board records the size of a via rule, the width or gap of a differential pair rule, or a scope by net or class; [design rules](../altium-design-rules.md) names the boards we need. |
+| Differential pairs | Noted and left out | A board that has some gets a note with their number. No test board has one. |
 | Dimensions | Noted and left out | We report a populated dimensions stream as unread. The [reader's unread-stream inventory][reader] records this limit; no dimensional annotation rendering is claimed. |
 
 [comparison]: ../altium-step-comparison.md
@@ -53,6 +56,7 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 [variants]: ../../crates/altium-pcbdoc/tests/variants.rs
 [mechanical]: ../../crates/altium-pcbdoc/tests/mechanical.rs
 [flex]: ../../crates/altium-pcbdoc/tests/flex_boards.rs
+[rules]: ../../crates/altium-pcbdoc/tests/design_rules.rs
 [reader]: ../../crates/altium-pcbdoc/src/lib.rs
 
 We count each via on every copper layer of its resolved span, including through,
@@ -114,7 +118,8 @@ mean every fixture triggers every note. Code paths below are in
 | EmbeddedFonts6 | Read in part | fonts::read | Used embedded fonts. Missing, unusable, or unembedded fonts and count mismatches receive notes; unused embedded fonts are not handed over. |
 | Models; ModelsNoEmbed | Read in part | models::attach, models::unpack | Model metadata, linked names, and numbered embedded asset streams. Missing or unusable assets and unaccepted non-STEP content receive notes. |
 | Nets6 | Read in part | Altium::read_mapped, components::text_records | NAME resolves copper net indices. Other net properties are not retained; no per-field loss note is emitted here. |
-| Rules6 | Read in part | mask::expansion, planes::rules | Board-wide mask expansion and supported plane rules. Narrower mask scopes and unsupported plane scopes receive notes. Other rule kinds are not retained; no general rule-loss note is emitted. |
+| Rules6 | Read in part | rules::read, mask::expansion, planes::rules | Every rule's name, kind, scopes, priority, and fields as written; values of track width and clearance rules; board-wide mask expansion and supported plane rules. Narrower mask scopes and unsupported plane scopes receive notes. The neutral conversion notes every rule without a neutral form; reading a board adds no general note. See [design rules](../altium-design-rules.md). |
+| DifferentialPairs6 | Noted as dropped | rules::pairs_note | Records get a Dropped note with the count from the Header stream. Our fixtures have none, so no field layout is established. |
 | BoardRegions | Read in part | flex::read, flex::note | Regions, stacks, and bend descriptions are reported as degraded: the board remains flat and uses one stack. |
 | Dimensions6 | Noted as dropped | NOT_READ_YET in lib.rs | A nonempty Data stream gets a Dropped note. Our fixtures have only empty Data streams, so no dimension layout or rendering is established. |
 
@@ -133,7 +138,6 @@ fields or established that they contain additional geometry.
 | Coordinates6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
 | CustomShapes | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
 | Design Rule Checker Options6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
-| DifferentialPairs6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
 | DrillManager | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
 | EmbeddedBoards6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
 | Embeddeds6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
