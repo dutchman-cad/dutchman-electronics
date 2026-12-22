@@ -447,12 +447,45 @@ pub fn polygon_self_intersects(points: &[Point]) -> bool {
     crosses_itself(points, &mut meter).unwrap_or(true)
 }
 
-/// Whether a closed polygon crosses itself. Edges are compared in order of their left ends, so
-/// only edges that share a range of X are compared, and each comparison is metered.
-pub(crate) fn crosses_itself(
+/// Where the segments `a` to `b` and `c` to `d`, which cross, meet.
+fn meeting_point(a: Point, b: Point, c: Point, d: Point) -> Point {
+    let (before, after) = (cross(c, d, a), cross(c, d, b));
+    let t = before / (before - after);
+    Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+}
+
+/// Whether the closed contour of these sampled points crosses itself.
+///
+/// The samples end where the last curve ends, which is the first point again. Rounding or a gap
+/// within `tolerance` can move that repeated point a little, and the short edge between the two
+/// then seems to cross its neighbors. So a crossing counts only when it is there without the
+/// repeated point too.
+pub(crate) fn contour_crosses_itself(
     points: &[Point],
+    tolerance: f64,
     meter: &mut WorkMeter,
 ) -> Result<bool, BudgetExceeded> {
+    if !crosses_itself(points, meter)? {
+        return Ok(false);
+    }
+    match (points.first(), points.split_last()) {
+        (Some(first), Some((last, open))) if first.distance(*last) <= tolerance => {
+            crosses_itself(open, meter)
+        }
+        _ => Ok(true),
+    }
+}
+
+fn crosses_itself(points: &[Point], meter: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
+    Ok(crossing_place(points, meter)?.is_some())
+}
+
+/// A place where a closed polygon crosses itself. Edges are compared in order of their left ends,
+/// so only edges that share a range of X are compared, and each comparison is metered.
+pub fn crossing_place(
+    points: &[Point],
+    meter: &mut WorkMeter,
+) -> Result<Option<Point>, BudgetExceeded> {
     struct Edge {
         number: usize,
         a: Point,
@@ -487,9 +520,9 @@ pub(crate) fn crosses_itself(
             // Neighbors share a corner, and so do the last edge and the first.
             let apart = one.number.abs_diff(other.number);
             if apart > 1 && apart + 1 < n && segments_cross(one.a, one.b, other.a, other.b) {
-                return Ok(true);
+                return Ok(Some(meeting_point(one.a, one.b, other.a, other.b)));
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }

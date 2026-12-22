@@ -6,7 +6,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, vias, and saved zone fills keep their explicit net names. Missing net links remain unspecified. See the [net regressions](../../crates/kicad-pcb/tests/boards.rs). |
+| Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, vias, and saved zone fills keep their explicit net names. Missing net links remain unspecified, except on KiCad 10 boards where only pads and zones lack one: [those are on no net](../neutral-format/adapters.md#copper-on-no-net). See the [net regressions](../../crates/kicad-pcb/tests/boards.rs). |
 | Board outline and cutouts | Read exactly | We retain line and circular geometry. The [edge-opening derivation][edges] covers exact subtraction at the board edge, including slots. This does not establish a worst difference for every outline. |
 | Round holes and oval drills | Read exactly | We retain centers, widths, lengths, rotation, and plating flags. The [drill tests][drills] check the known board values within 0.001 mm; this is a test tolerance. |
 | Tracks, arcs, and ordinary pads | Approximated | Saved shapes become copper solids. Curves use a 0.0005 mm chord limit, which is an algorithm limit. No measured bound now. Custom-pad exceptions are below. |

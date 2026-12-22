@@ -39,7 +39,7 @@ The README already records bytes 5..7 as this reference for hatched pour tracks.
 The saved solid regions show the same reference, including both board faces.
 
 When a region has no direct net, the reader takes `NET` from its referenced
-polygon and resolves that index through `/Nets6/Data`. An absent `NET` stays
+polygon and resolves that index through `/Nets6/Data`. An absent `NET` is no net and stays
 `None`. Broken references produce a note and leave the region without a net.
 A direct net takes precedence over a polygon reference.
 

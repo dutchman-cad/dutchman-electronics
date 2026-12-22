@@ -67,7 +67,8 @@ A closed contour has continuous endpoints within its declared tolerance. A regio
 has an outer contour and explicit hole contours; canonical winding is outer
 counterclockwise, holes clockwise in the region's local XY frame. Multiple
 islands are separate regions. Self-intersections require an explicit fill rule;
-ambiguous board boundaries are invalid, not repaired by guessing.
+ambiguous board boundaries are invalid, not repaired by guessing. An end that misses the start by
+no more than the tolerance is not a self-intersection.
 
 The board boundary is a set of material regions with cutouts, independent of
 artwork on outline layers. Drills are separate operations and must not be counted

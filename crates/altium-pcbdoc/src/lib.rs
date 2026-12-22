@@ -483,6 +483,8 @@ impl InputFormat for Altium {
             .find(|s| s.path == "/DifferentialPairs6/Data")
             .map_or(0, |s| s.len);
         notes.extend(rules::pairs_note(pairs_header.as_deref(), pairs_len));
+        // Copper mapped from another layer (artwork) has no net of its own.
+        let nets_stated = mapping.0.is_empty() && layers.nets_stated();
         Ok(ReadOutcome {
             board: Board {
                 outline: shape.outline,
@@ -497,6 +499,7 @@ impl InputFormat for Altium {
                 appearance,
                 solder_mask_expansion,
                 design_rules,
+                nets_stated,
                 ..Board::default()
             },
             notes,

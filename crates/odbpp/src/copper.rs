@@ -544,6 +544,8 @@ pub(super) struct Nets {
     layers: Vec<String>,
     names: Vec<String>,
     by_feature: BTreeMap<(usize, usize), usize>,
+    /// The features listed under `NET $NONE$`: the file says they are on no net.
+    none: BTreeSet<(usize, usize)>,
 }
 
 impl Nets {
@@ -552,6 +554,16 @@ impl Nets {
         let net = self.by_feature.get(&(at, feature))?;
         self.names.get(*net).cloned()
     }
+
+    /// Whether the file says which net this feature is on, or that it is on none.
+    fn states(&self, layer_folder: &str, feature: usize) -> bool {
+        self.layers
+            .iter()
+            .position(|l| l == layer_folder)
+            .is_some_and(|at| {
+                self.by_feature.contains_key(&(at, feature)) || self.none.contains(&(at, feature))
+            })
+    }
 }
 
 /// Reads the `LYR`, `NET` and `FID C` lines of `eda/data`. A net named `$NONE$` is no net.
@@ -559,6 +571,7 @@ pub(super) fn parse_nets(bytes: &[u8]) -> Result<Nets, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "eda/data")?;
     let mut nets = Nets::default();
     let mut current: Option<usize> = None;
+    let mut on_none = false;
     for line in all {
         if line.starts_with('#') {
             continue;
@@ -568,7 +581,8 @@ pub(super) fn parse_nets(bytes: &[u8]) -> Result<Nets, ReadError> {
             Some("LYR") => nets.layers = words.map(str::to_string).collect(),
             Some("NET") => {
                 let name = line.strip_prefix("NET").unwrap_or("").trim();
-                current = if name.is_empty() || name == "$NONE$" {
+                on_none = name == "$NONE$";
+                current = if name.is_empty() || on_none {
                     None
                 } else if nets.names.len() >= MAX_NET_FEATURES {
                     return Err(bad("eda/data has too many nets"));
@@ -590,6 +604,9 @@ pub(super) fn parse_nets(bytes: &[u8]) -> Result<Nets, ReadError> {
                         return Err(bad("eda/data has too many net features"));
                     }
                     nets.by_feature.insert((layer, feature), net);
+                } else if on_none && nets.none.len() < MAX_NET_FEATURES {
+                    // Past the cap a feature only counts as one whose net is not known.
+                    nets.none.insert((layer, feature));
                 }
             }
             _ => {}
@@ -656,6 +673,8 @@ pub(super) fn read(
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut symbols: BTreeSet<String> = BTreeSet::new();
     let (mut unmarked, mut unplaced) = (0usize, 0usize);
+    // Whether `eda/data` says of every piece of copper which net it is on.
+    let mut nets_stated = true;
     for signal in job.signals() {
         let Some(path) = layer_path(step, &signal.name, "features") else {
             continue;
@@ -678,6 +697,7 @@ pub(super) fn read(
         let folder = folder_name(&signal.name).unwrap_or_default();
         for (feature, shape) in layer.found {
             let pin = owners.get(&(folder.clone(), feature));
+            nets_stated &= nets.states(&folder, feature);
             board.copper.push(match shape {
                 // Rings are only read on silkscreen layers.
                 Shape::Ring { .. } => continue,
@@ -747,12 +767,14 @@ pub(super) fn read(
         symbols.extend(layer.symbols);
         via_pads.total = via_pads.total.saturating_add(layer.counts.vias);
         for (feature, at, d) in layer.via_pads {
+            nets_stated &= nets.states(&folder, feature);
             via_pads
                 .round
                 .push((index, at, d, nets.of(&folder, feature)));
         }
         unmarked = unmarked.saturating_add(layer.unmarked);
     }
+    board.nets_stated = nets_stated;
     if unplaced > 0 {
         notes.push(note(
             Severity::Warning,

@@ -55,8 +55,9 @@ must agree within one step, 0.00254 mm.
 
 The writer also puts one note on every nonempty collection of a board, such as
 `/boards/board/vias`, whatever happened to its members. That note names no object, so it explains
-no single difference. A pad whose net is unknown in the source is written without a net. That
-is not the same statement, so the cell is `noted`, not `right`.
+no single difference. A pad on no net is written without a net, and the cell is `right` when
+KiCad agrees. A pad whose net is unknown in the source is written the same way. That is not the
+same statement, so the cell is `noted`, not `right`.
 
 The check fails only when KiCad cannot load a board (exit code 1) or when the check itself breaks
 (exit code 2), for example on a line it does not know. Wrong cells are results.

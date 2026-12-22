@@ -1,0 +1,449 @@
+//! A contour that crosses itself, as the simple contours it is made of.
+//!
+//! We cut the contour at every place it meets itself and close a loop each time it comes back to
+//! such a place. The loops follow the same curves in the same direction, so together they go
+//! around every point as often as the contour did. A loop that encloses nothing, like the step
+//! back of a few micrometers that rounding leaves at a corner, is left out.
+//!
+//! What a contour that crosses itself encloses depends on a fill rule, and the source gives none.
+//! Where the contour goes around no point more than once, the even-odd rule and the nonzero rule
+//! enclose the same area, so the answer is known without one: a figure eight is two areas. Where
+//! it goes around a point twice, the two rules differ, and we do not choose.
+use super::*;
+
+/// The most places at which one contour may meet itself. Beyond it we do not take it apart.
+const MAX_PLACES: usize = 1000;
+/// The equal parts an arc is cut into where only its sampled points cross.
+const ARC_PARTS: u32 = 8;
+
+pub(crate) enum Untangled {
+    /// What the contour encloses under either fill rule.
+    Areas {
+        /// Outer contours, which run counterclockwise, each with its holes, which run clockwise.
+        areas: Vec<(n::Path, Vec<n::Path>)>,
+        /// How many loops and edges that enclose nothing were left out.
+        left_out: usize,
+        /// The first place where the contour crosses itself. `None` when only the points
+        /// sampled along its arcs do.
+        place: Option<Point>,
+    },
+    /// The contour goes around some of its area more than once; it crosses itself here.
+    Unclear(Point),
+}
+
+/// The edges of a path of whole lines and arcs. `None` for any other curve.
+fn edges_of(path: &[n::CurveUse]) -> Option<Vec<Edge>> {
+    let here = |p: n::Point| Point { x: p.x, y: p.y };
+    path.iter()
+        .map(|part| {
+            let edge = match part.curve {
+                n::Curve::Line { start, end } => Edge::Line {
+                    from: here(start),
+                    to: here(end),
+                },
+                n::Curve::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep,
+                } => Edge::Arc {
+                    center: here(center),
+                    radius,
+                    start: start_angle,
+                    sweep,
+                },
+                _ => return None,
+            };
+            if part.interval.is_some() || !edge.length().is_finite() {
+                return None;
+            }
+            Some(if part.reversed { edge.reversed() } else { edge })
+        })
+        .collect()
+}
+
+/// A path of lines and arcs as a reader's contour. `None` for any other curve.
+pub(crate) fn contour_of(path: &[n::CurveUse]) -> Option<Contour> {
+    edges_of(path).map(|edges| drawn(&edges))
+}
+
+fn path_of(edges: &[Edge]) -> n::Path {
+    edges
+        .iter()
+        .map(|edge| {
+            n::CurveUse::new(match *edge {
+                Edge::Line { from, to } => n::Curve::Line {
+                    start: crate::point(from),
+                    end: crate::point(to),
+                },
+                Edge::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => n::Curve::Arc {
+                    center: crate::point(center),
+                    radius,
+                    start_angle: start,
+                    sweep,
+                },
+            })
+        })
+        .collect()
+}
+
+fn turned(edges: &[Edge]) -> Vec<Edge> {
+    edges.iter().rev().map(Edge::reversed).collect()
+}
+
+/// Twice the area of a loop, measured from its first point. A gap at a joint, which the readers
+/// allow up to their tolerance, then counts for next to nothing.
+fn loop_area(edges: &[Edge]) -> f64 {
+    let origin = edges.first().map(|e| e.at(0.0));
+    origin.map_or(0.0, |o| edges.iter().map(|e| e.twice_area_from(o)).sum())
+}
+
+/// Whether a loop encloses nothing: it is no wider than [`MEET`] on average. That is four steps
+/// of the finest grid our readers know, 1/10000 mil.
+fn encloses_nothing(edges: &[Edge]) -> bool {
+    loop_area(edges).abs() <= MEET * edges.iter().map(Edge::length).sum::<f64>()
+}
+
+/// The places where the edges of a contour meet, besides the joints between neighbors, and where
+/// each edge is cut. `None` when there are too many of them.
+#[allow(clippy::type_complexity)]
+fn places_of(
+    edges: &[Edge],
+    work: &mut WorkMeter,
+) -> Result<Option<(Vec<Point>, Vec<Vec<f64>>)>, BudgetExceeded> {
+    let index = BoxIndex::new(edges.iter().map(|e| boxed(e.bounds())));
+    let mut places: Vec<Point> = Vec::new();
+    let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); edges.len()];
+    for (i, e) in edges.iter().enumerate() {
+        for j in index.near(&boxed(e.bounds()), work)? {
+            let Some(f) = edges.get(j).filter(|_| j > i) else {
+                continue;
+            };
+            let joints = [
+                (j == i + 1).then(|| e.at(1.0)),
+                (i == 0 && j + 1 == edges.len()).then(|| e.at(0.0)),
+            ];
+            for p in meeting_points(e, f) {
+                if joints.iter().flatten().any(|q| gap(*q, p) <= MEET) {
+                    continue;
+                }
+                work.spend(places.len() as u64 + 1)?;
+                if !places.iter().any(|q| gap(*q, p) <= MEET) {
+                    if places.len() >= MAX_PLACES {
+                        return Ok(None);
+                    }
+                    places.push(p);
+                }
+                for (which, edge) in [(i, e), (j, f)] {
+                    if let (Some(t), Some(list)) = (edge.locate(p), cuts.get_mut(which)) {
+                        list.push(t);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Some((places, cuts)))
+}
+
+/// The loops of a contour, each closed at the place where it comes back to itself.
+fn loops_of(
+    pieces: Vec<Edge>,
+    places: &[Point],
+    work: &mut WorkMeter,
+) -> Result<Vec<Vec<Edge>>, BudgetExceeded> {
+    let mut loops: Vec<Vec<Edge>> = Vec::new();
+    // The way since the start, and the place each piece starts at, if it is one.
+    let mut open: Vec<(Option<usize>, Edge)> = Vec::new();
+    for piece in pieces {
+        work.spend(places.len() as u64)?;
+        let start = piece.at(0.0);
+        let place = places.iter().position(|q| gap(*q, start) <= MEET);
+        if place.is_some() {
+            work.spend(open.len() as u64)?;
+            if let Some(back) = open.iter().position(|(p, _)| *p == place) {
+                let closed = open.split_off(back);
+                loops.push(closed.into_iter().map(|(_, e)| e).collect());
+            }
+        }
+        open.push((place, piece));
+    }
+    loops.push(open.into_iter().map(|(_, e)| e).collect());
+    Ok(loops)
+}
+
+/// How often all loops together go around the points just left of the longest edge of loop `own`,
+/// counterclockwise positive, and the middle of that edge. On its right it is one less.
+fn turns_left_of(
+    loops: &[Vec<Edge>],
+    own: usize,
+    work: &mut WorkMeter,
+) -> Result<Option<f64>, BudgetExceeded> {
+    let longest = loops.get(own).and_then(|edges| {
+        let sized = edges.iter().enumerate();
+        sized.max_by(|a, b| a.1.length().total_cmp(&b.1.length()))
+    });
+    let Some((which, edge)) = longest else {
+        return Ok(None);
+    };
+    let middle = edge.at(0.5);
+    // Seen from its left side, the edge itself runs counterclockwise.
+    let mut angle = edge.angle_from(middle).rem_euclid(TAU);
+    for (i, edges) in loops.iter().enumerate() {
+        work.spend(edges.len() as u64)?;
+        let next = edges.iter().cycle().skip(1);
+        for (k, (e, f)) in edges.iter().zip(next).enumerate() {
+            if (i, k) != (own, which) {
+                angle += e.angle_from(middle);
+            }
+            let joint = Edge::Line {
+                from: e.at(1.0),
+                to: f.at(0.0),
+            };
+            if joint.length() > 0.0 {
+                angle += joint.angle_from(middle);
+            }
+        }
+    }
+    Ok(Some((angle / TAU).round()))
+}
+
+/// Takes a closed contour that crosses itself apart. `None` when we cannot: it has other curves
+/// than lines and arcs, a number that is not finite, only edges that are too short, or too many
+/// crossings.
+pub(crate) fn untangle(
+    path: &[n::CurveUse],
+    work: &mut WorkMeter,
+) -> Result<Option<Untangled>, BudgetExceeded> {
+    let Some(mut edges) = edges_of(path) else {
+        return Ok(None);
+    };
+    let all = edges.len();
+    edges.retain(|e| e.length() > MEET);
+    let mut left_out = all.saturating_sub(edges.len());
+    let Some(start) = edges.first().map(|e| e.at(0.0)) else {
+        return Ok(None);
+    };
+    let Some((places, mut cuts)) = places_of(&edges, work)? else {
+        return Ok(None);
+    };
+    if places.is_empty() {
+        // The curves do not cross. Validation compares sampled points, and the straight lines
+        // between those of a long arc can cross a curve close by. More points settle that.
+        let mut finer: Vec<Edge> = Vec::new();
+        for edge in &edges {
+            match edge {
+                Edge::Line { .. } => finer.push(*edge),
+                Edge::Arc { .. } => finer.extend((0..ARC_PARTS).map(|i| {
+                    let part = |i: u32| f64::from(i) / f64::from(ARC_PARTS);
+                    edge.part(part(i), part(i + 1))
+                })),
+            }
+        }
+        if loop_area(&finer) < 0.0 {
+            finer = turned(&finer);
+        }
+        return Ok(Some(Untangled::Areas {
+            areas: vec![(path_of(&finer), Vec::new())],
+            left_out,
+            place: None,
+        }));
+    }
+    let mut pieces = Vec::new();
+    for (edge, cuts) in edges.iter().zip(&mut cuts) {
+        pieces.extend(parts(edge, cuts));
+    }
+    let mut loops = loops_of(pieces, &places, work)?;
+    // The first loop to close did so at a crossing.
+    let first = loops.first().and_then(|edges| edges.first());
+    let place = first.map_or(start, |e| e.at(0.0));
+    let all = loops.len();
+    loops.retain(|edges| !encloses_nothing(edges));
+    left_out = left_out.saturating_add(all.saturating_sub(loops.len()));
+    let mut sized = Vec::new();
+    for (i, edges) in loops.iter().enumerate() {
+        // The area is on the left of an edge or on its right, and nothing on the other side.
+        let edges = match turns_left_of(&loops, i, work)? {
+            Some(1.0) => edges.clone(),
+            Some(0.0) => turned(edges),
+            _ => return Ok(Some(Untangled::Unclear(place))),
+        };
+        sized.push((loop_area(&edges), edges));
+    }
+    Ok(nested(sized, work)?.map(|areas| Untangled::Areas {
+        areas: areas
+            .iter()
+            .map(|(outer, holes)| (path_of(outer), holes.iter().map(|h| path_of(h)).collect()))
+            .collect(),
+        left_out,
+        place: Some(place),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::unreachable
+    )]
+    use super::*;
+
+    fn p(x: f64, y: f64) -> Point {
+        Point { x, y }
+    }
+
+    fn closed(corners: &[(f64, f64)]) -> n::Path {
+        let next = corners.iter().cycle().skip(1);
+        let edges: Vec<Edge> = corners
+            .iter()
+            .zip(next)
+            .map(|(a, b)| Edge::Line {
+                from: p(a.0, a.1),
+                to: p(b.0, b.1),
+            })
+            .collect();
+        path_of(&edges)
+    }
+
+    fn apart(path: &[n::CurveUse]) -> Option<Untangled> {
+        let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+        untangle(path, &mut work).unwrap()
+    }
+
+    fn area(path: &[n::CurveUse]) -> f64 {
+        loop_area(&edges_of(path).unwrap()) / 2.0
+    }
+
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() <= 1e-6, "{a} != {b}");
+    }
+
+    #[test]
+    fn a_figure_eight_is_two_areas() {
+        let eight = closed(&[(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)]);
+        let Some(Untangled::Areas {
+            areas,
+            left_out,
+            place,
+        }) = apart(&eight)
+        else {
+            panic!("no areas");
+        };
+        assert_eq!((areas.len(), left_out), (2, 0));
+        for (outer, holes) in &areas {
+            near(area(outer), 4.0);
+            assert!(holes.is_empty());
+        }
+        assert!(place.is_some_and(|at| gap(at, p(2.0, 2.0)) <= 1e-6));
+    }
+
+    #[test]
+    fn a_contour_that_goes_around_twice_is_unclear() {
+        // The square from (2, 2) to (3, 3) is inside both turns.
+        let twice = closed(&[
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 3.0),
+            (2.0, 3.0),
+            (2.0, 2.0),
+            (3.0, 2.0),
+            (3.0, 4.0),
+            (0.0, 4.0),
+        ]);
+        let Some(Untangled::Unclear(place)) = apart(&twice) else {
+            panic!("not unclear");
+        };
+        assert!(gap(place, p(3.0, 3.0)) <= 1e-6, "{place:?}");
+    }
+
+    #[test]
+    fn a_step_back_at_a_corner_is_left_out() {
+        // The bottom edge overshoots its corner by 0.004 mm and steps back.
+        let step = closed(&[
+            (0.0, 0.0),
+            (10.004, 0.0),
+            (10.0, 0.000004),
+            (10.0, -0.000001),
+            (10.0, 5.0),
+            (0.0, 5.0),
+        ]);
+        let Some(Untangled::Areas {
+            areas, left_out, ..
+        }) = apart(&step)
+        else {
+            panic!("no areas");
+        };
+        assert_eq!(areas.len(), 1);
+        assert!(left_out > 0);
+        assert!((area(&areas[0].0) - 50.0).abs() <= 1e-4);
+    }
+
+    #[test]
+    fn a_loop_that_runs_the_other_way_inside_is_a_hole() {
+        // A square with a smaller one inside, joined along one line that runs in and out.
+        let bridge = closed(&[
+            (0.0, 0.0),
+            (6.0, 0.0),
+            (6.0, 6.0),
+            (0.0, 6.0),
+            (0.0, 0.0),
+            (2.0, 2.0),
+            (2.0, 4.0),
+            (4.0, 4.0),
+            (4.0, 2.0),
+            (2.0, 2.0),
+        ]);
+        let Some(Untangled::Areas { areas, .. }) = apart(&bridge) else {
+            panic!("no areas");
+        };
+        assert_eq!(areas.len(), 1);
+        near(area(&areas[0].0), 36.0);
+        assert_eq!(areas[0].1.len(), 1);
+        near(area(&areas[0].1[0]), -4.0);
+    }
+
+    #[test]
+    fn arcs_stay_exact() {
+        // Two half circles of radius 1 about (0, 0) and (2, 0), joined into an eight.
+        let half = |x: f64, start: f64, sweep: f64| Edge::Arc {
+            center: p(x, 0.0),
+            radius: 1.0,
+            start,
+            sweep,
+        };
+        let eight = path_of(&[
+            half(0.0, 0.0, 180.0),
+            half(0.0, 180.0, 180.0),
+            half(2.0, 180.0, -180.0),
+            half(2.0, 0.0, -180.0),
+        ]);
+        let Some(Untangled::Areas { areas, .. }) = apart(&eight) else {
+            panic!("no areas");
+        };
+        assert_eq!(areas.len(), 2);
+        for (outer, _) in &areas {
+            near(area(outer), PI);
+            for part in outer {
+                assert!(matches!(part.curve, n::Curve::Arc { radius, .. } if radius == 1.0));
+            }
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_taken_apart_is_left_alone() {
+        assert!(apart(&[]).is_none());
+        assert!(apart(&closed(&[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)])).is_none());
+        let circle = n::Curve::Circle {
+            center: n::Point::default(),
+            radius: 1.0,
+        };
+        assert!(apart(&[n::CurveUse::new(circle)]).is_none());
+    }
+}

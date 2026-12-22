@@ -94,7 +94,7 @@ pub(super) fn via(
         return false;
     };
     out.push(element);
-    if !matches!(via.net, NetRef::Net { .. }) {
+    if matches!(via.net, NetRef::Unknown) {
         loss(notes, &format!("{path}/net"));
     }
     // The element says how far the drill goes, not how it is made.

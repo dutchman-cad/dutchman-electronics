@@ -11,6 +11,9 @@ use dutchman_board_model::{self as n, BoxIndex};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+mod untangle;
+pub(crate) use untangle::{contour_of, untangle, Untangled};
+
 /// Millimeters: points and edges this close are the same.
 const SAME: f64 = 1e-6;
 /// Millimeters: the pieces that meet at one crossing were cut at points this close.
@@ -201,8 +204,13 @@ impl Edge {
 
     /// Twice the area between this edge and the origin, counterclockwise positive.
     fn twice_area(&self) -> f64 {
+        self.twice_area_from(Point { x: 0.0, y: 0.0 })
+    }
+
+    /// Twice the area between this edge and `o`, counterclockwise positive.
+    fn twice_area_from(&self, o: Point) -> f64 {
         let (a, b) = (self.at(0.0), self.at(1.0));
-        let chord = a.x * b.y - b.x * a.y;
+        let chord = (a.x - o.x) * (b.y - o.y) - (b.x - o.x) * (a.y - o.y);
         match *self {
             Edge::Line { .. } => chord,
             Edge::Arc { radius, sweep, .. } => {
@@ -616,23 +624,12 @@ fn cut(
         changed = true;
         let start = pieces.len();
         for (edge, cuts) in ring.edges.iter().zip(cuts) {
-            cuts.sort_by(f64::total_cmp);
-            let mut from = 0.0;
-            for t in cuts.iter().copied().chain([1.0]) {
-                let part = edge.part(from, t);
-                let rest = edge.part(t, 1.0);
-                // The last part takes whatever is left, however short.
-                if t < 1.0 && (part.length() <= SAME || rest.length() <= SAME) {
-                    continue;
-                }
-                if part.length() > 0.0 {
-                    pieces.push(Piece {
-                        kept: borders_copper(area, i, &part, work)?,
-                        edge: part,
-                        next: pieces.len() + 1,
-                    });
-                }
-                from = t;
+            for part in parts(edge, cuts) {
+                pieces.push(Piece {
+                    kept: borders_copper(area, i, &part, work)?,
+                    edge: part,
+                    next: pieces.len() + 1,
+                });
             }
         }
         if let Some(last) = pieces.last_mut() {
@@ -642,6 +639,26 @@ fn cut(
     Ok(changed.then_some((loops, pieces)))
 }
 
+/// An edge cut at the given places along it, from 0 to 1.
+fn parts(edge: &Edge, cuts: &mut [f64]) -> Vec<Edge> {
+    cuts.sort_by(f64::total_cmp);
+    let mut parts = Vec::new();
+    let mut from = 0.0;
+    for t in cuts.iter().copied().chain([1.0]) {
+        let part = edge.part(from, t);
+        let rest = edge.part(t, 1.0);
+        // The last part takes whatever is left, however short.
+        if t < 1.0 && (part.length() <= SAME || rest.length() <= SAME) {
+            continue;
+        }
+        if part.length() > 0.0 {
+            parts.push(part);
+        }
+        from = t;
+    }
+    parts
+}
+
 /// Closed contours as areas with their holes, the largest first. `None` when a hole has no
 /// area around it, or no area is left.
 fn areas(
@@ -649,13 +666,31 @@ fn areas(
     work: &mut WorkMeter,
 ) -> Result<Option<Vec<Area>>, BudgetExceeded> {
     // Contours without an area are what is left of two holes that only touch.
-    let mut sized: Vec<(f64, Vec<Edge>)> = loops
+    let sized = loops
         .map(|edges| (twice_area(&edges), edges))
         .filter(|(area, _)| area.abs() > SAME * SAME)
         .collect();
+    let found = nested(sized, work)?.filter(|areas| !areas.is_empty());
+    Ok(found.map(|areas| {
+        areas
+            .into_iter()
+            .map(|(edges, holes)| (drawn(&edges), holes.iter().map(|h| drawn(h)).collect()))
+            .collect()
+    }))
+}
+
+/// The edges of one area: its outer contour and the holes in it.
+type Loops = (Vec<Edge>, Vec<Vec<Edge>>);
+
+/// Gives each hole to the area it was cut from. Each contour comes with twice its area, which is
+/// negative for a hole. `None` when a hole has no area around it.
+fn nested(
+    mut sized: Vec<(f64, Vec<Edge>)>,
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Loops>>, BudgetExceeded> {
     sized.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (outer, inner): (Vec<_>, Vec<_>) = sized.into_iter().partition(|(area, _)| *area > 0.0);
-    let mut areas: Vec<(Vec<Edge>, Vec<Contour>)> = outer
+    let mut areas: Vec<Loops> = outer
         .into_iter()
         .map(|(_, edges)| (edges, Vec::new()))
         .collect();
@@ -681,14 +716,9 @@ fn areas(
         let Some((_, holes)) = own.and_then(|i| areas.get_mut(i)) else {
             return Ok(None);
         };
-        holes.push(drawn(&hole));
+        holes.push(hole);
     }
-    Ok((!areas.is_empty()).then(|| {
-        areas
-            .into_iter()
-            .map(|(edges, holes)| (drawn(&edges), holes))
-            .collect()
-    }))
+    Ok(Some(areas))
 }
 
 fn drawn(edges: &[Edge]) -> Contour {

@@ -2,7 +2,8 @@
 
 We convert reader output with `board_neutral::convert(&board, &notes)`. This repository
 crate depends on both models; the standalone format crates remain independent.
-We return a validated document or an error, never a partial invalid document.
+We return a validated document or an error, never an invalid document. One object that is not
+valid does not stop a board: see [Objects that are not valid](#objects-that-are-not-valid).
 `board_neutral::convert_within(&board, &notes, &budget)` does the same under the caller's
 limits; see [Large boards](#large-boards).
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
@@ -17,7 +18,7 @@ not see them. This is a limited milestone 2 envelope.
 | Thickness | Nominal stackup thickness; no inferred dielectric material |
 | Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper has the side `none` |
 | Layer position, purpose, pair, and counts | `target.feature_dropped` at the layer path |
-| Tracks and track arcs | Routes with fixed widths and explicit nets; absent nets stay unknown |
+| Tracks and track arcs | Routes with fixed widths and explicit nets; for a missing net see [Copper on no net](#copper-on-no-net) |
 | Vias | Position, circular copper on each layer of the span, plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note at `/copper/<index>/layers` |
 | Tenting and mask expansion of pads and vias | Tenting and margins on the mask layer of each side; see [Solder mask settings](#solder-mask-settings) |
 | Via filling, capping, plugging, and covering | `target.feature_dropped` at `/copper/<index>/protection` |
@@ -65,19 +66,100 @@ Paste artwork already represented as graphics stays on its original layer; the r
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
 
+## Copper on no net
+
+The neutral document tells copper on no net (`unconnected`) from copper whose net we do not
+know (`unknown`). Our readers give both as a missing net name, with one field for the whole
+board: `Board::nets_stated` is true when the file says of every piece of copper which net it is
+on. The adapter then writes `unconnected` for each missing name, on routes, vias, pads, and
+regions alike, and neither writer has a loss to note. When the field is false, a missing name
+stays `unknown`, and the writers note it. One piece of copper whose net we cannot resolve makes
+the field false for the whole board. The field is not written to JSON. A board read with a layer
+mapping never has it, because mapped artwork has no net of its own.
+
+These readers set it, each only as far as our own test boards show:
+
+| Reader | What says "no net" | Source |
+|---|---|---|
+| Altium: tracks, arcs, vias, fills, and pads | The net index `ff ff` in bytes 3..5, and no polygon in bytes 5..7 | Measured: `one-track`, `one-arc`, `one-via`, `one-fill`, and `one-resistor`, which have no net by their README.txt |
+| Altium: regions, pours, and planes | The same, or a polygon record without `NET` | Measured: `one-region` and `one-pour` (no net by README.txt), and Layer 2 of `four-layer-planes`, right of x = 25 |
+| KiCad, file version 20260206: pads | No `net` token | Measured: KiCad's ODB++ export of `k10-one-resistor` lists the two pads, which have no token, under `NET $NONE$` (`crates/odbpp/tests/boards/k10-one-resistor`) |
+| KiCad, file version 20260206: zones | No `net` token | Measured: `k10-footprint-zone`, whose README.txt gives both zones no net |
+| ODB++ | A copper feature listed under `NET $NONE$` in `eda/data` | Measured: the two pads of `k10-one-resistor` in `crates/odbpp/tests/boards`, whose source board has no nets |
+
+These boards keep the field false:
+
+- **Altium** boards with hatched or outline-only pours, such as `pour-modes`. The tracks of those
+  pours hold the net index `ff ff`, but their polygon is on GND.
+- **KiCad** boards of any other file version, boards with shapes drawn on copper, and boards with
+  a track or via without a net name. None of our boards shows what a missing net means there.
+- **ODB++** jobs with a copper feature that `eda/data` does not list, or with a drill hit that has
+  no pad: the hit names no net.
+- **Eagle**, **IPC-2581**, **Circuit JSON**, and **Gerber** files. There a missing net is only a
+  missing statement: a pad in no signal, a `Set` without `net`, an element without a link to a
+  source net, or an object without the `.N` attribute. No board of ours shows that it means no
+  net. The **EasyEDA** reader reads no copper.
+
 ## Large boards
 
 The conversion looks up owners, layers, and nearby holes in indexes, so its work grows with the
 number of objects and of contours that lie close together, not with the square of all of them.
 It spends work units and counts notes under a budget, as [the library](interfaces.md#work-and-size-limits)
 describes. `convert_within` refuses with `budget.max_work_units` or `budget.max_output_bytes`
-when a limit is passed, and with `convert.invalid` when the board has no valid neutral document;
-that message gives the number of findings and names the first eight. `convert` uses the default
+when a limit is passed, and with `convert.invalid` when the outline, the layers, or the stack are
+not valid; that message gives the number of findings and names the first eight. `convert` uses the default
 budget, and its error text starts with the same `budget.` code. A plane whose contours have more
 than 20,000,000 pairs of edges near each other keeps its holes as they were read, as before.
 
 `crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
 takes them through both writers. It checks counts, work, and refusals, never time.
+
+## Objects that are not valid
+
+A board file can hold an object that the neutral document does not allow. We keep the rest of the
+board and say in a note what became of the object. A valid document passes this step unchanged.
+
+- **Lines and arcs without a length** are left out of every contour. A line that ends where it
+  starts, or an arc with a radius of zero, moves nothing, so its neighbors still meet and the
+  shape stays the same. That needs no note.
+- **A pad with a size of zero** has no copper on that layer, so we write `no_copper` there. The
+  pad keeps its hole, number, net, and mask settings. A size of zero in one direction only has no
+  copper either, and gets a `target.feature_dropped` note at `/copper/<index>/size`.
+- **A pad or via on a layer that the board does not have** is left out with a note at
+  `/copper/<index>`.
+- **A contour that crosses itself** is taken apart where it meets itself, as described below.
+- **Every other object that validation refuses** is left out: a track, via, filled area, drawing,
+  text, design rule, variant, pad, or part. Its `target.feature_dropped` note has the object's
+  path, and its text gives the finding's code and path. A part goes with its pads and its entries
+  in the variants. A rule keeps its source record.
+
+After each change we validate again, at most four times in all. We refuse with `convert.invalid`
+when a finding is about the outline, the layers, or the stack, or when the document is still not
+valid after that.
+
+### Contours that cross themselves
+
+What such a contour encloses depends on a fill rule, and our reader model has none. We cut the
+contour wherever it meets itself, and count how often it goes around each part:
+
+| The contour | What we write |
+|---|---|
+| Goes around no point more than once, like a figure eight | One area for each part. The even-odd rule and the nonzero rule agree here, so no rule is needed. The lines and arcs stay exact |
+| Holds a part that encloses nothing, like a small step back at a corner | The same contour without that part. A part encloses nothing when it is no wider than 0.00001 mm on average |
+| Goes around some points twice | Nothing: the two rules differ, and we do not choose. The object is left out with a note |
+
+A repaired contour gets a `source.recovery_applied` note with the place of the crossing in
+millimeters. For a filled area, we join its holes after this step, and a hole goes to the part it
+lies in. When a hole would cut several parts, we leave the area out.
+
+A hole is taken apart the same way. When that is not certain, we keep its area without the hole,
+and the note says that copper was added there.
+
+The board outline must stay one contour. When it does not, or when a cutout is not certain, we
+refuse the board, and the message says where the crossing is, in millimeters.
+
+`crates/board-neutral/tests/bad_objects.rs` builds a small board in code for each of these cases.
+None of our test boards from a design program has such an object.
 
 ## Solder mask settings
 
@@ -278,7 +360,8 @@ board of a panel is converted on its own and keeps its place.
 A stroke or a trace that ends where it starts has no length, so it is left out with a note.
 tscircuit's glyphs for `<` and `>` hold such strokes.
 
-A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`.
+A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`: Circuit
+JSON does not say whether such copper is on no net.
 
 Gerber sets have their own page: [Gerber sets end to end](gerber-end-to-end.md).
 

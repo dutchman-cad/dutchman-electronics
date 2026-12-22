@@ -23,6 +23,12 @@
 //!   radius, at bytes 25..33 and 33..41 two `f64` in degrees, and at byte 41 the width. Our arc
 //!   runs from 0 to 90 degrees: bytes 33..41 hold 90.0 (the end angle) and bytes 25..33 hold 0.0.
 //!   `one-overlay-arc` (30 to 300 degrees) confirms that bytes 25..33 are the start angle.
+//! - Copper on no net has the net index `ff ff` and no polygon: bytes 5..7 are `ff ff` too on
+//!   `one-track`, `one-arc`, `one-via`, `one-fill`, and `one-resistor`, whose README.txt gives them
+//!   no net. The tracks of the hatched and outline-only pours of `pour-modes` also have the net
+//!   index `ff ff`, but bytes 5..7 hold their polygon's record index, and that polygon is on GND.
+//!   So a net index of `ff ff` beside a polygon index does not say "no net". When every piece of
+//!   copper names its net or is on no net, the board says so (`Board::nets_stated`).
 //! - Lines and arcs on the overlay layers (`one-overlay-line`, `one-overlay-arc`,
 //!   `one-bottom-overlay-line`) are the same track and arc records on layer 33 (Top Overlay) or
 //!   34 (Bottom Overlay). They become [`Graphic`]s on a silkscreen layer. Bytes 7..9 are the index
@@ -216,6 +222,8 @@ const MAX_RECORDS: usize = 10_000_000;
 /// The most layers named in `/Board6/Data` that are looked at.
 const MAX_LAYER_NUMBER: u8 = u8::MAX;
 const NO_NET: u16 = 0xffff;
+/// Where a record's body holds the index of the polygon it belongs to, `ff ff` for none.
+const POLYGON_INDEX_AT: usize = 5;
 /// Altium's mechanical layers: Mechanical 1 to 16.
 const MAX_MECHANICAL: u8 = 16;
 /// Byte 2 of a track, arc, fill or region body is [`KEEPOUT`] when Altium's Keepout box is ticked.
@@ -270,6 +278,8 @@ pub(crate) struct CopperLayers {
     /// or not. The `layers` listing shows the pairs of typed layers only, as [`MechLayer`] keeps
     /// them; `Board::layers` gets them all.
     mech_pairs: Vec<Option<u8>>,
+    /// Set when the net of a piece of copper is not known (see [`CopperLayers::nets_stated`]).
+    net_unknown: std::cell::Cell<bool>,
 }
 
 /// What a typed mechanical layer is for (`LAYERnMECHKIND`), and its pair.
@@ -475,6 +485,7 @@ impl CopperLayers {
             original_layers: Vec::new(),
             pull_backs,
             mech,
+            net_unknown: Default::default(),
         }
     }
 
@@ -636,6 +647,36 @@ impl CopperLayers {
         match index {
             None | Some(NO_NET) => Ok(None),
             Some(i) => self.nets.get(usize::from(i)).cloned().map(Some).ok_or(()),
+        }
+    }
+
+    /// Whether the file says of every piece of copper read so far which net it is on.
+    pub(crate) fn nets_stated(&self) -> bool {
+        !self.net_unknown.get()
+    }
+
+    /// Notes whether a record read as copper says which net it is on: a net with a name, or no
+    /// net and no polygon.
+    fn check_record_net(&self, body: &[u8]) {
+        let stated = match read_u16(body, 3) {
+            None => false,
+            Some(NO_NET) => read_u16(body, POLYGON_INDEX_AT) == Some(NO_NET),
+            Some(_) => return self.check_net(&self.net(body)),
+        };
+        if !stated {
+            self.net_unknown.set(true);
+        }
+    }
+
+    /// Notes whether the net found for a piece of copper is known: a net with a name, or no net.
+    pub(crate) fn check_net(&self, net: &Result<Option<String>, ()>) {
+        let known = match net {
+            Ok(None) => true,
+            Ok(Some(name)) => !name.is_empty(),
+            Err(()) => false,
+        };
+        if !known {
+            self.net_unknown.set(true);
         }
     }
 
@@ -827,6 +868,7 @@ pub(crate) fn tracks(
             continue;
         }
         if let Some(layer) = layers.copper_index(layer_number) {
+            layers.check_record_net(body);
             items.push(CopperItem::Track {
                 layer,
                 from,
@@ -994,6 +1036,7 @@ pub(crate) fn pads(
             skipped.bad_angle += 1;
             continue;
         };
+        layers.check_record_net(g);
         let number = pad_number(name_block).unwrap_or_else(|()| {
             unread_names += 1;
             None
@@ -1386,6 +1429,7 @@ pub(crate) fn arcs(
             }
             continue;
         };
+        layers.check_record_net(body);
         items.push(CopperItem::TrackArc {
             layer,
             center,
@@ -1456,6 +1500,7 @@ pub(crate) fn vias(
             net: layers.net(body).ok().flatten(),
             of: DrillOf::Via,
         });
+        layers.check_record_net(body);
         items.push(CopperItem::Via {
             protection: Default::default(),
             net,
@@ -1555,6 +1600,7 @@ pub(crate) fn fills(
             }
             continue;
         };
+        layers.check_record_net(body);
         items.push(CopperItem::Region {
             layer,
             contour: closed(&corners),
@@ -1612,8 +1658,9 @@ pub(crate) fn regions(
                         .and_then(|record| polygon_net(record, layers))
                 } else {
                     Ok(None)
-                }
-                .unwrap_or_else(|()| {
+                };
+                layers.check_net(&net);
+                let net = net.unwrap_or_else(|()| {
                     unresolved_nets += 1;
                     None
                 });

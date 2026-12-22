@@ -8,9 +8,10 @@
     clippy::unreachable
 )]
 
+use dutchman_board_core::{Budget, WorkMeter};
 use dutchman_board_model::{
-    point_in_polygon, polygon_self_intersects, sample_path, signed_area, Curve, CurveUse,
-    Placement, Point, Region, Side, Transform3,
+    crossing_place, point_in_polygon, polygon_self_intersects, sample_path, signed_area, validate,
+    Board, Curve, CurveUse, Document, Placement, Point, Region, Side, Transform3,
 };
 
 /// The linear tolerance every geometry check in this repository meets, millimeters.
@@ -353,6 +354,63 @@ fn area_containment_and_crossing() {
     ];
     assert!(!polygon_self_intersects(&touching));
     assert!(!polygon_self_intersects(&[]));
+}
+
+#[test]
+fn the_place_of_a_crossing_is_where_the_edges_meet() {
+    let place = |corners: &[(f64, f64)]| {
+        let points: Vec<Point> = corners.iter().map(|(x, y)| Point::new(*x, *y)).collect();
+        crossing_place(&points, &mut WorkMeter::new(&Budget::default())).unwrap()
+    };
+    // The lines y = x and y = 3 - x / 2 meet at (2, 2).
+    let found = place(&[(0.0, 0.0), (4.0, 4.0), (4.0, 1.0), (0.0, 3.0)]);
+    near(found.unwrap(), 2.0, 2.0);
+    assert_eq!(
+        place(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]),
+        None
+    );
+}
+
+/// The findings about self-crossing of a boundary with these corners, joined by lines.
+fn crossings(corners: &[(f64, f64)]) -> usize {
+    let line = |pair: &[(f64, f64)]| {
+        CurveUse::new(Curve::Line {
+            start: Point::new(pair[0].0, pair[0].1),
+            end: Point::new(pair[1].0, pair[1].1),
+        })
+    };
+    let mut doc = Document::new("project");
+    doc.tolerances.linear = TOL;
+    let board = Board {
+        boundary: vec![Region {
+            outer: corners.windows(2).map(line).collect(),
+            holes: Vec::new(),
+            fill_rule: None,
+        }],
+        ..Board::default()
+    };
+    doc.boards.insert("board".into(), board);
+    let findings = validate(&doc, &Budget::default()).unwrap();
+    let crossing = findings
+        .iter()
+        .filter(|f| f.code == "region.self_intersecting");
+    crossing.count()
+}
+
+#[test]
+fn an_end_that_overshoots_the_start_within_the_tolerance_is_not_a_crossing() {
+    let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let closed = |last: (f64, f64)| [&square[..], &[last]].concat();
+    assert_eq!(crossings(&closed((0.0, 0.0))), 0);
+    // The last edge runs 0.0001 mm past the first one.
+    assert_eq!(crossings(&closed((0.0001, -0.0001))), 0);
+    // Past the tolerance it is one.
+    assert_eq!(crossings(&closed((0.1, -0.1))), 1);
+    // A contour that really crosses itself is named, however it ends.
+    let bow_tie = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)];
+    for last in [(0.0, 0.0), (0.0001, -0.0001)] {
+        assert_eq!(crossings(&[&bow_tie[..], &[last]].concat()), 1);
+    }
 }
 
 #[test]

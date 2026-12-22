@@ -78,6 +78,24 @@ fn drilled(copper: Value, drill: Value) -> Value {
         "padstack": {"layers": {"top": copper.clone(), "bottom": copper}}})
 }
 
+/// A pad on no net loses nothing; one whose net the document does not know gets a note.
+#[test]
+fn only_a_pad_whose_net_is_unknown_gets_a_net_note() {
+    let pad = surface(shape(json!({"type": "circle", "diameter": 2})));
+    let mut doc = document(pad, "top", 0.0);
+    let net = "/boards/b/components/c/pads/p/net";
+    let (bare, result) = write(&doc);
+    assert_eq!(codes(&result, net), Vec::<&str>::new());
+    let part = doc.boards.get_mut("b").unwrap().components.get_mut("c");
+    let unknown = dutchman_board_model::NetRef::Unknown;
+    part.unwrap().pad_nets.insert("p".into(), unknown);
+    let (text, result) = write(&doc);
+    assert_eq!(codes(&result, net), ["target.feature_dropped"]);
+    // The file is the same: a pad of either kind has no net token.
+    assert_eq!(text, bare);
+    assert!(bare.contains("(size 2 2)") && !bare.contains("(net"));
+}
+
 /// The codes of the notes at exactly this path.
 fn codes<'a>(result: &'a Encoded, path: &str) -> Vec<&'a str> {
     result

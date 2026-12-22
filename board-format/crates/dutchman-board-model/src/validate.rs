@@ -112,10 +112,10 @@ impl V<'_> {
     }
 
     /// The answer of a metered test, or `None` once the budget is spent.
-    fn answer(
+    fn answer<T>(
         &mut self,
-        test: impl FnOnce(&mut WorkMeter) -> Result<bool, BudgetExceeded>,
-    ) -> Option<bool> {
+        test: impl FnOnce(&mut WorkMeter) -> Result<T, BudgetExceeded>,
+    ) -> Option<T> {
         if self.exceeded.is_some() {
             return None;
         }
@@ -1036,7 +1036,9 @@ impl V<'_> {
             let mut all: Vec<(&str, &Vec<Point>)> = vec![(path, &outer)];
             all.extend(hole_points.iter().map(|(p, v)| (p.as_str(), v)));
             for (p, pts) in all {
-                let Some(crosses) = self.answer(|meter| crosses_itself(pts, meter)) else {
+                let tolerance = self.tol;
+                let test = |meter: &mut WorkMeter| contour_crosses_itself(pts, tolerance, meter);
+                let Some(crosses) = self.answer(test) else {
                     return;
                 };
                 if crosses {
@@ -1152,7 +1154,7 @@ impl V<'_> {
                 for (i, p) in points.iter().enumerate() {
                     self.point(&ji(&j(path, "points"), i), p);
                 }
-                if let Some(crosses) = self.answer(|meter| crosses_itself(points, meter)) {
+                if let Some(crosses) = self.answer(|meter| crossing_place(points, meter)) {
                     if points.len() >= 3 && signed_area(points) <= 0.0 {
                         self.err(
                             "region.winding",
@@ -1160,7 +1162,7 @@ impl V<'_> {
                             "polygon must be counterclockwise with area",
                         );
                     }
-                    if crosses {
+                    if crosses.is_some() {
                         self.err(
                             "region.self_intersecting",
                             &j(path, "points"),

@@ -201,3 +201,81 @@ fn every_export_keeps_its_feature_nets() -> Result<(), Box<dyn std::error::Error
     }
     Ok(())
 }
+
+fn read(name: &str) -> board_model::Board {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards")
+        .join(name);
+    let job = read_job(
+        &std::fs::read(root.join(INFO_PATH)).unwrap(),
+        &std::fs::read(root.join(MATRIX_PATH)).unwrap(),
+    )
+    .unwrap();
+    job.read(&Folder(root)).unwrap().board
+}
+
+/// `k10-one-resistor` lists both pads of R1, at (124.2, -115) and (125.8, -115), under
+/// `NET $NONE$`. The hits of a hole without a pad name no net, so a board with one does not say.
+#[test]
+fn copper_listed_under_no_net_is_stated() {
+    let board = read("k10-one-resistor");
+    assert!(board.nets_stated);
+    let mut pads: Vec<Point> = board.copper.iter().map(position).collect();
+    pads.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let [left, right] = pads.as_slice() else {
+        panic!("{pads:?}")
+    };
+    assert!(near(
+        *left,
+        Point {
+            x: 124.2,
+            y: -115.0
+        }
+    ));
+    assert!(near(
+        *right,
+        Point {
+            x: 125.8,
+            y: -115.0
+        }
+    ));
+    assert!(board.copper.iter().all(|c| c.net().is_none()));
+    assert!(read("k10-one-track-arc-via").nets_stated);
+    assert!(!read("k10-one-thru-hole-pads").nets_stated);
+}
+
+/// A job whose `eda/data` is missing, or no longer lists the pads, says nothing about nets.
+#[test]
+fn a_job_that_lists_no_nets_does_not_state_them() {
+    struct Without(Folder, &'static str);
+    impl Tree for Without {
+        fn file(&self, path: &str, most: usize) -> Result<Option<Vec<u8>>, ReadError> {
+            let found = self.0.file(path, most)?;
+            if !path.ends_with("eda/data") {
+                return Ok(found);
+            }
+            Ok(found.map(|bytes| {
+                let text = String::from_utf8(bytes).unwrap();
+                text.lines()
+                    .filter(|line| !line.starts_with(self.1))
+                    .flat_map(|line| [line, "\n"])
+                    .collect::<String>()
+                    .into_bytes()
+            }))
+        }
+        fn head(&self, path: &str, most: usize) -> Result<Option<Vec<u8>>, ReadError> {
+            self.0.head(path, most)
+        }
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/boards/k10-one-resistor");
+    let job = read_job(
+        &std::fs::read(root.join(INFO_PATH)).unwrap(),
+        &std::fs::read(root.join(MATRIX_PATH)).unwrap(),
+    )
+    .unwrap();
+    for (left_out, stated) in [("no such line", true), ("NET", false), ("FID C", false)] {
+        let tree = Without(Folder(root.clone()), left_out);
+        let board = job.read(&tree).unwrap().board;
+        assert_eq!(board.nets_stated, stated, "{left_out}");
+    }
+}

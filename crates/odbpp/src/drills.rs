@@ -330,6 +330,8 @@ pub(super) fn read(
         }
         if ring.is_none() {
             bare_vias = bare_vias.saturating_add(1);
+            // The hit names no net.
+            board.nets_stated = false;
         }
         board.copper.push(CopperItem::Via {
             protection: Default::default(),
@@ -390,6 +392,8 @@ pub(super) fn read(
             bare_plated = bare_plated.saturating_add(1);
         }
         // A hole with no copper pad is a round pad of its own size, as in our IPC-2581 reader.
+        // The hit names no net.
+        board.nets_stated = false;
         board.copper.push(CopperItem::Pad {
             number: None,
             net: None,

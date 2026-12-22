@@ -329,7 +329,7 @@ pub(super) fn pours(
                 loss(notes, &path);
             }
         }
-        if !matches!(c.net, NetRef::Net { .. }) {
+        if matches!(c.net, NetRef::Unknown) {
             loss(notes, &format!("{path}/net"));
         }
         extras(&serialized(c), &["layer", "regions", "net"], &path, notes);
@@ -370,7 +370,7 @@ pub(super) fn pours(
             )
             .with_path(path.as_str()),
         );
-        if !matches!(zone.net, NetRef::Net { .. }) {
+        if matches!(zone.net, NetRef::Unknown) {
             loss(notes, &format!("{path}/net"));
         }
         extras(
