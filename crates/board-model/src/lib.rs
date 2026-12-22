@@ -1530,6 +1530,7 @@ mod stack_tests {
     #[cfg(feature = "serde")]
     #[test]
     fn via_without_protection_survives_json() -> Result<(), serde_json::Error> {
+        use super::{CopperItem, Point, ViaProtection};
         let via = CopperItem::Via {
             protection: ViaProtection::default(),
             net: None,
