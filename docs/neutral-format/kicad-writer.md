@@ -268,7 +268,10 @@ These stay outside the envelope, each with a note:
 - Padstacks whose layers have different offsets, chamfered corners on the back or inside,
   different inner shapes, or a custom shape on some layers only.
 - Pads with a hole and without a known shape on every copper layer, several holes, partial
-  spans, back-drills, square holes, custom holes, and holes whose plating is unknown.
+  spans, back-drills, and holes whose plating is unknown.
+- Square holes and holes with an outline of their own, with the copper around them. In KiCad 10.0.9,
+  run as a program, a pad's drill is a circle or an oblong. It refused hand-made files whose `drill`
+  said `rect` or `square`.
 - Plated holes without copper. None of our boards has one, so a plated standalone hole is
   left out.
 - Pads without a hole whose copper is on the far side or on several layers.

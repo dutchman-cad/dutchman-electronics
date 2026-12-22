@@ -245,6 +245,43 @@ fn shapes_outside_the_envelope_keep_their_note() {
 }
 
 #[test]
+fn a_hole_kicad_cannot_drill_says_so() {
+    let copper = || shape(json!({"type": "rectangle", "width": 2, "height": 2}));
+    let outline = json!({"outer": [{"curve": {"type": "circle", "center": {"x": 0, "y": 0},
+        "radius": 0.5}}]});
+    for (profile, reason) in [
+        (json!({"type": "square", "size": 1}), "This hole is square"),
+        (
+            json!({"type": "custom", "region": outline}),
+            "This hole has an outline of its own",
+        ),
+    ] {
+        let mut doc = serde_json::to_value(document(
+            drilled(copper(), json!({"profile": profile})),
+            "top",
+            0.0,
+        ))
+        .unwrap();
+        doc["boards"]["b"]["drills"] = json!([{"id": "alone", "profile": profile,
+            "offset": {"x": 5, "y": 5}, "plating": "unplated", "span": {"type": "through"}}]);
+        let (text, result) = write(&serde_json::from_value(doc).unwrap());
+        assert!(!text.contains("(pad "), "{reason}");
+        for path in [PAD, "/boards/b/drills/0"] {
+            assert_eq!(codes(&result, path), ["target.feature_dropped"], "{reason}");
+            let note = result
+                .notes
+                .iter()
+                .find(|n| n.field_paths.iter().any(|p| p == path))
+                .unwrap();
+            assert!(note.message.starts_with(reason), "{}", note.message);
+            assert!(note
+                .message
+                .contains("KiCad has only round holes and slots"));
+        }
+    }
+}
+
+#[test]
 fn mask_and_paste_layers_follow_what_is_known() {
     let copper = || shape(json!({"type": "rectangle", "width": 3, "height": 2}));
     // Unknown: no layer is named, and two notes say so.

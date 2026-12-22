@@ -359,7 +359,12 @@ fn bore(board: &Board, drill: &Drill) -> Result<Bore, &'static str> {
             slot: true,
             rotation: *rotation,
         }),
-        _ => Err("Only round holes and slots are written; our boards show no other drill"),
+        DrillProfile::Square { .. } => Err(
+            "This hole is square, and KiCad has only round holes and slots, so it is left out with any copper around it",
+        ),
+        DrillProfile::Custom { .. } => Err(
+            "This hole has an outline of its own, and KiCad has only round holes and slots, so it is left out with any copper around it",
+        ),
     }
 }
 
