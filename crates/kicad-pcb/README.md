@@ -35,7 +35,7 @@ were accepted without a limit.
 | Board model | From the file |
 |---|---|
 | outline and cutouts | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` on `Edge.Cuts` (also inside footprints), joined end to end; the biggest closed contour is the outline, the rest are cutouts |
-| thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness` |
+| thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness`. Each sheet of a complete stack-up also keeps its thickness, material, `epsilon_r`, `loss_tangent`, and copper finish |
 | appearance | per-side mask and silk colors from `setup` > `stackup` > `layer`; `copper_finish` uses the existing package finish handling (observations and choices in [kicad-colors.md](../../docs/kicad-colors.md)) |
 | solder mask opening | `setup` > `pad_to_mask_clearance` |
 | layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side |

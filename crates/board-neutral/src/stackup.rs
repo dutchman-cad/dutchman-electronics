@@ -116,9 +116,9 @@ fn sheets(
             thickness: Some(sheet.thickness),
             material: sheet.material.clone(),
             dielectric_constant: sheet.dielectric_constant,
-            loss_tangent: None,
+            loss_tangent: sheet.loss_tangent,
             copper_weight_oz: None,
-            finish: None,
+            finish: sheet.finish.clone(),
         });
         depth = bottom;
     }

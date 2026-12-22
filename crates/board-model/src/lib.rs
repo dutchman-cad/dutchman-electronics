@@ -1088,6 +1088,10 @@ pub struct Stratum {
     pub material: Option<String>,
     /// The relative permittivity (Dk), a number without a unit, when the file gives one.
     pub dielectric_constant: Option<f64>,
+    /// The loss tangent (Df), a number without a unit, when the file gives one.
+    pub loss_tangent: Option<f64>,
+    /// The finish on this copper sheet, in the file's own words, when the file gives one.
+    pub finish: Option<String>,
 }
 
 /// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
