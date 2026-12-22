@@ -38,8 +38,8 @@ holes become cutouts; a hole drawn as arcs of one full circle stays an exact cir
 drills become holes. Circular plated through pads, circular through vias,
 SMT pads with circular or rectangular shapes, fixed-width straight traces, polygon copper
 regions without holes, board silkscreen line paths, and named component
-placements are the initial geometry envelope. Copper and silk use top or bottom
-layers. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
+placements are the initial geometry envelope. Silk uses top or bottom
+layers; the last section adds inner copper. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
 definitions. Names use the `source_component` link demonstrated by our CC0
 component fixtures. Component width and height are zero because neutral
 placements do not supply bounding boxes; we do not infer a package body.
@@ -54,7 +54,8 @@ as approximations as described below.
 Unknown drill spans and plating never become through holes. Missing nominal
 thickness refuses a polygon board. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express
-the omitted semantics. Designed zones and stale saved fills are not exported.
+the omitted semantics. Designed zones and stale saved fills are not exported;
+the last section covers current fills.
 
 Canonical JSON serialization and ordered neutral maps provide identical bytes
 on repeated encoding. The format crate depends only on other format crates.
@@ -116,3 +117,46 @@ Loss notes use the neutral document's own paths, such as
 `/boards/b/components/c/pads/p`, so each note leads to its object. `num_layers` counts
 copper layers of the stack; a copper layer with the side `none` stands for all copper and
 is not counted.
+
+## Copper areas, inner layers, and holes
+
+The element shapes come from four vendored files under `src/pcb`: `pcb_copper_pour.ts`,
+`pcb_hole.ts`, `properties/brep.ts`, and `properties/layer_ref.ts`.
+
+| Neutral content | Circuit JSON output | Left out with a note |
+| --- | --- | --- |
+| Copper region with straight edges and no holes | `pcb_copper_pour` of shape `polygon` | |
+| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule |
+| Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
+| Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
+| Net of a region or zone | `source_net_id` of the pour | A region or zone without a net gets a note at its `net` |
+| Inner copper | `inner1` to `inner8`, from the top down | Inner layers past the eighth, and inner layers whose order is unknown |
+| Unplated round hole or slot | `circle`, `pill`, or `rotated_pill` | |
+| Unplated square hole, or a custom upright rectangle | `rect` | Squares and rectangles not turned by a multiple of 90 degrees: `rect` has no rotation |
+| Custom hole that is one full circle | `circle` | Every other custom profile |
+
+**Rings.** The definitions ask for clockwise outer rings and counterclockwise inner rings, the
+opposite of ours, so we write each contour backward. An arc becomes edges of at most 90
+degrees, each with a `bulge` on its first vertex. This is exact and needs no approximation
+note. The definitions name `bulge` but do not define it. We write what
+our reader expects: the tangent of a quarter of the edge's sweep, positive when
+counterclockwise. No Circuit JSON export among our test boards contains a bulge, so that
+meaning is checked only against our own reader.
+
+**Layers.** The order of the inner layers comes from the strata of the stack, never from layer
+IDs. The strata must run from the top copper to the bottom copper and list every inner copper
+layer once. Traces, surface pads, and pours name their layer. Through vias and plated pads list
+the layers where their padstack has copper. For a part on the bottom side the model does not
+say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
+pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
+polarity are gaps, not copper, and are left out. Blind and buried vias stay outside the
+envelope: our reader does not read a partial span, so we could not check one.
+
+**Holes.** A footprint pad that is only unplated holes, with every copper layer it names marked
+as having no copper, becomes holes that belong to the component. We do not write the `square`
+and `oval` hole shapes: the definitions replace the first with `rect`, and they do not say how
+an oval differs from a pill.
+
+Tests write one six-layer board with known numbers
+(`board-format/crates/dutchman-board-format-tscircuit/tests/support/areas_board.rs`) and read
+it back with our reader, comparing position, area, layer, and net within 0.001 mm.
