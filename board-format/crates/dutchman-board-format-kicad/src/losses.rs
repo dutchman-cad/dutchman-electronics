@@ -681,7 +681,8 @@ pub(super) fn finish_and_heights(
             .flatten()
             .any(|(id, _)| s.layer.as_ref() == Some(id))
     };
-    // The datum is the top of the stack, or the top of what lies under its mask.
+    // The datum is the top of the stack, the top of what lies under its mask, or the face of the
+    // laminate under the top copper, where our KiCad reader puts it.
     let mask: f64 = strata
         .iter()
         .take_while(|s| {
@@ -690,11 +691,20 @@ pub(super) fn finish_and_heights(
         })
         .filter_map(|s| s.thickness)
         .sum();
+    let top_copper = strata
+        .iter()
+        .find(|s| {
+            copper
+                .first()
+                .is_some_and(|(id, _)| s.layer.as_ref() == Some(id))
+        })
+        .and_then(|s| s.thickness)
+        .unwrap_or(0.0);
     let first = strata.first().and_then(|s| s.z_top);
-    let mut height = match first {
-        Some(z) if (z - mask).abs() <= SAME_HEIGHT => mask,
-        _ => 0.0,
-    };
+    let mut height = [mask, mask + top_copper]
+        .into_iter()
+        .find(|datum| first.is_some_and(|z| (z - datum).abs() <= SAME_HEIGHT))
+        .unwrap_or(0.0);
     for (i, stratum) in strata.iter().enumerate() {
         let field = format!("{path}/strata/{i}");
         if stratum.finish.as_ref().is_some_and(|f| !f.is_empty())

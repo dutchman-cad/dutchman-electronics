@@ -144,6 +144,8 @@ fn sheets(
                 .filter(|_| layer.is_none())
                 .map(str::to_string),
             dielectric_constant,
+            loss_tangent: None,
+            finish: None,
         });
     }
     Ok(strata)

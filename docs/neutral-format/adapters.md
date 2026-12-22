@@ -63,8 +63,8 @@ The converted document sets its linear tolerance to 0.001 mm: the readers join o
 ## Unknown reader fields
 
 We keep an absent neutral pad number (unknown) distinct from an empty one (the source states that the pad has none) and from a pin name.
-Only the Altium reader lists the sheets of the stack. For the other formats we retain an
-unresolved interior stratum instead of inventing dielectric data.
+Only the Altium and KiCad readers list the sheets of the stack. For the other formats we retain
+an unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
 with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer. Only the Altium reader
@@ -181,7 +181,8 @@ Gerber file Altium wrote for `text-frames`, and with KiCad's STEP file of `embed
 
 ## The sheets of the stack
 
-The Altium reader lists every sheet of the board from the top face down: solder mask, copper, and
+The Altium and KiCad readers list the sheets of the stack; [KiCad stack-ups](#kicad-stack-ups)
+says what the KiCad reader adds. The Altium reader lists every sheet of the board from the top face down: solder mask, copper, and
 dielectric, each with its name and thickness, and a dielectric or mask also with its material and
 dielectric constant when the file states them. Each becomes a stratum that touches the next. A copper sheet links to its copper
 layer, a mask sheet to the mask layer of its side, and a dielectric to no layer.
@@ -205,6 +206,24 @@ unknown thickness for all the rest. Such a stack is not written to KiCad.
 | `V9_STACK_LAYERn_DIELTYPE` is 3 on solder mask | Both masks of `four-layer.PcbDoc` and `rigid-flex.PcbDoc`; the dielectrics have 0, 1, or 2 |
 | `V9_STACK_LAYERn_DIELMATERIAL` is the material | `one-track.PcbDoc`: `FR-4`, as in README.txt |
 | `V9_STACK_LAYERn_DIELCONST` is the dielectric constant | `one-track.PcbDoc`: `4.800`, and README.txt has Dk 4.8 |
+
+### KiCad stack-ups
+
+The KiCad reader takes its sheets from `setup` > `stackup`. A dielectric of several sheets gives
+one stratum for each, all with the name of that dielectric. Each sheet keeps its thickness,
+material, dielectric constant, and loss tangent, and `F.Cu` and `B.Cu` keep the `copper_finish`
+word. It lists no sheets when the stack-up does not run from `F.Cu` to `B.Cu` with every copper
+layer and a thickness for each copper and dielectric sheet. The type of a dielectric (core or
+prepreg) has no place in the document and stays a note.
+
+| What we read | Measured |
+|---|---|
+| The bare word `addsublayer` starts the next sheet of a dielectric | `k10-sublayers.kicad_pcb`, which KiCad 10.0.9 saved: three sheets of 0.11, 0.13, and 0.17 mm |
+| `material`, `epsilon_r`, and `loss_tangent` of a sheet | `k10-sublayers.kicad_pcb` and `stackup-4layer-0p8-resaved.kicad_pcb` |
+| `copper_finish` | `k10-four-layer-stackup.kicad_pcb` (`None`) and `k10-all-features.kicad_pcb` (`ENIG`) |
+
+A list `(addsublayer ...)` is not what KiCad saves: KiCad 10.0.9 drops it, so we leave it out with
+a note.
 
 ## Large boards
 

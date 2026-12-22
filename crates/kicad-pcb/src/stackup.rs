@@ -1,6 +1,6 @@
-//! Preserve fabrication data that has no field in the neutral geometry model.
+//! The sheets of the stack-up, and notes for the fabrication data that the geometry does not use.
 use crate::reader::Tally;
-use board_model::Severity;
+use board_model::{Layer, LayerKind, Severity, Stratum, StratumKind};
 use std::collections::BTreeSet;
 
 use crate::sexpr::Node;
@@ -45,7 +45,13 @@ fn fields<'a>(
 ) {
     for field in nodes {
         match field.head() {
-            Some("addsublayer") => fields(field.args().iter(), name, physical, colors, tally),
+            // The bare word starts the next sheet of a dielectric; `sheets` reads it.
+            None if name.starts_with("dielectric") && is_sublayer(field) => {}
+            // KiCad 10.0.9 drops this form when it saves (our CC0 board k10-sublayers).
+            Some("addsublayer") => tally.add(
+                Severity::Warning,
+                "stack-up sublayer(s) written as a list, which KiCad does not keep; left out",
+            ),
             Some("color") if matches!(name, "F.Mask" | "B.Mask" | "F.SilkS" | "B.SilkS") => {
                 if !colors.insert(name.into()) || field.str_at(0).is_none_or(str::is_empty) {
                     tally.field(
@@ -66,6 +72,108 @@ fn fields<'a>(
             _ => unused(field, name, tally),
         }
     }
+}
+
+fn is_sublayer(node: &Node) -> bool {
+    matches!(node, Node::Atom(word) if word == "addsublayer")
+}
+
+/// Every sheet of the stack-up, top first. Empty when we cannot list all of them.
+pub(crate) fn sheets(root: &Node, layers: &[Layer]) -> Vec<Stratum> {
+    list(root, layers).unwrap_or_default()
+}
+
+fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
+    let stack = root.child("setup")?.child("stackup")?;
+    let finish = stack
+        .child("copper_finish")
+        .and_then(|f| f.str_at(0))
+        .filter(|f| !f.is_empty());
+    let is_copper =
+        |l: &Layer| matches!(l.kind, LayerKind::Copper | LayerKind::Plane) && l.name != "*.Cu";
+    let mut strata: Vec<Stratum> = Vec::new();
+    let mut used = BTreeSet::new();
+    for entry in stack.children("layer") {
+        let name = entry.str_at(0)?;
+        let kind = if name.ends_with(".Cu") {
+            StratumKind::Copper
+        } else if matches!(name, "F.Mask" | "B.Mask") {
+            StratumKind::SolderMask
+        } else if name.starts_with("dielectric") {
+            StratumKind::Dielectric
+        } else {
+            // Silkscreen and paste have no part in the thickness.
+            continue;
+        };
+        let layer = if kind == StratumKind::Copper {
+            let index = layers.iter().position(|l| l.name == name && is_copper(l))?;
+            if !used.insert(index) {
+                return None;
+            }
+            Some(index)
+        } else {
+            None
+        };
+        let outer = matches!(name, "F.Cu" | "B.Cu");
+        for (i, sheet) in entry.args().split(is_sublayer).enumerate() {
+            // Only a dielectric has more than one sheet.
+            if i > 0 && kind != StratumKind::Dielectric {
+                return None;
+            }
+            let field = |head: &str| sheet.iter().find(|n| n.head() == Some(head));
+            let mut thicknesses = sheet.iter().filter(|n| n.head() == Some("thickness"));
+            let thickness = thicknesses
+                .next()
+                .and_then(|t| t.num(0))
+                .filter(|t| *t > 0.0);
+            if thicknesses.next().is_some() {
+                return None;
+            }
+            let Some(thickness) = thickness else {
+                // A mask without a thickness adds nothing to the board's.
+                if kind == StratumKind::SolderMask {
+                    continue;
+                }
+                return None;
+            };
+            strata.push(Stratum {
+                kind,
+                name: name.to_string(),
+                thickness,
+                layer,
+                material: field("material")
+                    .and_then(|m| m.str_at(0))
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_string),
+                dielectric_constant: field("epsilon_r")
+                    .and_then(|e| e.num(0))
+                    .filter(|e| *e >= 1.0),
+                loss_tangent: field("loss_tangent")
+                    .and_then(|l| l.num(0))
+                    .filter(|l| (0.0..=1.0).contains(l)),
+                finish: finish.filter(|_| outer).map(str::to_string),
+            });
+        }
+    }
+    // The sheets must run from F.Cu to B.Cu with at most one mask outside each, hold every
+    // copper layer, and have a dielectric: otherwise the list would have a gap.
+    let mut body = strata.as_slice();
+    if let [first, rest @ ..] = body {
+        if first.name == "F.Mask" {
+            body = rest;
+        }
+    }
+    if let [rest @ .., last] = body {
+        if last.name == "B.Mask" {
+            body = rest;
+        }
+    }
+    let whole = body.first().is_some_and(|s| s.name == "F.Cu")
+        && body.last().is_some_and(|s| s.name == "B.Cu")
+        && body.iter().all(|s| s.kind != StratumKind::SolderMask)
+        && body.iter().any(|s| s.kind == StratumKind::Dielectric)
+        && used.len() == layers.iter().filter(|l| is_copper(l)).count();
+    whole.then_some(strata)
 }
 
 /// Physical thickness and appearance are handled separately. Retain other fields in grouped notes.

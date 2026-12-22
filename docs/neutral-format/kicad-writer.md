@@ -184,7 +184,8 @@ each when the document states it. A sublayer after the first one gets `epsilon_r
 `loss_tangent` only with a `material`: without one KiCad 10.0.9 drops them, so each has a note
 instead. When both outer copper strata state one finish, the stack ends with
 `copper_finish`. Everything else that a stratum says has a note at its own path, including a
-height that the thicknesses do not give.
+height that the thicknesses do not give. Heights may count from the top of the stack, from the
+top of `F.Cu`, or from the face of the laminate under it, where our KiCad reader counts from.
 
 | Written form | Measured |
 |---|---|

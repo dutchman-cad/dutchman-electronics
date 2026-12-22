@@ -2996,10 +2996,6 @@ fn read_stack(
         s.children("layer").any(|l| {
             l.str_at(0).is_some_and(|n| n.starts_with("dielectric"))
                 && l.children("thickness")
-                    .chain(
-                        l.children("addsublayer")
-                            .flat_map(|a| a.children("thickness")),
-                    )
                     .any(|t| t.num(0).is_some_and(|v| v > 0.0))
         })
     });
@@ -3021,13 +3017,9 @@ fn read_stack(
         mask = [0.0; 2];
         for layer in entries.into_iter().rev() {
             let name = layer.str_at(0).unwrap_or("");
-            let values = layer.children("thickness").chain(
-                layer
-                    .children("addsublayer")
-                    .flat_map(|a| a.children("thickness")),
-            );
+            // The sheets of one dielectric each have a thickness in the layer itself.
             let mut t = 0.0;
-            for value in values {
+            for value in layer.children("thickness") {
                 match value.num(0).filter(|v| *v >= 0.0) {
                     Some(v) => t += v,
                     None => tally.add(
@@ -3497,6 +3489,7 @@ pub fn read(
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
     crate::stackup::read(root, &mut r.tally);
+    let strata = crate::stackup::sheets(root, &r.layers);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
     notes.extend(mapping_notes);
@@ -3527,8 +3520,7 @@ pub fn read(
             design_rules: Vec::new(),
             net_classes: Vec::new(),
             nets_stated: r.nets_stated,
-            // The stack-up gives the planes in `stack`; its sheets are not listed.
-            strata: Vec::new(),
+            strata,
             pad_paste: Default::default(),
             pours: Vec::new(),
             pour_notes: Vec::new(),
