@@ -152,7 +152,10 @@ meaning is checked only against our own reader.
 **Layers.** The order of the inner layers comes from the strata of the stack, never from layer
 IDs. The strata must run from the top copper to the bottom copper and list every inner copper
 layer once. Traces, surface pads, and pours name their layer. Through vias and plated pads list
-the layers where their padstack has copper. For a part on the bottom side the model does not
+the layers where their padstack has copper. They also list an inner layer without a ring when a
+copper region of the same net covers the hole there, as an [internal plane](planes.md) does, with
+a `target.intent_flattened` note at `padstack/layers`. Zone fills are not looked at for this. For a
+part on the bottom side the model does not
 say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
 pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
 polarity are gaps, not copper, and are left out. [Internal planes](planes.md)
@@ -197,7 +200,8 @@ The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, 
 via's span and its one round plated drill name the same layers, the type fits them, every ring
 has one diameter, and no copper lies outside the span. The strata must give the order of the
 copper, and every layer of the span needs a name. `layers` lists the layers in the span where
-the padstack has copper. We also write `from_layer` and `to_layer`: the definitions mark them
+the padstack has copper, and those where a copper region of its net covers the hole. A via with no
+ring on any layer of its span gets the diameter of its hole. We also write `from_layer` and `to_layer`: the definitions mark them
 as deprecated, but the exports among our test boards still carry them.
 
 **Reading back.** Our reader takes a span from the two drill layer fields and from nothing else.

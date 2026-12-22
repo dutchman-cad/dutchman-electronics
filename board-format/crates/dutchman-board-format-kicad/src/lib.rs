@@ -9,6 +9,7 @@ mod fit;
 mod mask_settings;
 mod pad_shapes;
 mod project;
+mod unused_layers;
 pub use project::{combine_notes, encode_project};
 
 /// A staged artifact and the additional encode losses.
@@ -418,10 +419,10 @@ fn routes(
     Ok(())
 }
 
-// Vias require known, equal circular copper over their physical span.
+// Vias require known copper over their physical span: one circle, or none on some layers.
 fn vias(
     board: &dutchman_board_model::Board,
-    copper: &[(String, String)],
+    (copper, joins): (&[(String, String)], &unused_layers::Joins),
     growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
@@ -452,13 +453,23 @@ fn vias(
                 return None;
             }
             let mut size = None;
-            for (layer, _) in copper.iter().skip(start).take(end - start + 1) {
+            let mut places = Vec::new();
+            for (layer, name) in copper.iter().skip(start).take(end - start + 1) {
+                let shape = via.padstack.layers.get(layer)?;
+                places.push(unused_layers::Place {
+                    id: layer,
+                    name,
+                    ring: *shape != LayerShape::NoCopper,
+                });
                 let LayerShape::Shape {
                     shape: Shape::Circle { diameter },
                     offset,
                     ..
-                } = via.padstack.layers.get(layer)?
+                } = shape
                 else {
+                    if *shape == LayerShape::NoCopper {
+                        continue;
+                    }
                     return None;
                 };
                 if *offset != Point::default() || size.is_some_and(|s| s != *diameter) {
@@ -482,9 +493,9 @@ fn vias(
             {
                 return None;
             }
-            Some((size?, *diameter, token, from, to))
+            Some((size, *diameter, token, from, to, places))
         })();
-        let Some((size, drill, token, start, end)) = geometry else {
+        let Some((size, drill, token, start, end, places)) = geometry else {
             dropped(notes, &field);
             continue;
         };
@@ -492,9 +503,23 @@ fn vias(
             dropped(notes, &field);
             continue;
         };
+        let rings = format!("{field}/padstack/layers");
+        // KiCad asks for a size even when no layer has a ring.
+        let size = size.unwrap_or_else(|| {
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "This via has no ring on any layer; its size in KiCad is that of its hole",
+                )
+                .with_path(&rings),
+            );
+            drill
+        });
+        let unused = unused_layers::tokens(&places, joins, Some(&via.net), notes, &rings);
         let tenting = mask_settings::via_tenting(board, via, notes, &field);
         output.push_str(&format!(
-            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting}{net})\n",
+            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
             point(via.position)
         ));
         growth.check(output, notes)?;
@@ -672,7 +697,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    let layers = pad_shapes::Layers::new(board);
+    let layers = pad_shapes::Layers::new(board, &copper);
     routes(
         board,
         &copper,
@@ -700,7 +725,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     )?;
     vias(
         board,
-        &copper,
+        (copper.as_slice(), layers.joins()),
         &mut growth,
         &mut output,
         &mut notes,

@@ -8,6 +8,7 @@ use std::collections::{btree_map::Entry, BTreeMap};
 mod areas;
 mod fit;
 mod growth;
+mod joined;
 mod ports;
 mod spans;
 use growth::{least_bytes, Growth, POINT_BYTES};
@@ -237,13 +238,13 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
     )
 }
 fn pads(
-    copper: &areas::Copper,
+    (copper, planes): (&areas::Copper, &joined::Joined),
     fp: &Footprint,
     component: &Component,
     (owner, source): (&str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
-    growth: &mut Growth,
+    (growth, work): (&mut Growth, &mut dutchman_board_core::WorkMeter),
 ) -> Result<(), Refusal> {
     let place = &component.placement;
     for (id, p) in &fp.pads {
@@ -402,7 +403,10 @@ fn pads(
                 m.insert("layer".into(), json!(l));
             } else {
                 m.insert("pcb_plated_hole_id".into(), json!(element));
-                let layers = copper.through(&p.padstack, bottom);
+                let stack = (&p.padstack, component.pad_nets.get(id));
+                let joined = planes.layers(copper, stack, (pos, bottom), work)?;
+                joined::note(&joined, &path, notes);
+                let layers = copper.through(&p.padstack, bottom, &joined);
                 m.insert("layers".into(), json!(layers));
             }
             m.insert("pcb_component_id".into(), json!(owner));
@@ -425,6 +429,7 @@ fn pads(
     }
     Ok(())
 }
+
 /// What belongs to one net, each list in ID order.
 #[derive(Default)]
 struct Members<'a> {
@@ -664,6 +669,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
         let copper = areas::Copper::new(b);
+        let planes = joined::Joined::new(b, &mut work)?;
         extras(
             &serialized(b),
             &[
@@ -771,7 +777,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
                 work.spend(looked_at.saturating_add(*copied))?;
                 let paths = (owner.as_str(), source.as_str());
-                pads(&copper, fp, c, paths, &mut out, &mut notes, &mut growth)?;
+                let stack = (&copper, &planes);
+                let limits = (&mut growth, &mut work);
+                pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter() {
                     loss(&mut notes, &format!("{source}{field}"));
                 }
@@ -807,7 +815,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
-            if spans::via(&copper, v, &path, &mut out, &mut notes) {
+            let stack = (&v.padstack, Some(&v.net));
+            let joined = planes.layers(&copper, stack, (v.position, false), &mut work)?;
+            if spans::via(&copper, (v, joined.as_slice()), &path, &mut out, &mut notes) {
                 growth.check(&out, &notes)?;
                 continue;
             }
@@ -831,7 +841,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 if v.via_type == ViaType::Through
                     && shapes.iter().all(|s| Some(*s) == shapes.first().copied())
                 {
-                    out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":copper.through(&v.padstack, false),"through_hole":true}));
+                    out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":copper.through(&v.padstack, false, &joined),"through_hole":true}));
+                    joined::note(&joined, &path, &mut notes);
                 }
             }
             loss(&mut notes, &path);

@@ -37,7 +37,8 @@ We write circular through vias and partial-span vias on every stack we write.
 Their order is enough; no thickness is needed.
 Blind vias use `blind`, buried vias use `buried`, and microvias of any span use `micro`.
 We preserve position, diameter, round plated drill, layer span, and net.
-Copper shapes must match on every spanned layer, and the drill span must agree.
+The rings must have one diameter, and the drill span must agree. A layer may have
+[no ring](#rings-on-some-layers-only).
 Absent written layers, unknown spans, unequal shapes, and depth
 drills receive encode loss notes. Process fields and identity
 remain covered by loss notes.
@@ -83,6 +84,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `solder_mask_margin`, `solder_paste_margin`, `fp_poly`, and `fp_circle` | https://dev-docs.kicad.org/en/file-formats/sexpr-intro/ |
 | `via`, `blind`, `micro`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `buried` | The CC0 board `k10-buried-via` |
+| `remove_unused_layers`, `keep_end_layers`, and `zone_layer_connections` | The CC0 board `k10-unused-layers` |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
@@ -273,6 +275,34 @@ A standalone hole is never a cut-out of the board. KiCad drills only pads and vi
 gets a footprint. Its name `neutral:board_drill` is ours, its reference stays empty, and a
 `target.intent_flattened` note calls both synthetic.
 
+### Rings on some layers only
+
+A via or plated pad may have no ring on some layers, as on an [internal plane](planes.md). A pad
+needs copper on both faces. We write the form that KiCad 10.0.9 saves in `k10-unused-layers`:
+
+| Rings | Written form |
+|---|---|
+| On every layer | No token, as before |
+| On both ends of the span only | `(remove_unused_layers yes) (keep_end_layers yes) (zone_layer_connections)` |
+| Also on some inner layers | The same, with those layers named in `zone_layer_connections` |
+| Not on both ends | `keep_end_layers no`, with every layer that has a ring named |
+| On no layer of a via | `keep_end_layers no` and no named layer. KiCad needs a size, so we write that of the hole, with a note. Its rule check then reports the via's diameter and ring width |
+
+The document says by layer which rings exist. KiCad decides by connection: it removes a ring where
+nothing joins the hole, and `zone_layer_connections` holds the others by name only until zones are
+filled. We ran KiCad 10.0.9 to see where the two differ. A `target.intent_flattened` note at
+`padstack/layers` reports the first three cases:
+
+- A track or zone of the same net on a layer without a ring brings the ring back.
+- After KiCad fills zones, a named ring stays only where a track or zone joins it.
+- Copper that touches only a named ring, and not the hole, does not count as connected in KiCad's
+  check. It does count for a via with all its rings.
+- Filled shapes, which is how we write a plane, do not bring a ring back. They still connect
+  where they cover the hole.
+
+Tests write the vias and pads of `k10-unused-layers` from its README numbers and compare these
+tokens with the saved file.
+
 ### Mask and paste
 
 | Neutral value | Written form |
@@ -294,8 +324,9 @@ These stay outside the envelope, each with a note:
 - Custom shapes with holes, differences, a fill rule, or curves other than lines and arcs.
 - Padstacks whose layers have different offsets, chamfered corners on the back or inside,
   different inner shapes, or a custom shape on some layers only.
-- Pads with a hole and without a known shape on every copper layer, several holes, partial
-  spans, back-drills, and holes whose plating is unknown.
+- Pads with a hole and with an unknown shape on some copper layer, or with no copper on a face or,
+  when unplated, on some layers only.
+- Pads with several holes, partial spans, or back-drills, and holes whose plating is unknown.
 - Square holes and holes with an outline of their own, with the copper around them. In KiCad 10.0.9,
   run as a program, a pad's drill is a circle or an oblong. It refused hand-made files whose `drill`
   said `rect` or `square`.
