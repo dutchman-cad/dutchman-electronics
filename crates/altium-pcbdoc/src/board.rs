@@ -84,6 +84,16 @@ impl Properties {
         self.0.get(key).map(String::as_str)
     }
 
+    /// Every field, by key.
+    pub(crate) fn fields(&self) -> &BTreeMap<String, String> {
+        &self.0
+    }
+
+    /// Every field, by key, without a copy.
+    pub(crate) fn into_fields(self) -> BTreeMap<String, String> {
+        self.0
+    }
+
     /// A length such as `1181.1024mil`, in millimeters.
     pub(crate) fn length_mm(&self, key: &str) -> Result<Option<f64>, String> {
         self.get(key).map(|v| parse_length_mm(key, v)).transpose()

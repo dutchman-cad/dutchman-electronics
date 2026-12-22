@@ -103,6 +103,7 @@ fn board(vias: usize) -> Board {
     }
     for i in 0..50_000 {
         b.copper.push(CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             layer: 0,

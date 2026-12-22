@@ -5018,6 +5018,7 @@ mod tests {
     /// A rectangular SMD pad owned by a part, at a board position.
     fn smd_pad(owner: &str, x: f64, y: f64) -> CopperItem {
         CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             bottom: None,
