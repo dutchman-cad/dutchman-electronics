@@ -1,0 +1,221 @@
+//! Courtyard, fabrication, and mechanical drawings as written, and the counted notes for what is
+//! left out. The drawings lie around part `c` of `examples/valid/tscircuit-connectivity.json`,
+//! which is at (-12, 0).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use dutchman_board_core::{Budget, Note};
+use dutchman_board_format_tscircuit::encode;
+use serde_json::{json, Map, Value};
+
+fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-connectivity.json"
+    ))
+    .unwrap();
+    let board = &mut value["boards"]["b"];
+    for (id, kind, side, name) in [
+        ("court", "courtyard", "top", "Courtyard"),
+        ("fab", "fabrication", "bottom", "Assembly"),
+        ("mech", "mechanical", "top", "Mechanical 5"),
+        ("loose", "mechanical", "none", "Mechanical 1"),
+        ("mask", "solder_mask", "top", "Top Solder"),
+    ] {
+        board["layers"][id] = json!({"kind":kind,"side":side,"name":name});
+    }
+    board["graphics"] = json!({});
+    board["texts"] = json!({});
+    change(board);
+    let document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    (
+        serde_json::from_slice(&encoded.bytes).unwrap(),
+        encoded.notes,
+    )
+}
+
+fn line(a: (f64, f64), b: (f64, f64)) -> Value {
+    json!({"curve":{"type":"line","start":{"x":a.0,"y":a.1},"end":{"x":b.0,"y":b.1}}})
+}
+
+fn stroked(layer: &str, a: (f64, f64), b: (f64, f64)) -> Value {
+    json!({"layer":layer,"stroke":{"width":0.1},"geometry":{"type":"path","path":[line(a, b)]}})
+}
+
+fn area(layer: &str, corners: &[(f64, f64)]) -> Value {
+    let outer: Vec<Value> = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(a, b)| line(*a, *b))
+        .collect();
+    json!({"layer":layer,"geometry":{"type":"area","region":{"outer":outer}}})
+}
+
+const RECT: [(f64, f64); 4] = [(-14.0, -1.0), (-10.0, -1.0), (-10.0, 1.0), (-14.0, 1.0)];
+
+fn owned(mut object: Value) -> Value {
+    object["owner"] = json!({"kind":"component","id":"c"});
+    object
+}
+
+fn of<'a>(elements: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    elements.iter().filter(|e| e["type"] == kind).collect()
+}
+
+fn near(value: &Value, expected: f64) {
+    let value = value.as_f64().unwrap();
+    assert!((value - expected).abs() < 0.001, "{value} != {expected}");
+}
+
+fn noted(notes: &[Note], path: &str) -> bool {
+    notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p == path))
+}
+
+#[test]
+fn a_courtyard_is_written_for_its_part_only() {
+    let (elements, notes) = written(|board| {
+        let half = |start: f64| {
+            json!({"curve":{"type":"arc","center":{"x":-12,"y":0},"radius":3,
+                "start_angle":start,"sweep":180}})
+        };
+        let mut rect = area("court", &RECT);
+        rect["filled"] = json!(false);
+        rect["stroke"] = json!({"width":0.05});
+        board["graphics"] = json!({
+            "circle": owned(json!({"layer":"court","stroke":{"width":0.05},
+                "geometry":{"type":"path","path":[half(0.0), half(180.0)]}})),
+            "free": stroked("court", (0.0, 0.0), (1.0, 0.0)),
+            "line": owned(stroked("court", (-13.0, 2.0), (-11.0, 2.0))),
+            "rect": owned(rect),
+        });
+    });
+    let [circle] = of(&elements, "pcb_courtyard_circle")[..] else {
+        panic!("one circle");
+    };
+    near(&circle["center"]["x"], -12.0);
+    near(&circle["radius"], 3.0);
+    let [rect] = of(&elements, "pcb_courtyard_rect")[..] else {
+        panic!("one rectangle");
+    };
+    near(&rect["center"]["x"], -12.0);
+    near(&rect["width"], 4.0);
+    near(&rect["height"], 2.0);
+    let [edge] = of(&elements, "pcb_courtyard_outline")[..] else {
+        panic!("one outline");
+    };
+    near(&edge["outline"][0]["x"], -13.0);
+    near(&edge["outline"][1]["y"], 2.0);
+    for element in [circle, rect, edge] {
+        assert_eq!(element["pcb_component_id"], "b/c");
+        assert_eq!(element["layer"], "top");
+    }
+    assert!(noted(&notes, "/boards/b/graphics/free"));
+    let pens = notes.iter().find(|n| n.message.contains("pen width"));
+    assert_eq!(pens.unwrap().count, 3);
+}
+
+#[test]
+fn fabrication_and_mechanical_drawings_keep_their_places() {
+    let (elements, notes) = written(|board| {
+        let mut rect = area("fab", &RECT);
+        rect["filled"] = json!(true);
+        let mut dashed = stroked("mech", (1.0, 2.0), (4.0, 2.0));
+        dashed["stroke"]["style"] = json!("dashed");
+        let mut triangle = area("mech", &[(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)]);
+        triangle["filled"] = json!(true);
+        board["graphics"] = json!({
+            "dashed": dashed,
+            "line": stroked("fab", (5.0, 6.0), (7.0, 6.0)),
+            "rect": owned(rect),
+            "triangle": triangle,
+        });
+    });
+    let [rect] = of(&elements, "pcb_fabrication_note_rect")[..] else {
+        panic!("one rectangle");
+    };
+    assert_eq!(rect["layer"], "bottom");
+    assert_eq!(rect["is_filled"], true);
+    assert_eq!(rect["has_stroke"], false);
+    near(&rect["width"], 4.0);
+    let [path] = of(&elements, "pcb_fabrication_note_path")[..] else {
+        panic!("one path");
+    };
+    assert!(path.get("pcb_component_id").is_none());
+    near(&path["route"][0]["x"], 5.0);
+    near(&path["route"][1]["x"], 7.0);
+    near(&path["stroke_width"], 0.1);
+    let [dashed] = of(&elements, "pcb_note_line")[..] else {
+        panic!("one line");
+    };
+    assert_eq!(dashed["name"], "Mechanical 5");
+    assert_eq!(dashed["is_dashed"], true);
+    near(&dashed["x2"], 4.0);
+    assert!(!noted(&notes, "/boards/b/graphics/dashed/stroke/style"));
+    assert!(noted(&notes, "/boards/b/graphics/triangle"));
+}
+
+#[test]
+fn what_is_left_out_is_counted_once_for_each_layer_and_reason() {
+    let (elements, notes) = written(|board| {
+        let mut graphics: Map<String, Value> = (0..12)
+            .map(|i| {
+                let y = f64::from(i);
+                (format!("l{i:02}"), stroked("loose", (0.0, y), (1.0, y)))
+            })
+            .collect();
+        for id in ["m0", "m1"] {
+            let mut opening = area("mask", &RECT);
+            opening["filled"] = json!(true);
+            graphics.insert(id.into(), opening);
+        }
+        board["graphics"] = Value::Object(graphics);
+    });
+    assert!(of(&elements, "pcb_note_line").is_empty());
+    for (name, count, listed) in [("Mechanical 1", 12, 10), ("Top Solder", 2, 2)] {
+        let ours: Vec<&Note> = notes
+            .iter()
+            .filter(|n| n.message.contains(name) && n.message.contains("object(s)"))
+            .collect();
+        let [note] = ours[..] else {
+            panic!("one note for {name}: {ours:?}");
+        };
+        assert_eq!(note.count, count);
+        assert_eq!(note.field_paths.len(), listed);
+    }
+}
+
+#[test]
+fn texts_on_documentation_layers_are_note_texts() {
+    let (elements, notes) = written(|board| {
+        let text = |layer: &str, anchor: &str, turn: f64| {
+            json!({"layer":layer,"text":layer,"position":{"x":3,"y":4},"size":1.5,
+                "rotation":turn,"anchor":anchor})
+        };
+        board["texts"] = json!({
+            "fab": owned(text("fab", "center", 90.0)),
+            "high": text("fab", "top_center", 0.0),
+            "mech": text("mech", "top_left", 90.0),
+        });
+    });
+    let [fab] = of(&elements, "pcb_fabrication_note_text")[..] else {
+        panic!("one fabrication text");
+    };
+    assert_eq!(fab["pcb_component_id"], "b/c");
+    near(&fab["ccw_rotation"], 90.0);
+    near(&fab["font_size"], 1.5);
+    let [mech] = of(&elements, "pcb_note_text")[..] else {
+        panic!("one mechanical text");
+    };
+    assert_eq!(mech["anchor_alignment"], "top_left");
+    assert_eq!(mech["name"], "Mechanical 5");
+    near(&mech["anchor_position"]["y"], 4.0);
+    assert!(noted(&notes, "/boards/b/texts/high"));
+    assert!(noted(&notes, "/boards/b/texts/mech/rotation"));
+    assert!(!noted(&notes, "/boards/b/texts/fab/rotation"));
+}

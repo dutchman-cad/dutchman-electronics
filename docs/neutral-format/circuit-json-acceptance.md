@@ -40,6 +40,7 @@ does not see it. The tests of each reader compare it with the numbers in the boa
 | outline | The edge of the board, its width, height, center, and thickness, the number of copper layers, and every cutout |
 | tracks | See [Tracks](#tracks) |
 | silkscreen | See [Silkscreen](#silkscreen) |
+| drawings | See [Other drawings](#other-drawings) |
 | paste | See [Solder paste](#solder-paste) |
 | parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name, its kind, and the number of a resistor or capacitor |
 
@@ -108,7 +109,9 @@ and our reader do, so this check cannot confirm that meaning.
 
 - The letters of text on copper. We only check that they are near the place of their text.
 - The turn, the anchor, and the font of text on the silkscreen.
-- Drawings on layers other than copper and silkscreen, such as openings in the solder mask.
+- Drawings on layers other than copper, silkscreen, courtyard, fabrication, and mechanical layers, such
+  as openings in the solder mask.
+- The pen width of a courtyard, the dashes of a line, and the turn, anchor, and font of note texts.
 - The place and turn of parts, and the generated names of ports.
 - Whether tscircuit draws the elements as we understand them.
 
@@ -158,6 +161,16 @@ length of the edge. Without the note, the shapes must draw the area itself.
 Notes are checked in both directions. A missing drawing needs a note that says it is left out. A drawing
 that is in the file must not have such a note, or the cell is wrong: a reader of the notes would look for
 a loss that is not there. A note at one field, such as the owner of a drawing, explains only that field.
+
+## Other drawings
+
+We compare the courtyard, fabrication, and mechanical drawings and texts by the kind and side of their
+layer, their shape, and their place, and lines outside courtyards also by their width. A filled drawing
+whose element cannot be filled needs a note at its fill.
+
+A note that counts more objects than the paths it lists also excuses missing objects of the layer of
+those paths: as many as its count is above the number of paths, and no more. The same holds for the
+silkscreen.
 
 ## Solder paste
 

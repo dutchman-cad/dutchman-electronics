@@ -2,8 +2,9 @@
 //! `pcb_silkscreen_circle.ts`, and `pcb_silkscreen_rect.ts`. Only the circle and the rectangle can
 //! be filled, and neither has a hole. Any other filled area becomes filled rectangles: exact ones
 //! where all edges are square to one another, and thin parallel strips elsewhere.
+use super::drawings::{self, Counted, Sheet, Sink};
 use super::growth::Growth;
-use super::{arc_points, extras, full_circle, layer, loss, polygon, serialized, SAME_POINT};
+use super::{arc_points, extras, full_circle, loss, polygon, serialized, side, SAME_POINT};
 use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::json;
@@ -34,25 +35,58 @@ const UNJOINED: &str =
 const EMPTY: &str = "The fill of this silkscreen area was left out: no part of it is wide enough \
     for a rectangle";
 
-/// Writes the drawings of the silkscreen layers. A drawing on another layer gets a note.
+/// Writes the drawings of the silkscreen, courtyard, fabrication, and mechanical layers. A
+/// drawing that is left out is counted.
 pub(super) fn graphics(
     b: &Board,
     (bp, parts): (&str, &super::Parts),
     out: &mut Vec<serde_json::Value>,
     notes: &mut Vec<Note>,
-    work: &mut WorkMeter,
-    growth: &mut Growth,
+    (work, growth): (&mut WorkMeter, &mut Growth),
+    counted: &mut Counted,
 ) -> Result<(), Refusal> {
     let mut left = MOST_BOARD_PIECES;
     for (id, g) in &b.graphics {
         growth.check(out, notes)?;
         let path = format!("{bp}/graphics/{id}");
-        let silk = b
-            .layers
-            .get(&g.layer)
-            .is_some_and(|l| l.kind == LayerKind::Silkscreen);
-        let side = layer(b, &g.layer).filter(|_| silk);
+        let Some(on) = b.layers.get(&g.layer) else {
+            counted.add(&g.layer, drawings::NO_KIND, &path);
+            continue;
+        };
         let owner = parts.of(g.owner.as_ref());
+        let why = match on.kind {
+            LayerKind::Silkscreen
+            | LayerKind::Courtyard
+            | LayerKind::Fabrication
+            | LayerKind::Mechanical => None,
+            LayerKind::SolderMask | LayerKind::Paste => Some(drawings::OPENING),
+            _ => Some(drawings::NO_KIND),
+        };
+        if let Some(why) = why {
+            counted.add(&g.layer, why, &path);
+            continue;
+        }
+        let Some(side) = side(on.side) else {
+            counted.add(&g.layer, drawings::NO_SIDE, &path);
+            continue;
+        };
+        if on.kind != LayerKind::Silkscreen {
+            let sheet = Sheet {
+                kind: on.kind,
+                layer: &g.layer,
+                side,
+                name: on.name.as_deref().filter(|name| !name.is_empty()),
+                owner,
+            };
+            let mut sink = Sink {
+                out: &mut *out,
+                notes: &mut *notes,
+                work: &mut *work,
+                growth: &mut *growth,
+            };
+            drawings::graphic(g, &sheet, &path, &mut sink, counted)?;
+            continue;
+        }
         let start = out.len();
         // A filled area that no one element draws.
         let cut_up = match &g.geometry {
@@ -61,8 +95,8 @@ pub(super) fn graphics(
             }
             _ => None,
         };
-        let lost = match (side, cut_up) {
-            (Some(side), Some(region)) => {
+        let lost = match cut_up {
+            Some(region) => {
                 let place = (side, path.as_str());
                 match filled_area(
                     g,
@@ -78,11 +112,10 @@ pub(super) fn graphics(
                     None => continue,
                 }
             }
-            (Some(side), None) => graphic(g, side, &path, out, notes, work, growth)?,
-            (None, _) => None,
+            None => graphic(g, side, &path, out, notes, work, growth)?,
         };
         let Some(lost) = lost else {
-            loss(notes, &path);
+            counted.add(&g.layer, drawings::NOT_DRAWN, &path);
             continue;
         };
         for element in out.iter_mut().skip(start) {
@@ -111,16 +144,16 @@ pub(super) fn graphics(
 }
 
 /// A rectangle at any turn.
-struct Rectangle {
-    center: Point,
-    width: f64,
-    height: f64,
+pub(super) struct Rectangle {
+    pub(super) center: Point,
+    pub(super) width: f64,
+    pub(super) height: f64,
     /// Degrees; `None` for an upright one.
-    turn: Option<f64>,
+    pub(super) turn: Option<f64>,
 }
 
 /// The rectangle that four corners in order draw.
-fn rectangle(corners: &[Point]) -> Option<Rectangle> {
+pub(super) fn rectangle(corners: &[Point]) -> Option<Rectangle> {
     let &[a, b, c, d] = corners else {
         return None;
     };

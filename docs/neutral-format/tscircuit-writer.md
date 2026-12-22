@@ -110,6 +110,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font (the note names the font that is lost; a TrueType text is written at the size KiCad would state, not its em), pen width, bold, italic, spacing, wrapping, expressions, and visibility |
 | Silk graphics | Straight path runs, rectangular areas at any turn, other filled areas as rectangles, complete circles, and circular arcs as chords | Other curves in paths, splines, areas with holes that are not filled, and stroke styles other than solid |
+| Courtyard, fabrication, and mechanical drawings and texts | See [Other drawings](#other-drawings) | See there |
 
 We preserve a single straight silk segment as a line for compatibility. Longer
 straight paths become individual path runs so disconnected segments never gain
@@ -594,3 +595,46 @@ says so.
 are written whole and have no note, and objects with one real loss that keep theirs. `crates/dutchman-electronics/tests/neutral_tscircuit_notes.rs` writes our own Altium
 boards and reads tenting, margins, rounded corners, turned slots, and a bare hole back within
 0.001 mm.
+
+## Other drawings
+
+A drawing or text of a courtyard, fabrication, or mechanical layer on the top or the bottom is written as
+these elements. Arcs become chords, with the note that silkscreen arcs get.
+
+| Drawing | Courtyard | Fabrication | Mechanical |
+|---|---|---|---|
+| Line | `pcb_courtyard_outline` of two points | `pcb_fabrication_note_path` | `pcb_note_line` |
+| Arc | One outline for each chord | `pcb_fabrication_note_path` | `pcb_note_path` |
+| Circle | `pcb_courtyard_circle` | A path of chords | A path of chords |
+| Upright rectangular area | `pcb_courtyard_rect` | `pcb_fabrication_note_rect` if a part has it | `pcb_note_rect` |
+| Turned rectangular area | `pcb_courtyard_rect` with `ccw_rotation` | A closed path | A closed path, not filled |
+| Other area without holes | `pcb_courtyard_polygon` if filled, else an outline | A closed path | A closed path, not filled |
+| Text | Left out | `pcb_fabrication_note_text` | `pcb_note_text` |
+
+Left out, with a note: a courtyard drawing without a written part, a drawing with no stroke width that no
+element can fill, an area with holes, a spline or an ellipse, a note text anchored at the middle of a side,
+and anything on a layer on neither the top nor the bottom. We choose no side for such a layer. A courtyard
+has no pen width, a `pcb_note_text` has no turn, and a `pcb_fabrication_note_text` has no mirroring.
+A `pcb_note_*` element holds the name of its mechanical layer in `name`; the definitions do not say what
+`name` means.
+
+Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
+for each layer and reason. It states the count and lists the first ten paths. Drawn solder mask and paste
+openings, and drawings on copper, outline, and unclassified layers, are counted the same way.
+
+Our own reader reads courtyard elements when a layer mapping asks for them, including an outline of two
+points. It does not read `pcb_fabrication_note_*` or `pcb_note_*` elements and counts them as not read, so
+round trips do not compare those. `scripts/circuit_json_acceptance.py` compares the written elements with
+the source.
+
+| Fields | Documented in `third_party/circuit-json/src/pcb` |
+|---|---|
+| Courtyard part and layer | `pcb_courtyard_rect.ts`: `pcb_component_id: z.string(),` and `layer: visible_layer,` |
+| Courtyard outline and polygon | `pcb_courtyard_outline.ts`: `outline: z.array(point).min(2),`; `pcb_courtyard_polygon.ts`: `points: z.array(point).min(3),` |
+| Courtyard circle and turn | `pcb_courtyard_circle.ts`: `radius: length,`; `pcb_courtyard_rect.ts`: `ccw_rotation: rotation.optional(),` |
+| Fabrication path | `pcb_fabrication_note_path.ts`: `pcb_component_id: z.string().optional(),`, `route: z.array(point),`, `stroke_width: length,`, `is_filled: z.boolean().optional(),`, and `has_stroke: z.boolean().optional(),` |
+| Fabrication rectangle | `pcb_fabrication_note_rect.ts`: `pcb_component_id: z.string(),` and `is_stroke_dashed: z.boolean().optional(),`. It has no turn |
+| Fabrication text | `pcb_fabrication_note_text.ts`: `ccw_rotation: z.number().optional(),` and `.enum(["center", "top_left", "top_right", "bottom_left", "bottom_right"])` |
+| Note line | `pcb_note_line.ts`: `x1: distance,`, `is_dashed: z.boolean().optional(),`, and `name: z.string().optional(),` |
+| Note path and rectangle | `pcb_note_path.ts`: `route: z.array(point),`; `pcb_note_rect.ts`: `is_filled: z.boolean().optional(),`. The path has no fill, and the rectangle no turn |
+| Note text | `pcb_note_text.ts`: `is_mirrored_from_top_view: z.boolean().optional(),` |

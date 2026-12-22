@@ -25,8 +25,12 @@ import sys
 from kicad_acceptance import (ParseError, TOLERANCE, cell_text, near, neutral_holes, pads, pair,
                               placed, the_board, turned, where)
 
-COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'paste',
-           'parts')
+COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
+           'paste', 'parts')
+# The layers whose drawings are not silkscreen, and the elements that hold them.
+SHEETS = ('courtyard', 'fabrication', 'mechanical')
+ELEMENTS = {'courtyard': 'pcb_courtyard_', 'fabrication': 'pcb_fabrication_note_',
+            'mechanical': 'pcb_note_'}
 KNOWN = Path(__file__).with_name('circuit-json-known.json')
 WORDS = ('right', 'noted', 'wrong', 'nothing to compare')
 # An arc becomes chords this close to it, millimeters.
@@ -353,7 +357,7 @@ def source_silk(graphics, layers):
         if layer['kind'] != 'Silkscreen':
             continue
         item = {'key': f'/graphics/{i}', 'side': (layer['side'] or 'no side').lower(),
-                'lines': [], 'circle': None, 'area': None, 'width': g.get('width'),
+                'group': g['layer'], 'lines': [], 'circle': None, 'area': None, 'width': g.get('width'),
                 'part': g.get('owner') or ''}
         drawings.append(item)
         if kind == 'Area':
@@ -378,6 +382,53 @@ def source_silk(graphics, layers):
                 'points': segment_points(name, piece),
                 'fields': [f'/geometry/path/{field + k}' for k in range(count)]})
             field += count
+    return drawings
+
+
+def sheet_of(layer):
+    """The kind and side of a layer of crates/board-model whose drawings are courtyard,
+    fabrication, or mechanical drawings, or None for any other layer."""
+    if layer['kind'] != 'Other':
+        return None
+    side = (layer['side'] or 'none').lower()
+    kind = {'Courtyard': 'courtyard', 'Assembly': 'fabrication'}.get(
+        str(layer.get('purpose')), 'mechanical')
+    return (kind if side in ('top', 'bottom') else 'mechanical'), side
+
+
+def source_drawings(graphics, layers):
+    """The courtyard, fabrication, and mechanical drawings, each as the pieces of its edge."""
+    drawings = []
+    for i, graphic in enumerate(graphics):
+        kind, g = variant(graphic)
+        sheet = sheet_of(layers[g['layer']])
+        if not sheet:
+            continue
+        if kind == 'Area':
+            field = '/geometry/region/outer'
+            pieces = [variant(segment) for contour in (g['contour'], *g['holes'])
+                      for segment in contour['segments']]
+        else:
+            field = '/geometry/path'
+            if kind == 'Path':
+                pieces = [variant(segment) for segment in g['contour']['segments']]
+            elif kind in ('Line', 'Arc'):
+                pieces = [(kind, {'clockwise': False, **g})]
+            else:
+                raise ParseError(f'unknown drawing {kind}')
+        lines, at = [], 0
+        for name, piece in pieces:
+            # An arc past half a turn is two in the document.
+            count = 2 if name == 'Arc' and abs(sweep_of(piece)) > 180 else 1
+            lines.append({'points': segment_points(name, piece),
+                          'fields': [f'{field}/{at + k}' for k in range(count)]})
+            at += count
+        circle_of = full_circle([
+            name == 'Arc' and (xy(a['center']), a['radius'], sweep_of(a), segment_points(name, a))
+            for name, a in pieces])
+        drawings.append({'key': f'/graphics/{i}', 'group': g['layer'], 'layer': sheet,
+                         'filled': kind == 'Area', 'width': g.get('width'), 'circle': circle_of,
+                         'lines': lines, 'part': g.get('owner') or ''})
     return drawings
 
 
@@ -551,10 +602,20 @@ def source_board(source):
             texts.append({'key': f'/texts/{i}', 'text': text['content'], 'at': xy(text['at']),
                           'layer': names.get(text['layer']), 'height': text['height']})
     outline = board['outline']
+    drawing_texts = [
+        {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
+         'layer': sheet_of(layers[t['layer']]), 'text': t['content'], 'at': xy(t['at']),
+         'height': t['height'], 'part': '' if t.get('component') is None else
+         board['components'][t['component']]['designator']}
+        for i, t in enumerate(board['texts'])
+        if sheet_of(layers[t['layer']]) and t['content'].strip()]
     return {'parts': source_parts(board),
+            'drawings': source_drawings(board.get('graphics', []), layers),
+            'drawing_texts': drawing_texts,
             'silk': source_silk(board.get('graphics', []), layers),
             # A text without letters draws nothing.
             'silk_texts': [{'key': f'/boards/board/texts/text-{i}', 'text': t['content'],
+                            'group': t['layer'],
                             'at': xy(t['at']), 'height': t['height'],
                             'part': '' if t.get('component') is None else
                             board['components'][t['component']]['designator'],
@@ -672,6 +733,7 @@ def neutral_silk(board, root, silk):
         if bool(stroke) == bool(filled) or filled and form['type'] == 'path' or stroke and holes:
             raise ParseError('a silkscreen drawing that is neither only lines nor only an area')
         item = {'key': f'{root}/graphics/{graphic_id}', 'side': silk[g['layer']], 'lines': [],
+                'group': g['layer'],
                 'circle': None, 'area': None, 'width': None,
                 'part': part_of(board, g)}
         drawings.append(item)
@@ -687,6 +749,38 @@ def neutral_silk(board, root, silk):
                                      line['points'])
             for use, c, line in zip(uses, (use['curve'] for use in uses), item['lines'])])
     return drawings
+
+
+def neutral_drawings(board, root):
+    """The courtyard, fabrication, and mechanical drawings and texts of a document, as
+    `source_drawings` gives the drawings."""
+    sheets = {i: (layer['kind'], layer['side']) for i, layer in board['layers'].items()
+              if layer['kind'] in SHEETS}
+    drawings = []
+    for graphic_id, g in board.get('graphics', {}).items():
+        if g['layer'] not in sheets:
+            continue
+        form, stroke = g['geometry'], g.get('stroke')
+        area = form['type'] != 'path'
+        field = '/geometry/region/outer' if area else '/geometry/path'
+        uses = form['region']['outer'] if area else form['path']
+        holes = form['region'].get('holes', []) if area else []
+        lines = [{'points': use_points(use), 'fields': [f'{field}/{i}']}
+                 for i, use in enumerate([*uses, *(u for hole in holes for u in hole)])]
+        circle_of = full_circle([
+            c['type'] != 'line' and (xy(c['center']), c['radius'],
+                                     c.get('sweep', 360.0) * (-1 if use.get('reversed') else 1),
+                                     line['points'])
+            for use, c, line in zip(uses, (use['curve'] for use in uses), lines)])
+        drawings.append({'key': f'{root}/graphics/{graphic_id}', 'group': g['layer'],
+                         'layer': sheets[g['layer']], 'filled': area and bool(g.get('filled')),
+                         'width': stroke['width'] if stroke else None, 'circle': circle_of,
+                         'lines': lines, 'part': part_of(board, g)})
+    texts = [{'key': f'{root}/texts/{i}', 'group': text['layer'], 'layer': sheets[text['layer']],
+              'text': text['text'], 'at': xy(text['position']), 'height': text['size'],
+              'part': part_of(board, text)}
+             for i, text in board.get('texts', {}).items() if text['layer'] in sheets]
+    return drawings, texts
 
 
 def neutral_shape(shape, at, to_board):
@@ -808,7 +902,7 @@ def neutral_source(document):
         raise ParseError('solder paste in a document written by hand')
     silk_texts = [{'key': f'{root}/texts/{i}', 'text': text['text'], 'at': xy(text['position']),
                    'part': part_of(board, text), 'side': silk[text['layer']],
-                   'height': text['size']}
+                   'group': text['layer'], 'height': text['size']}
                   for i, text in board.get('texts', {}).items() if text['layer'] in silk]
     texts = [{'key': f'{root}/texts/{i}', 'text': text['text'], 'at': xy(text['position']),
               'layer': names[text['layer']], 'height': text['size']}
@@ -821,7 +915,9 @@ def neutral_source(document):
               'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
               'kind': c.get('properties', {}).get('source_kind')}
              for i, c in board.get('components', {}).items()]
-    return {'parts': parts, 'silk': neutral_silk(board, root, silk), 'silk_texts': silk_texts, 'paste': [],
+    drawings, drawing_texts = neutral_drawings(board, root)
+    return {'parts': parts, 'silk': neutral_silk(board, root, silk), 'silk_texts': silk_texts,
+            'drawings': drawings, 'drawing_texts': drawing_texts, 'paste': [],
             'tracks': tracks, 'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
             'outline': curve_points(outline['outer']),
             'cutouts': [{'key': f'{root}/boundary/holes/{i}', 'contour': curve_points(c)}
@@ -968,6 +1064,53 @@ def written_silk(elements):
     return edges, circles, areas, texts
 
 
+def written_drawings(elements):
+    """The courtyard, fabrication, and mechanical drawings of the file: edges, each with its
+    layer, its width or None, and its part and fill; courtyard circles; and texts."""
+    edges, circles, texts = [], [], []
+    names = {e['source_component_id']: e.get('name', '') for e in elements
+             if e['type'] == 'source_component'}
+    parts = {e['pcb_component_id']: names.get(e.get('source_component_id'), '')
+             for e in elements if e['type'] == 'pcb_component'}
+    for e in elements:
+        sheet = next((s for s, start in ELEMENTS.items() if e['type'].startswith(start)), None)
+        if not sheet:
+            continue
+        kind = e['type'].removeprefix(ELEMENTS[sheet])
+        layer = (sheet, e['layer'])
+        part = parts.get(e.get('pcb_component_id'), e.get('pcb_component_id') or '')
+        if kind == 'text':
+            texts.append({'layer': layer, 'part': part, 'text': e['text'],
+                          'at': xy(e['anchor_position']), 'height': e['font_size']})
+            continue
+        width = None
+        if sheet != 'courtyard' and e.get('has_stroke', True):
+            width = e['stroke_width']
+        filled = bool(e.get('is_filled', False))
+        if kind == 'circle':
+            circles.append({'layer': layer, 'part': part,
+                            'circle': (*xy(e['center']), e['radius'])})
+            continue
+        if kind == 'line':
+            ring = [(e['x1'], e['y1']), (e['x2'], e['y2'])]
+        elif kind == 'path':
+            ring = [xy(p) for p in e['route']]
+        elif kind == 'rect':
+            [ring] = drawing(box(*xy(e['center']), e['width'], e['height'],
+                                 e.get('corner_radius') or 0.0, e.get('ccw_rotation') or 0.0))
+            ring = ring + ring[:1]
+        elif kind in ('outline', 'polygon') and sheet == 'courtyard':
+            ring = [xy(p) for p in e['outline' if kind == 'outline' else 'points']]
+            filled = kind == 'polygon'
+            # A reader may close an outline, and a polygon is closed.
+            if len(ring) > 2 and math.dist(ring[0], ring[-1]) > NOTHING:
+                ring = ring + ring[:1]
+        else:
+            raise ParseError(f'unknown element {e["type"]}')
+        edges += [(a, b, layer, width, (part, filled)) for a, b in zip(ring, ring[1:])]
+    return edges, circles, texts
+
+
 def written_board(elements):
     """The same lists as those of the source, from the elements of a Circuit JSON file."""
     by_type = {}
@@ -1095,21 +1238,48 @@ class Notes:
     difference in that field.
     """
 
-    def __init__(self, notes, adapted):
+    def __init__(self, notes, adapted, counted=()):
         self.paths, self.dropped, self.bounds = set(), set(), {}
+        # Notes that stand for more objects than the paths they list, and what they still may
+        # excuse in each layer.
+        self.counted = [(count, [self.source_path(p, adapted) for p in paths])
+                        for count, paths in counted]
+        self.spares = {}
         for code, path, *bound in notes:
-            pad = PAD_NET.fullmatch(path)
-            if pad:
-                path = f'{pad[1]}/pads/{pad[2]}/net'
-            for pattern, form in ADAPTED if adapted else ():
-                match = pattern.fullmatch(path)
-                if match:
-                    path = form.format(match[1], match[2] or '')
+            path = self.source_path(path, adapted)
             self.paths.add(path)
             if code == 'target.feature_dropped':
                 self.dropped.add(path)
             if code == 'geometry.approximated' and bound and bound[0] is not None:
                 self.bounds[path] = max(bound[0], self.bounds.get(path, 0))
+
+    @staticmethod
+    def source_path(path, adapted):
+        """The path of a note as the path of an object of the source."""
+        pad = PAD_NET.fullmatch(path)
+        if pad:
+            path = f'{pad[1]}/pads/{pad[2]}/net'
+        for pattern, form in ADAPTED if adapted else ():
+            match = pattern.fullmatch(path)
+            if match:
+                path = form.format(match[1], match[2] or '')
+        return path
+
+    def budget(self, layers):
+        """`layers` has the layer of each object by its path. A counted note excuses, beside the
+        objects it lists, as many of its layer as its count is above their number."""
+        self.spares = {}
+        for count, paths in self.counted:
+            layer = next((layers[p] for p in paths if p in layers), None)
+            if layer is not None:
+                self.spares[layer] = self.spares.get(layer, 0) + count - len(paths)
+
+    def spare(self, layer):
+        """Whether a counted note still excuses one missing object of this layer, and uses it."""
+        if self.spares.get(layer, 0) <= 0:
+            return False
+        self.spares[layer] -= 1
+        return True
 
     def left_out(self, key, *fields):
         """The same as `on`, only for notes that say that something is left out. A note that says
@@ -1596,7 +1766,8 @@ def compare_silk(source, texts, elements, notes):
         lost = [line for line, state in states if state != 'whole']
         if len(lost) == len(states):
             cell.differ(all(state == 'missing' for _, state in states)
-                        and notes.left_out(item['key'], ''), f'{label} is missing or different')
+                        and (notes.left_out(item['key'], '') or notes.spare(item['group'])),
+                        f'{label} is missing or different')
             continue
         whole.append(item)
         for line in lost:
@@ -1637,8 +1808,8 @@ def compare_silk(source, texts, elements, notes):
                     compare_part(cell, item, part, label_of(item), notes)
                 whole.append(item)
                 continue
-        cell.differ(notes.left_out(item['key'], '', *(('/parts/',) if parts else ())),
-                    f'{label_of(item)} is missing or different')
+        cell.differ(notes.left_out(item['key'], '', *(('/parts/',) if parts else ()))
+                    or notes.spare(item['group']), f'{label_of(item)} is missing or different')
     cell.wrong += [f'area on {a["side"]} at {where(*center(a["shape"]))} is extra: '
                    f'{describe(a["shape"])}' for a in extra]
     for item in whole:
@@ -1656,7 +1827,91 @@ def compare_silk(source, texts, elements, notes):
         compare_part(cell, a, b, label, notes)
         there(a, label)
     for text in missing:
-        cell.differ(notes.left_out(text['key'], ''),
+        cell.differ(notes.left_out(text['key'], '') or notes.spare(text['group']),
+                    f'text {text["text"]!r} at {where(*text["at"])} is missing')
+    cell.wrong += [f'text {t["text"]!r} at {where(*t["at"])} is extra' for t in extra]
+    return cell
+
+
+def compare_drawings(source, texts, elements, notes):
+    """The courtyard, fabrication, and mechanical drawings and texts, by the kind and side of
+    their layer, their shape, and their place. A courtyard has no width."""
+    edges, circles, written_texts = written_drawings(elements)
+    cell = Cell(len(source) + len(texts))
+
+    def label_of(item):
+        return f'{item["layer"][0]} on {item["layer"][1]} at {where(*item["lines"][0]["points"][0])}'
+
+    def present(item, filled):
+        label = label_of(item)
+        if filled != item['filled']:
+            cell.differ(not filled and notes.left_out(item['key'], '/filled'),
+                        f'{label}: {"filled" if filled else "not filled"}')
+        if notes.left_out(item['key'], ''):
+            cell.wrong.append(f'{label} is there, but a note says that it is left out')
+
+    pairs, _, extra = pair(
+        [d for d in source if d['circle'] and d['layer'][0] == 'courtyard'], circles,
+        lambda d: d['circle'][:2], TOLERANCE,
+        lambda a, b: (a['layer'] == b['layer']) + near(a['circle'][2], b['circle'][2]))
+    done = set()
+    for a, b in pairs:
+        if a['layer'] == b['layer'] and near(a['circle'][2], b['circle'][2]):
+            done.add(a['key'])
+            compare_part(cell, a, b, label_of(a), notes)
+            present(a, False)
+        else:
+            extra.append(b)
+    cell.wrong += [f'courtyard circle at {where(*c["circle"][:2])} is extra' for c in extra]
+
+    lines = [{**line, 'layer': item['layer'], 'width': item['width'], 'of': i}
+             for i, item in enumerate(source) if item['key'] not in done for line in item['lines']]
+
+    def same(edge, line):
+        if line['layer'][0] == 'courtyard':
+            return True
+        if edge[3] is None or line['width'] is None:
+            return edge[3] == line['width']
+        return near(edge[3], line['width'])
+
+    fills = {}
+
+    def matched(line, edge):
+        part, fills[line['of']] = edge[4]
+        compare_part(cell, source[line['of']], {'part': part}, label_of(source[line['of']]), notes)
+
+    found, left = match_edges(lines, edges, same, matched)
+    pieces = {}
+    for line, state in found:
+        pieces.setdefault(line['of'], []).append((line, state))
+    for i, states in sorted(pieces.items()):
+        item, label = source[i], label_of(source[i])
+        lost = [line for line, state in states if state != 'whole']
+        if len(lost) == len(states):
+            cell.differ(all(state == 'missing' for _, state in states)
+                        and (notes.left_out(item['key'], '', '/parts/')
+                             or notes.spare(item['group'])), f'{label} is missing or different')
+            continue
+        present(item, fills[i])
+        for line in lost:
+            cell.differ(all(notes.left_out(item['key'], field) for field in line['fields']),
+                        f'{label}: its piece at {where(*line["points"][0])} is missing')
+    cell.wrong += [f'{edges[i][2][0]} line on {edges[i][2][1]} at {where(*edges[i][0])} is extra'
+                   for i in left]
+
+    pairs, missing, extra = pair(
+        texts, written_texts, lambda t: t['at'], TOLERANCE,
+        lambda a, b: 4 * (a['text'] == b['text']) + 2 * (a['layer'] == b['layer'])
+        + near(a['height'], b['height']))
+    for a, b in pairs:
+        label = f'text {a["text"]!r} at {where(*a["at"])}'
+        if (a['text'], a['layer']) != (b['text'], b['layer']) or not near(a['height'], b['height']):
+            cell.wrong.append(f'{label}: {b["text"]!r} as {b["layer"]}, {b["height"]:.3f} mm high')
+        compare_part(cell, a, b, label, notes)
+        if notes.left_out(a['key'], ''):
+            cell.wrong.append(f'{label} is there, but a note says that it is left out')
+    for text in missing:
+        cell.differ(notes.left_out(text['key'], '') or notes.spare(text['group']),
                     f'text {text["text"]!r} at {where(*text["at"])} is missing')
     cell.wrong += [f'text {t["text"]!r} at {where(*t["at"])} is extra' for t in extra]
     return cell
@@ -1810,6 +2065,9 @@ def compare(source, elements, notes):
     """The cells of one board: its source, the elements of its file, and the notes."""
     written = written_board(elements)
     lands = pair_lands(source['lands'], written['lands'])
+    notes.budget({item['key']: item['group']
+                  for name in ('silk', 'silk_texts', 'drawings', 'drawing_texts')
+                  for item in source[name]})
     cells = {
         'nets': compare_nets(*lands, notes),
         'drills': compare_drills(source['holes'], written['holes'], notes),
@@ -1819,6 +2077,8 @@ def compare(source, elements, notes):
         'outline': compare_outline(source, written, notes),
         'tracks': compare_tracks(source.get('tracks', []), elements, notes),
         'silkscreen': compare_silk(source['silk'], source['silk_texts'], elements, notes),
+        'drawings': compare_drawings(source['drawings'], source['drawing_texts'], elements,
+                                     notes),
         'paste': compare_paste(source['paste'], elements, notes),
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
@@ -1829,7 +2089,15 @@ def adapted_notes(notes):
     """The notes of NAME.notes.json, from reading and adapting the source and from writing."""
     return Notes([(note['code'], path, note.get('error_bound'))
                   for stage in ('document', 'circuit_json')
-                  for note in notes[stage] for path in note['paths']], True)
+                  for note in notes[stage] for path in note['paths']], True,
+                 counted(notes['circuit_json'], 'paths'))
+
+
+def counted(notes, paths):
+    """The count and paths of each note of a loss that lists fewer paths than it counts."""
+    return [(note['count'], note[paths]) for note in notes
+            if note['code'] == 'target.feature_dropped'
+            and note.get('count', 1) > len(note[paths])]
 
 
 def check_board(path):
@@ -1845,9 +2113,10 @@ def check_board(path):
             notes = adapted_notes(load(beside('notes')))
         else:
             source = neutral_source(load(beside('neutral')))
+            report = load(beside('report'))['notes']
             notes = Notes([(note['code'], path, note.get('error_bound'))
-                           for note in load(beside('report'))['notes']
-                           for path in note['field_paths']], False)
+                           for note in report for path in note['field_paths']], False,
+                          counted(report, 'field_paths'))
         row['cells'] = compare(source, load(path), notes)
     except Exception as error:  # Report every other board before we fail.
         row['error'] = f'{type(error).__name__}: {error}'

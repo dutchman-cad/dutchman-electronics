@@ -37,6 +37,9 @@ pub struct Trip {
     /// The texts of the document that a Circuit JSON file has, by path. Our reader gives them back
     /// as strokes. Empty for KiCad.
     written_texts: BTreeSet<String>,
+    /// The objects of the document that a Circuit JSON file has elements for, by path. Empty for
+    /// KiCad.
+    written: BTreeSet<String>,
     /// Paths of the notes that report a loss, and of those that report an approximation.
     lost: BTreeSet<String>,
     approximated: BTreeSet<String>,
@@ -136,6 +139,47 @@ fn kicad_place(source: &board_model::Text, back: &board_model::Text) -> Point {
     }
 }
 
+/// The drawings and texts that a counted note stands for but does not list: those of the layer of
+/// its first path that are neither written nor listed, in order, and as many as its count is above
+/// the number of its paths.
+fn unlisted(board: &n::Board, notes: &[Note], written: &BTreeSet<String>) -> BTreeSet<String> {
+    const GRAPHICS: &str = "/boards/board/graphics/";
+    const TEXTS: &str = "/boards/board/texts/";
+    let dropped = || notes.iter().filter(|n| n.code == "target.feature_dropped");
+    let listed: BTreeSet<&String> = dropped().flat_map(|n| &n.field_paths).collect();
+    let mut found = BTreeSet::new();
+    for note in dropped() {
+        let shown = note.field_paths.len() as u64;
+        let Some(first) = note.field_paths.first().filter(|_| note.count > shown) else {
+            continue;
+        };
+        let (prefix, ids): (&str, Vec<(&String, &String)>) =
+            if let Some(id) = first.strip_prefix(GRAPHICS) {
+                let Some(layer) = board.graphics.get(id).map(|g| &g.layer) else {
+                    continue;
+                };
+                let same = board.graphics.iter().filter(|(_, g)| &g.layer == layer);
+                (GRAPHICS, same.map(|(id, g)| (id, &g.layer)).collect())
+            } else if let Some(id) = first.strip_prefix(TEXTS) {
+                let Some(layer) = board.texts.get(id).map(|t| &t.layer) else {
+                    continue;
+                };
+                let same = board.texts.iter().filter(|(_, t)| &t.layer == layer);
+                (TEXTS, same.map(|(id, t)| (id, &t.layer)).collect())
+            } else {
+                continue;
+            };
+        let more: Vec<String> = ids
+            .into_iter()
+            .map(|(id, _)| format!("{prefix}{id}"))
+            .filter(|p| !listed.contains(p) && !written.contains(p) && !found.contains(p))
+            .take(usize::try_from(note.count - shown).unwrap())
+            .collect();
+        found.extend(more);
+    }
+    found
+}
+
 /// Converts, writes, and reads back one board that was read. No step may fail.
 pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     let label = format!("{name} to {target:?}");
@@ -144,6 +188,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     let budget = Budget::default();
     let mut notes = doc.notes.clone();
     let mut written_texts = BTreeSet::new();
+    let mut in_file = BTreeSet::new();
     let (back, nets) = match target {
         Target::Kicad => {
             let written = dutchman_board_format_kicad::encode(&doc, &budget, false)
@@ -169,14 +214,28 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
                 .map(str::to_string)
                 .collect();
             for e in &elements {
-                let id = e["pcb_silkscreen_text_id"].as_str();
-                written_texts.extend(id.or(e["pcb_copper_text_id"].as_str()).map(str::to_string));
+                for kind in ["silkscreen", "copper", "fabrication_note", "note"] {
+                    let id = e[format!("pcb_{kind}_text_id")].as_str();
+                    written_texts.extend(id.map(str::to_string));
+                }
+                // The ID of a piece of an object goes on from the object's path.
+                for (key, value) in e.as_object().into_iter().flatten() {
+                    let id = value.as_str().filter(|_| key.ends_with("_id"));
+                    if let Some(id) = id.filter(|id| id.starts_with("/boards/")) {
+                        let object: Vec<&str> = id.split('/').take(5).collect();
+                        in_file.insert(object.join("/"));
+                    }
+                }
             }
             let back = tscircuit_json::CircuitJson
                 .read(&written.bytes)
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
             (back.board, nets)
         }
+    };
+    let unlisted = match target {
+        Target::Circuit => unlisted(&doc.boards["board"], &notes, &in_file),
+        Target::Kicad => BTreeSet::new(),
     };
     let paths = |code: &str| {
         notes
@@ -199,11 +258,14 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
         let plain = board_neutral::convert(&plain, &read.notes);
         Some(plain.unwrap_or_else(|e| panic!("{label}: convert without pours: {e}")))
     };
+    let mut lost = paths("target.feature_dropped");
+    lost.extend(unlisted);
     Trip {
         target,
         nets,
         written_texts,
-        lost: paths("target.feature_dropped"),
+        written: in_file,
+        lost,
         approximated: paths("geometry.approximated"),
         generated: paths("source.recovery_applied"),
         notes,
@@ -2071,6 +2133,7 @@ impl Trip {
             };
             assert!(
                 self.is_lost(&path)
+                    || self.written.contains(&path)
                     || self.target == Target::Circuit && self.back.graphics.iter().any(back)
                     || self.drawn_in_kicad(layer)
                         && (!self.reads_back(layer) || self.back.graphics.iter().any(back)),

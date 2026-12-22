@@ -136,3 +136,17 @@ fn unusable_courtyards_stay_counted() {
     assert_eq!(lines(&out, "courtyard-top").len(), 4);
     assert!(courtyard_note(&out).unwrap().starts_with("3 "));
 }
+
+#[test]
+fn an_outline_of_two_points_is_one_line() {
+    // Our writer gives each straight courtyard drawing as such an outline.
+    let board = br#"[
+        {"type":"pcb_board","width":10,"height":10},
+        {"type":"pcb_courtyard_outline","layer":"top","outline":[{"x":-2,"y":1},{"x":2,"y":1}]}
+    ]"#;
+    let out = mapped(board, "courtyard-top=silkscreen-top");
+    let all = lines(&out, "courtyard-top");
+    assert_eq!(all.len(), 1);
+    near(bounds(all.iter()), [-2.0, 1.0, 2.0, 1.0]);
+    assert_eq!(courtyard_note(&out), None);
+}

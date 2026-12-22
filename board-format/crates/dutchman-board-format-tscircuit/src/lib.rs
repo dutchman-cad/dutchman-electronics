@@ -7,6 +7,7 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 mod areas;
 mod beyond;
+mod drawings;
 mod envelope;
 mod fit;
 mod growth;
@@ -56,18 +57,11 @@ fn loss(notes: &mut Vec<Note>, path: &str) {
 }
 /// The most characters of a font name that a note repeats.
 const MAX_FONT_NAME: usize = 40;
-/// The loss of a text's font, which the note names.
-fn font_loss(notes: &mut Vec<Note>, path: &str, font: &FontRef) {
+/// Why a text's font is lost, which names the font.
+fn font_lost(font: &FontRef) -> String {
     let (FontRef::Stroke { name, .. } | FontRef::TrueType { name, .. }) = font;
     let name: String = name.chars().take(MAX_FONT_NAME).collect();
-    notes.push(
-        Note::new(
-            "target.feature_dropped",
-            Stage::Encode,
-            format!("The font {name:?} was omitted; Circuit JSON text has one font of its own"),
-        )
-        .with_path(path),
-    );
+    format!("The font {name:?} was omitted; Circuit JSON text has one font of its own")
 }
 fn extras(v: &Value, allowed: &[&str], path: &str, notes: &mut Vec<Note>) {
     for (key, value) in entries(v) {
@@ -733,20 +727,24 @@ fn text_elements(
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
     growth: &mut Growth,
+    counted: &mut drawings::Counted,
 ) -> Result<(), Refusal> {
     for (id, t) in &b.texts {
         growth.check(out, notes)?;
         let path = format!("{bp}/texts/{id}");
-        let kind = match b.layers.get(&t.layer).map(|l| l.kind) {
+        let on = b.layers.get(&t.layer);
+        let kind = match on.map(|l| l.kind) {
             Some(LayerKind::Silkscreen) => "pcb_silkscreen_text",
             Some(LayerKind::Copper) => "pcb_copper_text",
+            Some(LayerKind::Fabrication) => "pcb_fabrication_note_text",
+            Some(LayerKind::Mechanical) => "pcb_note_text",
             _ => {
-                loss(notes, &path);
+                counted.add(&t.layer, drawings::NO_TEXT_KIND, &path);
                 continue;
             }
         };
         let Some(l) = layer(b, &t.layer) else {
-            loss(notes, &path);
+            counted.add(&t.layer, drawings::NO_SIDE, &path);
             continue;
         };
         let anchor = match t.anchor {
@@ -761,19 +759,63 @@ fn text_elements(
             Anchor::BottomRight => "bottom_right",
         };
         let owner = parts.of(t.owner.as_ref());
-        let mut e = json!({"type":kind,"pcb_component_id":owner.unwrap_or(""),"font":"tscircuit2024","text":t.text,"font_size":t.kicad_size(),"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
+        let note = matches!(kind, "pcb_fabrication_note_text" | "pcb_note_text");
+        let held = !matches!(
+            t.anchor,
+            Anchor::TopCenter | Anchor::MiddleLeft | Anchor::MiddleRight | Anchor::BottomCenter
+        );
+        if note && !held {
+            let why = "A note text in Circuit JSON is anchored at a corner or its center";
+            counted.add(&t.layer, why, &path);
+            continue;
+        }
+        let mut allowed = vec![
+            "text", "size", "layer", "anchor", "position", "owner", "font",
+        ];
+        let mut e = json!({"type":kind,"font":"tscircuit2024","text":t.text,"font_size":t.kicad_size(),"layer":l,"anchor_position":t.position,"anchor_alignment":anchor});
         if let Some(fields) = e.as_object_mut() {
             fields.insert(format!("{kind}_id"), json!(path));
+            if !note {
+                fields.insert("pcb_component_id".into(), json!(owner.unwrap_or("")));
+                fields.insert("ccw_rotation".into(), json!(t.rotation));
+                fields.insert("is_mirrored".into(), json!(t.mirror.unwrap_or(false)));
+                fields.insert("is_knockout".into(), json!(t.knockout.unwrap_or(false)));
+                allowed.extend(["rotation", "mirror", "knockout"]);
+            } else {
+                if let Some(owner) = owner {
+                    fields.insert("pcb_component_id".into(), json!(owner));
+                }
+                // A turn of zero, no mirror, and no knockout are not lost.
+                if t.knockout != Some(true) {
+                    allowed.push("knockout");
+                }
+                if kind == "pcb_fabrication_note_text" {
+                    fields.insert("ccw_rotation".into(), json!(t.rotation));
+                    allowed.push("rotation");
+                    if t.mirror != Some(true) {
+                        allowed.push("mirror");
+                    }
+                } else {
+                    if let Some(mirror) = t.mirror {
+                        fields.insert("is_mirrored_from_top_view".into(), json!(mirror));
+                    }
+                    allowed.push("mirror");
+                    if t.rotation == 0.0 {
+                        allowed.push("rotation");
+                    }
+                    let name = on.and_then(|l| l.name.as_deref());
+                    if let Some(name) = name.filter(|name| !name.is_empty()) {
+                        fields.insert("name".into(), json!(name));
+                    }
+                }
+            }
         }
         out.push(e);
-        extras(
+        counted.fields(
+            (t.layer.as_str(), "a text"),
             &serialized(t),
-            &[
-                "text", "size", "layer", "anchor", "position", "rotation", "mirror", "knockout",
-                "owner", "font",
-            ],
+            &allowed,
             &path,
-            notes,
         );
         if t.owner.is_some() && owner.is_none() {
             loss(notes, &format!("{path}/owner"));
@@ -782,7 +824,7 @@ fn text_elements(
         if let Some(font) = &t.font {
             if !matches!(font, FontRef::Stroke { name, namespace: None, version: None } if name == "tscircuit2024")
             {
-                font_loss(notes, &format!("{path}/font"), font);
+                counted.add(&t.layer, &font_lost(font), &format!("{path}/font"));
             }
         }
     }
@@ -1147,18 +1189,21 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
         let parts = Parts::written(b, bid, &out);
+        let mut counted = drawings::Counted::default();
         silk::graphics(
             b,
             (&bp, &parts),
             &mut out,
             &mut notes,
-            &mut work,
-            &mut growth,
+            (&mut work, &mut growth),
+            &mut counted,
         )?;
         growth.check(&out, &notes)?;
         let limits = (&mut work, &mut growth);
         connectivity(b, bid, tally.gone, &mut out, &mut notes, limits)?;
-        text_elements(b, (&bp, &parts), &mut out, &mut notes, &mut growth)?;
+        let parts = (bp.as_str(), &parts);
+        text_elements(b, parts, &mut out, &mut notes, &mut growth, &mut counted)?;
+        counted.notes(b, &mut notes);
         growth.check(&out, &notes)?;
     }
     if strict
