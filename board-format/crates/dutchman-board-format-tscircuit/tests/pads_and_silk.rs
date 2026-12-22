@@ -435,3 +435,27 @@ fn text_with_the_target_font_and_no_other_loss_has_no_note() {
         .iter()
         .any(|p| p.starts_with("/boards/b/texts/label"))));
 }
+
+#[test]
+fn copper_off_the_pad_middle_keeps_its_pad_and_hole() {
+    let off = json!({"state":"shape","shape":{"type":"circle","diameter":2},
+        "offset":{"x":0.25,"y":0}});
+    let (elements, notes) = written(|board| {
+        for (pad, layers) in [("p", &["top"][..]), ("plated", &["top", "bottom"][..])] {
+            for layer in layers {
+                board["footprints"]["fp"]["pads"][pad]["padstack"]["layers"][layer] = off.clone();
+            }
+        }
+    });
+    let surface = element(&elements, "pcb_smtpad_id", SURFACE).unwrap();
+    assert_eq!(surface["shape"], "polygon");
+    let plated = element(&elements, "pcb_plated_hole_id", PLATED).unwrap();
+    near(&plated["hole_diameter"], 0.3);
+    let lost = notes.iter().filter(|n| n.code == "target.feature_dropped");
+    for path in lost.flat_map(|n| &n.field_paths) {
+        assert!(
+            !path.ends_with("/pads/p") && !path.ends_with("/pads/plated"),
+            "{path}"
+        );
+    }
+}

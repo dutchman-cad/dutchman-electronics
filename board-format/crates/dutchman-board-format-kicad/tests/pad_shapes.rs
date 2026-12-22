@@ -232,9 +232,6 @@ fn shapes_outside_the_envelope_keep_their_note() {
     let round = json!({"type": "round", "diameter": 1});
     let mut blind = drilled(circle(), json!({"profile": round}));
     blind["drills"][0]["span"] = json!({"type": "unknown"});
-    let mut bare = drilled(circle(), json!({"profile": round}));
-    bare["padstack"]["layers"] =
-        json!({"top": {"state": "no_copper"}, "bottom": {"state": "no_copper"}});
     for (name, pad) in [
         (
             "hole in copper",
@@ -246,7 +243,6 @@ fn shapes_outside_the_envelope_keep_their_note() {
                 {"op": "difference", "region": square(1.0)}])),
         ),
         ("unknown span", blind),
-        ("plated without copper", bare),
         (
             "unknown plating",
             drilled(circle(), json!({"profile": round, "plating": "unknown"})),
@@ -563,4 +559,184 @@ fn a_pad_with_no_copper_and_no_hole_is_named() {
     assert_eq!(codes(&result, PAD), ["target.feature_dropped"]);
     let message = "The pad has no copper and no hole";
     assert!(result.notes.iter().any(|n| n.message == message));
+}
+
+// ----- the other copper layers of a plated hole -----
+
+/// A plated pad with a 1 mm hole on a board of four copper layers, from the top down.
+fn four_layers(copper: [Value; 4], profile: Value) -> Document {
+    let ids = ["top", "in1", "in2", "bottom"];
+    let mut layers = json!({});
+    for (id, copper) in ids.into_iter().zip(copper) {
+        layers[id] = copper;
+    }
+    let pad = json!({"number": "1", "position": {"x": 0, "y": 0}, "padstack": {"layers": layers},
+        "drills": [{"id": "d", "span": {"type": "through"}, "plating": "plated",
+            "profile": profile}]});
+    let mut doc = serde_json::to_value(document(pad, "top", 0.0)).unwrap();
+    for id in ["in1", "in2"] {
+        doc["boards"]["b"]["layers"][id] = json!({"kind": "copper", "side": "internal"});
+    }
+    let strata: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"id": format!("s-{id}"), "layer": id}))
+        .collect();
+    doc["boards"]["b"]["stackup"] = json!({"strata": strata});
+    serde_json::from_value(doc).unwrap()
+}
+
+fn circle(diameter: f64) -> Value {
+    shape(json!({"type": "circle", "diameter": diameter}))
+}
+
+fn rectangle(width: f64, height: f64) -> Value {
+    shape(json!({"type": "rectangle", "width": width, "height": height}))
+}
+
+fn hole() -> Value {
+    json!({"type": "round", "diameter": 1})
+}
+
+fn layer_codes<'a>(result: &'a Encoded, id: &str) -> Vec<&'a str> {
+    codes(result, &format!("{PAD}/padstack/layers/{id}"))
+}
+
+/// An octagon with its corners 1.2 mm from the middle, as the union of one region.
+fn octagon() -> Value {
+    let corner = |i: u32| {
+        let (sin, cos) = (22.5 + 45.0 * f64::from(i % 8)).to_radians().sin_cos();
+        json!({"x": 1.2 * cos, "y": 1.2 * sin})
+    };
+    let outer: Vec<Value> = (0..8)
+        .map(|i| json!({"curve": {"type": "line", "start": corner(i), "end": corner(i + 1)}}))
+        .collect();
+    shape(json!({"type": "custom",
+        "operations": [{"op": "union", "region": {"outer": outer}}]}))
+}
+
+#[test]
+fn a_drawn_shape_on_the_inner_layers_is_written_under_a_circle() {
+    let copper = [circle(2.0), octagon(), octagon(), circle(2.0)];
+    let (text, result) = write(&four_layers(copper, hole()));
+    assert_has(&text, "thru_hole circle (size 2 2)");
+    // The anchor reaches from the hole to the nearest edge: 1.2 cos 22.5.
+    assert_has(
+        &text,
+        "(layer \"Inner\" (shape custom) (size 1.108655439 1.108655439)",
+    );
+    assert_has(&text, "(layer \"B.Cu\" (shape circle) (size 2 2))");
+    assert_eq!(text.matches("(gr_poly ").count(), 1);
+    assert!(codes(&result, PAD).is_empty());
+    assert!(layer_codes(&result, "in1").is_empty());
+}
+
+#[test]
+fn chamfered_corners_are_written_inside_and_behind() {
+    let chamfered =
+        || shape(json!({"type": "chamfered_rectangle", "width": 2, "height": 2, "chamfer": 0.5}));
+    let copper = [circle(2.0), chamfered(), chamfered(), chamfered()];
+    let (text, _) = write(&four_layers(copper, hole()));
+    let entry = "(shape roundrect) (size 2 2) (roundrect_rratio 0) (chamfer_ratio 0.25) \
+                 (chamfer top_left top_right bottom_left bottom_right))";
+    assert_has(&text, &format!("(layer \"Inner\" {entry}"));
+    assert_has(&text, &format!("(layer \"B.Cu\" {entry}"));
+}
+
+#[test]
+fn an_inner_shape_off_the_middle_is_drawn_about_the_pad() {
+    let off = json!({"state": "shape", "offset": {"x": 0.2, "y": 0},
+        "shape": {"type": "circle", "diameter": 2}});
+    let copper = [circle(2.0), off.clone(), off, circle(2.0)];
+    let (text, result) = write(&four_layers(copper, hole()));
+    // The edge of the moved circle is 0.8 from the hole.
+    assert_has(&text, "(layer \"Inner\" (shape custom) (size 0.8 0.8)");
+    assert_eq!(text.matches("(arc ").count(), 4);
+    assert!(!text.contains("(offset "), "{text}");
+    assert!(layer_codes(&result, "in1").is_empty());
+}
+
+#[test]
+fn inner_layers_that_differ_get_a_circle_within_both() {
+    let copper = [circle(2.0), circle(1.8), rectangle(1.6, 1.6), circle(2.0)];
+    let (text, result) = write(&four_layers(copper, hole()));
+    assert_has(&text, "(layer \"Inner\" (shape circle) (size 1.6 1.6))");
+    for id in ["in1", "in2"] {
+        assert_eq!(layer_codes(&result, id), ["geometry.approximated"], "{id}");
+    }
+    assert!(layer_codes(&result, "top").is_empty());
+    assert!(codes(&result, PAD).is_empty());
+}
+
+#[test]
+fn a_slot_gets_an_oval_within_the_inner_layers() {
+    let copper = [
+        rectangle(3.0, 2.0),
+        rectangle(3.0, 2.0),
+        rectangle(3.0, 1.6),
+        rectangle(3.0, 2.0),
+    ];
+    let slot = json!({"type": "slot", "width": 0.5, "length": 1.5});
+    let (text, result) = write(&four_layers(copper, slot));
+    // 0.8 to the long edges, less half of one of the 64 steps along the 1 mm axis.
+    assert_has(
+        &text,
+        "(layer \"Inner\" (shape oval) (size 2.584374 1.584374))",
+    );
+    assert_eq!(layer_codes(&result, "in2"), ["geometry.approximated"]);
+}
+
+#[test]
+fn a_drawn_front_with_a_hole_becomes_a_circle_that_misses_it() {
+    let line = |a: (f64, f64), b: (f64, f64)| {
+        json!({"curve": {"type": "line", "start": {"x": a.0, "y": a.1},
+            "end": {"x": b.0, "y": b.1}}})
+    };
+    let outer = [
+        line((-2.0, -2.0), (2.0, -2.0)),
+        line((2.0, -2.0), (2.0, 2.0)),
+        line((2.0, 2.0), (-2.0, 2.0)),
+        line((-2.0, 2.0), (-2.0, -2.0)),
+    ];
+    let holes = json!([[{"curve": {"type": "circle", "center": {"x": 1.5, "y": 0},
+        "radius": 0.2}, "reversed": true}]]);
+    let holed = || {
+        shape(json!({"type": "custom", "operations": [
+            {"op": "union", "region": {"outer": outer, "holes": holes}}]}))
+    };
+    let (text, result) = write(&four_layers([holed(), holed(), holed(), holed()], hole()));
+    assert_has(&text, "thru_hole circle (size 2.6 2.6)");
+    assert!(!text.contains("(padstack"), "{text}");
+    for id in ["top", "in1", "in2", "bottom"] {
+        assert_eq!(layer_codes(&result, id), ["geometry.approximated"], "{id}");
+    }
+}
+
+#[test]
+fn a_pad_whose_copper_misses_its_hole_on_one_layer_is_named() {
+    let away = json!({"state": "shape", "offset": {"x": 5, "y": 0},
+        "shape": {"type": "circle", "diameter": 2}});
+    let copper = [circle(2.0), circle(1.8), away, circle(2.0)];
+    let (text, result) = write(&four_layers(copper, hole()));
+    assert!(pad_tokens(&text).is_empty());
+    assert_eq!(codes(&result, PAD), ["target.feature_dropped"]);
+}
+
+#[test]
+fn a_plated_hole_without_copper_is_kept_and_gets_no_ring() {
+    let none = || json!({"state": "no_copper"});
+    let tokens = "(layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers no) \
+                  (zone_layer_connections)";
+    for (profile, form) in [
+        (hole(), "circle (size 1 1)"),
+        (
+            json!({"type": "slot", "width": 1, "length": 2.4}),
+            "oval (size 2.4 1)",
+        ),
+    ] {
+        let copper = [none(), none(), none(), none()];
+        let (text, result) = write(&four_layers(copper, profile));
+        assert_has(&text, &format!("(pad \"1\" thru_hole {form} {tokens}"));
+        assert!(codes(&result, PAD).is_empty());
+        assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
+    }
 }

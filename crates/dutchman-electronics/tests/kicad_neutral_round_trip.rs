@@ -337,7 +337,7 @@ fn pad_stacks_keep_their_recorded_inner_copper() {
             );
         }
     }
-    // The back of pad 4 is a trapezoid, and no named shape: the pad is left out with a note.
+    // The back of pad 4 is a trapezoid, and no named shape: it is drawn in the padstack.
     let turned = at(40.0, 12.0);
     let index = trip
         .source
@@ -348,7 +348,9 @@ fn pad_stacks_keep_their_recorded_inner_copper() {
     let part = parts.iter().position(|c| c.designator == "U1").unwrap();
     let pad = index.unwrap();
     let path = format!("/boards/board/components/component-{part}/pads/pad-{pad}");
-    assert!(trip.is_lost(&path), "{path}");
+    assert!(!trip.is_lost(&path), "{path}");
+    assert!(trip.back.copper.iter().any(|c| matches!(c,
+        CopperItem::PolygonPad { at, bottom: Some(_), hole: Some(_), .. } if close(*at, turned))));
 }
 
 /// The width and height of an upright contour.
