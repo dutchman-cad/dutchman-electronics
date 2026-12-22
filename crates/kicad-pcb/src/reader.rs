@@ -3515,6 +3515,7 @@ pub fn read(
             outline: joined.outline,
             copper: r.copper,
             keepouts: r.keepouts,
+            unplaced_copper: Vec::new(),
             mask_openings: r.mask_openings,
             graphics: r.graphics,
             texts: r.texts,
