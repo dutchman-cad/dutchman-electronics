@@ -4,13 +4,18 @@
 //! Worked out from our own CC0 test boards (see LEGAL.md) and the numbers in their README.txt;
 //! `docs/altium-design-rules.md` lists the evidence for each field. A record (see `planes.rs` for
 //! its frame) is text: `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`,
-//! `SCOPE2EXPRESSION`, and the fields of its kind. The two kinds whose values a README states and
-//! the neutral format has a constraint for are:
+//! `SCOPE2EXPRESSION`, and the fields of its kind. The kinds whose values we read are:
 //!
 //! - `RULEKIND=Width` with `MINLIMIT`, `PREFEREDWIDTH` (Altium's spelling), and `MAXLIMIT`:
 //!   0.150, 0.200, and 0.500 on `dense-board`, set for both copper layers. That board also
-//!   stores 10mil for thirty layers it does not have, as `MIDLAYERn_MINWIDTH` and so on, so
-//!   the three main fields are not the values of an inner layer once those fields are there.
+//!   stores 10mil for thirty layers it does not have, as `MIDLAYERn_MINWIDTH` and so on, and
+//!   nothing for the two it has. So a layer has the main values unless the rule gives it one of
+//!   its own, and we read each main value that no layer of the board replaces. Openly licensed
+//!   boards with such fields and inner layers agree: their narrowest track is as wide as `MINLIMIT`.
+//!   `MIDLAYERn` is Mid Layer n, layer byte n + 1 (see `copper.rs`).
+//! - `RULEKIND=HoleSize` with `MINLIMIT` and `MAXLIMIT`: `dense-board` allows holes up to 3.500.
+//!   No README states a smallest hole. We read `MINLIMIT` as the other end of the same range,
+//!   because no board of ours, and no openly licensed one we looked at, has a smaller hole.
 //! - `RULEKIND=Clearance` with `GAP` and `GENERICCLEARANCE`, both 0.254 on `dense-board`. No
 //!   board tells the two apart, so a rule where they differ is not read. Nor is one with a table
 //!   in `OBJECTCLEARANCES`, or for anything but different nets on the same layer.
@@ -21,7 +26,8 @@
 //!
 //! `/DifferentialPairs6/Data` is empty on every test board, so its records are not read.
 
-use board_model::{DesignRule, Layer, LayerKind, Note, RuleConstraint, Severity};
+use board_model::{DesignRule, Note, RuleConstraint, Severity};
+use std::collections::BTreeSet;
 
 use crate::board::Properties;
 use crate::planes::rule_records;
@@ -29,28 +35,27 @@ use crate::planes::rule_records;
 /// Lengths closer than this, in mm, are the same: the file keeps four decimals of a mil.
 const SAME_LENGTH: f64 = 1e-6;
 
-/// Whether the board has signal copper between its outer layers. The layer that stands for all
-/// copper has no side either, but it is no layer of its own.
-pub(crate) fn has_inner_signal_layers(layers: &[Layer]) -> bool {
-    layers
-        .iter()
-        .any(|l| l.kind == LayerKind::Copper && l.side.is_none() && l.name != "Multi-Layer")
-}
+/// The numbers of Altium's mid layers.
+const MID_LAYERS: std::ops::RangeInclusive<u8> = 1..=30;
 
-/// Reads every rule of `/Rules6/Data`, in the file's order. A value that cannot be read leaves
-/// its rule without a constraint; only a broken record frame is an error.
-pub(crate) fn read(data: Option<&[u8]>, inner_layers: bool) -> Result<Vec<DesignRule>, String> {
+/// Reads every rule of `/Rules6/Data`, in the file's order. `mid_layers` holds the numbers of the
+/// mid layers the board has. A value that cannot be read leaves its rule without a constraint;
+/// only a broken record frame is an error.
+pub(crate) fn read(
+    data: Option<&[u8]>,
+    mid_layers: &BTreeSet<u8>,
+) -> Result<Vec<DesignRule>, String> {
     let records = match data {
         Some(data) => rule_records(data)?,
         None => Vec::new(),
     };
     Ok(records
         .into_iter()
-        .map(|record| rule(record, inner_layers))
+        .map(|record| rule(record, mid_layers))
         .collect())
 }
 
-fn rule(record: Properties, inner_layers: bool) -> DesignRule {
+fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
     let text = |key: &str| record.get(key).unwrap_or_default().trim().to_string();
     let scopes: Vec<String> = ["SCOPE1EXPRESSION", "SCOPE2EXPRESSION"]
         .into_iter()
@@ -59,8 +64,9 @@ fn rule(record: Properties, inner_layers: bool) -> DesignRule {
         .collect();
     let kind = text("RULEKIND");
     let constraint = match kind.as_str() {
-        "Width" => width(&record, inner_layers),
+        "Width" => width(&record, mid_layers),
         "Clearance" => clearance(&record),
+        "HoleSize" => hole_size(&record),
         _ => None,
     };
     DesignRule {
@@ -89,29 +95,56 @@ fn says(record: &Properties, key: &str, value: &str) -> bool {
     record.get(key).map(str::trim) == Some(value)
 }
 
-fn width(record: &Properties, inner_layers: bool) -> Option<RuleConstraint> {
+/// Whether the rule gives a layer the board has a value of its own, in a field that ends in `end`.
+/// A layer we cannot place counts as one the board has.
+fn has_own_value(record: &Properties, end: &str, mid_layers: &BTreeSet<u8>) -> bool {
+    record.fields().keys().any(|key| {
+        key.strip_suffix(end).is_some_and(|layer| {
+            layer
+                .strip_prefix("MIDLAYER")
+                .and_then(|number| number.parse::<u8>().ok())
+                .filter(|number| MID_LAYERS.contains(number))
+                .is_none_or(|number| mid_layers.contains(&number))
+        })
+    })
+}
+
+fn width(record: &Properties, mid_layers: &BTreeSet<u8>) -> Option<RuleConstraint> {
     if !says(record, "NETSCOPE", "AnyNet") || !says(record, "LAYERKIND", "SameLayer") {
-        return None;
-    }
-    // Values for single layers. Those for the inner layers matter only on a board that has some;
-    // no test board shows any for an outer layer.
-    let unread_layer = record.fields().keys().any(|key| {
-        ["_MINWIDTH", "_PREFWIDTH", "_MAXWIDTH"]
-            .into_iter()
-            .find_map(|end| key.strip_suffix(end))
-            .is_some_and(|layer| inner_layers || !layer.starts_with("MIDLAYER"))
-    });
-    if unread_layer {
         return None;
     }
     let min = length(record, "MINLIMIT")?;
     let preferred = length(record, "PREFEREDWIDTH")?;
     let max = length(record, "MAXLIMIT")?;
-    (min <= preferred && preferred <= max).then_some(RuleConstraint::TrackWidth {
+    if min > preferred || preferred > max {
+        return None;
+    }
+    // A value that some layer replaces does not hold for the whole board.
+    let shared = |end, value| (!has_own_value(record, end, mid_layers)).then_some(value);
+    let (min, preferred, max) = (
+        shared("_MINWIDTH", min),
+        shared("_PREFWIDTH", preferred),
+        shared("_MAXWIDTH", max),
+    );
+    (min.is_some() || preferred.is_some() || max.is_some()).then_some(RuleConstraint::TrackWidth {
         min,
         preferred,
         max,
     })
+}
+
+/// The sizes a hole may have. Every board says `ABSOLUTEVALUES=TRUE`, beside two percentages that
+/// no README explains, so a rule that says otherwise is not read.
+fn hole_size(record: &Properties) -> Option<RuleConstraint> {
+    let as_seen = says(record, "NETSCOPE", "AnyNet")
+        && says(record, "LAYERKIND", "SameLayer")
+        && says(record, "ABSOLUTEVALUES", "TRUE");
+    if !as_seen {
+        return None;
+    }
+    let min = length(record, "MINLIMIT")?;
+    let max = length(record, "MAXLIMIT")?;
+    (min <= max).then_some(RuleConstraint::HoleSize { min, max })
 }
 
 fn clearance(record: &Properties) -> Option<RuleConstraint> {
@@ -161,15 +194,38 @@ mod tests {
         |SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=Clearance|ENABLED=TRUE|PRIORITY=1\
         |GAP=10mil|GENERICCLEARANCE=10mil|IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE\
         |OBJECTCLEARANCES=";
+    const HOLE_SIZE: &str = "|RULEKIND=HoleSize|NETSCOPE=AnyNet|LAYERKIND=SameLayer\
+        |SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=HoleSize|ENABLED=TRUE|PRIORITY=1\
+        |ABSOLUTEVALUES=TRUE|MAXLIMIT=137.7953mil|MINLIMIT=1mil\
+        |MAXPERCENT=80.000|MINPERCENT=20.000";
 
-    fn parsed(text: &str, inner_layers: bool) -> DesignRule {
-        rule(Properties::parse(text.as_bytes()), inner_layers)
+    /// The rule on a board with these mid layers.
+    fn parsed_with(text: &str, mid_layers: &[u8]) -> DesignRule {
+        let mid_layers = mid_layers.iter().copied().collect();
+        rule(Properties::parse(text.as_bytes()), &mid_layers)
+    }
+
+    fn parsed(text: &str) -> DesignRule {
+        parsed_with(text, &[])
+    }
+
+    /// Which of the smallest, preferred, and largest width were read.
+    fn widths_read(rule: &DesignRule) -> [bool; 3] {
+        match rule.constraint {
+            Some(RuleConstraint::TrackWidth {
+                min,
+                preferred,
+                max,
+            }) => [min.is_some(), preferred.is_some(), max.is_some()],
+            _ => [false; 3],
+        }
     }
 
     #[test]
     fn values_no_board_shows_are_not_read() {
-        assert!(parsed(WIDTH, true).constraint.is_some());
-        assert!(parsed(CLEARANCE, true).constraint.is_some());
+        assert_eq!(widths_read(&parsed_with(WIDTH, &[1, 2])), [true; 3]);
+        assert!(parsed(CLEARANCE).constraint.is_some());
+        assert!(parsed(HOLE_SIZE).constraint.is_some());
         for (from, to) in [
             ("MINLIMIT=5.9055mil", "MINLIMIT=0.15mm"),
             ("MINLIMIT=5.9055mil", "MINLIMIT=-1mil"),
@@ -178,11 +234,10 @@ mod tests {
             ("MAXLIMIT=19.685mil", "MAXLIMIT=NaNmil"),
             ("|MAXLIMIT=19.685mil", ""),
             ("NETSCOPE=AnyNet", "NETSCOPE=SameNet"),
-            ("|NAME=Width", "|NAME=Width|TOPLAYER_MINWIDTH=10mil"),
         ] {
             let text = WIDTH.replace(from, to);
             assert_ne!(text, WIDTH);
-            assert_eq!(parsed(&text, false).constraint, None, "{to}");
+            assert_eq!(parsed(&text).constraint, None, "{to}");
         }
         for (from, to) in [
             ("GAP=10mil", "GAP=8mil"),
@@ -195,50 +250,75 @@ mod tests {
         ] {
             let text = CLEARANCE.replace(from, to);
             assert_ne!(text, CLEARANCE);
-            assert_eq!(parsed(&text, false).constraint, None, "{to}");
+            assert_eq!(parsed(&text).constraint, None, "{to}");
+        }
+        for (from, to) in [
+            ("MINLIMIT=1mil", "MINLIMIT=200mil"),
+            ("|MINLIMIT=1mil", ""),
+            ("MAXLIMIT=137.7953mil", "MAXLIMIT=80%"),
+            ("ABSOLUTEVALUES=TRUE", "ABSOLUTEVALUES=FALSE"),
+            ("NETSCOPE=AnyNet", "NETSCOPE=DifferentNets"),
+        ] {
+            let text = HOLE_SIZE.replace(from, to);
+            assert_ne!(text, HOLE_SIZE);
+            assert_eq!(parsed(&text).constraint, None, "{to}");
         }
     }
 
     #[test]
-    fn inner_layer_widths_count_only_on_a_board_with_inner_layers() {
-        let text = format!("{WIDTH}|MIDLAYER1_MINWIDTH=10mil");
-        assert!(parsed(&text, false).constraint.is_some());
-        assert_eq!(parsed(&text, true).constraint, None);
+    fn a_layer_with_its_own_width_counts_only_when_the_board_has_it() {
+        for (field, mid_layers, read) in [
+            ("MIDLAYER1_MINWIDTH", &[][..], [true; 3]),
+            ("MIDLAYER3_MINWIDTH", &[1, 2][..], [true; 3]),
+            ("MIDLAYER2_MINWIDTH", &[1, 2][..], [false, true, true]),
+            ("MIDLAYER1_MAXWIDTH", &[1, 2][..], [true, true, false]),
+            ("TOPLAYER_PREFWIDTH", &[][..], [true, false, true]),
+            ("BOTTOMLAYER_MINWIDTH", &[][..], [false, true, true]),
+            // Layers we cannot place.
+            ("MIDLAYER0_MINWIDTH", &[][..], [false, true, true]),
+            ("MIDLAYER999_MINWIDTH", &[][..], [false, true, true]),
+            ("OTHER_MINWIDTH", &[][..], [false, true, true]),
+        ] {
+            let rule = parsed_with(&format!("{WIDTH}|{field}=10mil"), mid_layers);
+            assert_eq!(widths_read(&rule), read, "{field}");
+        }
+        let every = "|TOPLAYER_MINWIDTH=8mil|TOPLAYER_PREFWIDTH=8mil|TOPLAYER_MAXWIDTH=8mil";
+        assert_eq!(parsed(&format!("{WIDTH}{every}")).constraint, None);
     }
 
     #[test]
     fn only_two_scopes_of_all_are_board_wide() {
-        assert!(parsed(WIDTH, false).board_wide);
+        assert!(parsed(WIDTH).board_wide);
         for (from, to) in [
             ("SCOPE1EXPRESSION=All", "SCOPE1EXPRESSION=InNet('GND')"),
             ("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=IsPad"),
             ("SCOPE1EXPRESSION=All", "SCOPE1EXPRESSION="),
             ("|SCOPE2EXPRESSION=All", ""),
         ] {
-            let rule = parsed(&WIDTH.replace(from, to), false);
+            let rule = parsed(&WIDTH.replace(from, to));
             assert!(!rule.board_wide, "{to}");
             assert_eq!(rule.name, "Width");
         }
-        let rule = parsed(&WIDTH.replace("=All|SCOPE2", "=InNet('GND')|SCOPE2"), false);
+        let rule = parsed(&WIDTH.replace("=All|SCOPE2", "=InNet('GND')|SCOPE2"));
         assert_eq!(rule.scopes, ["InNet('GND')", "All"]);
     }
 
     #[test]
     fn a_rule_is_on_only_when_the_file_says_so() {
-        assert!(parsed(WIDTH, false).enabled);
-        assert!(!parsed(&WIDTH.replace("ENABLED=TRUE", "ENABLED=FALSE"), false).enabled);
-        assert!(!parsed(&WIDTH.replace("|ENABLED=TRUE", ""), false).enabled);
+        assert!(parsed(WIDTH).enabled);
+        assert!(!parsed(&WIDTH.replace("ENABLED=TRUE", "ENABLED=FALSE")).enabled);
+        assert!(!parsed(&WIDTH.replace("|ENABLED=TRUE", "")).enabled);
     }
 
     #[test]
     fn hostile_priorities_and_frames_do_not_crash() {
         for value in ["", "x", "-2147483648", "99999999999"] {
             let text = WIDTH.replace("PRIORITY=1", &format!("PRIORITY={value}"));
-            assert_eq!(parsed(&text, false).priority, None, "{value}");
+            assert_eq!(parsed(&text).priority, None, "{value}");
         }
-        assert_eq!(read(None, false), Ok(Vec::new()));
-        assert!(read(Some(&[2, 0, 255, 255, 255, 255]), false).is_err());
-        assert!(read(Some(&[2]), false).is_err());
+        assert_eq!(read(None, &BTreeSet::new()), Ok(Vec::new()));
+        assert!(read(Some(&[2, 0, 255, 255, 255, 255]), &BTreeSet::new()).is_err());
+        assert!(read(Some(&[2]), &BTreeSet::new()).is_err());
     }
 
     #[test]

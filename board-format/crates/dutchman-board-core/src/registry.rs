@@ -101,6 +101,12 @@ pub const NOTE_CODES: &[CodeInfo] = &[
         meaning: "Editable feature becomes final geometry or text",
     },
     CodeInfo {
+        code: "target.setting_derived",
+        severity: S::Info,
+        dispositions: &[D::Substituted],
+        meaning: "Target setting the source does not state, taken from the design itself",
+    },
+    CodeInfo {
         code: "fidelity.invalidated",
         severity: S::Degraded,
         dispositions: &[D::Dropped, D::Unresolved],

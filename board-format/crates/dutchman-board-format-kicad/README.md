@@ -10,4 +10,6 @@ copper; round holes; slots; and known mask and paste openings. Standalone unplat
 We write copper regions as filled graphics, zones with their known settings and
 current fills, and keepouts as rule areas. We write a `.kicad_pro` project
 file with the project's text variables, net classes, the nets of each class, and board minimums.
+Where the board has a track, via, hole, copper ring, or hole distance below KiCad's own minimum and no
+rule for it, the file gets the smallest size on the board, with a note that says it was measured.
 Differential pairs, and rules that do not hold for the whole board, get notes.

@@ -444,9 +444,11 @@ number in every net class value and board minimum. We write these keys and no ot
 | `meta.filename` | The name of the project file |
 | `meta.version` | Always 3, as in all three files |
 | `text_variables` | The project's attributes, by name; left out when there are none |
-| `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it |
+| `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it. Also a `Default` class when the clearance rule needs one; see [Net classes](#net-classes) |
 | `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
-| `board.design_settings.rules` | `min_clearance` and `min_track_width`, each only when a rule for the whole board states it |
+| `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object; see [Board minimums](#board-minimums) |
+
+All of these keys are in `k10-net-rules.kicad_pro`.
 
 KiCad resolves a `${NAME}` inside a value, so we keep it as it is. An attribute whose
 name is empty or holds `$`, `{`, `}`, `:`, or a control character gets a note,
@@ -462,6 +464,10 @@ KiCad gives every net the class `Default`. When the board has no class of that n
 none, and a note gives the values KiCad 10.0.9 then fills in: clearance 0.2, track width 0.2, via
 diameter 0.6, via drill 0.3, pair width 0.2, and pair gap 0.25 mm. When the board has a `Default`
 class that leaves a value out, KiCad leaves that value unset.
+
+There is one exception. KiCad checks two nets against the clearance of their classes, and a smaller
+`min_clearance` does not lower that. So when the board's own rule asks for less than 0.2 mm, we
+write a `Default` class with its name and that clearance only, and a `target.setting_derived` note.
 
 We never write `netclass_patterns`. A pattern is a wildcard: `A?` would also catch the net `AB`.
 
@@ -480,15 +486,54 @@ preferred and largest track width, a rule's priority, and rules that state diffe
 one minimum.
 
 A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
-the source allows, so we leave it out with a note.
+the source allows, so we leave it out with a note. A hole size rule gives
+`min_through_hole_diameter`; its largest size gets a note.
 
-A minimum the board does not state is left out, and KiCad 10.0.9 then uses clearance 0, track
-width 0.2, via diameter 0.5, and through-hole drill 0.3 mm. The neutral format has no rule for the
-other minimums in the saved file, such as hole clearance and copper to board edge.
+Where the project file states no minimum, KiCad 10.0.9 uses its own. A correct board with smaller
+objects then gets an error for each of them. So for five minimums we compare the objects we wrote
+with KiCad's value, and write the smallest size when it is below that:
+
+| Key | KiCad's own, in mm | What we compare |
+|---|---|---|
+| `min_track_width` | 0.2 | The width of every track |
+| `min_via_diameter` | 0.5 | The diameter of every via except microvias |
+| `min_through_hole_diameter` | 0.3 | The hole of every via except microvias, of every pad, and of the board itself; a slot counts by its width |
+| `min_via_annular_width` | 0.1 | Half of what the hole leaves of the copper, for every via and for plated pads with round, oval, rectangular, or rounded copper and the hole in the middle |
+| `min_hole_to_hole` | 0.25 | The distance between the edges of two round holes that share a copper layer, except two microvias |
+
+- A measured size is not a rule of the board's designer. The neutral document does not get it, and
+  a `target.setting_derived` note at `/boards/ID/rules` gives KiCad's value and ours.
+- A measured size only ever makes a minimum smaller. A board with nothing below KiCad's values gets
+  nothing, and no project file when there is nothing else to put in it.
+- When a rule asks for more than the smallest object has, the source may allow that object by a rule
+  we do not read. KiCad has no exceptions here, so the minimum is the measured size, with a
+  `target.intent_flattened` note at the rule. A rule that every object keeps is written as stated.
+- Copper without a ring, and holes that touch, set no minimum. KiCad reports them, or not, whatever
+  the minimum is.
+- We measure no clearance between copper objects. Without a clearance rule we can read, KiCad uses
+  0.2 mm for the `Default` class, and we write no smaller number of our own.
+
+The neutral format has no rule for the other minimums in the saved file, such as hole clearance
+(0.25 mm) and copper to board edge (0.5 mm), and we do not measure them.
 
 KiCad 10.0.9 kept a minimum of 25 mm and replaced 25.1 mm with its own default. It kept a class
 value of 2000 mm and turned 3000 mm into a negative one. Larger values than 25 and 2000 mm are
 therefore left out with a note.
+
+### How KiCad applies the minimums
+
+We made small boards by hand, with and without a project file, and ran the design rule check of
+the published KiCad 10.0.9 container on them:
+
+- KiCad rounds each length to a millionth of a millimeter first: with a minimum of 0.3 it reports
+  0.2999994 and not 0.2999996. An object as large as the minimum is not reported.
+- The hole minimum covers vias, pads of either plating, and the width of slots. Microvias have
+  minimums of their own for diameter and drill, and `min_via_annular_width` covers them too. It also
+  covers plated pads.
+- `min_hole_to_hole` covers two round holes of the same net or part too. It does not cover slots,
+  two microvias, or two vias that share no layer.
+- A `Default` class with only a name and a clearance of 0.1 let copper 0.1 mm apart pass.
+  `min_clearance` of 0.1 without that class did not.
 
 ### What is left out
 

@@ -325,7 +325,7 @@ impl InputFormat for Altium {
                 components::text_records(data, "/Polygons6/Data").map_err(ReadError::Invalid)?;
             layers.set_polygons(&polygons);
         }
-        let inner_signal_layers = rules::has_inner_signal_layers(&layers.layers);
+        let mid_layers = layers.mid_layers();
         layers.apply_mapping(mapping, &mut notes)?;
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
@@ -402,7 +402,7 @@ impl InputFormat for Altium {
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
         let design_rules =
-            rules::read(rules6.as_deref(), inner_signal_layers).map_err(ReadError::Invalid)?;
+            rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
         let mut pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();

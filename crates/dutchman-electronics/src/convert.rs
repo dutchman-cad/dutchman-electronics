@@ -307,10 +307,12 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
     let budget = Budget::default();
     match target {
         Target::Kicad => {
-            let board = dutchman_board_format_kicad::encode(document, &budget, false)?;
-            let beside = match project {
-                Some(path) => encode_project(document, path, &budget)?,
-                None => None,
+            let (board, beside) = match project {
+                Some(path) => encode_with_project(document, path, &budget)?,
+                None => (
+                    dutchman_board_format_kicad::encode(document, &budget, false)?,
+                    None,
+                ),
             };
             let mut notes = document.notes.clone();
             let project = match beside {
@@ -353,14 +355,21 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
     }
 }
 
-/// The project file for `path`, or nothing when it would say no more than its own name.
-fn encode_project(
+/// The board, and the project file for `path` unless it would say no more than its own name.
+fn encode_with_project(
     document: &Document,
     path: &Path,
     budget: &Budget,
-) -> Result<Option<dutchman_board_format_kicad::Encoded>, Refusal> {
+) -> Result<
+    (
+        dutchman_board_format_kicad::Encoded,
+        Option<dutchman_board_format_kicad::Encoded>,
+    ),
+    Refusal,
+> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let project = dutchman_board_format_kicad::encode_project(document, &name, budget, false)?;
+    let (board, project) =
+        dutchman_board_format_kicad::encode_with_project(document, &name, budget, false)?;
     let keys: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&project.bytes)
         .map_err(|_| {
         Refusal::new(
@@ -369,7 +378,8 @@ fn encode_project(
             "Cannot read back the project file",
         )
     })?;
-    Ok(keys.keys().any(|key| key != "meta").then_some(project))
+    let says_more = keys.keys().any(|key| key != "meta");
+    Ok((board, says_more.then_some(project)))
 }
 
 // ---- files -----------------------------------------------------------------------------

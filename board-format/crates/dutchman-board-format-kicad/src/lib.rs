@@ -9,7 +9,8 @@ mod fit;
 mod mask_settings;
 mod pad_shapes;
 mod project;
-pub use project::{combine_notes, encode_project};
+mod sizes;
+pub use project::{combine_notes, encode_project, encode_with_project};
 
 /// A staged artifact and the additional encode losses.
 pub struct Encoded {
@@ -26,6 +27,8 @@ const NOT_WRITTEN: &[&str] = &["barcodes", "bodies", "dimensions", "frames", "ta
 struct Growth<'a> {
     budget: &'a Budget,
     notes: NoteMeter,
+    /// The smallest objects written so far.
+    sizes: sizes::Sizes,
 }
 
 impl Growth<'_> {
@@ -392,6 +395,7 @@ fn routes(
             dropped(notes, &field);
             continue;
         };
+        growth.sizes.track(*width);
         for part in geometry {
             let part = part
                 .replacen("gr_line", "segment", 1)
@@ -482,9 +486,9 @@ fn vias(
             {
                 return None;
             }
-            Some((size?, *diameter, token, from, to))
+            Some((size?, *diameter, token, (start, from), (end, to)))
         })();
-        let Some((size, drill, token, start, end)) = geometry else {
+        let Some((size, drill, token, (first, start), (last, end))) = geometry else {
             dropped(notes, &field);
             continue;
         };
@@ -492,6 +496,14 @@ fn vias(
             dropped(notes, &field);
             continue;
         };
+        growth.sizes.via(&sizes::WrittenVia {
+            at: via.position,
+            diameter: size,
+            drill,
+            from: first,
+            to: last,
+            micro: via.via_type == ViaType::Micro,
+        });
         let tenting = mask_settings::via_tenting(board, via, notes, &field);
         output.push_str(&format!(
             "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting}{net})\n",
@@ -577,6 +589,15 @@ fn footprints(
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
 /// No project file ([`encode_project`] returns it), resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
+    write_board(document, budget, strict).map(|(encoded, _)| encoded)
+}
+
+/// The board, and the smallest objects in it.
+fn write_board(
+    document: &Document,
+    budget: &Budget,
+    strict: bool,
+) -> Result<(Encoded, sizes::Sizes), Refusal> {
     let checked = check(document, budget)?;
     if !checked.findings.is_empty() {
         return Err(Refusal::new(
@@ -597,6 +618,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     let mut growth = Growth {
         budget,
         notes: NoteMeter::default(),
+        sizes: sizes::Sizes::default(),
     };
     // Report every excluded field, including metadata; no native opaque data is replayed.
     let value = serde_json::to_value(document).map_err(|_| refuse("Cannot inspect document"))?;
@@ -748,8 +770,9 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     }
     output.push_str(")\n");
     growth.check(&output, &notes)?;
-    Ok(Encoded {
+    let encoded = Encoded {
         bytes: output.into_bytes(),
         notes,
-    })
+    };
+    Ok((encoded, growth.sizes))
 }

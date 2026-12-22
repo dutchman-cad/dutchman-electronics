@@ -2,8 +2,9 @@
 
 We list here which design rules our own CC0 test boards prove, which of them we read, and
 which test board each missing one needs. Source: the boards in
-`crates/altium-pcbdoc/tests/boards/` and that folder's `README.txt`. We used no external
-format sources.
+`crates/altium-pcbdoc/tests/boards/` and that folder's `README.txt`. Where a README states no
+value, we compared the rules of our boards, and of ten openly licensed boards, with the objects on
+the same board. We used no external format sources.
 
 ## Records
 
@@ -20,7 +21,7 @@ Every rule has `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`, an
 |---|---|---|---|
 | `Width` | `MINLIMIT`, `PREFEREDWIDTH`, `MAXLIMIT` | `dense-board`: 0.150, 0.200, and 0.500 on both copper layers. `one-track`: at most 0.254 | `track_width` |
 | `Clearance` | `GAP`, `GENERICCLEARANCE` | `dense-board`: 0.254. Both fields hold it, and no board tells them apart | `clearance` |
-| `HoleSize` | `MAXLIMIT` | `dense-board`: holes up to 3.500 | None: the model has no constraint for a hole's size |
+| `HoleSize` | `MAXLIMIT` | `dense-board`: holes up to 3.500 | `hole_size` |
 | `SolderMaskExpansion` | `EXPANSION`, `ISTENTINGTOP` | `mask-expansion-*`: 0, 0.050, 0.150, and 0.200. `vias-tented-rule`: tented | None: the mask reader applies the expansion |
 | `PasteMaskExpansion` | `EXPANSION` | `paste`: -0.050 | None |
 | `PlaneClearance` | `CLEARANCE` | `four-layer-planes`: 0.300 | None: the plane reader applies it |
@@ -31,21 +32,41 @@ Every rule has `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`, an
 `PlaneConnect_N` and `PlaneConnect_D` have the scope `IsPad And (Name = 'Free-N')` (and
 `'Free-D'`) and the priorities 1 and 2, before the board's own rule at 3. The lowest number wins.
 
+## Values the boards themselves show
+
+These have no number in a README. We looked at whether the objects on each board keep the rule. A
+rule that its own board breaks could still be a true rule, so we read a value only when every
+board keeps it.
+
+| `RULEKIND` | Fields | What the boards show | Read |
+|---|---|---|---|
+| `HoleSize` | `MINLIMIT` | No board has a smaller hole. Our own boards all have Altium's 1 mil there. On the openly licensed boards that have a larger value, the smallest hole is as large as that value or slightly larger | Yes, as the other end of `MAXLIMIT` |
+| `Width` | `TOPLAYER_...`, `BOTTOMLAYER_...`, and `MIDLAYERn_...` with `MINWIDTH`, `PREFWIDTH`, and `MAXWIDTH` | Only layers that differ from the main fields have them, and also layers the board does not have. On an openly licensed board with inner layers, whose own layers have no `MINWIDTH`, the narrowest track is as wide as `MINLIMIT` | Not the values; they tell which main value holds on every layer |
+| `RoutingVias` | `MINWIDTH`, `MINHOLEWIDTH` | `vias-sizes` has 1.270 and 0.7112 there, beside vias from 0.400 with a hole of 0.200. Two openly licensed boards also have smaller vias than the rule | No |
+| `HoleToHoleClearance` | `GAP` | Our own boards all have 0.254. Two openly licensed boards have holes closer together than the rule | No |
+| `MinimumAnnularRing` | `MINIMUMRING` | None of our boards has the rule, and one openly licensed board does | No |
+| `Clearance` | `OBJECTCLEARANCES` | A list of pairs such as `ClearanceObj_Track-ClearanceObj_Via` with a whole number each. No README gives the unit, and to compare them we would have to measure the distance between objects | No, and a rule that has the list is not read at all |
+
 ## What we read
 
 The reader hands over every rule in `Board::design_rules`, with its name, kind, scopes, and all
-fields as written. It reads the values of `Width` and `Clearance`. The
+fields as written. It reads the values of `Width`, `Clearance`, and `HoleSize`. The
 [adapter](neutral-format/adapters.md) makes a neutral rule only when all of this holds:
 
 - `ENABLED` is `TRUE`.
 - Both scopes are exactly `All`. A missing scope is unknown, not every object.
 - The values were read, and nothing in the record changes them in a way no board shows.
 
-A `Width` rule is not read when it holds values for single layers that matter: any for an outer
-layer, or `MIDLAYERn_...` values on a board with inner signal layers. `dense-board` stores
-10mil in those fields for inner layers it does not have, beside the recorded 0.150 to 0.500, so
-the main fields do not speak for inner layers there. It also stores `MINIMP`, `FAVIMP`, and
-`MAXIMP`, which no README explains; they stay in the record.
+A `Width` rule gives the smallest, preferred, and largest width of every copper layer, each on its
+own. When a layer the board has holds a value of its own for one of them, that one is left out, and
+a note names the rule. `MIDLAYERn` is Altium's Mid Layer n. `dense-board` stores 10mil in those
+fields for inner layers it does not have, beside the recorded 0.150 to 0.500, and they change
+nothing. A field for a layer we cannot place counts as one the board has. `dense-board` also stores
+`MINIMP`, `FAVIMP`, and `MAXIMP`, which no README explains; they stay in the record.
+
+A `HoleSize` rule is read only with `NETSCOPE=AnyNet`, `LAYERKIND=SameLayer`, and
+`ABSOLUTEVALUES=TRUE`, which our boards all have. It also holds `MINPERCENT` and `MAXPERCENT`,
+which no README explains.
 
 A `Clearance` rule is not read when `GAP` and `GENERICCLEARANCE` differ, when
 `OBJECTCLEARANCES` is not empty, or when it is for anything but different nets on the same layer
@@ -77,8 +98,11 @@ Each is a copy of `empty-outline` with one change, and its numbers go in `README
 | `one-diff-pair` | Nets `USB_P`, `USB_N`, and `GND`; one pair `USB` with `USB_P` positive and `USB_N` negative | `DifferentialPairs6`: the pair's name and its two nets |
 | `rule-clearance-split` | Clearance 0.200 for all objects, then 0.300 for track to via only | `GAP`, `GENERICCLEARANCE`, and `OBJECTCLEARANCES` |
 | `rule-scopes` | Net `GND`; net class `POWER` holding it; clearance 0.300 for the net, 0.400 for the class, and 0.200 for all | The net and net class scopes, and the members in `Classes6` |
+| `rule-hole-size` | Hole Size: 0.250 to 3.000 | `HoleSize`: `MINLIMIT` with a number of its own |
+| `rule-hole-to-hole` | Hole To Hole Clearance: 0.300, with two vias 0.350 apart from hole to hole | `HoleToHoleClearance`: `GAP` |
+| `rule-annular-ring` | Minimum Annular Ring: 0.120 | `MinimumAnnularRing`: `MINIMUMRING` |
 | `rule-width-layers` (from `four-layer`) | Width 0.150 on Top Layer, 0.200 on the first inner layer, 0.250 on the second, and 0.300 on Bottom Layer | The per-layer width fields |
 | `rule-disabled` | A second width rule, 0.400 for all objects, switched off | `ENABLED=FALSE` |
 
-The file already holds `RoutingVias` and `DiffPairsRouting` records with Altium's defaults, but
-no README records those defaults, so we do not read them.
+The files already hold `RoutingVias`, `HoleToHoleClearance`, and `DiffPairsRouting` records with
+Altium's defaults, but no README records those defaults, so we do not read them.

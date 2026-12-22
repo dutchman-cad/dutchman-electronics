@@ -624,9 +624,9 @@ fn a_rule_that_is_not_valid_keeps_only_its_source_record() {
         enabled: true,
         priority: Some(1),
         constraint: Some(RuleConstraint::TrackWidth {
-            min: 0.5,
-            preferred: 0.3,
-            max: 0.1,
+            min: Some(0.5),
+            preferred: Some(0.3),
+            max: Some(0.1),
         }),
         ..DesignRule::default()
     }];

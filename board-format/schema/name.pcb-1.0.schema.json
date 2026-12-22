@@ -898,6 +898,34 @@
         },
         {
           "additionalProperties": false,
+          "description": "The size a hole may have: the diameter of a round one, or the width of a slot.",
+          "properties": {
+            "max": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "hole_size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "diameter": {
               "format": "double",

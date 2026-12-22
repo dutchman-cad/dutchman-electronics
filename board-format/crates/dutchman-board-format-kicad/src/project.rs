@@ -3,8 +3,15 @@
 //! We write only the keys our own test files show: `meta`, `text_variables`, the net classes and
 //! exact class assignments in `net_settings`, and the board minimums in
 //! `board.design_settings.rules`. Everything else gets an encode note.
-use crate::{meaningful, refuse, Encoded, Growth};
-use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage};
+//!
+//! KiCad checks a board against minimums of its own where the project file states none. When the
+//! board has something smaller, the file states the smallest size we wrote, with a note that says
+//! that it was measured. No minimum is ever larger than what is on the board.
+use crate::sizes::{self, millimeters, steps, Sizes};
+use crate::{meaningful, refuse, write_board, Encoded, Growth};
+use dutchman_board_core::{
+    Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
+};
 use dutchman_board_model::{check, Board, Constraint, Document, NetClass, Selector};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +21,9 @@ const META_VERSION: u32 = 3;
 
 /// The class KiCad gives every net, beneath any other class.
 const DEFAULT_CLASS: &str = "Default";
+
+/// The clearance KiCad 10.0.9 gives that class when the project file does not have it.
+const DEFAULT_CLASS_CLEARANCE: f64 = 0.2;
 
 /// KiCad 10.0.9 keeps a class value of 2000 mm, and turns 3000 mm into a negative number.
 const MAX_CLASS_VALUE: f64 = 2000.0;
@@ -30,6 +40,10 @@ fn escaped(id: &str) -> String {
 
 fn dropped(notes: &mut Vec<Note>, path: String, message: &str) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
+}
+
+fn derived(notes: &mut Vec<Note>, path: String, message: String) {
+    notes.push(Note::new("target.setting_derived", Stage::Encode, message).with_path(path));
 }
 
 /// A plain file name with a stem, never a path.
@@ -137,9 +151,11 @@ fn class_entry(
     Ok(Value::Object(entry))
 }
 
-/// The class entries, and the KiCad name of each class that has one, by neutral ID.
+/// The class entries, and the KiCad name of each class that has one, by neutral ID. `clearance` is
+/// the one the board's rules state for the whole board.
 fn classes<'a>(
     board: &'a Board,
+    clearance: Option<f64>,
     base: &str,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
@@ -165,13 +181,28 @@ fn classes<'a>(
         }
     }
     if !taken.contains(DEFAULT_CLASS) {
-        dropped(
-            notes,
-            format!("{base}/netclasses"),
-            "The board has no net class named Default, and KiCad cannot leave it unknown. KiCad 10 \
-             fills in its own: clearance 0.2, track width 0.2, via diameter 0.6, via drill 0.3, \
-             pair width 0.2, and pair gap 0.25 mm",
-        );
+        // A board minimum cannot lower the clearance of a class, so the class has to state it.
+        match clearance.filter(|c| *c < DEFAULT_CLASS_CLEARANCE) {
+            Some(clearance) => {
+                entries.insert(0, json!({ "name": DEFAULT_CLASS, "clearance": clearance }));
+                derived(
+                    notes,
+                    format!("{base}/netclasses"),
+                    format!(
+                        "The board has no net class named Default, and KiCad would give it a \
+                         clearance of {DEFAULT_CLASS_CLEARANCE} mm. We write that class with the \
+                         clearance of the board's own rule, and leave its other values unset"
+                    ),
+                );
+            }
+            None => dropped(
+                notes,
+                format!("{base}/netclasses"),
+                "The board has no net class named Default, and KiCad cannot leave it unknown. \
+                 KiCad 10 fills in its own: clearance 0.2, track width 0.2, via diameter 0.6, via \
+                 drill 0.3, pair width 0.2, and pair gap 0.25 mm",
+            ),
+        }
     }
     Ok((entries, names))
 }
@@ -255,9 +286,11 @@ struct Minimum<'a> {
     value: f64,
 }
 
-/// The board minimums. Only a rule for the whole board is one; the others are noted.
+/// The board minimums. Only a rule for the whole board is one; the others are noted. A minimum that
+/// no rule states, or that a rule states larger than the smallest object, comes from that object.
 fn minimums(
     board: &Board,
+    sizes: &Sizes,
     base: &str,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
@@ -299,7 +332,7 @@ fn minimums(
                 preferred,
                 max,
             } => {
-                state("min_track_width", "min", *min);
+                state(sizes::TRACK_WIDTH.key, "min", *min);
                 for (field, value) in [("preferred", preferred), ("max", max)] {
                     if value.is_some() {
                         dropped(
@@ -308,6 +341,16 @@ fn minimums(
                             "KiCad's board settings hold only the smallest track width",
                         );
                     }
+                }
+            }
+            Constraint::HoleSize { min, max } => {
+                state(sizes::HOLE_SIZE.key, "min", *min);
+                if max.is_some() {
+                    dropped(
+                        notes,
+                        format!("{path}/constraint/max"),
+                        "KiCad's board settings hold only the smallest hole",
+                    );
                 }
             }
             Constraint::Via { .. } => {
@@ -334,6 +377,7 @@ fn minimums(
             notes,
         )?;
     }
+    let smallest = sizes.smallest(&mut WorkMeter::new(growth.budget))?;
     let mut rules = Map::new();
     for (key, minimums) in stated {
         let Some(value) = minimums.first().map(|m| m.value) else {
@@ -344,7 +388,33 @@ fn minimums(
         } else if value > MAX_BOARD_MINIMUM {
             Some("KiCad replaces a board minimum above 25 mm with its own default")
         } else {
-            rules.insert(key.into(), json!(value + 0.0));
+            let found = smallest.iter().find(|(minimum, _)| minimum.key == key);
+            match found.and_then(|(minimum, size)| Some((minimum, (*size)?))) {
+                Some((minimum, size)) if size < steps(value) => {
+                    let size = millimeters(size);
+                    rules.insert(key.into(), json!(size));
+                    let message = format!(
+                        "The rule asks for at least {value} mm, and the smallest {} on the board \
+                         is {size} mm. KiCad has one minimum for the whole board and no \
+                         exceptions, so it gets the size measured on the board",
+                        minimum.what
+                    );
+                    for stating in &minimums {
+                        let rule = escaped(stating.rule);
+                        notes.push(
+                            Note::new("target.intent_flattened", Stage::Encode, message.clone())
+                                .with_path(format!(
+                                    "{base}/rules/{rule}/constraint/{}",
+                                    stating.field
+                                )),
+                        );
+                        growth.report(notes)?;
+                    }
+                }
+                _ => {
+                    rules.insert(key.into(), json!(value + 0.0));
+                }
+            }
             None
         };
         if let Some(message) = refused {
@@ -356,6 +426,26 @@ fn minimums(
             }
         }
     }
+    for (minimum, size) in smallest {
+        let Some(size) = size.filter(|size| *size < steps(minimum.default)) else {
+            continue;
+        };
+        if rules.contains_key(minimum.key) {
+            continue;
+        }
+        let size = millimeters(size);
+        rules.insert(minimum.key.into(), json!(size));
+        derived(
+            notes,
+            format!("{base}/rules"),
+            format!(
+                "The document states no smallest {} for the whole board that KiCad can hold, and \
+                 KiCad would ask for {} mm. The project file has {size} mm, the smallest one \
+                 measured on the board. It is not a rule of the board's designer",
+                minimum.what, minimum.default
+            ),
+        );
+    }
     Ok(rules)
 }
 
@@ -363,14 +453,16 @@ fn minimums(
 fn electrical(
     id: &str,
     board: &Board,
+    sizes: &Sizes,
     root: &mut Map<String, Value>,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
     let base = format!("/boards/{}", escaped(id));
-    let (entries, names) = classes(board, &base, growth, notes)?;
+    let rules = minimums(board, sizes, &base, growth, notes)?;
+    let clearance = rules.get("min_clearance").and_then(Value::as_f64);
+    let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
-    let rules = minimums(board, &base, growth, notes)?;
     for pair in board.differential_pairs.keys() {
         dropped(
             notes,
@@ -401,12 +493,34 @@ fn electrical(
 ///
 /// The notes cover only what belongs in a project file; [`crate::encode`] accounts for the
 /// board. Strict mode refuses any inherited or additional loss. Nothing is written to disk.
+///
+/// The smallest sizes are those of the board as we write it, so this writes the board too. Use
+/// [`encode_with_project`] to get both.
 pub fn encode_project(
     document: &Document,
     file_name: &str,
     budget: &Budget,
     strict: bool,
 ) -> Result<Encoded, Refusal> {
+    check_request(document, file_name, budget)?;
+    let (_, sizes) = write_board(document, budget, false)?;
+    project(document, file_name, budget, strict, &sizes)
+}
+
+/// The board of [`crate::encode`] and the project file of [`encode_project`], in this order.
+pub fn encode_with_project(
+    document: &Document,
+    file_name: &str,
+    budget: &Budget,
+    strict: bool,
+) -> Result<(Encoded, Encoded), Refusal> {
+    let (board, sizes) = write_board(document, budget, strict)?;
+    check_request(document, file_name, budget)?;
+    let project = project(document, file_name, budget, strict, &sizes)?;
+    Ok((board, project))
+}
+
+fn check_request(document: &Document, file_name: &str, budget: &Budget) -> Result<(), Refusal> {
     if !is_project_file_name(file_name) {
         return Err(Refusal::new(
             RefusalKind::Usage,
@@ -424,15 +538,27 @@ pub fn encode_project(
     if document.boards.len() != 1 {
         return Err(refuse("Select exactly one board"));
     }
+    Ok(())
+}
+
+/// The project file of a board whose smallest objects are `sizes`.
+fn project(
+    document: &Document,
+    file_name: &str,
+    budget: &Budget,
+    strict: bool,
+    sizes: &Sizes,
+) -> Result<Encoded, Refusal> {
     let mut notes = Vec::new();
     let mut growth = Growth {
         budget,
         notes: NoteMeter::default(),
+        sizes: Sizes::default(),
     };
     let variables = text_variables(document, &mut growth, &mut notes)?;
     let mut root = Map::new();
     for (id, board) in &document.boards {
-        electrical(id, board, &mut root, &mut growth, &mut notes)?;
+        electrical(id, board, sizes, &mut root, &mut growth, &mut notes)?;
     }
     growth.report(&notes)?;
     if strict
