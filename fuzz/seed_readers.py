@@ -1,11 +1,55 @@
 #!/usr/bin/env python3
-"""Seed single-file readers and complete ODB++ jobs from repository fixtures."""
+"""Seed single-file readers, ODB++ jobs, and the neutral format from repository fixtures."""
 import gzip
 import io
+import json
 from pathlib import Path
 import struct
 import sys
 import tarfile
+
+
+def edit(document, ops):
+    """Apply the add, replace, and remove edits of one invalid example, by JSON pointer."""
+    for op in ops:
+        *parents, key = op["path"].split("/")[1:]
+        at = document
+        for name in parents:
+            at = at[int(name)] if isinstance(at, list) else at[name]
+        if isinstance(at, list):
+            if op["op"] == "add":
+                at.insert(len(at) if key == "-" else int(key), op["value"])
+                continue
+            key = int(key)
+        if op["op"] == "remove":
+            del at[key]
+        else:
+            at[key] = op["value"]
+
+
+def seed_neutral(root, put, cap):
+    # Neutral documents: the valid examples, and each invalid case as the document it describes.
+    base = root / "board-format/examples"
+    for path in sorted(base.glob("valid/*.json")):
+        put("neutral_document", path.name, path.read_bytes())
+    cases = base / "invalid-cases.json"
+    for case in json.loads(cases.read_bytes()) if cases.is_file() else []:
+        document = json.loads((base / "valid" / (case["base"] + ".json")).read_bytes())
+        edit(document, case["ops"])
+        text = json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+        put("neutral_document", "invalid-" + case["name"] + ".json", text.encode())
+
+    # Our own boards for the conversion: the first byte chooses the reader. The open-hardware
+    # boards of others stay out.
+    for crate, pattern, selector in (
+        ("kicad-pcb", "*.kicad_pcb", b"\0"),
+        ("tscircuit-json", "*.circuit.json", b"\1"),
+    ):
+        base = root / "crates" / crate / "tests/boards"
+        for path in sorted(base.rglob(pattern)):
+            if path.stat().st_size < cap:
+                key = path.relative_to(base).as_posix().replace("/", "_")
+                put("neutral_convert", key, selector + path.read_bytes())
 
 
 def seed(root, corpus, cap):
@@ -23,6 +67,8 @@ def seed(root, corpus, cap):
         for path in sorted(base.rglob(pattern)):
             if path.stat().st_size <= cap:
                 put(target, path.relative_to(base).as_posix().replace("/", "_"), path.read_bytes())
+
+    seed_neutral(root, put, cap)
 
     base = root / "crates/odbpp/tests"
     for path in sorted(base.rglob("*")):
