@@ -1134,6 +1134,49 @@ pub struct NetClass {
     pub nets: std::collections::BTreeSet<String>,
 }
 
+/// A designed copper pour: the boundary the designer drew, and the copper saved for it.
+///
+/// The copper stays in [`Board::copper`], so everything that draws or checks copper sees the same
+/// items with or without a pour. The pour only points at them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pour {
+    /// The boundary as designed, not the edge of the saved copper.
+    pub outline: Contour,
+    /// The copper layers of the pour, as indexes into [`Board::layers`].
+    pub layers: std::collections::BTreeSet<usize>,
+    /// `None` as for copper: see [`Board::nets_stated`].
+    pub net: Option<String>,
+    pub fill: PourFill,
+    /// The saved fill, as indexes into [`Board::copper`]. Each is a [`CopperItem::Region`].
+    pub copper: Vec<usize>,
+    /// The distance a rule of the board keeps between this pour and other nets, in mm; `None`
+    /// when the reader cannot tell which rule holds for the pour.
+    pub clearance: Option<f64>,
+    /// How a rule of the board joins pads of the pour's net; `None` as for `clearance`.
+    pub thermal: Option<PourThermal>,
+}
+
+/// How the inside of a pour is filled. A reader lists only solid pours so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PourFill {
+    Solid,
+}
+
+/// How a pour joins the pads of its own net.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PourThermal {
+    /// Spokes of `spoke_width` mm across an air gap of `gap` mm.
+    Relief {
+        gap: f64,
+        spoke_width: f64,
+        spoke_count: u32,
+    },
+    /// The pour runs into the pad.
+    Solid,
+    /// The pour does not join the pad.
+    Isolated,
+}
+
 /// The solder paste on a pad, by how far its opening extends beyond the pad's edge, in mm.
 /// Negative shrinks the opening; one that shrinks to nothing is no paste.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -1249,6 +1292,15 @@ pub struct Board {
     /// does not say, or the reader does not know. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub pad_paste: std::collections::BTreeMap<usize, PadPaste>,
+    /// The designed pours whose saved copper is all in `copper`. A reader that does not know a
+    /// pour whole leaves it out, so this may hold some pours of a board and not others. It is not
+    /// written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pours: Vec<Pour>,
+    /// What the reader left out about pours. Only a conversion that keeps designed pours reports
+    /// these, so they are not among the notes of the read. They are not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pour_notes: Vec<Note>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

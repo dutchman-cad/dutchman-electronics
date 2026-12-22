@@ -3530,6 +3530,8 @@ pub fn read(
             // The stack-up gives the planes in `stack`; its sheets are not listed.
             strata: Vec::new(),
             pad_paste: Default::default(),
+            pours: Vec::new(),
+            pour_notes: Vec::new(),
         },
         notes,
         models: r.models_used,
