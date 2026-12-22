@@ -15,6 +15,7 @@ mod fit;
 mod keepouts;
 mod letters;
 mod mask;
+mod models;
 mod paste;
 mod plain;
 mod pour_order;
@@ -751,18 +752,23 @@ pub fn convert_within(
     notes: &[b::Note],
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
-    build(board, notes, &[], budget)
+    build(board, notes, (&[], &[]), budget)
 }
 
 /// [`convert_read`] with the caller's limits, as [`convert_within`] has them.
 pub fn convert_read_within(read: &b::ReadOutcome, budget: &Budget) -> Result<n::Document, Refusal> {
-    build(&read.board, &read.notes, &read.fonts, budget)
+    build(
+        &read.board,
+        &read.notes,
+        (&read.fonts, &read.models),
+        budget,
+    )
 }
 
 fn build(
     board: &b::Board,
     notes: &[b::Note],
-    fonts: &[b::EmbeddedFont],
+    (fonts, files): (&[b::EmbeddedFont], &[b::EmbeddedModel]),
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
     let mut limits = Limits {
@@ -817,6 +823,7 @@ fn build(
         }
     }
     let mut named = BTreeSet::new();
+    let mut models = models::Models::new(files, budget);
     for (i, c) in board.components.iter().enumerate() {
         // A designator names one component of the document, and the first part keeps it.
         let repeated = !c.designator.is_empty() && !named.insert(c.designator.as_str());
@@ -837,13 +844,7 @@ fn build(
         out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(invalid)?);
         if let Some(part) = out.components.get_mut(&format!("component-{i}")) {
             fit::part(c, part);
-        }
-        if !c.models.is_empty() || c.height.is_some() {
-            dropped(
-                &mut doc,
-                &format!("/components/{i}"),
-                "Component bodies and height are outside this envelope.",
-            );
+            models.part(c, part, &mut doc, &format!("/components/{i}"));
         }
         limits.check(1, &doc)?;
     }

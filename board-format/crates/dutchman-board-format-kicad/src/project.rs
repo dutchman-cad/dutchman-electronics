@@ -9,7 +9,7 @@
 //! that says that it was measured. No minimum is ever larger than what is on the board.
 use crate::distances;
 use crate::sizes::{self, millimeters, steps, Sizes};
-use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth};
+use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth, ModelFile};
 use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
@@ -569,7 +569,7 @@ pub fn encode_project(
     strict: bool,
 ) -> Result<Encoded, Refusal> {
     check_request(document, file_name, budget)?;
-    let (board, sizes) = write_board(document, budget, false)?;
+    let (board, sizes, _) = write_board(document, budget, false, false)?;
     project(document, file_name, budget, strict, &board, sizes)
 }
 
@@ -580,10 +580,24 @@ pub fn encode_with_project(
     budget: &Budget,
     strict: bool,
 ) -> Result<(Encoded, Encoded), Refusal> {
-    let (board, sizes) = write_board(document, budget, strict)?;
+    let (board, sizes, _) = write_board(document, budget, strict, false)?;
     check_request(document, file_name, budget)?;
     let project = project(document, file_name, budget, strict, &board, sizes)?;
     Ok((board, project))
+}
+
+/// The board and the model files of [`crate::encode_with_models`], with the project file of
+/// [`encode_project`] between them.
+pub fn encode_with_project_and_models(
+    document: &Document,
+    file_name: &str,
+    budget: &Budget,
+    strict: bool,
+) -> Result<(Encoded, Encoded, Vec<ModelFile>), Refusal> {
+    let (board, sizes, files) = write_board(document, budget, strict, true)?;
+    check_request(document, file_name, budget)?;
+    let project = project(document, file_name, budget, strict, &board, sizes)?;
+    Ok((board, project, files))
 }
 
 fn check_request(document: &Document, file_name: &str, budget: &Budget) -> Result<(), Refusal> {

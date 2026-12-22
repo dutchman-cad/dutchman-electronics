@@ -35,7 +35,7 @@ not see them. This is a limited milestone 2 envelope.
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
 | Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge; see [Fonts](#fonts) for TrueType), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
-| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). Bodies and height get encode-loss notes when present |
+| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). 3D model files the board holds become [model instances](#3d-models); height and bodies without a file get encode-loss notes |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
 | Free models and appearance | Outside this initial envelope: `target.feature_dropped` per populated field |
@@ -55,6 +55,23 @@ and via counts. The one-track board supplies independent README.txt checks for
 outline size, thickness, track endpoints, and width, plus repeatable canonical
 JSON bytes. Fusion f03-smd and f04-tht add expected.json placement and unplated-hole checks.
 We also check resistor pad count, local positions, and dimensions, including rotated and bottom placements, plus the plated-pad hole and copper dimensions. Fusion checks also retain expected plated-pad drill counts and diameters. This adapter makes no lossless claim.
+
+## 3D models
+
+A model file that the source board holds becomes one embedded resource for each different file,
+with its bytes unchanged, and each part that uses it gets a model instance. The instance's
+transform is the scale, then the turns about X, Y, and Z, then the offset, all in the part's own
+frame, so it holds for turned parts and parts on the bottom side. The part's body mode is then
+`shown`.
+
+A neutral file must be readable again within [the default limits](interfaces.md#work-and-size-limits).
+One model file may have at most 12 MiB, and all of them together at most 32 MiB in base64. A
+conversion to KiCad does not write the neutral file, and takes up to [what the KiCad board
+holds](kicad-writer.md#3d-models). A model that is left out has a note at its part.
+
+These are not carried: a linked model file the board does not hold, a body
+that is only an outline with a height or a ball, the part's height, a model's opacity, and bodies
+that belong to no part.
 
 ## Tolerance
 

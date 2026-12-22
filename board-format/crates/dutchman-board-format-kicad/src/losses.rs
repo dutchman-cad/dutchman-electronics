@@ -512,8 +512,9 @@ fn components(
                 "placement",
                 "fitted",
                 "pad_nets",
-                // A part without a model shows none, and a model has its own note.
+                // A part without a model shows none, and the models have their own notes.
                 "body_mode",
+                "models",
             ],
             &field,
             "part",

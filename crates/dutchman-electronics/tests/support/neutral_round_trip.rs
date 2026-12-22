@@ -937,10 +937,13 @@ impl Trip {
                 let lost = self.is_lost(&format!("{path}/footprint/name"));
                 assert_eq!(lost, !named, "{path}");
             }
-            assert!(
-                c.models.is_empty() || self.is_lost(&format!("/components/{j}")),
-                "{label}: models of component {j}"
-            );
+            // A model file that the source holds goes into the document; any other is noted.
+            let part = format!("/components/{j}");
+            for (k, model) in c.models.iter().enumerate() {
+                let held = matches!(model.source, board_model::ModelSource::Embedded { .. });
+                let noted = self.is_lost(&part) || self.is_lost(&format!("{part}/models/{k}"));
+                assert!(held || noted, "{label}: model {k} of component {j}");
+            }
         }
         // A pad without a component is carried by a generated one, and a note says so.
         for (i, item) in self.source.copper.iter().enumerate() {

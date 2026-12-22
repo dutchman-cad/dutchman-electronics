@@ -198,6 +198,10 @@ The parameters of an Altium project become KiCad text variables. A board with no
 project file gets the board file only. If something goes wrong, we write neither file. We write
 no schematic.
 
+The 3D models that the board holds come along as STEP files in a folder `3dmodels` beside the
+board, so KiCad's 3D view shows the parts. Keep that folder with the board. We replace a
+different file of the same name only with `--force`.
+
 In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,
 so they move with it. Its designator is the footprint's own reference, where your board shows it.
 Drawings and texts on the mechanical layers of an Altium board come along too.
@@ -211,7 +215,7 @@ the new file.
 |---|---|
 | `--notes` | Also writes every note to `FILE.notes.json`, here `board.kicad_pcb.notes.json` |
 | `--strict` | Writes nothing if anything would be lost |
-| `--force` | Replaces the output, its KiCad project file, and its notes file (with `--notes`) if they already exist; without it we stop and name them |
+| `--force` | Replaces the output, its KiCad project file, its 3D model files, and its notes file (with `--notes`) if they already exist; without it we stop and name them |
 | `--board NAME`, `--project FILE`, `--entry NAME` | Choose the board, the project, or the file inside a ZIP, as for `read` |
 
 A file appears only once it is complete. The exit code is 0 when the board was converted, 1 when

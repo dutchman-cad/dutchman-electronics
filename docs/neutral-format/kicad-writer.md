@@ -59,6 +59,35 @@ electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
 Without a supported stack, the two copper layer table entries are structural declarations only.
 
+## 3D models
+
+A part's STEP model goes into a file of its own, in the folder `3dmodels` beside the board, and
+the part's footprint links it from the project's folder:
+
+```
+(model "${KIPRJMOD}/3dmodels/box-0123456789ab.step"
+  (offset (xyz 4 0 1)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 -90)))
+```
+
+Each different file is written once, with its bytes unchanged. Its name is the source's file
+name, without folders and with only characters that every file system takes, and the start of the
+file's SHA-256, so two different files do not take the same name. `offset` is the model's move.
+`rotate` is the negated turns about X, Y, and Z, as KiCad turns a model the other way. Both hold
+for turned parts and parts on the bottom side.
+
+The `convert` command writes the files. It leaves a file that is there with the same bytes, and
+replaces any other only with `--force`. In the library, `encode_with_models` gives the files with
+the board; `encode` gives the board alone, without `model` lines, and one note counts the models.
+
+One model file may have at most 32 MiB, all of them together at most 128 MiB, and a part at most
+64 models. A model that is left out has a note at its part: one over these limits, one that is not
+STEP, a hidden one, one of a mirrored part, one with a unit scale other than 1, and one whose
+transform is more than a scale, turns, and a move.
+
+We checked the form with KiCad 10.0.9 as a program, on `k10-model-placements` with a STEP box of
+our own at turned, tilted, and bottom-side parts: with our `model` lines and file names, and no
+project file, its STEP export has each part where the export with the box beside the board has it.
+
 ## Loss accounting
 
 A note names what the document says and the board file does not, at the field that says it. A
