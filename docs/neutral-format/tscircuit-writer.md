@@ -25,13 +25,16 @@ PCB coordinates and measured fixtures for numeric PCB lengths. We preserve
 millimeters without scaling. `ccw_rotation` fields in the pad and hole
 definitions establish counterclockwise rotation; neutral degrees need no
 conversion. Component-local pads are transformed into board coordinates,
-including bottom-side mirroring.
+including the bottom-side flip, which negates local Y before the turn as
+[the model](model.md) describes.
 
 ## Envelope and losses
 
 We accept at most one board. Straight closed outlines become polygon boards
-(rectangles are four-point polygons), with known nominal thickness. Circular
-and polygon boundary holes become cutouts. Stand-alone unplated round through
+(rectangles are four-point polygons), with known nominal thickness. Arcs in an
+outline or cutout become chords with sagitta at most 0.0001 mm and a
+`geometry.approximated` note at the boundary path. Circular and polygon boundary
+holes become cutouts; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
 drills become holes. Circular plated through pads, circular through vias,
 SMT pads with circular or rectangular shapes, fixed-width straight traces, polygon copper
 regions without holes, board silkscreen line paths, and named component
@@ -78,7 +81,7 @@ pad operations remain outside this envelope and receive encode loss notes.
 Drill process intent and padstack settings still receive loss notes.
 
 We render circular trace arcs, including trimmed and reversed uses, as point
-runs. Each chord has sagitta at most 0.0001 mm; we report
+runs. Pieces that meet share one point. Each chord has sagitta at most 0.0001 mm; we report
 `geometry.approximated`. We refuse arcs requiring more than 50,000 segments.
 Other trace curves remain omitted. We never label point runs as exact arcs.
 
@@ -106,3 +109,10 @@ records known coordinates in the examples README and exercises reader recovery.
 The existing reader renders silk text as strokes and does not recover editable
 text or copper text. We check text anchor coordinates directly in the encoded
 elements; reader comparisons check silk geometry and named copper membership.
+
+## Paths and counts
+
+Loss notes use the neutral document's own paths, such as
+`/boards/b/components/c/pads/p`, so each note leads to its object. `num_layers` counts
+copper layers of the stack; a copper layer with the side `none` stands for all copper and
+is not counted.

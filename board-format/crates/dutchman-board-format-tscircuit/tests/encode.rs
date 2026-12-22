@@ -179,3 +179,130 @@ fn absent_pad_number_makes_no_port() {
     // The pad stays, but no port name is made up for it.
     assert_eq!(ports(&document), (1, true));
 }
+
+/// Encodes the envelope example after `change`, and returns its elements and loss notes.
+fn changed(
+    change: impl Fn(&mut serde_json::Value),
+) -> (Vec<serde_json::Value>, Vec<dutchman_board_core::Note>) {
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-envelope.json"
+    ))
+    .unwrap();
+    change(&mut value["boards"]["b"]);
+    let document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    (
+        serde_json::from_slice(&encoded.bytes).unwrap(),
+        encoded.notes,
+    )
+}
+fn only<'a>(elements: &'a [serde_json::Value], kind: &str) -> &'a serde_json::Value {
+    let mut found = elements.iter().filter(|e| e["type"] == kind);
+    let first = found.next().unwrap();
+    assert!(found.next().is_none(), "more than one {kind}");
+    first
+}
+fn near(value: &serde_json::Value, expected: f64) {
+    let value = value.as_f64().unwrap();
+    assert!((value - expected).abs() < 0.001, "{value} != {expected}");
+}
+
+#[test]
+fn bottom_side_parts_flip_across_their_x_axis() {
+    let (elements, _) = changed(|board| {
+        board["components"]["c"]["placement"]["side"] = "bottom".into();
+        board["components"]["c"]["placement"]["rotation"] = 90.into();
+        board["footprints"]["fp"]["pads"]["p"]["position"]["y"] = 0.5.into();
+    });
+    // Local (1, 0.5) flips to (1, -0.5), turns to (0.5, 1), and moves by (-12, 0).
+    let pad = only(&elements, "pcb_smtpad");
+    near(&pad["x"], -11.5);
+    near(&pad["y"], 1.0);
+    assert_eq!(pad["layer"], "bottom");
+}
+
+#[test]
+fn rounded_outlines_and_split_circles_are_written() {
+    let example: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/outline-arcs.json")).unwrap();
+    let region = &example["boards"]["b1"]["boundary"][0];
+    let (elements, notes) = changed(|board| {
+        board["boundary"] = serde_json::json!([region]);
+        // The same round cutout, drawn as two clockwise half circles.
+        board["boundary"][0]["holes"] = serde_json::json!([[
+            {"curve":{"type":"arc","center":{"x":20,"y":15},"radius":3,"start_angle":0,"sweep":-180}},
+            {"curve":{"type":"arc","center":{"x":20,"y":15},"radius":3,"start_angle":180,"sweep":-180}}
+        ]]);
+    });
+    let board = only(&elements, "pcb_board");
+    near(&board["width"], 40.0);
+    near(&board["height"], 30.0);
+    // Every corner lies on the 40 by 30 rectangle or on its rounded corners of radius 2.
+    let outline = board["outline"].as_array().unwrap();
+    assert!(outline.len() > 8);
+    for p in outline {
+        let (x, y) = (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap());
+        let (dx, dy) = (
+            ((x - 20.0).abs() - 18.0).max(0.0),
+            ((y - 15.0).abs() - 13.0).max(0.0),
+        );
+        assert!((dx.hypot(dy) - 2.0).abs() < 0.001, "({x}, {y})");
+    }
+    let cutout = only(&elements, "pcb_cutout");
+    assert_eq!(cutout["shape"], "circle");
+    near(&cutout["center"]["x"], 20.0);
+    near(&cutout["radius"], 3.0);
+    let approximated: Vec<_> = notes
+        .iter()
+        .filter(|n| n.code == "geometry.approximated")
+        .collect();
+    // The four corners; the round cutout stays exact.
+    assert_eq!(approximated.len(), 4);
+    for note in approximated {
+        assert_eq!(note.field_paths, ["/boards/b/boundary"]);
+        assert_eq!(note.error_bound, Some(0.0001));
+    }
+}
+
+#[test]
+fn a_layer_that_stands_for_all_copper_is_not_counted() {
+    let (elements, _) = changed(|board| {
+        board["layers"]["all"] = serde_json::json!({"kind":"copper","side":"none"});
+    });
+    assert_eq!(only(&elements, "pcb_board")["num_layers"], 2);
+}
+
+#[test]
+fn joined_route_pieces_share_one_wire_point() {
+    let (elements, _) = changed(|board| {
+        board["routes"]["r"]["path"] = serde_json::json!([
+            {"curve":{"type":"line","start":{"x":-11,"y":0},"end":{"x":0,"y":0}}},
+            {"curve":{"type":"line","start":{"x":0,"y":0},"end":{"x":0,"y":5}}}
+        ]);
+    });
+    let route = only(&elements, "pcb_trace")["route"].as_array().unwrap();
+    assert_eq!(route.len(), 3);
+    near(&route[1]["x"], 0.0);
+    near(&route[2]["y"], 5.0);
+}
+
+#[test]
+fn component_and_pad_notes_name_the_object() {
+    let (_, notes) = changed(|board| {
+        board["components"]["c"]["value"] = "10k".into();
+        // An unplated pad is outside the envelope.
+        board["footprints"]["fp"]["pads"]["plated"]["drills"][0]["plating"] = "unplated".into();
+    });
+    for path in [
+        "/boards/b/components/c/value",
+        "/boards/b/components/c/pads/plated",
+    ] {
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.code == "target.feature_dropped"
+                    && n.field_paths.iter().any(|p| p == path)),
+            "{path}"
+        );
+    }
+}

@@ -59,12 +59,37 @@ fn dropped(doc: &mut n::Document, field: &str, message: impl Into<String>) {
         .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(field));
 }
 
-fn drill(hole: b::Hole, id: String, at: b::Point, rotation: f64, plated: bool) -> n::Drill {
+/// The copper layers from the top face down, as indexes into [`b::Board::layers`]. The layer that
+/// stands for all copper at once has neither a side nor a position, so it is not one of them.
+fn copper_stack(board: &b::Board) -> Vec<usize> {
+    let mut stack: Vec<_> = board
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            matches!(l.kind, b::LayerKind::Copper | b::LayerKind::Plane)
+                && (l.side.is_some() || l.position.is_some())
+        })
+        .map(|(i, l)| {
+            let side = match l.side {
+                Some(b::Side::Top) => 0,
+                None => 1,
+                Some(b::Side::Bottom) => 2,
+            };
+            (side, l.position.map_or(0.0, |p| p.depth), i)
+        })
+        .collect();
+    stack.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    stack.into_iter().map(|(_, _, i)| i).collect()
+}
+
+/// A drill through the pad's center. Its profile keeps the hole's own turn, in the pad's frame.
+fn drill(hole: b::Hole, id: String, plated: bool) -> n::Drill {
     let profile = match hole {
         b::Hole::Round { diameter } => n::DrillProfile::Round { diameter },
         b::Hole::Square { side, rotation_deg } => n::DrillProfile::Square {
             size: side,
-            rotation: rotation + rotation_deg,
+            rotation: rotation_deg,
         },
         b::Hole::Slot {
             width,
@@ -73,13 +98,13 @@ fn drill(hole: b::Hole, id: String, at: b::Point, rotation: f64, plated: bool) -
         } => n::DrillProfile::Slot {
             width,
             length,
-            rotation: rotation + rotation_deg,
+            rotation: rotation_deg,
         },
     };
     n::Drill {
         id,
         profile,
-        offset: point(at),
+        offset: n::Point::default(),
         plating: if plated {
             n::Plating::Plated
         } else {
@@ -160,6 +185,7 @@ fn custom(shapes: &[b::Contour], at: b::Point, angle: f64, flip: bool) -> n::Sha
 }
 fn pad(
     board: &b::Board,
+    stack: &[usize],
     out: &mut n::Board,
     doc: &mut n::Document,
     item: &b::CopperItem,
@@ -219,6 +245,10 @@ fn pad(
             .enumerate()
             .find(|(_, c)| &c.designator == o)
     });
+    let source = board
+        .layers
+        .get(layer)
+        .ok_or_else(|| b::ReadError::Invalid("Pad layer is missing".into()))?;
     let (fid, cid, position, angle, flip) = if let Some((j, c)) = component {
         (
             format!("footprint-{j}"),
@@ -228,6 +258,9 @@ fn pad(
             c.side == b::Side::Bottom,
         )
     } else {
+        // The carrier sits at the board origin, on the side of a pad that is on one face only.
+        let flip = source.side == Some(b::Side::Bottom);
+        let side = if flip { "bottom" } else { "top" };
         let fid = format!("loose-footprint-{i}");
         let cid = format!("loose-component-{i}");
         out.footprints.insert(
@@ -235,35 +268,57 @@ fn pad(
             serde_json::from_value(json!({"attributes":{},"pads":{}}))
                 .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
         );
-        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":"top"},"body_mode":"unknown"})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
         dropped(
             doc,
             &format!("/copper/{i}/owner"),
             "A pad without a resolved component owner uses a generated carrier component.",
         );
-        (fid, cid, at, 0.0, false)
+        let position = local(at, b::Point::default(), 0.0, flip);
+        (fid, cid, position, 0.0, flip)
     };
-    let source = board
-        .layers
-        .get(layer)
-        .ok_or_else(|| b::ReadError::Invalid("Pad layer is missing".into()))?;
+    let sign = if flip { -1.0 } else { 1.0 };
+    // A plain pad's shapes and hole turn with the pad. A polygon pad is drawn in board
+    // coordinates, so its pad has no turn and its contours and hole take the footprint's frame.
+    let plain = matches!(item, b::CopperItem::Pad { .. });
+    let frame = if plain { rotation } else { angle };
+    let turn = if plain {
+        (rotation - angle) * sign
+    } else {
+        0.0
+    };
+    // A footprint's layers are described as if it were placed on the top side.
+    let placed = |j: usize| {
+        let mirrored = stack
+            .iter()
+            .zip(stack.iter().rev())
+            .find(|(own, _)| **own == j)
+            .map(|(_, other)| *other);
+        if flip {
+            mirrored.unwrap_or(j)
+        } else {
+            j
+        }
+    };
     let all = source.side.is_none() && source.position.is_none();
     let mut ps = n::Padstack::default();
-    for (j, l) in board.layers.iter().enumerate() {
-        if !(j == layer
-            || all
-                && matches!(l.kind, b::LayerKind::Copper | b::LayerKind::Plane)
-                && (l.side.is_some() || l.position.is_some()))
-        {
+    let own_layer = [layer];
+    let targets: &[usize] = if all && !stack.is_empty() {
+        stack
+    } else {
+        &own_layer
+    };
+    for &j in targets {
+        let Some(l) = board.layers.get(j) else {
             continue;
-        }
+        };
+        let key = format!("layer-{}", placed(j));
         let copper = if let Some((_, contours)) = inner.iter().find(|(k, _)| *k == j) {
             if contours.is_empty() {
-                ps.layers
-                    .insert(format!("layer-{j}"), n::LayerShape::NoCopper);
+                ps.layers.insert(key, n::LayerShape::NoCopper);
                 continue;
             }
-            custom(contours, at, angle, flip)
+            custom(contours, at, frame, flip)
         } else {
             match item {
                 b::CopperItem::Pad {
@@ -287,23 +342,18 @@ fn pad(
                         shapes
                     },
                     at,
-                    angle,
+                    frame,
                     flip,
                 ),
                 _ => continue,
             }
         };
-        let turn = if matches!(copper, n::Shape::Custom { .. }) {
-            0.0
-        } else {
-            (rotation - angle) * if flip { -1.0 } else { 1.0 }
-        };
         ps.layers.insert(
-            format!("layer-{j}"),
+            key,
             n::LayerShape::Shape {
                 shape: copper,
                 offset: n::Point::default(),
-                rotation: turn,
+                rotation: 0.0,
             },
         );
     }
@@ -313,10 +363,11 @@ fn pad(
         .enumerate()
         .filter(|(_, l)| l.kind == b::LayerKind::SolderMask)
     {
-        let index = match l.side {
-            Some(b::Side::Top) => 0,
-            Some(b::Side::Bottom) => 1,
-            None => continue,
+        // The board side this footprint-local mask layer ends up on.
+        let index = match (l.side, flip) {
+            (Some(b::Side::Top), false) | (Some(b::Side::Bottom), true) => 0,
+            (Some(b::Side::Bottom), false) | (Some(b::Side::Top), true) => 1,
+            (None, _) => continue,
         };
         if let Some(t) = tented.get(index).copied().flatten() {
             ps.tenting.insert(format!("layer-{j}"), t);
@@ -340,17 +391,12 @@ fn pad(
     }
     let drills = hole
         .map(|h| {
-            let mut d = drill(
-                h,
-                format!("pad-drill-{i}"),
-                b::Point::default(),
-                rotation,
-                plated,
-            );
+            let mut d = drill(h, format!("pad-drill-{i}"), plated);
             match &mut d.profile {
                 n::DrillProfile::Slot { rotation, .. }
                 | n::DrillProfile::Square { rotation, .. } => {
-                    *rotation = (*rotation - angle) * if flip { -1.0 } else { 1.0 }
+                    let from = if plain { 0.0 } else { angle };
+                    *rotation = (*rotation - from) * sign;
                 }
                 _ => {}
             }
@@ -363,7 +409,7 @@ fn pad(
     }
     let pid = format!("pad-{i}");
     let p = serde_json::from_value(
-        json!({"attributes":{},"position":point(position),"padstack":ps,"drills":drills}),
+        json!({"attributes":{},"position":point(position),"rotation":turn,"padstack":ps,"drills":drills}),
     )
     .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
     if let Some(f) = out.footprints.get_mut(&fid) {
@@ -399,6 +445,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         nominal_thickness: board.thickness,
         strata: Vec::new(),
     });
+    let stack = copper_stack(board);
     for (i, l) in board.layers.iter().enumerate() {
         let kind = match l.kind {
             b::LayerKind::Copper | b::LayerKind::Plane => "copper",
@@ -411,6 +458,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         let side = match l.side {
             Some(b::Side::Top) => "top",
             Some(b::Side::Bottom) => "bottom",
+            None if stack.contains(&i) => "internal",
             None => "none",
         };
         out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
@@ -612,7 +660,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         }
         match item {
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
-                pad(board, &mut out, &mut doc, item, i, net)?;
+                pad(board, &stack, &mut out, &mut doc, item, i, net)?;
             }
             b::CopperItem::Region {
                 layer,
@@ -640,28 +688,47 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 layers,
                 ..
             } => {
-                let copper: Vec<_> = board
-                    .layers
+                let place = |l: usize| stack.iter().position(|s| *s == l);
+                let last = stack.len().checked_sub(1);
+                let ends = match layers {
+                    Some((a, z)) => place(*a).zip(place(*z)).map(|(a, z)| (a.min(z), a.max(z))),
+                    None => last.map(|z| (0, z)),
+                };
+                let (from, to) = ends.ok_or_else(|| {
+                    b::ReadError::Invalid("Via layers are not in the copper stack".into())
+                })?;
+                let through = from == 0 && Some(to) == last;
+                // The span alone tells these apart; a microvia reads as a blind via.
+                let via_type = if through {
+                    "through"
+                } else if from == 0 || Some(to) == last {
+                    "blind"
+                } else {
+                    "buried"
+                };
+                let joined: Vec<_> = stack
                     .iter()
                     .enumerate()
-                    .filter(|(_, l)| matches!(l.kind, b::LayerKind::Copper | b::LayerKind::Plane))
-                    .map(|(i, _)| i)
+                    .filter(|(place, _)| (from..=to).contains(place))
+                    .map(|(_, l)| format!("layer-{l}"))
                     .collect();
-                let ends = layers.or_else(|| Some((*copper.first()?, *copper.last()?)));
-                let span = ends
-                    .map(|(a, z)| json!({"start":format!("layer-{a}"),"end":format!("layer-{z}")}));
-                let mut shapes = serde_json::Map::new();
-                for l in copper {
-                    if ends.is_some_and(|(a, z)| l >= a && l <= z) {
-                        shapes.insert(
-                            format!("layer-{l}"),
-                            json!({"state":"shape","shape":{"type":"circle","diameter":diameter}}),
-                        );
-                    }
-                }
-                let v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":"unknown","span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span": if layers.is_none() {json!({"type":"through"})} else if let Some((a,z))=ends {json!({"type":"layers","start":format!("layer-{a}"),"end":format!("layer-{z}")})} else {json!({"type":"unknown"})}}]})).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+                let span = json!({"start":joined.first(),"end":joined.last()});
+                let bore = if through {
+                    json!({"type":"through"})
+                } else {
+                    json!({"type":"layers","start":joined.first(),"end":joined.last()})
+                };
+                let shapes: serde_json::Map<String, serde_json::Value> = joined
+                    .iter()
+                    .map(|l| {
+                        let ring =
+                            json!({"state":"shape","shape":{"type":"circle","diameter":diameter}});
+                        (l.clone(), ring)
+                    })
+                    .collect();
+                let v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
                 out.vias.insert(id, v);
-                dropped(&mut doc, &format!("/copper/{i}"), "Via protection, tenting, and mask expansion are outside this adapter envelope.");
+                dropped(&mut doc, &format!("/copper/{i}"), "Via protection, tenting, mask expansion, and microvia intent are outside this adapter envelope.");
             }
             _ => dropped(
                 &mut doc,
