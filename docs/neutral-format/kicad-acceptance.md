@@ -36,7 +36,7 @@ and `NAME.notes.json`. The notes file lists the notes of reading and adapting th
 | nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin |
 | stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask |
 | drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, and plating |
-| zones | Its own saved copy, `pcb drc --refill-zones --save-board` | Number of copper zones and the net of each. A file without a zone needs no saved copy |
+| zones | Its own saved copy, `pcb drc --refill-zones --save-board` | Number of copper zones and the net of each, and [every copper region](#copper-regions). A file without either needs no saved copy |
 | notes | Nothing | Number of notes from reading and from writing |
 
 Lengths must agree within 0.001 mm. The netlist counts in steps of 0.0001 inch, so its positions
@@ -51,7 +51,8 @@ must agree within one step, 0.00254 mm.
   nothing could be measured.
 - `noted: ...`: every difference has a KiCad writer note at the path of that object, or of a field
   in question. It is a declared loss, so it is never `right`.
-- `not written`: the document has a stackup, zones, or copper regions, and the file has none.
+- `not written`: the document has a stackup, and the file has none; or it has zones or copper
+  regions, and the file has neither a zone nor a filled shape on copper.
 
 The writer also puts one note on every nonempty collection of a board, such as
 `/boards/board/vias`, whatever happened to its members. That note names no object, so it explains
@@ -61,6 +62,22 @@ same statement, so the cell is `noted`, not `right`.
 
 The check fails only when KiCad cannot load a board (exit code 1) or when the check itself breaks
 (exit code 2), for example on a line it does not know. Wrong cells are results.
+
+## Copper regions
+
+An Altium pour, plane, fill, or region is final copper. We write it as a filled shape and not as
+a [zone](kicad-writer.md#copper-regions-zones-and-keepouts), so KiCad never fills it again. The
+file then has no zone, and that is not a loss.
+
+We compare every piece of every region with the filled polygons and circles on copper that KiCad
+saved: layer, net, area, place, and size. Every corner of the document must also be a corner in KiCad's
+copy. KiCad's outline may have more corners, where a bridge to a hole starts. Lengths must agree
+within 0.001 mm and areas within 0.001 mm², plus the length of the outline times one step of
+KiCad's grid, 0.000001 mm. On our test boards no area differs by more than 0.0001 mm².
+
+Thirteen of our Altium boards have copper regions, 62 in all with 741 holes. KiCad 10.0.9 saved
+each of them with the right layer, net, and outline. Filled drawings on copper are written in the same
+form. We do not compare drawings, so on a layer that has one we report no extra shape.
 
 ## The netlist fields we read
 
@@ -86,7 +103,8 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 
 ## What this does not check
 
-- Track, graphic, text, and pad shapes, and the layers a via or drill connects.
+- Track, graphic, text, and pad shapes, the saved fill of a zone, and the layers a via or drill
+  connects.
 - Copper layers of a board whose stackup is not written: the cell is `not written`.
 - KiCad's own edit and save of our boards, and the Circuit JSON output.
 

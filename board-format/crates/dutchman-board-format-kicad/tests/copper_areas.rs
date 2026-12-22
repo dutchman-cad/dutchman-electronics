@@ -48,6 +48,14 @@ fn dropped(encoded: &Encoded, path: &str) -> bool {
     noted(encoded, "target.feature_dropped", path)
 }
 
+/// The message of the note at a path where something was left out.
+fn reason(encoded: &Encoded, path: &str) -> String {
+    let path = format!("/boards/b1/{path}");
+    let mut notes = encoded.notes.iter();
+    let note = notes.find(|n| n.code == "target.feature_dropped" && n.field_paths.contains(&path));
+    note.unwrap().message.clone()
+}
+
 fn flattened(encoded: &Encoded, path: &str) -> bool {
     noted(encoded, "target.intent_flattened", path)
 }
@@ -335,13 +343,27 @@ fn an_internal_layer_needs_a_written_stack() {
     let (text, _) = write(&value);
     assert!(text.contains("(zone (net \"GND\") (layer \"In2.Cu\")"));
     assert!(!text.contains("(stackup"));
+    // Copper on an inner layer that the stack leaves out has no place, and the note says so.
+    let mut outside = value.clone();
+    let board = &mut outside["boards"]["b1"];
+    board["layers"]["in_c"] = json!({"kind":"copper","side":"internal"});
+    board["zones"]["plain"]["layers"] = json!(["in_c"]);
+    board["copper_regions"] = example()["boards"]["b1"]["copper_regions"].clone();
+    board["copper_regions"]["ell"]["layer"] = json!("in_c");
+    let (text, encoded) = write(&outside);
+    assert!(!text.contains("(zone (net \"GND\")") && !text.contains("(gr_poly"));
+    for path in ["zones/plain/layers/0", "copper_regions/ell"] {
+        let reason = reason(&encoded, path);
+        assert!(reason.starts_with("The stack of the board does not have"));
+    }
     value["boards"]["b1"]
         .as_object_mut()
         .unwrap()
         .remove("stackup");
     let (text, encoded) = write(&value);
     assert!(!text.contains("(zone (net \"GND\")"));
-    assert!(dropped(&encoded, "zones/plain/layers/0"));
+    let reason = reason(&encoded, "zones/plain/layers/0");
+    assert!(reason.starts_with("Inner copper is written only for a stack with an even number"));
 }
 
 #[test]
@@ -633,6 +655,28 @@ fn assert_bridge(ring: &[Edge], from: Xy, to: Xy) {
 
 fn arcs(ring: &[Edge]) -> Vec<Edge> {
     ring.iter().filter(|e| e.1.is_some()).copied().collect()
+}
+
+#[test]
+fn a_hole_level_with_an_almost_level_edge_keeps_its_copper() {
+    // 40 by 30 with a notch of 10 by 10 on the left, a 3 by 3 hole, and a triangle of 3.
+    // The long sides of the notch are 0.000000002 mm off level, as rounding in a source leaves them.
+    let outer = contour(&[
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 30.0],
+        [0.0, 30.0],
+        [0.0, 20.0],
+        [10.0, 20.000_000_002],
+        [10.0, 9.999_999_998],
+        [0.0, 10.0],
+    ]);
+    let square = hole(15.0, 20.000_000_002_5, 18.0, 23.000_000_002_5);
+    let triangle = contour(&[[15.0, 9.999_999_997_5], [18.0, 9.0], [18.0, 7.0]]);
+    let ring = one_ring(outer, json!([square, triangle]), 1200.0 - 100.0 - 9.0 - 3.0);
+    // Each bridge starts at the near end of the edge.
+    assert_bridge(&ring, (10.0, 20.0), (15.0, 20.0));
+    assert_bridge(&ring, (10.0, 10.0), (15.0, 10.0));
 }
 
 #[test]

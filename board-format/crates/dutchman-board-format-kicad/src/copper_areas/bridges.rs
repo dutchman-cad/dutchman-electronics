@@ -3,7 +3,7 @@
 //! A plane on a large board has thousands of holes. Looking through the whole ring, and copying
 //! it, for each of them would grow with the square of their number. We keep the ring as a linked
 //! list and find the contour on a hole's left through an index of the edges.
-use super::{contour_edges, near, opens_toward, ray_hit, Corner, SAME_POINT};
+use super::{contour_edges, near, opens_toward, ray_hit, Bend, Corner, SAME_POINT};
 use dutchman_board_core::{BudgetExceeded, WorkMeter};
 use dutchman_board_model::{Bounds, BoxIndex, Point};
 use std::collections::BTreeMap;
@@ -20,6 +20,17 @@ struct Link {
     next: usize,
     /// The contour edge that leaves this corner, or a part of it. `None` for a bridge.
     edge: Option<usize>,
+}
+
+/// Where a bridge leaves the ring.
+struct Landing {
+    /// The link the bridge starts from, or whose edge it divides.
+    at: usize,
+    to: Point,
+    split: bool,
+    /// The arc before the bridge and the arc after it.
+    before: Option<Bend>,
+    after: Option<Bend>,
 }
 
 struct Chain {
@@ -186,6 +197,107 @@ impl Chain {
         }
     }
 
+    /// The place where the ray to the left from `from` meets the ring, when copper lies between
+    /// them. `x` and `met` come from [`Chain::left_of`].
+    fn landing(
+        &self,
+        from: Point,
+        x: f64,
+        met: &[(usize, Option<f64>)],
+        meter: &mut WorkMeter,
+    ) -> Result<Option<Landing>, BudgetExceeded> {
+        let to = Point::new(x, from.y);
+        let corners = self.at(to);
+        meter.spend(corners.len() as u64)?;
+        if !corners.is_empty() {
+            return self.corner_landing(corners, from, meter);
+        }
+        let links: Vec<usize> = met.iter().map(|(link, _)| *link).collect();
+        let at = self.first(&links, meter)?;
+        let Some((at, corner)) = at.and_then(|at| Some((at, self.corner(at)?))) else {
+            return Ok(None);
+        };
+        // Copper is on the left of the ring's direction, so the edge must run down here.
+        // Where the ray only grazes an arc, the copper must be outside its circle.
+        let along = met.iter().find(|(l, _)| *l == at).and_then(|(_, a)| *a);
+        let (before, after) = match (corner.bend, along) {
+            (Some(bend), Some(along)) => {
+                if (x >= bend.center.x) != (bend.sweep < 0.0) {
+                    return Ok(None);
+                }
+                let (before, after) = bend.split(along);
+                (Some(before), Some(after))
+            }
+            _ if self.next(at).is_none_or(|next| next.y >= corner.at.y) => return Ok(None),
+            _ => (None, None),
+        };
+        Ok(Some(Landing {
+            at,
+            to,
+            split: true,
+            before,
+            after,
+        }))
+    }
+
+    /// A bridge from one of the links at a corner. Bridges pass a corner more than once; we take
+    /// the pass that opens toward the hole.
+    fn corner_landing(
+        &self,
+        corners: Vec<usize>,
+        from: Point,
+        meter: &mut WorkMeter,
+    ) -> Result<Option<Landing>, BudgetExceeded> {
+        let open: Vec<usize> = corners
+            .into_iter()
+            .filter(|l| self.opens(*l, from))
+            .collect();
+        let at = self.first(&open, meter)?;
+        Ok(at.and_then(|at| {
+            let corner = self.corner(at)?;
+            Some(Landing {
+                at,
+                to: corner.at,
+                split: false,
+                before: None,
+                after: corner.bend,
+            })
+        }))
+    }
+
+    /// The nearest corner that the ray to the left from `from` passes by within [`SAME_POINT`],
+    /// not farther than `x`. Beside an edge that is almost level, the ray can miss the near end by
+    /// less than that and meet the far one.
+    fn passed(
+        &self,
+        from: Point,
+        x: f64,
+        meter: &mut WorkMeter,
+    ) -> Result<Option<Point>, BudgetExceeded> {
+        let mut nearest: Option<Point> = None;
+        let mut place = Bounds {
+            left: x - SLACK,
+            ..Bounds::around([from]).grown(SLACK)
+        };
+        self.edges.visit(&mut place, meter, &mut |edge, _, meter| {
+            for &link in self.parts.get(edge).into_iter().flatten() {
+                meter.spend(1)?;
+                let ends = [self.corner(link).map(|c| c.at), self.next(link)];
+                for p in ends.into_iter().flatten() {
+                    if (p.y - from.y).abs() <= SAME_POINT
+                        && p.x <= from.x
+                        && p.x >= x - SAME_POINT
+                        && nearest.is_none_or(|n| p.x > n.x)
+                    {
+                        nearest = Some(p);
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(nearest.filter(|p| !near(*p, from, SAME_POINT)))
+    }
+
     /// Joins one hole, whose edges are numbered from `first`. False when the hole touches the
     /// ring or lies outside the copper.
     fn bridge(
@@ -198,46 +310,29 @@ impl Chain {
             return Ok(false);
         };
         let (x, met) = self.left_of(from, meter)?;
-        let mut to = Point::new(x, from.y);
-        if met.is_empty() || near(to, from, SAME_POINT) {
+        if met.is_empty() || near(Point::new(x, from.y), from, SAME_POINT) {
             return Ok(false);
         }
-        let corners = self.at(to);
-        meter.spend(corners.len() as u64)?;
-        let split = corners.is_empty();
-        let at = if split {
-            let links: Vec<usize> = met.iter().map(|(link, _)| *link).collect();
-            self.first(&links, meter)?
-        } else {
-            // Bridges pass a corner more than once; take the pass that opens toward the hole.
-            let open: Vec<usize> = corners
-                .into_iter()
-                .filter(|l| self.opens(*l, from))
-                .collect();
-            self.first(&open, meter)?
-        };
-        let Some((at, own)) = at.and_then(|at| Some((at, self.links.get(at)?))) else {
+        let mut landing = self.landing(from, x, &met, meter)?;
+        if landing.is_none() {
+            if let Some(corner) = self.passed(from, x, meter)? {
+                let corners = self.at(corner);
+                meter.spend(corners.len() as u64)?;
+                landing = self.corner_landing(corners, from, meter)?;
+            }
+        }
+        let Some(Landing {
+            at,
+            to,
+            split,
+            before,
+            after,
+        }) = landing
+        else {
             return Ok(false);
         };
-        let (corner, edge, end) = (own.corner, own.edge, own.next);
-        let (before, after) = if split {
-            // Copper is on the left of the ring's direction, so the edge must run down here.
-            // Where the ray only grazes an arc, the copper must be outside its circle.
-            let along = met.iter().find(|(l, _)| *l == at).and_then(|(_, a)| *a);
-            match (corner.bend, along) {
-                (Some(bend), Some(along)) => {
-                    if (x >= bend.center.x) != (bend.sweep < 0.0) {
-                        return Ok(false);
-                    }
-                    let (before, after) = bend.split(along);
-                    (Some(before), Some(after))
-                }
-                _ if self.next(at).is_none_or(|next| next.y >= corner.at.y) => return Ok(false),
-                _ => (None, None),
-            }
-        } else {
-            to = corner.at;
-            (None, corner.bend)
+        let Some((edge, end)) = self.links.get(at).map(|own| (own.edge, own.next)) else {
+            return Ok(false);
         };
         if let Some(link) = self.links.get_mut(at) {
             link.corner.bend = before;
@@ -480,6 +575,37 @@ mod tests {
             circle(24.0, 20.0, 1.0),
         ];
         assert!(compare(&ring, holes).is_some());
+    }
+
+    #[test]
+    fn a_hole_level_with_an_almost_level_edge_joins_its_near_end() {
+        // A notch 10 wide whose edges fall 0.000000002 mm away from level. Each hole starts
+        // 0.0000000005 mm past the near end of one of them, so its ray meets the far end.
+        let ring = vec![
+            line(0.0, 0.0),
+            line(40.0, 0.0),
+            line(40.0, 30.0),
+            line(0.0, 30.0),
+            line(0.0, 20.0),
+            line(10.0, 20.000_000_002),
+            line(10.0, 9.999_999_998),
+            line(0.0, 10.0),
+        ];
+        let below = vec![
+            line(15.0, 9.999_999_997_5),
+            line(18.0, 9.0),
+            line(18.0, 7.0),
+        ];
+        let above = rectangle(15.0, 20.000_000_002_5, 3.0, 3.0);
+        let mut meter = WorkMeter::new(&Budget::default());
+        let found = join(&ring, &[below.clone(), above.clone()], &mut meter);
+        let found = found.ok().flatten().unwrap_or_default();
+        let mut expected = ring[..6].to_vec();
+        expected.extend_from_slice(&above);
+        expected.extend([above[0], ring[5], ring[6]]);
+        expected.extend_from_slice(&below);
+        expected.extend([below[0], ring[6], ring[7]]);
+        assert_eq!(found, expected);
     }
 
     #[test]
