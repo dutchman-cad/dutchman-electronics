@@ -381,16 +381,95 @@ def source_silk(graphics, layers):
     return drawings
 
 
-def grown(shape, margin):
-    """Paste that reaches this far past a pad, as (whether we know its shape, its shape)."""
-    if isinstance(shape, list):
-        return margin == 0, shape
-    width, height = shape['w'] + 2 * margin, shape['h'] + 2 * margin
-    if min(width, height) <= 0:
+def offset(contour, margin):
+    """The polygon whose edges lie `margin` outside those of this one, or inside when it is
+    negative, with mitered corners: (True, its corners), (True, None) when nothing is left, or
+    (False, None) when we cannot work it out."""
+    ring = [p for i, p in enumerate(contour) if math.dist(p, contour[i - 1]) > NOTHING]
+    if len(ring) < 3:
+        return False, None
+    x0, y0, x1, y1 = bounds([ring])
+    if min(x1 - x0, y1 - y0) + 2 * margin <= NOTHING:
         return True, None
-    square = shape['r'] <= NOTHING
-    return (square or margin == 0 or near(2 * shape['r'], min(shape['w'], shape['h'])),
-            {**shape, 'w': width, 'h': height, 'r': 0.0 if square else max(0, shape['r'] + margin)})
+
+    def signed(points):
+        return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) / 2
+
+    def way(a, b):
+        length = math.dist(a, b)
+        return (b[0] - a[0]) / length, (b[1] - a[1]) / length
+
+    def bend(i):
+        u, v = way(ring[i - 1], ring[i]), way(ring[i], ring[(i + 1) % len(ring)])
+        return u, v, u[0] * v[1] - u[1] * v[0]
+
+    if signed(ring) < 0:
+        ring.reverse()
+    # A corner in the middle of a straight side is no corner.
+    ring = [p for i, p in enumerate(ring) if abs(bend(i)[2]) > 1e-9]
+    if len(ring) < 3:
+        return False, None
+    edges = list(zip(ring, ring[1:] + ring[:1]))
+    if margin < 0 and all(bend(i)[2] > 0 for i in range(len(ring))):
+        # A convex pad that shrinks: cut off what lies too close to each edge.
+        left = ring
+        for a, b in edges:
+            dx, dy = way(a, b)
+            far = [(p[0] - a[0]) * dy - (p[1] - a[1]) * dx - margin for p in left]
+            kept = []
+            for i, p in enumerate(left):
+                q, d, e = left[(i + 1) % len(left)], far[i], far[(i + 1) % len(left)]
+                if d <= 0:
+                    kept.append(p)
+                if d * e < 0:
+                    t = d / (d - e)
+                    kept.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+            left = kept
+        if len(left) < 3 or signed(left) <= 1e-9:
+            return True, None
+        return True, left
+    moved = []
+    for i, (x, y) in enumerate(ring):
+        u, v, _ = bend(i)
+        spread = 1 + u[0] * v[0] + u[1] * v[1]
+        if spread < 1e-6:
+            return False, None
+        moved.append((x + margin * (u[1] + v[1]) / spread, y - margin * (u[0] + v[0]) / spread))
+    ends = moved[1:] + moved[:1]
+    for (a, b), c, d in zip(edges, moved, ends):
+        if (d[0] - c[0]) * (b[0] - a[0]) + (d[1] - c[1]) * (b[1] - a[1]) <= 0:
+            return False, None
+
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    sides = list(zip(moved, ends))
+    for i, (a, b) in enumerate(sides):
+        for j, (c, d) in enumerate(sides[i + 2:], i + 2):
+            if (not (i == 0 and j == len(sides) - 1)
+                    and side(c, d, a) * side(c, d, b) <= 0 and side(a, b, c) * side(a, b, d) <= 0
+                    and all(max(a[k], b[k]) >= min(c[k], d[k])
+                            and max(c[k], d[k]) >= min(a[k], b[k]) for k in (0, 1))):
+                return False, None
+    return (True, moved) if signed(moved) > 1e-9 else (False, None)
+
+
+def grown(shape, margin):
+    """Paste that reaches this far past a pad, as (whether we know its shape, its shape). A
+    rounded corner's radius changes by the margin, and a sharp corner stays sharp."""
+    if isinstance(shape, list):
+        if margin == 0:
+            return True, shape
+        if len(shape) == 1:
+            known, moved = offset(shape[0], margin)
+            if known:
+                return True, None if moved is None else [moved]
+        return False, shape
+    width, height = shape['w'] + 2 * margin, shape['h'] + 2 * margin
+    if min(width, height) <= NOTHING:
+        return True, None
+    radius = max(0.0, shape['r'] + margin) if shape['r'] > NOTHING else 0.0
+    return True, {**shape, 'w': width, 'h': height, 'r': radius}
 
 
 def source_paste(pasted, lands):
@@ -838,7 +917,7 @@ def written_paste(e):
         return circle(e['x'], e['y'], 2 * e['radius'])
     turn = e['ccw_rotation'] if shape.startswith('rotated_') else 0.0
     if shape in ('rect', 'rotated_rect'):
-        return box(e['x'], e['y'], e['width'], e['height'], 0.0, turn)
+        return box(e['x'], e['y'], e['width'], e['height'], e.get('corner_radius') or 0.0, turn)
     if shape in ('pill', 'rotated_pill', 'oval'):
         return pill(e['x'], e['y'], e['width'], e['height'], turn)
     raise ParseError(f'unknown shape {shape} of pcb_solder_paste')

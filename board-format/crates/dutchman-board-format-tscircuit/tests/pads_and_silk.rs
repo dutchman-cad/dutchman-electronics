@@ -387,12 +387,14 @@ fn paste_is_written_in_the_shapes_we_have_seen() {
     let (elements, notes) = write(rounded.clone(), -0.5);
     assert!(paste(&elements, "b/c/pads/p").is_none());
     assert!(!noted(&notes, "target.feature_dropped", &lost));
-    for (copper, margin) in [(triangle, 0.1), (rounded, 0.0)] {
-        let (elements, notes) = write(copper, margin);
-        assert!(surface_pad(&elements, "b/c/pads/p").is_some());
-        assert!(paste(&elements, "b/c/pads/p").is_none());
-        assert!(noted(&notes, "target.feature_dropped", &lost));
-    }
+    let (elements, notes) = write(rounded, 0.0);
+    let found = paste(&elements, "b/c/pads/p").unwrap();
+    assert_eq!(found["shape"], "rotated_rect");
+    near(&found["corner_radius"], 0.2);
+    assert!(!noted(&notes, "target.feature_dropped", &lost));
+    let (elements, notes) = write(triangle, 0.1);
+    assert_eq!(paste(&elements, "b/c/pads/p").unwrap()["shape"], "polygon");
+    assert!(!noted(&notes, "target.feature_dropped", &lost));
 }
 
 #[test]

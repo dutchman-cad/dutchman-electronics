@@ -13,6 +13,7 @@ mod growth;
 mod joined;
 mod mask;
 mod parts;
+mod paste;
 mod pieces;
 mod plated;
 mod ports;
@@ -304,11 +305,14 @@ fn pads<'a>(
         let stated = p;
         let centered = shapes::centered(p, |id| copper.is_copper(id));
         let p = centered.as_ref().unwrap_or(stated);
+        // A paste opening may lie off the middle of its pad: `paste.rs` places it.
+        let pasted =
+            |id: &str| copper.board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Paste);
         let mut kept_layers = p
             .padstack
             .layers
             .iter()
-            .filter(|(id, _)| !copper.is_beyond(id));
+            .filter(|(id, _)| !copper.is_beyond(id) && !pasted(id));
         if kept_layers.any(|(_, l)| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
         let ls: Vec<_> = p
             .padstack
@@ -400,6 +404,14 @@ fn pads<'a>(
                 };
                 // One note says that the pad has chords, on however many layers.
                 chords = chords.or(written.chords);
+                let solder = paste::plan(
+                    copper.board,
+                    &p.padstack,
+                    face,
+                    (&on_board, bottom),
+                    (path.as_str(), &mut *notes),
+                    (&mut *growth, &mut *work),
+                )?;
                 for (piece, mut e) in written.elements.into_iter().enumerate() {
                     // Every piece has the mask and paste of its face. The first one says what of
                     // them is lost.
@@ -422,7 +434,7 @@ fn pads<'a>(
                             m.insert("y".into(), json!(pos.y));
                         }
                     }
-                    let paste = surface::paste(copper.board, &p.padstack, face, &e, &path, told);
+                    let paste = solder.elements(&e, piece);
                     out.push(e);
                     out.extend(paste);
                 }

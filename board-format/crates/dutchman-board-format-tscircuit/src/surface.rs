@@ -1,6 +1,5 @@
 //! Pads without a hole and their solder paste. A `pcb_smtpad` lies on one layer, so a pad with
-//! copper on several layers is several of them. The paste is a `pcb_solder_paste` with the fields
-//! that tscircuit gives it in our board `feature-sweep`.
+//! copper on several layers is several of them. Their solder paste is in `paste.rs`.
 use super::growth::Growth;
 use super::{areas::Copper, loss, pieces};
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
@@ -109,101 +108,6 @@ fn plain(face: &Face) -> Option<Value> {
         }
         _ => return None,
     })
-}
-
-/// How far the paste reaches beyond the copper of a face. `Ok(None)` is no paste, or paste that
-/// the document says nothing about; `Err` is paste that is not a margin around the copper.
-fn margin(board: &Board, stack: &Padstack, face: &Face) -> Result<Option<f64>, ()> {
-    let on_face = |id: &&String| {
-        board
-            .layers
-            .get(*id)
-            .is_some_and(|l| l.kind == LayerKind::Paste && Some(l.side) == face.local)
-    };
-    if let Some(id) = stack.layers.keys().find(on_face) {
-        return match stack.layers.get(id) {
-            Some(LayerShape::Shape {
-                shape,
-                offset,
-                rotation,
-            }) if shape == face.shape && *offset == Point::default() && *rotation == 0.0 => {
-                Ok(Some(0.0))
-            }
-            Some(LayerShape::Shape { .. }) => Err(()),
-            _ => Ok(None),
-        };
-    }
-    let Some(margin) = stack
-        .margins
-        .keys()
-        .find(on_face)
-        .and_then(|id| stack.margins.get(id))
-    else {
-        return Ok(None);
-    };
-    match (margin.absolute, margin.ratio) {
-        (Some(absolute), None) => Ok(Some(absolute)),
-        _ => Err(()),
-    }
-}
-
-/// The paste on one face, for the pad element `pad`. Paste that shrinks to nothing is not
-/// written, and paste of a shape we have not seen gets a note.
-pub(super) fn paste(
-    board: &Board,
-    stack: &Padstack,
-    face: &Face,
-    pad: &Value,
-    path: &str,
-    notes: &mut Vec<Note>,
-) -> Option<Value> {
-    let grown = match margin(board, stack, face) {
-        Ok(margin) => margin?,
-        Err(()) => {
-            loss(notes, &format!("{path}/paste"));
-            return None;
-        }
-    };
-    let both = |width: f64, height: f64| {
-        let size = (width + 2.0 * grown, height + 2.0 * grown);
-        (size.0 > 0.0 && size.1 > 0.0).then_some(size)
-    };
-    let mut paste = match face.shape {
-        Shape::Circle { diameter } => {
-            let (diameter, _) = both(*diameter, *diameter)?;
-            json!({"shape":"circle","radius":diameter/2.0})
-        }
-        Shape::Rectangle { width, height } => {
-            let (width, height) = both(*width, *height)?;
-            json!({"shape":"rotated_rect","width":width,"height":height,"ccw_rotation":face.angle})
-        }
-        Shape::Oval { width, height } => {
-            let (width, height) = both(*width, *height)?;
-            json!({"shape":"rotated_pill","width":width,"height":height,"radius":width.min(height)/2.0,"ccw_rotation":face.angle})
-        }
-        // Paste that shrinks to nothing is no loss, whatever the corners are.
-        Shape::RoundedRectangle { width, height, .. } if both(*width, *height).is_none() => {
-            return None;
-        }
-        _ if grown == 0.0 && pad.get("shape") == Some(&json!("polygon")) => {
-            json!({"shape":"polygon","points":pad.get("points")})
-        }
-        _ => {
-            loss(notes, &format!("{path}/paste"));
-            return None;
-        }
-    };
-    let id = pad.get("pcb_smtpad_id").and_then(Value::as_str)?;
-    let fields = paste.as_object_mut()?;
-    fields.insert("type".into(), json!("pcb_solder_paste"));
-    fields.insert("pcb_solder_paste_id".into(), json!(format!("{id}/paste")));
-    fields.insert("pcb_smtpad_id".into(), json!(id));
-    for key in ["layer", "pcb_component_id", "x", "y"] {
-        if let Some(value) = pad.get(key) {
-            fields.insert(key.into(), value.clone());
-        }
-    }
-    Some(paste)
 }
 
 /// Notes what a padstack draws that is neither the copper of its elements nor their paste: a mask
