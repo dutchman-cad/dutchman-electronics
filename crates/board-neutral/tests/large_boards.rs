@@ -258,12 +258,14 @@ fn many_notes_refuse_when_the_report_is_too_long() {
 
 #[test]
 fn an_invalid_board_names_a_few_findings_and_counts_them_all() {
-    let mut board = crowded(1000);
-    for item in &mut board.copper {
-        if let CopperItem::Track { width, .. } = item {
-            *width = -1.0;
-        }
-    }
+    // Cutouts beside the board: the outline itself is not valid.
+    let mut board = crowded(10);
+    board.outline.cutouts = (0..1000)
+        .map(|i| {
+            let (x, y) = ((i % 100) as f64 * 2.0, (i / 100) as f64 * 2.0);
+            rectangle(400.0 + x, y, 1.0, 1.0)
+        })
+        .collect();
     let refusal = convert_within(&board, &[], &Budget::default()).unwrap_err();
     assert_eq!(refusal.code, "convert.invalid");
     assert_eq!(refusal.kind, RefusalKind::Invalid);
@@ -273,4 +275,20 @@ fn an_invalid_board_names_a_few_findings_and_counts_them_all() {
         panic!("another kind of error");
     };
     assert_eq!(message, refusal.message);
+}
+
+#[test]
+fn thousands_of_bad_tracks_are_each_left_out_with_a_note() {
+    let mut board = crowded(1000);
+    for item in &mut board.copper {
+        if let CopperItem::Track { width, .. } = item {
+            *width = -1.0;
+        }
+    }
+    let doc = convert_within(&board, &[], &work(600_000)).unwrap();
+    let out = &doc.boards["board"];
+    assert_eq!((out.routes.len(), out.vias.len()), (0, 1000));
+    let named = |path: &String| path.starts_with("/boards/board/routes/copper-");
+    let notes = doc.notes.iter().filter(|n| n.field_paths.iter().any(named));
+    assert_eq!(notes.count(), 1000);
 }

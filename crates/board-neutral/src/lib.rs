@@ -12,6 +12,7 @@ mod drawn;
 mod fit;
 mod mask;
 mod plain;
+mod repair;
 pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
@@ -100,9 +101,21 @@ impl<'a> Lookup<'a> {
 fn point(p: b::Point) -> n::Point {
     n::Point::new(p.x, p.y)
 }
+/// Whether a segment ends where it starts without going anywhere. The document has no curve
+/// without a length, and leaving one out changes no contour: its neighbors meet at that point.
+fn no_length(s: &b::Segment) -> bool {
+    match *s {
+        b::Segment::Line { from, to } => from == to,
+        b::Segment::Arc { radius, .. } => radius == 0.0,
+    }
+}
+/// Whether contours draw nothing at all, like the outline of a pad with a size of zero.
+fn draw_nothing(contours: &[b::Contour]) -> bool {
+    contours.iter().all(|c| c.segments.iter().all(no_length))
+}
 fn path(c: &b::Contour, ccw: Option<bool>) -> n::Path {
     let mut out = Vec::new();
-    for s in &c.segments {
+    for s in c.segments.iter().filter(|s| !no_length(s)) {
         match *s {
             b::Segment::Line { from, to } => out.push(n::CurveUse::new(n::Curve::Line {
                 start: point(from),
@@ -227,6 +240,18 @@ fn shape(s: b::PadShape, x: f64, y: f64) -> n::Shape {
         },
     }
 }
+/// For a named shape with a size of zero, whether both of its sizes are. Such a shape has no
+/// copper. `None` for every other shape.
+fn without_area(shape: &n::Shape) -> Option<bool> {
+    let (x, y) = match *shape {
+        n::Shape::Circle { diameter } => (diameter, diameter),
+        n::Shape::Oval { width, height }
+        | n::Shape::Rectangle { width, height }
+        | n::Shape::RoundedRectangle { width, height, .. } => (width, height),
+        _ => return None,
+    };
+    (x == 0.0 || y == 0.0).then_some(x == 0.0 && y == 0.0)
+}
 fn local(p: b::Point, origin: b::Point, angle: f64, flip: bool) -> b::Point {
     let (s, c) = angle.to_radians().sin_cos();
     let x = p.x - origin.x;
@@ -310,10 +335,14 @@ fn pad(
         .as_ref()
         .and_then(|o| lookup.components.get(o.as_str()))
         .and_then(|j| Some((*j, board.components.get(*j)?)));
-    let source = board
-        .layers
-        .get(layer)
-        .ok_or_else(|| invalid("Pad layer is missing"))?;
+    let Some(source) = board.layers.get(layer) else {
+        dropped(
+            doc,
+            &format!("/copper/{i}"),
+            "This pad is on a layer that the board does not have, so it is left out.",
+        );
+        return Ok(());
+    };
     let (fid, cid, position, angle, flip) = if let Some((j, c)) = component {
         (
             format!("footprint-{j}"),
@@ -362,6 +391,8 @@ fn pad(
     let mut ps = n::Padstack::default();
     let drawings = lookup.drawings.first.get(&i);
     let only_a_hole = lookup.drawings.only_a_hole(i);
+    // Layers where the pad has a width without a height, or the other way around.
+    let mut lines = 0_usize;
     let targets: Vec<usize> = match drawings {
         _ if (all || only_a_hole) && !stack.is_empty() => stack.clone(),
         Some(on_layers) => on_layers.keys().copied().collect(),
@@ -379,7 +410,7 @@ fn pad(
         // The drawing on this layer, for a pad that is drawn layer by layer.
         let item = drawings.and_then(|d| d.get(&j).copied()).unwrap_or(item);
         let copper = if let Some(contours) = own_shapes.get(&j) {
-            if contours.is_empty() {
+            if draw_nothing(contours) {
                 ps.layers.insert(key, n::LayerShape::NoCopper);
                 continue;
             }
@@ -411,7 +442,7 @@ fn pad(
                         shapes
                     };
                     // A pad that is only a hole draws nothing: a Gerber set's drill hits.
-                    if contours.is_empty() {
+                    if draw_nothing(contours) {
                         ps.layers.insert(key, n::LayerShape::NoCopper);
                         continue;
                     }
@@ -420,6 +451,12 @@ fn pad(
                 _ => continue,
             }
         };
+        // A pad with a size of zero has no copper there; its hole and mask settings stay.
+        if let Some(both) = without_area(&copper) {
+            lines += usize::from(!both);
+            ps.layers.insert(key, n::LayerShape::NoCopper);
+            continue;
+        }
         ps.layers.insert(
             key,
             n::LayerShape::Shape {
@@ -427,6 +464,16 @@ fn pad(
                 offset: n::Point::default(),
                 rotation: 0.0,
             },
+        );
+    }
+    if lines > 0 {
+        dropped(
+            doc,
+            &format!("/copper/{i}/size"),
+            format!(
+                "On {lines} layer(s) this pad has a size of zero in one direction only. A line has \
+                 no area, so the pad has no copper there."
+            ),
         );
     }
     masks.pad(item, flip, &mut ps);
@@ -599,8 +646,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
     ));
 }
 
-/// Converts a reader board and its decode notes. Invalid geometry returns an error;
-/// no invalid or partially converted document is returned.
+/// Converts a reader board and its decode notes into a valid document.
+///
+/// One object that is not valid does not stop the board. We repair a contour that crosses itself
+/// where only one answer is possible, and leave out any other object that validation refuses,
+/// each with a note. An outline, a layer, or a stack that is not valid returns an error, and
+/// never an invalid document.
 ///
 /// The limits are those of [`Budget::default`]. An error about one of them starts with its
 /// stable code, such as `budget.max_work_units`.
@@ -947,8 +998,14 @@ pub fn convert_within(
                     Some((a, z)) => place(*a).zip(place(*z)).map(|(a, z)| (a.min(z), a.max(z))),
                     None => last.map(|z| (0, z)),
                 };
-                let (from, to) =
-                    ends.ok_or_else(|| invalid("Via layers are not in the copper stack"))?;
+                let Some((from, to)) = ends else {
+                    dropped(
+                        &mut doc,
+                        &format!("/copper/{i}"),
+                        "This via joins layers that are not in the copper stack, so it is left out.",
+                    );
+                    continue;
+                };
                 let through = from == 0 && Some(to) == last;
                 // The span alone tells these apart; a microvia reads as a blind via.
                 let via_type = if through {
@@ -1060,13 +1117,6 @@ pub fn convert_within(
     }
     doc.boards.insert("board".into(), out);
     limits.check(0, &doc)?;
-    let findings = n::validate(&doc, budget)?;
-    if !findings.is_empty() {
-        let named = findings.get(..MAX_NAMED_FINDINGS).unwrap_or(&findings);
-        return Err(invalid(format!(
-            "neutral adapter validation: {} findings, first {named:?}",
-            findings.len()
-        )));
-    }
+    repair::settle(&mut doc, board, &mut limits)?;
     Ok(doc)
 }

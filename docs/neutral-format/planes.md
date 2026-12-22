@@ -38,7 +38,8 @@ around the vias at (10.9, 17) and (10.6, 18) on `all-features`. We join such hol
 ([copper.rs](../../crates/board-neutral/src/copper.rs)). The lines and arcs stay exact; we only
 cut them where they meet. A hole across the outline becomes a notch, and copper that the holes
 cut off becomes a region of its own in the same object. The same holds for every filled copper
-region. If contours cannot be joined, the region stays as it was read.
+region. If contours cannot be joined, the region stays as it was read. A contour that crosses
+itself is [taken apart first](adapters.md#contours-that-cross-themselves).
 
 ## In Circuit JSON
 

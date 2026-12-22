@@ -2,7 +2,8 @@
 
 We convert reader output with `board_neutral::convert(&board, &notes)`. This repository
 crate depends on both models; the standalone format crates remain independent.
-We return a validated document or an error, never a partial invalid document.
+We return a validated document or an error, never an invalid document. One object that is not
+valid does not stop a board: see [Objects that are not valid](#objects-that-are-not-valid).
 `board_neutral::convert_within(&board, &notes, &budget)` does the same under the caller's
 limits; see [Large boards](#large-boards).
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
@@ -105,13 +106,60 @@ The conversion looks up owners, layers, and nearby holes in indexes, so its work
 number of objects and of contours that lie close together, not with the square of all of them.
 It spends work units and counts notes under a budget, as [the library](interfaces.md#work-and-size-limits)
 describes. `convert_within` refuses with `budget.max_work_units` or `budget.max_output_bytes`
-when a limit is passed, and with `convert.invalid` when the board has no valid neutral document;
-that message gives the number of findings and names the first eight. `convert` uses the default
+when a limit is passed, and with `convert.invalid` when the outline, the layers, or the stack are
+not valid; that message gives the number of findings and names the first eight. `convert` uses the default
 budget, and its error text starts with the same `budget.` code. A plane whose contours have more
 than 20,000,000 pairs of edges near each other keeps its holes as they were read, as before.
 
 `crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
 takes them through both writers. It checks counts, work, and refusals, never time.
+
+## Objects that are not valid
+
+A board file can hold an object that the neutral document does not allow. We keep the rest of the
+board and say in a note what became of the object. A valid document passes this step unchanged.
+
+- **Lines and arcs without a length** are left out of every contour. A line that ends where it
+  starts, or an arc with a radius of zero, moves nothing, so its neighbors still meet and the
+  shape stays the same. That needs no note.
+- **A pad with a size of zero** has no copper on that layer, so we write `no_copper` there. The
+  pad keeps its hole, number, net, and mask settings. A size of zero in one direction only has no
+  copper either, and gets a `target.feature_dropped` note at `/copper/<index>/size`.
+- **A pad or via on a layer that the board does not have** is left out with a note at
+  `/copper/<index>`.
+- **A contour that crosses itself** is taken apart where it meets itself, as described below.
+- **Every other object that validation refuses** is left out: a track, via, filled area, drawing,
+  text, design rule, variant, pad, or part. Its `target.feature_dropped` note has the object's
+  path, and its text gives the finding's code and path. A part goes with its pads and its entries
+  in the variants. A rule keeps its source record.
+
+After each change we validate again, at most four times in all. We refuse with `convert.invalid`
+when a finding is about the outline, the layers, or the stack, or when the document is still not
+valid after that.
+
+### Contours that cross themselves
+
+What such a contour encloses depends on a fill rule, and our reader model has none. We cut the
+contour wherever it meets itself, and count how often it goes around each part:
+
+| The contour | What we write |
+|---|---|
+| Goes around no point more than once, like a figure eight | One area for each part. The even-odd rule and the nonzero rule agree here, so no rule is needed. The lines and arcs stay exact |
+| Holds a part that encloses nothing, like a small step back at a corner | The same contour without that part. A part encloses nothing when it is no wider than 0.00001 mm on average |
+| Goes around some points twice | Nothing: the two rules differ, and we do not choose. The object is left out with a note |
+
+A repaired contour gets a `source.recovery_applied` note with the place of the crossing in
+millimeters. For a filled area, we join its holes after this step, and a hole goes to the part it
+lies in. When a hole would cut several parts, we leave the area out.
+
+A hole is taken apart the same way. When that is not certain, we keep its area without the hole,
+and the note says that copper was added there.
+
+The board outline must stay one contour. When it does not, or when a cutout is not certain, we
+refuse the board, and the message says where the crossing is, in millimeters.
+
+`crates/board-neutral/tests/bad_objects.rs` builds a small board in code for each of these cases.
+None of our test boards from a design program has such an object.
 
 ## Solder mask settings
 

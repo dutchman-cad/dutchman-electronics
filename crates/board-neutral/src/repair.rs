@@ -1,0 +1,739 @@
+//! What happens when validation finds something wrong inside one object of a converted board.
+//!
+//! One bad object must not stop a whole board. A contour that crosses itself is taken apart
+//! where every fill rule gives the same area. Every other object that is not valid is left out.
+//! Both get a note with the finding's code and path, and we validate again. Only the outline,
+//! the layers, and the stack can refuse a board, and a valid document passes unchanged.
+use super::copper::{contour_of, separate, untangle, Untangled};
+use super::{invalid, Limits, MAX_NAMED_FINDINGS, SOURCE_RULES};
+use board_model as b;
+use dutchman_board_core::{BudgetExceeded, Finding, Note, Refusal, Stage, WorkMeter};
+use dutchman_board_model as n;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The document has one board, and every path of an object starts here.
+const BOARD: &str = "/boards/board";
+/// The most times one document is validated. An object is repaired at most once and then left
+/// out, so three validations are enough unless leaving one out makes another invalid.
+const ROUNDS: usize = 4;
+/// Points on each curve, as many as validation takes.
+const SAMPLES: usize = 24;
+const CROSSES: &str = "region.self_intersecting";
+
+/// An object that validation can find something wrong in, by its ID. The IDs are our own and
+/// hold no character that a path escapes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Object {
+    Outline(usize),
+    Route(String),
+    Via(String),
+    CopperRegion(String),
+    Graphic(String),
+    Text(String),
+    Rule(String),
+    Variant(String),
+    /// A pad of a footprint. Each component has a footprint of its own.
+    Pad(String, String),
+    /// A component with its footprint.
+    Part(String),
+}
+
+impl Object {
+    /// The object that a finding's path is in. `None` when it is about the board itself.
+    fn of(path: &str) -> Option<Object> {
+        let mut steps = path.strip_prefix(BOARD)?.strip_prefix('/')?.split('/');
+        let (family, id) = (steps.next()?, steps.next()?.to_string());
+        Some(match family {
+            "boundary" => Object::Outline(id.parse().ok()?),
+            "routes" => Object::Route(id),
+            "vias" => Object::Via(id),
+            "copper_regions" => Object::CopperRegion(id),
+            "graphics" => Object::Graphic(id),
+            "texts" => Object::Text(id),
+            "rules" => Object::Rule(id),
+            "variants" => Object::Variant(id),
+            "components" => Object::Part(id),
+            "footprints" => match (steps.next(), steps.next()) {
+                (Some("pads"), Some(pad)) => Object::Pad(id, pad.to_string()),
+                _ => Object::Part(component_of(&id)),
+            },
+            _ => return None,
+        })
+    }
+
+    fn path(&self) -> String {
+        match self {
+            Object::Outline(i) => format!("{BOARD}/boundary/{i}"),
+            Object::Route(id) => format!("{BOARD}/routes/{id}"),
+            Object::Via(id) => format!("{BOARD}/vias/{id}"),
+            Object::CopperRegion(id) => format!("{BOARD}/copper_regions/{id}"),
+            Object::Graphic(id) => format!("{BOARD}/graphics/{id}"),
+            Object::Text(id) => format!("{BOARD}/texts/{id}"),
+            Object::Rule(id) => format!("{BOARD}/rules/{id}"),
+            Object::Variant(id) => format!("{BOARD}/variants/{id}"),
+            Object::Pad(footprint, id) => format!("{BOARD}/footprints/{footprint}/pads/{id}"),
+            Object::Part(id) => format!("{BOARD}/components/{id}"),
+        }
+    }
+
+    /// What a person calls it, and what else goes or stays when it is left out.
+    fn words(&self) -> (&'static str, &'static str) {
+        match self {
+            Object::Outline(_) => ("board outline", ""),
+            Object::Route(_) => ("track", ""),
+            Object::Via(_) => ("via", ""),
+            Object::CopperRegion(_) => ("filled copper area", ""),
+            Object::Graphic(_) => ("drawing", ""),
+            Object::Text(_) => ("text", ""),
+            Object::Rule(_) => ("design rule", " Its source record stays in the document."),
+            Object::Variant(_) => ("assembly variant", ""),
+            Object::Pad(..) => ("pad", ""),
+            Object::Part(_) => ("part", " Its pads are left out with it."),
+        }
+    }
+}
+
+/// The component that has this footprint: `component-3` for `footprint-3`.
+fn component_of(footprint: &str) -> String {
+    footprint.replacen("footprint", "component", 1)
+}
+
+/// A contour that crosses itself and cannot be taken apart.
+struct Stuck {
+    /// The path of the contour that validation names.
+    path: String,
+    place: Option<b::Point>,
+}
+
+/// A repair, or why there is none.
+type Attempt<T> = Result<T, Option<Stuck>>;
+
+/// An outer contour and the holes in it.
+type Area = (n::Path, Vec<n::Path>);
+
+/// Makes the document of `source` valid, or refuses it. A valid document stays as it is.
+pub(crate) fn settle(
+    doc: &mut n::Document,
+    source: &b::Board,
+    limits: &mut Limits,
+) -> Result<(), Refusal> {
+    // The repaired objects. Their notes wait here, because an object may still be left out.
+    let mut repaired: BTreeMap<Object, Vec<Note>> = BTreeMap::new();
+    for round in 1..=ROUNDS {
+        let findings = n::validate(doc, limits.budget)?;
+        if findings.is_empty() {
+            break;
+        }
+        let mut objects: BTreeMap<Object, Vec<&Finding>> = BTreeMap::new();
+        let mut board: Vec<&Finding> = Vec::new();
+        for finding in &findings {
+            match Object::of(&finding.path) {
+                Some(object) => objects.entry(object).or_default().push(finding),
+                None => board.push(finding),
+            }
+        }
+        if !board.is_empty() {
+            return Err(refused(&board));
+        }
+        if round == ROUNDS {
+            return Err(refused(&findings.iter().collect::<Vec<_>>()));
+        }
+        for (object, found) in objects {
+            limits.check(1, doc)?;
+            let attempt = if repaired.contains_key(&object) {
+                Err(None)
+            } else {
+                mend(doc, source, &object, &found, &mut limits.work)?
+            };
+            let stuck = match attempt {
+                Ok(notes) => {
+                    repaired.insert(object, notes);
+                    continue;
+                }
+                Err(stuck) => stuck,
+            };
+            if let Object::Outline(i) = object {
+                return Err(outline_refusal(doc, i, &found, stuck, &mut limits.work)?);
+            }
+            repaired.remove(&object);
+            leave_out(doc, &object, &found, stuck);
+        }
+    }
+    doc.notes.extend(repaired.into_values().flatten());
+    limits.check(0, doc)?;
+    Ok(())
+}
+
+fn refused(findings: &[&Finding]) -> Refusal {
+    let named = findings.get(..MAX_NAMED_FINDINGS).unwrap_or(findings);
+    invalid(format!(
+        "neutral adapter validation: {} findings, first {named:?}",
+        findings.len()
+    ))
+}
+
+/// ` near (1.0000, 2.0000) mm`, or nothing.
+fn near(place: Option<b::Point>) -> String {
+    // Adding zero turns a negative zero into zero.
+    let round = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
+    place.map_or(String::new(), |p| {
+        format!(" near ({:.4}, {:.4}) mm", round(p.x), round(p.y))
+    })
+}
+
+/// Where the points sampled along a contour cross, as validation compares them.
+fn sampled_place(
+    contour: &[n::CurveUse],
+    work: &mut WorkMeter,
+) -> Result<Option<b::Point>, BudgetExceeded> {
+    work.spend((contour.len() as u64).saturating_mul(SAMPLES as u64))?;
+    let place = n::crossing_place(&n::sample_path(contour, SAMPLES), work)?;
+    Ok(place.map(|p| b::Point { x: p.x, y: p.y }))
+}
+
+/// Why a board without a valid outline is refused, for the person who has to correct it.
+fn outline_refusal(
+    doc: &n::Document,
+    i: usize,
+    found: &[&Finding],
+    stuck: Option<Stuck>,
+    work: &mut WorkMeter,
+) -> Result<Refusal, BudgetExceeded> {
+    let holes = format!("{}/holes/", Object::Outline(i).path());
+    let hole_of = |path: &str| path.strip_prefix(&holes).map(str::to_string);
+    let stuck = match (stuck, found.iter().find(|f| f.code == CROSSES)) {
+        (Some(stuck), _) => stuck,
+        (None, Some(finding)) => {
+            let region = doc.boards.get("board").and_then(|b| b.boundary.get(i));
+            let contour = region.and_then(|r| match hole_of(&finding.path) {
+                Some(k) => k.parse::<usize>().ok().and_then(|k| r.holes.get(k)),
+                None => Some(&r.outer),
+            });
+            let place = match contour {
+                Some(contour) => sampled_place(contour, work)?,
+                None => None,
+            };
+            Stuck {
+                path: finding.path.clone(),
+                place,
+            }
+        }
+        (None, None) => return Ok(refused(found)),
+    };
+    let what = match hole_of(&stuck.path) {
+        Some(_) => "A cutout of the board outline",
+        None => "The board outline",
+    };
+    Ok(invalid(format!(
+        "{what} crosses itself{}, so we cannot tell the shape of the board. Correct the outline \
+         there, and convert the board again. ({CROSSES} at {})",
+        near(stuck.place),
+        stuck.path
+    )))
+}
+
+/// Repairs the contours of one object, and returns the notes about them.
+fn mend(
+    doc: &mut n::Document,
+    source: &b::Board,
+    object: &Object,
+    found: &[&Finding],
+    work: &mut WorkMeter,
+) -> Result<Attempt<Vec<Note>>, BudgetExceeded> {
+    let mut repair = Repair {
+        crossing: BTreeSet::new(),
+        empty: BTreeSet::new(),
+        outline: matches!(object, Object::Outline(_)),
+        added: match object {
+            Object::Graphic(_) => "the drawing is filled there",
+            _ => "copper was added there",
+        },
+        frame: match object {
+            Object::Pad(..) => " in the pad's own frame",
+            _ => "",
+        },
+        notes: Vec::new(),
+        work,
+    };
+    for finding in found {
+        match finding.code.as_str() {
+            CROSSES => repair.crossing.insert(finding.path.clone()),
+            "region.winding" | "path.empty" => repair.empty.insert(finding.path.clone()),
+            // A crossing contour can be the reason; the next validation tells.
+            "region.hole_outside" => false,
+            _ => return Ok(Err(None)),
+        };
+    }
+    if repair.crossing.is_empty() && repair.empty.is_empty() {
+        return Ok(Err(None));
+    }
+    let Some(board) = doc.boards.get_mut("board") else {
+        return Ok(Err(None));
+    };
+    let path = object.path();
+    let stuck = match object {
+        Object::Outline(i) => match board.boundary.get_mut(*i) {
+            Some(region) => repair.outline(region, &path)?,
+            None => Err(None),
+        },
+        Object::CopperRegion(id) => match board.copper_regions.get_mut(id) {
+            Some(item) => {
+                let index = id.strip_prefix("copper-").map(str::parse::<usize>);
+                let read = index.and_then(|i| source.copper.get(i.ok()?));
+                repair.copper(item, &path, read)?
+            }
+            None => Err(None),
+        },
+        Object::Graphic(id) => repair.graphic(&mut board.graphics, id, &path)?,
+        Object::Pad(footprint, id) => {
+            let footprint = board.footprints.get_mut(footprint);
+            match footprint.and_then(|f| f.pads.get_mut(id)) {
+                Some(pad) => repair.pad(pad, &path)?,
+                None => Err(None),
+            }
+        }
+        _ => Err(None),
+    };
+    Ok(stuck.map(|()| repair.notes))
+}
+
+/// The repair of the contours of one object.
+struct Repair<'a> {
+    /// Paths of contours that cross themselves.
+    crossing: BTreeSet<String>,
+    /// Paths of contours without an area.
+    empty: BTreeSet<String>,
+    /// The board outline stays one contour, and no cutout of it is left out unless it cuts
+    /// nothing.
+    outline: bool,
+    /// What a hole that is left out does.
+    added: &'static str,
+    /// The frame of the coordinates, when it is not the board's.
+    frame: &'static str,
+    notes: Vec<Note>,
+    work: &'a mut WorkMeter,
+}
+
+impl Repair<'_> {
+    fn left_out(&mut self, path: &str, message: String) {
+        let note = Note::new("target.feature_dropped", Stage::Encode, message);
+        self.notes.push(note.with_path(path));
+    }
+
+    fn outline(
+        &mut self,
+        region: &mut n::Region,
+        path: &str,
+    ) -> Result<Attempt<()>, BudgetExceeded> {
+        let mut parts = match self.region(region, path)? {
+            Ok(parts) => parts,
+            Err(stuck) => return Ok(Err(stuck)),
+        };
+        Ok(match (parts.pop(), parts.is_empty()) {
+            (Some(part), true) => {
+                *region = part;
+                Ok(())
+            }
+            _ => Err(None),
+        })
+    }
+
+    /// A filled copper area. Its holes are joined where they meet, and that step takes every
+    /// contour for a simple one, so near a crossing it can lose a hole. We take the contours
+    /// apart as the source gives them, and join the holes after that.
+    fn copper(
+        &mut self,
+        item: &mut n::CopperRegion,
+        path: &str,
+        source: Option<&b::CopperItem>,
+    ) -> Result<Attempt<()>, BudgetExceeded> {
+        let Some(b::CopperItem::Region { contour, holes, .. }) = source else {
+            return Ok(Err(None));
+        };
+        let read = super::region(contour, holes);
+        let base = if item.regions.as_slice() == std::slice::from_ref(&read) {
+            format!("{path}/regions/0")
+        } else {
+            self.look(&read, path)?;
+            if self.crossing.is_empty() && self.empty.is_empty() {
+                // Only joining the holes made a crossing, so they stay as they were read.
+                item.regions = vec![read];
+                return Ok(Ok(()));
+            }
+            path.to_string()
+        };
+        let parts = match self.region(&read, &base)? {
+            Ok(parts) => parts,
+            Err(stuck) => return Ok(Err(stuck)),
+        };
+        let mut regions = Vec::new();
+        for part in parts {
+            let outer = contour_of(&part.outer);
+            let holes: Option<Vec<_>> = part.holes.iter().map(|h| contour_of(h)).collect();
+            let joined = match outer.zip(holes) {
+                Some((outer, holes)) => separate(&outer, &holes, self.work)?,
+                None => None,
+            };
+            match joined {
+                Some(areas) => regions.extend(areas.iter().map(|(c, h)| super::region(c, h))),
+                None => regions.push(part),
+            }
+        }
+        if regions.is_empty() {
+            return Ok(Err(None));
+        }
+        item.regions = regions;
+        Ok(Ok(()))
+    }
+
+    /// Finds the contours of a region that cross themselves or enclose nothing.
+    fn look(&mut self, region: &n::Region, path: &str) -> Result<(), BudgetExceeded> {
+        self.crossing.clear();
+        self.empty.clear();
+        let holes = region.holes.iter().enumerate();
+        let holes = holes.map(|(k, hole)| (hole, -1.0, format!("{path}/holes/{k}")));
+        let outer = (&region.outer, 1.0, format!("{path}/outer"));
+        for (contour, turn, name) in std::iter::once(outer).chain(holes) {
+            let points = self.sampled(contour)?;
+            if n::crossing_place(&points, self.work)?.is_some() {
+                // Validation names the region itself when its outer contour crosses.
+                let outer = turn > 0.0;
+                self.crossing.insert(if outer {
+                    path.to_string()
+                } else {
+                    name.clone()
+                });
+            }
+            if n::signed_area(&points) * turn <= 0.0 {
+                self.empty.insert(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// A drawing has one area, so each further one becomes a drawing of its own.
+    fn graphic(
+        &mut self,
+        graphics: &mut BTreeMap<n::Id, n::Graphic>,
+        id: &str,
+        path: &str,
+    ) -> Result<Attempt<()>, BudgetExceeded> {
+        let Some(item) = graphics.get(id).cloned() else {
+            return Ok(Err(None));
+        };
+        let n::GraphicGeometry::Area { region } = &item.geometry else {
+            return Ok(Err(None));
+        };
+        let parts = match self.region(region, &format!("{path}/geometry/region"))? {
+            Ok(parts) if !parts.is_empty() => parts,
+            Ok(_) => return Ok(Err(None)),
+            Err(stuck) => return Ok(Err(stuck)),
+        };
+        for (i, region) in parts.into_iter().enumerate() {
+            let id = match i {
+                0 => id.to_string(),
+                _ => format!("{id}-part-{}", i.saturating_add(1)),
+            };
+            let part = n::Graphic {
+                geometry: n::GraphicGeometry::Area { region },
+                ..item.clone()
+            };
+            graphics.insert(id, part);
+        }
+        Ok(Ok(()))
+    }
+
+    /// A drawn pad shape is a union of areas. One without any area has no copper on its layer.
+    fn pad(&mut self, pad: &mut n::Pad, path: &str) -> Result<Attempt<()>, BudgetExceeded> {
+        for (layer, own) in &mut pad.padstack.layers {
+            let n::LayerShape::Shape {
+                shape: n::Shape::Custom { operations },
+                ..
+            } = own
+            else {
+                continue;
+            };
+            let mut parts = Vec::new();
+            for (i, operation) in operations.iter().enumerate() {
+                let path = format!("{path}/padstack/layers/{layer}/shape/operations/{i}/region");
+                match self.region(&operation.region, &path)? {
+                    Ok(regions) => {
+                        parts.extend(regions.into_iter().map(|region| n::CustomOperation {
+                            op: operation.op,
+                            region,
+                        }))
+                    }
+                    Err(stuck) => return Ok(Err(stuck)),
+                }
+            }
+            if parts.is_empty() {
+                *own = n::LayerShape::NoCopper;
+            } else {
+                *operations = parts;
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// A region with the contours that validation names taken apart or left out. No region is
+    /// left when its outer contour encloses nothing.
+    fn region(
+        &mut self,
+        region: &n::Region,
+        path: &str,
+    ) -> Result<Attempt<Vec<n::Region>>, BudgetExceeded> {
+        let crosses = self.crossing.contains(path);
+        let outer = format!("{path}/outer");
+        if !crosses && self.empty.contains(outer.as_str()) {
+            self.left_out(
+                path,
+                format!("This area encloses nothing, so it was left out ({outer})."),
+            );
+            return Ok(Ok(Vec::new()));
+        }
+        let mut holes = Vec::new();
+        for (k, hole) in region.holes.iter().enumerate() {
+            let path = format!("{path}/holes/{k}");
+            if self.crossing.contains(path.as_str()) {
+                match self.hole(hole, &path)? {
+                    Ok(cut) => holes.extend(cut),
+                    Err(stuck) => return Ok(Err(stuck)),
+                }
+            } else if self.empty.contains(path.as_str()) {
+                let message = "This hole encloses nothing, so it was left out. It cut nothing.";
+                self.left_out(&path, message.to_string());
+            } else {
+                holes.push(hole.clone());
+            }
+        }
+        if !crosses {
+            return Ok(Ok(vec![n::Region {
+                outer: region.outer.clone(),
+                holes,
+                fill_rule: None,
+            }]));
+        }
+        let outline = self.outline;
+        let whole = |areas: &[Area]| {
+            !outline || (areas.len() == 1 && areas.iter().all(|(_, holes)| holes.is_empty()))
+        };
+        Ok(match self.apart(&region.outer, path, whole)? {
+            Ok(areas) => self.shared(areas, holes)?,
+            Err(stuck) => Err(stuck),
+        })
+    }
+
+    /// The holes that one crossing hole is. Outside a board outline, a hole that cannot be taken
+    /// apart is left out.
+    fn hole(
+        &mut self,
+        hole: &[n::CurveUse],
+        path: &str,
+    ) -> Result<Attempt<Vec<n::Path>>, BudgetExceeded> {
+        let open = |areas: &[Area]| areas.iter().all(|(_, islands)| islands.is_empty());
+        Ok(match self.apart(hole, path, open)? {
+            Ok(areas) => Ok(areas.iter().map(|(cut, _)| turned(cut)).collect()),
+            Err(Some(stuck)) if !self.outline => {
+                let message = format!(
+                    "This hole crosses itself{}{}, and we cannot tell which part of it \
+                     is open. It was left out, so {}. ({CROSSES} at {path})",
+                    near(stuck.place),
+                    self.frame,
+                    self.added
+                );
+                self.left_out(path, message);
+                Ok(Vec::new())
+            }
+            Err(stuck) => Err(stuck),
+        })
+    }
+
+    /// The areas of a contour that crosses itself, with a note, if `accepts` takes them.
+    fn apart(
+        &mut self,
+        contour: &[n::CurveUse],
+        path: &str,
+        accepts: impl Fn(&[Area]) -> bool,
+    ) -> Result<Attempt<Vec<Area>>, BudgetExceeded> {
+        let (areas, left_out, place) = match untangle(contour, self.work)? {
+            Some(Untangled::Areas {
+                areas,
+                left_out,
+                place,
+            }) => (Some(areas), left_out, place),
+            Some(Untangled::Unclear(place)) => (None, 0, Some(place)),
+            None => (None, 0, None),
+        };
+        let place = match place {
+            Some(place) => Some(place),
+            None => sampled_place(contour, self.work)?,
+        };
+        let Some(areas) = areas.filter(|areas| accepts(areas)) else {
+            let path = path.to_string();
+            return Ok(Err(Some(Stuck { path, place })));
+        };
+        let at = format!("{}{}", near(place), self.frame);
+        if areas.is_empty() {
+            let message = format!(
+                "This contour crosses itself{at} and encloses nothing, so it was left out. \
+                 ({CROSSES} at {path})"
+            );
+            self.left_out(path, message);
+            return Ok(Ok(areas));
+        }
+        let contours = areas.iter().map(|(_, holes)| holes.len().saturating_add(1));
+        let contours = contours.fold(0_usize, usize::saturating_add);
+        // One contour with nothing left out is the same contour: only its sampled points cross.
+        if contours > 1 || left_out > 0 {
+            let rest = match left_out {
+                0 => String::new(),
+                _ => format!(", and {left_out} piece(s) that enclose nothing were left out"),
+            };
+            let message = format!(
+                "This contour crosses itself{at}. It was taken apart into {contours} contour(s) \
+                 that enclose the same area{rest}. ({CROSSES} at {path})"
+            );
+            let note = Note::new("source.recovery_applied", Stage::Encode, message);
+            self.notes.push(note.with_path(path));
+        }
+        Ok(Ok(areas))
+    }
+
+    /// Regions of these areas. With more than one, each of `holes` has to lie in one of them
+    /// alone; otherwise it would cut several, and there is no repair.
+    fn shared(
+        &mut self,
+        areas: Vec<Area>,
+        holes: Vec<n::Path>,
+    ) -> Result<Attempt<Vec<n::Region>>, BudgetExceeded> {
+        let mut regions: Vec<(Vec<n::Point>, n::Region)> = Vec::new();
+        for (outer, holes) in areas {
+            let points = self.sampled(&outer)?;
+            let region = n::Region {
+                outer,
+                holes,
+                fill_rule: None,
+            };
+            regions.push((points, region));
+        }
+        let several = regions.len() > 1;
+        for hole in holes {
+            let cut = self.sampled(&hole)?;
+            // The smallest area around the hole.
+            let mut own: Option<(f64, usize)> = None;
+            for (i, (points, _)) in regions.iter().enumerate().filter(|_| several) {
+                let pairs = (points.len() as u64).saturating_mul(cut.len() as u64);
+                self.work.spend(pairs.saturating_mul(2))?;
+                if points.iter().any(|p| n::point_in_polygon(*p, &cut)) {
+                    return Ok(Err(None));
+                }
+                let size = n::signed_area(points);
+                if cut.iter().all(|p| n::point_in_polygon(*p, points))
+                    && own.filter(|(least, _)| *least <= size).is_none()
+                {
+                    own = Some((size, i));
+                }
+            }
+            let i = match own {
+                Some((_, i)) => i,
+                None if several => return Ok(Err(None)),
+                None => 0,
+            };
+            if let Some((_, region)) = regions.get_mut(i) {
+                region.holes.push(hole);
+            }
+        }
+        Ok(Ok(regions.into_iter().map(|(_, region)| region).collect()))
+    }
+
+    fn sampled(&mut self, contour: &[n::CurveUse]) -> Result<Vec<n::Point>, BudgetExceeded> {
+        self.work
+            .spend((contour.len() as u64).saturating_mul(SAMPLES as u64))?;
+        Ok(n::sample_path(contour, SAMPLES))
+    }
+}
+
+/// The same contour, run the other way.
+fn turned(contour: &[n::CurveUse]) -> n::Path {
+    let mut out: n::Path = contour.iter().rev().cloned().collect();
+    for part in &mut out {
+        part.reversed = !part.reversed;
+    }
+    out
+}
+
+/// Takes one object out of the document and says why.
+fn leave_out(doc: &mut n::Document, object: &Object, found: &[&Finding], stuck: Option<Stuck>) {
+    if let Some(board) = doc.boards.get_mut("board") {
+        remove(board, object);
+    }
+    if let Object::Rule(id) = object {
+        // The source record named the rule that is gone.
+        let rules = doc.extensions.get_mut(SOURCE_RULES);
+        let records = rules.and_then(|e| e.value.get_mut("rules")?.as_array_mut());
+        for record in records.into_iter().flatten() {
+            if record.get("rule").and_then(|r| r.as_str()) == Some(id.as_str()) {
+                if let Some(fields) = record.as_object_mut() {
+                    fields.remove("rule");
+                }
+            }
+        }
+    }
+    let (what, besides) = object.words();
+    let reason = found.first().map_or(String::new(), |f| {
+        let more = match found.len() {
+            0 | 1 => String::new(),
+            count => format!(", and {} more", count.saturating_sub(1)),
+        };
+        format!(": {} ({} at {}{more})", f.message, f.code, f.path)
+    });
+    let crossing = stuck.map_or(String::new(), |stuck| {
+        let frame = match object {
+            Object::Pad(..) => " in the pad's own frame",
+            _ => "",
+        };
+        format!(
+            " It crosses itself{}{frame}, and the source does not say which part is filled.",
+            near(stuck.place)
+        )
+    });
+    let message = format!("This {what} was left out{reason}.{crossing}{besides}");
+    doc.notes
+        .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(object.path()));
+}
+
+fn remove(board: &mut n::Board, object: &Object) {
+    match object {
+        Object::Outline(_) => {}
+        Object::Route(id) => drop(board.routes.remove(id)),
+        Object::Via(id) => drop(board.vias.remove(id)),
+        Object::CopperRegion(id) => drop(board.copper_regions.remove(id)),
+        Object::Graphic(id) => drop(board.graphics.remove(id)),
+        Object::Text(id) => drop(board.texts.remove(id)),
+        Object::Rule(id) => drop(board.rules.remove(id)),
+        Object::Variant(id) => drop(board.variants.remove(id)),
+        Object::Pad(footprint, id) => {
+            let component = component_of(footprint);
+            if footprint.starts_with("loose-") {
+                // We made this carrier for the one pad.
+                board.footprints.remove(footprint);
+                board.components.remove(&component);
+                return;
+            }
+            if let Some(own) = board.footprints.get_mut(footprint) {
+                own.pads.remove(id);
+            }
+            if let Some(own) = board.components.get_mut(&component) {
+                own.pad_nets.remove(id);
+            }
+        }
+        Object::Part(id) => {
+            if let Some(own) = board.components.remove(id) {
+                board.footprints.remove(&own.footprint);
+            }
+            for variant in board.variants.values_mut() {
+                variant.overrides.remove(id);
+            }
+        }
+    }
+}

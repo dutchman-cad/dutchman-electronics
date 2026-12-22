@@ -132,10 +132,21 @@ fn every_altium_board_converts_and_validates() {
     visit(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards"));
 }
 #[test]
-fn invalid_references_return_an_error() {
+fn a_track_on_a_layer_that_does_not_exist_is_left_out_with_a_note() {
     let mut source = read("one-track.PcbDoc");
     source.board.layers.clear();
-    assert!(board_neutral::convert(&source.board, &source.notes).is_err());
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    assert!(doc.boards["board"].routes.is_empty());
+    let note = doc
+        .notes
+        .iter()
+        .find(|n| {
+            let on_a_route = |p: &String| p.starts_with("/boards/board/routes/copper-");
+            n.field_paths.iter().any(on_a_route)
+        })
+        .unwrap();
+    assert_eq!(note.code, "target.feature_dropped");
+    assert!(note.message.contains("ref.missing"), "{}", note.message);
 }
 #[test]
 fn decode_notes_remain_separate_from_encode_losses() {
