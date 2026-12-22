@@ -148,6 +148,8 @@ fn copper_without_a_net_is_written_with_an_empty_name() {
         board.vias.get_mut("via1").unwrap().net = net.clone();
         let mut route = board.routes.values().next().unwrap().clone();
         route.net = net;
+        // The path goes on with a curve that KiCad tracks do not have.
+        route.path.truncate(1);
         board.routes = [("bare".to_string(), route)].into();
         board.groups.clear();
         let encoded = encode(&doc, &Budget::default(), false).unwrap();
