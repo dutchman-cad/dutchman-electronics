@@ -228,6 +228,14 @@ A contour that touches or crosses another one leaves the whole area out with a n
 region with arcs, contours within 0.000001 mm of each other count as touching. In a region
 of lines only, we find crossings and a hole that touches the contour on its left.
 
+A hole may start level with an edge that is not quite level, because the source rounds its
+coordinates. The way to the left then passes a corner by less than 0.000001 mm, and the bridge goes to
+that corner. KiCad 10.0.9 opened a hand-made board with two such holes: the shape kept its area
+of 1088 mm2, and filling a zone around it made no short.
+
+Copper on an inner layer that the stack of the board does not have is left out, because KiCad has no
+place for it; the note says so.
+
 A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
 with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
 gap is the neutral pitch less the line width: our hatched board has 0.5 mm lines and

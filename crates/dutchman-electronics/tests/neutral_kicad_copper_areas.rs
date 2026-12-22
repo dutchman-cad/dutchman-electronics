@@ -216,3 +216,70 @@ fn round_holes_survive_readback() {
         assert!((got - want).abs() < 0.001, "{name}: {got} is not {want}");
     }
 }
+
+/// 40 by 30 with a notch of 10 by 10, a 3 by 3 hole, and a triangle of 3. The long sides of the
+/// notch are 0.000000002 mm off level, and each hole starts almost level with one of them.
+#[test]
+fn copper_beside_an_almost_level_edge_survives_readback() {
+    let contour = |corners: &[[f64; 2]]| -> serde_json::Value {
+        let next = corners.iter().cycle().skip(1);
+        corners
+            .iter()
+            .zip(next)
+            .map(|(a, b)| {
+                serde_json::json!({"curve":{
+                    "type":"line","start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}
+                }})
+            })
+            .collect()
+    };
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/copper-areas.json"
+    ))
+    .unwrap();
+    let board = &mut value["boards"]["b1"];
+    board["zones"] = serde_json::json!({});
+    board["copper_regions"]["ell"]["regions"] = serde_json::json!([{
+        "outer": contour(&[
+            [0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0], [0.0, 20.0],
+            [10.0, 20.000_000_002], [10.0, 9.999_999_998], [0.0, 10.0],
+        ]),
+        "holes": [
+            contour(&[
+                [15.0, 20.000_000_002_5], [15.0, 23.0], [18.0, 23.0], [18.0, 20.000_000_002_5],
+            ]),
+            contour(&[[15.0, 9.999_999_997_5], [18.0, 9.0], [18.0, 7.0]]),
+        ],
+    }]);
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let read = kicad_pcb::read_with(&written.bytes, &Default::default()).unwrap();
+    let [CopperItem::Region {
+        layer,
+        contour,
+        holes,
+        ..
+    }] = read.board.copper.as_slice()
+    else {
+        panic!("not one region: {:?}", read.board.copper);
+    };
+    assert_eq!(read.board.layers[*layer].name, "F.Cu");
+    let got = exact_area(contour) - holes.iter().map(exact_area).sum::<f64>();
+    let want = 1200.0 - 100.0 - 9.0 - 3.0;
+    assert!((got - want).abs() < 0.001, "{got} is not {want}");
+    let ends = corners(contour);
+    for want in [
+        (40.0, 30.0),
+        (10.0, 20.0),
+        (15.0, 20.0),
+        (18.0, 23.0),
+        (15.0, 10.0),
+        (18.0, 7.0),
+    ] {
+        assert!(
+            ends.iter()
+                .any(|g| (g.0 - want.0).abs() < 0.001 && (g.1 - want.1).abs() < 0.001),
+            "{want:?} is not in {ends:?}"
+        );
+    }
+}

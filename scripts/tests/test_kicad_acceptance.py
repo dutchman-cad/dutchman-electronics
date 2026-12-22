@@ -159,6 +159,10 @@ class JobAndBoardTests(unittest.TestCase):
                 check.parse_board(bad)
 
 
+def line(a, b):
+    return {'curve': {'type': 'line', 'start': dict(zip('xy', a)), 'end': dict(zip('xy', b))}}
+
+
 class CompareTests(unittest.TestCase):
     VIA = '/boards/b/vias/v'
     PAD = '/boards/b/components/c/pads/p'
@@ -253,14 +257,80 @@ class CompareTests(unittest.TestCase):
 
     def test_zones(self):
         data = board()
-        compare = lambda nets: check.compare_zones('b', data, nets, losses()).result()['text']
+        compare = lambda nets: check.compare_zones('b', data, nets, [], losses()).result()['text']
         self.assertEqual(compare([]), 'right')
-        data['copper_regions'] = {'r': {}}
-        self.assertEqual(compare([]), 'not written')
         data['zones'] = {'z': {'net': {'state': 'net', 'id': 'n1'}}}
-        self.assertEqual(compare(['sig']), 'noted: 1 copper region not written')
+        self.assertEqual(compare([]), 'not written')
+        self.assertEqual(compare(['sig']), 'right')
         self.assertEqual(compare(['GND']),
                          'wrong: zone z on sig is missing; a zone on GND is extra')
+
+    # A 10 by 8 plate at (30, 20) with a round hole of radius 1 at (35, 24), and a half disc of
+    # radius 2 on net GND: 80 - pi and 2 pi mm2. KiCad's file has Y down.
+    COPPER = {
+        'r': {'layer': 'top', 'net': {'state': 'unconnected'}, 'regions': [{
+            'outer': [line((30, 20), (40, 20)), line((40, 20), (40, 28)),
+                      line((40, 28), (30, 28)), line((30, 28), (30, 20))],
+            'holes': [[{'curve': {'type': 'circle', 'center': {'x': 35, 'y': 24}, 'radius': 1},
+                        'reversed': True}]]}]},
+        'half': {'layer': 'bottom', 'net': {'state': 'net', 'id': 'n2'}, 'regions': [{
+            'outer': [line((8, 10), (12, 10)),
+                      {'curve': {'type': 'arc', 'center': {'x': 10, 'y': 10}, 'radius': 2,
+                                 'start_angle': 0, 'sweep': 180}}]}]},
+    }
+    PLATE = ('''(gr_poly (pts (xy 40 -20) (xy 40 -28) (xy 30 -28) (xy 30 -24)
+        (arc (start 34 -24) (mid 35 -25) (end 36 -24)) (arc (start 36 -24) (mid 35 -23) (end 34 -24))
+        (xy 30 -24) (xy 30 -20)) (fill yes) (layer "F.Cu"))''')
+    HALF = ('''(gr_poly (pts (arc (start 12 -10) (mid 11.414214 -11.414214) (end 10 -12))
+        (arc (start 10 -12) (mid 8.585786 -11.414214) (end 8 -10)))
+        (fill yes) (layer "B.Cu") (net "GND"))''')
+
+    def copper(self, *shapes, paths=(), **changes):
+        data = {**board(), 'copper_regions': self.COPPER, **changes}
+        found = check.filled_copper(check.parse_board(f'(kicad_pcb {" ".join(shapes)})'))
+        return check.compare_zones('b', data, [], found, losses(*paths)).result()
+
+    def test_filled_copper(self):
+        right = self.copper(self.PLATE, self.HALF)
+        self.assertEqual((right['text'], right['compared']), ('right', 2))
+        self.assertEqual(self.copper()['text'], 'not written')
+        for old, new, expected in [
+                ('(net "GND")', '', 'copper half on B.Cu: net none, expected GND'),
+                ('(net "GND")', '(net "sig")', 'copper half on B.Cu: net sig, expected GND'),
+                ('B.Cu', 'F.Cu', 'copper half on B.Cu at (8, 10) is missing; '
+                                 'copper on F.Cu at (8, 10) is extra'),
+                ('(start 12 -10)', '(start 12.002 -10)', 'copper half on B.Cu at (8, 10) is '
+                 'missing; copper on B.Cu at (8, 10) is extra'),
+                ('mid 35 -23', 'mid 35 -22.99', 'copper r on F.Cu: 76.838 mm2, expected 76.858 mm2'),
+                ('(xy 40 -28)', '(xy 40 -27.998) (xy 39.998 -28)',
+                 'copper r on F.Cu: no corner at (40, 28)'),
+                ('fill yes', 'fill no', 'copper r on F.Cu at (30, 20) is missing')]:
+            with self.subTest(new=new):
+                self.assertTrue((self.PLATE + self.HALF).count(old))
+                text = self.copper(self.PLATE.replace(old, new), self.HALF.replace(old, new)
+                                   if 'fill' not in old else self.HALF)['text']
+                self.assertTrue(text.startswith(f'wrong: {expected}'), text)
+
+    def test_copper_that_a_note_explains_is_not_right(self):
+        path = '/boards/b/copper_regions/r'
+        for paths in [(path,), (f'{path}/regions/0',)]:
+            self.assertEqual(self.copper(self.HALF, paths=paths)['text'],
+                             'noted: copper r on F.Cu at (30, 20) is missing')
+        # The note on a bridge says that no copper is lost.
+        self.assertEqual(self.copper(self.HALF, paths=(f'{path}/regions/0/holes',))['result'],
+                         'wrong')
+
+    def test_copper_of_a_drawing_is_not_extra(self):
+        circle = '(gr_circle (center 5 -5) (end 6 -5) (fill yes) (layer "F.Cu"))'
+        shapes = self.PLATE, self.HALF, circle
+        self.assertEqual(self.copper(*shapes)['text'], 'wrong: copper on F.Cu at (4, 4) is extra')
+        self.assertEqual(self.copper(*shapes, graphics={'g': {'layer': 'top'}})['text'], 'right')
+
+    def test_an_inner_layer_is_named_by_the_stack(self):
+        data = {'layers': {name: {'kind': 'copper', 'side': 'internal'} for name in 'abc'},
+                'stackup': {'strata': [{'layer': 'a'}, {}, {'layer': 'b'}]}}
+        self.assertEqual([check.copper_name(data, name) for name in 'abc'],
+                         ['In0.Cu', 'In1.Cu', None])
 
     def test_long_lists_are_cut_in_the_table_only(self):
         cell = check.Cell()

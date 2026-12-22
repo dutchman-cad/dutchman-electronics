@@ -37,6 +37,7 @@ pub(super) fn write(
     let mut writer = Writer {
         board,
         layers: layer_names(board, copper),
+        stacked: !copper.is_empty(),
         meter: WorkMeter::new(budget),
         report: NoteMeter::default(),
         budget,
@@ -79,6 +80,8 @@ fn layer_names<'a>(board: &'a Board, copper: &[(String, String)]) -> BTreeMap<&'
 struct Writer<'a> {
     board: &'a Board,
     layers: BTreeMap<&'a Id, String>,
+    /// Whether the stack of the board is one KiCad can have.
+    stacked: bool,
     meter: WorkMeter,
     report: NoteMeter,
     budget: &'a Budget,
@@ -123,6 +126,19 @@ impl Writer<'_> {
         }
     }
 
+    /// Why a copper layer has no name in the file.
+    fn no_layer(&self, id: &Id) -> &'static str {
+        let layer = self.board.layers.get(id);
+        let inner = layer.is_some_and(|l| l.kind == LayerKind::Copper && l.side == Side::Internal);
+        if !inner {
+            "The layer is not known to be copper on the top, on the bottom, or inside the board"
+        } else if self.stacked {
+            "The stack of the board does not have this inner copper layer, so KiCad has no place for it"
+        } else {
+            "Inner copper is written only for a stack with an even number of copper layers, from 2 to 32, in order from top to bottom"
+        }
+    }
+
     fn net_name(&self, net: &NetRef) -> Option<String> {
         match net {
             NetRef::Net { id } => self.board.nets.get(id).map(|n| quoted(&n.net_name)),
@@ -153,7 +169,7 @@ impl Writer<'_> {
 
     fn copper_region(&mut self, path: &str, copper: &CopperRegion) -> Result<(), Refusal> {
         let Some(layer) = self.layers.get(&copper.layer).cloned() else {
-            self.dropped(path, "The copper layer has no written KiCad layer");
+            self.dropped(path, self.no_layer(&copper.layer));
             return Ok(());
         };
         let net = self
@@ -223,10 +239,7 @@ impl Writer<'_> {
             self.check()?;
             match self.layers.get(id) {
                 Some(name) => layers.push((id, name.clone())),
-                None => self.dropped(
-                    &format!("{path}/layers/{i}"),
-                    "The copper layer has no written KiCad layer",
-                ),
+                None => self.dropped(&format!("{path}/layers/{i}"), self.no_layer(id)),
             }
         }
         if layers.is_empty() {

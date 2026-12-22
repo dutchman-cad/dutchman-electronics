@@ -27,6 +27,10 @@ import threading
 COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'zones', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
+# Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
+# one step of its grid, in millimeters.
+AREA_TOLERANCE = 0.001
+GRID = 0.000001
 # One step of the netlist's coordinates, 0.0001 inch, in millimeters.
 NETLIST_STEP = 0.00254
 NO_NET = 'N/C'
@@ -217,6 +221,120 @@ def zone_nets(board):
     """The net name of each copper zone (empty for none). Rule areas hold no copper."""
     return [net[0][-1] if (net := children(zone, 'net')) else ''
             for zone in children(board, 'zone') if not children(zone, 'keepout')]
+
+
+# --- Filled copper ------------------------------------------------------------------------------
+
+class Outline:
+    """Closed contours of lines and arcs: their signed area, length, corners, and bounds."""
+
+    def __init__(self):
+        self.area = self.length = 0.0
+        self.corners = []
+        self.edge = []
+
+    def line(self, a, b):
+        self.area += (a[0] * b[1] - b[0] * a[1]) / 2
+        self.length += math.dist(a, b)
+        self.corners += [a, b]
+
+    def arc(self, center, radius, start, sweep):
+        """An arc by its start and sweep in radians; a positive sweep is counterclockwise."""
+        def at(angle):
+            return (center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle))
+        a, b = at(start), at(start + sweep)
+        self.line(a, b)
+        self.area += radius * radius * (sweep - math.sin(sweep)) / 2
+        self.length += radius * abs(sweep) - math.dist(a, b)
+        # The outermost points of the circle that the arc reaches.
+        for quarter in range(4):
+            angle = quarter * math.pi / 2
+            if ((angle - start) * math.copysign(1, sweep)) % (2 * math.pi) <= abs(sweep):
+                self.edge.append(at(angle))
+
+    def bounds(self):
+        points = self.corners + self.edge
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+
+def neutral_outline(region):
+    """The outline of a neutral region, or None when a curve is neither a line nor an arc."""
+    outline = Outline()
+    for used in (used for path in [region['outer'], *region.get('holes', [])] for used in path):
+        curve = used['curve']
+        a, b = used.get('interval') or (0.0, 1.0)
+        if used.get('reversed'):
+            a, b = b, a
+        if curve['type'] == 'line':
+            (x, y), (u, v) = ((curve[end]['x'], curve[end]['y']) for end in ('start', 'end'))
+            outline.line(*((x + (u - x) * t, y + (v - y) * t) for t in (a, b)))
+        elif curve['type'] in ('arc', 'circle'):
+            start = math.radians(curve.get('start_angle', 0.0))
+            sweep = math.radians(curve.get('sweep', 360.0))
+            outline.arc((curve['center']['x'], curve['center']['y']), curve['radius'],
+                        start + sweep * a, sweep * (b - a))
+        else:
+            return None
+    return outline
+
+
+def xy(node):
+    """A point of a board file, with Y up."""
+    return float(node[1]), -float(node[2])
+
+
+def arc_through(outline, a, middle, b):
+    """Adds the arc of a board file that runs from a through its middle to b."""
+    (ax, ay), (mx, my), (bx, by) = a, middle, b
+    # Measured from the start, so that small arcs far from the origin stay exact.
+    ux, uy, vx, vy = mx - ax, my - ay, bx - ax, by - ay
+    twice = 2 * (ux * vy - uy * vx)
+    if twice == 0:
+        outline.line(a, b)
+        return
+    u, v = ux * ux + uy * uy, vx * vx + vy * vy
+    center = ax + (vy * u - uy * v) / twice, ay + (ux * v - vx * u) / twice
+    start, half, end = (math.atan2(p[1] - center[1], p[0] - center[0]) for p in (a, middle, b))
+    sweep = (end - start) % (2 * math.pi)
+    if (half - start) % (2 * math.pi) > sweep:
+        sweep -= 2 * math.pi
+    outline.arc(center, math.dist(a, center), start, sweep)
+
+
+def file_outline(shape):
+    """The outline of a `gr_poly` or `gr_circle` of a board file."""
+    outline = Outline()
+    if shape[0] == 'gr_circle':
+        center, edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
+        outline.arc(center, math.dist(center, edge), 0.0, 2 * math.pi)
+        return outline
+    pieces = []
+    for entry in children(shape, 'pts')[0][1:]:
+        if entry[0] == 'xy':
+            pieces.append((xy(entry),))
+        elif entry[0] == 'arc':
+            pieces.append(tuple(xy(children(entry, name)[0]) for name in ('start', 'mid', 'end')))
+        else:
+            raise ParseError(f'unknown entry in a point list: {entry[0]}')
+    for piece, after in zip(pieces, pieces[1:] + pieces[:1]):
+        if len(piece) == 3:
+            arc_through(outline, *piece)
+        if piece[-1] != after[0]:
+            outline.line(piece[-1], after[0])
+    return outline
+
+
+def filled_copper(board):
+    """The filled polygons and circles on copper: layer, net name (empty for none), and outline."""
+    found = []
+    for shape in children(board, 'gr_poly') + children(board, 'gr_circle'):
+        layer, fill = children(shape, 'layer')[0][1], children(shape, 'fill')
+        if layer.endswith('.Cu') and fill and fill[0][1] in ('yes', 'solid'):
+            net = children(shape, 'net')
+            found.append({'layer': layer, 'net': net[0][-1] if net else '',
+                          'outline': file_outline(shape)})
+    return found
 
 
 # --- What the neutral document says ---------------------------------------------------------
@@ -514,11 +632,87 @@ def compare_stackup(board_id, board, job, written, losses):
     return cell
 
 
-def compare_zones(board_id, board, nets, losses):
+def copper_name(board, layer_id):
+    """KiCad's name for a copper layer; None for an inner layer that is not in the stack."""
+    side = board['layers'][layer_id].get('side')
+    if side in ('top', 'bottom'):
+        return 'F.Cu' if side == 'top' else 'B.Cu'
+    copper = [s['layer'] for s in (board.get('stackup') or {}).get('strata', [])
+              if s.get('layer') and board['layers'][s['layer']]['kind'] == 'copper']
+    return f'In{copper.index(layer_id)}.Cu' if layer_id in copper else None
+
+
+def outline_difference(wanted, got):
+    """What is different between two outlines, or None. KiCad's ring has corners of its own where
+    a bridge to a hole starts, so only the corners of the document must be there."""
+    if abs(abs(wanted.area) - abs(got.area)) > AREA_TOLERANCE + GRID * wanted.length:
+        return f'{abs(got.area):.3f} mm2, expected {abs(wanted.area):.3f} mm2'
+    if not all(near(a, b) for a, b in zip(wanted.bounds(), got.bounds())):
+        return 'another place or size'
+    size = TOLERANCE * 4
+    grid = {}
+    for x, y in got.corners:
+        grid.setdefault((math.floor(x / size), math.floor(y / size)), []).append((x, y))
+    for x, y in wanted.corners:
+        cx, cy = math.floor(x / size), math.floor(y / size)
+        if not any(near(x, u) and near(y, v) for i in (-1, 0, 1) for j in (-1, 0, 1)
+                   for u, v in grid.get((cx + i, cy + j), [])):
+            return f'no corner at {where(x, y)}'
+    return None
+
+
+def compare_copper(cell, board_id, board, shapes, losses):
+    """Every piece of every copper region against the filled shapes KiCad saved."""
+    remaining = list(shapes)
+    for region_id, region in board.get('copper_regions', {}).items():
+        path = f'/boards/{board_id}/copper_regions/{region_id}'
+        layer = copper_name(board, region['layer'])
+        state = (region.get('net') or {}).get('state', 'unknown')
+        net = board['nets'][region['net']['id']]['net_name'] if state == 'net' else ''
+        for i, piece in enumerate(region['regions']):
+            cell.compared += 1
+            label = f'copper {region_id} on {layer or "a layer outside the stack"}'
+            wanted = neutral_outline(piece)
+            if wanted is None:
+                cell.differ(losses, f'{path}/regions/{i}', f'{label}: a curve we cannot compare')
+                continue
+            box = wanted.bounds()
+            # The shape in the same place, if possible with the same net and outline.
+            options = []
+            for shape in remaining:
+                if shape['layer'] == layer and all(
+                        near(a, b) for a, b in zip(box, shape['outline'].bounds())):
+                    difference = outline_difference(wanted, shape['outline'])
+                    options.append((shape['net'] != net, difference is not None,
+                                    len(options), difference, shape))
+            if not options:
+                cell.differ(losses, f'{path}/regions/{i}',
+                            f'{label} at {where(*box[:2])} is missing')
+                continue
+            other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
+            remaining = [other for other in remaining if other is not shape]
+            if state == 'unknown':
+                cell.differ(losses, f'{path}/net',
+                            f'{label}: unknown net became {shape["net"] or "no net"}')
+            elif other_net:
+                cell.differ(losses, f'{path}/net', f'{label}: net {shape["net"] or "none"}, '
+                                                   f'expected {net or "none"}')
+            if difference:
+                cell.differ(losses, f'{path}/regions/{i}', f'{label}: {difference}')
+    # A drawing on copper is written as a filled shape too, and we compare no drawings.
+    drawn = {copper_name(board, graphic['layer']) for graphic in board.get('graphics', {}).values()
+             if board['layers'][graphic['layer']]['kind'] == 'copper'}
+    for shape in remaining:
+        if shape['layer'] not in drawn:
+            cell.wrong.append(f'copper on {shape["layer"]} at '
+                              f'{where(*shape["outline"].bounds()[:2])} is extra')
+
+
+def compare_zones(board_id, board, nets, shapes, losses):
     zones, regions = board.get('zones', {}), board.get('copper_regions', {})
     cell = Cell(len(zones))
     remaining = list(nets)
-    if not nets and (zones or regions):
+    if not nets and not shapes and (zones or regions):
         cell.written = False
         return cell
     for zone_id, zone in zones.items():
@@ -530,9 +724,7 @@ def compare_zones(board_id, board, nets, losses):
             cell.differ(losses, f'/boards/{board_id}/zones/{zone_id}',
                         f'zone {zone_id} on {name or "no net"} is missing')
     cell.wrong.extend(f'a zone on {name or "no net"} is extra' for name in remaining)
-    if regions:
-        cell.noted.append(f'{len(regions)} copper region{"s" if len(regions) > 1 else ""} '
-                          'not written')
+    compare_copper(cell, board_id, board, shapes, losses)
     return cell
 
 
@@ -625,16 +817,17 @@ def check_board(kicad, name, source, work):
         return compare_drills(neutral_holes(board_id, board), holes, losses)
 
     def zones():
-        found = []
-        if children(written, 'zone'):
-            # KiCad's own saved copy lists the zones it read.
+        nets, shapes = [], []
+        if children(written, 'zone') or filled_copper(written):
+            # KiCad's own saved copy holds the zones and filled shapes it read.
             saved = work / 'saved.kicad_pcb'
             shutil.copyfile(pcb, saved)
             output = work / 'saved.json'
             kicad.make(output, 'pcb', 'drc', '--format', 'json', '--refill-zones', '--save-board',
                        '-o', str(output), str(saved))
-            found = zone_nets(parse_board(saved.read_text(encoding='utf-8')))
-        return compare_zones(board_id, board, found, losses)
+            board_saved = parse_board(saved.read_text(encoding='utf-8'))
+            nets, shapes = zone_nets(board_saved), filled_copper(board_saved)
+        return compare_zones(board_id, board, nets, shapes, losses)
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('zones', zones)):
