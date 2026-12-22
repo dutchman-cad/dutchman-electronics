@@ -393,7 +393,7 @@ fn follows(part: &Contour, edges: &[&Segment]) -> bool {
     let mut last = 0;
     walk(part).all(|p| {
         let mut outward = (0..count).map(|k| {
-            let step = if k % 2 == 0 {
+            let step = if k.is_multiple_of(2) {
                 k / 2
             } else {
                 count - k.div_ceil(2)

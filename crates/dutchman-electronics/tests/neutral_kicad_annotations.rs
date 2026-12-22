@@ -144,7 +144,7 @@ fn board_texts_survive_readback() {
                         "text": format!("Text {i}"), "layer": format!("silk_{side}"),
                         "anchor": anchor, "position": {"x": 3.25 + 5.0 * i as f64, "y": 7.5},
                         "size": 1.27, "pen_width": 0.15, "rotation": angle,
-                        "mirror": side == "bottom", "bold": i % 2 == 0, "italic": i == 2,
+                        "mirror": side == "bottom", "bold": i.is_multiple_of(2), "italic": i == 2,
                         "knockout": i == 3,
                     });
                 }
@@ -164,7 +164,7 @@ fn board_texts_survive_readback() {
                     panic!("not a stroke font");
                 };
                 assert!(near(*width, 0.15));
-                let style = match (i % 2 == 0, i == 2) {
+                let style = match (i.is_multiple_of(2), i == 2) {
                     (true, true) => board_model::StrokeFont::KiCadBoldItalic,
                     (true, false) => board_model::StrokeFont::KiCadBold,
                     _ => board_model::StrokeFont::KiCad,

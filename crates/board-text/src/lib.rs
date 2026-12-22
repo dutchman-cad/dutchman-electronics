@@ -1084,7 +1084,7 @@ mod tests {
         for g in glyphs {
             offset(&mut loca, glyf.len());
             glyf.extend_from_slice(g);
-            while glyf.len() % 4 != 0 {
+            while !glyf.len().is_multiple_of(4) {
                 glyf.push(0);
             }
         }
@@ -1139,7 +1139,7 @@ mod tests {
         }
         for (_, data) in &tables {
             file.extend_from_slice(data);
-            while file.len() % 4 != 0 {
+            while !file.len().is_multiple_of(4) {
                 file.push(0);
             }
         }
