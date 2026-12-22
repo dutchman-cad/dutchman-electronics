@@ -12,6 +12,7 @@ mod copper;
 mod drawings;
 mod drawn;
 mod fit;
+mod keepouts;
 mod letters;
 mod mask;
 mod paste;
@@ -1130,6 +1131,10 @@ fn build(
             id
         };
         out.graphics.insert(format!("mask-opening-{i}"),serde_json::from_value(json!({"attributes":{},"layer":lid,"filled":true,"geometry":{"type":"area","region":region(&m.contour,&m.holes)}})).map_err(invalid)?);
+    }
+    for (i, keepout) in board.keepouts.iter().enumerate() {
+        limits.check(1, &doc)?;
+        keepouts::write(board, (i, keepout), &mut out, &mut doc);
     }
     let mut drawer = letters::Drawer::new(fonts);
     for (i, t) in board.texts.iter().enumerate() {

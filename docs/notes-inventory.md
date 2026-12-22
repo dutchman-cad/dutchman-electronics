@@ -8,6 +8,12 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) without one readable outline left out |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone layer(s) that are not copper layers of the board left out |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone placement setting(s) (only what is kept out is read) |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone setting(s) that are neither allowed nor not_allowed; read  as not stated |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) with a name or another setting that is not kept |
 | `crates/altium-pcbdoc/src/board.rs:478` | /Regions6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
 | `crates/altium-pcbdoc/src/board.rs:554` | /Regions6/Data: {unreadable} region(s) could not be read |
 | `crates/altium-pcbdoc/src/components.rs:267` | /Texts6/Data: unknown record type {kind:#04x} at byte {at}; designators after  it were not read |
@@ -215,6 +221,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/altium-pcbdoc/src/copper.rs` | {} {what} that are keepouts read as keepout areas, not copper; Altium's  settings for what they keep out are not read |
 | `crates/altium-pcbdoc/src/appearance.rs:58` | the layer stack (V9_STACKCUSTOMDATA) could not be unpacked; no surface  finish was read |
 | `crates/altium-pcbdoc/src/board.rs:188` | {unknown} edge(s) of {what} have an unknown KIND (not 0 or 1); read as straight  lines |
 | `crates/altium-pcbdoc/src/board.rs:333` | {what}: {unmatched} arc(s) do not end at their vertices; read as straight lines |

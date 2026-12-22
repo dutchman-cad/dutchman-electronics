@@ -26,7 +26,8 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Layer list (`layers`) | Read exactly | `dutchman-electronics layers` lists every layer of the board's layer table in stack order, with its name for `--layer`, its default drawing, its type, and user name from the table, and its counts of lines, arcs, areas, texts, pads, bodies, and vias (a via counts on every copper layer of its span; bodies are zero: models belong to footprints on a side and have no layer field; a wildcard such as `*.Cu` counts on each layer it names; dimensions, images, tables, and barcodes are not counted). See the [layer list tests][layerlist]. |
 | Layer purposes and pairs in the board model | Approximated | Every layer of the table is in `Board.layers` with the counts `layers` gives. The `purpose` comes from the standard layer name, not from the file: `F.CrtYd`/`B.CrtYd` courtyard, `F.Fab`/`B.Fab` assembly, `F.Adhes`/`B.Adhes` glue points; `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User` and `Margin` are `Other` in words; `User.N` layers have none, whatever their user name. These three front layers are paired with their back layers. The [layer list tests][layerlist] check them on `k10-one-resistor`. |
 | Layer mapping by purpose (`--layer "purpose:AssemblyTop=..."`) | Approximated | A `purpose:` entry maps every layer with that purpose (and side) as above, so only the courtyard, fabrication, and adhesive layers; a name entry wins over it. A `User.N` layer used as an assembly drawing is mapped by name. The [layer list tests][layerlist] check on `k10-one-resistor` that `purpose:AssemblyTop` draws exactly what `F.Fab` does. |
-| Keepouts, fabrication/courtyard graphics, paste-only pads | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
+| Keepouts | Read exactly | A conversion reads each rule area: its outline, copper layers, and settings. A package leaves it out with a note. |
+| Fabrication/courtyard graphics, paste-only pads | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
 | Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
 
 ## Component bodies
@@ -117,7 +118,7 @@ A [test][audit] fails when a board holds a token that has no row here.
 Code paths are in [`reader.rs`](../../crates/kicad-pcb/src/reader.rs) unless the
 row names another file. We found no kind of drawn item on these boards that we
 could read and do not: `dimension` and `image` are left out on purpose, as are
-keep-out zones and drawings on layers we do not draw.
+drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 
 ### Top level
 
@@ -149,7 +150,7 @@ keep-out zones and drawings on layers we do not draw.
 | `segment` | Read | `Reader::segment`. |
 | `arc` | Read | `Reader::track_arc`. |
 | `via` | Read | `Reader::via` and `layer_list::via_span`. |
-| `zone` | Read in part | `Reader::zone`: saved `filled_polygon` copper and its net. We do not recalculate fills, so the zone outline and fill settings are not used. Keep-out zones and zones with no saved fill are noted. |
+| `zone` | Read in part | `Reader::zone`: saved `filled_polygon` copper and its net. We do not recalculate fills, so the zone outline and fill settings are not used. A rule area is read as a keepout (`Reader::keepout`): one outline, copper layers, and the five settings; a package notes it instead. Zones with no saved fill are noted. |
 
 ### Inside a footprint
 

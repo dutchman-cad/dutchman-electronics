@@ -1,7 +1,7 @@
 //! We compare saved fills directly with our CC0 board files, without recalculating pours.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use board_model::{Contour, CopperItem, InputFormat, Segment, Severity};
+use board_model::{Contour, CopperItem, InputFormat, Segment};
 use kicad_pcb::{sexpr::Node, KiCad};
 use std::{fs, path::Path};
 
@@ -122,9 +122,7 @@ fn audit(kind: &str) {
             let read = KiCad.read(isolated.as_bytes()).unwrap();
             if kind == "keepout" {
                 assert!(read.board.copper.is_empty(), "{}", path.display());
-                assert!(read.notes.iter().any(
-                    |n| n.severity == Severity::Dropped && n.message.contains("keep-out zone")
-                ));
+                assert_eq!(read.board.keepouts.len(), 1, "{}", path.display());
                 continue;
             }
             let mut expected = Vec::new();
@@ -228,6 +226,6 @@ fn hatched_saved_fills_keep_every_hole() {
 }
 
 #[test]
-fn keepout_zones_are_not_copper_and_are_reported() {
+fn keepout_zones_are_not_copper_and_are_read_as_keepouts() {
     audit("keepout");
 }

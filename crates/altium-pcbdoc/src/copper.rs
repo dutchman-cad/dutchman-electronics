@@ -136,7 +136,9 @@
 //!   ticked. Byte 2 of the record body is 2 on the three ticked ones and 0 on every other track,
 //!   arc, fill, region and via of every test board; the ticked track also has 31 at byte 45, the
 //!   fill 31 at byte 46 and the region `KEEPOUTRESTRICTIONS=31` (Altium's default restrictions).
-//!   A keepout is a rule for placing and routing, not something that is made, so both kinds are
+//!   A keepout is a rule for placing and routing, not something that is made. A read that keeps
+//!   a design (`read_with_mechanical`) gives each one as a [`board_model::Keepout`] area, without
+//!   what it keeps out, which no board shows; other reads leave both kinds
 //!   left out, each kind with an Info note.
 //! - Mechanical layer kinds (`mech-layer-kinds`, one-resistor with four Component Layer Pairs
 //!   added in View Configuration): `/Board6/Data` has `LAYERnMECHKIND` for each typed mechanical
@@ -168,14 +170,15 @@
 //!   layer are not drawn. Bytes 39 to 54 are taken to be the 16 planes Altium offers.
 
 use board_model::{
-    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, LayerPurpose, Note, PadPaste, PadShape,
-    Point, Segment, Severity, Side, StackPosition,
+    Contour, CopperItem, Graphic, Hole, Keepout, Layer, LayerKind, LayerPurpose, Note, PadPaste,
+    PadShape, Point, Segment, Severity, Side, StackPosition,
 };
 
 pub(crate) mod layer_list;
 
 use crate::board::{OtherRegion, Properties};
 use crate::components::{Components, NameCopies};
+use crate::keepouts::{self, Area};
 use crate::layer_number::{self, INTERNAL_PLANES, MULTI_LAYER};
 
 /// Millimeters per internal unit (1/10000 mil).
@@ -369,6 +372,8 @@ pub(crate) struct CopperLayers {
     mapped: std::collections::BTreeMap<u8, usize>,
     /// Whether the objects on mechanical layers are read as drawings.
     mechanical: bool,
+    /// The keepout areas met so far, when the read keeps a design (see `mechanical`).
+    pub(crate) keepouts: Vec<Keepout>,
     pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
     /// layer byte, in mm.
@@ -595,6 +600,7 @@ impl CopperLayers {
             net_copies: NameCopies::default(),
             mapped: Default::default(),
             mechanical: false,
+            keepouts: Vec::new(),
             original_layers: Vec::new(),
             pull_backs,
             mech,
@@ -964,6 +970,10 @@ struct Skipped {
     keepout_layer: usize,
     /// Items on a copper layer with the Keepout box ticked, by layer name.
     keepouts: std::collections::BTreeMap<String, usize>,
+    /// Keepouts that a design read kept as areas.
+    keepout_areas: usize,
+    /// Keepouts that a design read could not give as an area.
+    keepout_no_area: usize,
 }
 
 impl Skipped {
@@ -976,22 +986,67 @@ impl Skipped {
         true
     }
 
-    /// Counts and skips a keepout: an item on the Keep-Out layer, or one on a copper layer with
-    /// the Keepout box ticked (byte [`KEEPOUT_AT`] of `body`).
-    fn keepout(&mut self, layers: &CopperLayers, number: u8, body: &[u8]) -> bool {
-        if number == layer_number::KEEPOUT_NUMBER {
+    /// Skips a keepout: an item on the Keep-Out layer, or one on a copper layer whose Keepout
+    /// box is ticked (`flagged`). A read that keeps a design also keeps its `area`; a read for a
+    /// finished board only counts it. Returns false when the item is not a keepout.
+    ///
+    /// What the area keeps out is not stated by any test board, so no setting is filled in. No
+    /// board shows which layers the Keep-Out layer stands for either, so an area from it names
+    /// no layer.
+    fn keepout(
+        &mut self,
+        layers: &mut CopperLayers,
+        number: u8,
+        flagged: bool,
+        area: impl FnOnce() -> Option<Area>,
+    ) -> bool {
+        let on_layer = number == layer_number::KEEPOUT_NUMBER;
+        let copper = layers.copper_index(number);
+        if !on_layer && !(flagged && copper.is_some()) {
+            return false;
+        }
+        if layers.mechanical {
+            match area() {
+                Some((contour, holes)) => {
+                    layers.keepouts.push(Keepout {
+                        contour,
+                        holes,
+                        layers: copper.filter(|_| !on_layer).into_iter().collect(),
+                        ..Keepout::default()
+                    });
+                    self.keepout_areas += 1;
+                }
+                None => self.keepout_no_area += 1,
+            }
+        } else if on_layer {
             self.keepout_layer += 1;
-            return true;
-        }
-        if body.get(KEEPOUT_AT) == Some(&KEEPOUT) && layers.copper_index(number).is_some() {
+        } else {
             *self.keepouts.entry(layers.name(number)).or_default() += 1;
-            return true;
         }
-        false
+        true
     }
 
     fn into_notes(self, what: &str, notes: &mut Vec<Note>) {
         keepout_notes(what, self.keepout_layer, self.keepouts, notes);
+        if self.keepout_areas > 0 {
+            notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "{} {what} that are keepouts read as keepout areas, not copper; Altium's \
+                     settings for what they keep out are not read",
+                    self.keepout_areas
+                ),
+            });
+        }
+        if self.keepout_no_area > 0 {
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: format!(
+                    "{} keepout {what} left out: not a closed area that we can give exactly",
+                    self.keepout_no_area
+                ),
+            });
+        }
         for (layer, count) in self.on_plane {
             notes.push(if self.plane_lines {
                 Note {
@@ -1117,7 +1172,11 @@ pub(crate) fn tracks(
             skipped.unnamed_net += 1;
             None
         });
-        if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
+        let flagged = body.get(KEEPOUT_AT) == Some(&KEEPOUT);
+        if skipped.keepout(layers, layer_number, flagged, || {
+            keepouts::track(from, to, width)
+        }) || skipped.on_plane(layers, layer_number)
+        {
             continue;
         }
         if let Some(layer) = layers.copper_index(layer_number) {
@@ -1705,7 +1764,11 @@ pub(crate) fn arcs(
             skipped.unnamed_net += 1;
             None
         });
-        if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
+        let flagged = body.get(KEEPOUT_AT) == Some(&KEEPOUT);
+        if skipped.keepout(layers, layer_number, flagged, || {
+            keepouts::arc(center, radius, start_deg, end_deg, width)
+        }) || skipped.on_plane(layers, layer_number)
+        {
             continue;
         }
         if let Some(side) = layers.mask_side(layer_number) {
@@ -1878,9 +1941,6 @@ pub(crate) fn fills(
             skipped.unnamed_net += 1;
             None
         });
-        if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
-            continue;
-        }
         let center = Point {
             x: (a.x + b.x) / 2.0,
             y: (a.y + b.y) / 2.0,
@@ -1891,6 +1951,13 @@ pub(crate) fn fills(
             y: center.y + (p.x - center.x) * sin + (p.y - center.y) * cos,
         };
         let corners = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }].map(turn);
+        let flagged = body.get(KEEPOUT_AT) == Some(&KEEPOUT);
+        if skipped.keepout(layers, layer_number, flagged, || {
+            Some((closed(&corners), Vec::new()))
+        }) || skipped.on_plane(layers, layer_number)
+        {
+            continue;
+        }
         if layers.copper_index(layer_number).is_none() {
             skipped.with_net += usize::from(net.is_some());
         }
@@ -1947,18 +2014,16 @@ pub(crate) fn regions(
     let mut unresolved_nets = 0usize;
     let mut not_copper: std::collections::BTreeMap<String, usize> = Default::default();
     let mut on_paste = std::collections::BTreeMap::<String, usize>::new();
-    let (mut keepout_layer, mut keepouts) = (0usize, std::collections::BTreeMap::new());
+    let mut skipped = Skipped::default();
     for (n, region) in others.iter().enumerate() {
         if used_by_pads.contains(&n) {
             continue;
         }
         let layer = layers.copper_index(region.layer);
-        if region.layer == layer_number::KEEPOUT_NUMBER {
-            keepout_layer += 1;
-            continue;
-        }
-        if region.keepout && layer.is_some() {
-            *keepouts.entry(layers.name(region.layer)).or_default() += 1;
+        if skipped.keepout(layers, region.layer, region.keepout, || {
+            (region.kind.as_deref().map(str::trim) == Some("0"))
+                .then(|| (region.contour.clone(), region.holes.clone()))
+        }) {
             continue;
         }
         match (layer, region.kind.as_deref().map(str::trim)) {
@@ -2043,7 +2108,7 @@ pub(crate) fn regions(
             ),
         });
     }
-    keepout_notes("region(s)", keepout_layer, keepouts, notes);
+    skipped.into_notes("region(s)", notes);
     // `paste`: a solid region on Top Paste is an opening in the paste stencil.
     for (layer, count) in on_paste {
         notes.push(Note {

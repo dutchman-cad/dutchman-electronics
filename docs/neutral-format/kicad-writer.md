@@ -266,9 +266,13 @@ An unknown value is left out with a note. `hatch edge 0.5` is how KiCad draws th
 boundary on the screen; it is our display choice, as all our boards have it, and not a
 design value. The tests read `copper-areas.json` back and compare the net, layer, and
 area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). Tests with
-round holes and rounded edges change that example and compare areas worked out by hand. The reader
-only counts keepouts, so we check the corners and layer of the rule area in the parsed
-file. Opening the output in KiCad remains to verify.
+round holes and rounded edges change that example and compare areas worked out by hand. Our
+reader gives rule areas as keepouts, so a KiCad keepout comes back with its layers, corners, and
+settings.
+
+A keepout from a board file goes in the neutral document only when the file states at least one
+layer and at least one thing it keeps out. An Altium keepout states neither what it keeps out nor,
+on the Keep-Out layer, its copper layers, as far as our boards show, so it is a note.
 
 ## Pads, mask, and holes
 
