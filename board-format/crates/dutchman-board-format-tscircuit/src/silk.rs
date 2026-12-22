@@ -1,10 +1,27 @@
 //! Silkscreen drawings, from the vendored `pcb_silkscreen_line.ts`, `pcb_silkscreen_path.ts`,
-//! `pcb_silkscreen_circle.ts`, and `pcb_silkscreen_rect.ts`.
+//! `pcb_silkscreen_circle.ts`, and `pcb_silkscreen_rect.ts`. None of them has a field for a hole,
+//! so a filled area with holes becomes filled rectangles that share their sides.
 use super::growth::Growth;
 use super::{arc_points, extras, full_circle, layer, loss, polygon, serialized, SAME_POINT};
-use dutchman_board_core::{Note, Refusal, RefusalKind, WorkMeter};
+use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::json;
+
+/// The most corners of a filled area with holes that we cut into rectangles.
+const MOST_CORNERS: usize = 2_000;
+/// The most rectangles that one filled area with holes becomes.
+const MOST_RECTANGLES: usize = 1_024;
+
+const STROKED: &str = "A filled area with holes and a stroke was left out: we write the fill \
+    of an area with holes only when it has no stroke";
+const NOT_SQUARE: &str = "Circuit JSON fills only rectangles and circles, and neither has a hole. \
+    Rectangles cover an area exactly only when all its edges are straight and parallel or square \
+    to one another, so this filled area with holes was left out";
+const TOO_LARGE: &str = "A filled area with holes was left out: it has more than 2,000 corners, \
+    or needs more than 1,024 rectangles";
+const UNJOINED: &str = "A filled area with holes was left out: we cannot join its contours into \
+    pieces of material";
+const EMPTY: &str = "A filled area was left out: its holes leave nothing of it to fill";
 
 /// Writes the drawings of the silkscreen layers. A drawing on another layer gets a note.
 pub(super) fn graphics(
@@ -25,9 +42,24 @@ pub(super) fn graphics(
         let side = layer(b, &g.layer).filter(|_| silk);
         let owner = parts.of(g.owner.as_ref());
         let start = out.len();
-        let lost = match side {
-            Some(side) => graphic(g, side, &path, out, notes, work, growth)?,
-            None => None,
+        let holed = match &g.geometry {
+            GraphicGeometry::Area { region } if g.filled == Some(true) => {
+                Some(region).filter(|r| !r.holes.is_empty())
+            }
+            _ => None,
+        };
+        let lost = match (side, holed) {
+            (Some(side), Some(region)) => {
+                if let Some(why) = around_holes(g, region, side, &path, out, work)? {
+                    notes.push(
+                        Note::new("target.feature_dropped", Stage::Encode, why).with_path(&path),
+                    );
+                    continue;
+                }
+                Some(Vec::new())
+            }
+            (Some(side), None) => graphic(g, side, &path, out, notes, work, growth)?,
+            (None, _) => None,
         };
         let Some(lost) = lost else {
             loss(notes, &path);
@@ -100,6 +132,163 @@ fn rectangle(corners: &[Point]) -> Option<Rectangle> {
         height,
         turn: Some((b.y - a.y).atan2(b.x - a.x).to_degrees()),
     })
+}
+
+/// Writes a filled area with holes as filled rectangles without a stroke. Returns why nothing was
+/// written, or `None` when the rectangles are written.
+fn around_holes(
+    g: &Graphic,
+    region: &Region,
+    l: &str,
+    path: &str,
+    out: &mut Vec<serde_json::Value>,
+    work: &mut WorkMeter,
+) -> Result<Option<&'static str>, Refusal> {
+    if g.stroke.as_ref().is_some_and(|s| s.width > 0.0) {
+        return Ok(Some(STROKED));
+    }
+    let paths: Vec<_> = std::iter::once(&region.outer)
+        .chain(&region.holes)
+        .collect();
+    let corners = paths
+        .iter()
+        .fold(0usize, |sum, p| sum.saturating_add(p.len()));
+    if corners > MOST_CORNERS {
+        return Ok(Some(TOO_LARGE));
+    }
+    work.spend(corners as u64)?;
+    let Some(mut contours) = paths
+        .iter()
+        .map(|p| polygon(p))
+        .collect::<Option<Vec<Vec<Point>>>>()
+    else {
+        return Ok(Some(NOT_SQUARE));
+    };
+    // The turn of the first edge, from -45 to 45 degrees. All edges must go with it or across it.
+    let first = contours.first().and_then(|outer| {
+        let mut ends = outer.iter().zip(outer.iter().skip(1));
+        ends.find(|(a, b)| a.distance(**b) > SAME_POINT)
+    });
+    let Some((a, b)) = first else {
+        return Ok(Some(NOT_SQUARE));
+    };
+    let angle = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+    let mut turn = angle - 90.0 * (angle / 90.0).round();
+    if turn.abs() <= 1e-9 {
+        turn = 0.0;
+    } else {
+        for point in contours.iter_mut().flatten() {
+            *point = turned(*point, -turn);
+        }
+    }
+    let square = contours.iter().all(|c| {
+        let mut ends = c.iter().zip(c.iter().cycle().skip(1));
+        ends.all(|(a, b)| (a.x - b.x).abs() <= SAME_POINT || (a.y - b.y).abs() <= SAME_POINT)
+    });
+    if !square {
+        return Ok(Some(NOT_SQUARE));
+    }
+    let Some(pieces) = merge_contours(&contours, region.fill_rule, work)? else {
+        return Ok(Some(UNJOINED));
+    };
+    let mut boxes = Vec::new();
+    for piece in &pieces {
+        let rings: Vec<&[Point]> = std::iter::once(&piece.outer)
+            .chain(&piece.holes)
+            .filter_map(|ring| match ring {
+                MergedRing::Input(i) => contours.get(*i).map(Vec::as_slice),
+                MergedRing::Traced(points) => Some(points.as_slice()),
+            })
+            .collect();
+        if !cut(&rings, &mut boxes, work)? {
+            return Ok(Some(TOO_LARGE));
+        }
+    }
+    if boxes.is_empty() {
+        return Ok(Some(EMPTY));
+    }
+    for (i, [left, bottom, right, top]) in boxes.into_iter().enumerate() {
+        let middle = Point::new((left + right) / 2.0, (bottom + top) / 2.0);
+        let center = if turn == 0.0 {
+            middle
+        } else {
+            turned(middle, turn)
+        };
+        let mut e = json!({"type":"pcb_silkscreen_rect","pcb_silkscreen_rect_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"center":center,"width":right - left,"height":top - bottom,"stroke_width":0.0,"has_stroke":false,"is_filled":true});
+        if let Some(fields) = e.as_object_mut().filter(|_| turn != 0.0) {
+            fields.insert("ccw_rotation".into(), json!(turn));
+        }
+        out.push(e);
+    }
+    Ok(None)
+}
+
+/// A point turned around the origin, counterclockwise.
+fn turned(p: Point, degrees: f64) -> Point {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    Point::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos)
+}
+
+/// Cuts one piece of material, with level and plumb edges only, at the height of every corner,
+/// and adds the rectangles as `[left, bottom, right, top]`. Rectangles with the same sides that
+/// lie on one another are one. `false` when there are too many.
+fn cut(
+    rings: &[&[Point]],
+    boxes: &mut Vec<[f64; 4]>,
+    work: &mut WorkMeter,
+) -> Result<bool, Refusal> {
+    let mut levels: Vec<f64> = rings.iter().flat_map(|r| r.iter()).map(|p| p.y).collect();
+    levels.sort_by(f64::total_cmp);
+    levels.dedup_by(|a, b| (*a - *b).abs() <= SAME_POINT);
+    // Each plumb edge, as its place and its lower and upper end.
+    let mut sides = Vec::new();
+    for ring in rings {
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            if (a.y - b.y).abs() > SAME_POINT && (a.x - b.x).abs() < (a.y - b.y).abs() {
+                sides.push((a.x, a.y.min(b.y), a.y.max(b.y)));
+            }
+        }
+    }
+    // The rectangles that reach the level we are at, and may go on.
+    let mut open: Vec<[f64; 4]> = Vec::new();
+    for (&bottom, &top) in levels.iter().zip(levels.iter().skip(1)) {
+        work.spend(sides.len() as u64 + 1)?;
+        let middle = (bottom + top) / 2.0;
+        let mut at: Vec<f64> = sides
+            .iter()
+            .filter(|(_, low, high)| *low < middle && middle < *high)
+            .map(|side| side.0)
+            .collect();
+        at.sort_by(f64::total_cmp);
+        let mut next = Vec::new();
+        // Material lies between the first and second side, the third and fourth, and so on.
+        for pair in at.chunks_exact(2) {
+            let &[left, right] = pair else {
+                continue;
+            };
+            if right - left <= SAME_POINT {
+                continue;
+            }
+            work.spend(open.len() as u64 + 1)?;
+            let same = |r: &[f64; 4]| {
+                (r[0] - left).abs() <= SAME_POINT && (r[2] - right).abs() <= SAME_POINT
+            };
+            next.push(match open.iter().position(same) {
+                Some(i) => {
+                    let [x0, y0, x1, _] = open.swap_remove(i);
+                    [x0, y0, x1, top]
+                }
+                None => [left, bottom, right, top],
+            });
+        }
+        boxes.append(&mut open);
+        open = next;
+        if boxes.len().saturating_add(open.len()) > MOST_RECTANGLES {
+            return Ok(false);
+        }
+    }
+    boxes.append(&mut open);
+    Ok(true)
 }
 
 /// Writes one drawing. Returns the fields that are left out of what was written, or `None` when

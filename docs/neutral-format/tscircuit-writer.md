@@ -106,7 +106,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, and visibility |
-| Silk graphics | Straight path runs, rectangular areas at any turn, complete circles, and circular arcs as chords | Other curves, areas with holes, the fill of other areas, and stroke styles other than solid |
+| Silk graphics | Straight path runs, rectangular areas at any turn, filled areas with holes and square corners, complete circles, and circular arcs as chords | Other curves, other areas with holes, the fill of other areas, and stroke styles other than solid |
 
 We preserve a single straight silk segment as a line for compatibility. Longer
 straight paths become individual path runs so disconnected segments never gain
@@ -374,7 +374,17 @@ So this is what we write:
 | Filled and stroked area of another shape | Its strokes | At `filled` |
 | Filled area of another shape, without a stroke | Nothing | At the drawing |
 | Stroked area that does not say whether it is filled | Its strokes | At `filled` |
-| Area with holes | Nothing | At the drawing |
+| Filled area with holes, without a stroke, whose edges are straight and all parallel or square to one another | Filled rectangles without a stroke that share their sides | None |
+| Any other area with holes | Nothing | At the drawing |
+
+No vendored silkscreen element has a field for a hole, and only the rectangle and the circle have a
+fill, so a filled area with holes can only be filled pieces that are rectangles. We join holes that
+touch or overlap, turn the area so that its edges are level and plumb, cut it at the height of each
+corner, and join rectangles with the same left and right sides that lie on one another. The
+rectangles cover the area exactly. `has_stroke` is false, so no line is drawn between them.
+An area with a slanted or curved edge, such as the outline of most letters and logos, cannot be
+covered this way, and its note says so. We also leave out an area that has more than 2,000 corners
+or needs more than 1,024 rectangles.
 
 We do not draw the edge of a filled area in place of its fill. An edge needs a stroke width, and the
 drawing states none, so every width would be our invention. A width of zero is no way out either:

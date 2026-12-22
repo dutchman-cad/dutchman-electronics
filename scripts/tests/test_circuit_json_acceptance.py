@@ -655,6 +655,42 @@ class SilkscreenTests(unittest.TestCase):
         elements += [e for e in elements if e['type'] == 'pcb_silkscreen_rect']
         self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
 
+    def holed(self):
+        """A square of 10 mm with a square hole of 6 mm, and the four rectangles around it."""
+        board, elements = self.fixture()
+        board['board']['graphics'].append({'Area': {
+            'layer': 4, 'contour': lines(corners(0, 30, 10, 40)),
+            'holes': [lines(corners(2, 32, 8, 38))], 'owner': None}})
+
+        def rect(x, y, width, height):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': width, 'height': height, 'stroke_width': 0, 'is_filled': True,
+                    'has_stroke': False}
+        around = [rect(5, 31, 10, 2), rect(1, 35, 2, 6), rect(9, 35, 2, 6), rect(5, 39, 10, 2)]
+        return board, elements, around, rect
+
+    def test_rectangles_around_a_hole_are_the_area(self):
+        board, elements, around, _ = self.holed()
+        found = self.silk(board, elements + around, self.DRAWN + '0')
+        self.assertEqual((found['result'], found['compared']), ('noted', 8), found)
+        self.assertEqual(found['noted'], ['area on top at (10, 21.5) is missing or different'])
+
+    def test_a_filled_hole_is_wrong(self):
+        board, elements, around, rect = self.holed()
+        for name, drawn in (('one square', [rect(5, 35, 10, 10)]),
+                            ('a filled hole', around + [rect(5, 35, 6, 6)])):
+            with self.subTest(name):
+                found = self.silk(board, elements + drawn, self.DRAWN + '0')
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_missing_area_with_a_hole_needs_its_note(self):
+        board, elements, around, _ = self.holed()
+        for drawn in ([], around[:3]):
+            found = self.silk(board, elements + drawn, self.DRAWN + '0')
+            self.assertEqual(found['result'], 'wrong', found)
+        found = self.silk(board, elements, self.DRAWN + '0', self.DRAWN + '7')
+        self.assertEqual(found['result'], 'noted', found)
+
     def test_a_path_written_in_part_names_the_missing_piece(self):
         board, elements = self.fixture()
         corner = {'segments': lines([(1, 5), (4, 5), (4, 7)])['segments'][:2]}

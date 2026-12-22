@@ -1512,7 +1512,9 @@ def compare_silk(source, texts, elements, notes):
             extra = [area for area in extra if not any(area is part for part in parts)]
             shapes = [c for part in parts for c in drawing(part['shape'])]
             bare = uncovered([item['area'], *([c] for c in shapes)], 1)[0]
-            if (len(parts) > 1 and bare <= length_of(item['area']) * TOLERANCE + CROSSING
+            # One drawing with no hole cannot stand for an area with holes unless it covers
+            # exactly what the holes leave.
+            if ((len(parts) > 1 or len(item['area']) > 1) and bare <= length_of(item['area']) * TOLERANCE + CROSSING
                     and not off_edge([p for c in item['area'] for p in c], shapes,
                                      TOLERANCE + CHORDS)):
                 for part in parts:
