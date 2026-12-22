@@ -17,6 +17,8 @@ pub(super) const INNER: [&str; 8] = [
 const MAX_TURN: f64 = 90.0;
 /// Chords for one curve when we test whether two contours cross.
 const CROSSING_SAMPLES: usize = 64;
+/// The most chords of one region that we join.
+const MOST_CHORDS: f64 = 1_000_000.0;
 
 /// A layer ID and its name in the target.
 pub(super) type Named<'a> = (&'a str, &'static str);
@@ -338,6 +340,130 @@ fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>
     Ok(Some(json!({"vertices":vertices})))
 }
 
+/// The pours of one region: the region itself, or the pieces of its copper.
+struct Shapes {
+    elements: Vec<Value>,
+    /// Whether crossing contours were joined, so the pours do not follow them one by one.
+    joined: bool,
+    /// The largest distance of a written chord from its arc.
+    deviation: Option<f64>,
+}
+
+fn pours_of(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Refusal> {
+    let Some(element) = pour(region, work)? else {
+        return Ok(None);
+    };
+    // Rings that cross have no single meaning, so we join them first.
+    if !region.holes.is_empty() && contours_cross(region, work)? {
+        return joined(region, work);
+    }
+    Ok(Some(Shapes {
+        elements: vec![element],
+        joined: false,
+        deviation: None,
+    }))
+}
+
+/// A closed contour as a polygon, and how far its chords lie from its arcs. The chords of one
+/// contour change its area by less than 0.001 mm2.
+fn chords(
+    path: &[CurveUse],
+    work: &mut WorkMeter,
+) -> Result<Option<(Vec<Point>, Option<f64>)>, Refusal> {
+    let turn = |used: &CurveUse| {
+        let (a, b) = used.effective_interval()?;
+        match used.curve {
+            Curve::Arc { radius, sweep, .. } => Some(Some((radius, (sweep * (b - a)).abs()))),
+            Curve::Circle { radius, .. } => Some(Some((radius, (360.0 * (b - a)).abs()))),
+            Curve::Line { .. } => Some(None),
+            _ => None,
+        }
+    };
+    let length: f64 = path
+        .iter()
+        .filter_map(|used| turn(used).flatten())
+        .map(|(radius, sweep)| radius * sweep.to_radians())
+        .sum();
+    let sagitta = (0.0012 / length.max(SAME_POINT)).clamp(1e-7, 0.0002);
+    let mut points: Vec<Point> = Vec::new();
+    let mut deviation: Option<f64> = None;
+    for used in path {
+        let Some(turn) = turn(used) else {
+            return Ok(None);
+        };
+        let count = turn.map_or(1.0, |(radius, sweep)| {
+            let step = 2.0 * (1.0 - sagitta / radius).max(0.0).acos();
+            (sweep / step.to_degrees().min(45.0)).ceil().max(1.0)
+        });
+        if !count.is_finite() || count > MOST_CHORDS {
+            return Ok(None);
+        }
+        work.spend(count as u64)?;
+        if let Some((radius, sweep)) = turn {
+            let quarter = (sweep / count / 4.0).to_radians().sin();
+            let away = 2.0 * radius * quarter * quarter;
+            deviation = Some(deviation.map_or(away, |d| d.max(away)));
+        }
+        for p in used.sample(count as usize) {
+            if points.last().is_none_or(|l| l.distance(p) > SAME_POINT) {
+                points.push(p);
+            }
+        }
+    }
+    if points.len() > 1
+        && matches!((points.first(), points.last()), (Some(a), Some(b)) if a.distance(*b) <= SAME_POINT)
+    {
+        points.pop();
+    }
+    Ok(Some((points, deviation)))
+}
+
+/// The pieces of the copper of a region whose contours cross.
+fn joined(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Refusal> {
+    let mut contours = Vec::with_capacity(region.holes.len() + 1);
+    let mut deviation: Option<f64> = None;
+    let mut total = 0usize;
+    for path in std::iter::once(&region.outer).chain(&region.holes) {
+        let Some((points, away)) = chords(path, work)? else {
+            return Ok(None);
+        };
+        total = total.saturating_add(points.len());
+        if total as f64 > MOST_CHORDS {
+            return Ok(None);
+        }
+        deviation = away.map_or(deviation, |a| Some(deviation.map_or(a, |d| d.max(a))));
+        contours.push(points);
+    }
+    let Some(pieces) = merge_contours(&contours, None, work)? else {
+        return Ok(None);
+    };
+    let points = |ring: &MergedRing| match ring {
+        MergedRing::Input(i) => contours.get(*i).cloned().unwrap_or_default(),
+        MergedRing::Traced(points) => points.clone(),
+    };
+    let elements: Vec<Value> = pieces
+        .iter()
+        .map(|piece| {
+            let outer = points(&piece.outer);
+            if piece.holes.is_empty() {
+                return json!({"type":"pcb_copper_pour","shape":"polygon","points":outer});
+            }
+            // The target wants outer rings clockwise and inner rings counterclockwise.
+            let ring = |mut points: Vec<Point>| {
+                points.reverse();
+                json!({"vertices":points})
+            };
+            let inner: Vec<Value> = piece.holes.iter().map(|h| ring(points(h))).collect();
+            json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":ring(outer),"inner_rings":inner}})
+        })
+        .collect();
+    Ok((!elements.is_empty()).then_some(Shapes {
+        elements,
+        joined: true,
+        deviation,
+    }))
+}
+
 /// The shape fields of a pour: a polygon for straight edges without holes, else a boundary
 /// representation. `None` when the definitions have no exact form for the region.
 fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
@@ -361,10 +487,6 @@ fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal>
             return Ok(None);
         };
         inner.push(hole);
-    }
-    // Rings that cross have no single meaning, so we do not write them.
-    if !region.holes.is_empty() && contours_cross(region, work)? {
-        return Ok(None);
     }
     Ok(Some(
         json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":outer,"inner_rings":inner}}),
@@ -421,31 +543,60 @@ pub(super) fn pours(
                      id: String,
                      layer: &str,
                      net: &NetRef,
-                     growth: &mut Growth|
+                     growth: &mut Growth,
+                     notes: &mut Vec<Note>|
      -> Result<bool, Refusal> {
         let Some(name) = copper.name(layer) else {
             return Ok(false);
         };
-        let Some(mut element) = pour(region, work)? else {
+        let Some(shapes) = pours_of(region, work)? else {
             return Ok(false);
         };
-        set(&mut element, "pcb_copper_pour_id", json!(id));
-        set(&mut element, "layer", json!(name));
-        if let NetRef::Net { id } = net {
-            set(
-                &mut element,
-                "source_net_id",
-                json!(format!("{bid}/nets/{id}")),
+        if shapes.joined {
+            let message = "Contours that cross are joined; the copper is written as its pieces";
+            notes.push(
+                Note::new("target.intent_flattened", Stage::Encode, message).with_path(id.as_str()),
             );
+            if let Some(deviation) = shapes.deviation {
+                let message = "Circular arcs are written as chords where contours are joined";
+                let mut note = Note::new("geometry.approximated", Stage::Encode, message)
+                    .with_path(id.as_str());
+                note.method = Some("Uniform angular chords".into());
+                note.error_bound = Some((deviation * 1e6).ceil() / 1e6);
+                notes.push(note);
+            }
         }
-        out.push(element);
-        growth.elements(out)?;
+        for (k, mut element) in shapes.elements.into_iter().enumerate() {
+            let piece = if k == 0 {
+                id.clone()
+            } else {
+                format!("{id}/{k}")
+            };
+            set(&mut element, "pcb_copper_pour_id", json!(piece));
+            set(&mut element, "layer", json!(name));
+            if let NetRef::Net { id } = net {
+                set(
+                    &mut element,
+                    "source_net_id",
+                    json!(format!("{bid}/nets/{id}")),
+                );
+            }
+            out.push(element);
+            growth.elements(out)?;
+        }
         Ok(true)
     };
     for (id, c) in &copper.board.copper_regions {
         let path = format!("/boards/{bid}/copper_regions/{id}");
         for (i, region) in c.regions.iter().enumerate() {
-            if !write(region, format!("{path}/{i}"), &c.layer, &c.net, growth)? {
+            if !write(
+                region,
+                format!("{path}/{i}"),
+                &c.layer,
+                &c.net,
+                growth,
+                notes,
+            )? {
                 loss(notes, &path);
                 growth.report(notes)?;
             }
@@ -474,7 +625,7 @@ pub(super) fn pours(
                 };
                 for (i, region) in regions.iter().enumerate() {
                     let part = format!("{place}/{i}");
-                    if write(region, part.clone(), layer, &zone.net, growth)? {
+                    if write(region, part.clone(), layer, &zone.net, growth, notes)? {
                         written = true;
                     } else {
                         loss(notes, &part);

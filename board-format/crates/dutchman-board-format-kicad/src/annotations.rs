@@ -1,6 +1,6 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
-use super::copper_areas::{filled_graphic, points, ring, Arcs};
+use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
 use super::pad_shapes::{num, one_turn};
 use super::{curve, fit, point, quoted};
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
@@ -40,7 +40,7 @@ const OUTSIDE: &str = "Outside the KiCad board writer envelope";
 const NO_LAYER: &str = "The layer has no KiCad layer that keeps its kind and side";
 const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
 const SHAPE: &str =
-    "A drawing is written with a known stroke width and with lines, circular arcs, and circles";
+    "A drawing is written with a known stroke width and with lines, circular arcs, and circles, and a filled area only when there is not too much to join";
 
 /// The first line of the physical stack, and what follows its last sheet.
 const STACK_START: &str = "(setup (stackup\n";
@@ -569,37 +569,43 @@ impl<'a> Writer<'a> {
         // Each unfinished shape with its stroke width and whether it is filled.
         let mut shapes: Vec<(String, f64, bool)> = Vec::new();
         let mut bridged = false;
-        let supported = match &graphic.geometry {
-            GraphicGeometry::Path { path: open } => {
-                let placed = local.map_or_else(|| Some(open.clone()), |l| l.path(open));
-                stroked(placed.iter(), width, &mut shapes)
-            }
-            GraphicGeometry::Area { region } => {
-                let placed = local.map_or_else(|| Some(region.clone()), |l| l.region(region));
-                match placed {
-                    None => false,
-                    Some(region) if graphic.filled != Some(true) => {
-                        stroked(contours(&region), width, &mut shapes)
-                    }
-                    Some(region) if region.holes.is_empty() => match filled_graphic(&region) {
-                        Some(shape) => {
-                            shapes.push((shape, width.unwrap_or(0.0), true));
-                            true
-                        }
-                        None => false,
-                    },
-                    Some(region) => match ring(&region, Arcs::Exact, &mut self.meter)? {
-                        Some(ring) => {
-                            bridged = true;
-                            // A stroke along the bridges would be extra ink, so it is separate.
-                            shapes.push((format!("(gr_poly {}", points(&ring.corners)), 0.0, true));
-                            width.is_none() || stroked(contours(&region), width, &mut shapes)
-                        }
-                        None => false,
-                    },
+        let supported =
+            match &graphic.geometry {
+                GraphicGeometry::Path { path: open } => {
+                    let placed = local.map_or_else(|| Some(open.clone()), |l| l.path(open));
+                    stroked(placed.iter(), width, &mut shapes)
                 }
-            }
-        };
+                GraphicGeometry::Area { region } => {
+                    let placed = local.map_or_else(|| Some(region.clone()), |l| l.region(region));
+                    match placed {
+                        None => false,
+                        Some(region) if graphic.filled != Some(true) => {
+                            stroked(contours(&region), width, &mut shapes)
+                        }
+                        Some(region) if region.holes.is_empty() && region.fill_rule.is_none() => {
+                            match filled_graphic(&region) {
+                                Some(shape) => {
+                                    shapes.push((shape, width.unwrap_or(0.0), true));
+                                    true
+                                }
+                                None => false,
+                            }
+                        }
+                        Some(region) => match rings(&region, Arcs::Exact, &mut self.meter)? {
+                            Some(found) => {
+                                bridged = !region.holes.is_empty();
+                                joined_notes(notes, &format!("{path}/geometry/region"), &found);
+                                // A stroke along the bridges would be extra ink, so it is separate.
+                                shapes.extend(found.rings.iter().map(|r| {
+                                    (format!("(gr_poly {}", points(&r.corners)), 0.0, true)
+                                }));
+                                width.is_none() || stroked(contours(&region), width, &mut shapes)
+                            }
+                            None => false,
+                        },
+                    }
+                }
+            };
         if !supported {
             dropped(notes, path, SHAPE);
             return Ok(());
