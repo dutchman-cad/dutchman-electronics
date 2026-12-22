@@ -113,6 +113,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
 | `crates/gerber/src/assemble.rs:1561` | the set has no drill file in Gerber form: the holes are as the drill files give them, so a square hole is read as a round one |
+| `crates/tscircuit-json/src/via_span.rs:8` | {count} drill layer pairs of vias that name no span on this board (the vias are read as through) |
 
 ## Unsupported records
 

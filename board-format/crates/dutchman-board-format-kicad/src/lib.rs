@@ -5,6 +5,8 @@ use serde_json::Value;
 
 mod annotations;
 mod copper_areas;
+mod fit;
+mod mask_settings;
 mod pad_shapes;
 mod project;
 pub use project::{combine_notes, encode_project};
@@ -85,9 +87,12 @@ fn curve(c: &CurveUse) -> Option<Vec<String>> {
     }
 }
 
+/// The most copper layers a KiCad board has: `F.Cu`, `In1.Cu` to `In30.Cu`, and `B.Cu`.
+const MAX_COPPER_LAYERS: usize = 32;
+
 /// The copper layers in physical order, as layer ID and KiCad name. Empty unless the strata name
-/// two or four copper layers from top to bottom. Layer order comes from physical strata, never
-/// from map key order, and does not need their thicknesses.
+/// an even number of different copper layers, at most 32, from top to bottom. Layer order comes
+/// from physical strata, never from map key order, and does not need their thicknesses.
 fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
     use dutchman_board_model::{LayerKind, Side};
     let copper: Vec<_> = board
@@ -109,7 +114,11 @@ fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
                 _ => Side::Internal,
             }
     });
-    if !ordered || !matches!(copper.len(), 2 | 4) {
+    let distinct: std::collections::BTreeSet<_> = copper.iter().map(|(id, _)| id).collect();
+    // KiCad refuses a board with an odd number of copper layers.
+    let countable =
+        copper.len().is_multiple_of(2) && (2..=MAX_COPPER_LAYERS).contains(&copper.len());
+    if !ordered || !countable || distinct.len() != copper.len() {
         return Vec::new();
     }
     copper
@@ -146,6 +155,7 @@ fn stack(
     let mut names = std::collections::BTreeMap::new();
     out.push_str("(layers ");
     for (i, (id, name)) in copper.iter().enumerate() {
+        // Copper has the even numbers: F.Cu 0, B.Cu 2, In1.Cu 4, In2.Cu 6, up to In30.Cu 62.
         let number = match i {
             0 => 0,
             i if i + 1 == copper.len() => 2,
@@ -219,6 +229,27 @@ fn quoted(text: &str) -> String {
     )
 }
 
+/// The net token of a track or a via. KiCad 10.0.9 saves copper without a net with an empty name;
+/// it has no other form for a net that is not known, so that state gets a note at `net`. `None`
+/// when the board does not have the net.
+fn net_token(
+    board: &dutchman_board_model::Board,
+    net: &dutchman_board_model::NetRef,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Option<String> {
+    use dutchman_board_model::NetRef;
+    let name = match net {
+        NetRef::Net { id } => board.nets.get(id)?.net_name.as_str(),
+        NetRef::Unconnected => "",
+        NetRef::Unknown => {
+            dropped(notes, &format!("{path}/net"));
+            ""
+        }
+    };
+    Some(format!(" (net {})", quoted(name)))
+}
+
 fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
@@ -226,7 +257,7 @@ fn routes(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    use dutchman_board_model::{LayerKind, NetRef, Side, Width};
+    use dutchman_board_model::{LayerKind, Side, Width};
     // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
     // refuses a file with a `net` line of its own.
     for (id, route) in &board.routes {
@@ -244,15 +275,7 @@ fn routes(
                 .map(|(_, name)| name.clone()),
             _ => None,
         });
-        let net = match &route.net {
-            NetRef::Net { id } => board
-                .nets
-                .get(id)
-                .map(|n| format!(" (net {})", quoted(&n.net_name))),
-            // Unknown and deliberately unconnected are distinct neutral states.
-            _ => None,
-        };
-        let (Some(name), Some(net), Width::Fixed { width }) = (name, net, &route.width) else {
+        let (Some(name), Width::Fixed { width }) = (name, &route.width) else {
             dropped(notes, &field);
             continue;
         };
@@ -273,6 +296,10 @@ fn routes(
             dropped(notes, &field);
             continue;
         }
+        let Some(net) = net_token(board, &route.net, notes, &field) else {
+            dropped(notes, &field);
+            continue;
+        };
         for part in geometry {
             let part = part
                 .replacen("gr_line", "segment", 1)
@@ -306,9 +333,7 @@ fn vias(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    use dutchman_board_model::{
-        DrillProfile, DrillSpan, LayerShape, NetRef, Plating, Shape, ViaType,
-    };
+    use dutchman_board_model::{DrillProfile, DrillSpan, LayerShape, Plating, Shape, ViaType};
     for (id, via) in &board.vias {
         let field = format!("{path}/vias/{id}");
         let geometry = (|| {
@@ -323,7 +348,7 @@ fn vias(
                 ViaType::Through if full => "",
                 ViaType::Blind if !full && (start == 0 || end + 1 == copper.len()) => "blind ",
                 ViaType::Buried if start > 0 && end + 1 < copper.len() => "blind ",
-                ViaType::Micro if start == 0 && end == 1 => "micro ",
+                ViaType::Micro => "micro ",
                 _ => return None,
             };
             let (_, from) = copper.get(start)?;
@@ -362,27 +387,31 @@ fn vias(
             {
                 return None;
             }
-            let NetRef::Net { id } = &via.net else {
-                return None;
-            };
-            Some((
-                size?,
-                *diameter,
-                &board.nets.get(id)?.net_name,
-                token,
-                from,
-                to,
-            ))
+            Some((size?, *diameter, token, from, to))
         })();
-        let Some((size, drill, net, token, start, end)) = geometry else {
+        let Some((size, drill, token, start, end)) = geometry else {
             dropped(notes, &field);
             continue;
         };
+        let Some(net) = net_token(board, &via.net, notes, &field) else {
+            dropped(notes, &field);
+            continue;
+        };
+        let tenting = mask_settings::via_tenting(board, via, notes, &field);
         output.push_str(&format!(
-            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\") (net {}))\n",
-            point(via.position),
-            quoted(net)
+            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting}{net})\n",
+            point(via.position)
         ));
+        if via.via_type == ViaType::Buried {
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "A buried via is written as a blind via with its exact layer span",
+                )
+                .with_path(format!("{field}/via_type")),
+            );
+        }
         // Preserve geometry while explicitly accounting for all remaining semantics.
         let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
         if let Some(fields) = value.as_object_mut() {
@@ -403,7 +432,7 @@ fn vias(
 fn footprints(
     board: &dutchman_board_model::Board,
     budget: &Budget,
-    annotations: &mut annotations::Writer,
+    (annotations, variants): (&mut annotations::Writer, &fit::Variants),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -438,6 +467,7 @@ fn footprints(
         if let Some(value) = &component.value {
             output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
         }
+        fit::part(component, footprint, budget, output, notes, &field)?;
         pad_shapes::write_pads(
             board,
             component,
@@ -448,6 +478,7 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(footprint, placement, output, notes, &field)?;
+        variants.footprint(id, component, budget, output)?;
         output.push_str(")\n");
     }
     Ok(())
@@ -500,6 +531,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
                     | "drills"
                     | "graphics"
                     | "texts"
+                    | "variants"
             ) && meaningful(v)
             {
                 let path = format!("/boards/{id}/{key}");
@@ -531,6 +563,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         ));
     }
     output.push_str(&stack_output);
+    let variants = fit::Variants::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     routes(
         board,
         &copper,
@@ -542,7 +575,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     footprints(
         board,
         budget,
-        &mut annotations,
+        (&mut annotations, &variants),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
