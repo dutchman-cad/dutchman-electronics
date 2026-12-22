@@ -2195,6 +2195,63 @@ mod tests {
         }
     }
 
+    /// One board with a middle that is read and three that are not: an unknown code, a pad with a
+    /// block 5, and a custom pad, whose copper is a region. Reading the first does not take the
+    /// note away from the others.
+    #[test]
+    fn the_note_stays_for_each_pad_whose_middle_is_not_read() {
+        let layers = four_layers();
+        let data = [
+            middle_pad(74, 0.0, (1, 1.0, 1.0), 0),
+            middle_pad(74, 0.0, (9, 1.0, 1.0), 0),
+            middle_pad(74, 0.0, (1, 1.0, 1.0), 651),
+            middle_pad(74, 0.0, (1, 1.0, 1.0), 0),
+        ]
+        .concat();
+        let region = OtherRegion {
+            layer: 74,
+            net_index: None,
+            polygon_index: None,
+            kind: Some("0".to_string()),
+            poured: false,
+            contour: octagon(Point { x: 12.0, y: 21.0 }, 4.0, 4.0, 0.0),
+            holes: Vec::new(),
+            keepout: false,
+            pad_index: Some(4),
+        };
+        let mut notes = Vec::new();
+        let items = pads(
+            &data,
+            &layers,
+            &Components::default(),
+            &[region],
+            &mut Default::default(),
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
+        let inner_layers: Vec<usize> = items
+            .iter()
+            .map(|item| match item {
+                CopperItem::Pad { inner, .. } | CopperItem::PolygonPad { inner, .. } => inner.len(),
+                _ => panic!("{item:?}"),
+            })
+            .collect();
+        assert_eq!(inner_layers, [2, 0, 0, 0]);
+        let middles: Vec<&str> = notes
+            .iter()
+            .map(|n| n.message.as_str())
+            .filter(|m| m.contains("middle size"))
+            .collect();
+        assert_eq!(
+            middles,
+            [
+                "3 pad(s) have a middle size or shape of their own; inner layers are drawn with \
+                 the top size and shape"
+            ]
+        );
+    }
+
     /// mech-layer-kinds: each typed mechanical layer's kind, side and pair, and the labels the
     /// notes use.
     #[test]
