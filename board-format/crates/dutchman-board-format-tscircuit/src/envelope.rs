@@ -72,12 +72,11 @@ pub(super) fn document(
 /// The most component classes one note names; it counts the rest.
 const NAMED_CLASSES: usize = 8;
 
-/// One note for the component classes, which the file has no place for. Takes their groups out
-/// of `said`, the board as a value, so that they get no second note as groups.
+/// One note for the component classes, which the file has no place for. They get no second note as
+/// groups.
 pub(super) fn component_classes(
     board: &Board,
     path: &str,
-    said: &mut Value,
     notes: &mut Vec<Note>,
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
@@ -86,11 +85,6 @@ pub(super) fn component_classes(
         .collect();
     if classes.is_empty() {
         return Ok(());
-    }
-    if let Some(groups) = said.get_mut("groups").and_then(Value::as_object_mut) {
-        for (id, _) in &classes {
-            groups.remove(*id);
-        }
     }
     let mut names: Vec<String> = (classes.iter().take(NAMED_CLASSES))
         .map(|(_, name)| format!("{name:?}"))

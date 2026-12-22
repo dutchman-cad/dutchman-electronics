@@ -240,3 +240,82 @@ fn a_long_polygon_costs_what_its_edges_near_each_other_cost() {
     let report = check(&doc, &units(2_000_000)).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings.first());
 }
+
+/// A document whose one graphic is a path of `count` lines, each 1 mm long, end to end. With
+/// `intervals`, every line states its whole domain, which takes validation the long way.
+fn polyline(count: usize, intervals: bool) -> Value {
+    let lines: Vec<Value> = (0..count)
+        .map(|i| {
+            let mut line = json!({"curve":{"type":"line",
+                "start":{"x":i as f64,"y":0.0},"end":{"x":(i + 1) as f64,"y":0.0}}});
+            if intervals {
+                line["interval"] = json!([0.0, 1.0]);
+            }
+            line
+        })
+        .collect();
+    json!({
+        "format":"name.pcb","format_version":"1.0","project":{"id":"p"},
+        "boards":{"b":{
+            "layers":{"art":{"kind":"silkscreen","side":"top"}},
+            "graphics":{"g/1":{"layer":"art","geometry":{"type":"path","path":lines}}}
+        }}
+    })
+}
+
+/// The smallest work limit under which the document is checked.
+fn work_needed(document: &Document) -> u64 {
+    let (mut low, mut high) = (0, Budget::default().max_work_units);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if check(document, &units(middle)).is_ok() {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
+}
+
+#[test]
+fn a_sound_line_costs_the_work_of_the_full_check() {
+    let short: Document = serde_json::from_value(polyline(10, false)).unwrap();
+    let long: Document = serde_json::from_value(polyline(5_010, false)).unwrap();
+    let whole: Document = serde_json::from_value(polyline(5_010, true)).unwrap();
+    assert!(check(&long, &Budget::default())
+        .unwrap()
+        .findings
+        .is_empty());
+    assert_eq!(work_needed(&long), work_needed(&whole));
+    // One unit for each line.
+    assert_eq!(work_needed(&long) - work_needed(&short), 5_000);
+}
+
+#[test]
+fn findings_deep_in_a_long_path_keep_their_places() {
+    let mut value = polyline(5_000, false);
+    let path = &mut value["boards"]["b"]["graphics"]["g/1"]["geometry"]["path"];
+    path[4_000]["curve"]["start"]["y"] = json!(200_000.0);
+    path[4_500]["curve"]["end"] = path[4_500]["curve"]["start"].clone();
+    let document: Document = serde_json::from_value(value).unwrap();
+    let found: Vec<(String, String)> = check(&document, &Budget::default())
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|f| (f.code, f.path))
+        .collect();
+    let base = "/boards/b/graphics/g~11/geometry/path";
+    for (code, at) in [
+        ("coordinate.range", "4000/curve/start/y"),
+        ("path.not_continuous", "4000"),
+        ("curve.invalid", "4500/curve"),
+        ("path.not_continuous", "4501"),
+    ] {
+        let expected = (code.to_string(), format!("{base}/{at}"));
+        assert!(
+            found.contains(&expected),
+            "{expected:?} is not in {found:?}"
+        );
+    }
+    assert_eq!(found.len(), 4, "{found:?}");
+}

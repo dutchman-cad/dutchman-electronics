@@ -578,11 +578,18 @@ fn footprints(
 // lists that hold the shapes of a board, which are all among the written fields.
 
 fn footprint_value(footprint: &Footprint) -> serde_json::Result<Value> {
-    let mut said = footprint.clone();
-    said.pads.clear();
-    said.graphics.clear();
-    said.texts.clear();
-    serde_json::to_value(said)
+    serde_json::to_value(Footprint {
+        name: footprint.name.clone(),
+        attributes: footprint.attributes.clone(),
+        source_ref: footprint.source_ref.clone(),
+        locked: footprint.locked,
+        pads: BTreeMap::new(),
+        graphics: BTreeMap::new(),
+        texts: BTreeMap::new(),
+        rule_areas: footprint.rule_areas.clone(),
+        anchors: footprint.anchors.clone(),
+        net_tie_pad_groups: footprint.net_tie_pad_groups.clone(),
+    })
 }
 
 fn pad_value(mut said: Pad) -> serde_json::Result<Value> {

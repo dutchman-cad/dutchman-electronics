@@ -78,12 +78,57 @@ struct V<'a> {
     backdrill_refs: Vec<(String, String, String)>,
 }
 
+/// `base` with one more segment, escaped as in a JSON pointer. Validation builds a path for
+/// nearly every field it looks at, so this allocates only once.
 fn j(base: &str, seg: &str) -> String {
-    format!("{base}/{}", seg.replace('~', "~0").replace('/', "~1"))
+    let mut path = String::with_capacity(base.len() + seg.len() + 1);
+    path.push_str(base);
+    path.push('/');
+    for c in seg.chars() {
+        match c {
+            '~' => path.push_str("~0"),
+            '/' => path.push_str("~1"),
+            c => path.push(c),
+        }
+    }
+    path
 }
 
 fn ji(base: &str, index: usize) -> String {
     format!("{base}/{index}")
+}
+
+/// Whether a coordinate has a finding.
+fn bad_coordinate(v: f64) -> bool {
+    !v.is_finite() || v.abs() > COORDINATE_LIMIT
+}
+
+fn bad_point(p: &Point) -> bool {
+    bad_coordinate(p.x) || bad_coordinate(p.y)
+}
+
+/// Whether [`V::curve`] would find nothing wrong with a curve. It answers only for the common
+/// kinds; every other kind gets `false` and the full check.
+fn plainly_sound(c: &Curve) -> bool {
+    let positive = |v: f64| v.is_finite() && v > 0.0;
+    match c {
+        Curve::Line { start, end } => !bad_point(start) && !bad_point(end) && start != end,
+        Curve::Circle { center, radius } => !bad_point(center) && positive(*radius),
+        Curve::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep,
+        } => {
+            !bad_point(center)
+                && positive(*radius)
+                && start_angle.is_finite()
+                && sweep.is_finite()
+                && *sweep != 0.0
+                && sweep.abs() <= 360.0
+        }
+        _ => false,
+    }
 }
 
 fn is_hex_digest(s: &str) -> bool {
@@ -182,8 +227,11 @@ impl V<'_> {
     }
 
     fn point(&mut self, path: &str, p: &Point) {
-        self.coord(&j(path, "x"), p.x);
-        self.coord(&j(path, "y"), p.y);
+        // The paths are built only when there is something to report.
+        if bad_point(p) {
+            self.coord(&j(path, "x"), p.x);
+            self.coord(&j(path, "y"), p.y);
+        }
     }
 
     fn id(&mut self, path: &str, id: &str) {
@@ -977,16 +1025,21 @@ impl V<'_> {
             return;
         }
         for (i, u) in uses.iter().enumerate() {
-            self.curve_use(&ji(path, i), u);
+            // A sound whole curve needs no path. It costs the same work as the full check.
+            if u.interval.is_none() && plainly_sound(&u.curve) {
+                self.spend(1);
+            } else {
+                self.curve_use(&ji(path, i), u);
+            }
         }
         let ends: Vec<Option<(Point, Point)>> = uses.iter().map(CurveUse::endpoints).collect();
         let check =
-            |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: String, v: &mut V<'_>| {
+            |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: usize, v: &mut V<'_>| {
                 if let (Some((_, e)), Some((s, _))) = (a, b) {
                     if e.distance(s) > v.tol {
                         v.err(
                             "path.not_continuous",
-                            &at,
+                            &ji(path, at),
                             "curves do not meet within the tolerance",
                         );
                     }
@@ -994,12 +1047,12 @@ impl V<'_> {
             };
         for (i, pair) in ends.windows(2).enumerate() {
             if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
-                check(*a, *b, ji(path, i + 1), self);
+                check(*a, *b, i + 1, self);
             }
         }
         if matches!(closure, Closure::Closed) {
             if let (Some(last), Some(first)) = (ends.last(), ends.first()) {
-                check(*last, *first, ji(path, 0), self);
+                check(*last, *first, 0, self);
             }
         }
     }

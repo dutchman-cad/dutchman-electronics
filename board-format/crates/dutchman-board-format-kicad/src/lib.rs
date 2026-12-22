@@ -1,7 +1,7 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{
-    check, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing, Point,
+    check, copper_outside_stack, name_nets, Board, Curve, CurveUse, Document, MergedRing, Point,
 };
 use serde_json::Value;
 
@@ -38,6 +38,56 @@ pub struct Encoded {
 
 /// Board collections whose objects are not written at all.
 const NOT_WRITTEN: &[&str] = &["barcodes", "bodies", "dimensions", "frames", "tables"];
+
+/// A field of a board by name, as JSON.
+type Field = (&'static str, serde_json::Result<Value>);
+
+/// The fields of a board that we neither write nor note one by one elsewhere, in name order. We
+/// serialize only these: a tree of JSON values takes many times the memory of what it holds.
+fn unwritten(board: &Board) -> [Field; 7] {
+    // Every other field is written, or noted where it is looked at.
+    let Board {
+        name: _,
+        frame: _,
+        boundary: _,
+        layers: _,
+        stackup: _,
+        appearance: _,
+        nets: _,
+        netclasses,
+        differential_pairs,
+        rules: _,
+        footprints: _,
+        components: _,
+        variants: _,
+        groups: _,
+        routes: _,
+        vias: _,
+        zones: _,
+        copper_regions: _,
+        keepouts: _,
+        drills: _,
+        texts: _,
+        graphics: _,
+        frames,
+        tables,
+        barcodes,
+        dimensions,
+        bodies,
+    } = board;
+    [
+        ("barcodes", serde_json::to_value(barcodes)),
+        ("bodies", serde_json::to_value(bodies)),
+        (
+            "differential_pairs",
+            serde_json::to_value(differential_pairs),
+        ),
+        ("dimensions", serde_json::to_value(dimensions)),
+        ("frames", serde_json::to_value(frames)),
+        ("netclasses", serde_json::to_value(netclasses)),
+        ("tables", serde_json::to_value(tables)),
+    ]
+}
 
 /// Checks the size of the output and of the loss report while they grow. A net name repeats on
 /// every track, and a shared footprint repeats for every part, so a small document can ask for
@@ -747,7 +797,21 @@ fn routes(
             marks.stamp(output, from, kind, id, route.locked == Some(true));
         }
         // Report metadata and stroke semantics separately from preserved geometry.
-        let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
+        // The path is written above, so we do not copy it here.
+        let bare = dutchman_board_model::Route {
+            name: route.name.clone(),
+            attributes: route.attributes.clone(),
+            source_ref: route.source_ref.clone(),
+            locked: route.locked,
+            net: route.net.clone(),
+            layer: route.layer.clone(),
+            path: Vec::new(),
+            width: route.width.clone(),
+            cap: route.cap,
+            join: route.join,
+            owner: route.owner.clone(),
+        };
+        let mut value = serde_json::to_value(&bare).map_err(|_| refuse("Cannot inspect route"))?;
         if let Some(fields) = value.as_object_mut() {
             for key in ["net", "layer", "path", "width"] {
                 fields.remove(key);
@@ -1132,99 +1196,48 @@ fn write_board(
         held: Vec::new(),
     };
     // Report every excluded field, including metadata; no native opaque data is replayed.
-    // A tree of JSON values takes many times the memory of what it holds, so what is skipped
-    // here is emptied first.
-    let mut said = Document::clone(document);
-    said.boards.clear();
-    said.resources.clear();
-    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect document"))?;
-    if let Some(fields) = value.as_object() {
-        for (key, v) in fields {
-            if !matches!(
-                key.as_str(),
-                "format"
-                    | "format_version"
-                    | "units"
-                    | "tolerances"
-                    | "boards"
-                    | "notes"
-                    | "project"
-                    | "extensions"
-                    // The models account for every resource.
-                    | "resources"
-            ) && meaningful(v)
-            {
-                dropped(&mut notes, &format!("/{key}"));
-            }
-        }
+    // Only the source records are looked at here, and we name every other field so that a new one
+    // is not overlooked. Serializing the whole document would copy every object on the board.
+    let Document {
+        format: _,
+        format_version: _,
+        units: _,
+        tolerances: _,
+        project: _,
+        boards: _,
+        // The models account for every resource.
+        resources: _,
+        source_fidelity,
+        extensions: _,
+        notes: _,
+    } = document;
+    if !source_fidelity.is_empty() {
+        dropped(&mut notes, "/source_fidelity");
     }
     losses::document(document, &mut growth, &mut notes)?;
     let copper = copper_names(board);
-    let mut said = board.clone();
-    said.boundary.clear();
-    said.routes.clear();
-    said.vias.clear();
-    said.zones.clear();
-    said.copper_regions.clear();
-    said.keepouts.clear();
-    said.drills.clear();
-    said.graphics.clear();
-    said.texts.clear();
-    said.variants.clear();
-    said.nets.clear();
-    said.rules.clear();
-    said.footprints.clear();
-    said.components.clear();
-    // The footprints hold their classes.
-    said.groups
-        .retain(|_, group| group.component_class().is_none());
-    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
-    if let Some(fields) = value.as_object() {
-        for (key, v) in fields {
-            if !matches!(
-                key.as_str(),
-                "boundary"
-                    | "routes"
-                    | "vias"
-                    | "zones"
-                    | "copper_regions"
-                    | "keepouts"
-                    | "drills"
-                    | "graphics"
-                    | "texts"
-                    | "variants"
-                    | "groups"
-                    // Noted field by field, and the colors one by one.
-                    | "appearance"
-                    | "name"
-                    | "frame"
-                    | "layers"
-                    | "stackup"
-                    | "nets"
-                    | "rules"
-                    | "footprints"
-                    | "components"
-            ) && meaningful(v)
-            {
-                let path = format!("/boards/{id}/{key}");
-                dropped(&mut notes, &path);
-                // Whole objects left out are named one by one.
-                match v {
-                    Value::Object(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
-                        for object in objects.keys() {
-                            dropped(&mut notes, &format!("{path}/{object}"));
-                            growth.report(&notes)?;
-                        }
-                    }
-                    Value::Array(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
-                        for i in 0..objects.len() {
-                            dropped(&mut notes, &format!("{path}/{i}"));
-                            growth.report(&notes)?;
-                        }
-                    }
-                    _ => {}
+    for (key, value) in unwritten(board) {
+        let value = value.map_err(|_| refuse("Cannot inspect board"))?;
+        if !meaningful(&value) {
+            continue;
+        }
+        let path = format!("/boards/{id}/{key}");
+        dropped(&mut notes, &path);
+        // Whole objects left out are named one by one.
+        match &value {
+            Value::Object(objects) if NOT_WRITTEN.contains(&key) => {
+                for object in objects.keys() {
+                    dropped(&mut notes, &format!("{path}/{object}"));
+                    growth.report(&notes)?;
                 }
             }
+            Value::Array(objects) if NOT_WRITTEN.contains(&key) => {
+                for i in 0..objects.len() {
+                    dropped(&mut notes, &format!("{path}/{i}"));
+                    growth.report(&notes)?;
+                }
+            }
+            _ => {}
         }
     }
     outside_stack(board, &copper, &format!("/boards/{id}"), &mut notes);

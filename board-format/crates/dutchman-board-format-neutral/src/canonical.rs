@@ -75,6 +75,12 @@ fn number(n: &Number) -> Option<String> {
 }
 
 fn string(out: &mut Out, s: &str) -> Result<(), Refusal> {
+    // Most strings need no escape and go straight to the output.
+    if !s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        out.bytes.push(b'"');
+        out.bytes.extend_from_slice(s.as_bytes());
+        return out.push("\"");
+    }
     let mut buf = String::with_capacity(s.len() + 2);
     buf.push('"');
     for c in s.chars() {
@@ -137,21 +143,19 @@ fn value(out: &mut Out, v: &Value, depth: u32, indent: usize) -> Result<(), Refu
         }
         Value::Object(map) => {
             // RFC 8785: members sorted by the UTF-16 code units of their names.
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+            let mut members: Vec<(&String, &Value)> = map.iter().collect();
+            members.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
             out.push("{")?;
-            for (i, k) in keys.iter().enumerate() {
+            for (i, (k, child)) in members.iter().enumerate() {
                 if i > 0 {
                     out.push(",")?;
                 }
                 nl(out, indent + 1)?;
                 string(out, k)?;
                 out.push(if out.pretty { ": " } else { ":" })?;
-                if let Some(child) = map.get(*k) {
-                    value(out, child, depth + 1, indent + 1)?;
-                }
+                value(out, child, depth + 1, indent + 1)?;
             }
-            if !keys.is_empty() {
+            if !members.is_empty() {
                 nl(out, indent)?;
             }
             out.push("}")

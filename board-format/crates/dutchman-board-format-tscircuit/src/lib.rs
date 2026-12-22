@@ -82,6 +82,96 @@ fn extras(v: &Value, allowed: &[&str], path: &str, notes: &mut Vec<Note>) {
         }
     }
 }
+/// Notes the parts of a document that we do not write. Every field is named, so that a new one
+/// is not overlooked, and nothing is serialized to find them. With models, the resources get their
+/// notes once we know which files go with the array.
+fn unheld_document(doc: &Document, with_models: bool, notes: &mut Vec<Note>) {
+    let Document {
+        format: _,
+        format_version: _,
+        units: _,
+        tolerances: _,
+        project: _,
+        boards: _,
+        resources,
+        source_fidelity,
+        extensions: _,
+        notes: _,
+    } = doc;
+    for (key, present) in [
+        ("resources", !with_models && !resources.is_empty()),
+        ("source_fidelity", !source_fidelity.is_empty()),
+    ] {
+        if present {
+            loss(notes, &format!("/{key}"));
+        }
+    }
+}
+/// The same for the collections of a board that we do not write, in name order.
+/// [`envelope::component_classes`] has said what becomes of the groups that are classes.
+fn unheld_board(board: &Board, path: &str, notes: &mut Vec<Note>) {
+    let Board {
+        name: _,
+        frame: _,
+        boundary: _,
+        layers: _,
+        stackup: _,
+        appearance: _,
+        nets: _,
+        netclasses,
+        differential_pairs,
+        rules: _,
+        footprints: _,
+        components: _,
+        variants: _,
+        groups,
+        routes: _,
+        vias: _,
+        zones: _,
+        copper_regions: _,
+        keepouts: _,
+        drills: _,
+        texts: _,
+        graphics: _,
+        frames,
+        tables,
+        barcodes,
+        dimensions,
+        bodies,
+    } = board;
+    for (key, present) in [
+        ("barcodes", !barcodes.is_empty()),
+        ("bodies", !bodies.is_empty()),
+        ("differential_pairs", !differential_pairs.is_empty()),
+        ("dimensions", !dimensions.is_empty()),
+        ("frames", !frames.is_empty()),
+        (
+            "groups",
+            groups.values().any(|g| g.component_class().is_none()),
+        ),
+        ("netclasses", !netclasses.is_empty()),
+        ("tables", !tables.is_empty()),
+    ] {
+        if present {
+            loss(notes, &format!("{path}/{key}"));
+        }
+    }
+}
+/// A drawing without its geometry, for [`extras`]: what we write of it includes the geometry, so
+/// there is no need to copy it.
+fn bare_graphic(g: &Graphic) -> Value {
+    serialized(&Graphic {
+        name: g.name.clone(),
+        attributes: g.attributes.clone(),
+        source_ref: g.source_ref.clone(),
+        locked: g.locked,
+        layer: g.layer.clone(),
+        geometry: GraphicGeometry::Path { path: Vec::new() },
+        stroke: g.stroke.clone(),
+        filled: g.filled,
+        owner: g.owner.clone(),
+    })
+}
 fn polygon(path: &[CurveUse]) -> Option<Vec<Point>> {
     let mut points = Vec::new();
     for segment in path {
@@ -1133,21 +1223,7 @@ fn write(
             &mut notes,
         );
     }
-    let mut kept = vec![
-        "format",
-        "format_version",
-        "units",
-        "tolerances",
-        "boards",
-        "notes",
-        "project",
-        "extensions",
-    ];
-    if models.is_some() {
-        // Noted once we know which files go with the array.
-        kept.push("resources");
-    }
-    extras(&serialized(doc), &kept, "", &mut notes);
+    unheld_document(doc, models.is_some(), &mut notes);
     envelope::document(doc, &mut notes, &mut growth)?;
     if doc.boards.len() > 1 {
         return Err(Refusal::new(
@@ -1165,34 +1241,8 @@ fn write(
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
         let mut elements = ports::Elements::default();
-        let mut said = serialized(b);
-        envelope::component_classes(b, &bp, &mut said, &mut notes, &mut growth)?;
-        extras(
-            &said,
-            &[
-                "boundary",
-                "stackup",
-                "layers",
-                "components",
-                "footprints",
-                "routes",
-                "vias",
-                "drills",
-                "copper_regions",
-                "zones",
-                "keepouts",
-                "graphics",
-                "texts",
-                "nets",
-                "variants",
-                "name",
-                "frame",
-                "appearance",
-                "rules",
-            ],
-            &bp,
-            &mut notes,
-        );
+        envelope::component_classes(b, &bp, &mut notes, &mut growth)?;
+        unheld_board(b, &bp, &mut notes);
         fit::variants(b, &bp, &mut notes, &mut growth)?;
         let fields = envelope::Fields::of(b);
         // The thickness of a written board, which places a part's body on its face.

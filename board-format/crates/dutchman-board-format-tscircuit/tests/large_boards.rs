@@ -216,3 +216,37 @@ fn a_loss_report_that_is_too_long_refuses() {
     let refusal = encode(&doc, &output(100_000), false).unwrap_err();
     assert_eq!(refusal.code, "budget.max_output_bytes");
 }
+
+#[test]
+fn what_is_not_written_is_named_without_copying_what_is() {
+    let mut value = board();
+    value["layers"]["art"] = json!({"kind":"silkscreen","side":"top"});
+    value["netclasses"] = json!({"c":{}});
+    value["groups"] = json!({"g":{"members":[]}});
+    let path: Vec<Value> = (0..2_000)
+        .map(|i| line([i as f64 * 0.05, 5.0], [(i + 1) as f64 * 0.05, 5.0]))
+        .collect();
+    value["graphics"] = json!({"g":{
+        "layer":"art","attributes":{"a":"1"},"stroke":{"width":0.1},
+        "geometry":{"type":"path","path":path}
+    }});
+    value["copper_regions"] = json!({"r":{
+        "layer":"top","attributes":{"a":"1"},
+        "regions":[{"outer":rectangle(10.0, 10.0, 5.0, 5.0, false)}]
+    }});
+    let notes = encode(&document(value), &Budget::default(), false)
+        .unwrap()
+        .notes;
+    let paths: Vec<&str> = notes
+        .iter()
+        .flat_map(|n: &Note| n.field_paths.iter().map(String::as_str))
+        .collect();
+    for expected in [
+        "/boards/b/netclasses",
+        "/boards/b/groups",
+        "/boards/b/graphics/g/attributes",
+        "/boards/b/copper_regions/r/attributes",
+    ] {
+        assert!(paths.contains(&expected), "{expected} is not in {paths:?}");
+    }
+}

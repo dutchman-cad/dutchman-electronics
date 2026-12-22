@@ -784,7 +784,23 @@ pub(super) fn pours<'a>(
         if matches!(c.net, NetRef::Unknown) {
             loss(notes, &format!("{path}/net"));
         }
-        extras(&serialized(c), &["layer", "regions", "net"], &path, notes);
+        // The regions are written above, so we do not copy them here.
+        let bare = CopperRegion {
+            name: c.name.clone(),
+            attributes: c.attributes.clone(),
+            source_ref: c.source_ref.clone(),
+            locked: c.locked,
+            net: c.net.clone(),
+            layer: c.layer.clone(),
+            regions: Vec::new(),
+            owner: c.owner.clone(),
+        };
+        extras(
+            &serialized(&bare),
+            &["layer", "regions", "net"],
+            &path,
+            notes,
+        );
         growth.report(notes)?;
     }
     for (id, zone) in &copper.board.zones {
@@ -838,14 +854,40 @@ pub(super) fn pours<'a>(
         if matches!(zone.net, NetRef::Unknown) {
             loss(notes, &format!("{path}/net"));
         }
+        // The boundary and the fill are not looked at here, so we do not copy them.
+        let bare = Zone {
+            name: zone.name.clone(),
+            attributes: zone.attributes.clone(),
+            source_ref: zone.source_ref.clone(),
+            locked: zone.locked,
+            net: zone.net.clone(),
+            layers: zone.layers.clone(),
+            boundary: Vec::new(),
+            priority: zone.priority,
+            tie: zone.tie,
+            clearance: zone.clearance,
+            min_width: zone.min_width,
+            thermal: zone.thermal.clone(),
+            island_removal: zone.island_removal.clone(),
+            hatch: zone.hatch.clone(),
+            fill_style: zone.fill_style,
+            fill: None,
+        };
+        let bare_fill = zone.fill.as_ref().map(|fill| FilledResult {
+            validity: fill.validity,
+            engine: fill.engine.clone(),
+            engine_version: fill.engine_version.clone(),
+            input_digest: fill.input_digest.clone(),
+            regions: BTreeMap::new(),
+        });
         extras(
-            &serialized(zone),
+            &serialized(&bare),
             &["net", "layers", "boundary", "fill"],
             &path,
             notes,
         );
         extras(
-            &serialized(&zone.fill),
+            &serialized(&bare_fill),
             &["validity", "regions"],
             &format!("{path}/fill"),
             notes,
