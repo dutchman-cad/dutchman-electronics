@@ -39,7 +39,7 @@ texts, pours, and mask settings are only drawn.
 | Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
 | Pours and planes | Filled shapes on every layer. Our KiCad reader does not read the net back | Kept with their net |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
-| Silkscreen | Kept as strokes | Written as strokes, with arcs as chords. Every drawing gets a note |
+| Silkscreen | Kept as strokes | Written as strokes, with arcs as chords. The owner of a drawing gets a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Solder paste | Kept as filled shapes. Our KiCad reader does not read them back, so the test looks at the written file | A note for each |
 | Via protection | A note at each via | The same |

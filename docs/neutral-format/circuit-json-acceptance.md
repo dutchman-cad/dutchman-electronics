@@ -38,6 +38,9 @@ does not see it. The tests of each reader compare it with the numbers in the boa
 | pads | For each pad on each layer, and for the ring of each via: place, shape, size, corner radius, turn, and layers |
 | areas | For each net on each layer: the area that only one of the two files covers. Text on copper is looked for by its place |
 | outline | The edge of the board, its width, height, center, and thickness, the number of copper layers, and every cutout |
+| tracks | See [Tracks](#tracks) |
+| silkscreen | See [Silkscreen](#silkscreen) |
+| paste | See [Solder paste](#solder-paste) |
 
 Lengths must agree within 0.001 mm. We draw arcs as chords at most 0.0001 mm off, and allow twice
 that more where we compare drawn edges. An edge of a copper area may move by 0.001 mm, so two areas
@@ -63,6 +66,8 @@ read a note narrowly:
 | A pad or via lists a layer where it has no ring | One at its `padstack/layers`. It never explains a layer that is left out |
 | The part or the number of a pad | One at its `owner` or `number` |
 | Text on copper became plain areas | One at the text |
+| A silkscreen drawing or text, or one piece of a drawing, is missing | One at that drawing, text, or piece that says it is left out |
+| The paste of a pad is missing | One at the `paste` of that pad, or at the pad |
 | The thickness | One at `stackup/nominal_thickness` |
 | Any other wrong net, size, place, or turn, and any wrong hole | None. It is always wrong |
 
@@ -99,8 +104,9 @@ and our reader do, so this check cannot confirm that meaning.
 
 ## What this does not check
 
-- Silkscreen, solder paste, and the letters of text on copper. We only check that the letters
-  are near the place of their text.
+- The letters of text on copper. We only check that they are near the place of their text.
+- The turn, the anchor, and the font of text on the silkscreen.
+- Drawings on layers other than copper and silkscreen, such as openings in the solder mask.
 - The place and turn of parts, and the generated names of ports.
 - Whether tscircuit draws the elements as we understand them.
 
@@ -112,7 +118,8 @@ identical pieces. A via point in a route ends the piece on one layer and starts 
 
 The ends and the midpoint of each written piece must be within 0.0011 mm of the source track: 0.001 mm,
 and 0.0001 mm for the chords we compare arcs with. Tracks shorter than 0.001 mm are matched first,
-because a longer track that starts at the same place could otherwise take their piece.
+because a longer track that starts at the same place could otherwise take their piece. Of pieces that are
+equally long, such as the chords of two arcs that meet, a track takes the nearest one.
 
 A missing track needs a note at its exact path. No note excuses another layer, width, or position. The
 check refuses a route point of an unknown kind, a width that is not fixed, a trimmed curve, and any
@@ -127,3 +134,41 @@ other kind of curve.
 The tests use two hand-written tracks of 3 mm, 0.5 mm wide, a quarter circle of radius 3 mm, and tracks
 shorter than the tolerance. They change one thing at a time: a missing, extra, doubled, or moved track,
 another layer, width, or net, and chords that are too coarse.
+
+## Silkscreen
+
+We compare every line, arc, circle, area, and text on the silkscreen of both sides. Each one counts once,
+so two identical lines need two identical lines in the file, and one more is extra.
+
+| Object | Compared |
+|---|---|
+| Lines and arcs | Side, place, and stroke width, with the same matching as for the tracks |
+| Circles, also when the source draws one as arcs | Side, center, radius, and stroke width |
+| Filled areas | Side, place, and shape |
+| Texts | Side, content, place, and height |
+
+What counts is what an element draws, not its name: a filled rectangle with a stroke is one area and four
+lines. A filled area that the file gives only as an edge is therefore missing, and the edge is extra.
+
+Notes are checked in both directions. A missing drawing needs a note that says it is left out. A drawing
+that is in the file must not have such a note, or the cell is wrong: a reader of the notes would look for
+a loss that is not there. A note at one field, such as the owner of a drawing, explains only that field.
+
+## Solder paste
+
+For each pad whose paste the source knows, we work out the paste from the copper of the pad and its
+margin: side, place, shape, size, and turn. A pad that gets no paste must have none in the file.
+When the source does not say whether a pad gets paste, there is nothing to compare, and paste for
+such a pad is extra.
+
+When the margin is not zero and the pad has corners that are partly rounded, or a free shape, the source
+does not say what shape the paste has. We never guess: such paste must be missing, with a note.
+
+| Fields | Evidence |
+|---|---|
+| Line | Documented: `pcb/pcb_silkscreen_line.ts` line 19, `stroke_width: distance.default("0.1mm"),`, and lines 20 to 23, `x1: distance,` to `y2: distance,` |
+| Path | Documented: `pcb/pcb_silkscreen_path.ts` line 18, `route: z.array(point),`, and line 19, `stroke_width: length,` |
+| Circle | Documented: `pcb/pcb_silkscreen_circle.ts` line 22, `radius: length,`, and line 25, `is_filled: z.boolean().optional(),` |
+| Rectangle | Documented: `pcb/pcb_silkscreen_rect.ts` line 20, `is_filled: z.boolean().default(true).optional(),`, line 21, `has_stroke: z.boolean().optional(),`, and line 23, `ccw_rotation: z.number().optional(),` |
+| Text | Documented: `pcb/pcb_silkscreen_text.ts` line 18, `font_size: distance.default("0.2mm"),`, line 23, `text: z.string(),`, and line 42, `anchor_position: point.default({ x: 0, y: 0 }),` |
+| Paste | Measured: the `pcb_solder_paste` elements of our compiled board `feature-sweep`. The definitions we keep do not include this element |

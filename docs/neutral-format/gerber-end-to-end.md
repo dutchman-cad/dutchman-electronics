@@ -37,7 +37,7 @@ so much of what a design file holds is not there to be kept.
 | Surface pads of parts | Kept with number, net, and outline | One contour of straight edges is kept. A pad with rounded corners gets a note |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
 | Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
-| Silkscreen | Kept as filled shapes | Upright filled rectangles and whole circles can be kept. Every drawing gets a note |
+| Silkscreen | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 
 ## The plated holes

@@ -417,7 +417,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
 | Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
-| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and upright filled rectangles are kept, and arcs as chords. The owner of a drawing gets a note. Other filled shapes are left out, each with a note |
+| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and filled rectangles at any turn are kept, and arcs as chords. The owner of a drawing gets a note. Other filled shapes are left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes. On copper the pen width is kept, and some texts become outlines or are left out: see [Text on copper](#text-on-copper) | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
 | QR barcodes | Each dark square is kept as a filled shape, and a shown caption as a text. The symbol of a knockout barcode is left out, with a note at its text | The squares on copper. The others get notes |

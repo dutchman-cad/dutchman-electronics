@@ -116,7 +116,8 @@ def written():
 
 def cells(board, elements, *paths):
     """The cells of one board, with a note of the writer on each path."""
-    notes = {'document': [], 'circuit_json': [{'paths': [path]} for path in paths]}
+    notes = {'document': [], 'circuit_json': [
+        {'code': 'target.feature_dropped', 'paths': [path]} for path in paths]}
     return check.compare(check.source_board(board), elements, check.adapted_notes(notes))
 
 
@@ -131,9 +132,11 @@ class ComparisonTests(unittest.TestCase):
     def test_a_right_board(self):
         found = cells(source(), written())
         self.assertEqual({name: c['result'] for name, c in found.items()},
-                         {**dict.fromkeys(check.COLUMNS, 'right'), 'tracks': 'nothing to compare'}, found)
+                         {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
+                             ('tracks', 'silkscreen', 'paste'), 'nothing to compare')}, found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
-                         {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0})
+                         {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
+                          'silkscreen': 0, 'paste': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -141,7 +144,8 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(self.results(board, elements[:3]), {
             'nets': 'nothing to compare', 'drills': 'nothing to compare',
             'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right',
-            'tracks': 'nothing to compare'})
+            'tracks': 'nothing to compare', 'silkscreen': 'nothing to compare',
+            'paste': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -395,11 +399,306 @@ class TrackTests(unittest.TestCase):
                 less = elements[:len(elements) + i] + elements[len(elements) + i + 1:]
                 self.assertEqual(cells(board, less)['tracks']['result'], 'wrong', i)
 
+    def test_two_arcs_that_meet_keep_their_own_chords(self):
+        # Quarter circles of 0.4 mm, both down from (4, 2). Their first chords are equally long
+        # and end 0.0008 mm apart.
+        board, elements = self.fixture()
+        del board['board']['copper'][-2:], elements[-1]
+        for x, start, end in ((4.4, 180, 270), (3.6, 270, 360)):
+            board['board']['copper'].append({'TrackArc': {
+                'center': {'x': x, 'y': 2}, 'radius': 0.4, 'start_deg': start, 'end_deg': end,
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+            elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+                {'route_type': 'wire', 'x': a, 'y': b, 'layer': 'top', 'width': 0.5}
+                for a, b in check.arc(x, 2, 0.4, start, 90)]})
+        for _ in range(2):
+            self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
+            elements[-2:] = elements[-2:][::-1]
+
     def test_only_an_exact_missing_object_note_applies(self):
         board, elements = self.fixture()
         paths = ['/copper/5', '/copper/6']
         self.assertEqual(cells(board, elements[:-1], *paths)['tracks']['result'], 'noted')
         self.assertEqual(cells(board, elements[:-1], '/copper')['tracks']['result'], 'wrong')
+
+
+class SilkscreenTests(unittest.TestCase):
+    """The shapes are those of our CC0 board `overlay-region-fill` on the top, with the numbers of
+    its README.txt, and a line, a quarter circle, a circle, and a text."""
+    TURNED = [(35 + a, 21 + b) for a, b in
+              (check.turned(x, y, 30) for x, y in corners(-3, -2, 3, 2))]
+    DRAWN = '/boards/board/graphics/graphic-'
+
+    def fixture(self):
+        board, elements = source(), written()
+        layers = board['board']['layers']
+        layers += [layer('Silkscreen', 'Top'), layer('Silkscreen', 'Bottom'),
+                   layer('SolderMask', 'Top')]
+
+        def area(contour, on=4):
+            return {'Area': {'layer': on, 'contour': contour, 'holes': [], 'owner': None}}
+
+        def around(start, end):
+            return {'Arc': {'layer': 5, 'center': {'x': 8, 'y': 8}, 'radius': 2.0, 'width': 0.2,
+                            'start_deg': start, 'end_deg': end, 'owner': None}}
+        board['board']['graphics'] = [
+            area(lines([(5, 18), (15, 18), (13, 25), (7, 25)])),
+            area(lines(corners(20, 19, 26, 23))),
+            area(lines(self.TURNED)),
+            {'Line': {'layer': 4, 'from': {'x': 1, 'y': 2}, 'to': {'x': 4, 'y': 2}, 'width': 0.5,
+                      'owner': None}},
+            around(0.0, 90.0),
+            around(0.0, 0.0),
+            # Not a silkscreen layer.
+            area(lines(corners(0, 0, 1, 1)), 6)]
+        board['board']['texts'] = [{'layer': 5, 'content': 'R1', 'height': 1.5,
+                                    'at': {'x': 25.0, 'y': 10.0}},
+                                   {'layer': 4, 'content': ' ', 'height': 1.5,
+                                    'at': {'x': 2.0, 'y': 2.0}}]
+
+        def rect(x, y, turn):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': 6, 'height': 4, 'ccw_rotation': turn, 'stroke_width': 0,
+                    'is_filled': True, 'has_stroke': False}
+        elements += [
+            rect(23, 21, 0), rect(35, 21, 30),
+            {'type': 'pcb_silkscreen_line', 'layer': 'top', 'x1': 4, 'y1': 2, 'x2': 1, 'y2': 2,
+             'stroke_width': 0.5},
+            {'type': 'pcb_silkscreen_path', 'layer': 'bottom', 'stroke_width': 0.2,
+             'route': points(check.arc(8, 8, 2, 0, 90))},
+            {'type': 'pcb_silkscreen_circle', 'layer': 'bottom', 'center': {'x': 8, 'y': 8},
+             'radius': 2, 'stroke_width': 0.2, 'is_filled': False},
+            {'type': 'pcb_silkscreen_text', 'layer': 'bottom', 'text': 'R1', 'font_size': 1.5,
+             'anchor_position': {'x': 25, 'y': 10}}]
+        return board, elements
+
+    def silk(self, board, elements, *paths):
+        return cells(board, elements, *paths)['silkscreen']
+
+    def test_every_drawing_is_there_or_noted(self):
+        found = self.silk(*self.fixture(), self.DRAWN + '0')
+        self.assertEqual((found['result'], found['compared']), ('noted', 7), found)
+        self.assertEqual(found['noted'], ['area on top at (10, 21.5) is missing or different'])
+        # Only the note at the drawing itself explains it, and only when it says "left out".
+        for path in ('/graphics', self.DRAWN + '0/filled', self.DRAWN + '1'):
+            self.assertEqual(self.silk(*self.fixture(), path)['result'], 'wrong', path)
+        board, elements = self.fixture()
+        notes = {'document': [], 'circuit_json': [
+            {'code': 'geometry.approximated', 'paths': [self.DRAWN + '0']}]}
+        found = check.compare(check.source_board(board), elements, check.adapted_notes(notes))
+        self.assertEqual(found['silkscreen']['result'], 'wrong')
+
+    def test_each_fault_is_wrong(self):
+        def change(kind, **fields):
+            return lambda elements: by_type(elements, 'pcb_silkscreen_' + kind).update(fields)
+
+        def remove(kind):
+            return lambda elements: elements.remove(by_type(elements, 'pcb_silkscreen_' + kind))
+
+        def double(kind):
+            return lambda elements: elements.append(by_type(elements, 'pcb_silkscreen_' + kind))
+
+        def shorten(elements):
+            by_type(elements, 'pcb_silkscreen_path')['route'].pop()
+
+        def outline(elements):
+            # The edge of the area without a fill, as a stroke of no width.
+            elements.append({'type': 'pcb_silkscreen_path', 'layer': 'top', 'stroke_width': 0,
+                             'route': points([(5, 18), (15, 18)])})
+        place = {'x': 25.002, 'y': 10}
+        faults = {
+            'line side': change('line', layer='bottom'),
+            'line width': change('line', stroke_width=0.502),
+            'line place': change('line', y1=2.002),
+            'no line': remove('line'),
+            'two lines': double('line'),
+            'arc side': change('path', layer='top'),
+            'arc width': change('path', stroke_width=0.198),
+            'arc end': shorten,
+            'no arc': remove('path'),
+            'two arcs': double('path'),
+            'circle side': change('circle', layer='top'),
+            'circle size': change('circle', radius=2.002),
+            'circle width': change('circle', stroke_width=0.202),
+            'circle fill': change('circle', is_filled=True),
+            'no circle': remove('circle'),
+            'two circles': double('circle'),
+            'area side': change('rect', layer='bottom'),
+            'area size': change('rect', width=6.003),
+            'area turn': change('rect', ccw_rotation=0.1),
+            'area fill': change('rect', is_filled=False),
+            'area edge': change('rect', has_stroke=True),
+            'no area': remove('rect'),
+            'two areas': double('rect'),
+            'outline': outline,
+            'text side': change('text', layer='top'),
+            'text place': change('text', anchor_position=place),
+            'text height': change('text', font_size=1.502),
+            'text words': change('text', text='R2'),
+            'no text': remove('text'),
+            'two texts': double('text'),
+        }
+        for name, fault in faults.items():
+            with self.subTest(name):
+                board, elements = self.fixture()
+                fault(elements)
+                found = self.silk(board, elements, self.DRAWN + '0')
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_note_about_something_that_is_there_is_wrong(self):
+        for path in [self.DRAWN + str(i) for i in range(1, 6)] + ['/boards/board/texts/text-0']:
+            with self.subTest(path):
+                found = self.silk(*self.fixture(), self.DRAWN + '0', path)
+                self.assertEqual(len(found['wrong']), 1, found)
+                self.assertIn('is there, but a note says that it is left out', found['wrong'][0])
+        # A field that is lost does not make the drawing untrue.
+        found = self.silk(*self.fixture(), self.DRAWN + '0', self.DRAWN + '3/owner')
+        self.assertEqual(found['result'], 'noted')
+
+    def test_equal_drawings_count_one_by_one(self):
+        board, elements = self.fixture()
+        graphics = board['board']['graphics']
+        graphics += graphics[1:6]
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'wrong')
+        elements += [e for e in elements if e['type'].startswith('pcb_silkscreen_')
+                     and e['type'] != 'pcb_silkscreen_text' and e['type'] != 'pcb_silkscreen_rect']
+        elements += [e for e in elements if e['type'] == 'pcb_silkscreen_rect']
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
+
+    def test_a_path_written_in_part_names_the_missing_piece(self):
+        board, elements = self.fixture()
+        corner = {'segments': lines([(1, 5), (4, 5), (4, 7)])['segments'][:2]}
+        board['board']['graphics'] = [{'Path': {'layer': 4, 'contour': corner, 'width': 0.5,
+                                                'owner': None}}]
+        board['board']['texts'] = []
+        elements = written() + [
+            {'type': 'pcb_silkscreen_path', 'layer': 'top', 'stroke_width': 0.5,
+             'route': points(ends)} for ends in ([(1, 5), (4, 5)], [(4, 5), (4, 7)])]
+        self.assertEqual(self.silk(board, elements)['result'], 'right')
+        piece = self.DRAWN + '0/geometry/path/1'
+        self.assertEqual(self.silk(board, elements[:-1], piece)['result'], 'noted')
+        for path in (self.DRAWN + '0', self.DRAWN + '0/geometry/path/0'):
+            self.assertEqual(self.silk(board, elements[:-1], path)['result'], 'wrong', path)
+        self.assertEqual(self.silk(board, elements[:-2], self.DRAWN + '0')['result'], 'noted')
+
+    def test_a_circle_may_be_drawn_in_other_ways(self):
+        board, elements = self.fixture()
+        halves = [{'Arc': {'center': {'x': 8, 'y': 8}, 'radius': 2.0, 'start_deg': a, 'end_deg': b,
+                           'clockwise': True}} for a, b in ((180.0, 0.0), (0.0, 180.0))]
+        board['board']['graphics'][5] = {'Path': {'layer': 5, 'contour': {'segments': halves},
+                                                  'width': 0.2, 'owner': None}}
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
+        ring = by_type(elements, 'pcb_silkscreen_circle')
+        elements.remove(ring)
+        elements += [{'type': 'pcb_silkscreen_path', 'layer': 'bottom', 'stroke_width': 0.2,
+                      'route': points(check.arc(8, 8, 2, start, 180))} for start in (0, 180)]
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
+
+    def test_an_area_given_as_several_drawings(self):
+        # Two squares that touch at (12, 2), as one contour, and only the first one is written.
+        board, elements = self.fixture()
+        both = lines([(10, 0), (12, 0), (12, 4), (14, 4), (14, 2), (10, 2)])
+        board['board']['graphics'], board['board']['texts'] = [
+            {'Area': {'layer': 4, 'contour': both, 'holes': [], 'owner': None}}], []
+
+        def square(x, y):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': 2, 'height': 2, 'stroke_width': 0, 'is_filled': True}
+        first, second = square(11, 1), square(13, 3)
+        self.assertEqual(self.silk(board, written() + [first, second])['result'], 'right')
+        part = self.DRAWN + '0-part-2'
+        self.assertEqual(self.silk(board, written() + [first], part)['result'], 'noted')
+        self.assertEqual(self.silk(board, written() + [first])['result'], 'wrong')
+        self.assertEqual(self.silk(board, written(), part)['result'], 'wrong')
+
+    def test_what_we_do_not_know_breaks_the_check(self):
+        board, elements = self.fixture()
+        with self.assertRaises(check.ParseError):
+            self.silk(board, elements + [{'type': 'pcb_silkscreen_star', 'layer': 'top'}])
+
+
+class PasteTests(unittest.TestCase):
+    """The pads A, B, and C of our CC0 board `paste`, with the numbers of its README.txt: 2 x 1 mm,
+    with paste 0.05 mm inside the pad, 0.1 mm outside it, and none."""
+
+    def fixture(self):
+        board, elements = source(), written()
+        copper = board['board']['copper']
+        first = len(copper)
+        for x in (15.0, 25.0, 35.0):
+            copper.append(pad(None, x, 22.0, 'Rectangle', 2.0, 1.0, 1, owner=None, net=None))
+        board['board']['pad_paste'] = {str(first): {'Rule': -0.05}, str(first + 1): {'Own': 0.1},
+                                       str(first + 2): 'Off'}
+        for x, width, height in ((15, 1.9, 0.9), (25, 2.2, 1.2)):
+            elements.append({'type': 'pcb_solder_paste', 'shape': 'rotated_rect', 'x': x, 'y': 22,
+                             'width': width, 'height': height, 'ccw_rotation': 0, 'layer': 'top'})
+        return board, elements, first
+
+    def paste(self, board, elements, *paths):
+        return cells(board, elements, *paths)['paste']
+
+    def test_paste_and_each_fault(self):
+        board, elements, _ = self.fixture()
+        found = self.paste(board, elements)
+        self.assertEqual((found['result'], found['compared']), ('right', 3), found)
+        for field, value in {'layer': 'bottom', 'x': 15.002, 'width': 1.902, 'height': 0.898,
+                             'ccw_rotation': 1, 'shape': 'rotated_pill'}.items():
+            board, elements, _ = self.fixture()
+            elements[-2][field] = value
+            self.assertEqual(self.paste(board, elements)['result'], 'wrong', field)
+        board, elements, _ = self.fixture()
+        self.assertEqual(self.paste(board, elements + elements[-1:])['result'], 'wrong')
+        # Pad C gets none.
+        more = {**elements[-1], 'x': 35}
+        self.assertEqual(self.paste(board, elements + [more])['result'], 'wrong')
+
+    def test_missing_paste_needs_its_own_note(self):
+        board, elements, first = self.fixture()
+        path = f'/boards/board/components/loose-pad-{first + 1}/pads/pad-{first + 1}'
+        for field, expected in (('/paste', 'noted'), ('', 'noted'), ('/net', 'wrong'),
+                                ('/padstack/layers/layer-1', 'noted'),
+                                ('/padstack/layers/layer-2', 'wrong')):
+            found = self.paste(board, elements[:-1], path + field)
+            self.assertEqual(found['result'], expected, field)
+        # Nothing explains a note about paste that is there.
+        self.assertEqual(self.paste(board, elements, path + '/paste')['result'], 'wrong')
+
+    def test_paste_the_source_does_not_know_is_not_compared(self):
+        board, elements, _ = self.fixture()
+        board['board']['pad_paste'] = {}
+        self.assertEqual(self.paste(board, elements[:-2])['result'], 'nothing to compare')
+        self.assertEqual(self.paste(board, elements)['result'], 'wrong')
+
+    def test_paste_that_shrinks_to_nothing_and_paste_of_other_shapes(self):
+        half = {'RoundedRectangle': {'radius_ratio': 0.25}}
+        for shape, margin, expected in ((half, -0.5, 'right'), (half, -0.1, 'wrong'),
+                                        ('Oval', -0.1, 'wrong'), ('Rectangle', -0.5, 'right')):
+            board, elements, first = self.fixture()
+            board['board']['copper'][first + 1]['Pad']['shape'] = shape
+            board['board']['pad_paste'][str(first + 1)] = {'Own': margin}
+            self.assertEqual(self.paste(board, elements[:-1])['result'], expected, (shape, margin))
+        # An oval of 1.8 x 0.8 mm.
+        board['board']['copper'][first + 1]['Pad']['shape'] = 'Oval'
+        board['board']['pad_paste'][str(first + 1)] = {'Own': -0.1}
+        elements[-1].update(shape='rotated_pill', width=1.8, height=0.8, radius=0.4)
+        self.assertEqual(self.paste(board, elements)['result'], 'right')
+
+    def test_paste_on_a_pad_of_two_pieces(self):
+        # Two squares of 1 mm, 1 mm apart, with paste as large as the pad.
+        board, elements, first = self.fixture()
+        squares = corners(24, 21, 25, 22), corners(26, 21, 27, 22)
+        board['board']['copper'][first + 1] = {'PolygonPad': {
+            'number': None, 'net': None, 'inner': [], 'layer': 1, 'at': {'x': 25.5, 'y': 21.5},
+            'shapes': [lines(c) for c in squares], 'bottom': None, 'hole': None, 'plated': False,
+            'owner': None}}
+        board['board']['pad_paste'][str(first + 1)] = {'Own': 0.0}
+        elements[-1:] = [{'type': 'pcb_solder_paste', 'shape': 'polygon', 'layer': 'top',
+                          'points': points(c)} for c in squares]
+        self.assertEqual(self.paste(board, elements)['result'], 'right')
+        self.assertEqual(self.paste(board, elements[:-1])['result'], 'wrong')
+        # We do not know the shape of paste that is smaller than a drawn pad.
+        board['board']['pad_paste'][str(first + 1)] = {'Own': -0.1}
+        self.assertEqual(self.paste(board, elements)['result'], 'wrong')
 
 
 class AreaTests(unittest.TestCase):
@@ -447,6 +746,15 @@ class HandWrittenTests(unittest.TestCase):
         self.assertEqual(sorted(pads), [-4, -2, 0, 2])
         self.assertEqual(pads[-4]['copper'], {'top': check.box(-4, 3, 2, 1, 0.2)})
         self.assertEqual(pads[-2]['copper'], {'top': [[(-3, 2), (-1, 2), (-2, 4)]]})
+        # A line, a circle of radius 2 at (3, 6), the edge of the board, and two of its sides, all
+        # 0.1 mm wide, and eight labels 1 mm high.
+        found = read('tscircuit-connectivity')
+        self.assertEqual([d['circle'] for d in found['silk']], [None, (3, 6, 2), None, None])
+        self.assertEqual([len(d['lines']) for d in found['silk']], [1, 1, 4, 2])
+        self.assertEqual({d['width'] for d in found['silk']}, {0.1})
+        self.assertEqual(
+            [(t['text'], t['at'], t['height'], t['side']) for t in found['silk_texts']],
+            [(f'Label{i}', (i, 4), 1, 'top') for i in range(8)])
 
 
 class ReportTests(unittest.TestCase):
