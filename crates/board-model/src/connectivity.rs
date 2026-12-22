@@ -1106,7 +1106,7 @@ mod contact_tests {
             // A saw edge below the tracks, then one point far above them on each side.
             Point {
                 x: -50.0 + along,
-                y: if i % 2 == 0 { -5.0 } else { -5.1 },
+                y: if i.is_multiple_of(2) { -5.0 } else { -5.1 },
             }
         };
         let mut points: Vec<Point> = (0..200_000).map(corner).collect();
