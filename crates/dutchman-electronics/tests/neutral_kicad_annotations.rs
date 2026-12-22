@@ -383,8 +383,7 @@ fn footprint_drawings_survive_readback() {
                             matches!(t.font, TextFont::Stroke { width, .. } if near(width, 0.12))
                         );
                         assert_eq!(t.mirrored, (side == "bottom") != mirror, "{case}");
-                        // The text covers the same place, along the same line; KiCad may only
-                        // have it a half turn round.
+                        // The text covers the same place and is the same way up.
                         let want = box_marks(label, neutral_sides(i), local, false)
                             .map(|p| place.apply_point(p));
                         let got = box_marks(
@@ -394,8 +393,7 @@ fn footprint_drawings_survive_readback() {
                             t.mirrored,
                         );
                         assert!(got[0].distance(want[0]) < TOLERANCE, "{case} {i}");
-                        let apart = got[1].distance(want[1]);
-                        assert!(near(apart, 0.0) || near(apart, 2.0), "{case} {i}: {apart}");
+                        assert!(got[1].distance(want[1]) < TOLERANCE, "{case} {i}");
                     }
                 }
             }

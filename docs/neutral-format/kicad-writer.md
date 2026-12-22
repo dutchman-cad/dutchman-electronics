@@ -47,7 +47,8 @@ drills receive encode loss notes. Process fields and identity
 remain covered by loss notes.
 
 We write footprint occurrences with reference, value, position, rotation, and side,
-under the footprint's name, or its neutral ID when it has no name.
+under the footprint's name, or its neutral ID when it has no name. The drawings and texts that a
+part owns are in [its footprint](#what-a-part-owns), so they move with it.
 Missing pad numbers become empty strings with an encode loss note. Pad shapes, holes,
 mask, and paste have [their own section](#pads-mask-and-holes). Process settings and other
 metadata remain covered by aggregate footprint and component loss notes. We reflect local
@@ -89,6 +90,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `buried` | The CC0 board `k10-buried-via` |
 | `remove_unused_layers`, `keep_end_layers`, and `zone_layer_connections` | The CC0 board `k10-unused-layers` |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
+| `unlocked` | The openly licensed board `savitar-v2` in `crates/kicad-pcb/tests/open-hardware`, on fields and footprint texts |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 
@@ -439,10 +441,13 @@ They go on the KiCad layer of the same kind and side: copper, silkscreen, fabric
 courtyard, solder mask, or paste. The layer table lists each layer that a written
 object names, with the number and user name that all our KiCad 10 boards give it.
 
-A mechanical layer becomes `User.1` to `User.4`, in the order of the layer IDs that hold
-a drawing. Our reader brings a user layer back as the same kind. An unclassified layer
+A mechanical layer becomes a user layer, `User.1` to `User.45`, in the order of the layer IDs
+that hold a drawing. `User.1` has the number 39, `User.2` the number 41, and so on. KiCad 10.0.9
+opened and saved a board of ours with all 45. The layer table gives a user layer the name of its
+mechanical layer, unless the name is empty, is taken, or is one that KiCad uses itself. Our reader
+brings a user layer back as the same kind. An unclassified layer
 would come back as mechanical, so its drawings are omitted with a note, as are drawings on
-outline layers, on layers without a side, and on a fifth mechanical layer.
+outline layers, on layers without a side, and on a 46th mechanical layer.
 
 | Neutral object | Written form | Board that shows it |
 |---|---|---|
@@ -465,9 +470,30 @@ as separate lines, so that no ink lies along a bridge.
 Footprint drawings take the reflection that pads take, and a drawing on the top layer
 of a bottom footprint goes to the bottom layer. The stored angle of a footprint text
 includes the footprint's own angle. KiCad draws footprint text upright: it turns an angle above 90
-and up to 270 degrees by a half turn. We write such a text already turned, with the
-opposite alignment, so it covers the same place. It then reads the other way up,
-which a `target.intent_flattened` note at its `rotation` reports. Board text keeps its angle.
+and up to 270 degrees by a half turn. Such a text gets `(unlocked yes)` after its place: KiCad
+10.0.9 then draws it at the angle it stores, which we measured at 180 and 200 degrees. So a text
+that is upside down in the source stays that way. Board text always keeps its angle.
+
+### What a part owns
+
+A graphic or a text of the board whose `owner` is a component is written in the footprint of that
+component, as `fp_line`, `fp_text`, and so on. It keeps its place on the board, its layer, and the
+angle it is drawn at. KiCad 10.0.9 only turns the footprint of a bottom part, and does not mirror
+it: a line from (0, 0) to (2, 0) in a bottom footprint at 90 degrees runs straight up on the
+board, as in a top one. So we take the place of the part from each point and turn the rest back by
+the angle of the part, on both sides alike. An owner that is not a component we write keeps its
+loss note, and its object stays on the board itself.
+
+A footprint has a field for its designator and one for its value. KiCad 10.0.9 shows a field that
+has no place, at the origin of the footprint and on a front layer. So each field has one:
+
+- If a text of the part is exactly the designator or the value, the field takes its place, layer,
+  size, and alignment, and that text is not written again. A text on the silkscreen comes before one
+  on another layer.
+- Without such a text, the field is hidden, like the fields of
+  [properties](#fitted-state-properties-and-variants): the board does not show it. The designator
+  is then on the silkscreen layer of the part's side, and the value on its Fab layer, as on
+  `k10-one-resistor` and `k10-one-bottom-resistor`.
 
 A text that holds a KiCad variable, such as `${REVISION}`, is written as authored and stays
 a variable. Another expression is written as its known value, with a
@@ -481,9 +507,10 @@ These stay outside the envelope, each with a note:
 - Dashed and dotted strokes, which are written solid.
 - Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
   our boards show one only on footprint fields.
-- Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font,
-  and the data of an embedded font. An unknown pen width is left out.
-- Names, attributes, owners, source references, and locks other than on board text.
+- Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font
+  other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left out.
+- Names, attributes, source references, locks other than on board text, and owners other than a
+  component we write.
 
 The tests read strings, positions, sizes, and stroke widths back within 0.001 mm, on both
 sides and at 0, 90, and 30 degrees. Our reader draws no fabrication, courtyard, paste, or user

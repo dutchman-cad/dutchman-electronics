@@ -651,13 +651,7 @@ fn footprints(
             point(placement.position),
             placement.rotation
         ));
-        output.push_str(&format!(
-            "(property \"Reference\" {})\n",
-            quoted(&component.designator)
-        ));
-        if let Some(value) = &component.value {
-            output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
-        }
+        annotations.fields(id, component, footprint, output, notes)?;
         fit::part(component, footprint, growth, output, notes, &field)?;
         pad_shapes::write_pads(
             layers,
@@ -668,7 +662,7 @@ fn footprints(
             notes,
             &field,
         )?;
-        annotations.footprint(footprint, placement, output, notes, &field)?;
+        annotations.footprint(id, footprint, placement, output, notes)?;
         variants.footprint(id, component, budget, output)?;
         output.push_str(")\n");
         growth.check(output, notes)?;
@@ -802,7 +796,7 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    let mut annotations = annotations::Writer::new(board, &copper, budget);
+    let mut annotations = annotations::Writer::new(board, &copper, budget, format!("/boards/{id}"));
     footprints(
         board,
         &layers,
@@ -835,8 +829,8 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    annotations.board(&mut output, &mut notes, &format!("/boards/{id}"))?;
-    annotations::list_layers(&mut output);
+    annotations.board(&mut output, &mut notes)?;
+    annotations.list_layers(&mut output);
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());

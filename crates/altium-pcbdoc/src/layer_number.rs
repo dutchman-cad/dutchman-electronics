@@ -92,6 +92,11 @@ pub(crate) fn overlay_side(number: u8) -> Option<Side> {
     }
 }
 
+/// Whether the number is that of a mechanical layer, Mechanical 1 to 16.
+pub(crate) fn is_mechanical(number: u8) -> bool {
+    (57..=72).contains(&number)
+}
+
 /// The side of a paste layer.
 pub(crate) fn paste_side(number: u8) -> Option<Side> {
     match number {

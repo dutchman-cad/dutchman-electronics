@@ -92,3 +92,37 @@ fn a_flipped_reference_at_150_is_drawn_at_minus_30() {
     assert!(t.mirrored);
     assert!(same_angle(t.rotation_deg, -30.0), "{}", t.rotation_deg);
 }
+
+#[test]
+fn an_unlocked_footprint_text_keeps_its_angle() {
+    // `(unlocked yes)` follows the place of a text, as in the openly licensed board
+    // tests/open-hardware/savitar-v2. KiCad 10.0.9 then draws the text at the angle it stores.
+    let bytes = |unlocked: &str| {
+        format!(
+            "(kicad_pcb (version 20260206) (generator \"test\")
+              (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (5 \"F.SilkS\" user)
+                (25 \"Edge.Cuts\" user))
+              (footprint \"test\" (layer \"F.Cu\") (at 20 10 180)
+                (property \"Reference\" \"R1\" (at 2 1 180) {unlocked} (layer \"F.SilkS\")
+                  (effects (font (size 1 1) (thickness 0.15)) (justify left bottom)))
+                (fp_text user \"A\" (at 4 1 200) {unlocked} (layer \"F.SilkS\")
+                  (effects (font (size 1 1) (thickness 0.15))))))"
+        )
+    };
+    for (unlocked, angles) in [
+        ("", [0.0, 20.0]),
+        ("(unlocked no)", [0.0, 20.0]),
+        ("(unlocked yes)", [180.0, 200.0]),
+    ] {
+        let o = KiCad.read(bytes(unlocked).as_bytes()).unwrap();
+        for (content, x, want) in [("R1", 18.0, angles[0]), ("A", 16.0, angles[1])] {
+            let t = o.board.texts.iter().find(|t| t.content == content).unwrap();
+            assert!((t.at.x - x).abs() < 0.001 && (t.at.y + 9.0).abs() < 0.001);
+            assert!(
+                same_angle(t.rotation_deg, want),
+                "{unlocked}: {}",
+                t.rotation_deg
+            );
+        }
+    }
+}

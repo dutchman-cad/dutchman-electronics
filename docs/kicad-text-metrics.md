@@ -388,7 +388,10 @@ KiCad's STEP export draws a footprint's text (a shown field such as the Referenc
 `fp_text`) readable: when its stored angle, taken modulo 360, lies in (90, 270], the text is drawn
 turned a half turn about its position, so at an angle in (-90, 90], with its justification and
 mirroring unchanged. A board text (`gr_text`) is always drawn at its stored angle. The reader
-applies the half turn to footprint texts only.
+applies the half turn to footprint texts only, and not to one with `(unlocked yes)`: KiCad 10.0.9
+draws that text at its stored angle. In a board we made, it gave the angle it draws as 180 and 200
+degrees for two unlocked texts stored at these angles, and as 0 for a text stored at 180 without
+the token.
 
 We found this from our own CC0 probe boards, exported with KiCad 10.0.8 and compared text by text
 with the reader's silkscreen: the text "L1" at 0, 45, 89, 90, 91, 135, 150, 180, 225, 269, 270, 271,

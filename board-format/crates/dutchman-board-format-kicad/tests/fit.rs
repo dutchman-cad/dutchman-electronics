@@ -93,7 +93,13 @@ fn properties_become_hidden_fields() {
     assert!(text.contains("(35 \"F.Fab\" user)"));
     // The value stays the part's own, and the property of that name is noted.
     assert_eq!(text.matches("(property \"Value\"").count(), 1);
-    assert!(text.contains("(property \"Value\" \"10k\")"));
+    // No text of the part shows the value or the designator, so both fields are hidden.
+    assert!(text.contains(
+        "(property \"Value\" \"10k\" (at 0 0 0) (layer \"F.Fab\") (hide yes) \
+         (effects (font (size 1.27 1.27))))"
+    ));
+    assert_eq!(text.matches("(property \"Reference\"").count(), 1);
+    assert!(text.contains(" (at 0 0 0) (layer \"F.SilkS\") (hide yes) "));
     assert!(noted(&encoded, "/boards/b/components/c/properties/Value"));
     assert!(noted(&encoded, "/boards/b/components/c/properties/a~1b"));
     assert!(!noted(&encoded, "/boards/b/components/c/properties/MPN"));

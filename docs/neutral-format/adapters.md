@@ -20,7 +20,10 @@ not see them. This is a limited milestone 2 envelope.
 | Outline and cutouts | Boundary region with normalized winding and exact lines and circular arcs |
 | Thickness | Nominal stackup thickness |
 | Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper has the side `none` |
-| Layer position, purpose, pair, and counts | `target.feature_dropped` at the layer path |
+| Layer position | The depth and thickness of its sheet in the stack |
+| Layer purpose | On a layer that is not part of the finished board: `courtyard` or `fabrication` as the kind of a courtyard or assembly layer with a side, and the role `assembly`, `dimensions`, or `adhesive`. Another purpose gets `target.feature_dropped` at the layer path |
+| Layer pair | `paired_layer`, when each of the two layers names the other; else `target.feature_dropped` at the layer path |
+| Counts of a layer's objects | Not kept, and no loss: they count what the source file holds and are no part of the design |
 | Tracks and track arcs | Routes with fixed widths and explicit nets; for a missing net see [Copper on no net](#copper-on-no-net) |
 | Vias | Position, circular copper on each signal layer of the span and none on [internal planes](planes.md#vias-and-plated-pads-on-a-plane), plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note at `/copper/<index>/layers` |
 | Tenting and mask expansion of pads and vias | Tenting and margins on the mask layer of each side; see [Solder mask settings](#solder-mask-settings) |
@@ -29,9 +32,9 @@ not see them. This is a limited milestone 2 envelope.
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A plated pad has no copper on an internal plane unless the source draws some there. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source gives none stays without one, with an encode note at `/copper/<index>/number` |
 | Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
-| Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
+| Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
-| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, and knockout flag. Font metrics, baseline anchoring, ownership, and knockout geometry retain encode notes. On copper other rules hold: see [Text on copper](#text-on-copper) |
+| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of a stroke font, and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge), a TrueType font (the document names one only with its file), and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
 | Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). Bodies and height get encode-loss notes when present |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
@@ -203,7 +206,7 @@ board and say in a note what became of the object. A valid document passes this 
 - **Every other object that validation refuses** is left out: a track, via, filled area, drawing,
   text, design rule, variant, pad, or part. Its `target.feature_dropped` note has the object's
   path, and its text gives the finding's code and path. A part goes with its pads and its entries
-  in the variants. A rule keeps its source record.
+  in the variants; its drawings and texts stay on the board, with a note at their `owner`. A rule keeps its source record.
 
 After each change we validate again, at most four times in all. We refuse with `convert.invalid`
 when a finding is about the outline, the layers, or the stack, or when the document is still not
@@ -371,6 +374,9 @@ the boards' README.txt are also checked directly on the final read.
 | Assembly variants of the project | Name, fitted parts, and values | A note for each variant |
 | Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a stack with an even number of copper layers up to 32. Holes join the edge through zero-width bridges, with a `target.intent_flattened` note | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
+| Silkscreen of a part, and the text of its designator | In the footprint of the part, on both sides. The designator is the footprint's own field | Drawings and texts of the board, with a note at the `owner` |
+| Mechanical layers | Drawings and texts that `convert` reads. Courtyards and assembly drawings go on the courtyard and Fab layers of their side, and every other layer on a user layer with its name | A note for each |
+
 Everything else in these rows is left out with a `target.feature_dropped` note at the
 object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that covers plated
 square holes. In KiCad, graphics, mask openings, and
@@ -419,7 +425,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
 | Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and filled rectangles at any turn are kept, and arcs as chords. The owner of a drawing gets a note. Other filled shapes are left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
-| Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes. On copper the pen width is kept, and some texts become outlines or are left out: see [Text on copper](#text-on-copper) | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
+| Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, if it is not KiCad's own, and the width of a text box get notes. The pen width is kept. On copper, some texts become outlines or are left out: see [Text on copper](#text-on-copper) | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
 | QR barcodes | Each dark square is kept as a filled shape, and a shown caption as a text. The symbol of a knockout barcode is left out, with a note at its text | The squares on copper. The others get notes |
 | Bodies of parts | A note | A note |
 
