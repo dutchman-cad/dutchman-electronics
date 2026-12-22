@@ -1,6 +1,6 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
-use super::copper_areas::{filled_graphic, points, ring};
+use super::copper_areas::{filled_graphic, points, ring, Arcs};
 use super::{curve, point, quoted};
 use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
@@ -317,11 +317,11 @@ impl<'a> Writer<'a> {
                         }
                         None => false,
                     },
-                    Some(region) => match ring(&region, &mut self.meter)? {
-                        Some(corners) => {
+                    Some(region) => match ring(&region, Arcs::Exact, &mut self.meter)? {
+                        Some(ring) => {
                             bridged = true;
                             // A stroke along the bridges would be extra ink, so it is separate.
-                            shapes.push((format!("(gr_poly {}", points(&corners)), 0.0, true));
+                            shapes.push((format!("(gr_poly {}", points(&ring.corners)), 0.0, true));
                             width.is_none() || stroked(contours(&region), width, &mut shapes)
                         }
                         None => false,

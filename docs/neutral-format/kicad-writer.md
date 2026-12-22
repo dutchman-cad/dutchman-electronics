@@ -119,8 +119,9 @@ within 0.001 mm. Other microvia spans remain outside the tested envelope.
 
 ## Copper regions, zones, and keepouts
 
-We write each area only in a form that our CC0 KiCad 10 boards show. All corners
-keep their exact coordinates, with Y reflected.
+We write each area only in a form that our CC0 KiCad 10 boards show. Corners keep
+their coordinates, with Y reflected. An arc that starts within 0.000001 mm of the
+end of a line shares that corner.
 
 | Neutral object | Written form | Board that shows it |
 |---|---|---|
@@ -134,15 +135,31 @@ keep their exact coordinates, with Y reflected.
 A copper region stays a graphic and never becomes a zone. It may hold lines and
 circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a
 `net` token after the layer: KiCad 10.0.9 saves a filled polygon and circle that way when
-its scripting gives them a net, and saves no token without one. Holes are written as
-below when every contour is straight. A region with a curved contour and a hole, a fill
-rule, or another curve is omitted with a note.
+its scripting gives them a net, and saves no token without one. A region with a fill
+rule or another curve is omitted with a note.
 
 KiCad saves a fill with holes as one ring, with a zero-width bridge to each hole
 (`k10-zone-cutout`). We write holes that way in copper regions, saved fills, zone
-boundaries, and keepouts. The covered area is exact. None of our boards shows a hole in a zone
+boundaries, and keepouts. A bridge runs straight left from the leftmost point of the
+hole to the nearest contour, and it covers no area. None of our boards shows a hole in a zone
 *boundary*, so there the separate hole contour is reported as `target.intent_flattened`,
 and refilling such a zone in KiCad remains to verify.
+
+Contours may have circular arcs and circles, with or without holes:
+
+- In copper regions they stay exact. Pad 8 of `k10-all-features` mixes `xy` and `arc` in one
+  point list, and so does a bridged ring. A round hole becomes two half circles. A bridge that
+  meets an arc splits it there into two shorter arcs of the same circle. No board of ours
+  shows such a bridge between arcs, so opening one in KiCad remains to verify.
+- In zone boundaries, saved fills, and keepouts our boards show only `xy`, so we write chords.
+  Their corners lie on the arc, and no chord is farther than 0.0002 mm from it. A
+  `target.intent_flattened` note on the region, or on the filled layer, states the largest
+  distance. For a round clearance of radius 1 mm the area changes by less than 0.001 mm2.
+  The change grows with the radius.
+
+A contour that touches or crosses another one leaves the whole area out with a note. In a
+region with arcs, contours within 0.000001 mm of each other count as touching. In a region
+of lines only, we find crossings and a hole that touches the contour on its left.
 
 A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
 with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
@@ -155,7 +172,8 @@ These stay outside the envelope, each with a note:
   only one island mode, whose meaning they do not tell.
 - Pad connections other than thermal relief, the spoke count, and the spoke angle.
   KiCad may then apply relief to the zone.
-- Zones and keepouts with curved contours, a fill rule, or holes that touch or cross.
+- Zones and keepouts with ellipses, Béziers, or splines, a fill rule, or holes that touch
+  or cross.
   A zone with several boundary regions is also omitted.
 - Outline fills, and hatches at angles other than 0 or 45 degrees. A square grid looks
   the same from both sides only at those angles, and our board shows only 45.
@@ -165,7 +183,8 @@ These stay outside the envelope, each with a note:
 An unknown value is left out with a note. `hatch edge 0.5` is how KiCad draws the
 boundary on the screen; it is our display choice, as all our boards have it, and not a
 design value. The tests read `copper-areas.json` back and compare the net, layer, and
-area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). The reader
+area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). Tests with
+round holes and rounded edges change that example and compare areas worked out by hand. The reader
 only counts keepouts, so we check the corners and layer of the rule area in the parsed
 file. Opening the output in KiCad remains to verify.
 
