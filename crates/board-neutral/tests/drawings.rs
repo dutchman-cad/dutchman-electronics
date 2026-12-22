@@ -195,6 +195,64 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
 }
 
 #[test]
+fn a_truetype_text_keeps_its_font_name_and_style() {
+    // Three boards with one text each in DejaVu Sans Mono, 2.000 mm high: plain, bold, and
+    // italic. one-ttf-text has "TTF" in Arial, which the board does not embed.
+    for (name, family, bold, italic) in [
+        ("one-dejavu-text", "DejaVu Sans Mono", None, None),
+        ("one-dejavu-bold-text", "DejaVu Sans Mono", Some(true), None),
+        (
+            "one-dejavu-italic-text",
+            "DejaVu Sans Mono",
+            None,
+            Some(true),
+        ),
+        ("one-ttf-text", "Arial", None, None),
+    ] {
+        let doc = converted(&read(name));
+        let text = board(&doc).texts.values().next().unwrap();
+        assert_eq!(
+            text.font,
+            Some(FontRef::TrueType {
+                resource: None,
+                name: family.into()
+            }),
+            "{name}"
+        );
+        assert_eq!((text.bold, text.italic), (bold, italic), "{name}");
+        // The document keeps the em. DejaVu Sans Mono: 2 x 2048 / 2384. Arial is not in the
+        // file, so its em is estimated at 0.819 of the height.
+        let em = if family == "Arial" { 1.638 } else { 1.718 };
+        assert!((text.size - em).abs() <= 0.001, "{name}: {}", text.size);
+        let estimated = doc.notes.iter().any(|n| n.code == "geometry.approximated");
+        assert_eq!(estimated, family == "Arial", "{name}");
+    }
+}
+
+#[test]
+fn a_damaged_font_file_gives_an_estimated_size() {
+    let mut source = read("one-dejavu-text");
+    source.fonts[0].data.truncate(10);
+    let doc = converted(&source);
+    let text = &board(&doc).texts["text-0"];
+    assert!((text.size - 1.638).abs() <= 0.001, "{}", text.size);
+    assert!(doc.notes.iter().any(|n| n.code == "geometry.approximated"));
+}
+
+#[test]
+fn a_font_without_a_name_is_not_stated() {
+    let mut source = read("one-dejavu-text");
+    source.board.texts[0].font = TextFont::TrueType {
+        name: String::new(),
+        bold: false,
+        italic: false,
+    };
+    let doc = converted(&source);
+    assert!(board(&doc).texts["text-0"].font.is_none());
+    assert!(lost(&doc, "/texts/0").join(" ").contains("has no name"));
+}
+
+#[test]
 fn a_layer_keeps_its_purpose_and_its_pair() {
     // mech-layer-kinds has four pairs by hand: Courtyard, Assembly, Component Outline, and
     // Designator, on top and bottom.

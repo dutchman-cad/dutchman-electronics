@@ -63,7 +63,7 @@
   {"name": "keepout-without-classes", "family": "keepouts", "expect": "rule.selector", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/keepouts/ko1/affects", "value": []}]},
   {"name": "keepout-override-missing", "family": "keepouts", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/keepouts/ko1/rule_overrides", "value": ["nope"]}]},
   {"name": "text-of-zero-height", "family": "texts", "expect": "dimension.not_positive", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/texts/t_title/size", "value": 0}]},
-  {"name": "truetype-font-without-resource", "family": "texts", "expect": "font.unresolved", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/texts/t_ttf/font", "value": {"type": "true_type", "name": "Missing Sans"}}]},
+  {"name": "truetype-font-without-resource", "family": "texts", "expect": "font.unresolved", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/texts/t_ttf/font", "value": {"type": "true_type", "name": ""}}]},
   {"name": "font-resource-is-a-model", "family": "texts", "expect": "ref.kind", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/texts/t_ttf/font/resource", "value": "res_model"}]},
   {"name": "font-resource-missing", "family": "texts", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/texts/t_ttf/font/resource", "value": "nope"}]},
   {"name": "text-owner-missing", "family": "texts", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/texts/t_title/owner", "value": {"kind": "component", "id": "nope"}}]},

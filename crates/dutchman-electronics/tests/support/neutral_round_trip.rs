@@ -112,6 +112,26 @@ fn drawn(path: &n::Path) -> Contour {
     }
 }
 
+/// Where KiCad has this text. A one-line TrueType text that another source places by its baseline
+/// has its bottom anchor 0.17 sizes under that place, in its own frame.
+fn kicad_place(source: &board_model::Text, back: &board_model::Text) -> Point {
+    let moved = matches!(
+        &source.font,
+        board_model::TextFont::TrueType { name, .. } if !name.trim().is_empty()
+    ) && source.anchor.vertical == board_model::VerticalAnchor::Baseline
+        && source.line_pitch.is_none()
+        && !source.content.contains('\n');
+    if !moved {
+        return source.at;
+    }
+    let down = 0.17 * back.height;
+    let (sin, cos) = source.rotation_deg.to_radians().sin_cos();
+    Point {
+        x: source.at.x + down * sin,
+        y: source.at.y - down * cos,
+    }
+}
+
 /// Converts, writes, and reads back one board that was read. No step may fail.
 pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     let label = format!("{name} to {target:?}");
@@ -2053,7 +2073,7 @@ impl Trip {
                         && (!self.reads_back(text.layer)
                             || self.back.texts.iter().any(|b| {
                                 self.same_drawing_layer(text.layer, b.layer)
-                                    && close(b.at, text.at)
+                                    && close(b.at, kicad_place(text, b))
                                     && b.content == text.content
                             }))
                 }

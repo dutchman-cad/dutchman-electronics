@@ -514,7 +514,7 @@ outline layers, on layers without a side, and on a 46th mechanical layer.
 | Alignment and mirror | `justify` with `left`, `right`, `top`, `bottom`, and `mirror` | `k10-text-vars` and `text-justify` |
 | Bold, italic, and a locked board text | `bold yes`, `italic yes`, and `locked yes` | `k10-feature-sweep` |
 | Knockout | `knockout` after the layer name | `text-knockout`, whose form we measured in [text metrics](../kicad-text-metrics.md) |
-| Named font | `face` in `font` | `k10-all-features` |
+| Named TrueType font | `face` before `size` in `font`, then `bold yes` and `italic yes` as for any text | `embedded-font` |
 
 A filled drawing without holes takes the forms of a copper region, so a filled circle stays a circle.
 A path becomes one KiCad object for each curve, and an arc of more than 180 degrees
@@ -563,7 +563,12 @@ These stay outside the envelope, each with a note:
 - Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
   our boards show one only on footprint fields.
 - Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font
-  other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left out.
+  other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left out, with
+  no note for a TrueType font, whose letters have no pen.
+- The document's size of a TrueType text is its em. We write it divided by 1.4 x 358 / 358.25,
+  rounded to the nanometer, which is the size KiCad states.
+- A TrueType font is named, not embedded, so its letters look right only where it is installed.
+  Its note says so. An empty name is not written.
 - Names, attributes, source references, locks other than on board text, and owners other than a
   component we write.
 

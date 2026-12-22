@@ -1878,12 +1878,22 @@ impl V<'_> {
                 );
             }
         }
-        if let Some(FontRef::TrueType { resource, .. }) = &t.font {
+        if let Some(FontRef::TrueType { resource, name }) = &t.font {
             match resource {
-                None => self.err(
+                None if name.trim().is_empty() => self.err(
                     "font.unresolved",
                     &j(path, "font"),
-                    "the TrueType font names no resource",
+                    "the TrueType font has no name and names no resource",
+                ),
+                None => self.notes.push(
+                    Note::new(
+                        "resource.unresolved",
+                        Stage::Check,
+                        "the font is named, but its file is not in the document; nothing was \
+                         looked up",
+                    )
+                    .with_object(id)
+                    .with_path(j(path, "font")),
                 ),
                 Some(r) => match doc.resources.get(r) {
                     None => self.err(

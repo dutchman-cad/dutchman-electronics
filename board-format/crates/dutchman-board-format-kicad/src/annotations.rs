@@ -7,6 +7,7 @@ use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
     LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
+    KICAD_EM_PER_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -715,12 +716,19 @@ impl<'a> Writer<'a> {
             point(placed.position),
             placed.angle
         ));
-        if let Some(FontRef::TrueType { name, .. }) = &text.font {
+        // An empty name is no face: KiCad's own font is the one without the token.
+        let face = match &text.font {
+            Some(FontRef::TrueType { name, .. }) if !name.trim().is_empty() => Some(name),
+            _ => None,
+        };
+        if let Some(name) = face {
             output.push_str(&format!(" (face {})", quoted(name)));
         }
-        output.push_str(&format!(" (size {0} {0})", text.size));
+        output.push_str(&format!(" (size {0} {0})", text.kicad_size()));
         match text.pen_width {
             Some(pen) => output.push_str(&format!(" (thickness {pen})")),
+            // The letters of a TrueType font are outlines, which have no pen.
+            None if face.is_some() => {}
             None => dropped(notes, &format!("{path}/pen_width"), UNKNOWN),
         }
         for (token, set) in [("bold", text.bold), ("italic", text.italic)] {
@@ -738,18 +746,30 @@ impl<'a> Writer<'a> {
                 &format!("{path}/font"),
                 "KiCad draws the text in its own stroke font",
             ),
-            Some(FontRef::TrueType {
-                resource: Some(_), ..
-            }) => dropped(
+            Some(FontRef::TrueType { resource, .. }) if face.is_some() => dropped(
                 notes,
-                &format!("{path}/font/resource"),
-                "The font is named but not embedded",
+                &format!(
+                    "{path}/font{}",
+                    if resource.is_some() { "/resource" } else { "" }
+                ),
+                "The font is named but not embedded, so the letters look right only where it is \
+                 installed",
+            ),
+            Some(FontRef::TrueType { .. }) => dropped(
+                notes,
+                &format!("{path}/font"),
+                "The font has no name, so KiCad draws the text in its own stroke font",
             ),
             _ => {}
         }
+        // A line spacing is a multiple of the size, and KiCad's size is not the em.
+        let per_size = match &text.font {
+            Some(FontRef::TrueType { .. }) => KICAD_EM_PER_SIZE,
+            _ => 1.0,
+        };
         if text
             .line_spacing
-            .is_some_and(|s| (s - LINE_PITCH).abs() > 1e-9)
+            .is_some_and(|s| (s * per_size - LINE_PITCH).abs() > 1e-9)
         {
             dropped(notes, &format!("{path}/line_spacing"), OUTSIDE);
         }

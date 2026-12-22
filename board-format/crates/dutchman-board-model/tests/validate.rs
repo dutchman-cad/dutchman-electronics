@@ -48,6 +48,34 @@ fn an_empty_document_is_valid() {
 }
 
 #[test]
+fn a_font_named_without_its_file_is_a_note_and_not_a_finding() {
+    let text = |name: &str| {
+        let mut doc = with_board(|_| {});
+        let board = doc.boards.get_mut("b").unwrap();
+        board.layers.insert(
+            "silk".into(),
+            serde_json::from_value::<Layer>(json!({ "kind": "silkscreen", "side": "top" }))
+                .unwrap(),
+        );
+        board.texts.insert(
+            "t".into(),
+            serde_json::from_value(json!({"text": "A", "layer": "silk", "anchor": "center",
+                "position": {"x": 1, "y": 2}, "size": 1,
+                "font": {"type": "true_type", "name": name}}))
+            .unwrap(),
+        );
+        doc
+    };
+    let report = check(&text("Sample Sans"), &Budget::default()).unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert!(report
+        .notes
+        .iter()
+        .any(|n| n.code == "resource.unresolved" && n.field_paths == ["/boards/b/texts/t/font"]));
+    assert_eq!(codes(&text("")), ["font.unresolved"]);
+}
+
+#[test]
 fn the_envelope_is_checked() {
     let mut doc = Document::new("p");
     doc.format = "other.pcb".into();

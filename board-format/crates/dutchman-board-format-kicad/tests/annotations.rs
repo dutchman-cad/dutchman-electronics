@@ -502,6 +502,37 @@ fn a_text_in_kicads_own_font_has_no_font_note() {
 }
 
 #[test]
+fn a_truetype_font_is_the_face_of_the_text() {
+    let mut value = board();
+    let mut named = text("silk");
+    named["font"] = json!({"type": "true_type", "name": "Sample \"Sans\""});
+    named["bold"] = json!(true);
+    named["italic"] = json!(true);
+    named.as_object_mut().unwrap().remove("pen_width");
+    value["boards"]["b1"]["texts"] = json!({"named": named});
+    let (written, encoded) = write(&value);
+    assert!(written.contains("(font (face \"Sample \\\"Sans\\\"\") (size "));
+    assert!(written.contains("(bold yes) (italic yes)"));
+    assert!(dropped(&encoded, "texts/named/font"));
+    // Outline letters have no pen, so an unstated one is no loss.
+    assert!(!dropped(&encoded, "texts/named/pen_width"));
+}
+
+#[test]
+fn a_truetype_size_is_the_em_and_is_written_in_kicads_measure() {
+    let mut value = board();
+    let mut named = text("silk");
+    named["font"] = json!({"type": "true_type", "name": "Sample Sans"});
+    // An em of 2 x 1.4 x 358 / 358.25 is a KiCad size of 2, and so is its line spacing 1.61.
+    named["size"] = json!(2.0 * 1.4 * 358.0 / 358.25);
+    named["line_spacing"] = json!(1.61 / (1.4 * 358.0 / 358.25));
+    value["boards"]["b1"]["texts"] = json!({"named": named});
+    let (written, encoded) = write(&value);
+    assert!(written.contains("(size 2 2)"), "{written}");
+    assert!(!dropped(&encoded, "texts/named/line_spacing"));
+}
+
+#[test]
 fn the_output_budget_covers_drawings() {
     let mut value = board();
     value["boards"]["b1"]["texts"] = json!({"t": text("silk")});

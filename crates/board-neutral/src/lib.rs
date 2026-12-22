@@ -718,8 +718,8 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
 /// each with a note. An outline, a layer, or a stack that is not valid returns an error, and
 /// never an invalid document.
 ///
-/// This knows no font files, so text on copper in a TrueType font is left out with a note.
-/// [`convert_read`] has them.
+/// This knows no font files, so text on copper in a TrueType font is left out with a note, and the
+/// size of another TrueType text is estimated. [`convert_read`] has them.
 ///
 /// The limits are those of [`Budget::default`]. An error about one of them starts with its
 /// stable code, such as `budget.max_work_units`.
@@ -1208,6 +1208,9 @@ fn build(
         };
         let mut text: n::Text = serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?;
         drawings::set_font(&t.font, &mut text);
+        if let Some(note) = drawings::set_size(i, t, fonts, &mut text) {
+            doc.notes.push(note);
+        }
         text.owner = t
             .component
             .filter(|c| *c < board.components.len())

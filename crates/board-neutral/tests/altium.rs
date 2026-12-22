@@ -103,10 +103,24 @@ fn visit(dir: &Path) {
             for (i, text) in kept {
                 let converted = &out.texts[&format!("text-{i}")];
                 assert_eq!(converted.text, text.content);
-                near(converted.position.x, text.at.x);
-                near(converted.position.y, text.at.y);
                 near(converted.rotation, text.rotation_deg);
-                near(converted.size, text.height);
+                // A TrueType font's size is its em, estimated here, where no font file is given.
+                // A one-line text placed by its baseline gets its bottom edge 0.17 KiCad sizes
+                // under it.
+                let truetype = matches!(&text.font, board_model::TextFont::TrueType { name, .. }
+                    if !name.trim().is_empty());
+                let size = text.height * if truetype { 0.819 } else { 1.0 };
+                near(converted.size, size);
+                let baseline = text.anchor.vertical == board_model::VerticalAnchor::Baseline
+                    && !text.content.contains('\n');
+                let down = if truetype && baseline {
+                    0.17 * size / (1.4 * 358.0 / 358.25)
+                } else {
+                    0.0
+                };
+                let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
+                near(converted.position.x, text.at.x + down * sin);
+                near(converted.position.y, text.at.y - down * cos);
             }
             assert_eq!(
                 out.routes.len(),

@@ -174,11 +174,18 @@ and optional rule overrides. They hold no copper unless separately specified.
 
 ## Documentation and electrical intent
 
+The `size` of a text is its character height. For a TrueType font it is instead the font's em
+size, because programs measure the height of such a text differently and the em does not depend
+on that. A writer for KiCad divides the em by 1.4 x 358 / 358.25, which gives the size KiCad
+states. Line spacing stays a multiple of the size. The bottom anchor of a one-line TrueType text
+lies 0.17 KiCad sizes below its baseline.
+
 Text retains literal text, variable expressions with their scope, optional resolved
 snapshot, layer, owner, visibility, mirror, anchor, size, pen width, rotation,
 line spacing, wrapping, bold/italic, and knockout. Fonts reference a named stroke
 font with namespace/version or a TrueType resource. Embedded TrueType bytes stay
-as data with digest and license metadata; a missing font remains unresolved.
+as data with digest and license metadata; a missing font remains unresolved, and the
+text keeps its name.
 A similar-looking replacement is a rendering choice with a note. Outlines may be
 cached, but do not replace editable text or assert that substituted glyphs match.
 

@@ -326,9 +326,11 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
         dutchman_board_format_neutral::sha256_hex(&written),
         "7296c6253f60a63cebf1f1a14f75cdb233c21c7c78e12816455fbe09de5437fd"
     );
+    // Without the font file, `convert` differs only for a TrueType text's size.
+    read.fonts.clear();
     assert_eq!(
         encoded(&convert(&read.board, &read.notes).unwrap()),
-        written
+        encoded(&converted(&read))
     );
 }
 
