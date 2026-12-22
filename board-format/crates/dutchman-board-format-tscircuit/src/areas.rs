@@ -16,13 +16,18 @@ const MAX_TURN: f64 = 90.0;
 /// Chords for one curve when we test whether two contours cross.
 const CROSSING_SAMPLES: usize = 64;
 
+/// A layer ID and its name in the target.
+pub(super) type Named<'a> = (&'a str, &'static str);
+
 /// The board's copper layers and their names in the target.
 pub(super) struct Copper<'a> {
     pub(super) board: &'a Board,
     /// Layer ID and name: the top, the bottom, then the inner layers from the top down.
-    names: Vec<(&'a str, &'static str)>,
+    names: Vec<Named<'a>>,
     /// The same names by layer ID.
     by_id: BTreeMap<&'a str, &'static str>,
+    /// Every copper layer ID from the top down; empty when the strata do not give the order.
+    order: Vec<&'a str>,
 }
 
 impl<'a> Copper<'a> {
@@ -47,6 +52,7 @@ impl<'a> Copper<'a> {
                 Some((id.as_str(), layer.side))
             })
             .collect();
+        let mut order = Vec::new();
         if let [(_, Side::Top), inner @ .., (_, Side::Bottom)] = stack.as_slice() {
             let internal: BTreeSet<&str> = board
                 .layers
@@ -57,6 +63,7 @@ impl<'a> Copper<'a> {
             let listed: BTreeSet<&str> = inner.iter().map(|(id, _)| *id).collect();
             if listed == internal && inner.len() == internal.len() {
                 names.extend(inner.iter().map(|(id, _)| *id).zip(INNER));
+                order = stack.iter().map(|(id, _)| *id).collect();
             }
         }
         let by_id = names.iter().copied().collect();
@@ -64,12 +71,33 @@ impl<'a> Copper<'a> {
             board,
             names,
             by_id,
+            order,
         }
     }
 
     /// How many copper layers have a name.
     pub(super) fn named(&self) -> u64 {
         self.names.len() as u64
+    }
+
+    /// The copper layers from `start` down to `end` with their names, and whether they are the
+    /// whole stack. `None` when the order or a name in between is unknown, or `end` is not below
+    /// `start`.
+    pub(super) fn between(&self, start: &str, end: &str) -> Option<(Vec<Named<'a>>, bool)> {
+        let place = |id: &str| self.order.iter().position(|l| *l == id);
+        let (from, to) = (place(start)?, place(end)?);
+        if from >= to {
+            return None;
+        }
+        let layers: Option<Vec<_>> = self
+            .order
+            .get(from..=to)?
+            .iter()
+            .map(|id| self.by_id.get_key_value(id).map(|(l, n)| (*l, *n)))
+            .collect();
+        let layers = layers?;
+        let whole = layers.len() == self.order.len();
+        Some((layers, whole))
     }
 
     pub(super) fn is_copper(&self, id: &str) -> bool {

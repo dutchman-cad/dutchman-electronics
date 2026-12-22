@@ -23,13 +23,16 @@ commands:
   decode INPUT --out FILE   read a neutral document and write its canonical form
   dump INPUT [--out FILE]   print the canonical form (standard output by default)
   check INPUT               validate a neutral document and list findings and notes
-  write-kicad INPUT --out FILE  write the supported KiCad 10 board envelope
+  write-kicad INPUT --out FILE [--project FILE]
+                            write the supported KiCad 10 board envelope, and its project file
   schema [--out FILE]       print the generated JSON Schema (standard output by default)
 
 INPUT is a file, or - for standard input.
 
 options:
   --out FILE               write the artifact here; - is standard output
+  --project FILE           write-kicad only: also write the KiCad project file, which needs
+                           the board's name with the ending .kicad_pro to belong to it
   --json                   print one JSON report object on standard output
   --report FILE            also write the JSON report to FILE
   --overwrite              replace an existing output or report file
@@ -46,6 +49,7 @@ struct Options {
     command: String,
     input: Option<String>,
     out: Option<String>,
+    project: Option<String>,
     report: Option<String>,
     json: bool,
     overwrite: bool,
@@ -66,6 +70,14 @@ fn option_value(it: &mut std::slice::Iter<'_, String>, name: &str) -> Result<Str
     it.next()
         .cloned()
         .ok_or_else(|| usage(format!("{name} needs a value")))
+}
+
+/// The last part of a path, or nothing when it has none we can read.
+fn file_name(path: &str) -> &str {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
 }
 
 fn parse(args: &[String]) -> Result<Options, Refusal> {
@@ -92,6 +104,7 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
             "--overwrite" => o.overwrite = true,
             "--strict" => o.strict = true,
             "--out" => o.out = Some(option_value(&mut it, "--out")?),
+            "--project" => o.project = Some(option_value(&mut it, "--project")?),
             "--report" => o.report = Some(option_value(&mut it, "--report")?),
             "--max-input-bytes" => {
                 let text = option_value(&mut it, "--max-input-bytes")?;
@@ -141,6 +154,21 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         }
         _ => {}
     }
+    if let Some(project) = o.project.as_deref() {
+        if o.command != "write-kicad" {
+            return Err(usage("--project belongs to write-kicad"));
+        }
+        let name = file_name(project);
+        if !name.ends_with(".kicad_pro") {
+            return Err(usage("--project needs a file name that ends in .kicad_pro"));
+        }
+        if o.out
+            .as_deref()
+            .is_some_and(|out| file_name(out).eq_ignore_ascii_case(name))
+        {
+            return Err(usage("--out and --project need different file names"));
+        }
+    }
     if o.json && stdout_artifact && o.command != "check" {
         return Err(usage(
             "--json and an artifact on standard output conflict; use --out FILE or --report FILE",
@@ -185,26 +213,54 @@ fn read_input(path: &str, budget: &Budget) -> Result<Vec<u8>, Refusal> {
     Ok(buf)
 }
 
-/// Writes the bytes to a staging file beside the target, then renames it into place, so a
-/// failure never leaves a partial destination. An existing file needs `overwrite`.
+/// Writes one file; see [`write_files`].
 fn write_file(path: &str, bytes: &[u8], overwrite: bool) -> Result<(), Refusal> {
-    let target = Path::new(path);
-    if !overwrite && target.exists() {
-        return Err(Refusal::new(
-            RefusalKind::Io,
-            "io.exists",
-            format!("{path} already exists; pass --overwrite to replace it"),
-        ));
+    write_files(&[(path, bytes)], overwrite)
+}
+
+/// Writes every file to a staging file beside its target, then renames them into place, so a
+/// failure never leaves a partial destination, nor a new file without the others. An existing
+/// file needs `overwrite`.
+fn write_files(files: &[(&str, &[u8])], overwrite: bool) -> Result<(), Refusal> {
+    let mut plan = Vec::new();
+    for (path, bytes) in files {
+        let target = Path::new(path);
+        let existed = target.exists();
+        if existed && !overwrite {
+            return Err(Refusal::new(
+                RefusalKind::Io,
+                "io.exists",
+                format!("{path} already exists; pass --overwrite to replace it"),
+            ));
+        }
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("output");
+        let staging = target.with_file_name(format!(".{name}.staging{}", std::process::id()));
+        plan.push((*path, *bytes, target, staging, existed));
     }
-    let name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("output");
-    let staging = target.with_file_name(format!(".{name}.staging{}", std::process::id()));
-    let result = fs::write(&staging, bytes).and_then(|()| fs::rename(&staging, target));
-    if let Err(e) = result {
-        let _ = fs::remove_file(&staging);
-        return Err(io_refusal("io.write", "write", path, &e));
+    let clean = || {
+        for (_, _, _, staging, _) in &plan {
+            let _ = fs::remove_file(staging);
+        }
+    };
+    for (path, bytes, _, staging, _) in &plan {
+        if let Err(e) = fs::write(staging, bytes) {
+            clean();
+            return Err(io_refusal("io.write", "write", path, &e));
+        }
+    }
+    for (done, (path, _, target, staging, _)) in plan.iter().enumerate() {
+        if let Err(e) = fs::rename(staging, target) {
+            clean();
+            for (_, _, placed, _, existed) in plan.iter().take(done) {
+                if !existed {
+                    let _ = fs::remove_file(placed);
+                }
+            }
+            return Err(io_refusal("io.write", "write", path, &e));
+        }
     }
     Ok(())
 }
@@ -274,9 +330,39 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
     if o.command == "write-kicad" {
         let encoded = dutchman_board_format_kicad::encode(&decoded.document, &budget, o.strict)?;
         report.target = Some("KiCad 10 (20260206)".into());
-        report.notes.extend(encoded.notes);
         let digest = neutral::sha256_hex(&encoded.bytes);
-        return publish(o, report, encoded.bytes, digest);
+        let (Some(project_path), Some(out)) = (o.project.as_deref(), o.out.as_deref()) else {
+            report.notes.extend(encoded.notes);
+            return publish(o, report, encoded.bytes, digest);
+        };
+        let project = dutchman_board_format_kicad::encode_project(
+            &decoded.document,
+            file_name(project_path),
+            &budget,
+            o.strict,
+        )?;
+        report
+            .notes
+            .extend(dutchman_board_format_kicad::combine_notes(
+                &decoded.document,
+                encoded.notes,
+                project.notes,
+            ));
+        write_files(
+            &[
+                (out, encoded.bytes.as_slice()),
+                (project_path, project.bytes.as_slice()),
+            ],
+            o.overwrite,
+        )?;
+        for (path, bytes) in [(out, &encoded.bytes), (project_path, &project.bytes)] {
+            report.artifacts.push(Artifact {
+                path: path.to_string(),
+                sha256: neutral::sha256_hex(bytes),
+                bytes: bytes.len() as u64,
+            });
+        }
+        return Ok(None);
     }
     let encoded = neutral::dump(&decoded.document, &budget)?;
     publish(o, report, encoded.bytes, encoded.sha256)

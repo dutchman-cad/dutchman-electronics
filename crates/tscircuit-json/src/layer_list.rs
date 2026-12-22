@@ -54,8 +54,9 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
                 }
                 add("outline".into(), DrawnAs::Outline, None, counts);
             }
-            "pcb_plated_hole" | "pcb_via" => {
-                counts.pads = usize::from(kind == "pcb_plated_hole");
+            // Vias are counted below, each on the layers of its own span.
+            "pcb_plated_hole" => {
+                counts.pads = 1;
                 for (i, layer) in stack.iter().enumerate() {
                     add(
                         layer.name.clone(),

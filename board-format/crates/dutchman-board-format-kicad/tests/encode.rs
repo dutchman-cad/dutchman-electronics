@@ -84,11 +84,14 @@ fn route_envelope_and_exact_major_arcs() {
     let text = std::str::from_utf8(&result.bytes).unwrap();
     // Track arcs have a line of their own; the arcs of a custom pad stand inside its line.
     assert_eq!(text.lines().filter(|l| l.starts_with("(arc ")).count(), 2);
-    assert!(!text.contains("(segment"));
-    assert!(result
-        .notes
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("(segment ")).count(),
+        1
+    );
+    assert!(result.notes.iter().any(|n| n
+        .field_paths
         .iter()
-        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/routes/unknown"))));
+        .any(|p| p.ends_with("/routes/unknown/net"))));
     assert!(!result
         .notes
         .iter()
@@ -100,19 +103,18 @@ fn route_envelope_and_exact_major_arcs() {
 }
 
 #[test]
-fn through_via_requires_known_geometry_and_connectivity() {
+fn through_via_requires_known_geometry() {
     let doc: Document =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
-    for case in 0..5 {
+    for case in 0..4 {
         let mut doc = doc.clone();
         let board = doc.boards.values_mut().next().unwrap();
         board.vias.remove("via2");
         let via = board.vias.get_mut("via1").unwrap();
         match case {
             1 => via.span = None,
-            2 => via.net = dutchman_board_model::NetRef::Unknown,
-            3 => via.drills.clear(),
-            4 => via.padstack.layers.clear(),
+            2 => via.drills.clear(),
+            3 => via.padstack.layers.clear(),
             _ => {}
         }
         // A via without drills or padstack layers is refused by the validator before the
@@ -131,6 +133,42 @@ fn through_via_requires_known_geometry_and_connectivity() {
             .field_paths
             .iter()
             .any(|p| p.starts_with("/boards/b1/vias/via1"))));
+    }
+}
+
+#[test]
+fn copper_without_a_net_is_written_with_an_empty_name() {
+    use dutchman_board_model::NetRef;
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    for (net, noted) in [(NetRef::Unconnected, false), (NetRef::Unknown, true)] {
+        let mut doc = doc.clone();
+        let board = doc.boards.get_mut("b1").unwrap();
+        board.vias.remove("via2");
+        board.vias.get_mut("via1").unwrap().net = net.clone();
+        let mut route = board.routes.values().next().unwrap().clone();
+        route.net = net;
+        // The path goes on with a curve that KiCad tracks do not have.
+        route.path.truncate(1);
+        board.routes = [("bare".to_string(), route)].into();
+        board.groups.clear();
+        let encoded = encode(&doc, &Budget::default(), false).unwrap();
+        let text = std::str::from_utf8(&encoded.bytes).unwrap();
+        for start in ["(via ", "(segment "] {
+            let lines: Vec<_> = text.lines().filter(|l| l.starts_with(start)).collect();
+            assert!(!lines.is_empty(), "{start}");
+            assert!(lines.iter().all(|l| l.contains(" (net \"\")")), "{lines:?}");
+        }
+        let has = |path: &str| {
+            encoded
+                .notes
+                .iter()
+                .any(|n| n.field_paths.iter().any(|p| p == path))
+        };
+        for path in ["/boards/b1/vias/via1", "/boards/b1/routes/bare"] {
+            assert_eq!(has(&format!("{path}/net")), noted, "{path}");
+            assert!(!has(path), "{path}");
+        }
     }
 }
 
@@ -252,12 +290,11 @@ fn copper_order_alone_carries_vias_and_inner_routes() {
 
 #[test]
 fn every_object_left_out_has_a_note_at_its_own_path() {
-    let doc: Document = serde_json::from_str(include_str!(
-        "../../../examples/valid/tscircuit-envelope.json"
-    ))
-    .unwrap();
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
-    let path = "/boards/b/copper_regions/pour";
+    // A route with a curve that KiCad tracks do not have.
+    let path = "/boards/b1/routes/r1";
     assert!(has_note(&result.notes, path), "{path}");
 }
 
@@ -285,4 +322,97 @@ fn a_layer_that_stands_for_all_copper_is_not_counted() {
     let result = encode(&doc, &Budget::default(), false).unwrap();
     let text = std::str::from_utf8(&result.bytes).unwrap();
     assert!(text.contains("thru_hole circle (size 0.6 0.6) (layers \"*.Cu\") (drill 0.3)"));
+}
+
+/// A bare board whose strata are this many copper layers. The layer IDs sort from the bottom up.
+fn copper_board(count: usize) -> serde_json::Value {
+    let id = |i: usize| format!("cu{:02}", count - i);
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/six-layer-board.json")).unwrap();
+    let board = &mut value["boards"]["b1"];
+    for key in ["routes", "vias", "zones"] {
+        board[key] = serde_json::json!({});
+    }
+    board["layers"] = serde_json::json!({});
+    let mut strata = Vec::new();
+    for i in 0..count {
+        let side = match i {
+            0 => "top",
+            i if i + 1 == count => "bottom",
+            _ => "internal",
+        };
+        board["layers"][id(i)] = serde_json::json!({"kind":"copper","side":side});
+        board["routes"][format!("r{i:02}")] = serde_json::json!({
+            "net":{"state":"net","id":"sig"},"layer":id(i),"width":{"type":"fixed","width":0.25},
+            "path":[{"curve":{"type":"line","start":{"x":5,"y":i},"end":{"x":15,"y":i}}}]
+        });
+        strata.push(serde_json::json!({"id":format!("s{i}"),"layer":id(i)}));
+    }
+    board["stackup"] = serde_json::json!({"nominal_thickness":1.6,"strata":strata});
+    value
+}
+
+fn encoded(value: serde_json::Value) -> (String, Vec<dutchman_board_core::Note>) {
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    (String::from_utf8(result.bytes).unwrap(), result.notes)
+}
+
+#[test]
+fn every_even_layer_count_has_the_layer_table_kicad_saves() {
+    for count in (2..=32).step_by(2) {
+        let (text, notes) = encoded(copper_board(count));
+        let mut table = String::from("(layers (0 \"F.Cu\" signal) ");
+        for i in 1..count - 1 {
+            table.push_str(&format!("({} \"In{i}.Cu\" signal) ", 2 * i + 2));
+        }
+        table.push_str("(2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n");
+        assert!(text.contains(&table), "{count} layers");
+        assert_eq!(text.matches("(segment ").count(), count);
+        assert!(!has_note(&notes, "/boards/b1/routes/r01"), "{count} layers");
+        if count == 32 {
+            assert!(text.contains("(62 \"In30.Cu\" signal)"));
+            assert!(text.contains(
+                "(segment (start 5 -30) (end 15 -30) (width 0.25) (layer \"In30.Cu\") (net \"SIG\"))"
+            ));
+        }
+    }
+}
+
+#[test]
+fn other_layer_counts_and_orders_keep_only_outer_copper() {
+    let mut cases: Vec<_> = [3, 5, 31, 33, 34].map(copper_board).into();
+    // An inner layer above the top one, and one layer that is in the stack twice.
+    let mut swapped = copper_board(6);
+    swapped["boards"]["b1"]["stackup"]["strata"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+    let mut twice = copper_board(6);
+    twice["boards"]["b1"]["stackup"]["strata"][2]["layer"] = serde_json::json!("cu05");
+    cases.extend([swapped, twice]);
+    for case in cases {
+        let (text, notes) = encoded(case);
+        assert!(text
+            .contains("(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))"));
+        assert!(!text.contains("\"In"));
+        assert_eq!(text.matches("(segment ").count(), 2);
+        assert!(has_note(&notes, "/boards/b1/stackup"));
+        assert!(has_note(&notes, "/boards/b1/routes/r01"));
+        assert!(!has_note(&notes, "/boards/b1/routes/r00"));
+    }
+}
+
+#[test]
+fn a_buried_via_says_that_its_type_changes() {
+    let value =
+        serde_json::from_str(include_str!("../../../examples/valid/six-layer-board.json")).unwrap();
+    let (text, notes) = encoded(value);
+    assert!(text.contains("(via blind (at 20 -25)"));
+    let changed: Vec<_> = notes
+        .iter()
+        .filter(|n| n.code == "target.intent_flattened")
+        .flat_map(|n| &n.field_paths)
+        .collect();
+    assert_eq!(changed, ["/boards/b1/vias/buried/via_type"]);
 }

@@ -8,9 +8,15 @@ entire material region if any of its contours has unsupported geometry or a fill
 rule, rather than publishing an open outline. Multiple material islands are
 written, although the existing reader selects only the largest as its outline.
 
-We also write nominal thickness and the layer table of two- and four-layer copper
-stacks whose copper sides follow top, internal, and bottom order. The physical
-stackup is added only when every stratum has a known thickness. We preserve dielectric and outer solder mask thicknesses.
+We also write nominal thickness and the layer table of stacks with any even number
+of copper layers from 2 to 32, whose copper sides follow top, internal, and bottom
+order. Names and order come from the strata, top to bottom: `F.Cu`, `In1.Cu`, `In2.Cu`,
+and so on, then `B.Cu`. Tracks, vias, zones, copper regions, keepouts, and the stackup
+all use these names. An odd count, more than 32 layers, another side order, or a layer
+that is in the stack twice stays outside the envelope: we then write outer copper only,
+and note each inner track, each via, each inner area, and the stackup. The physical
+stackup is added only when every stratum has a known thickness. We preserve dielectric
+and outer solder mask thicknesses.
 Copper table entries use canonical names and signal declarations; other copper
 purposes remain reported as losses. We leave dielectric type absent because the
 neutral model does not distinguish core from prepreg. Independent application
@@ -20,18 +26,21 @@ We write fixed-width copper routes made of lines, arcs, and circles, with their
 nets. A net is named only on the objects that carry it: KiCad 10.0.9 refuses a file
 with a list of nets. We split full circles and sweeps above 180 degrees into two exact arcs.
 Route layers follow the order of the copper strata, with or without their
-thicknesses; outer copper layers also work without a stack. Unknown or deliberately unconnected net states, variable widths,
-and unsupported curves omit the entire route with an encode note. Route metadata,
+thicknesses; outer copper layers also work without a stack. A track or via without a net is
+written with an empty net name, as KiCad 10.0.9 saves one; when the document does not know the
+net, a note says so at the object's `net`. Variable widths and unsupported curves omit the entire route with an encode note. Route metadata,
 cap, and join fields receive separate loss notes. Net aliases, classes, ties,
 pin membership, and identity remain covered by the aggregate net loss note.
 
-We write circular through vias and partial-span vias on two- and four-layer stacks.
+We write circular through vias and partial-span vias on every stack we write.
 Their order is enough; no thickness is needed.
-Blind and buried vias use `blind`; top-to-first-internal microvias use `micro`.
-We preserve position, diameter, round plated drill, layer span, and named net.
+Blind and buried vias use `blind`, and microvias of any span use `micro`. A buried via
+also gets a `target.intent_flattened` note at its `via_type`, because KiCad 10.0.9 reads
+`blind` as a blind via; its layer span is exact.
+We preserve position, diameter, round plated drill, layer span, and net.
 Copper shapes must match on every spanned layer, and the drill span must agree.
-Absent written layers, unknown spans, unknown nets, unequal shapes, depth drills, and
-other microvia spans receive encode loss notes. Process fields and identity
+Absent written layers, unknown spans, unequal shapes, and depth
+drills receive encode loss notes. Process fields and identity
 remain covered by loss notes.
 
 We write footprint occurrences with reference, value, position, rotation, and side,
@@ -40,7 +49,7 @@ Missing pad numbers become empty strings with an encode loss note. Pad shapes, h
 mask, and paste have [their own section](#pads-mask-and-holes). Process settings and other
 metadata remain covered by aggregate footprint and component loss notes. We reflect local
 coordinates for bottom placement and explicit mirrors; pad angles are absolute.
-We write no `.kicad_pro`. Unknown values receive no invented
+The project file has [its own section](#project-file). Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
 Without a supported stack, the two copper layer table entries are structural declarations only.
@@ -51,7 +60,7 @@ We use `target.feature_dropped`, stage `encode`, with field paths for each exclu
 nonempty board field and each excluded document field. Each graphic, text, copper
 region, zone, keepout, dimension, table, barcode, body, and frame left
 out also gets a note at its own path. The field notes include stackup,
-layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, variants, groups,
+layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, groups,
 annotations, bodies, appearance,
 frame, project metadata, resources, extensions, and source fidelity. Unsupported
 boundary regions receive a separate path. Identity and project metadata are not
@@ -104,7 +113,7 @@ Through-via evidence is `k10-one-track-arc-via.kicad_pcb` and its README:
 page position (140, 120), diameter 0.8 mm, drill 0.4 mm, F.Cu to B.Cu,
 and GND. We test neutral output by reading it back and comparing those numbers
 within 0.001 mm, plus layer names and net names. Negative tests require omission
-and encode notes for missing span, net, drill, or copper shape. Footprint readback tests compare both sides, rotated local placement, pad sizes,
+and encode notes for missing span, drill, or copper shape. Footprint readback tests compare both sides, rotated local placement, pad sizes,
 round drills, slot drills, and named nets within 0.001 mm.
 
 Partial-span evidence comes from the CC0 `k10-via-tenting-spans` and
@@ -114,7 +123,33 @@ diameter 0.5 mm, drill 0.2 mm, F.Cu to In1.Cu, on SIG.
 The neutral `four-layer-vias.json` example records these dimensions and the
 blind and buried dimensions from `via-tenting-spans.README.txt`.
 Readback tests compare positions, diameters, drills, layer names, and nets
-within 0.001 mm. Other microvia spans remain outside the tested envelope.
+within 0.001 mm.
+
+## Layer numbers
+
+Our CC0 boards `k10-four-layer`, `stackup-6layer-0p8-resaved`, and
+`stackup-6layer-2p4-resaved` show the numbers of the layer table: `F.Cu` is 0, `B.Cu` is 2,
+and `In1.Cu`, `In2.Cu`, and so on are 4, 6, and so on. Even numbers belong to copper and odd
+ones to the other layers, so they never meet. Inner copper stands between `F.Cu` and `B.Cu`.
+
+We checked the longer tables with KiCad 10.0.9, run as a program:
+
+- We made boards with 6, 8, and 32 copper layers in its scripting and saved them. The
+  tables go on in the same steps, up to `In30.Cu` with number 62.
+- We loaded files in this writer's form with 6, 8, and 32 copper layers. Each had a track on
+  every copper layer; through, blind, buried, and micro vias; a zone on two inner layers;
+  and a full stackup. KiCad kept every layer, via span, and zone layer. The job files it
+  exported name 6, 8, and 32 copper layers.
+- It saved vias that scripting typed as buried with the word `buried`, and read that word
+  back. None of our committed boards has it, and our reader does not know it yet, so we write `blind`.
+- It kept microvias from an outer layer to the first or second inner layer, and between the first two
+  inner layers.
+- It refused tables with 3, 5, 31, and 33 copper layers. It accepted one with 34, but we
+  stop at 32, the most we support.
+
+The neutral `six-layer-board.json` example has two inner tracks, a plane, and four vias.
+Readback tests compare all its numbers within 0.001 mm. Another test checks the layer
+table for every even count from 2 to 32.
 
 ## Copper regions, zones, and keepouts
 
@@ -248,6 +283,59 @@ write the pads of `k10-padstack`, `k10-oval-drills`, and part of `k10-pad-shapes
 their README numbers and compare them with the files KiCad saved. The mask drawings on the
 board itself are written with the [text and graphics](#text-and-graphics).
 
+### Mask settings of vias
+
+| Neutral value | Written form | Board that shows it |
+|---|---|---|
+| Tenting known on both sides of a through via | `tenting` with `front` and `back`, each `yes` or `no`, after `layers` | `k10-via-tenting-spans` |
+| The same on a blind via | The same token | `k10-via-fill` |
+
+Everything else gets a note at its own path in the padstack: a mask margin, since none of our boards
+shows one on a via; tenting known on one side only; and tenting of buried vias and microvias.
+Without the token KiCad applies the board's own default.
+
+The round-trip test compares position, size, and tenting of the vias on the Altium boards
+`vias-tenting` and `vias-tented-rule`.
+
+### Mask on the side without copper
+
+A surface pad has a mask opening on its own side only. If the pad itself says something
+different about the other side, a note names that setting. An equal value, or one that comes from
+the board, is not a loss.
+
+## Fitted state, properties, and variants
+
+| Neutral value | Written form | Board that shows it |
+|---|---|---|
+| A part that is not fitted | `(attr smd dnp)` | R2 of `k10-dnp`, and R3 of `k10-all-features` |
+| The same, with a hole in a pad | `(attr through_hole dnp)` | A part marked and saved by KiCad 10.0.9, run as a program |
+| The same, without pads | `(attr dnp)` | The same run: a part without a mounting kind |
+| A property | A `property` of that name with `hide yes` | The field `SECRET` of `k10-text-vars`, on both sides |
+| The variants of the board | `(variants (variant (name "LITE")))` after `setup` | `k10-dnp` and `k10-all-features` |
+| A variant that does not fit a part, or fits one that the board leaves out | `dnp yes` or `dnp no` in the footprint's `variant` | R1 and R2 of `k10-dnp` |
+| A value in a variant | `field` with the `name` `Value` and a `value` | R1 of `k10-dnp` |
+
+A footprint's `variant` entry holds only what differs from the part itself, as on `k10-dnp`. An
+override that repeats the part's own state or value therefore writes nothing and needs no note.
+A variant without a name takes its neutral ID as its name.
+
+The place, layer, and text size of a property field are ours, taken from the hidden fields of
+our boards: at the footprint's origin, on the Fab layer of its side, and 1.27 mm high.
+
+These stay outside the envelope, each with a note at its own path:
+
+- Properties named `Reference` or `Value`, because KiCad keeps the designator and the value
+  there, and properties without a name.
+- A second variant of the same name, or one named `< Default >`, which is what KiCad calls the
+  board without a variant.
+- Replacement footprints and models, and the attributes, source reference, and lock of a variant.
+
+A property whose text holds `${` is written as it is, with a note: KiCad reads it as a variable.
+
+The tests write `variants-project`, an Altium project, and `k10-dnp`, read them back with our KiCad
+reader, and compare designators, places within 0.001 mm, fitted states, values, and variants
+with their README.txt.
+
 ## Text and graphics
 
 We write the board's own text and graphics, and those of each footprint occurrence.
@@ -305,3 +393,100 @@ sides and at 0, 90, and 30 degrees. Our reader draws no fabrication, courtyard, 
 layer by itself, so that test maps those layers to silkscreen while reading. We opened
 hand-made samples of the text, shape, and pad forms in KiCad 10.0.9: it read the positions, layers,
 holes, and copper areas we wrote. CI checks that it opens the converted boards.
+
+## Project file
+
+We write a `.kicad_pro` beside the board on request: `encode_project` returns its bytes
+and notes apart from the board's, and `dutchman-board write-kicad` takes
+`--project FILE`. KiCad takes a board's project from the file with the same stem.
+Budget and strict mode work as they do for the board. The command writes both files or neither.
+
+`dutchman-electronics convert --to kicad` writes the project file without being asked, when it
+holds a net class, a board minimum, or a text variable. Otherwise the board stays one file. The
+project file of the board being converted is never written.
+
+Our evidence is three CC0 files, each with a README. `fixtures/kicad/add_text_vars.py` wrote
+`k10-all-features.kicad_pro` and `k10-text-vars.kicad_pro`, and KiCad 10.0.8 showed the variables
+of the second one. KiCad 10.0.9 itself saved `k10-net-rules.kicad_pro`, with a different known
+number in every net class value and board minimum. We write these keys and no others:
+
+| Written key | From |
+|---|---|
+| `meta.filename` | The name of the project file |
+| `meta.version` | Always 3, as in all three files |
+| `text_variables` | The project's attributes, by name; left out when there are none |
+| `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it |
+| `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
+| `board.design_settings.rules` | `min_clearance` and `min_track_width`, each only when a rule for the whole board states it |
+
+KiCad resolves a `${NAME}` inside a value, so we keep it as it is. An attribute whose
+name is empty or holds `$`, `{`, `}`, `:`, or a control character gets a note,
+because no text could name it.
+
+### Net classes
+
+KiCad knows a class by its name, so the name takes the place of our ID. A class without a name
+goes by its ID. A class with an empty name, or with a name another class already has, is left
+out with a note, and so is the membership of its nets.
+
+KiCad gives every net the class `Default`. When the board has no class of that name we write
+none, and a note gives the values KiCad 10.0.9 then fills in: clearance 0.2, track width 0.2, via
+diameter 0.6, via drill 0.3, pair width 0.2, and pair gap 0.25 mm. When the board has a `Default`
+class that leaves a value out, KiCad leaves that value unset.
+
+We never write `netclass_patterns`. A pattern is a wildcard: `A?` would also catch the net `AB`.
+
+A net's classes are a set in the neutral document, without an order. We write a net in two
+classes with both names, sorted, and with a note, because KiCad chooses which class wins: with
+`Fast` and `USB` it took each value `Fast` states, whichever we wrote first. We leave `Default` out
+beside another class. KiCad adds it to every net anyway, but when we named it there, its values
+won over the other class. Nets with the same name are one net in KiCad and get the classes of
+all of them, with a note when these differ.
+
+### Board minimums
+
+A rule is a board minimum only when its scope is the whole board. A rule with another scope, an
+expression of another program, a length, or a differential pair keeps its note. So do the
+preferred and largest track width, a rule's priority, and rules that state different values for
+one minimum.
+
+A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
+the source allows, so we leave it out with a note.
+
+A minimum the board does not state is left out, and KiCad 10.0.9 then uses clearance 0, track
+width 0.2, via diameter 0.5, and through-hole drill 0.3 mm. The neutral format has no rule for the
+other minimums in the saved file, such as hole clearance and copper to board edge.
+
+KiCad 10.0.9 kept a minimum of 25 mm and replaced 25.1 mm with its own default. It kept a class
+value of 2000 mm and turned 3000 mm into a negative one. Larger values than 25 and 2000 mm are
+therefore left out with a note.
+
+### What is left out
+
+Each of these gets a `target.feature_dropped` note at its own path:
+
+- Every differential pair. The project file has no place for one: KiCad pairs nets by their names.
+- The attributes, source reference, and lock of a net class, and of a rule we write, and a rule's
+  name.
+- The project's ID and name. The note on the ID also covers the IDs of classes and rules.
+
+These notes replace the board's general notes on the project, net classes, rules, and
+differential pairs when both files are written.
+
+### What KiCad reports
+
+We made a pair of files by hand in the exact form we write, with the numbers of
+`project-rules.json` and one track of 0.14 mm for each net, and opened it in the published KiCad
+10.0.9 container. Lengths are in millimeters.
+
+| Net | Classes in the file | Classes KiCad reports | Clearance |
+|---|---|---|---|
+| `GND` | `Default` | `Default` | 0.2 |
+| `USB_P` and `USB_N` | `USB` | `USB`, then `Default` | 0.15 |
+| `/A*`, `D[0]`, and `A?` | `USB` | `USB`, then `Default` | 0.15 |
+| `SPARE`, `/AB`, `D0`, and `AB` | None | `Default` | 0.2 |
+| `BOTH` | `Fast` (clearance 0.31) and `USB` | `Fast`, `USB`, then `Default` | 0.31 |
+
+KiCad's design rule check reported every track against our minimum width of 0.15 mm.
+This was a check by hand. In CI, tests compare our keys and values with the saved file within
+0.001 mm, read the variables back with our reader, and require a note for each value left out.

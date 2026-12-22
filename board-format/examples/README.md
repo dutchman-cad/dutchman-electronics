@@ -10,13 +10,15 @@ own tests.
 |---|---|
 | `valid/tscircuit-envelope.json` | A straight 50 x 30 mm board, thickness 1.6 mm, with a component pad, a via, and a fixed-width trace; exact numbers in README.txt |
 | `valid/four-layer-vias.json` | Four copper layers with blind and buried vias at (130, -115) and (135, -115), diameter 0.8, drill 0.4; a top microvia at (130, -150), diameter 0.5, drill 0.2; all on SIG, dimensions in millimeters |
+| `valid/six-layer-board.json` | Six copper layers with two inner tracks; through, blind, and buried vias; a bottom microvia; and a plane; exact numbers below |
 | `valid/copper-areas.json` | A plain zone, a zone with a hole, a copper region, and a keepout on a two-layer board; exact numbers below |
 | `valid/minimal.json` | The smallest document: an envelope and a project, with every collection left out |
 | `valid/outline-arcs.json` | A board edge of exact lines and arcs, a full-circle cutout traversed clockwise, and a second material island |
 | `valid/curves.json` | Every curve family kept exact: line; circle; arc; ellipse; elliptical arc; quadratic Bézier; cubic Bézier; a rational spline; a trimmed and reversed use; and a joined path |
 | `valid/tscircuit-envelope.json` | The objects the tscircuit writer supports, at hand-picked positions: a 50 by 30 mm board, R1 with a rectangular SMT pad and a circular plated pad, a through via, a straight top route, a circular cutout, an unplated hole, a silkscreen line, and a copper polygon |
 | `valid/unknown-values.json` | What a source did not say stays unknown: no stack; an unknown body mode; an unknown via type and span; an unknown drill span and plating; an unknown fill validity; an unresolved text expression; a linked resource; and an unmapped layer |
-| `valid/two-layer-board.json` | One small board that uses every object family: layers; stack; appearance; nets; rules; footprints with every pad shape; drills and a back-drill; components with placement transforms and 3D models; variants; groups; routes; vias; a zone with a saved fill; a copper region; keepouts; text; graphics; a frame; a table; a barcode; a dimension; free bodies; resources; a source-fidelity record; an extension; and a note |
+| `valid/project-rules.json` | Net classes, a differential pair, board rules, and project attributes; exact numbers below |
+| `valid/two-layer-board.json` | One small board that uses every object family: layers; stack; appearance; nets; net classes; a differential pair; rules; footprints with every pad shape; drills and a back-drill; components with placement transforms and 3D models; variants; groups; routes; vias; a zone with a saved fill; a copper region; keepouts; text; graphics; a frame; a table; a barcode; a dimension; free bodies; resources; a source-fidelity record; an extension; and a note |
 
 Every valid example decodes, has no findings, writes back equal, and writes the same canonical
 bytes again.
@@ -80,3 +82,42 @@ contours are straight lines, in millimeters:
   (33, 8), (33, 12), and (30, 12), 42 mm2.
 - Keepout `quiet`: top copper, (30, 18) to (36, 24), 36 mm2. It prohibits tracks,
   vias, and pours.
+
+### Six copper layers
+
+We release `valid/six-layer-board.json` under CC0 1.0. The board is a 40 by 30 mm
+rectangle with one corner at (0, 0), 1.6 mm thick. All numbers are millimeters.
+The layer IDs are not in physical order when sorted, so only the strata tell the order:
+
+| Copper layer, top to bottom | Thickness | Dielectric below | Depth of its top below the laminate's top |
+|---|---|---|---|
+| `top_cu` | 0.035 | 0.1 | -0.035 |
+| `gnd` | 0.0175 | 0.4 | 0.1 |
+| `sig_a` | 0.0175 | 0.46 | 0.5175 |
+| `sig_b` | 0.0175 | 0.4 | 0.995 |
+| `pwr` | 0.0175 | 0.1 | 1.4125 |
+| `bot_cu` | 0.035 | none | 1.53 |
+
+- Route `inner_signal`: `sig_b`, net SIG, (5, 12) to (35, 12), width 0.25.
+- Route `inner_power`: `pwr`, net VCC, (5, 16) to (5, 22), width 0.4.
+- Via `through`: (10, 25), net GND, diameter 0.8, drill 0.4, all six layers.
+- Via `blind`: (15, 25), net SIG, diameter 0.8, drill 0.4, `top_cu` to `sig_a`.
+- Via `buried`: (20, 25), net GND, diameter 0.8, drill 0.4, `gnd` to `pwr`.
+- Via `micro`: (25, 25), net VCC, diameter 0.5, drill 0.2, `pwr` to `bot_cu`.
+- Zone `plane`: `gnd`, net GND, (5, 2) to (35, 8), 180 mm2, clearance 0.5, minimum
+  width 0.25, thermal relief with gap 0.5 and spoke width 0.5, solid. The saved fill
+  is current and equals the boundary.
+
+### Project rules
+
+We release `valid/project-rules.json` under CC0 1.0. The board is a 40 by 20 mm
+rectangle with one corner at (0, 0). All lengths are in millimeters:
+
+- Project attributes: PCB_NUMBER is `DN-0200`, and BOARD_ID is `${PCB_NUMBER}-A`.
+- Net class Default, for GND: clearance 0.2, track width 0.25, via 0.6, drill 0.3.
+- Net class USB, for USB_P and USB_N: clearance 0.15, track width 0.2, via 0.5,
+  drill 0.25, pair width 0.18, pair gap 0.16. Net SPARE is in no class.
+- Differential pair USB: positive net USB_P, negative net USB_N.
+- Rules for everything: clearance 0.15, track width 0.15, via 0.5 with drill 0.25,
+  and one expression of another program. The rule for class USB has gap 0.16,
+  width 0.18, and largest skew 0.5.

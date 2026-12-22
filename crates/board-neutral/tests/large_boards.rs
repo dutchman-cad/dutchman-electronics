@@ -238,12 +238,18 @@ fn many_notes_refuse_when_the_report_is_too_long() {
     ];
     let doc = convert_within(&board(), &notes, &Budget::default()).unwrap();
     assert!(doc.notes.len() >= 5000);
-    // From the reader's notes, and from the note that each via of a board gets.
+    // From the reader's notes, and from the note that each filled via gets.
+    let mut filled = crowded(1000);
+    for item in &mut filled.copper {
+        if let CopperItem::Via { protection, .. } = item {
+            protection.filled = Some(true);
+        }
+    }
     let small = Budget {
         max_output_bytes: 100_000,
         ..Budget::default()
     };
-    for (board, notes) in [(board(), notes.as_slice()), (crowded(1000), &notes[..0])] {
+    for (board, notes) in [(board(), notes.as_slice()), (filled, &notes[..0])] {
         let refusal = convert_within(&board, notes, &small).unwrap_err();
         assert_eq!(refusal.code, "budget.max_output_bytes");
         assert_eq!(refusal.kind, RefusalKind::Budget);

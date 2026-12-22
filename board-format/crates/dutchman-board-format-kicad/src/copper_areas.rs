@@ -1003,7 +1003,7 @@ fn opens_toward(previous: &Corner, v: &Corner, next: Point, target: Point) -> bo
         .map_or_else(|| angle(previous.at), |b| b.reversed().direction());
     let turn = |direction: f64| (direction - leaving).rem_euclid(std::f64::consts::TAU);
     let opening = match turn(arriving) {
-        t if t == 0.0 => std::f64::consts::TAU,
+        0.0 => std::f64::consts::TAU,
         t => t,
     };
     let direction = turn(angle(target));

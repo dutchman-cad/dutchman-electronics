@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 mod areas;
+mod fit;
 mod growth;
+mod ports;
+mod spans;
 use growth::{Growth, POINT_BYTES, WIRE_BYTES};
 
 /// Completed artifact and inherited and additional loss accounting.
@@ -406,21 +409,17 @@ fn connectivity(
         for (cid, c, pid) in &members.pads {
             let pad_id = format!("{bid}/{cid}/pads/{pid}");
             let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
-            let Some(pad) = b
-                .footprints
-                .get(&c.footprint)
-                .and_then(|f| f.pads.get(*pid))
-            else {
+            let Some(footprint) = b.footprints.get(&c.footprint) else {
                 continue;
             };
-            let Some(number) = &pad.number else {
-                loss(notes, &format!("{source}/number"));
+            let Some(pad) = footprint.pads.get(*pid) else {
                 continue;
             };
             let Some(element) = pads.get(&pad_id).and_then(|i| out.get_mut(*i)) else {
                 loss(notes, &source);
                 continue;
             };
+            let name = ports::name(footprint, pid, pad, &source, notes);
             let port_id = format!("{pad_id}/port");
             element["pcb_port_id"] = json!(port_id);
             let layers = element
@@ -428,7 +427,7 @@ fn connectivity(
                 .cloned()
                 .unwrap_or_else(|| json!([element.get("layer")]));
             let pos = transform(pad.position, &c.placement);
-            out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":number}));
+            out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
             out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
             ports.push(port_id);
             growth.check(out, notes)?;
@@ -558,10 +557,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "graphics",
                 "texts",
                 "nets",
+                "variants",
             ],
             &bp,
             &mut notes,
         );
+        fit::variants(b, &bp, &mut notes);
         if let Some(region) = b.boundary.first() {
             if b.boundary.len() != 1 {
                 loss(&mut notes, &format!("{bp}/boundary"));
@@ -634,7 +635,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             };
             loss(&mut notes, &format!("{source}/package_bounds_and_kind"));
             out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
-            out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
+            let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
+            fit::mark(c, &mut element);
+            out.push(element);
             if let Some(fp) = b.footprints.get(&c.footprint) {
                 // Each pad looks at the named copper layers.
                 work.spend((fp.pads.len() as u64).saturating_mul(copper.named()))?;
@@ -659,15 +662,27 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             extras(
                 &serialized(c),
-                &["placement", "designator", "footprint", "pad_nets"],
+                &[
+                    "placement",
+                    "designator",
+                    "footprint",
+                    "pad_nets",
+                    "fitted",
+                    "properties",
+                ],
                 &source,
                 &mut notes,
             );
+            fit::properties(c, &source, &mut notes);
             growth.check(&out, &notes)?;
         }
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
+            if spans::via(&copper, v, &path, &mut out, &mut notes) {
+                growth.check(&out, &notes)?;
+                continue;
+            }
             let shapes: Vec<_> = v
                 .padstack
                 .layers

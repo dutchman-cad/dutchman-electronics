@@ -8,6 +8,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 mod copper;
+mod fit;
+mod mask;
+pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
@@ -260,12 +263,12 @@ fn pad(
     lookup: &Lookup,
     out: &mut n::Board,
     doc: &mut n::Document,
-    item: &b::CopperItem,
-    i: usize,
+    (i, item): (usize, &b::CopperItem),
     net: n::NetRef,
+    masks: &mut mask::Masks,
 ) -> Result<(), Refusal> {
     let (board, stack) = (lookup.board, &lookup.stack);
-    let (layer, at, owner, hole, plated, rotation, inner, tented, expansion) = match item {
+    let (layer, at, owner, hole, plated, rotation, inner) = match item {
         b::CopperItem::Pad {
             layer,
             at,
@@ -274,20 +277,8 @@ fn pad(
             plated,
             rotation_deg,
             inner,
-            tented,
-            mask_expansion,
             ..
-        } => (
-            *layer,
-            *at,
-            owner,
-            *hole,
-            *plated,
-            *rotation_deg,
-            inner,
-            tented,
-            mask_expansion,
-        ),
+        } => (*layer, *at, owner, *hole, *plated, *rotation_deg, inner),
         b::CopperItem::PolygonPad {
             layer,
             at,
@@ -295,20 +286,8 @@ fn pad(
             hole,
             plated,
             inner,
-            tented,
-            mask_expansion,
             ..
-        } => (
-            *layer,
-            *at,
-            owner,
-            *hole,
-            *plated,
-            0.0,
-            inner,
-            tented,
-            mask_expansion,
-        ),
+        } => (*layer, *at, owner, *hole, *plated, 0.0, inner),
         _ => return Ok(()),
     };
     let component = owner
@@ -420,29 +399,7 @@ fn pad(
             },
         );
     }
-    for &(j, side) in &lookup.masks {
-        // The board side this footprint-local mask layer ends up on.
-        let index = usize::from((side == b::Side::Bottom) != flip);
-        if let Some(t) = tented.get(index).copied().flatten() {
-            ps.tenting.insert(format!("layer-{j}"), t);
-        }
-        if let Some(e) = expansion
-            .get(index)
-            .copied()
-            .flatten()
-            .or(board.solder_mask_expansion)
-        {
-            ps.margins.insert(
-                format!("layer-{j}"),
-                n::Margin {
-                    absolute: Some(e),
-                    ratio: None,
-                    order: None,
-                    inherited_from: None,
-                },
-            );
-        }
-    }
+    masks.pad(item, flip, &mut ps);
     let drills = hole
         .map(|h| {
             let mut d = drill(h, format!("pad-drill-{i}"), plated);
@@ -458,9 +415,6 @@ fn pad(
         })
         .into_iter()
         .collect::<Vec<_>>();
-    if tented.iter().any(Option::is_some) || expansion.iter().any(Option::is_some) {
-        dropped(doc, &format!("/copper/{i}/mask"), "Mask settings without a corresponding mask layer and margin inheritance are outside this envelope.");
-    }
     let pid = format!("pad-{i}");
     let number = item.pad_number().filter(|n| !n.is_empty());
     let p = serde_json::from_value(
@@ -678,8 +632,15 @@ pub fn convert_within(
                 .map_err(invalid)?,
         );
         out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":c.designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(invalid)?);
-        if !c.models.is_empty() || !c.source_kind.is_empty() || c.height.is_some() || !c.fitted {
-            dropped(&mut doc, &format!("/components/{i}"), "Component bodies, source kind, height, and fitted state are outside this envelope.");
+        if let Some(part) = out.components.get_mut(&format!("component-{i}")) {
+            fit::part(c, part);
+        }
+        if !c.models.is_empty() || c.height.is_some() {
+            dropped(
+                &mut doc,
+                &format!("/components/{i}"),
+                "Component bodies and height are outside this envelope.",
+            );
         }
         limits.check(1, &doc)?;
     }
@@ -792,6 +753,7 @@ pub fn convert_within(
         }
         limits.check(1, &doc)?;
     }
+    let mut masks = mask::Masks::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
         let id = format!("copper-{i}");
@@ -869,7 +831,7 @@ pub fn convert_within(
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
                 // A pad may have a shape on each copper layer and settings for each mask.
                 limits.check(stack.len() + lookup.masks.len(), &doc)?;
-                pad(&lookup, &mut out, &mut doc, item, i, net)?;
+                pad(&lookup, &mut out, &mut doc, (i, item), net, &mut masks)?;
             }
             b::CopperItem::Region {
                 layer,
@@ -940,9 +902,10 @@ pub fn convert_within(
                         (l.clone(), ring)
                     })
                     .collect();
-                let v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(invalid)?;
+                let mut v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(invalid)?;
+                masks.via(item, [from == 0, Some(to) == last], &mut v.padstack);
                 out.vias.insert(id, v);
-                dropped(&mut doc, &format!("/copper/{i}"), "Via protection, tenting, mask expansion, and microvia intent are outside this adapter envelope.");
+                mask::via_losses(&mut doc, i, item, through);
             }
             _ => dropped(
                 &mut doc,
@@ -979,15 +942,11 @@ pub fn convert_within(
         limits.check(1, &doc)?;
     }
     design_rules(board, &mut out, &mut doc);
+    fit::variants(board, &mut out, &mut doc);
     for (field, present) in [
         ("stack", board.stack.is_some()),
-        ("variants", !board.variants.is_empty()),
         ("free_models", !board.free_models.is_empty()),
         ("appearance", board.appearance != b::Appearance::default()),
-        (
-            "solder_mask_expansion",
-            board.solder_mask_expansion.is_some(),
-        ),
     ] {
         if present {
             dropped(
@@ -997,6 +956,7 @@ pub fn convert_within(
             );
         }
     }
+    masks.finish(&mut doc);
     for note in notes {
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",

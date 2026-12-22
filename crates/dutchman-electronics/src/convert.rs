@@ -1,0 +1,1104 @@
+//! `convert`: reads a board, turns it into the neutral design document, and writes that as a
+//! KiCad board, a Circuit JSON file, or the neutral document itself. A KiCad board gets its
+//! project file beside it when that holds something: net classes, board minimums, or variables.
+//!
+//! Every loss the reader, the adapter, or the writer notes is counted in a short summary; with
+//! `--notes` the full list goes into a JSON file beside the output. Files are written whole
+//! under a temporary name first, and an existing file is replaced only with `--force`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use board_model::{english_list, Conjunction};
+use dutchman_board_core::{
+    Artifact, Budget, CommandReport, LossCounts, Note, Refusal, RefusalKind, Severity, Stage,
+};
+use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
+
+use crate::package;
+
+/// The line of the program's usage text for this command.
+pub const USAGE: &str =
+    "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
+                                [--notes] [--strict] [--force]
+                                [--board NAME] [--project FILE] [--entry NAME]
+       dutchman-electronics convert --help";
+
+/// What `convert --help` prints.
+pub const HELP: &str = "\
+Converts a circuit board from one design program's file into another's.
+
+usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE [options]
+
+example: dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_pcb
+
+<board> is any board file the `read` command takes, such as an Altium .PcbDoc or .PrjPcb, a
+KiCad .kicad_pcb, or a tscircuit .circuit.json. We recognize the format by the file's contents,
+and we never change the file.
+
+--to says what to write:
+  kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
+              smallest widths and clearances, or text variables, we also write them to the
+              KiCad project file something.kicad_pro beside it
+  tscircuit   a Circuit JSON file; name it something.circuit.json
+  neutral     our own neutral design document (JSON)
+
+--out FILE is the file to write.
+
+Not everything fits in every format. After converting, we print how many things did not carry
+over, by kind, with the first few names. Check that list before you rely on the new file.
+
+options:
+  --notes          also write every note to FILE.notes.json
+  --strict         write nothing if anything would be lost
+  --force          replace FILE, its KiCad project file, and with --notes FILE.notes.json,
+                   if they already exist
+  --board NAME     which board of an Altium project or tscircuit panel to convert
+  --project FILE   the project whose parameters the board's texts use
+  --entry NAME     which file of a ZIP of Gerber files to start from
+  --help           print this help
+
+exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
+
+/// How many kinds of loss, and how many names of each, the summary lists.
+const MOST_KINDS: usize = 12;
+const MOST_NAMES: usize = 3;
+/// The longest name, and the longest error from a check, that is printed, in characters.
+const MOST_NAME: usize = 80;
+const MOST_ERROR: usize = 600;
+
+/// What `convert` can write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Kicad,
+    Tscircuit,
+    Neutral,
+}
+
+impl Target {
+    /// Every value of `--to`.
+    pub const OPTIONS: &'static [(&'static str, Target)] = &[
+        ("kicad", Target::Kicad),
+        ("tscircuit", Target::Tscircuit),
+        ("neutral", Target::Neutral),
+    ];
+
+    pub fn parse(value: &str) -> Option<Target> {
+        Self::OPTIONS
+            .iter()
+            .find(|(name, _)| *name == value)
+            .map(|(_, target)| *target)
+    }
+
+    /// The target in words.
+    fn label(self) -> &'static str {
+        match self {
+            Target::Kicad => "KiCad",
+            Target::Tscircuit => "Circuit JSON",
+            Target::Neutral => "the neutral document",
+        }
+    }
+
+    /// The target and its version, for the notes file.
+    fn identity(self) -> String {
+        match self {
+            Target::Kicad => "KiCad 10 (20260206)".into(),
+            Target::Tscircuit => "tscircuit Circuit JSON".into(),
+            Target::Neutral => format!("{FORMAT} {FORMAT_VERSION}"),
+        }
+    }
+}
+
+/// What `convert` was asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub input: PathBuf,
+    pub target: Target,
+    pub out: PathBuf,
+    /// Also write every note beside the output.
+    pub notes: bool,
+    /// Refuse any loss.
+    pub strict: bool,
+    /// Replace existing files.
+    pub force: bool,
+    pub board: Option<String>,
+    pub project: Option<PathBuf>,
+    pub entry: Option<String>,
+}
+
+/// Parses the words after `convert`, or says what is wrong.
+pub fn parse(words: &[&str]) -> Result<Request, String> {
+    let choices: Vec<&str> = Target::OPTIONS.iter().map(|(name, _)| *name).collect();
+    let choices = english_list(&choices, Conjunction::Or);
+    let (mut input, mut target, mut out) = (None, None, None);
+    let (mut notes, mut strict, mut force) = (false, false, false);
+    let (mut board, mut project, mut entry) = (None, None, None);
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--to" => {
+                let name = rest.next().ok_or_else(|| format!("--to needs {choices}"))?;
+                target =
+                    Some(Target::parse(name).ok_or_else(|| {
+                        format!("cannot convert to {name:?}: --to needs {choices}")
+                    })?);
+            }
+            "--out" => out = Some(PathBuf::from(rest.next().ok_or("--out needs a file")?)),
+            "--notes" => notes = true,
+            "--strict" => strict = true,
+            "--force" => force = true,
+            "--board" => board = Some(rest.next().ok_or("--board needs a name")?.to_string()),
+            "--project" => {
+                project = Some(PathBuf::from(rest.next().ok_or("--project needs a file")?));
+            }
+            "--entry" => {
+                let name = rest
+                    .next()
+                    .ok_or("--entry needs a file name inside the ZIP")?;
+                entry = Some(name.to_string());
+            }
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            file if input.is_none() => input = Some(PathBuf::from(file)),
+            extra => return Err(format!("unexpected {extra}")),
+        }
+    }
+    let input = input.ok_or("convert needs a file")?;
+    let target = target.ok_or_else(|| format!("convert needs --to {choices}"))?;
+    let out = out.ok_or("convert needs --out FILE")?;
+    if target == Target::Kicad && has_extension(&out, "kicad_pro") {
+        return Err(
+            "--out names the board, such as board.kicad_pcb; the project file goes beside it"
+                .into(),
+        );
+    }
+    Ok(Request {
+        input,
+        target,
+        out,
+        notes,
+        strict,
+        force,
+        board,
+        project,
+        entry,
+    })
+}
+
+/// How a conversion went.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    /// What did not carry over, in lines for people. Empty when the conversion got nowhere.
+    pub losses: String,
+    /// The files written, or why there are none.
+    pub written: Result<Vec<PathBuf>, String>,
+}
+
+/// Converts a board and writes the files.
+pub fn run(request: &Request) -> Outcome {
+    let mut losses = String::new();
+    let written = convert(request, &mut losses);
+    Outcome { losses, written }
+}
+
+fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, String> {
+    let beside = notes_path(&request.out);
+    let project = (request.target == Target::Kicad).then(|| project_path(&request.out));
+    let mut wanted = vec![request.out.as_path()];
+    if request.notes {
+        wanted.push(&beside);
+    }
+    // Refused before the board is read; checked again when the files are put in place. Whether
+    // there will be a project file is not known yet.
+    check_free(request, &wanted, project.as_deref())?;
+
+    let input = package::open(
+        &request.input,
+        &package::Open {
+            board: request.board.as_deref(),
+            project: request.project.as_deref(),
+            ..package::Open::default()
+        },
+    )?;
+    // A project's board is another file than the one named in the command.
+    let opened = || std::iter::once(input.path.as_path());
+    check_source(&request.out, opened())?;
+    if request.notes {
+        check_source(&beside, opened())?;
+    }
+    let (format, outcome) =
+        package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    let mut document = board_neutral::convert(&outcome.board, &outcome.notes).map_err(|e| {
+        format!(
+            "cannot convert {}: {}",
+            request.input.display(),
+            shortened(&e.to_string(), MOST_ERROR)
+        )
+    })?;
+    document.project.attributes = input.parameters.iter().cloned().collect();
+    let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
+        format!(
+            "cannot convert {} to {}: {}",
+            request.input.display(),
+            request.target.label(),
+            shortened(&e.message, MOST_ERROR)
+        )
+    })?;
+    let notes = encoded.notes;
+    *losses = summary(&document, &notes, request);
+    if request.strict && notes.iter().any(|n| n.severity != Severity::Info) {
+        return Err(
+            "--strict refuses a conversion that loses anything; nothing was written".into(),
+        );
+    }
+
+    let mut files = Vec::new();
+    match (project, encoded.project) {
+        (Some(path), Some(bytes)) => {
+            check_own_project(&path, &[&request.input, &input.path])?;
+            wanted.insert(1, &path);
+            check_free(request, &wanted, None)?;
+            check_source(&path, opened())?;
+            files.push((path, bytes));
+        }
+        (Some(path), None) if path.exists() => losses.push_str(&format!(
+            "\n{} was there before and stays as it is; KiCad will open the new board with it.",
+            path.display()
+        )),
+        _ => {}
+    }
+    files.push((request.out.clone(), encoded.bytes));
+    if request.notes {
+        let mut report = CommandReport::new("convert");
+        report.source = Some(format);
+        report.target = Some(request.target.identity());
+        report.artifacts = files
+            .iter()
+            .rev()
+            .map(|(path, bytes)| Artifact {
+                path: path.display().to_string(),
+                sha256: dutchman_board_format_neutral::sha256_hex(bytes),
+                bytes: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            })
+            .collect();
+        report.loss_counts = LossCounts::of(&notes);
+        report.notes = notes;
+        let mut text = serde_json::to_vec_pretty(&report)
+            .map_err(|e| format!("cannot write {}: {e}", beside.display()))?;
+        text.push(b'\n');
+        // First in place, so a converted board never lacks the notes that were asked for.
+        files.insert(0, (beside, text));
+    }
+    publish(&files, request.force)?;
+    Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// What a target's writer gave.
+struct Encoded {
+    bytes: Vec<u8>,
+    /// The KiCad project file, when it holds something of the board.
+    project: Option<Vec<u8>>,
+    /// Every note, those the document already carries included.
+    notes: Vec<Note>,
+}
+
+/// Encodes the document. `project` is where a KiCad project file would go.
+fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result<Encoded, Refusal> {
+    let budget = Budget::default();
+    match target {
+        Target::Kicad => {
+            let board = dutchman_board_format_kicad::encode(document, &budget, false)?;
+            let beside = match project {
+                Some(path) => encode_project(document, path, &budget)?,
+                None => None,
+            };
+            let mut notes = document.notes.clone();
+            let project = match beside {
+                Some(project) => {
+                    notes.extend(dutchman_board_format_kicad::combine_notes(
+                        document,
+                        board.notes,
+                        project.notes,
+                    ));
+                    Some(project.bytes)
+                }
+                None => {
+                    notes.extend(board.notes);
+                    None
+                }
+            };
+            Ok(Encoded {
+                bytes: board.bytes,
+                project,
+                notes,
+            })
+        }
+        Target::Tscircuit => {
+            // This writer's notes include the document's.
+            let written = dutchman_board_format_tscircuit::encode(document, &budget, false)?;
+            Ok(Encoded {
+                bytes: written.bytes,
+                project: None,
+                notes: written.notes,
+            })
+        }
+        Target::Neutral => {
+            let written = dutchman_board_format_neutral::encode(document, &budget)?;
+            Ok(Encoded {
+                bytes: written.bytes,
+                project: None,
+                notes: document.notes.clone(),
+            })
+        }
+    }
+}
+
+/// The project file for `path`, or nothing when it would say no more than its own name.
+fn encode_project(
+    document: &Document,
+    path: &Path,
+    budget: &Budget,
+) -> Result<Option<dutchman_board_format_kicad::Encoded>, Refusal> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let project = dutchman_board_format_kicad::encode_project(document, &name, budget, false)?;
+    let keys: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&project.bytes)
+        .map_err(|_| {
+        Refusal::new(
+            RefusalKind::Internal,
+            "kicad.project_json",
+            "Cannot read back the project file",
+        )
+    })?;
+    Ok(keys.keys().any(|key| key != "meta").then_some(project))
+}
+
+// ---- files -----------------------------------------------------------------------------
+
+/// `board.kicad_pcb` gives `board.kicad_pcb.notes.json`.
+fn notes_path(out: &Path) -> PathBuf {
+    let mut name = out.as_os_str().to_os_string();
+    name.push(".notes.json");
+    PathBuf::from(name)
+}
+
+fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+
+/// `board.kicad_pcb` gives `board.kicad_pro`, the project KiCad opens with that board. Any other
+/// name keeps its ending, so that the project of a different board is never meant.
+fn project_path(out: &Path) -> PathBuf {
+    if has_extension(out, "kicad_pcb") {
+        return out.with_extension("kicad_pro");
+    }
+    let mut name = out.as_os_str().to_os_string();
+    name.push(".kicad_pro");
+    PathBuf::from(name)
+}
+
+/// Refuses to write the project file of a KiCad board that is being converted, also when that
+/// board has none yet.
+fn check_own_project(project: &Path, boards: &[&Path]) -> Result<(), String> {
+    let folder = |path: &Path| match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.canonicalize().ok(),
+        _ => Path::new(".").canonicalize().ok(),
+    };
+    for board in boards.iter().filter(|b| has_extension(b, "kicad_pcb")) {
+        let own = board.with_extension("kicad_pro");
+        let same_name = own.file_name() == project.file_name()
+            && folder(&own).is_some_and(|f| folder(project) == Some(f));
+        let same_file = own
+            .canonicalize()
+            .is_ok_and(|o| project.canonicalize().is_ok_and(|p| p == o));
+        if same_name || same_file {
+            return Err(format!(
+                "{} belongs to the board to convert; choose another --out file",
+                project.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses paths that are the input, a folder, or an existing file without `--force`. The message
+/// names every file in the way, and `sibling` too when it exists.
+fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Result<(), String> {
+    let mut taken = Vec::new();
+    for path in paths {
+        let Ok(found) = std::fs::symlink_metadata(path) else {
+            continue;
+        };
+        if path.is_dir() {
+            return Err(format!("{} is a folder, not a file", path.display()));
+        }
+        if !request.force || !(found.is_file() || found.is_symlink()) {
+            taken.push(*path);
+            continue;
+        }
+        let sources = std::iter::once(request.input.as_path()).chain(request.project.as_deref());
+        check_source(path, sources)?;
+    }
+    if taken.is_empty() {
+        return Ok(());
+    }
+    taken.extend(sibling.filter(|path| std::fs::symlink_metadata(path).is_ok()));
+    Err(exists(&taken))
+}
+
+/// Refuses to write over a file the conversion reads.
+fn check_source<'a>(path: &Path, sources: impl Iterator<Item = &'a Path>) -> Result<(), String> {
+    let Ok(target) = path.canonicalize() else {
+        return Ok(());
+    };
+    for source in sources {
+        if source.canonicalize().is_ok_and(|s| s == target) {
+            return Err(format!(
+                "{} is the board to convert or its project; choose another --out file",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn exists(paths: &[&Path]) -> String {
+    let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let (verb, them) = if names.len() == 1 {
+        ("exists", "it")
+    } else {
+        ("exist", "them")
+    };
+    let names = english_list(&names, Conjunction::And);
+    format!("{names} already {verb}; add --force to replace {them}")
+}
+
+/// Writes every file whole under a temporary name, then puts them all in place.
+fn publish(files: &[(PathBuf, Vec<u8>)], force: bool) -> Result<(), String> {
+    let mut staged: Vec<(PathBuf, &Path)> = Vec::new();
+    let mut placed: Vec<&Path> = Vec::new();
+    let mut put = || -> Result<(), String> {
+        for (path, bytes) in files {
+            staged.push((stage(path, bytes)?, path.as_path()));
+        }
+        for (partial, path) in &staged {
+            place(partial, path, force)?;
+            placed.push(*path);
+        }
+        Ok(())
+    };
+    let result = put();
+    for (partial, _) in &staged {
+        // Already gone when it was renamed into place.
+        let _ = std::fs::remove_file(partial);
+    }
+    if result.is_err() {
+        // Notes without the board they are about would mislead.
+        for path in placed {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    result
+}
+
+fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    let name = path.file_name().ok_or_else(|| cannot(&"not a file name"))?;
+    let mut hidden = std::ffi::OsString::from(".");
+    hidden.push(name);
+    hidden.push(format!(".{}.partial", std::process::id()));
+    let partial = path.with_file_name(hidden);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .map_err(|e| cannot(&e))?;
+    let written = file.write_all(bytes);
+    drop(file);
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
+        cannot(&e)
+    })?;
+    Ok(partial)
+}
+
+/// Puts a finished file in place. Without `force`, a link takes the name only while it is free;
+/// a rename would replace a file that appeared in the meantime.
+fn place(partial: &Path, path: &Path, force: bool) -> Result<(), String> {
+    if !force {
+        match std::fs::hard_link(partial, path) {
+            Ok(()) => return Ok(()),
+            Err(_) if std::fs::symlink_metadata(path).is_ok() => return Err(exists(&[path])),
+            // Some file systems have no links.
+            Err(_) => {}
+        }
+    }
+    std::fs::rename(partial, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+// ---- losses ----------------------------------------------------------------------------
+
+/// Text from a board file, safe to print on one line of a terminal.
+fn shortened(text: &str, most: usize) -> String {
+    let mut out: String = text
+        .chars()
+        .take(most)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if text.chars().nth(most).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// One kind of loss: the things it touches and their names.
+#[derive(Default)]
+struct Group {
+    ids: BTreeSet<String>,
+    /// Things counted by a note that names none of them.
+    unnamed: u64,
+    /// The first names, and every distinct one.
+    first: Vec<String>,
+    names: BTreeSet<String>,
+}
+
+impl Group {
+    fn add(&mut self, id: String, name: String) {
+        if self.ids.insert(id) {
+            self.name(name);
+        }
+    }
+
+    fn name(&mut self, name: String) {
+        if !name.is_empty() && self.names.insert(name.clone()) && self.first.len() < MOST_NAMES {
+            self.first.push(name);
+        }
+    }
+
+    fn count(&self) -> u64 {
+        u64::try_from(self.ids.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(self.unnamed)
+    }
+
+    fn line(&self, kind: &str) -> String {
+        let mut names = self.first.clone();
+        let more = self.names.len().saturating_sub(names.len());
+        if more > 0 {
+            names.push(format!("{more} more"));
+        }
+        let names = english_list(&names, Conjunction::And);
+        let colon = if names.is_empty() { "" } else { ": " };
+        format!("{:>6}  {kind}{colon}{names}", self.count())
+    }
+}
+
+/// Each collection of a neutral board: its field, one of its things, and several.
+const FAMILIES: &[(&str, &str, &str)] = &[
+    ("components", "component", "components"),
+    ("copper_regions", "copper area", "copper areas"),
+    (
+        "differential_pairs",
+        "differential pair",
+        "differential pairs",
+    ),
+    ("footprints", "footprint", "footprints"),
+    ("graphics", "drawing", "drawings"),
+    ("keepouts", "keepout", "keepouts"),
+    ("layers", "layer", "layers"),
+    ("netclasses", "net class", "net classes"),
+    ("nets", "net", "nets"),
+    ("routes", "track", "tracks"),
+    ("rules", "design rule", "design rules"),
+    ("texts", "text", "texts"),
+    ("variants", "assembly variant", "assembly variants"),
+    ("vias", "via", "vias"),
+    ("zones", "zone", "zones"),
+];
+
+/// Finds what a note's path points at, and what a person calls it.
+struct Finder<'a> {
+    board: Option<&'a Board>,
+    /// The designator of the component each pad belongs to.
+    pads: BTreeMap<&'a str, &'a str>,
+}
+
+/// What one path of a note is about.
+struct Found {
+    kind: String,
+    /// The thing itself is meant, not one of its details.
+    whole: bool,
+    /// (id, name) of every thing it covers.
+    things: Vec<(String, String)>,
+}
+
+impl<'a> Finder<'a> {
+    fn new(document: &'a Document) -> Self {
+        let board = document.boards.values().next();
+        let pads = board
+            .into_iter()
+            .flat_map(|b| b.components.values())
+            .flat_map(|c| {
+                c.pad_nets
+                    .keys()
+                    .map(move |pad| (pad.as_str(), c.designator.as_str()))
+            })
+            .collect();
+        Finder { board, pads }
+    }
+
+    fn ids(&self, family: &str) -> Vec<&'a str> {
+        fn keys<T>(map: &BTreeMap<String, T>) -> Vec<&str> {
+            map.keys().map(String::as_str).collect()
+        }
+        let Some(b) = self.board else {
+            return Vec::new();
+        };
+        match family {
+            "components" => keys(&b.components),
+            "copper_regions" => keys(&b.copper_regions),
+            "differential_pairs" => keys(&b.differential_pairs),
+            "footprints" => keys(&b.footprints),
+            "graphics" => keys(&b.graphics),
+            "keepouts" => keys(&b.keepouts),
+            "layers" => keys(&b.layers),
+            "netclasses" => keys(&b.netclasses),
+            "nets" => keys(&b.nets),
+            "routes" => keys(&b.routes),
+            "rules" => keys(&b.rules),
+            "texts" => keys(&b.texts),
+            "variants" => keys(&b.variants),
+            "vias" => keys(&b.vias),
+            "zones" => keys(&b.zones),
+            _ => Vec::new(),
+        }
+    }
+
+    fn layer(&self, id: &str) -> Option<String> {
+        self.board?.layers.get(id)?.name.clone()
+    }
+
+    fn net(&self, net: &NetRef) -> Option<String> {
+        match net {
+            NetRef::Net { id } => Some(self.board?.nets.get(id)?.net_name.clone()),
+            _ => None,
+        }
+    }
+
+    /// A thing's name: its own, or for copper and drawings the net or layer it is on. `None`
+    /// when the board has no such thing.
+    fn name(&self, family: &str, id: &str) -> Option<String> {
+        let b = self.board?;
+        let on = |net: &NetRef, layer: &str| self.net(net).or_else(|| self.layer(layer));
+        let name = match family {
+            "components" => Some(b.components.get(id)?.designator.clone()),
+            "copper_regions" => {
+                let area = b.copper_regions.get(id)?;
+                on(&area.net, &area.layer)
+            }
+            "footprints" => b.footprints.get(id)?.name.clone(),
+            "graphics" => self.layer(&b.graphics.get(id)?.layer),
+            "keepouts" => b.keepouts.get(id)?.name.clone(),
+            "layers" => b.layers.get(id)?.name.clone(),
+            "differential_pairs" => {
+                b.differential_pairs.get(id)?;
+                Some(id.to_string())
+            }
+            "netclasses" => {
+                let class = b.netclasses.get(id)?;
+                Some(class.name.clone().unwrap_or_else(|| id.to_string()))
+            }
+            "nets" => Some(b.nets.get(id)?.net_name.clone()),
+            "routes" => {
+                let route = b.routes.get(id)?;
+                on(&route.net, &route.layer)
+            }
+            "rules" => b.rules.get(id)?.name.clone(),
+            "texts" => Some(format!("\"{}\"", b.texts.get(id)?.text)),
+            "variants" => b.variants.get(id)?.name.clone(),
+            "vias" => self.net(&b.vias.get(id)?.net),
+            "zones" => b.zones.get(id)?.name.clone(),
+            _ => return None,
+        };
+        Some(shortened(&name.unwrap_or_default(), MOST_NAME))
+    }
+
+    /// Splits `ID/field` where the ID may itself hold slashes, as KiCad's net names do.
+    fn split<'p>(&self, family: &str, tail: &'p str) -> (&'p str, &'p str) {
+        if self.name(family, tail).is_some() {
+            return (tail, "");
+        }
+        tail.rmatch_indices('/')
+            .filter_map(|(at, _)| Some((tail.get(..at)?, tail.get(at.saturating_add(1)..)?)))
+            .find(|(id, _)| self.name(family, id).is_some())
+            .unwrap_or_else(|| tail.split_once('/').unwrap_or((tail, "")))
+    }
+
+    fn pad(&self, id: &str, field: &str) -> Found {
+        let owner = self.pads.get(id).copied().unwrap_or_default();
+        Found {
+            kind: kind_of("pad", "pads", field),
+            whole: field.is_empty(),
+            things: vec![(id.to_string(), shortened(owner, MOST_NAME))],
+        }
+    }
+
+    fn find(&self, path: &str) -> Found {
+        // The writers point into the document (`/boards/ID/...`), the adapter into the board the
+        // reader gave (`/copper/7/number`), whose places in a list the document's IDs repeat.
+        let inside = path
+            .strip_prefix("/boards/")
+            .map(|rest| rest.split_once('/').map_or("", |(_, rest)| rest));
+        let rest = inside.unwrap_or_else(|| path.trim_start_matches('/'));
+        let (family, tail) = rest.split_once('/').unwrap_or((rest, ""));
+        if inside.is_none() && family == "copper" {
+            let (index, field) = tail.split_once('/').unwrap_or((tail, ""));
+            let pad = format!("pad-{index}");
+            if self.pads.contains_key(pad.as_str()) {
+                return self.pad(&pad, or_details(field));
+            }
+            return self.thing("vias", &format!("copper-{index}"), or_details(field));
+        }
+        if !FAMILIES.iter().any(|(name, _, _)| *name == family) {
+            return Found {
+                kind: spelled(family, tail),
+                whole: false,
+                things: vec![(rest.to_string(), String::new())],
+            };
+        }
+        if inside.is_none() {
+            let (index, field) = tail.split_once('/').unwrap_or((tail, ""));
+            let id = format!("{}-{index}", family.trim_end_matches('s'));
+            return self.thing(family, &id, or_details(field));
+        }
+        if tail.is_empty() {
+            // The collection as a whole: some detail of everything in it.
+            let mut found = self.thing(family, "", "details");
+            found.things = self
+                .ids(family)
+                .into_iter()
+                .map(|id| (id.to_string(), self.name(family, id).unwrap_or_default()))
+                .collect();
+            if family == "netclasses" && found.things.is_empty() {
+                // KiCad needs the class every net falls back on.
+                found.kind = "Default net class".into();
+                found.things = vec![(String::new(), "KiCad uses its own values".into())];
+            }
+            return found;
+        }
+        let (id, field) = self.split(family, tail);
+        let field = field.strip_prefix("constraint/").unwrap_or(field);
+        match field.strip_prefix("pads/") {
+            Some(pad) => {
+                let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
+                self.pad(pad, field)
+            }
+            None => self.thing(family, id, field),
+        }
+    }
+
+    fn thing(&self, family: &str, id: &str, field: &str) -> Found {
+        let (one, several) = FAMILIES
+            .iter()
+            .find(|(name, _, _)| *name == family)
+            .map_or((family, family), |(_, one, several)| (*one, *several));
+        Found {
+            kind: kind_of(one, several, field),
+            whole: field.is_empty(),
+            things: vec![(id.to_string(), self.name(family, id).unwrap_or_default())],
+        }
+    }
+}
+
+/// The adapter notes a thing as a whole when only some of its details are lost.
+fn or_details(field: &str) -> &str {
+    if field.is_empty() {
+        "details"
+    } else {
+        field
+    }
+}
+
+/// `pads` for whole pads, `pad number` for one field of them.
+fn kind_of(one: &str, several: &str, field: &str) -> String {
+    match field.split('/').next().filter(|f| !f.is_empty()) {
+        Some(field) => shortened(&format!("{one} {}", field.replace('_', " ")), MOST_NAME),
+        None => several.to_string(),
+    }
+}
+
+/// A part of the board that is not a list of things, in words.
+fn spelled(family: &str, tail: &str) -> String {
+    let words = match family {
+        "" => "board".to_string(),
+        "boundary" => "board outline".to_string(),
+        "stack" | "stackup" => "layer stack".to_string(),
+        "name" => "board name".to_string(),
+        "drills" => "separate holes".to_string(),
+        other => other.replace('_', " "),
+    };
+    let field = tail
+        .split('/')
+        .find(|part| part.contains(|c: char| !c.is_ascii_digit()))
+        .unwrap_or_default();
+    shortened(kind_of(&words, &words, field).trim(), MOST_NAME)
+}
+
+/// What did not carry over, in lines for people.
+fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
+    let finder = Finder::new(document);
+    let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+    // Things that are left out altogether, by the kind of their details.
+    let mut gone: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for note in notes.iter().filter(|n| n.severity != Severity::Info) {
+        let lost = note.severity == Severity::Dropped;
+        if note.field_paths.is_empty() {
+            let kind = match (note.stage, lost) {
+                (Stage::Decode, true) => "left out when reading the board",
+                (Stage::Decode, false) => "read with a warning",
+                _ => "other",
+            };
+            let group = groups.entry(kind.to_string()).or_default();
+            group.unnamed = group.unnamed.saturating_add(note.count);
+            group.name(shortened(&note.message, MOST_NAME));
+            continue;
+        }
+        for path in &note.field_paths {
+            let found = finder.find(path);
+            let how = match note.code.as_str() {
+                _ if lost => "",
+                "geometry.approximated" => " (approximated)",
+                "target.intent_flattened" => " (simplified)",
+                _ => " (changed)",
+            };
+            if found.whole && lost {
+                let one = FAMILIES
+                    .iter()
+                    .find(|(_, _, several)| *several == found.kind)
+                    .map_or("pad", |(_, one, _)| *one);
+                gone.entry(format!("{one} details"))
+                    .or_default()
+                    .extend(found.things.iter().map(|(id, _)| id.clone()));
+            }
+            let group = groups.entry(format!("{}{how}", found.kind)).or_default();
+            for (id, name) in found.things {
+                group.add(id, name);
+            }
+        }
+    }
+    // A thing that is left out has no details worth listing too.
+    groups.retain(|kind, group| match gone.get(kind) {
+        Some(gone) => group.unnamed > 0 || !group.ids.is_subset(gone),
+        None => group.count() > 0,
+    });
+    let label = request.target.label();
+    if groups.is_empty() {
+        return format!("No losses to report for {label}.");
+    }
+    let total = groups
+        .values()
+        .fold(0u64, |sum, group| sum.saturating_add(group.count()));
+    let mut rows: Vec<_> = groups.iter().collect();
+    rows.sort_by(|a, b| b.1.count().cmp(&a.1.count()).then(a.0.cmp(b.0)));
+    let things = if total == 1 { "thing" } else { "things" };
+    let mut lines = vec![format!(
+        "{total} {things} did not carry over to {label}, or only in part:"
+    )];
+    lines.extend(
+        rows.iter()
+            .take(MOST_KINDS)
+            .map(|(kind, group)| group.line(kind)),
+    );
+    match rows.len().saturating_sub(MOST_KINDS) {
+        0 => {}
+        1 => lines.push("        and 1 more kind".into()),
+        more => lines.push(format!("        and {more} more kinds")),
+    }
+    if !request.notes {
+        lines.push("Add --notes to write every note to a file.".into());
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(words: &[&str]) -> Request {
+        parse(words).unwrap()
+    }
+
+    #[test]
+    fn options_come_in_any_order() {
+        assert_eq!(
+            request(&[
+                "--strict",
+                "--out",
+                "b.kicad_pcb",
+                "p.PrjPcb",
+                "--board",
+                "main",
+                "--project",
+                "q.PrjPcb",
+                "--entry",
+                "a.gbr",
+                "--force",
+                "--to",
+                "kicad",
+                "--notes",
+            ]),
+            Request {
+                input: "p.PrjPcb".into(),
+                target: Target::Kicad,
+                out: "b.kicad_pcb".into(),
+                notes: true,
+                strict: true,
+                force: true,
+                board: Some("main".into()),
+                project: Some("q.PrjPcb".into()),
+                entry: Some("a.gbr".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_project_file_is_named_after_its_board_and_never_given_as_out() {
+        for (out, project) in [
+            ("a/b.kicad_pcb", "a/b.kicad_pro"),
+            ("B.KICAD_PCB", "B.kicad_pro"),
+            // Not b.kicad_pro, which would belong to a board named b.kicad_pcb.
+            ("b.v2", "b.v2.kicad_pro"),
+            ("b", "b.kicad_pro"),
+        ] {
+            assert_eq!(project_path(Path::new(out)), PathBuf::from(project));
+        }
+        let refused = parse(&["a", "--to", "kicad", "--out", "b.kicad_pro"]).unwrap_err();
+        assert!(refused.contains("board.kicad_pcb"), "{refused}");
+        assert!(parse(&["a", "--to", "neutral", "--out", "b.kicad_pro"]).is_ok());
+    }
+
+    #[test]
+    fn project_losses_are_named_in_plain_words() {
+        let source = board_model::Board {
+            thickness: Some(1.6),
+            variants: vec![board_model::Variant {
+                name: "Lite".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut document = board_neutral::convert(&source, &[]).unwrap();
+        let rule = serde_json::json!({
+            "name": "Width",
+            "attributes": {},
+            "scope": [{"type": "all"}],
+            "constraint": {"type": "track_width", "min": 0.15, "max": 0.5},
+        });
+        let board = document.boards.get_mut("board").unwrap();
+        board
+            .rules
+            .insert("rule-0".into(), serde_json::from_value(rule).unwrap());
+        let finder = Finder::new(&document);
+        let named = |path: &str| {
+            let found = finder.find(path);
+            (found.kind, found.things[0].1.clone())
+        };
+        assert_eq!(
+            named("/boards/board/rules/rule-0/constraint/max"),
+            ("design rule max".into(), "Width".into())
+        );
+        assert_eq!(
+            named("/boards/board/netclasses"),
+            (
+                "Default net class".into(),
+                "KiCad uses its own values".into()
+            )
+        );
+        assert_eq!(
+            named("/boards/board/variants/variant-0"),
+            ("assembly variant".into(), "Lite".into())
+        );
+        assert_eq!(named("/project/id").0, "project id");
+    }
+
+    #[test]
+    fn help_and_usage_name_every_target() {
+        for (name, target) in Target::OPTIONS {
+            assert_eq!(Target::parse(name), Some(*target));
+            assert!(HELP.contains(&format!("\n  {name} ")), "{name}");
+            assert!(USAGE.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn losses_are_grouped_by_kind_with_the_first_names() {
+        let mut board = board_model::Board {
+            thickness: Some(1.6),
+            ..Default::default()
+        };
+        board.layers.push(board_model::Layer {
+            name: "Top\u{1b}[31m".into(),
+            kind: board_model::LayerKind::Copper,
+            side: Some(board_model::Side::Top),
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        });
+        let document = board_neutral::convert(&board, &[]).unwrap();
+        let lost =
+            |path: &str| Note::new("target.feature_dropped", Stage::Encode, "x").with_path(path);
+        let mut notes: Vec<Note> = (0..5)
+            .map(|i| lost(&format!("/boards/board/zones/z{i}")))
+            .collect();
+        notes.push(lost("/boards/board/layers"));
+        // The same layer again, from the adapter.
+        notes.push(lost("/layers/0"));
+        notes.push(lost("/boards/board/zones/z0/tie"));
+        let mut read = Note::new("source.unsupported_dropped", Stage::Decode, "4 dimensions");
+        read.count = 4;
+        notes.push(read);
+        let request = request(&["a", "--to", "kicad", "--out", "b"]);
+        assert_eq!(
+            summary(&document, &notes, &request),
+            "11 things did not carry over to KiCad, or only in part:\n     \
+             5  zones\n     \
+             4  left out when reading the board: 4 dimensions\n     \
+             1  layer details: Top [31m\n     \
+             1  zone tie\n\
+             Add --notes to write every note to a file."
+        );
+        assert_eq!(
+            summary(&document, &[], &request),
+            "No losses to report for KiCad."
+        );
+    }
+
+    #[test]
+    fn long_name_lists_end_in_a_count() {
+        let mut group = Group::default();
+        for name in ["R1", "R2", "R2", "R3", "R4", "R5"] {
+            group.add(format!("pad-{}", group.ids.len()), name.into());
+        }
+        assert_eq!(group.line("pads"), "     6  pads: R1, R2, R3, and 2 more");
+    }
+
+    #[test]
+    fn a_failed_file_leaves_none_of_them_and_no_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("de-convert-publish-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, taken) = (dir.join("notes"), dir.join("taken"));
+        std::fs::write(&taken, b"mine").unwrap();
+        let files = [(first, b"a".to_vec()), (taken.clone(), b"b".to_vec())];
+        let result = publish(&files, false);
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        let kept = std::fs::read(&taken).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.unwrap_err().contains("already exists"));
+        assert_eq!(left, ["taken"]);
+        assert_eq!(kept, b"mine");
+    }
+}

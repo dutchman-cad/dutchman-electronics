@@ -851,6 +851,133 @@ fn odb_board(
     Ok(None)
 }
 
+/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
+/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
+/// and the board, with the notes on how it was opened.
+pub fn read_design(
+    input: &Input,
+    board: Option<&str>,
+    entry: Option<&str>,
+) -> Result<(String, board_model::ReadOutcome), String> {
+    let selection = Selection {
+        board,
+        entry,
+        ..Selection::default()
+    };
+    let head = input
+        .bytes
+        .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
+    let odb = odb_board(&input.path, &selection)?;
+    let format = match (&odb, crate::odbpp()) {
+        (Some(_), Some(format)) => format,
+        _ => {
+            let extension = crate::extension_of(&input.path).map(|e| {
+                if e == "tsx" {
+                    "circuit.json".into()
+                } else {
+                    e
+                }
+            });
+            crate::detect(head, extension.as_deref())
+                .ok_or_else(|| "not a board file this module reads".to_string())?
+        }
+    };
+    if let (Some(name), false, None) = (entry, crate::is_archive(head), &odb) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
+            input.path.display()
+        ));
+    }
+    let mut outcome = match odb {
+        Some(outcome) => outcome,
+        None => read_design_board(format.as_ref(), input, &selection)?,
+    };
+    if !input.variants.is_empty() {
+        outcome.board.variants.clone_from(&input.variants);
+    }
+    #[cfg(feature = "altium")]
+    if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
+        let notes =
+            altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, &input.parameters);
+        outcome.notes.extend(notes);
+    }
+    let b = &outcome.board;
+    if b.outline.outer.segments.is_empty()
+        && b.copper.is_empty()
+        && b.components.is_empty()
+        && b.graphics.is_empty()
+        && b.texts.is_empty()
+    {
+        // A version that is not read comes back as an empty board with the reason in a note.
+        let why = outcome
+            .notes
+            .iter()
+            .find(|n| n.severity == Severity::Dropped)
+            .map_or("nothing was found on the board", |n| n.message.as_str());
+        return Err(format!("cannot convert {}: {why}", input.path.display()));
+    }
+    if outcome.board.name.trim().is_empty() {
+        let stem = input.path.file_stem().and_then(|s| s.to_str());
+        let stem = stem.unwrap_or("board");
+        outcome.board.name = stem.strip_suffix(".circuit").unwrap_or(stem).to_string();
+    }
+    outcome.notes.extend(input.notes.iter().map(|n| {
+        Note {
+            severity: match n.get("severity").and_then(Value::as_str) {
+                Some("Dropped") => Severity::Dropped,
+                Some("Degraded") => Severity::Warning,
+                _ => Severity::Info,
+            },
+            message: n
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }));
+    Ok((format.name().to_string(), outcome))
+}
+
+/// Reads one board file for [`read_design`].
+fn read_design_board(
+    format: &dyn board_model::InputFormat,
+    input: &Input,
+    selection: &Selection<'_>,
+) -> Result<board_model::ReadOutcome, String> {
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json" {
+        return tscircuit_json::CircuitJson
+            .read_board_mapped(
+                &input.bytes,
+                selection.board,
+                &board_model::LayerMap::default(),
+            )
+            .map_err(|e| e.to_string());
+    }
+    // `read_board` shows KiCad's texts as its STEP export does, which leaves board properties
+    // unexpanded.
+    #[cfg(feature = "kicad")]
+    if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
+        let variables = kicad_pcb::Variables {
+            file_name: input
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string),
+            project: input.parameters.clone(),
+        };
+        return kicad_pcb::read_with(&input.bytes, &variables).map_err(|e| e.to_string());
+    }
+    read_board(
+        format,
+        &input.path,
+        &input.bytes,
+        &input.parameters,
+        selection.entry,
+    )
+}
+
 /// Builds a package with an explicit assembly choice.
 pub fn build_selected(
     path: &Path,

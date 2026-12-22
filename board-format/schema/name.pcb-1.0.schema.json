@@ -292,6 +292,13 @@
           "default": {},
           "type": "object"
         },
+        "differential_pairs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DifferentialPair"
+          },
+          "description": "Which two nets form each differential pair. Left out when there are none.",
+          "type": "object"
+        },
         "dimensions": {
           "additionalProperties": {
             "$ref": "#/$defs/Dimension"
@@ -1397,6 +1404,54 @@
       "required": [
         "op",
         "region"
+      ],
+      "type": "object"
+    },
+    "DifferentialPair": {
+      "additionalProperties": false,
+      "description": "Two nets that form a differential pair. Pairs are stated, never inferred from net names.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "negative": {
+          "description": "Net ID of the negative side.",
+          "type": "string"
+        },
+        "positive": {
+          "description": "Net ID of the positive side.",
+          "type": "string"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "positive",
+        "negative"
       ],
       "type": "object"
     },
