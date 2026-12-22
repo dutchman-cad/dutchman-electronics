@@ -1075,7 +1075,7 @@ mod tests {
         };
         let mut document = board_neutral::convert(&board, &[]).unwrap();
         let sheet = |name: &str| -> Stratum {
-            serde_json::from_value(serde_json::json!({ "name": name })).unwrap()
+            serde_json::from_value(serde_json::json!({ "id": name, "name": name })).unwrap()
         };
         let board = document.boards.get_mut("board").unwrap();
         board.stackup = Some(Stackup {
