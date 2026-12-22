@@ -99,7 +99,31 @@ and our reader do, so this check cannot confirm that meaning.
 
 ## What this does not check
 
-- Tracks, silkscreen, solder paste, and the letters of text on copper. We only check that the letters
+- Silkscreen, solder paste, and the letters of text on copper. We only check that the letters
   are near the place of their text.
 - The place and turn of parts, and the generated names of ports.
 - Whether tscircuit draws the elements as we understand them.
+
+## Tracks
+
+We compare the lines and circular arcs of the source copper with the wire pieces of `pcb_trace`, by
+layer, net name, width, and position. Each written piece counts once, so two identical tracks need two
+identical pieces. A via point in a route ends the piece on one layer and starts the next on another.
+
+The ends and the midpoint of each written piece must be within 0.0011 mm of the source track: 0.001 mm,
+and 0.0001 mm for the chords we compare arcs with. Tracks shorter than 0.001 mm are matched first,
+because a longer track that starts at the same place could otherwise take their piece.
+
+A missing track needs a note at its exact path. No note excuses another layer, width, or position. The
+check refuses a route point of an unknown kind, a width that is not fixed, a trimmed curve, and any
+other kind of curve.
+
+| Fields | Vendored evidence (Measured: repository source) |
+|---|---|
+| Trace linkage and route | `third_party/circuit-json/src/pcb/pcb_trace.ts`, line 88: `source_trace_id: z.string().optional(),`; line 103: `route: z.array(pcb_trace_route_point).superRefine((route, ctx) => {` |
+| Wire geometry | Same file, lines 11–14: `route_type: z.literal("wire"),`, `x: distance,`, `y: distance,`, `width: distance,`; line 22: `layer: layer_ref,` |
+| Via transition | Same file, line 54: `route_type: z.literal("via"),`; lines 63–64: `from_layer: layer_ref,`, `to_layer: layer_ref,` |
+
+The tests use two hand-written tracks of 3 mm, 0.5 mm wide, a quarter circle of radius 3 mm, and tracks
+shorter than the tolerance. They change one thing at a time: a missing, extra, doubled, or moved track,
+another layer, width, or net, and chords that are too coarse.
