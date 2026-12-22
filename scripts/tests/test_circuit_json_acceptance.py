@@ -131,16 +131,17 @@ class ComparisonTests(unittest.TestCase):
     def test_a_right_board(self):
         found = cells(source(), written())
         self.assertEqual({name: c['result'] for name, c in found.items()},
-                         dict.fromkeys(check.COLUMNS, 'right'), found)
+                         {**dict.fromkeys(check.COLUMNS, 'right'), 'tracks': 'nothing to compare'}, found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
-                         {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2})
+                         {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
         board['board']['copper'] = []
         self.assertEqual(self.results(board, elements[:3]), {
             'nets': 'nothing to compare', 'drills': 'nothing to compare',
-            'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right'})
+            'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right',
+            'tracks': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -266,6 +267,57 @@ class ComparisonTests(unittest.TestCase):
                 cells(source(), elements)
         with self.assertRaisesRegex(check.ParseError, 'two elements'):
             cells(source(), written() + [by_type(written(), 'pcb_via')])
+
+
+class TrackTests(unittest.TestCase):
+    def fixture(self):
+        # CC0: this original test board is dedicated to the public domain.
+        # Two 3 mm segments, 0.5 mm wide, meeting at (4, 2).
+        board, elements = source(), written()
+        for a, b in [((1, 2), (4, 2)), ((4, 2), (4, 5))]:
+            board['board']['copper'].append({'Track': {
+                'from': dict(zip(('x', 'y'), a)), 'to': dict(zip(('x', 'y'), b)),
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+        elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+            {'route_type': 'wire', 'x': x, 'y': y, 'layer': 'top', 'width': 0.5}
+            for x, y in [(1, 2), (4, 2), (4, 5)]]})
+        return board, elements
+
+    def test_tracks_and_each_fault(self):
+        board, elements = self.fixture()
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
+        for field, value in [('layer', 'inner8'), ('width', 0.502), ('x', 1.002)]:
+            board, elements = self.fixture()
+            elements[-1]['route'][0][field] = value
+            if field == 'layer':
+                for point in elements[-1]['route']:
+                    point[field] = value
+            self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+        board, elements = self.fixture()
+        elements[-1]['source_trace_id'] = None
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+        board, elements = self.fixture()
+        self.assertEqual(cells(board, elements[:-1])['tracks']['result'], 'wrong')
+        self.assertEqual(cells(board, elements + [elements[-1]])['tracks']['result'], 'wrong')
+        board['board']['copper'] += board['board']['copper'][-2:]
+        self.assertEqual(cells(board, elements + [elements[-1]])['tracks']['result'], 'right')
+
+    def test_arc_chords_and_missing_chord(self):
+        board, elements = self.fixture()
+        board['board']['copper'] = board['board']['copper'][:-2] + [{'TrackArc': {
+            'center': {'x': 1, 'y': 2}, 'radius': 3, 'start_deg': 0, 'end_deg': 90,
+            'layer': 1, 'width': 0.5, 'net': 'GND'}}]
+        elements[-1]['route'] = [dict(route_type='wire', x=x, y=y, layer='top', width=0.5)
+                                  for x, y in check.arc(1, 2, 3, 0, 90)]
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
+        elements[-1]['route'] = elements[-1]['route'][::10]
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
+    def test_only_an_exact_missing_object_note_applies(self):
+        board, elements = self.fixture()
+        paths = ['/copper/5', '/copper/6']
+        self.assertEqual(cells(board, elements[:-1], *paths)['tracks']['result'], 'noted')
+        self.assertEqual(cells(board, elements[:-1], '/copper')['tracks']['result'], 'wrong')
 
 
 class AreaTests(unittest.TestCase):

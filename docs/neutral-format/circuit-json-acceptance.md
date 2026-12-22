@@ -96,7 +96,32 @@ and our reader do, so this check cannot confirm that meaning.
 
 ## What this does not check
 
-- Tracks, silkscreen, solder paste, and the letters of text on copper. We only check that the letters
+- Silkscreen, solder paste, and the letters of text on copper. We only check that the letters
   are near the place of their text.
 - The place and turn of parts, and the generated names of ports.
 - Whether tscircuit draws the elements as we understand them.
+
+## Track comparison envelope
+
+We additionally compare `NAME.source.json` copper lines and circular arcs against
+wire edges of `pcb_trace`, by layer, net name, width, and position. We consume
+edges once, so identical tracks require identical multiplicity. Via route points
+split incoming and outgoing layers. Unsupported route point kinds refuse the
+check instead of silently disappearing. Neutral routes support fixed widths and untrimmed lines and circular arcs.
+Other route curves and trimmed uses refuse comparison.
+Silkscreen and paste remain unchecked.
+
+We bucket endpoints by layer and 0.001 mm cells before matching. Circular arcs
+are sampled with 0.0001 mm sagitta. Each written chord's ends and midpoint must
+follow that open path within 0.0011 mm. A missing track needs a note at its exact
+object path; a width, layer, or position difference cannot use that note.
+
+| Fields | Vendored evidence (Measured: repository source) |
+|---|---|
+| Trace linkage and route | `third_party/circuit-json/src/pcb/pcb_trace.ts`, line 88: `source_trace_id: z.string().optional(),`; line 103: `route: z.array(pcb_trace_route_point).superRefine((route, ctx) => {` |
+| Wire geometry | Same file, lines 11–14: `route_type: z.literal("wire"),`, `x: distance,`, `y: distance,`, `width: distance,`; line 22: `layer: layer_ref,` |
+| Via transition | Same file, line 54: `route_type: z.literal("via"),`; lines 63–64: `from_layer: layer_ref,`, `to_layer: layer_ref,` |
+
+The hand-written comparison test records two 3 mm segments with 0.5 mm width
+and a quarter circle of radius 3 mm. We test missing, extra, duplicated, moved,
+wrong-layer, wrong-width, wrong-net, and coarse-chord output independently.

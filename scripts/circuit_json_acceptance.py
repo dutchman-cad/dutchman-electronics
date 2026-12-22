@@ -25,7 +25,7 @@ import sys
 from kicad_acceptance import (ParseError, TOLERANCE, cell_text, near, neutral_holes, pads, pair,
                               placed, the_board, turned, where)
 
-COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline')
+COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks')
 KNOWN = Path(__file__).with_name('circuit-json-known.json')
 WORDS = ('right', 'noted', 'wrong', 'nothing to compare')
 # An arc becomes chords this close to it, millimeters.
@@ -323,11 +323,18 @@ def source_board(source):
     names.update({i: layers[i]['side'].lower() for i in order if layers[i]['side']})
     planes = {i for i in order if layers[i]['kind'] == 'Plane'}
     lands, holes, areas, texts = [], [], [], []
+    tracks = []
     for i, item in enumerate(board['copper']):
         kind, c = variant(item)
         key = f'/copper/{i}'
         net = {'net': c['net'], 'known': stated or c['net'] is not None}
-        if kind == 'Region':
+        if kind in ('Track', 'TrackArc'):
+            points = ([xy(c['from']), xy(c['to'])] if kind == 'Track' else
+                      arc(*xy(c['center']), c['radius'], c['start_deg'],
+                          (c['end_deg'] - c['start_deg']) % 360 or 360))
+            tracks.append({'key': key, 'points': points, 'layer': names.get(c['layer']),
+                           'width': c['width'], **net})
+        elif kind == 'Region':
             contours = [contour_of(c['contour']), *filter(None, map(contour_of, c['holes']))]
             if len(contours[0]) > 2:
                 areas.append({'key': key, 'layer': names.get(c['layer']), 'contours': contours,
@@ -362,7 +369,7 @@ def source_board(source):
             texts.append({'key': f'/texts/{i}', 'text': text['content'], 'at': xy(text['at']),
                           'layer': names.get(text['layer']), 'height': text['height']})
     outline = board['outline']
-    return {'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
+    return {'tracks': tracks, 'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
             'outline': contour_of(outline['outer']),
             'cutouts': [{'key': f'/boards/board/boundary/holes/{i}', 'contour': contour_of(c)}
                         for i, c in enumerate(outline['cutouts'])],
@@ -464,6 +471,24 @@ def neutral_source(document):
                 for layer, shape in padstack['layers'].items()
                 if layer in names and shape['state'] == 'shape'}
 
+    tracks = []
+    for route_id, route in board.get('routes', {}).items():
+        if route['width']['type'] != 'fixed':
+            raise ParseError('nonconstant route width')
+        for use in route['path']:
+            c = use['curve']
+            if use.get('interval') is not None:
+                raise ParseError('trimmed route curve')
+            if c['type'] == 'line':
+                points = [xy(c['start']), xy(c['end'])]
+            elif c['type'] == 'arc':
+                points = arc(*xy(c['center']), c['radius'], c['start_angle'], c['sweep'])
+            else:
+                raise ParseError('unsupported route curve')
+            tracks.append({'key': f'{root}/routes/{route_id}', 'points': points,
+                           'layer': names.get(route['layer']), 'width': route['width']['width'],
+                           **net(route.get('net'))})
+
     lands, areas = [], []
     for key, component, pad_id, pad in pads(board_id, board):
         place = component['placement']
@@ -518,7 +543,7 @@ def neutral_source(document):
               'layer': names[text['layer']], 'height': text['size']}
              for i, text in board.get('texts', {}).items() if text['layer'] in names]
     [outline] = board['boundary']
-    return {'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
+    return {'tracks': tracks, 'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
             'outline': curve_points(outline['outer']),
             'cutouts': [{'key': f'{root}/boundary/holes/{i}', 'contour': curve_points(c)}
                         for i, c in enumerate(outline.get('holes', []))],
@@ -689,7 +714,7 @@ def written_board(elements):
 # The IDs our adapter gives the pieces of copper and the texts of a source board.
 ADAPTED = (
     (re.compile(r'/boards/board/components/[^/]+/pads/pad-(\d+)(/.*)?'), '/copper/{}{}'),
-    (re.compile(r'/boards/board/(?:vias|copper_regions)/copper-(\d+)(/.*)?'), '/copper/{}{}'),
+    (re.compile(r'/boards/board/(?:routes|vias|copper_regions)/copper-(\d+)(/.*)?'), '/copper/{}{}'),
     (re.compile(r'/boards/board/copper_regions/copper-text-(\d+)(/.*)?'), '/texts/{}{}'),
 )
 PAD_NET = re.compile(r'(/boards/[^/]+/components/[^/]+)/pad_nets/([^/]+)')
@@ -919,6 +944,95 @@ def compare_areas(source, written, texts, written_texts, notes):
     return cell
 
 
+def compare_tracks(source, elements, notes):
+    """Consume wire edges once, using endpoint buckets, including at via transitions.
+
+    We compare open paths: closing them would conceal a missing end segment. Both
+    vertices and chord midpoints must follow the source within 0.001 mm plus the
+    source sampling sagitta. Duplicate edges retain separate identities.
+    """
+    nets = {e['source_net_id']: e['name'] for e in elements if e['type'] == 'source_net'}
+    links = {e['source_trace_id']: e['connected_source_net_ids'] for e in elements
+             if e['type'] == 'source_trace'}
+    edges, buckets = [], {}
+
+    def bucket(point):
+        return tuple(math.floor(v / TOLERANCE) for v in point)
+
+    for e in elements:
+        if e['type'] != 'pcb_trace':
+            continue
+        names = sorted(nets[n] for n in links.get(e.get('source_trace_id'), []))
+        route = e['route']
+        for a, b in zip(route, route[1:]):
+            if a['route_type'] == 'wire':
+                layer, width = a['layer'], a['width']
+                end_layer = b.get('layer', b.get('from_layer'))
+            elif a['route_type'] == 'via' and b['route_type'] == 'wire':
+                layer, width, end_layer = a['to_layer'], b['width'], b['layer']
+            else:
+                raise ParseError('unsupported trace route point')
+            if layer != end_layer:
+                raise ParseError('wire changes layer without a via')
+            start, end = xy(a), xy(b)
+            if math.dist(start, end) <= NOTHING:
+                continue
+            index = len(edges)
+            edges.append((start, end, layer, width, names))
+            for point in (start, end):
+                buckets.setdefault((layer, *bucket(point)), set()).add(index)
+    left = set(range(len(edges)))
+    cell = Cell(len(source))
+
+    def candidates(point, layer):
+        x, y = bucket(point)
+        return set().union(*(buckets.get((layer, x + dx, y + dy), set())
+                             for dx in (-1, 0, 1) for dy in (-1, 0, 1))) & left
+
+    def follows(point, points):
+        for a, b in zip(points, points[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            size = dx * dx + dy * dy
+            t = 0 if not size else max(0, min(1, ((point[0] - a[0]) * dx
+                                                  + (point[1] - a[1]) * dy) / size))
+            if math.dist(point, (a[0] + t * dx, a[1] + t * dy)) <= TOLERANCE + SAGITTA:
+                return True
+        return False
+
+    for track in source:
+        points = track['points']
+        current, used = points[0], set()
+        while True:
+            found = None
+            for i in sorted(candidates(current, track['layer']) - used):
+                a, b, _, width, names = edges[i]
+                if math.dist(a, current) > TOLERANCE:
+                    a, b = b, a
+                middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if (math.dist(a, current) <= TOLERANCE and near(width, track['width'])
+                        and names == ([track['net']] if track['net'] else [])
+                        and follows(b, points) and follows(middle, points)):
+                    found = i, b
+                    break
+            if found is None:
+                break
+            i, current = found
+            used.add(i)
+            if math.dist(current, points[-1]) <= TOLERANCE:
+                break
+        label = f'track on {track["layer"]} at {where(*points[0])}'
+        if used and math.dist(current, points[-1]) <= TOLERANCE:
+            left -= used
+            if not track['known']:
+                cell.differ(notes.on(track['key'], '/net'), f'{label}: unknown net')
+        else:
+            cell.differ(not used and notes.on(track['key'], ''), f'{label} is missing or different')
+    for i in sorted(left):
+        a, _, layer, _, _ = edges[i]
+        cell.wrong.append(f'track on {layer} at {where(*a)} is extra')
+    return cell
+
+
 def compare_outline(source, written, notes):
     board, outline, root = written['board'], source['outline'], source['board']
     cell = Cell(bool(outline) + len(source['cutouts']))
@@ -977,6 +1091,7 @@ def compare(source, elements, notes):
         'areas': compare_areas(source['areas'], written['areas'], source['texts'],
                                written['texts'], notes),
         'outline': compare_outline(source, written, notes),
+        'tracks': compare_tracks(source.get('tracks', []), elements, notes),
     }
     return {name: cell.result() for name, cell in cells.items()}
 
