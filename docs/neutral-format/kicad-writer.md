@@ -517,6 +517,10 @@ none, and a note gives the values KiCad 10.0.9 then fills in: clearance 0.2, tra
 diameter 0.6, via drill 0.3, pair width 0.2, and pair gap 0.25 mm. When the board has a `Default`
 class that leaves a value out, KiCad leaves that value unset.
 
+A class may have a name and no values, as every class of an Altium board does. KiCad 10.0.9 then listed
+the class for each of its nets, and its design rule check reported the same errors as without the
+classes.
+
 There is one exception. KiCad checks two nets against the clearance of their classes, and a smaller
 `min_clearance` does not lower that. So when the board's own rule asks for less than 0.2 mm, we
 write a `Default` class with its name and that clearance only, and a `target.setting_derived` note.

@@ -7,6 +7,7 @@ use dutchman_board_model as n;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod classes;
 mod copper;
 mod drawn;
 mod fit;
@@ -1187,6 +1188,7 @@ fn build(
         limits.check(1, &doc)?;
     }
     design_rules(board, &mut out, &mut doc);
+    classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
     for (field, present) in [
         ("stack", board.stack.is_some()),

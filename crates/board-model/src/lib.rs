@@ -1125,6 +1125,15 @@ pub struct DesignRule {
     pub fields: std::collections::BTreeMap<String, String>,
 }
 
+/// Nets that the designer grouped under one name. The class itself has no width or clearance here:
+/// a reader that knows of a rule for it hands that over as a [`DesignRule`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetClass {
+    pub name: String,
+    /// The names of its nets, also of those without copper.
+    pub nets: std::collections::BTreeSet<String>,
+}
+
 /// The solder paste on a pad, by how far its opening extends beyond the pad's edge, in mm.
 /// Negative shrinks the opening; one that shrinks to nothing is no paste.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1171,6 +1180,11 @@ pub struct Board {
     pub solder_mask_expansion: Option<f64>,
     /// The design rules the file states, in its order; empty when the reader reads none.
     pub design_rules: Vec<DesignRule>,
+    /// The designer's net classes, in the file's order; empty when the reader reads none. A class
+    /// the source program makes itself, such as one of all nets, is not among them. It is not
+    /// written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub net_classes: Vec<NetClass>,
     /// True when the file says of every piece of copper which net it is on, so that a net of
     /// `None` means no net. False (the default) when the net of at least one piece is not known;
     /// `None` then means only that the file does not say. It is not written to JSON.

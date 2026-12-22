@@ -14,6 +14,7 @@ use std::io::{Cursor, Read};
 
 mod appearance;
 mod board;
+mod classes;
 mod components;
 mod container;
 mod copper;
@@ -415,6 +416,8 @@ impl InputFormat for Altium {
         };
         let design_rules =
             rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
+        let classes6 = read_stream(&mut container, "/Classes6/Data")?;
+        let net_classes = classes::read(classes6.as_deref(), &layers.nets, &mut notes);
         let mut pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();
@@ -534,6 +537,7 @@ impl InputFormat for Altium {
                 appearance,
                 solder_mask_expansion,
                 design_rules,
+                net_classes,
                 nets_stated,
                 strata,
                 pad_paste,
