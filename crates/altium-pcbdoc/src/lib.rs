@@ -19,6 +19,7 @@ mod container;
 mod copper;
 mod flex;
 mod fonts;
+mod layer_number;
 mod mask;
 mod models;
 mod planes;
@@ -325,6 +326,7 @@ impl InputFormat for Altium {
                 components::text_records(data, "/Polygons6/Data").map_err(ReadError::Invalid)?;
             layers.set_polygons(&polygons);
         }
+        layers.note_unnumbered(&mut notes);
         let mid_layers = layers.mid_layers();
         layers.apply_mapping(mapping, &mut notes)?;
         let mut copper = Vec::new();
@@ -488,7 +490,7 @@ impl InputFormat for Altium {
         )
         .ok();
         layers.complete(&record, tally.as_ref());
-        let strata = strata::read(&record, stack_id, &layers.layers, &mut notes);
+        let strata = strata::read(&record, stack_id, &layers, &mut notes);
         for (path, what) in NOT_READ_YET {
             if let Some(s) = streams.iter().find(|s| s.path == *path && s.len > 0) {
                 notes.push(Note {

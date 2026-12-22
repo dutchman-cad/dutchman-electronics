@@ -167,6 +167,7 @@ unknown thickness for all the rest. Such a stack is not written to KiCad.
 | What we read in `/Board6/Data` | Measured |
 |---|---|
 | `V9_STACK_LAYERn_COPTHICK` and `V9_STACK_LAYERn_DIELHEIGHT` are the thickness of copper and of the other sheets | `four-layer.PcbDoc`: the nine sheets of its README.txt, 1.812 mm in all |
+| `V9_STACK_LAYERn_LAYERID` is the number of the layer. `0x01000001` is Top Layer. The inner signal layers start at `0x01000002` and the internal planes at `0x01010001`. `0x0100ffff` is Bottom Layer | `four-layer.PcbDoc` has `0x01000002` and `0x01000003` for Layer 1 and Layer 2, with a track on layer byte 2 and one on 3; `four-layer-planes.PcbDoc` has `0x01010001` and `0x01010002`, with the plane copper on `PLANE1` and `PLANE2` |
 | `V9_STACK_LAYERn_DIELTYPE` is 3 on solder mask | Both masks of `four-layer.PcbDoc` and `rigid-flex.PcbDoc`; the dielectrics have 0, 1, or 2 |
 | `V9_STACK_LAYERn_DIELMATERIAL` is the material | `one-track.PcbDoc`: `FR-4`, as in README.txt |
 | `V9_STACK_LAYERn_DIELCONST` is the dielectric constant | `one-track.PcbDoc`: `4.800`, and README.txt has Dk 4.8 |

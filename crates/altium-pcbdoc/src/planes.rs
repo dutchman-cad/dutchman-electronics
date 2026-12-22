@@ -68,6 +68,7 @@ use board_model::{Contour, CopperItem, Hole, Note, Point, Segment, Severity};
 use crate::board::{vertex_contour, Properties};
 use crate::components::text_records;
 use crate::copper::{CopperLayers, Drill, DrillOf};
+use crate::layer_number;
 
 /// The most slot or square holes named one by one in the note on their round thermal reliefs.
 const MAX_NAMED_ROUNDED: usize = 20;
@@ -403,7 +404,7 @@ fn read_within(
     let mut planes = Planes::default();
     let mut cut = 0usize;
     let mut default_pull_back = 0usize;
-    let mut no_layer = 0usize;
+    let mut no_layer = BTreeMap::<String, usize>::new();
     let mut unreadable = 0usize;
     // The slot and square holes given a round thermal relief, by name.
     let mut rounded: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -423,14 +424,16 @@ fn read_within(
             planes.others += 1;
             continue;
         }
-        let layer = record
-            .get("LAYER")
-            .and_then(|l| l.trim().strip_prefix("PLANE"))
-            .and_then(|n| n.parse::<u8>().ok())
-            .and_then(|n| n.checked_add(38))
-            .and_then(|byte| layers.plane_index(byte));
-        let Some(layer) = layer else {
-            no_layer += 1;
+        let number = record.get("LAYER").and_then(layer_number::of_plane);
+        let Some(layer) = number.and_then(|byte| layers.plane_index(byte)) else {
+            let named = number.map_or_else(
+                || "a plane without a number".to_string(),
+                |byte| {
+                    let label = layers.off_stack_label(byte);
+                    label.unwrap_or_else(|| layers.name(byte))
+                },
+            );
+            *no_layer.entry(named).or_default() += 1;
             continue;
         };
         let Ok(contour) = vertex_contour(&record, "a split-plane region", notes) else {
@@ -547,12 +550,10 @@ fn read_within(
             ),
         });
     }
-    if no_layer > 0 {
+    for (layer, count) in no_layer {
         notes.push(Note {
             severity: Severity::Dropped,
-            message: format!(
-                "{no_layer} split-plane region(s) name a plane that is not in the layer stack"
-            ),
+            message: format!("{count} split-plane region(s) on {layer} left out"),
         });
     }
     if unreadable > 0 {
@@ -886,6 +887,8 @@ mod tests {
             b"|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
               |V9_STACK_LAYER1_NAME=Layer 1|V9_STACK_LAYER1_COPTHICK=1.4mil\
               |V9_STACK_LAYER2_NAME=Bottom Layer|V9_STACK_LAYER2_COPTHICK=1.4mil\
+              |V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER1_LAYERID=16842753\
+              |V9_STACK_LAYER2_LAYERID=16842751\
               |LAYER1NAME=Top Layer|LAYER39NAME=Layer 1|LAYER32NAME=Bottom Layer\
               |LAYER74NAME=Multi-Layer",
         );
@@ -1296,7 +1299,8 @@ mod tests {
         (segments, tests): (usize, u64),
     ) -> Result<Planes, String> {
         let layers = CopperLayers::new(&Properties::parse(
-            b"|V9_STACK_LAYER0_NAME=Layer 1|V9_STACK_LAYER0_COPTHICK=1.4mil|LAYER39NAME=Layer 1",
+            b"|V9_STACK_LAYER0_NAME=Layer 1|V9_STACK_LAYER0_COPTHICK=1.4mil|LAYER39NAME=Layer 1\
+              |V9_STACK_LAYER0_LAYERID=16842753",
         ));
         let text = "|POLYGONTYPE=Split Plane|LAYER=PLANE1\
                     |KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1968.5mil|VY1=0mil\

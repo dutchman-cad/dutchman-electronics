@@ -13,7 +13,8 @@
 //!
 //! - A layer is one byte `n`; `/Board6/Data` names it in a `LAYERnNAME` key (`LAYER1NAME=Top
 //!   Layer`, `LAYER32NAME=Bottom Layer`, `LAYER74NAME=Multi-Layer` on our boards). A stack layer
-//!   with a `COPTHICK` is copper.
+//!   with a `COPTHICK` is copper, and its `LAYERID` gives its byte (see `layer_number.rs`). We
+//!   match layers by that number only; a name is for people to read.
 //! - `/Tracks6/Data`: records of type `0x04`, a `u32` length, then a body whose byte 0 is the
 //!   layer, bytes 3..5 the net index (`ff ff` for none), and from byte 13 the start x, start y,
 //!   end x, end y and width. `one-bottom-track` differs from `one-track` in the layer byte (32
@@ -170,6 +171,7 @@ pub(crate) mod layer_list;
 
 use crate::board::{OtherRegion, Properties};
 use crate::components::{Components, NameCopies};
+use crate::layer_number::{self, INTERNAL_PLANES};
 
 /// Millimeters per internal unit (1/10000 mil).
 const MM_PER_UNIT: f64 = 0.0254 / 10_000.0;
@@ -219,6 +221,8 @@ const SQUARE_HOLE: u8 = 1;
 const SLOT_HOLE: u8 = 2;
 /// The most pads with a hole that is not round named one by one in the notes.
 const MAX_NAMED_HOLES: usize = 20;
+/// The most copper layers without a number named one by one in their note.
+const MAX_NAMED_LAYERS: usize = 20;
 /// The shape code of a rounded rectangle in that block.
 const ROUNDED_RECTANGLE: u8 = 9;
 /// The most records read from one stream before the file is treated as hostile.
@@ -233,10 +237,8 @@ const MAX_MECHANICAL: u8 = 16;
 /// Byte 2 of a track, arc, fill or region body is [`KEEPOUT`] when Altium's Keepout box is ticked.
 pub(crate) const KEEPOUT_AT: usize = 2;
 pub(crate) const KEEPOUT: u8 = 2;
-/// The name of Altium's Keep-Out layer (layer byte 56 on `keepouts`).
+/// What the notes call Altium's Keep-Out layer (layer byte 56 on `keepouts`).
 const KEEPOUT_LAYER: &str = "Keep-Out Layer";
-/// The layer bytes of Altium's internal planes (Internal Plane 1 to 16).
-const INTERNAL_PLANES: std::ops::RangeInclusive<u8> = 39..=54;
 
 /// A hole drilled through the board (a via's, or a through-hole pad's), with the net of its via
 /// or pad, for the planes it passes through (see `planes.rs`).
@@ -267,6 +269,10 @@ pub(crate) struct CopperLayers {
     pub layers: Vec<Layer>,
     /// For each layer byte (0..=255), its index in `layers`, if it is copper.
     by_number: Vec<Option<usize>>,
+    /// The index in `layers` of each layer there that is not copper, by layer byte.
+    others: std::collections::BTreeMap<u8, usize>,
+    /// The names of the copper records of the stack that give no layer number of their own.
+    unnumbered: Vec<String>,
     /// For each layer byte, its name, when `/Board6/Data` names it.
     names: Vec<Option<String>>,
     /// The net names of `/Nets6/Data`, by net index.
@@ -278,8 +284,8 @@ pub(crate) struct CopperLayers {
     mapped: std::collections::BTreeMap<u8, usize>,
     pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
-    /// the layer's name, in mm.
-    pull_backs: std::collections::BTreeMap<String, f64>,
+    /// layer byte, in mm.
+    pull_backs: std::collections::BTreeMap<u8, f64>,
     /// For each layer byte, its mechanical layer kind, when `/Board6/Data` gives one.
     mech: Vec<Option<MechLayer>>,
     /// For each layer byte, the other layer of its mechanical pair (`MECHPAIRnL1`/`L2`), typed
@@ -367,10 +373,11 @@ impl CopperLayers {
     /// `stack` (see `flex.rs`): a stack layer left out of it adds no thickness, and copper left
     /// out of it has no position.
     pub(crate) fn in_stack(board: &Properties, stack: Option<&str>) -> Self {
-        // Copper layer names in stack order, from the V9 stack (a layer with COPTHICK is copper),
-        // with where each lies: the stack's thicknesses above it added up, and its own.
-        let mut copper_names = Vec::new();
-        let mut positions: Vec<Option<StackPosition>> = Vec::new();
+        // The copper in stack order, from the V9 stack (a layer with COPTHICK is copper): its
+        // layer byte, and where it lies: the stack's thicknesses above it added up, and its own.
+        let mut copper: Vec<(Option<u8>, Option<StackPosition>)> = Vec::new();
+        let mut names = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
+        let mut unnumbered = Vec::new();
         let mut depth = Some(0.0);
         let mut pull_backs = std::collections::BTreeMap::new();
         for n in 0..10_000usize {
@@ -384,75 +391,81 @@ impl CopperLayers {
                     .flatten()
             };
             let dielectric = length("DIELHEIGHT").unwrap_or(0.0);
-            if let Some(pull_back) = length("PULLBACKDISTANCE") {
-                pull_backs.insert(name.to_string(), pull_back);
-            }
             let missing = stack.is_some_and(|id| crate::board::left_out(board, n, id));
-            if missing {
-                if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
-                    copper_names.push(name.to_string());
-                    positions.push(None);
+            if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_none() {
+                if !missing {
+                    depth = depth.map(|d| d + dielectric);
                 }
-            } else if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
-                let thickness = length("COPTHICK");
-                copper_names.push(name.to_string());
-                positions.push(
-                    depth
-                        .zip(thickness)
-                        .map(|(depth, thickness)| StackPosition { depth, thickness }),
-                );
-                depth = depth.zip(thickness).map(|(d, t)| d + t + dielectric);
-            } else {
-                depth = depth.map(|d| d + dielectric);
-            }
-        }
-        let side_of = |name: &str| -> Option<Side> {
-            let pos = copper_names.iter().position(|c| c == name)?;
-            if pos == 0 {
-                Some(Side::Top)
-            } else if pos + 1 == copper_names.len() {
-                Some(Side::Bottom)
-            } else {
-                None
-            }
-        };
-        let mut layers = Vec::new();
-        let mut by_number = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
-        let mut names = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
-        for n in 0..=MAX_LAYER_NUMBER {
-            let Some(name) = board.get(&format!("LAYER{n}NAME")) else {
                 continue;
-            };
-            if let Some(slot) = names.get_mut(usize::from(n)) {
+            }
+            // The number of a copper layer, unless an earlier record has it already.
+            let number = layer_number::of_stack_record(board, n)
+                .filter(|&b| layer_number::is_copper(b))
+                .filter(|&b| copper.iter().all(|(other, _)| *other != Some(b)));
+            match number {
+                Some(number) => {
+                    if let Some(slot) = names.get_mut(usize::from(number)) {
+                        *slot = Some(name.to_string());
+                    }
+                    if let Some(pull_back) = length("PULLBACKDISTANCE") {
+                        pull_backs.insert(number, pull_back);
+                    }
+                }
+                None => unnumbered.push(name.to_string()),
+            }
+            if missing {
+                copper.push((number, None));
+                continue;
+            }
+            let thickness = length("COPTHICK");
+            copper.push((
+                number,
+                depth
+                    .zip(thickness)
+                    .map(|(depth, thickness)| StackPosition { depth, thickness }),
+            ));
+            depth = depth.zip(thickness).map(|(d, t)| d + t + dielectric);
+        }
+        for n in 0..=MAX_LAYER_NUMBER {
+            if let (Some(name), Some(slot)) = (
+                board.get(&format!("LAYER{n}NAME")),
+                names.get_mut(usize::from(n)),
+            ) {
                 *slot = Some(name.to_string());
             }
-            let multi = name == "Multi-Layer";
-            if multi || copper_names.iter().any(|c| c == name) {
-                if let Some(slot) = by_number.get_mut(usize::from(n)) {
-                    *slot = Some(layers.len());
-                }
-                let position = if multi {
-                    None
-                } else {
-                    copper_names
-                        .iter()
-                        .position(|c| c == name)
-                        .and_then(|i| positions.get(i).copied().flatten())
-                };
-                layers.push(Layer {
-                    name: name.to_string(),
-                    kind: if INTERNAL_PLANES.contains(&n) {
-                        LayerKind::Plane
-                    } else {
-                        LayerKind::Copper
-                    },
-                    side: if multi { None } else { side_of(name) },
-                    position,
-                    purpose: None,
-                    pair: None,
-                    counts: None,
-                });
+        }
+        let mut layers = Vec::new();
+        let mut by_number = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
+        for n in 0..=MAX_LAYER_NUMBER {
+            let Some(name) = names.get(usize::from(n)).cloned().flatten() else {
+                continue;
+            };
+            let place = copper.iter().position(|(number, _)| *number == Some(n));
+            if place.is_none() && n != layer_number::MULTI_LAYER {
+                continue;
             }
+            if let Some(slot) = by_number.get_mut(usize::from(n)) {
+                *slot = Some(layers.len());
+            }
+            layers.push(Layer {
+                name: shown_name(n, &name),
+                kind: if INTERNAL_PLANES.contains(&n) {
+                    LayerKind::Plane
+                } else {
+                    LayerKind::Copper
+                },
+                side: match place {
+                    Some(0) => Some(Side::Top),
+                    Some(at) if at + 1 == copper.len() => Some(Side::Bottom),
+                    _ => None,
+                },
+                position: place
+                    .and_then(|at| copper.get(at))
+                    .and_then(|(_, position)| *position),
+                purpose: None,
+                pair: None,
+                counts: None,
+            });
         }
         let mut mech: Vec<Option<MechLayer>> = (0..=MAX_LAYER_NUMBER)
             .map(|n| {
@@ -487,6 +500,8 @@ impl CopperLayers {
             mech_pairs,
             layers,
             by_number,
+            others: Default::default(),
+            unnumbered,
             names,
             nets: Vec::new(),
             polygon_nets: Vec::new(),
@@ -510,10 +525,14 @@ impl CopperLayers {
         // Only add non-stack layers for an explicit request, preserving the default layer list.
         // A layer named by name joins as before; one a `purpose:` entry names joins with its
         // purpose and side from its mechanical layer type, which that entry matches against.
-        let mut added: Vec<Layer> = Vec::new();
-        for (number, name) in self.names.iter().enumerate() {
-            let Some(name) = name else { continue };
-            if self.layers.iter().chain(&added).any(|l| l.name == *name) {
+        // An entry that names a copper layer of the stack does not also mean an unused layer
+        // that has the same name.
+        let mut added: Vec<(u8, Layer)> = Vec::new();
+        for number in 0..=MAX_LAYER_NUMBER {
+            let Some(name) = self.names.get(usize::from(number)).and_then(Option::as_ref) else {
+                continue;
+            };
+            if self.index_of(number).is_some() || self.layers.iter().any(|l| l.name == *name) {
                 continue;
             }
             let mut layer = Layer {
@@ -526,28 +545,26 @@ impl CopperLayers {
                 counts: None,
             };
             if mapping.names_by_name(name) {
-                added.push(layer);
+                added.push((number, layer));
                 continue;
             }
-            let Some(mech) = u8::try_from(number).ok().and_then(|n| self.mech(n)) else {
+            let Some(mech) = self.mech(number) else {
                 continue;
             };
             layer.purpose = Some(LayerPurpose::from_words(&mech.kind));
             layer.side = mech.side;
             if mapping.names(&layer) {
-                added.push(layer);
+                added.push((number, layer));
             }
         }
-        self.layers.extend(added);
+        for (number, layer) in added {
+            self.add(number, layer);
+        }
         self.original_layers = self.layers.clone();
         let resolved = mapping.resolve(&self.layers, notes)?;
         for (index, target) in resolved {
-            for (number, name) in self.names.iter().enumerate() {
-                if name.as_deref() == Some(target.name.as_str()) {
-                    if let Ok(number) = u8::try_from(number) {
-                        self.mapped.insert(number, index);
-                    }
-                }
+            if let Some(number) = self.number_of(index) {
+                self.mapped.insert(number, index);
             }
             if let Some(layer) = self.layers.get_mut(index) {
                 *layer = target;
@@ -560,7 +577,71 @@ impl CopperLayers {
         if self.mapped.contains_key(&number) {
             return None;
         }
-        solder_mask_side(&self.name(number))
+        layer_number::solder_mask_side(number)
+    }
+
+    /// The index in `layers` of the layer with this byte, copper or not, if it is there.
+    fn index_of(&self, number: u8) -> Option<usize> {
+        self.stack_index(number)
+            .or_else(|| self.others.get(&number).copied())
+    }
+
+    /// The layer byte of the layer at `index` in `layers`.
+    fn number_of(&self, index: usize) -> Option<u8> {
+        (0..=MAX_LAYER_NUMBER).find(|&number| self.index_of(number) == Some(index))
+    }
+
+    /// The index in `layers` of a copper layer or a plane of the stack, whatever a mapping draws
+    /// it as.
+    pub(crate) fn stack_index(&self, number: u8) -> Option<usize> {
+        self.by_number.get(usize::from(number)).copied().flatten()
+    }
+
+    /// Adds a layer that is not copper of the stack to `layers`, and gives its index.
+    fn add(&mut self, number: u8, layer: Layer) -> usize {
+        let index = self.layers.len();
+        self.layers.push(layer);
+        self.others.insert(number, index);
+        index
+    }
+
+    /// A Dropped note for the copper of the stack that has no layer number of its own: nothing
+    /// tells which objects lie on it.
+    pub(crate) fn note_unnumbered(&self, notes: &mut Vec<Note>) {
+        if self.unnumbered.is_empty() {
+            return;
+        }
+        let mut named: Vec<String> = self
+            .unnumbered
+            .iter()
+            .take(MAX_NAMED_LAYERS)
+            .map(|name| format!("{name:?}"))
+            .collect();
+        let more = self.unnumbered.len().saturating_sub(MAX_NAMED_LAYERS);
+        if more > 0 {
+            named.push(format!("{more} more"));
+        }
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{} copper layer(s) of the stack left out, with no layer number of their own: {}",
+                self.unnumbered.len(),
+                board_model::english_list(&named, board_model::Conjunction::And)
+            ),
+        });
+    }
+
+    /// For a copper layer or a plane that the stack does not have, its name for a note, with
+    /// what Altium calls it: another layer may have the same name.
+    pub(crate) fn off_stack_label(&self, number: u8) -> Option<String> {
+        if self.stack_index(number).is_some() {
+            return None;
+        }
+        let words = layer_number::copper_words(number)?;
+        Some(format!(
+            "{} ({words}, not in the layer stack)",
+            self.name(number)
+        ))
     }
 
     /// The mechanical layer kind of a layer byte, when the file gives one.
@@ -581,18 +662,17 @@ impl CopperLayers {
     }
 
     /// A layer's name for a "not read yet" note: with its mechanical kind when it has one, else
-    /// saying that it is neither copper nor overlay.
+    /// saying that the stack does not have it, or that it is neither copper nor overlay.
     pub(crate) fn off_copper_label(&self, number: u8) -> String {
         self.kind_label(number)
+            .or_else(|| self.off_stack_label(number))
             .unwrap_or_else(|| format!("{} (not a copper or overlay layer)", self.name(number)))
     }
 
     /// The pull-back from the board edge of the plane layer at `index` in `layers`, in mm, when
     /// the stack gives one.
     pub(crate) fn pull_back(&self, index: usize) -> Option<f64> {
-        self.layers
-            .get(index)
-            .and_then(|l| self.pull_backs.get(&l.name).copied())
+        self.pull_backs.get(&self.number_of(index)?).copied()
     }
 
     /// Whether two layer bytes are the top and the bottom copper layer, in either order.
@@ -615,36 +695,27 @@ impl CopperLayers {
             .or_else(|| self.overlay_layer(number))
     }
 
-    /// The index in `layers` for an overlay layer (named "… Overlay" in `/Board6/Data`), which is
+    /// The index in `layers` for an overlay layer (byte 33 or 34), which is
     /// added as silkscreen the first time something on it is read. `None` for any other layer.
     pub(crate) fn overlay_layer(&mut self, number: u8) -> Option<usize> {
         if let Some(index) = self.mapped.get(&number) {
             return Some(*index);
         }
-        let name = self.names.get(usize::from(number)).cloned().flatten()?;
-        if !name.ends_with("Overlay") {
-            return None;
+        let side = layer_number::overlay_side(number)?;
+        if let Some(index) = self.others.get(&number) {
+            return Some(*index);
         }
-        if let Some(index) = self.layers.iter().position(|l| l.name == name) {
-            return Some(index);
-        }
-        let side = if name.starts_with("Top") {
-            Some(Side::Top)
-        } else if name.starts_with("Bottom") {
-            Some(Side::Bottom)
-        } else {
-            None
-        };
-        self.layers.push(Layer {
-            name,
+        self.names.get(usize::from(number))?.as_ref()?;
+        let layer = Layer {
+            name: self.name(number),
             kind: LayerKind::Silkscreen,
-            side,
+            side: Some(side),
             position: None,
             purpose: None,
             pair: None,
             counts: None,
-        });
-        Some(self.layers.len() - 1)
+        };
+        Some(self.add(number, layer))
     }
 
     /// The net of a record whose body holds the net index at bytes 3..5: `Ok(None)` for no net,
@@ -721,7 +792,7 @@ impl CopperLayers {
         if self.mapped.contains_key(&number) || INTERNAL_PLANES.contains(&number) {
             return None;
         }
-        self.by_number.get(usize::from(number)).copied().flatten()
+        self.stack_index(number)
     }
 
     /// The index in `layers` of an internal plane layer of the stack.
@@ -729,7 +800,7 @@ impl CopperLayers {
         if self.mapped.contains_key(&number) || !INTERNAL_PLANES.contains(&number) {
             return None;
         }
-        self.by_number.get(usize::from(number)).copied().flatten()
+        self.stack_index(number)
     }
 
     /// The net named by index `index` of `/Nets6/Data`.
@@ -737,12 +808,24 @@ impl CopperLayers {
         self.nets.get(index).map(String::as_str)
     }
 
-    fn name(&self, number: u8) -> String {
+    /// A layer's name for a note: the file's, or its number.
+    pub(crate) fn name(&self, number: u8) -> String {
         self.names
             .get(usize::from(number))
-            .cloned()
-            .flatten()
-            .unwrap_or_else(|| format!("layer {number}"))
+            .and_then(Option::as_ref)
+            .map_or_else(
+                || format!("layer {number}"),
+                |name| shown_name(number, name),
+            )
+    }
+}
+
+/// What a layer is called on the board and in notes: its name, or its number when that is empty.
+fn shown_name(number: u8, name: &str) -> String {
+    if name.trim().is_empty() {
+        format!("layer {number}")
+    } else {
+        name.to_string()
     }
 }
 
@@ -785,13 +868,12 @@ impl Skipped {
     /// Counts and skips a keepout: an item on the Keep-Out layer, or one on a copper layer with
     /// the Keepout box ticked (byte [`KEEPOUT_AT`] of `body`).
     fn keepout(&mut self, layers: &CopperLayers, number: u8, body: &[u8]) -> bool {
-        let name = layers.name(number);
-        if name == KEEPOUT_LAYER {
+        if number == layer_number::KEEPOUT_NUMBER {
             self.keepout_layer += 1;
             return true;
         }
         if body.get(KEEPOUT_AT) == Some(&KEEPOUT) && layers.copper_index(number).is_some() {
-            *self.keepouts.entry(name).or_default() += 1;
+            *self.keepouts.entry(layers.name(number)).or_default() += 1;
             return true;
         }
         false
@@ -1712,13 +1794,12 @@ pub(crate) fn regions(
             continue;
         }
         let layer = layers.copper_index(region.layer);
-        let name = layers.name(region.layer);
-        if name == KEEPOUT_LAYER {
+        if region.layer == layer_number::KEEPOUT_NUMBER {
             keepout_layer += 1;
             continue;
         }
         if region.keepout && layer.is_some() {
-            *keepouts.entry(name).or_default() += 1;
+            *keepouts.entry(layers.name(region.layer)).or_default() += 1;
             continue;
         }
         match (layer, region.kind.as_deref().map(str::trim)) {
@@ -1747,7 +1828,7 @@ pub(crate) fn regions(
             }
             (None, Some("0"))
                 if layers.mapped.contains_key(&region.layer)
-                    || is_overlay(&layers.name(region.layer)) =>
+                    || layer_number::overlay_side(region.layer).is_some() =>
             {
                 if let Some(layer) = layers.overlay_layer(region.layer) {
                     graphics.push(Graphic::Area {
@@ -1769,7 +1850,7 @@ pub(crate) fn regions(
                     });
                 }
             }
-            (None, Some("0")) if is_paste(&layers.name(region.layer)) => {
+            (None, Some("0")) if layer_number::paste_side(region.layer).is_some() => {
                 *on_paste.entry(layers.name(region.layer)).or_default() += 1;
             }
             (_, kind) => {
@@ -1778,6 +1859,7 @@ pub(crate) fn regions(
                     kind.unwrap_or("?"),
                     layers
                         .kind_label(region.layer)
+                        .or_else(|| layers.off_stack_label(region.layer))
                         .unwrap_or_else(|| layers.name(region.layer))
                 );
                 *not_copper.entry(what).or_default() += 1;
@@ -1841,25 +1923,6 @@ fn polygon_of(body: &[u8]) -> Option<u16> {
         return None;
     }
     read_u16(body, POLYGON_INDEX_AT).filter(|&index| index != NO_NET)
-}
-
-/// Whether a layer is one of the paste layers, by its name (`Top Paste`, `Bottom Paste`).
-fn is_paste(name: &str) -> bool {
-    name == "Top Paste" || name == "Bottom Paste"
-}
-
-/// The side of a solder mask layer, by its name (`Top Solder`, `Bottom Solder`).
-pub(crate) fn solder_mask_side(name: &str) -> Option<Side> {
-    match name {
-        "Top Solder" => Some(Side::Top),
-        "Bottom Solder" => Some(Side::Bottom),
-        _ => None,
-    }
-}
-
-/// Whether a layer is one of the silkscreen layers, by its name.
-pub(crate) fn is_overlay(name: &str) -> bool {
-    name.ends_with("Overlay")
 }
 
 /// An octagonal pad: a `size_x` x `size_y` rectangle about `at` with each corner cut off at 45
@@ -2032,6 +2095,7 @@ mod tests {
     fn top_only() -> CopperLayers {
         CopperLayers::new(&board(
             "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER1_LAYERID=16842751\
              |V9_STACK_LAYER1_NAME=Bottom Layer|V9_STACK_LAYER1_COPTHICK=1.4mil\
              |LAYER1NAME=Top Layer|LAYER74NAME=Multi-Layer|LAYER33NAME=Top Overlay\
              |LAYER57NAME=Mechanical 1",
@@ -2154,13 +2218,91 @@ mod tests {
     #[test]
     fn layers_come_from_the_named_layer_numbers() {
         let l = top_only();
-        assert_eq!(l.layers.len(), 2);
+        // Top, bottom (which only the stack names), and Multi-Layer.
+        assert_eq!(l.layers.len(), 3);
         assert_eq!(l.copper_index(1), Some(0));
         assert_eq!(l.layers[0].side, Some(Side::Top));
-        assert_eq!(l.copper_index(74), Some(1));
+        assert_eq!(l.copper_index(32), Some(1));
+        assert_eq!(l.layers[1].name, "Bottom Layer");
+        assert_eq!(l.copper_index(74), Some(2));
         assert_eq!(l.copper_index(33), None);
         assert_eq!(l.name(33), "Top Overlay");
         assert_eq!(l.name(99), "layer 99");
+    }
+
+    /// The number decides, whatever the names say: here they cross, repeat, or are empty.
+    #[test]
+    fn copper_is_matched_by_its_number_and_never_by_its_name() {
+        let stack = |names: [&str; 4]| {
+            let [top, plane, signal, bottom] = names;
+            CopperLayers::new(&board(&format!(
+                "|V9_STACK_LAYER0_NAME={top}|V9_STACK_LAYER0_COPTHICK=1mil\
+                 |V9_STACK_LAYER0_LAYERID=16777217\
+                 |V9_STACK_LAYER1_NAME={plane}|V9_STACK_LAYER1_COPTHICK=1mil\
+                 |V9_STACK_LAYER1_LAYERID=16842753|V9_STACK_LAYER1_PULLBACKDISTANCE=20mil\
+                 |V9_STACK_LAYER2_NAME={signal}|V9_STACK_LAYER2_COPTHICK=1mil\
+                 |V9_STACK_LAYER2_LAYERID=16777218\
+                 |V9_STACK_LAYER3_NAME={bottom}|V9_STACK_LAYER3_COPTHICK=1mil\
+                 |V9_STACK_LAYER3_LAYERID=16842751\
+                 |LAYER1NAME={top}|LAYER2NAME={signal}|LAYER3NAME={plane}|LAYER32NAME={bottom}\
+                 |LAYER39NAME={plane}|LAYER40NAME={signal}|LAYER74NAME=Multi-Layer"
+            )))
+        };
+        for names in [
+            ["Top Layer", "Mid Layer 1", "Mid Layer 2", "Bottom Layer"],
+            ["Copper", "Copper", "Copper", "Copper"],
+            ["", "", "", ""],
+            ["Multi-Layer", "Top Overlay", "Keep-Out Layer", "Top Solder"],
+        ] {
+            let l = stack(names);
+            let depth = |index: usize| l.layers[index].position.unwrap().depth;
+            // Bytes 1, 2, 32, 39, and 74; not the unused bytes 3 and 40.
+            assert_eq!(l.layers.len(), 5, "{names:?}");
+            for (number, index, mils) in [(1, 0, 0.0), (2, 1, 2.0), (32, 2, 3.0)] {
+                assert_eq!(l.copper_index(number), Some(index), "{names:?}");
+                assert!((depth(index) - mils * 0.0254).abs() < 1e-9, "{names:?}");
+            }
+            assert_eq!(l.plane_index(39), Some(3), "{names:?}");
+            assert!((depth(3) - 0.0254).abs() < 1e-9, "{names:?}");
+            assert!((l.pull_back(3).unwrap() - 0.508).abs() < 1e-9);
+            assert_eq!(l.pull_back(1), None);
+            assert_eq!((l.copper_index(3), l.plane_index(40)), (None, None));
+            assert_eq!(
+                [0, 1, 2, 3, 4].map(|i| l.layers[i].side),
+                [Some(Side::Top), None, Some(Side::Bottom), None, None]
+            );
+        }
+        assert_eq!(stack([""; 4]).layers[3].name, "layer 39");
+        assert_eq!(
+            stack(["T", "A", "B", "U"]).off_stack_label(40).as_deref(),
+            Some("B (internal plane 2, not in the layer stack)")
+        );
+    }
+
+    /// Copper of the stack without a number, or with one that another record has, is no layer.
+    #[test]
+    fn copper_without_a_number_of_its_own_is_left_out_with_a_note() {
+        let l = CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=A|V9_STACK_LAYER0_COPTHICK=1mil\
+             |V9_STACK_LAYER0_LAYERID=16777217\
+             |V9_STACK_LAYER1_NAME=B|V9_STACK_LAYER1_COPTHICK=1mil\
+             |V9_STACK_LAYER2_NAME=C|V9_STACK_LAYER2_COPTHICK=1mil\
+             |V9_STACK_LAYER2_LAYERID=16777217\
+             |LAYER1NAME=A|LAYER2NAME=B|LAYER3NAME=C",
+        ));
+        assert_eq!(l.layers.len(), 1);
+        let mut notes = Vec::new();
+        l.note_unnumbered(&mut notes);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].severity, Severity::Dropped);
+        assert_eq!(
+            notes[0].message,
+            "2 copper layer(s) of the stack left out, with no layer number of their own: \"B\" \
+             and \"C\""
+        );
+        let mut notes = Vec::new();
+        top_only().note_unnumbered(&mut notes);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     #[test]
@@ -2241,6 +2383,7 @@ mod tests {
     fn with_bottom() -> CopperLayers {
         CopperLayers::new(&board(
             "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER1_LAYERID=16842751\
              |V9_STACK_LAYER1_NAME=Bottom Layer|V9_STACK_LAYER1_COPTHICK=1.4mil\
              |LAYER1NAME=Top Layer|LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
         ))
@@ -2398,11 +2541,10 @@ mod tests {
         assert_eq!(notes.last().map(|n| n.severity), Some(Severity::Dropped));
     }
 
-    /// We reuse the saved CC0 primitives and change only the layer classification in
-    /// memory. This tests routing, without claiming an Altium-drawn solder track fixture.
+    /// We reuse the saved CC0 primitives and change only the layer byte of each in memory. This tests
+    /// routing, without claiming an Altium-drawn solder track fixture.
     #[test]
-    fn solder_primitives_become_openings_on_the_named_side(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn solder_primitives_become_openings_on_their_side() -> Result<(), Box<dyn std::error::Error>> {
         use std::io::Read;
         for (file, stream, kind) in [
             ("one-track.PcbDoc", "/Tracks6/Data", TRACK_RECORD),
@@ -2415,11 +2557,11 @@ mod tests {
             let mut cf = cfb::open(path)?;
             let mut data = Vec::new();
             cf.open_stream(stream)?.read_to_end(&mut data)?;
-            for (name, side) in [("Top Solder", Side::Top), ("Bottom Solder", Side::Bottom)] {
+            for (number, side) in [(37, Side::Top), (38, Side::Bottom)] {
                 let mut layers = top_only();
-                // The primitive remains unchanged; we classify its existing layer as solder.
-                layers.names[1] = Some(name.into());
-                layers.by_number[1] = None;
+                // The one record: a type byte, a `u32` length, and the body, whose byte 0 is
+                // the layer.
+                data[5] = number;
                 let (mut graphics, mut openings, mut notes) = (Vec::new(), Vec::new(), Vec::new());
                 let components = Components::default();
                 let items = match kind {
