@@ -17,6 +17,7 @@ mod letters;
 mod mask;
 mod paste;
 mod plain;
+mod pours;
 mod repair;
 mod stackup;
 pub use fit::SOURCE_KIND;
@@ -949,6 +950,7 @@ fn build(
     } else {
         n::NetRef::Unknown
     };
+    let mut zones = pours::Zones::new(board, &mut doc);
     let mut masks = mask::Masks::new(board, &mut out)?;
     let mut pastes = paste::Pastes::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
@@ -1053,9 +1055,9 @@ fn build(
                 holes,
                 ..
             } => {
-                let regions = match copper::separate(contour, holes, &mut limits.work)? {
-                    Some(areas) => areas.iter().map(|(c, h)| region(c, h)).collect(),
-                    None => vec![region(contour, holes)],
+                let areas = pours::areas(contour, holes, &mut limits.work)?;
+                let Some(regions) = zones.take(i, &net, *layer, areas) else {
+                    continue;
                 };
                 out.copper_regions.insert(
                     id,
@@ -1139,6 +1141,7 @@ fn build(
             ),
         }
     }
+    zones.finish(&mut out);
     for (i, m) in board.mask_openings.iter().enumerate() {
         limits.check(lookup.masks.len(), &doc)?;
         let lid = if let Some((j, _)) = lookup.masks.iter().find(|(_, side)| *side == m.side) {
@@ -1236,7 +1239,7 @@ fn build(
     }
     masks.finish(&mut doc);
     pastes.finish(&mut doc);
-    for note in notes {
+    for note in notes.iter().chain(&board.pour_notes) {
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",
             _ => "legacy.unclassified",

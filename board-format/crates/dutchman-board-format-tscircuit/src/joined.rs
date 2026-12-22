@@ -55,14 +55,21 @@ impl<'a> Joined<'a> {
             .chain(board.vias.values().map(|v| &v.padstack))
             .any(|s| s.layers.values().any(|l| *l == LayerShape::NoCopper));
         let mut found: BTreeMap<_, Vec<Area>> = BTreeMap::new();
-        for region in board.copper_regions.values().filter(|_| ringless) {
-            let NetRef::Net { id } = &region.net else {
+        // A plain region on its layer, and the current fill of a zone, are both filled copper.
+        let regions = board.copper_regions.values();
+        let regions = regions.map(|r| (&r.net, &r.layer, &r.regions));
+        let fills = board.zones.values().flat_map(|z| {
+            let current = z.fill.as_ref();
+            let current = current.filter(|f| f.validity == FillValidity::Current);
+            let layers = current.into_iter().flat_map(|f| &f.regions);
+            layers.map(|(layer, regions)| (&z.net, layer, regions))
+        });
+        for (net, layer, regions) in regions.chain(fills).filter(|_| ringless) {
+            let NetRef::Net { id } = net else {
                 continue;
             };
-            let areas = found
-                .entry((region.layer.as_str(), id.as_str()))
-                .or_default();
-            for area in region.regions.iter().filter(|a| a.fill_rule.is_none()) {
+            let areas = found.entry((layer.as_str(), id.as_str())).or_default();
+            for area in regions.iter().filter(|a| a.fill_rule.is_none()) {
                 let outer = Contour::new(&area.outer, work)?;
                 let holes: Result<Vec<_>, _> =
                     area.holes.iter().map(|h| Contour::new(h, work)).collect();

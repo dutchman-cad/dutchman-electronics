@@ -28,7 +28,7 @@ not see them. This is a limited milestone 2 envelope.
 | Vias | Position, circular copper on each signal layer of the span and none on [internal planes](planes.md#vias-and-plated-pads-on-a-plane), plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note at `/copper/<index>/layers` |
 | Tenting and mask expansion of pads and vias | Tenting and margins on the mask layer of each side; see [Solder mask settings](#solder-mask-settings) |
 | Via filling, capping, plugging, and covering | `target.feature_dropped` at `/copper/<index>/protection` |
-| Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
+| Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. The saved fill of a [designed pour](#designed-pours) is a zone instead. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A plated pad has no copper on an internal plane unless the source draws some there. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source gives none stays without one, with an encode note at `/copper/<index>/number` |
 | Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
@@ -47,7 +47,7 @@ We split major arcs and full turns into two exact arcs of at most 180 degrees.
 Winding normalization reverses traversal without changing the curve carrier.
 We keep coordinates in millimeters and degrees, Y up, without recentering.
 IDs follow collection order; net IDs use the reader's explicit net names. We do
-not infer connectivity from touching geometry. Differential pairs, designed pour boundaries, pad
+not infer connectivity from touching geometry. Differential pairs, the pour boundaries a reader does not give ([designed pours](#designed-pours)), pad
 numbers the source does not give, and reusable padstack definitions remain unknown.
 
 We test all committed Altium boards for conversion, validation, route counts,
@@ -291,6 +291,28 @@ rectangle. When a contour is exactly a circle (arcs of one center and radius tha
 turn), or a rectangle, an oval, or an evenly rounded rectangle along the pad's axes, we write that
 shape by name, with its offset when its middle is not the pad center. We compare within
 0.000001 mm, not to simplify a drawing. Every other contour stays drawn.
+
+## Designed pours
+
+A reader may give a pour as the designer drew it: the boundary, the layer, the net, and which of
+the copper regions are its saved fill. Only the Altium reader does, for solid pours with straight
+edges. Such a pour becomes a zone. The saved copper is the zone's fill and is not written a second
+time as copper regions, so the document holds the same copper as it did without the zone. The fill
+is `current`: it is the copper that the board file holds, and the copper that Altium shows and
+plots from that file.
+
+The zone gets a clearance and a thermal relief only when the board has exactly one rule of that
+kind, switched on, for every object. With more rules, one for some objects may hold for the pour.
+It gets no minimum width, priority, or island removal: our test boards do not show which values of
+a pour mean them. A target that fills the zone again uses its own values for all of these.
+
+Every other pour stays as copper only, with a note that says why: a hatched or outline-only pour,
+a pour with a curved edge, a pour without saved copper, and a pour with anything we could not read.
+A zone that validation refuses becomes plain copper regions again, with a note. These notes are
+made only here; the notes of the read, which package manifests hold, do not change.
+
+KiCad gets a zone with its saved fill. Circuit JSON has no zones, so it gets the fill as pours,
+one for each filled region.
 
 ## Repeated designators
 
