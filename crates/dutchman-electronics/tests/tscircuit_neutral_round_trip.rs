@@ -386,9 +386,11 @@ fn parts_keep_their_recorded_places() {
     for target in BOTH {
         let trip = named("components", target);
         if target == Target::Circuit {
-            for i in 0..trip.source.components.len() {
+            // R1, C1, and R2 are written as typed parts, which keeps their kind.
+            for (i, part) in trip.source.components.iter().enumerate() {
+                let typed = ["R1", "C1", "R2"].contains(&part.designator.as_str());
                 let kind = format!("/boards/board/components/component-{i}/properties/source_kind");
-                assert!(trip.is_lost(&kind), "{kind}");
+                assert_eq!(trip.is_lost(&kind), !typed, "{kind}");
             }
         }
         let back = trip.back;

@@ -8,7 +8,8 @@ and copyright notice are in [LICENSE](LICENSE), as the license requires.
 We keep them as the published definition of the elements our tscircuit writer
 emits: the board, holes, cutouts, plated holes, vias, SMT pads, traces, copper
 pours, silkscreen lines, paths, rectangles, circles, and text, copper text,
-components, ports, and the source nets, traces, and ports that carry net names,
+components, ports, the source nets, traces, and ports that carry net names, the source components
+(their common fields, chips, resistors, capacitors, and inductors), and the CAD components,
 with the unit, point, anchor, layer, and ID helpers they use. Nothing here is compiled or run. Other files they import
 (design-rule, footprint-metadata, insertion-direction, pin-1, source pin
 attributes, and supplier properties) describe fields outside the writer's envelope and are not copied.

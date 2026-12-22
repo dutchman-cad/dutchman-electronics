@@ -826,23 +826,38 @@ impl Trip {
                 "{label}: designator of component {j}"
             );
             let designator = if repeated { "" } else { c.designator.as_str() };
+            // A Circuit JSON file names the footprint of a tscircuit part that is on top, or on
+            // the bottom and not turned, and our reader takes values of at most 256 bytes.
+            let named = !c.source_kind.is_empty()
+                && !c.footprint.is_empty()
+                && (c.side == Side::Top || c.rotation_deg == 0.0);
+            let value = if c.comment.len() > 256 {
+                ""
+            } else {
+                c.comment.as_str()
+            };
             let same = |b: &Placement| {
                 b.designator == designator
                     && close(b.at, c.at)
                     && same_angle(b.rotation_deg, c.rotation_deg, 360.0)
                     && b.side == c.side
                     && b.fitted == c.fitted
-                    && (self.target == Target::Circuit
-                        || (b.comment == c.comment
-                            && Some(b.footprint.as_str()) == c.footprint.rsplit(':').next()))
+                    && if self.target == Target::Circuit {
+                        b.comment == value
+                            && b.footprint == if named { c.footprint.as_str() } else { "" }
+                    } else {
+                        b.comment == c.comment
+                            && Some(b.footprint.as_str()) == c.footprint.rsplit(':').next()
+                    }
             };
             assert!(
                 take(&mut left, same),
                 "{label}: component {c:?}, left {left:?}"
             );
             if self.target == Target::Circuit {
-                assert!(c.comment.is_empty() || self.is_lost(&format!("{path}/value")));
-                assert!(self.is_lost(&format!("{path}/footprint/name")), "{path}");
+                assert!(!self.is_lost(&format!("{path}/value")), "{path}");
+                let lost = self.is_lost(&format!("{path}/footprint/name"));
+                assert_eq!(lost, !named, "{path}");
             }
             assert!(
                 c.models.is_empty() || self.is_lost(&format!("/components/{j}")),

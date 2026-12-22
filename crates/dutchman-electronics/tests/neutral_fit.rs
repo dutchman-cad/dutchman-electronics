@@ -155,8 +155,10 @@ fn altium_variants_reach_kicad() {
 fn altium_variants_get_a_note_each_in_circuit_json() {
     let doc = neutral(&altium_project());
     let (back, notes) = to_circuit(&doc);
-    // Circuit JSON keeps no value, which the writer notes.
-    let want = [("R1", 20.0, 15.0, true, ""), ("R2", 30.0, 15.0, true, "")];
+    let want = [
+        ("R1", 20.0, 15.0, true, "10k"),
+        ("R2", 30.0, 15.0, true, "4k7"),
+    ];
     same_parts(&back, &want, "Circuit JSON");
     assert!(back.variants.is_empty());
     for path in [
@@ -205,7 +207,7 @@ fn do_not_populate_survives_both_targets() {
     let (back, notes) = to_circuit(&doc);
     same_parts(
         &back,
-        &places.map(|(name, x, y, fitted)| (name, x, y, fitted, "")),
+        &places.map(|(name, x, y, fitted)| (name, x, y, fitted, "10k")),
         "Circuit JSON",
     );
     assert!(lost(&notes, "/boards/board/variants/variant-0"));
@@ -247,7 +249,9 @@ fn source_kinds_become_properties_and_kicad_fields() {
             .unwrap();
         assert_eq!(field(footprint, "source_kind").as_ref(), kept);
         let path = format!("/boards/board/components/{id}/properties/source_kind");
-        assert!(lost(&circuit_notes, &path), "{path}");
+        // A resistor or capacitor with a value is written as one, which keeps its kind.
+        let typed = !part.comment.is_empty();
+        assert_eq!(lost(&circuit_notes, &path), !typed, "{path}");
     }
     // The fields are hidden, so none of them is drawn.
     assert!(!back.texts.iter().any(|t| t.content.starts_with("simple_")));
