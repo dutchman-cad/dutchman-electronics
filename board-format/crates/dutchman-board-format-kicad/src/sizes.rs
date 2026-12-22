@@ -2,7 +2,7 @@
 //!
 //! KiCad 10.0.9 rounds every length to a millionth of a millimeter before it compares, so we count
 //! in those steps. Which object each minimum governs is measured in
-//! `docs/neutral-format/kicad-writer.md`.
+//! `docs/neutral-format/kicad-writer.md`. The two distances to copper are in `distances.rs`.
 use dutchman_board_core::{Refusal, WorkMeter};
 use dutchman_board_model::{Bounds, BoxIndex, Point};
 
@@ -52,6 +52,16 @@ pub(super) const HOLE_TO_HOLE: Minimum = Minimum {
     key: "min_hole_to_hole",
     default: 0.25,
     what: "distance between two holes",
+};
+pub(super) const HOLE_CLEARANCE: Minimum = Minimum {
+    key: "min_hole_clearance",
+    default: 0.25,
+    what: "distance from a hole to copper it is not joined with",
+};
+pub(super) const EDGE_CLEARANCE: Minimum = Minimum {
+    key: "min_copper_edge_clearance",
+    default: 0.5,
+    what: "distance from copper to the edge of the board",
 };
 
 /// The smallest of the lengths it was given, in KiCad steps.
