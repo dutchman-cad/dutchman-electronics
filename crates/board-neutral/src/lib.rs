@@ -1,8 +1,11 @@
 //! Conversion from reader geometry to a validated neutral document.
 use board_model as b;
-use dutchman_board_core::{Budget, Note, Stage};
+use dutchman_board_core::{
+    Budget, BudgetExceeded, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter,
+};
 use dutchman_board_model as n;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 mod copper;
 mod fit;
@@ -11,6 +14,74 @@ pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
+
+/// The most validation findings one refusal names; it gives the exact number of all of them.
+const MAX_NAMED_FINDINGS: usize = 8;
+
+/// A board that has no valid neutral document.
+fn invalid(message: impl std::fmt::Display) -> Refusal {
+    Refusal::new(RefusalKind::Invalid, "convert.invalid", message.to_string())
+}
+
+/// What one conversion may still spend.
+struct Limits<'a> {
+    budget: &'a Budget,
+    work: WorkMeter,
+    notes: NoteMeter,
+}
+
+impl Limits<'_> {
+    /// Spends `work` units on one object and counts the notes added since the last call.
+    fn check(&mut self, work: usize, doc: &n::Document) -> Result<(), BudgetExceeded> {
+        self.work.spend(work as u64)?;
+        self.notes.check(self.budget, &doc.notes)
+    }
+}
+
+/// What the pads and vias ask about the board, found once and not again for each of them.
+struct Lookup<'a> {
+    board: &'a b::Board,
+    /// The copper layers from the top face down.
+    stack: Vec<usize>,
+    /// The place of each copper layer in the stack.
+    places: BTreeMap<usize, usize>,
+    /// The first component with each designator.
+    components: BTreeMap<&'a str, usize>,
+    /// The solder mask layers that are on a side.
+    masks: Vec<(usize, b::Side)>,
+}
+
+impl<'a> Lookup<'a> {
+    fn new(board: &'a b::Board) -> Lookup<'a> {
+        let stack = copper_stack(board);
+        let mut components = BTreeMap::new();
+        for (i, c) in board.components.iter().enumerate() {
+            components.entry(c.designator.as_str()).or_insert(i);
+        }
+        Lookup {
+            board,
+            places: stack.iter().enumerate().map(|(p, l)| (*l, p)).collect(),
+            stack,
+            components,
+            masks: board
+                .layers
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.kind == b::LayerKind::SolderMask)
+                .filter_map(|(i, l)| Some((i, l.side?)))
+                .collect(),
+        }
+    }
+
+    /// The copper layer that takes the place of `layer` when the board is turned over.
+    fn mirrored(&self, layer: usize) -> usize {
+        let place = self.places.get(&layer);
+        place
+            .and_then(|p| self.stack.iter().rev().nth(*p))
+            .copied()
+            .unwrap_or(layer)
+    }
+}
 
 fn point(p: b::Point) -> n::Point {
     n::Point::new(p.x, p.y)
@@ -189,14 +260,14 @@ fn custom(shapes: &[b::Contour], at: b::Point, angle: f64, flip: bool) -> n::Sha
     n::Shape::Custom { operations }
 }
 fn pad(
-    board: &b::Board,
-    stack: &[usize],
+    lookup: &Lookup,
     out: &mut n::Board,
     doc: &mut n::Document,
     (i, item): (usize, &b::CopperItem),
     net: n::NetRef,
     masks: &mut mask::Masks,
-) -> Result<(), b::ReadError> {
+) -> Result<(), Refusal> {
+    let (board, stack) = (lookup.board, &lookup.stack);
     let (layer, at, owner, hole, plated, rotation, inner) = match item {
         b::CopperItem::Pad {
             layer,
@@ -219,17 +290,14 @@ fn pad(
         } => (*layer, *at, owner, *hole, *plated, 0.0, inner),
         _ => return Ok(()),
     };
-    let component = owner.as_ref().and_then(|o| {
-        board
-            .components
-            .iter()
-            .enumerate()
-            .find(|(_, c)| &c.designator == o)
-    });
+    let component = owner
+        .as_ref()
+        .and_then(|o| lookup.components.get(o.as_str()))
+        .and_then(|j| Some((*j, board.components.get(*j)?)));
     let source = board
         .layers
         .get(layer)
-        .ok_or_else(|| b::ReadError::Invalid("Pad layer is missing".into()))?;
+        .ok_or_else(|| invalid("Pad layer is missing"))?;
     let (fid, cid, position, angle, flip) = if let Some((j, c)) = component {
         (
             format!("footprint-{j}"),
@@ -246,10 +314,9 @@ fn pad(
         let cid = format!("loose-component-{i}");
         out.footprints.insert(
             fid.clone(),
-            serde_json::from_value(json!({"attributes":{},"pads":{}}))
-                .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
+            serde_json::from_value(json!({"attributes":{},"pads":{}})).map_err(invalid)?,
         );
-        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(invalid)?);
         dropped(
             doc,
             &format!("/copper/{i}/owner"),
@@ -269,18 +336,12 @@ fn pad(
         0.0
     };
     // A footprint's layers are described as if it were placed on the top side.
-    let placed = |j: usize| {
-        let mirrored = stack
-            .iter()
-            .zip(stack.iter().rev())
-            .find(|(own, _)| **own == j)
-            .map(|(_, other)| *other);
-        if flip {
-            mirrored.unwrap_or(j)
-        } else {
-            j
-        }
-    };
+    let placed = |j: usize| if flip { lookup.mirrored(j) } else { j };
+    // The first contours a pad has for an inner layer count.
+    let mut own_shapes = BTreeMap::new();
+    for (j, contours) in inner {
+        own_shapes.entry(*j).or_insert(contours);
+    }
     let all = source.side.is_none() && source.position.is_none();
     let mut ps = n::Padstack::default();
     let own_layer = [layer];
@@ -294,7 +355,7 @@ fn pad(
             continue;
         };
         let key = format!("layer-{}", placed(j));
-        let copper = if let Some((_, contours)) = inner.iter().find(|(k, _)| *k == j) {
+        let copper = if let Some(contours) = own_shapes.get(&j) {
             if contours.is_empty() {
                 ps.layers.insert(key, n::LayerShape::NoCopper);
                 continue;
@@ -359,7 +420,7 @@ fn pad(
     let p = serde_json::from_value(
         json!({"attributes":{},"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
     )
-    .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+    .map_err(invalid)?;
     if let Some(f) = out.footprints.get_mut(&fid) {
         f.pads.insert(pid.clone(), p);
     }
@@ -500,7 +561,31 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
 
 /// Converts a reader board and its decode notes. Invalid geometry returns an error;
 /// no invalid or partially converted document is returned.
+///
+/// The limits are those of [`Budget::default`]. An error about one of them starts with its
+/// stable code, such as `budget.max_work_units`.
 pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::ReadError> {
+    convert_within(board, notes, &Budget::default()).map_err(|refusal| {
+        b::ReadError::Invalid(match refusal.kind {
+            RefusalKind::Budget => refusal.to_string(),
+            _ => refusal.message,
+        })
+    })
+}
+
+/// [`convert`] with the caller's limits. The notes of the document count against
+/// `max_output_bytes`. An exceeded limit refuses with `budget.` and the name of the limit, and
+/// a board that has no valid neutral document with `convert.invalid`.
+pub fn convert_within(
+    board: &b::Board,
+    notes: &[b::Note],
+    budget: &Budget,
+) -> Result<n::Document, Refusal> {
+    let mut limits = Limits {
+        budget,
+        work: WorkMeter::new(budget),
+        notes: NoteMeter::default(),
+    };
     let mut doc = n::Document::new("project");
     // The readers join outline pieces whose ends meet within 0.001 mm (the repository's
     // measurement tolerance), so a converted document cannot claim a finer one.
@@ -517,7 +602,8 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         nominal_thickness: board.thickness,
         strata: Vec::new(),
     });
-    let stack = copper_stack(board);
+    let lookup = Lookup::new(board);
+    let stack = &lookup.stack;
     for (i, l) in board.layers.iter().enumerate() {
         let kind = match l.kind {
             b::LayerKind::Copper | b::LayerKind::Plane => "copper",
@@ -530,10 +616,10 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         let side = match l.side {
             Some(b::Side::Top) => "top",
             Some(b::Side::Bottom) => "bottom",
-            None if stack.contains(&i) => "internal",
+            None if lookup.places.contains_key(&i) => "internal",
             None => "none",
         };
-        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(invalid)?);
         if l.position.is_some() || l.purpose.is_some() || l.pair.is_some() || l.counts.is_some() {
             dropped(&mut doc, &format!("/layers/{i}"), "Physical position, purpose, pairing, and source counts are outside this adapter envelope.");
         }
@@ -543,9 +629,9 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         out.footprints.insert(
             fid.clone(),
             serde_json::from_value(json!({"name":c.footprint,"attributes":{},"pads":{}}))
-                .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
+                .map_err(invalid)?,
         );
-        out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":c.designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":c.designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(invalid)?);
         if let Some(part) = out.components.get_mut(&format!("component-{i}")) {
             fit::part(c, part);
         }
@@ -556,11 +642,12 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 "Component bodies and height are outside this envelope.",
             );
         }
+        limits.check(1, &doc)?;
     }
     for (i, l) in board.layers.iter().enumerate() {
         if let Some(p) = l.position {
             if let Some(stack) = out.stackup.as_mut() {
-                stack.strata.push(serde_json::from_value(json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}"),"z_top":-p.depth,"z_bottom":-p.depth-p.thickness,"thickness":p.thickness})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+                stack.strata.push(serde_json::from_value(json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}"),"z_top":-p.depth,"z_bottom":-p.depth-p.thickness,"thickness":p.thickness})).map_err(invalid)?);
             }
         }
     }
@@ -569,7 +656,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             // The reader does not supply the intervening dielectric stack.
             stack.strata.push(
                 serde_json::from_value(json!({"id":"unresolved-interior","attributes":{}}))
-                    .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
+                    .map_err(invalid)?,
             );
         }
         stack.strata.sort_by(|a, b| {
@@ -656,7 +743,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 owner,
             ),
         };
-        out.graphics.insert(format!("graphic-{i}"), serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        out.graphics.insert(format!("graphic-{i}"), serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?);
         if owner.is_some() {
             dropped(
                 &mut doc,
@@ -664,16 +751,18 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 "Graphic ownership is outside this envelope.",
             );
         }
+        limits.check(1, &doc)?;
     }
     let mut masks = mask::Masks::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
+        limits.check(1, &doc)?;
         let id = format!("copper-{i}");
         let net = if let Some(name) = item.net() {
             let nid = format!("net-{}", name);
             out.nets.insert(
                 nid.clone(),
                 serde_json::from_value(json!({"net_name":name,"attributes":{}}))
-                    .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
+                    .map_err(invalid)?,
             );
             n::NetRef::Net { id: nid }
         } else {
@@ -740,15 +829,9 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         }
         match item {
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
-                pad(
-                    board,
-                    &stack,
-                    &mut out,
-                    &mut doc,
-                    (i, item),
-                    net,
-                    &mut masks,
-                )?;
+                // A pad may have a shape on each copper layer and settings for each mask.
+                limits.check(stack.len() + lookup.masks.len(), &doc)?;
+                pad(&lookup, &mut out, &mut doc, (i, item), net, &mut masks)?;
             }
             b::CopperItem::Region {
                 layer,
@@ -756,7 +839,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 holes,
                 ..
             } => {
-                let regions = match copper::separate(contour, holes) {
+                let regions = match copper::separate(contour, holes, &mut limits.work)? {
                     Some(areas) => areas.iter().map(|(c, h)| region(c, h)).collect(),
                     None => vec![region(contour, holes)],
                 };
@@ -780,15 +863,14 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 layers,
                 ..
             } => {
-                let place = |l: usize| stack.iter().position(|s| *s == l);
+                let place = |l: usize| lookup.places.get(&l).copied();
                 let last = stack.len().checked_sub(1);
                 let ends = match layers {
                     Some((a, z)) => place(*a).zip(place(*z)).map(|(a, z)| (a.min(z), a.max(z))),
                     None => last.map(|z| (0, z)),
                 };
-                let (from, to) = ends.ok_or_else(|| {
-                    b::ReadError::Invalid("Via layers are not in the copper stack".into())
-                })?;
+                let (from, to) =
+                    ends.ok_or_else(|| invalid("Via layers are not in the copper stack"))?;
                 let through = from == 0 && Some(to) == last;
                 // The span alone tells these apart; a microvia reads as a blind via.
                 let via_type = if through {
@@ -798,11 +880,13 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 } else {
                     "buried"
                 };
+                let count = to.saturating_sub(from).saturating_add(1);
+                limits.check(count, &doc)?;
                 let joined: Vec<_> = stack
                     .iter()
-                    .enumerate()
-                    .filter(|(place, _)| (from..=to).contains(place))
-                    .map(|(_, l)| format!("layer-{l}"))
+                    .skip(from)
+                    .take(count)
+                    .map(|l| format!("layer-{l}"))
                     .collect();
                 let span = json!({"start":joined.first(),"end":joined.last()});
                 let bore = if through {
@@ -818,7 +902,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                         (l.clone(), ring)
                     })
                     .collect();
-                let mut v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+                let mut v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(invalid)?;
                 masks.via(item, [from == 0, Some(to) == last], &mut v.padstack);
                 out.vias.insert(id, v);
                 mask::via_losses(&mut doc, i, item, through);
@@ -831,19 +915,15 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         }
     }
     for (i, m) in board.mask_openings.iter().enumerate() {
-        let lid = if let Some((j, _)) = board
-            .layers
-            .iter()
-            .enumerate()
-            .find(|(_, l)| l.kind == b::LayerKind::SolderMask && l.side == Some(m.side))
-        {
+        limits.check(lookup.masks.len(), &doc)?;
+        let lid = if let Some((j, _)) = lookup.masks.iter().find(|(_, side)| *side == m.side) {
             format!("layer-{j}")
         } else {
             let id = format!("mask-{:?}", m.side);
-            out.layers.insert(id.clone(),serde_json::from_value(json!({"attributes":{},"kind":"solder_mask","side":if m.side==b::Side::Top {"top"}else{"bottom"}})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
+            out.layers.insert(id.clone(),serde_json::from_value(json!({"attributes":{},"kind":"solder_mask","side":if m.side==b::Side::Top {"top"}else{"bottom"}})).map_err(invalid)?);
             id
         };
-        out.graphics.insert(format!("mask-opening-{i}"),serde_json::from_value(json!({"attributes":{},"layer":lid,"filled":true,"geometry":{"type":"area","region":region(&m.contour,&m.holes)}})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
+        out.graphics.insert(format!("mask-opening-{i}"),serde_json::from_value(json!({"attributes":{},"layer":lid,"filled":true,"geometry":{"type":"area","region":region(&m.contour,&m.holes)}})).map_err(invalid)?);
     }
     for (i, t) in board.texts.iter().enumerate() {
         let anchor = match (t.anchor.horizontal, t.anchor.vertical) {
@@ -857,8 +937,9 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             (b::HorizontalAnchor::Center, _) => "bottom_center",
             (b::HorizontalAnchor::Right, _) => "bottom_right",
         };
-        out.texts.insert(format!("text-{i}"),serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
+        out.texts.insert(format!("text-{i}"),serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?);
         dropped(&mut doc,&format!("/texts/{i}"),"Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.");
+        limits.check(1, &doc)?;
     }
     design_rules(board, &mut out, &mut doc);
     fit::variants(board, &mut out, &mut doc);
@@ -887,13 +968,16 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             converted.disposition = dutchman_board_core::Disposition::Unresolved;
         }
         doc.notes.push(converted);
+        limits.check(1, &doc)?;
     }
     doc.boards.insert("board".into(), out);
-    let findings =
-        n::validate(&doc, &Budget::default()).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+    limits.check(0, &doc)?;
+    let findings = n::validate(&doc, budget)?;
     if !findings.is_empty() {
-        return Err(b::ReadError::Invalid(format!(
-            "neutral adapter validation: {findings:?}"
+        let named = findings.get(..MAX_NAMED_FINDINGS).unwrap_or(&findings);
+        return Err(invalid(format!(
+            "neutral adapter validation: {} findings, first {named:?}",
+            findings.len()
         )));
     }
     Ok(doc)

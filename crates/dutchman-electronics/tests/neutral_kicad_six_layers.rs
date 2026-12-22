@@ -10,7 +10,7 @@
 #![cfg(feature = "kicad")]
 use board_model::{Board, CopperItem, LayerKind, Point};
 use dutchman_board_core::Budget;
-use dutchman_board_model::Document;
+use dutchman_board_model::{Document, ViaType};
 
 const NAMES: [&str; 6] = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"];
 
@@ -22,13 +22,18 @@ fn at(p: &Point, x: f64, y: f64) -> bool {
     near(p.x, x) && near(p.y, y)
 }
 
-fn read_back() -> Board {
+fn written() -> Vec<u8> {
     let doc: Document = serde_json::from_str(include_str!(
         "../../../board-format/examples/valid/six-layer-board.json"
     ))
     .unwrap();
-    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
-    kicad_pcb::read_with(&written.bytes, &Default::default())
+    dutchman_board_format_kicad::encode(&doc, &Budget::default(), false)
+        .unwrap()
+        .bytes
+}
+
+fn read_back() -> Board {
+    kicad_pcb::read_with(&written(), &Default::default())
         .unwrap()
         .board
 }
@@ -143,5 +148,36 @@ fn vias_of_every_span_survive_readback() {
             ends.sort_unstable();
         }
         assert_eq!(names, wanted, "via at {x}");
+    }
+}
+
+#[test]
+fn each_via_keeps_its_kind_in_the_file_and_its_span_in_the_document() {
+    // The word that KiCad has for each kind, by the x of the via.
+    let text = String::from_utf8(written()).unwrap();
+    let tree = kicad_pcb::sexpr::parse(&text).unwrap();
+    let words: Vec<_> = tree
+        .children("via")
+        .map(|via| {
+            let word = ["blind", "buried", "micro"]
+                .into_iter()
+                .find(|word| via.has_flag(word));
+            (via.child("at").unwrap().num(0).unwrap(), word)
+        })
+        .collect();
+    let back = board_neutral::convert(&read_back(), &[]).unwrap();
+    let vias = &back.boards["board"].vias;
+    assert_eq!((words.len(), vias.len()), (4, 4));
+    for (x, word, kind) in [
+        (10.0, None, ViaType::Through),
+        (15.0, Some("blind"), ViaType::Blind),
+        (20.0, Some("buried"), ViaType::Buried),
+        // The board model has only the span, so a microvia ends as a blind via.
+        (25.0, Some("micro"), ViaType::Blind),
+    ] {
+        assert!(words.iter().any(|w| near(w.0, x) && w.1 == word), "{x}");
+        let via = vias.values().find(|v| near(v.position.x, x)).unwrap();
+        assert!(near(via.position.y, 25.0));
+        assert_eq!(via.via_type, kind, "via at {x}");
     }
 }

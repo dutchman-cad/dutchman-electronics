@@ -309,19 +309,15 @@ fn validation_work_is_metered_and_exhaustion_is_a_refusal() {
 
 #[test]
 fn a_huge_polygon_cannot_burn_unbounded_time() {
-    // A contour of 20,000 points costs a quadratic self-intersection test; the meter stops it.
+    // Each long edge of this 20,000-point zigzag lies beside all others, so the
+    // self-intersection test has to compare them pairwise; the meter stops it.
     let mut points = String::new();
     for i in 0..20_000 {
-        if i > 0 {
-            points.push(',');
-        }
-        let angle = f64::from(i) * std::f64::consts::TAU / 20_000.0;
-        points.push_str(&format!(
-            r#"{{"x":{},"y":{}}}"#,
-            50.0 * angle.cos(),
-            50.0 * angle.sin()
-        ));
+        let x = if i % 2 == 0 { 0 } else { 50 };
+        points.push_str(&format!(r#"{{"x":{x},"y":{}}},"#, f64::from(i) * 0.002));
     }
+    // The way back runs around the zigzag.
+    points.push_str(r#"{"x":60,"y":39.998},{"x":60,"y":-1},{"x":-1,"y":-1}"#);
     let text = format!(
         r#"{{"format":"name.pcb","format_version":"1.0","project":{{"id":"p"}},"boards":{{"b":{{
             "layers":{{"c":{{"kind":"copper","side":"top"}}}},

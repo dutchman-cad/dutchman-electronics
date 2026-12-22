@@ -84,6 +84,10 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   4096 loops or has more than 400000 corners, or one whose holes cost too much to assign, is kept
   as the single contour KiCad wrote, with a warning; a hole inside none of the pieces is left out
   with a warning.
+- Vias: a `blind`, `buried`, or `micro` via joins only the layers it names; any other via runs through
+  the whole board. KiCad 10.0.9 saves the word `buried`; see
+  [the board with one via of each kind](tests/boards/k10-buried-via.README.txt). When the named layers
+  are not two different copper layers, the via is read as a through via, with a warning.
 - Custom pads: the anchor (rectangle of the pad's size, or circle of its width) plus filled
   `gr_poly`, `gr_rect`, and `gr_circle` primitives, and `gr_line`, `gr_arc`, and unfilled polygons,
   rectangles, and circles drawn with their width as round-ended strokes (an unfilled circle is a ring

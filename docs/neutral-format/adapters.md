@@ -3,6 +3,8 @@
 We convert reader output with `board_neutral::convert(&board, &notes)`. This repository
 crate depends on both models; the standalone format crates remain independent.
 We return a validated document or an error, never a partial invalid document.
+`board_neutral::convert_within(&board, &notes, &budget)` does the same under the caller's
+limits; see [Large boards](#large-boards).
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
 adapter and a writer. It also puts the parameters of the board's Altium project, or the text
 variables of its KiCad project, into the document as project attributes; the adapter itself does
@@ -62,6 +64,20 @@ with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
+
+## Large boards
+
+The conversion looks up owners, layers, and nearby holes in indexes, so its work grows with the
+number of objects and of contours that lie close together, not with the square of all of them.
+It spends work units and counts notes under a budget, as [the library](interfaces.md#work-and-size-limits)
+describes. `convert_within` refuses with `budget.max_work_units` or `budget.max_output_bytes`
+when a limit is passed, and with `convert.invalid` when the board has no valid neutral document;
+that message gives the number of findings and names the first eight. `convert` uses the default
+budget, and its error text starts with the same `budget.` code. A plane whose contours have more
+than 20,000,000 pairs of edges near each other keeps its holes as they were read, as before.
+
+`crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
+takes them through both writers. It checks counts, work, and refusals, never time.
 
 ## Solder mask settings
 

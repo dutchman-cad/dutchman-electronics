@@ -6,6 +6,9 @@
 //! counting contours, so we join them. Lines and arcs stay exact: we only cut them where they
 //! meet and leave out the parts that do not border copper.
 use board_model::{Contour, Point, Segment};
+use dutchman_board_core::{BudgetExceeded, WorkMeter};
+use dutchman_board_model::{self as n, BoxIndex};
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 /// Millimeters: points and edges this close are the same.
@@ -286,6 +289,30 @@ fn goes_around(edges: &[Edge], p: Point) -> bool {
     edges.iter().map(|e| e.angle_from(p)).sum::<f64>().abs() > PI
 }
 
+/// The bounds as a box to search for or in, a little larger so that rounding hides nothing.
+fn boxed(b: Bounds) -> n::Bounds {
+    n::Bounds {
+        left: b.0,
+        bottom: b.1,
+        right: b.2,
+        top: b.3,
+    }
+    .grown(SAME)
+}
+
+/// The smallest bounds around all edges.
+fn bounds_of(edges: &[Edge]) -> Bounds {
+    edges.iter().map(Edge::bounds).fold(
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+    )
+}
+
 fn overlap(a: Bounds, b: Bounds) -> bool {
     a.0 <= b.2 + SAME && b.0 <= a.2 + SAME && a.1 <= b.3 + SAME && b.1 <= a.3 + SAME
 }
@@ -294,6 +321,8 @@ fn overlap(a: Bounds, b: Bounds) -> bool {
 /// clockwise.
 struct Ring {
     edges: Vec<Edge>,
+    /// Finds the edges near a place.
+    index: BoxIndex,
     bounds: Bounds,
     hole: bool,
 }
@@ -336,16 +365,9 @@ impl Ring {
                 *edge = edge.reversed();
             }
         }
-        let bounds = edges.iter().map(Edge::bounds).fold(
-            (
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ),
-            |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
-        );
+        let bounds = bounds_of(&edges);
         Some(Ring {
+            index: BoxIndex::new(edges.iter().map(|e| boxed(e.bounds()))),
             edges,
             bounds,
             hole,
@@ -353,29 +375,65 @@ impl Ring {
     }
 }
 
+/// The outer ring, which comes first, and the holes of one area, with an index of their bounds.
+struct Rings {
+    all: Vec<Ring>,
+    index: BoxIndex,
+}
+
+impl Rings {
+    /// The rings before ring `own`, which is `ring`, whose bounds overlap its bounds.
+    fn before(
+        &self,
+        own: usize,
+        ring: &Ring,
+        work: &mut WorkMeter,
+    ) -> Result<Vec<usize>, BudgetExceeded> {
+        let mut near = self.index.near(&boxed(ring.bounds), work)?;
+        near.retain(|i| {
+            let other = self.all.get(*i).filter(|_| *i < own);
+            other.is_some_and(|r| overlap(r.bounds, ring.bounds))
+        });
+        Ok(near)
+    }
+}
+
 /// Whether `edge`, a piece of ring `own` that no other ring crosses, borders copper.
-fn borders_copper(rings: &[Ring], own: usize, edge: &Edge) -> bool {
+fn borders_copper(
+    rings: &Rings,
+    own: usize,
+    edge: &Edge,
+    work: &mut WorkMeter,
+) -> Result<bool, BudgetExceeded> {
     let middle = edge.at(0.5);
     let (dx, dy) = edge.direction(0.5);
     let place = (middle.x, middle.y, middle.x, middle.y);
-    for (i, ring) in rings.iter().enumerate().filter(|(i, _)| *i != own) {
-        let near = overlap(ring.bounds, place);
+    // Far from the outer ring there is no copper. A hole that is far away changes nothing.
+    let outer = rings.all.first();
+    if own != 0 && outer.is_none_or(|r| !overlap(r.bounds, place)) {
+        return Ok(false);
+    }
+    for i in rings.index.near(&boxed(place), work)? {
+        let ring = match rings.all.get(i) {
+            Some(ring) if i != own && overlap(ring.bounds, place) => ring,
+            _ => continue,
+        };
+        work.spend(ring.edges.len() as u64)?;
         let along = ring
             .edges
             .iter()
-            .filter(|_| near)
             .find_map(|e| e.locate(middle).map(|t| e.direction(t)));
         if let Some((x, y)) = along {
             // Two contours share this edge. Running the same way they border the same copper, so
             // one of them stays; otherwise nothing is left between them.
             if dx * x + dy * y < 0.0 || i < own {
-                return false;
+                return Ok(false);
             }
-        } else if (near && goes_around(&ring.edges, middle)) == ring.hole {
-            return false;
+        } else if goes_around(&ring.edges, middle) == ring.hole {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 /// One piece of a cut contour, with the index of the piece that follows it there.
@@ -386,7 +444,20 @@ struct Piece {
 }
 
 /// Joins the kept pieces into closed contours. `None` when one of them has no continuation.
-fn join(mut pieces: Vec<Piece>) -> Option<Vec<Vec<Edge>>> {
+fn join(
+    mut pieces: Vec<Piece>,
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Vec<Edge>>>, BudgetExceeded> {
+    // The kept pieces by the place they start at, in cells wider than `MEET`.
+    let cell = |p: Point| {
+        let size = 2.0 * MEET;
+        ((p.x / size).floor() as i64, (p.y / size).floor() as i64)
+    };
+    let mut starts: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (i, piece) in pieces.iter().enumerate().filter(|(_, p)| p.kept) {
+        let start = cell(piece.edge.at(0.0));
+        starts.entry(start).or_default().push(i);
+    }
     let mut loops = Vec::new();
     for first in 0..pieces.len() {
         let mut edges = Vec::new();
@@ -400,14 +471,26 @@ fn join(mut pieces: Vec<Piece>) -> Option<Vec<Vec<Edge>>> {
             let next = if open(own) {
                 own
             } else {
-                pieces
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| open(*i))
-                    .map(|(i, p)| (i, gap(p.edge.at(0.0), end)))
+                let (x, y) = cell(end);
+                let columns = x.saturating_sub(1)..=x.saturating_add(1);
+                let rows = y.saturating_sub(1)..=y.saturating_add(1);
+                let near: Vec<usize> = columns
+                    .flat_map(|x| rows.clone().map(move |y| (x, y)))
+                    .filter_map(|place| starts.get(&place))
+                    .flatten()
+                    .copied()
+                    .collect();
+                work.spend(near.len() as u64)?;
+                let nearest = near
+                    .into_iter()
+                    .filter(|i| open(*i))
+                    .filter_map(|i| Some((i, gap(pieces.get(i)?.edge.at(0.0), end))))
                     .filter(|(_, d)| *d <= MEET)
-                    .min_by(|a, b| a.1.total_cmp(&b.1))?
-                    .0
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                match nearest {
+                    Some((i, _)) => i,
+                    None => return Ok(None),
+                }
             };
             if next == first {
                 break;
@@ -418,23 +501,55 @@ fn join(mut pieces: Vec<Piece>) -> Option<Vec<Vec<Edge>>> {
             loops.push(edges);
         }
     }
-    Some(loops)
+    Ok(Some(loops))
 }
 
 /// The same copper as areas whose contours do not cross, overlap, or lie inside another hole.
 /// Copper that the holes cut off from the rest is an area of its own; the largest comes first.
 ///
 /// `None` when the area already is that way, or when its contours cannot be joined; the caller
-/// then keeps the area as it was read.
-pub(crate) fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>> {
+/// then keeps the area as it was read. An error means that `work` is spent.
+pub(crate) fn separate(
+    contour: &Contour,
+    holes: &[Contour],
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Area>>, BudgetExceeded> {
     if holes.is_empty() {
-        return None;
+        return Ok(None);
     }
+    let Some(rings) = rings(contour, holes) else {
+        return Ok(None);
+    };
+    let Some((loops, pieces)) = cut(&rings, work)? else {
+        return Ok(None);
+    };
+    let Some(joined) = join(pieces, work)? else {
+        return Ok(None);
+    };
+    areas(loops.into_iter().chain(joined), work)
+}
+
+/// The contours of one area. `None` when one of them encloses nothing.
+fn rings(contour: &Contour, holes: &[Contour]) -> Option<Rings> {
     let mut rings = vec![Ring::new(contour, false)?];
     for hole in holes {
         rings.push(Ring::new(hole, true)?);
     }
+    Some(Rings {
+        index: BoxIndex::new(rings.iter().map(|r| boxed(r.bounds))),
+        all: rings,
+    })
+}
 
+/// Cuts every ring where it meets another one. Returns the rings that nothing meets and that
+/// border copper, and the pieces of the others. `None` when nothing has to change, or when the
+/// rings have too many edges near each other.
+#[allow(clippy::type_complexity)]
+fn cut(
+    area: &Rings,
+    work: &mut WorkMeter,
+) -> Result<Option<(Vec<Vec<Edge>>, Vec<Piece>)>, BudgetExceeded> {
+    let rings = &area.all;
     // Where each edge of each ring meets another ring.
     let mut cuts: Vec<Vec<Vec<f64>>> = rings
         .iter()
@@ -442,17 +557,26 @@ pub(crate) fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>
         .collect();
     let mut touched = vec![false; rings.len()];
     let mut pairs = 0usize;
-    for (i, a) in rings.iter().enumerate() {
-        for (j, b) in rings.iter().enumerate().skip(i + 1) {
-            if !overlap(a.bounds, b.bounds) {
-                continue;
-            }
-            pairs = pairs.saturating_add(a.edges.len().saturating_mul(b.edges.len()));
+    for (j, b) in rings.iter().enumerate() {
+        for i in area.before(j, b, work)? {
+            let edges = rings.get(i).map_or(0, |a| a.edges.len());
+            pairs = pairs.saturating_add(edges.saturating_mul(b.edges.len()));
             if pairs > MAX_PAIRS {
-                return None;
+                return Ok(None);
             }
-            for (m, e) in a.edges.iter().enumerate() {
+        }
+    }
+    for (j, b) in rings.iter().enumerate() {
+        for i in area.before(j, b, work)? {
+            let Some(a) = rings.get(i) else {
+                continue;
+            };
+            for m in a.index.near(&boxed(b.bounds), work)? {
+                let Some(e) = a.edges.get(m) else {
+                    continue;
+                };
                 let box_e = e.bounds();
+                work.spend(b.edges.len() as u64)?;
                 for (n, f) in b.edges.iter().enumerate() {
                     if !overlap(box_e, f.bounds()) {
                         continue;
@@ -478,8 +602,11 @@ pub(crate) fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>
     let mut changed = false;
     for (i, ((ring, cuts), touched)) in rings.iter().zip(&mut cuts).zip(&touched).enumerate() {
         if !touched {
+            let Some(edge) = ring.edges.first() else {
+                return Ok(None);
+            };
             // Nothing meets this ring, so it borders copper as a whole or not at all.
-            if borders_copper(&rings, i, ring.edges.first()?) {
+            if borders_copper(area, i, edge, work)? {
                 loops.push(ring.edges.clone());
             } else {
                 changed = true;
@@ -500,7 +627,7 @@ pub(crate) fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>
                 }
                 if part.length() > 0.0 {
                     pieces.push(Piece {
-                        kept: borders_copper(&rings, i, &part),
+                        kept: borders_copper(area, i, &part, work)?,
                         edge: part,
                         next: pieces.len() + 1,
                     });
@@ -512,14 +639,17 @@ pub(crate) fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>
             last.next = start;
         }
     }
-    if !changed {
-        return None;
-    }
-    loops.extend(join(pieces)?);
+    Ok(changed.then_some((loops, pieces)))
+}
 
+/// Closed contours as areas with their holes, the largest first. `None` when a hole has no
+/// area around it, or no area is left.
+fn areas(
+    loops: impl Iterator<Item = Vec<Edge>>,
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Area>>, BudgetExceeded> {
     // Contours without an area are what is left of two holes that only touch.
     let mut sized: Vec<(f64, Vec<Edge>)> = loops
-        .into_iter()
         .map(|edges| (twice_area(&edges), edges))
         .filter(|(area, _)| area.abs() > SAME * SAME)
         .collect();
@@ -529,21 +659,36 @@ pub(crate) fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>
         .into_iter()
         .map(|(_, edges)| (edges, Vec::new()))
         .collect();
+    let index = BoxIndex::new(areas.iter().map(|(edges, _)| boxed(bounds_of(edges))));
     for (_, hole) in inner {
-        let place = hole.first()?.at(0.5);
+        let Some(place) = hole.first().map(|e| e.at(0.5)) else {
+            return Ok(None);
+        };
         // The smallest area around the hole is the one it was cut from.
-        let (_, holes) = areas
-            .iter_mut()
-            .rev()
-            .find(|(edges, _)| goes_around(edges, place))?;
+        let mut around = index.near(&boxed((place.x, place.y, place.x, place.y)), work)?;
+        around.sort_unstable_by(|a, b| b.cmp(a));
+        let mut own = None;
+        for i in around {
+            let Some((edges, _)) = areas.get(i) else {
+                continue;
+            };
+            work.spend(edges.len() as u64)?;
+            if goes_around(edges, place) {
+                own = Some(i);
+                break;
+            }
+        }
+        let Some((_, holes)) = own.and_then(|i| areas.get_mut(i)) else {
+            return Ok(None);
+        };
         holes.push(drawn(&hole));
     }
-    (!areas.is_empty()).then(|| {
+    Ok((!areas.is_empty()).then(|| {
         areas
             .into_iter()
             .map(|(edges, holes)| (drawn(&edges), holes))
             .collect()
-    })
+    }))
 }
 
 fn drawn(edges: &[Edge]) -> Contour {
@@ -555,6 +700,11 @@ fn drawn(edges: &[Edge]) -> Contour {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn separate(contour: &Contour, holes: &[Contour]) -> Option<Vec<Area>> {
+        let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+        super::separate(contour, holes, &mut work).unwrap()
+    }
 
     fn p(x: f64, y: f64) -> Point {
         Point { x, y }

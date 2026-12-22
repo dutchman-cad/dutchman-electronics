@@ -17,6 +17,7 @@ use crate::design::*;
 use crate::document::*;
 use crate::geometry::*;
 use crate::layers::*;
+use crate::nearby::Inside;
 use crate::pads::*;
 use crate::routing::*;
 
@@ -108,6 +109,23 @@ impl V<'_> {
             return false;
         }
         true
+    }
+
+    /// The answer of a metered test, or `None` once the budget is spent.
+    fn answer(
+        &mut self,
+        test: impl FnOnce(&mut WorkMeter) -> Result<bool, BudgetExceeded>,
+    ) -> Option<bool> {
+        if self.exceeded.is_some() {
+            return None;
+        }
+        match test(&mut self.meter) {
+            Ok(answer) => Some(answer),
+            Err(e) => {
+                self.exceeded = Some(e);
+                None
+            }
+        }
     }
 
     // ----- numbers -----
@@ -1018,10 +1036,10 @@ impl V<'_> {
             let mut all: Vec<(&str, &Vec<Point>)> = vec![(path, &outer)];
             all.extend(hole_points.iter().map(|(p, v)| (p.as_str(), v)));
             for (p, pts) in all {
-                if !self.spend((pts.len() as u64).saturating_mul(pts.len() as u64)) {
+                let Some(crosses) = self.answer(|meter| crosses_itself(pts, meter)) else {
                     return;
-                }
-                if polygon_self_intersects(pts) {
+                };
+                if crosses {
                     self.err(
                         "region.self_intersecting",
                         p,
@@ -1030,12 +1048,16 @@ impl V<'_> {
                 }
             }
         }
+        if outer.is_empty() || hole_points.is_empty() {
+            return;
+        }
+        let around = Inside::new(&outer);
         for (hp, pts) in &hole_points {
             if let Some(first) = pts.first() {
-                if !self.spend(outer.len() as u64) {
+                let Some(inside) = self.answer(|meter| around.holds(*first, meter)) else {
                     return;
-                }
-                if !outer.is_empty() && !point_in_polygon(*first, &outer) {
+                };
+                if !inside {
                     self.err(
                         "region.hole_outside",
                         hp,
@@ -1130,7 +1152,7 @@ impl V<'_> {
                 for (i, p) in points.iter().enumerate() {
                     self.point(&ji(&j(path, "points"), i), p);
                 }
-                if self.spend((points.len() as u64).saturating_mul(points.len() as u64)) {
+                if let Some(crosses) = self.answer(|meter| crosses_itself(points, meter)) {
                     if points.len() >= 3 && signed_area(points) <= 0.0 {
                         self.err(
                             "region.winding",
@@ -1138,7 +1160,7 @@ impl V<'_> {
                             "polygon must be counterclockwise with area",
                         );
                     }
-                    if polygon_self_intersects(points) {
+                    if crosses {
                         self.err(
                             "region.self_intersecting",
                             &j(path, "points"),
