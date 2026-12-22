@@ -180,11 +180,15 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
         first.ends_with(" things did not carry over to KiCad, or only in part:"),
         "{summary}"
     );
-    // The model has no pad numbers, so both pads of R1 lose theirs: one name, two things.
+    // Each line is a count and a name; pad numbers come along, so none is listed.
     assert!(
-        summary.lines().any(|l| l.trim() == "2  pad number: R1"),
+        summary.lines().skip(1).any(|l| {
+            let mut words = l.split_whitespace();
+            words.next().is_some_and(|n| n.parse::<u64>().is_ok()) && words.next().is_some()
+        }),
         "{summary}"
     );
+    assert!(!summary.contains("pad number"), "{summary}");
     assert_eq!(scratch.files(), ["r.kicad_pcb", "r.kicad_pcb.notes.json"]);
     let notes = scratch.0.join("r.kicad_pcb.notes.json");
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
