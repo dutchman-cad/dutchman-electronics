@@ -19,6 +19,14 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 rstar = "0.12"
 board-model = { path = "../board-model" }
 board-step = { path = "../board-step" }
+# `convert`: the adapter into the neutral design document, that document with its notes, and the
+# writers of the three targets. All are crates of this repository.
+dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
+dutchman-board-model = { path = "../../board-format/crates/dutchman-board-model" }
+dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
+dutchman-board-format-tscircuit = { path = "../../board-format/crates/dutchman-board-format-tscircuit" }
+dutchman-board-format-kicad = { path = "../../board-format/crates/dutchman-board-format-kicad" }
+board-neutral = { path = "../board-neutral" }
 altium-pcbdoc = { path = "../altium-pcbdoc", optional = true }
 kicad-pcb = { path = "../kicad-pcb", optional = true }
 tscircuit-json = { path = "../tscircuit-json", optional = true }
@@ -75,12 +83,6 @@ gerber = ["dep:gerber", "dep:miniz_oxide"]
 workspace = true
 
 [dev-dependencies]
-dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
-dutchman-board-model = { path = "../../board-format/crates/dutchman-board-model" }
-dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
-dutchman-board-format-tscircuit = { path = "../../board-format/crates/dutchman-board-format-tscircuit" }
-dutchman-board-format-kicad = { path = "../../board-format/crates/dutchman-board-format-kicad" }
-board-neutral = { path = "../board-neutral" }
 board-model = { path = "../board-model", features = ["serde"] }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"

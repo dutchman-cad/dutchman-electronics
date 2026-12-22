@@ -7,6 +7,7 @@
 pub use board_model;
 
 pub mod colors;
+pub mod convert;
 #[cfg(feature = "tscircuit")]
 pub mod download;
 #[cfg(feature = "gerber")]

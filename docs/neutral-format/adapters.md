@@ -3,7 +3,8 @@
 We convert reader output with `board_neutral::convert(&board, &notes)`. This repository
 crate depends on both models; the standalone format crates remain independent.
 We return a validated document or an error, never a partial invalid document.
-The command is unchanged. This is a limited milestone 2 envelope.
+The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
+adapter and a writer. This is a limited milestone 2 envelope.
 
 | Reader field | Neutral mapping or encode loss |
 |---|---|

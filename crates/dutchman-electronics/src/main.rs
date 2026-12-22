@@ -20,6 +20,8 @@
 //! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
 //! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
 //! pair, and how many lines, arcs, areas, texts and pads lie on it.
+//! `convert <file> --to kicad|tscircuit|neutral --out FILE` writes the board as another
+//! program's design file; `convert --help` explains its options (`src/convert.rs`).
 //! For people: `formats`, `streams <file>` and
 //! `privacy-check <file> [--watch WORD]... [--all-text]`.
 
@@ -49,6 +51,10 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
+       dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
+                                [--notes] [--strict] [--force]
+                                [--board NAME] [--project FILE] [--entry NAME]
+       dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
        dutchman-electronics streams <board.PcbDoc>
@@ -608,6 +614,27 @@ fn layers(args: &LayersArgs) -> ExitCode {
     }
 }
 
+/// Converts a board into another program's file. The files written go to stdout, one line each;
+/// what did not carry over goes to stderr.
+fn convert(request: &dutchman_electronics::convert::Request) -> ExitCode {
+    let outcome = dutchman_electronics::convert::run(request);
+    if !outcome.losses.is_empty() {
+        eprintln!("{}", outcome.losses);
+    }
+    match outcome.written {
+        Ok(files) => {
+            for file in files {
+                println!("wrote {}", file.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -631,6 +658,17 @@ fn main() -> ExitCode {
             Ok(args) => layers(&args),
             Err(e) => {
                 eprintln!("{e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        },
+        ["convert", rest @ ..] if rest.contains(&"--help") => {
+            println!("{}", dutchman_electronics::convert::HELP);
+            ExitCode::SUCCESS
+        }
+        ["convert", rest @ ..] => match dutchman_electronics::convert::parse(rest) {
+            Ok(request) => convert(&request),
+            Err(e) => {
+                eprintln!("{e}\n{}", dutchman_electronics::convert::USAGE);
                 ExitCode::from(2)
             }
         },

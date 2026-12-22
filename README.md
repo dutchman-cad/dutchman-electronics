@@ -166,6 +166,34 @@ field (absence means STEP). Without acceptance, non-STEP files keep the existing
 Dropped note. Content signatures are required; a filename alone is insufficient.
 See [recognition limits and test-board request](docs/model-formats.md).
 
+## Convert a board to another program's file
+
+`convert` reads any board that `read` takes and writes it as a KiCad 10 board, a tscircuit
+Circuit JSON file, or our own [neutral design document](docs/neutral-format/README.md). To open
+an Altium board in KiCad:
+
+```sh
+dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_pcb --notes
+```
+
+`--to` takes `kicad`, `tscircuit`, or `neutral`. The board you convert is never changed. For
+KiCad we write the board file only, with no project file or schematic.
+
+**This is an early version, and part of a board can stay behind.** For example, the KiCad board
+has no silkscreen texts or drawings yet. After each conversion we print how many things did not
+carry over, by kind and with the first few names. Read that list before you use the new file.
+
+| Option | What it does |
+|---|---|
+| `--notes` | Also writes every note to `FILE.notes.json`, here `board.kicad_pcb.notes.json` |
+| `--strict` | Writes nothing if anything would be lost |
+| `--force` | Replaces the output (and its notes file with `--notes`) if it already exists; without it we stop |
+| `--board NAME`, `--project FILE`, `--entry NAME` | Choose the board, the project, or the file inside a ZIP, as for `read` |
+
+A file appears only once it is complete. The exit code is 0 when the board was converted, 1 when
+it could not be, and 2 for a mistake in the command. `dutchman-electronics convert --help` prints
+all of this. What each target carries is in [the reader adapter](docs/neutral-format/adapters.md).
+
 ## Map artwork layers
 
 We read drill files of unknown plating as unplated holes, with a Warning naming
