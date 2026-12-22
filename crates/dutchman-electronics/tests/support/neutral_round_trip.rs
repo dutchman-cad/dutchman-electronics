@@ -44,7 +44,11 @@ pub struct Trip {
     generated: BTreeSet<String>,
     /// Every note of the reader, the adapter, and the writer.
     pub notes: Vec<Note>,
-    /// The copper regions of the neutral document, by object ID.
+    /// The copper items that are the saved fill of a pour, by index. The document holds them in
+    /// a zone.
+    poured: BTreeSet<usize>,
+    /// The copper regions of the neutral document, by object ID; for the items of a pour, those
+    /// of the same board without its pours.
     regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
     /// Source items that an earlier item stands for, by index. Only the ODB++ test fills it,
     /// after it has compared each of them with that item.
@@ -181,6 +185,20 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             .flat_map(|n| n.field_paths.iter().cloned())
             .collect::<BTreeSet<_>>()
     };
+    let poured: BTreeSet<usize> = read
+        .board
+        .pours
+        .iter()
+        .flat_map(|p| p.copper.iter().copied())
+        .collect();
+    let plain = if poured.is_empty() {
+        None
+    } else {
+        let mut plain = read.board.clone();
+        plain.pours.clear();
+        let plain = board_neutral::convert(&plain, &read.notes);
+        Some(plain.unwrap_or_else(|e| panic!("{label}: convert without pours: {e}")))
+    };
     Trip {
         target,
         nets,
@@ -189,7 +207,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
         approximated: paths("geometry.approximated"),
         generated: paths("source.recovery_applied"),
         notes,
-        regions: doc.boards["board"]
+        regions: plain.as_ref().unwrap_or(&doc).boards["board"]
             .copper_regions
             .iter()
             .map(|(id, c)| {
@@ -197,6 +215,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
                 (id.clone(), c.regions.iter().map(area).collect())
             })
             .collect(),
+        poured,
         joined: BTreeSet::new(),
         source: read.board,
         back,
@@ -1997,8 +2016,15 @@ impl Trip {
                 else {
                     return false;
                 };
-                if !self.on_layer(layer, *l) || !h.is_empty() {
+                if !self.on_layer(layer, *l) {
                     return false;
+                }
+                // Our reader takes the holes out of a zone's fill again.
+                if !h.is_empty() {
+                    return self.poured.contains(&i)
+                        && h.len() == holes.len()
+                        && same_contour(contour, c)
+                        && holes.iter().all(|a| h.iter().any(|b| same_contour(a, b)));
                 }
                 if holes.is_empty() {
                     return same_contour(contour, c);

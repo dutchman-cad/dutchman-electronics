@@ -76,3 +76,38 @@ board record or the layer's name says.
 ## Fills
 
 Fills use the net index at bytes 3..5 already documented in `copper.rs`.
+
+## Pour definitions
+
+For a solid pour we also read its outline, so that a conversion can keep it as a designed pour.
+Each record of `/Polygons6/Data` is text. These are the fields we use, with the board and the
+number in its README.txt that shows each.
+
+| Field | What it means | Board and recorded value |
+|---|---|---|
+| `POLYGONTYPE` | `Polygon` for a pour; `Split Plane` for a part of an internal plane | `one-pour`: one polygon pour. `four-layer-planes`: split planes |
+| `KIND0`, `VX0`, `VY0`, and so on | The corners in mil, the first repeated at the end; `KIND` 0 for a straight edge to the next one | `one-pour`: (5, 5), (45, 5), (45, 25), and (5, 25) mm. `pour-modes`: the square x 2 to 12, y 10 to 20 |
+| `LAYER` | `TOP` or `BOTTOM` | `small-board`: one GND pour on each face, with 2, 2 to 48, 28 mm |
+| `NET` | The index in `/Nets6/Data`; absent for no net | `pour-modes`: 0 is GND. `one-pour`: no net |
+| `HATCHSTYLE` | `Solid`, `45Degree`, `90Degree`, or `None` | `pour-modes`: its four pours in these modes, saved as 1 region, 34, 24, and 4 tracks |
+
+A pour is listed only when all that names it in bytes 5..7 is saved copper regions on one layer
+and on its net, each with a corner inside the outline or within 0.001 mm of it. An inner layer is
+not on a face, whatever `LAYER` calls it.
+
+The thermal relief and the clearance come from the [design rules](altium-design-rules.md), when
+the board has exactly one rule of that kind that is on, for every object. `CONNECTSTYLE` is
+`Relief`, `Direct`, or `NoConnect` (`plane-polygon-connect`), with `AIRGAPWIDTH` 10mil,
+`RELIEFCONDUCTORWIDTH` 10mil, and `RELIEFENTRIES` 4.
+
+These fields stay unread, and each needs a test board:
+
+| Field or case | Board that would show it |
+|---|---|
+| A curved edge of a pour | One pour with a rounded corner of a stated radius and a half-circle edge |
+| The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
+| Minimum width and island removal | Two copies of one pour that differ in one of these settings only |
+| `LAYER` of a pour on an inner signal layer | `four-layer` with one pour on each inner layer |
+| A shelved pour | `one-pour` with the pour shelved |
+| A cutout inside a pour | `one-pour` with a polygon cutout of stated corners |
+

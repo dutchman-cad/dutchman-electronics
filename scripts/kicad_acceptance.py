@@ -375,6 +375,21 @@ def filled_copper(board):
     return found
 
 
+def zone_fills(board):
+    """The saved fill of each copper zone as written: layer, net name (empty for none), and
+    outline."""
+    found = []
+    for zone in children(board, 'zone'):
+        if children(zone, 'keepout'):
+            continue
+        net = children(zone, 'net')
+        for shape in children(zone, 'filled_polygon'):
+            layer = children(shape, 'layer') or children(zone, 'layer')
+            found.append({'layer': layer[0][1], 'net': net[0][-1] if net else '',
+                          'outline': file_outline(shape)})
+    return found
+
+
 # --- Tracks, vias, and pads in a board file -----------------------------------------------------
 
 def value(node, name, default=None):
@@ -1590,20 +1605,36 @@ def outline_difference(wanted, got):
     return None
 
 
-def compare_copper(cell, board_id, board, shapes, losses):
-    """Every piece of every copper region against the filled shapes KiCad saved."""
-    remaining, matched = list(shapes), []
+def saved_copper(board_id, board):
+    """The copper areas of a board: its copper regions and the current fills of its zones, each
+    with a name, its layer and net, the path of its pieces, the path of its net, and the pieces."""
     for region_id, region in board.get('copper_regions', {}).items():
         path = f'/boards/{board_id}/copper_regions/{region_id}'
-        layer = copper_name(board, region['layer'])
-        state = (region.get('net') or {}).get('state', 'unknown')
-        net = board['nets'][region['net']['id']]['net_name'] if state == 'net' else ''
-        for i, piece in enumerate(region['regions']):
+        yield (f'copper {region_id}', region['layer'], region.get('net'), f'{path}/regions',
+               f'{path}/net', region['regions'])
+    for zone_id, zone in board.get('zones', {}).items():
+        path = f'/boards/{board_id}/zones/{zone_id}'
+        fill = zone.get('fill') or {}
+        if fill.get('validity') != 'current':
+            continue
+        for layer_id, pieces in fill.get('regions', {}).items():
+            yield (f'fill of zone {zone_id}', layer_id, zone.get('net'),
+                   f'{path}/fill/regions/{layer_id}', f'{path}/net', pieces)
+
+
+def compare_copper(cell, board_id, board, shapes, losses):
+    """Every piece of copper of every area against the filled shapes of the file."""
+    remaining, matched = list(shapes), []
+    for name, layer_id, net_of_area, path, net_path, pieces in saved_copper(board_id, board):
+        layer = copper_name(board, layer_id)
+        state = (net_of_area or {}).get('state', 'unknown')
+        net = board['nets'][net_of_area['id']]['net_name'] if state == 'net' else ''
+        for i, piece in enumerate(pieces):
             cell.compared += 1
-            label = f'copper {region_id} on {layer or "a layer outside the stack"}'
+            label = f'{name} on {layer or "a layer outside the stack"}'
             wanted = neutral_outline(piece)
             if wanted is None:
-                cell.differ(losses, f'{path}/regions/{i}', f'{label}: a curve we cannot compare')
+                cell.differ(losses, f'{path}/{i}', f'{label}: a curve we cannot compare')
                 continue
             box = wanted.bounds()
             # The shape in the same place, if possible with the same net and outline.
@@ -1620,20 +1651,19 @@ def compare_copper(cell, board_id, board, shapes, losses):
                     and outline_difference(wanted, shape['outline']) is None for shape in matched):
                 continue
             if not options:
-                cell.differ(losses, f'{path}/regions/{i}',
-                            f'{label} at {where(*box[:2])} is missing')
+                cell.differ(losses, f'{path}/{i}', f'{label} at {where(*box[:2])} is missing')
                 continue
             other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
             remaining = [other for other in remaining if other is not shape]
             matched.append(shape)
             if state == 'unknown':
-                cell.differ(losses, f'{path}/net',
+                cell.differ(losses, net_path,
                             f'{label}: unknown net became {shape["net"] or "no net"}')
             elif other_net:
-                cell.differ(losses, f'{path}/net', f'{label}: net {shape["net"] or "none"}, '
+                cell.differ(losses, net_path, f'{label}: net {shape["net"] or "none"}, '
                                                    f'expected {net or "none"}')
             if difference:
-                cell.differ(losses, f'{path}/regions/{i}', f'{label}: {difference}')
+                cell.differ(losses, f'{path}/{i}', f'{label}: {difference}')
     # A drawing on copper is written as a filled shape too, and we compare no drawings.
     drawn = {copper_name(board, graphic['layer']) for graphic in board.get('graphics', {}).values()
              if board['layers'][graphic['layer']]['kind'] == 'copper'}
@@ -1774,7 +1804,9 @@ def check_board(kicad, name, source, work):
         return compare_pads(neutral_pads(board_id, board), file_pads(kept), losses)
 
     def zones():
-        return compare_zones(board_id, board, zone_nets(kept), filled_copper(kept), losses)
+        # KiCad filled the zones again in its copy, so the saved fills are those we wrote.
+        shapes = filled_copper(kept) + zone_fills(written)
+        return compare_zones(board_id, board, zone_nets(kept), shapes, losses)
 
     def texts():
         return compare_texts(neutral_texts(board_id, board),

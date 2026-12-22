@@ -5,6 +5,7 @@
 //! Both get a note with the finding's code and path, and we validate again. Only the outline,
 //! the layers, and the stack can refuse a board, and a valid document passes unchanged.
 use super::copper::{contour_of, separate, untangle, Untangled};
+use super::pours::unzone;
 use super::{invalid, Limits, MAX_NAMED_FINDINGS, SOURCE_RULES};
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, Finding, Note, Refusal, Stage, WorkMeter};
@@ -28,6 +29,7 @@ enum Object {
     Route(String),
     Via(String),
     CopperRegion(String),
+    Zone(String),
     Graphic(String),
     Text(String),
     Rule(String),
@@ -49,6 +51,7 @@ impl Object {
             "routes" => Object::Route(id),
             "vias" => Object::Via(id),
             "copper_regions" => Object::CopperRegion(id),
+            "zones" => Object::Zone(id),
             "graphics" => Object::Graphic(id),
             "texts" => Object::Text(id),
             "rules" => Object::Rule(id),
@@ -69,6 +72,7 @@ impl Object {
             Object::Route(id) => format!("{BOARD}/routes/{id}"),
             Object::Via(id) => format!("{BOARD}/vias/{id}"),
             Object::CopperRegion(id) => format!("{BOARD}/copper_regions/{id}"),
+            Object::Zone(id) => format!("{BOARD}/zones/{id}"),
             Object::Graphic(id) => format!("{BOARD}/graphics/{id}"),
             Object::Text(id) => format!("{BOARD}/texts/{id}"),
             Object::Rule(id) => format!("{BOARD}/rules/{id}"),
@@ -86,6 +90,7 @@ impl Object {
             Object::Route(_) => ("track", ""),
             Object::Via(_) => ("via", ""),
             Object::CopperRegion(_) => ("filled copper area", ""),
+            Object::Zone(_) => ("copper pour", ""),
             Object::Graphic(_) => ("drawing", ""),
             Object::Text(_) => ("text", ""),
             Object::Rule(_) => ("design rule", " Its source record stays in the document."),
@@ -144,6 +149,19 @@ pub(crate) fn settle(
         }
         for (object, found) in objects {
             limits.check(1, doc)?;
+            if let Object::Zone(id) = &object {
+                let Some(board) = doc.boards.get_mut("board") else {
+                    return Err(refused(&found));
+                };
+                if !unzone(board, source, id, &mut limits.work)? {
+                    return Err(refused(&found));
+                }
+                let message = "This pour's outline or saved fill is not valid for a zone, so its \
+                               copper is written as plain areas.";
+                let note = Note::new("target.intent_flattened", Stage::Encode, message);
+                doc.notes.push(note.with_path(object.path()));
+                continue;
+            }
             let attempt = if repaired.contains_key(&object) {
                 Err(None)
             } else {
@@ -737,6 +755,7 @@ fn remove(board: &mut n::Board, object: &Object) {
         Object::Route(id) => drop(board.routes.remove(id)),
         Object::Via(id) => drop(board.vias.remove(id)),
         Object::CopperRegion(id) => drop(board.copper_regions.remove(id)),
+        Object::Zone(id) => drop(board.zones.remove(id)),
         Object::Graphic(id) => drop(board.graphics.remove(id)),
         Object::Text(id) => drop(board.texts.remove(id)),
         Object::Rule(id) => drop(board.rules.remove(id)),

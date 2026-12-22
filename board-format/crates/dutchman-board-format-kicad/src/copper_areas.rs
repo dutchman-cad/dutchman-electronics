@@ -241,7 +241,7 @@ impl Writer<'_> {
                 path,
                 "A zone is written with boundary regions of lines and circular arcs, and not too much to join",
             );
-            return Ok(());
+            return self.fill_as_copper(path, zone, &BTreeMap::new());
         };
         let boundary = &found.rings;
         let several = zone.boundary.len() > 1;
@@ -286,6 +286,7 @@ impl Writer<'_> {
         };
         let settings = self.zone_settings(path, zone);
         let fills = self.current_fill(path, zone)?;
+        self.fill_as_copper(path, zone, &fills)?;
         for (id, name) in layers {
             let name = quoted(&name);
             let empty = Vec::new();
@@ -332,6 +333,39 @@ impl Writer<'_> {
             &zone.source_ref,
             zone.locked,
         );
+        Ok(())
+    }
+
+    /// Writes the current fill of each layer that did not go into a zone as plain copper, so
+    /// that no saved copper is lost. `fills` holds the layers that did.
+    fn fill_as_copper(
+        &mut self,
+        path: &str,
+        zone: &Zone,
+        fills: &BTreeMap<&Id, Vec<Vec<Corner>>>,
+    ) -> Result<(), Refusal> {
+        let Some(fill) = zone
+            .fill
+            .as_ref()
+            .filter(|f| f.validity == FillValidity::Current)
+        else {
+            return Ok(());
+        };
+        for (id, regions) in &fill.regions {
+            if fills.contains_key(id) || !self.layers.contains_key(id) {
+                continue;
+            }
+            let copper = CopperRegion {
+                name: None,
+                attributes: BTreeMap::new(),
+                source_ref: None,
+                locked: None,
+                net: zone.net.clone(),
+                layer: id.clone(),
+                regions: regions.clone(),
+            };
+            self.copper_region(&format!("{path}/fill/regions/{id}"), &copper)?;
+        }
         Ok(())
     }
 

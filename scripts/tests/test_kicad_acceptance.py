@@ -381,6 +381,23 @@ class CompareTests(unittest.TestCase):
         found = check.filled_copper(check.parse_board(f'(kicad_pcb {" ".join(shapes)})'))
         return check.compare_zones('b', data, [], found, losses(*paths)).result()
 
+    def test_zone_fills(self):
+        data = {**board(), 'copper_regions': {}, 'zones': {'z': {
+            'net': {'state': 'net', 'id': 'n2'},
+            'fill': {'validity': 'current', 'regions': {'bottom': self.COPPER['half']['regions']}},
+        }}}
+        fill = self.HALF.replace('gr_poly', 'filled_polygon').replace('(fill yes) ', '') \
+            .replace(' (net "GND")', '')
+        def compare(text, net='GND'):
+            written = check.parse_board(f'(kicad_pcb (zone (net "{net}") (layer "B.Cu") {text}))')
+            found = check.zone_fills(written)
+            return check.compare_zones('b', data, check.zone_nets(written), found,
+                                       losses()).result()
+        right = compare(fill)
+        self.assertEqual((right['text'], right['compared']), ('right', 2))
+        self.assertIn('fill of zone z on B.Cu at (8, 10) is missing', compare('')['text'])
+        self.assertIn('net sig, expected GND', compare(fill, 'sig')['text'])
+
     def test_filled_copper(self):
         right = self.copper(self.PLATE, self.HALF)
         self.assertEqual((right['text'], right['compared']), ('right', 2))

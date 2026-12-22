@@ -2016,6 +2016,7 @@ pub(crate) fn regions(
     layers: &mut CopperLayers,
     graphics: &mut Vec<Graphic>,
     mask_openings: &mut Vec<board_model::MaskOpening>,
+    poured_pieces: &mut Vec<(u16, usize)>,
     notes: &mut Vec<Note>,
 ) -> Vec<CopperItem> {
     let mut items = Vec::new();
@@ -2039,6 +2040,9 @@ pub(crate) fn regions(
             (Some(layer), Some("0")) => {
                 if region.poured {
                     poured += 1;
+                    if let Some(polygon) = region.polygon_index {
+                        poured_pieces.push((polygon, items.len()));
+                    }
                 }
                 let net = if region.net_index.is_some() {
                     layers.net_index(region.net_index)

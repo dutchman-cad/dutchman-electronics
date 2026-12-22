@@ -25,6 +25,7 @@ mod layer_number;
 mod mask;
 mod models;
 mod planes;
+mod pours;
 pub mod privacy;
 pub mod project;
 mod rules;
@@ -418,14 +419,21 @@ impl Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
+        // Each saved piece of a pour: its polygon record and its place in `copper`.
+        let mut poured_pieces = Vec::new();
+        let first_region = copper.len();
         copper.extend(copper::regions(
             &shape.other_regions,
             &pad_regions,
             &mut layers,
             &mut graphics,
             &mut mask_openings,
+            &mut poured_pieces,
             &mut notes,
         ));
+        for (_, item) in &mut poured_pieces {
+            *item += first_region;
+        }
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
@@ -441,7 +449,23 @@ impl Altium {
             rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
         let classes6 = read_stream(&mut container, "/Classes6/Data")?;
         let net_classes = classes::read(classes6.as_deref(), &layers.nets, &mut notes);
-        let mut pours = 0usize;
+        // A layer mapping reorders and splits the copper, so no pour can point at it then.
+        let pours = pours::read(
+            &pours::Streams {
+                polygons: polygons6.as_deref(),
+                tracks: tracks6.as_deref(),
+                arcs: arcs6.as_deref(),
+                fills: fills6.as_deref(),
+                regions: regions6.as_deref(),
+            },
+            &copper,
+            &poured_pieces,
+            &layers,
+            &design_rules,
+            !mapping.0.is_empty(),
+        )
+        .map_err(ReadError::Invalid)?;
+        let mut polygon_pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();
             let rules =
@@ -462,12 +486,12 @@ impl Altium {
                 notes.extend(rule_notes);
             }
             copper.extend(planes.copper);
-            pours = planes.others;
+            polygon_pours = planes.others;
         }
         // Past the limit the copies are empty, so nothing made from them may be handed over.
         layers.net_copies.check().map_err(ReadError::Invalid)?;
         components.copies.check().map_err(ReadError::Invalid)?;
-        if pours > 0 {
+        if polygon_pours > 0 {
             notes.push(Note {
                 severity: Severity::Info,
                 message: "polygon pour settings (/Polygons6/Data) are not read; the copper each \
@@ -567,6 +591,8 @@ impl Altium {
                 nets_stated,
                 strata,
                 pad_paste,
+                pours: pours.pours,
+                pour_notes: pours.notes,
                 ..Board::default()
             },
             notes,

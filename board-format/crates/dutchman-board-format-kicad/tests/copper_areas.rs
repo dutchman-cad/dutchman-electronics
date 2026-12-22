@@ -1196,3 +1196,15 @@ fn a_saved_fill_outside_every_zone_is_left_out() {
     assert_zones(&text, &[(100.0, &[]), (100.0, &[100.0])]);
     assert!(dropped(&encoded, "zones/plain/fill/regions/bot_cu"));
 }
+
+/// A zone that cannot be written keeps its current fill as plain copper.
+#[test]
+fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
+    let mut value = only("zones");
+    value["boards"]["b1"]["zones"]["plain"]["boundary"] = json!([
+        {"outer":[{"curve":{"type":"ellipse","center":{"x":20,"y":15},"rx":2,"ry":1}}]}
+    ]);
+    let (text, encoded) = write(&value);
+    assert!(dropped(&encoded, "zones/plain"));
+    assert_areas(&text, "gr_poly", &[800.0]);
+}
