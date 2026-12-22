@@ -28,6 +28,10 @@ Every rule has `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`, an
 | `PlaneConnect` | `PLANECONNECTSTYLE`, `RELIEFEXPANSION`, `RELIEFAIRGAP`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES` | `four-layer-planes`: relief, 0.508, 0.254, 0.254, and 4 | None: the plane reader applies it |
 | `PolygonConnect` | `CONNECTSTYLE`, `AIRGAPWIDTH`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES`, `POLYGONRELIEFANGLE` | `plane-polygon-connect`: relief, 10mil, 10mil, 4, and 90 Angle | None: the poured copper already has it |
 
+A `PlaneConnect` rule may give pads and vias their own settings. Its keys then start with `PAD.` and
+`VIA.`, as in `VIA.PLANECONNECTSTYLE=Direct`, and the plain keys are absent. We measured this on an
+openly licensed board; the rules of all our own boards have the plain keys.
+
 `plane-polygon-connect` also proves names, scopes, and priorities: its rules
 `PlaneConnect_N` and `PlaneConnect_D` have the scope `IsPad And (Name = 'Free-N')` (and
 `'Free-D'`) and the priorities 1 and 2, before the board's own rule at 3. The lowest number wins.

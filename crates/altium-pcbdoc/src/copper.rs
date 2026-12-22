@@ -66,8 +66,13 @@
 //!   `outline-with-hole` and on every SMD pad.
 //!   A pad of Altium's Top-Middle-Bottom stack (`pad-stack-tmb`: top round 2.000, middle round
 //!   1.400, bottom rectangle 2.400 x 1.600) keeps its top as its shape and gets its bottom size
-//!   and shape as the pad's bottom; inner layers keep the top (a note says so), and a bottom the
-//!   reader cannot shape (a rounded rectangle's, or another shape under an octagon) is noted.
+//!   and shape as the pad's bottom. Byte 62 is the stack mode: 1 on this pad and 0 on the simple
+//!   ones. The middle size and shape are the pad's copper on each mid layer; a plane has no ring
+//!   of a pad. No board of ours has such a pad and a mid layer. On an openly licensed board with
+//!   pads that are square at the top and round in the middle, the saved pours of the mid layers
+//!   keep clear of a circle there, and those of the outer layers of a square. A middle the reader
+//!   cannot shape keeps the top (a note says so), and a bottom it cannot shape (a rounded
+//!   rectangle's, or another shape under an octagon) is noted.
 //!   Bytes 7..9 are the index of the component the pad belongs to (see `components.rs`);
 //!   its designator becomes the pad's owner.
 //!   Block 0 is the pad's name, its number or pin name: a length byte, then that many bytes. It
@@ -237,6 +242,83 @@ pub(crate) const KEEPOUT: u8 = 2;
 const KEEPOUT_LAYER: &str = "Keep-Out Layer";
 /// The layer bytes of Altium's internal planes (Internal Plane 1 to 16).
 const INTERNAL_PLANES: std::ops::RangeInclusive<u8> = 39..=54;
+
+/// The layer byte of a pad that is on every copper layer.
+const MULTI_LAYER: u8 = 74;
+/// The layer bytes of Altium's mid layers (Mid Layer 1 to 30).
+const MID_LAYERS: std::ops::RangeInclusive<u8> = 2..=31;
+/// Where a pad's geometry block says how its stack is given, and the Top-Middle-Bottom mode.
+const PAD_STACK_MODE_AT: usize = 62;
+const TOP_MIDDLE_BOTTOM: u8 = 1;
+
+/// A line or arc drawn on an internal plane to split it: copper is missing `width` wide along it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlaneLine {
+    /// The plane's index in the board's layers.
+    pub layer: usize,
+    pub segment: Segment,
+    pub width: f64,
+}
+
+/// The lines that split the planes, from `/Tracks6/Data` and `/Arcs6/Data`. The pull-back Altium
+/// draws along the board edge is not among them. What cannot be read is noted by [`tracks`] and
+/// [`arcs`], which read the same records.
+pub(crate) fn plane_lines(
+    tracks: Option<&[u8]>,
+    arcs: Option<&[u8]>,
+    layers: &CopperLayers,
+) -> Result<Vec<PlaneLine>, String> {
+    let splits = |body: &[u8]| {
+        let layer = body.first().and_then(|&n| layers.plane_index(n));
+        layer.filter(|_| read_u16(body, POLYGON_INDEX_AT) == Some(NO_NET))
+    };
+    let mut lines = Vec::new();
+    let mut add = |layer: usize, segment: Segment, width: f64| {
+        if width > 0.0 {
+            lines.push(PlaneLine {
+                layer,
+                segment,
+                width,
+            });
+        }
+    };
+    let mut noted = Vec::new();
+    for body in records(
+        tracks.unwrap_or_default(),
+        TRACK_RECORD,
+        "/Tracks6/Data",
+        &mut noted,
+    )? {
+        if let Some(layer) = splits(body) {
+            let (from, to) = (point(body, 13)?, point(body, 21)?);
+            add(layer, Segment::Line { from, to }, length(body, 29)?);
+        }
+    }
+    for body in records(
+        arcs.unwrap_or_default(),
+        ARC_RECORD,
+        "/Arcs6/Data",
+        &mut noted,
+    )? {
+        let Some(layer) = splits(body) else {
+            continue;
+        };
+        let radius = length(body, 21)?;
+        if let (Some(start_deg), Some(end_deg)) = (angle(body, 25)?, angle(body, 33)?) {
+            if radius > 0.0 {
+                let segment = Segment::Arc {
+                    center: point(body, 13)?,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    clockwise: false,
+                };
+                add(layer, segment, length(body, 41)?);
+            }
+        }
+    }
+    Ok(lines)
+}
 
 /// A hole drilled through the board (a via's, or a through-hole pad's), with the net of its via
 /// or pad, for the planes it passes through (see `planes.rs`).
@@ -1004,6 +1086,7 @@ pub(crate) fn pads(
     let mut items = Vec::new();
     let mut skipped = Skipped::default();
     let mut middle_own = 0usize;
+    let mid_layers: Vec<usize> = MID_LAYERS.filter_map(|n| layers.copper_index(n)).collect();
     let mut bottom_unread = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
@@ -1141,8 +1224,24 @@ pub(crate) fn pads(
             None => [None, None],
         };
         let [top_code, middle_code, bottom_code] = [shapes.first(), shapes.get(1), shapes.get(2)];
+        let rounded = (layer_table.get(LAYER_TABLE_TOP_SHAPE) == Some(&ROUNDED_RECTANGLE))
+            .then(|| layer_table.get(LAYER_TABLE_TOP_CORNER).copied())
+            .flatten();
+        let drawn_by_regions = regions_of.contains_key(&(count, layer_number));
+        let mut inner = Vec::new();
         if middle != top || middle_code != top_code {
-            middle_own += 1;
+            let read = layer_number == MULTI_LAYER
+                && g.get(PAD_STACK_MODE_AT) == Some(&TOP_MIDDLE_BOTTOM)
+                && rounded.is_none()
+                && !drawn_by_regions
+                && !mid_layers.is_empty();
+            match read
+                .then(|| middle_copper(middle_code.copied(), middle, at_point, rotation))
+                .flatten()
+            {
+                Some(copper) => inner.extend(mid_layers.iter().map(|&l| (l, copper.clone()))),
+                None => middle_own += 1,
+            }
         }
         // A chamfered or custom pad: its copper is the regions that name this pad.
         if let Some(own_regions) = regions_of.get(&(count, layer_number)) {
@@ -1163,9 +1262,6 @@ pub(crate) fn pads(
             });
             continue;
         }
-        let rounded = (layer_table.get(LAYER_TABLE_TOP_SHAPE) == Some(&ROUNDED_RECTANGLE))
-            .then(|| layer_table.get(LAYER_TABLE_TOP_CORNER).copied())
-            .flatten();
         // `pad-stack-tmb`: a bottom side of its own (bytes 37..45 and the third shape byte) goes on
         // the pad's bottom; a rounded rectangle keeps its corner only in block 5, read for the top.
         let bottom_differs = bottom != top || bottom_code != top_code;
@@ -1196,7 +1292,7 @@ pub(crate) fn pads(
                 items.push(CopperItem::PolygonPad {
                     number,
                     net: net.clone(),
-                    inner: Vec::new(),
+                    inner,
                     bottom: match (bottom_differs, bottom_code) {
                         (false, _) => None,
                         (true, Some(3)) => {
@@ -1233,7 +1329,7 @@ pub(crate) fn pads(
         items.push(CopperItem::Pad {
             number,
             net: net.clone(),
-            inner: Vec::new(),
+            inner,
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
             layer,
             at: at_point,
@@ -1450,7 +1546,12 @@ pub(crate) fn arcs(
     notes: &mut Vec<Note>,
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
-    let mut skipped = Skipped::default();
+    // On an openly licensed board the split-plane outlines follow the arcs of the pull-back as
+    // they follow its tracks, 0.002 from the edge of the line.
+    let mut skipped = Skipped {
+        plane_lines: true,
+        ..Skipped::default()
+    };
     for body in records(data, ARC_RECORD, "/Arcs6/Data", notes)? {
         let layer_number = *body.first().ok_or("arc record is empty")?;
         let center = point(body, 13)?;
@@ -1885,6 +1986,39 @@ fn octagon(at: Point, size_x: f64, size_y: f64, rotation_deg: f64) -> Contour {
     closed(&corners)
 }
 
+/// The copper of a pad's middle size on a mid layer, in board coordinates: none when the size is
+/// zero, and `None` for a shape code that is not read.
+fn middle_copper(
+    code: Option<u8>,
+    (size_x, size_y): (f64, f64),
+    at: Point,
+    rotation_deg: f64,
+) -> Option<Vec<Contour>> {
+    if size_x <= 0.0 || size_y <= 0.0 {
+        return Some(Vec::new());
+    }
+    let contour = match code? {
+        1 if size_x == size_y => Hole::Round { diameter: size_x }.outline(at, 0.0),
+        1 => Hole::Slot {
+            width: size_x.min(size_y),
+            length: size_x.max(size_y),
+            rotation_deg: if size_x > size_y { 0.0 } else { 90.0 },
+        }
+        .outline(at, rotation_deg),
+        2 => {
+            let (sin, cos) = rotation_deg.to_radians().sin_cos();
+            let (a, b) = (size_x / 2.0, size_y / 2.0);
+            closed(&[(-a, -b), (a, -b), (a, b), (-a, b)].map(|(x, y)| Point {
+                x: at.x + x * cos - y * sin,
+                y: at.y + x * sin + y * cos,
+            }))
+        }
+        3 => octagon(at, size_x, size_y, rotation_deg),
+        _ => return None,
+    };
+    Some(vec![contour])
+}
+
 /// Joins the points with straight lines into a closed contour.
 fn closed(points: &[Point]) -> Contour {
     let next = points.iter().skip(1).chain(points.first());
@@ -2244,6 +2378,138 @@ mod tests {
              |V9_STACK_LAYER1_NAME=Bottom Layer|V9_STACK_LAYER1_COPTHICK=1.4mil\
              |LAYER1NAME=Top Layer|LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
         ))
+    }
+
+    /// A Top-Middle-Bottom pad on a board with two mid layers and a plane: square 1.500 at the
+    /// top and bottom, round 1.500 in the middle, hole 1.000. Each mid layer has the round
+    /// middle, and the plane has no ring of the pad.
+    #[test]
+    fn a_middle_size_is_the_copper_of_the_mid_layers() {
+        let l = CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER1_NAME=Mid 1|V9_STACK_LAYER1_COPTHICK=1.4mil\
+             |V9_STACK_LAYER2_NAME=Plane|V9_STACK_LAYER2_COPTHICK=1.4mil\
+             |V9_STACK_LAYER3_NAME=Mid 2|V9_STACK_LAYER3_COPTHICK=1.4mil\
+             |V9_STACK_LAYER4_NAME=Bottom Layer|V9_STACK_LAYER4_COPTHICK=1.4mil\
+             |LAYER1NAME=Top Layer|LAYER2NAME=Mid 1|LAYER3NAME=Mid 2|LAYER39NAME=Plane\
+             |LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
+        ));
+        let pad = |mode: u8, middle_code: u8| {
+            let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+            let mut g = vec![0u8; 130];
+            g[0] = MULTI_LAYER;
+            g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+            g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+            g[13..17].copy_from_slice(&units(20.0));
+            g[17..21].copy_from_slice(&units(15.0));
+            for at in (21..45).step_by(4) {
+                g[at..at + 4].copy_from_slice(&units(1.5));
+            }
+            g[45..49].copy_from_slice(&units(1.0));
+            g[49..52].copy_from_slice(&[2, middle_code, 2]);
+            g[60] = 1;
+            g[PAD_STACK_MODE_AT] = mode;
+            let mut data = vec![PAD_RECORD];
+            for block in 0..PAD_BLOCKS {
+                let body: &[u8] = if block == PAD_GEOMETRY_BLOCK { &g } else { &[] };
+                data.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+                data.extend_from_slice(body);
+            }
+            let mut notes = Vec::new();
+            let items = pads(
+                &data,
+                &l,
+                &Components::default(),
+                &[],
+                &mut Default::default(),
+                &mut Vec::new(),
+                &mut notes,
+            )
+            .unwrap();
+            let [CopperItem::Pad { shape, inner, .. }] = items.as_slice() else {
+                panic!("{items:?}");
+            };
+            assert_eq!(*shape, PadShape::Rectangle);
+            (inner.clone(), notes)
+        };
+        let (inner, notes) = pad(TOP_MIDDLE_BOTTOM, 1);
+        assert!(notes.is_empty(), "{notes:?}");
+        let names: Vec<&str> = inner
+            .iter()
+            .map(|(layer, _)| l.layers[*layer].name.as_str())
+            .collect();
+        assert_eq!(names, ["Mid 1", "Mid 2"]);
+        for (_, copper) in &inner {
+            let [contour] = copper.as_slice() else {
+                panic!("{copper:?}");
+            };
+            for segment in &contour.segments {
+                let Segment::Arc { center, radius, .. } = segment else {
+                    panic!("{contour:?}");
+                };
+                assert!((center.x - 20.0).abs() < 0.001 && (center.y - 15.0).abs() < 0.001);
+                assert!((radius - 0.75).abs() < 0.001, "{radius}");
+            }
+        }
+        // The same middle has nothing to say in another stack mode, nor has an unknown shape.
+        for (mode, code) in [(0, 1), (TOP_MIDDLE_BOTTOM, 9)] {
+            let (inner, notes) = pad(mode, code);
+            assert!(inner.is_empty(), "{inner:?}");
+            assert!(notes[0].message.contains("a middle size or shape"));
+        }
+    }
+
+    #[test]
+    fn a_middle_shape_turns_with_its_pad() {
+        let at = Point { x: 10.0, y: 5.0 };
+        assert_eq!(middle_copper(Some(1), (0.0, 1.0), at, 0.0), Some(vec![]));
+        assert_eq!(middle_copper(Some(7), (1.0, 1.0), at, 0.0), None);
+        // 2.000 x 1.000 turned 90 degrees reaches 0.500 to the side and 1.000 up.
+        for code in [2, 3] {
+            let copper = middle_copper(Some(code), (2.0, 1.0), at, 90.0).unwrap();
+            let reach = copper[0].segments.iter().fold((0.0f64, 0.0f64), |m, s| {
+                let Segment::Line { from, .. } = s else {
+                    panic!("{s:?}");
+                };
+                (m.0.max(from.x - at.x), m.1.max(from.y - at.y))
+            });
+            assert!((reach.0 - 0.5).abs() < 0.001 && (reach.1 - 1.0).abs() < 0.001);
+        }
+        // An oval 1.000 x 2.000 has its round ends 0.500 above and below the center.
+        let oval = middle_copper(Some(1), (1.0, 2.0), at, 0.0).unwrap();
+        for segment in &oval[0].segments {
+            if let Segment::Arc { center, radius, .. } = segment {
+                assert!((center.x - 10.0).abs() < 0.001 && (radius - 0.5).abs() < 0.001);
+                assert!(((center.y - 5.0).abs() - 0.5).abs() < 0.001);
+            }
+        }
+    }
+
+    /// `four-layer-planes`: one split line on Layer 2 at x = 25, 0.5 wide. The four pull-back
+    /// tracks of each plane are not split lines.
+    #[test]
+    fn a_split_line_is_told_from_the_pull_back() -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::Read;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/boards/four-layer-planes.PcbDoc");
+        let mut file = cfb::open(path)?;
+        let mut stream = |name: &str| -> std::io::Result<Vec<u8>> {
+            let mut data = Vec::new();
+            file.open_stream(name)?.read_to_end(&mut data)?;
+            Ok(data)
+        };
+        let layers = CopperLayers::new(&crate::board::board_record(&stream("/Board6/Data")?)?);
+        let lines = plane_lines(Some(&stream("/Tracks6/Data")?), None, &layers)?;
+        let [line] = lines.as_slice() else {
+            panic!("{lines:?}");
+        };
+        assert_eq!(layers.layers[line.layer].name, "Layer 2");
+        assert!((line.width - 0.5).abs() < 0.001, "{line:?}");
+        let Segment::Line { from, to } = line.segment else {
+            panic!("{line:?}");
+        };
+        assert!((from.x - 25.0).abs() < 0.001 && (to.x - 25.0).abs() < 0.001);
+        Ok(())
     }
 
     #[test]

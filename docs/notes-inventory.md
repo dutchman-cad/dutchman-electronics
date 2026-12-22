@@ -88,6 +88,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/planes.rs:212` | no board-wide {} rule: Altium's default values are used for the planes |
 | `crates/altium-pcbdoc/src/planes.rs:258` | plane connect style {style:?} is not read yet; vias and pads of a plane's net  are drawn with a thermal relief |
 | `crates/altium-pcbdoc/src/planes.rs:268` | thermal reliefs with {} spokes are not read yet; drawn with 4 |
+| `crates/altium-pcbdoc/src/planes.rs:752` | {} split-plane region(s) that lie inside another one have no split line around  them; the outer region keeps the plane clearance from them |
 | `crates/altium-pcbdoc/src/planes.rs:478` | {default_pull_back} split-plane region(s) on a plane whose pull-back the stack  does not give; Altium's default of 0.508 is used around cutouts |
 | `crates/altium-pcbdoc/src/texts.rs:270` | {unknown_fonts} stroke text(s) name a stroke font other than Default, Sans Serif,  or Serif; drawn in Default |
 | `crates/kicad-pcb/src/appearance.rs:81` | Unknown {kind} color \"{value}\"; we use the default color |
@@ -251,6 +252,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/planes.rs:373` | a split-plane region names a net that /Nets6/Data does not have; read without a net |
 | `crates/altium-pcbdoc/src/planes.rs:445` | {} pad(s) with a slot or square hole join a plane of their own net by a round  thermal relief about the slot's length or the square's diagonal: {named} |
 | `crates/altium-pcbdoc/src/planes.rs:455` | {no_layer} split-plane region(s) name a plane that is not in the layer stack |
+| `crates/altium-pcbdoc/src/planes.rs:734` | {} split-plane region(s) that lie inside another one are cut out of it |
+| `crates/altium-pcbdoc/src/planes.rs:743` | {} split line(s) that lie on the copper of a split-plane region are cut out of it |
 | `crates/altium-pcbdoc/src/planes.rs:469` | board cutouts cut out of split-plane regions {cut} time(s), each grown by its  plane's pull-back from the board edge |
 | `crates/altium-pcbdoc/src/planes.rs:487` | {} split-plane region(s) read as plane copper, with clearances and thermal  reliefs from the plane rules |
 | `crates/altium-pcbdoc/src/project.rs:193` | variant \"{}\" sets the parameter {parameter} of {designator} to  {new_value}; only a part's Comment is read |
