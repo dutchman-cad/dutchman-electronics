@@ -309,10 +309,14 @@ pub(super) fn pours(
             let Some(mut element) = pour(region, work)? else {
                 return Ok(false);
             };
-            element["pcb_copper_pour_id"] = json!(id);
-            element["layer"] = json!(name);
+            set(&mut element, "pcb_copper_pour_id", json!(id));
+            set(&mut element, "layer", json!(name));
             if let NetRef::Net { id } = net {
-                element["source_net_id"] = json!(format!("{bid}/nets/{id}"));
+                set(
+                    &mut element,
+                    "source_net_id",
+                    json!(format!("{bid}/nets/{id}")),
+                );
             }
             out.push(element);
             growth.elements(out)?;
@@ -462,6 +466,13 @@ fn hole(drill: &Drill, turn: f64, flip: bool) -> Option<(Point, Value)> {
     }
 }
 
+/// Sets one field of an element. Every element is a JSON object.
+fn set(element: &mut Value, field: &str, value: Value) {
+    if let Some(fields) = element.as_object_mut() {
+        fields.insert(field.into(), value);
+    }
+}
+
 /// Completes a hole element and notes what the drill says beyond it.
 fn push_hole(
     mut element: Value,
@@ -471,10 +482,10 @@ fn push_hole(
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) {
-    element["type"] = json!("pcb_hole");
-    element["pcb_hole_id"] = json!(path);
-    element["x"] = json!(at.x);
-    element["y"] = json!(at.y);
+    set(&mut element, "type", json!("pcb_hole"));
+    set(&mut element, "pcb_hole_id", json!(path));
+    set(&mut element, "x", json!(at.x));
+    set(&mut element, "y", json!(at.y));
     out.push(element);
     extras(
         &serialized(drill),
@@ -530,7 +541,7 @@ pub(super) fn copperless_pad(
             pad.position.x + x * cs - y * sn,
             pad.position.y + x * sn + y * cs,
         );
-        element["pcb_component_id"] = json!(owner);
+        set(&mut element, "pcb_component_id", json!(owner));
         let at = transform(local, place);
         push_hole(
             element,
