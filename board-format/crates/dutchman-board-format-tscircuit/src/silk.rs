@@ -290,12 +290,17 @@ fn bend(curve: &Curve) -> Option<(f64, f64)> {
     }
 }
 
+/// The corners of each contour, and how far the chords among them lie from their curves.
+type Outlines = (Vec<Vec<Point>>, f64);
+/// Rectangles as `[left, bottom, right, top]`, and the height of the highest strip.
+type Boxes = (Vec<[f64; 4]>, f64);
+
 /// The contours of an area as corners, with curves as chords, and how far the chords lie from the
 /// curves.
 fn outlines(
     region: &Region,
     work: &mut WorkMeter,
-) -> Result<Result<(Vec<Vec<Point>>, f64), &'static str>, Refusal> {
+) -> Result<Result<Outlines, &'static str>, Refusal> {
     let mut contours = Vec::new();
     let mut away = 0.0f64;
     let mut total = 0usize;
@@ -484,7 +489,7 @@ fn cut(
     height: Option<f64>,
     most: usize,
     work: &mut WorkMeter,
-) -> Result<Option<(Vec<[f64; 4]>, f64)>, Refusal> {
+) -> Result<Option<Boxes>, Refusal> {
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     let mut highest = 0.0f64;
     for piece in pieces {
