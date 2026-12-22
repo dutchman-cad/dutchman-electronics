@@ -250,6 +250,9 @@ const MID_LAYERS: std::ops::RangeInclusive<u8> = 2..=31;
 /// Where a pad's geometry block says how its stack is given, and the Top-Middle-Bottom mode.
 const PAD_STACK_MODE_AT: usize = 62;
 const TOP_MIDDLE_BOTTOM: u8 = 1;
+/// The most middle outlines read for the pads of one board. The pads past it are counted in the
+/// note, so many pads on many layers cannot use up the memory.
+const MAX_INNER_OUTLINES: usize = 200_000;
 
 /// A line or arc drawn on an internal plane to split it: copper is missing `width` wide along it.
 #[derive(Clone, Debug, PartialEq)]
@@ -1087,6 +1090,7 @@ pub(crate) fn pads(
     let mut skipped = Skipped::default();
     let mut middle_own = 0usize;
     let mid_layers: Vec<usize> = MID_LAYERS.filter_map(|n| layers.copper_index(n)).collect();
+    let mut inner_outlines = 0usize;
     let mut bottom_unread = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
@@ -1234,12 +1238,16 @@ pub(crate) fn pads(
                 && g.get(PAD_STACK_MODE_AT) == Some(&TOP_MIDDLE_BOTTOM)
                 && rounded.is_none()
                 && !drawn_by_regions
-                && !mid_layers.is_empty();
+                && !mid_layers.is_empty()
+                && inner_outlines.saturating_add(mid_layers.len()) <= MAX_INNER_OUTLINES;
             match read
                 .then(|| middle_copper(middle_code.copied(), middle, at_point, rotation))
                 .flatten()
             {
-                Some(copper) => inner.extend(mid_layers.iter().map(|&l| (l, copper.clone()))),
+                Some(copper) => {
+                    inner_outlines = inner_outlines.saturating_add(mid_layers.len());
+                    inner.extend(mid_layers.iter().map(|&l| (l, copper.clone())));
+                }
                 None => middle_own += 1,
             }
         }
