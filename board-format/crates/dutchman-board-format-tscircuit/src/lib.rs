@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::collections::{btree_map::Entry, BTreeMap};
 
 mod areas;
+mod envelope;
 mod fit;
 mod growth;
 mod joined;
@@ -781,10 +782,13 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "tolerances",
             "boards",
             "notes",
+            "project",
+            "extensions",
         ],
         "",
         &mut notes,
     );
+    envelope::document(doc, &mut notes, &mut growth)?;
     if doc.boards.len() > 1 {
         return Err(Refusal::new(
             RefusalKind::Unsupported,
@@ -814,11 +818,16 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "texts",
                 "nets",
                 "variants",
+                "name",
+                "frame",
+                "appearance",
+                "rules",
             ],
             &bp,
             &mut notes,
         );
         fit::variants(b, &bp, &mut notes, &mut growth)?;
+        let fields = envelope::Fields::of(b);
         // The thickness of a written board, which places a part's body on its face.
         let mut surface = None;
         if let Some(region) = b.boundary.first() {
@@ -843,7 +852,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 surface = Some(thickness);
                 let copper_layers = copper.count();
                 growth.points(out.len(), "outline", &points)?;
-                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers}));
+                let mut element = json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers});
+                fields.mark(&mut element);
+                out.push(element);
                 for (i, h) in region.holes.iter().enumerate() {
                     let cutout = format!("{bid}/cutout/{i}");
                     let path = format!("{bp}/boundary/holes/{i}");
@@ -863,20 +874,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 loss(&mut notes, &format!("{bp}/boundary"));
             }
         }
-        extras(
-            &serialized(&b.stackup),
-            &["nominal_thickness"],
-            &format!("{bp}/stackup"),
-            &mut notes,
-        );
-        if !b.layers.is_empty() {
-            loss(&mut notes, &format!("{bp}/layers"));
-        }
+        fields.notes(&copper, &bp, surface.is_some(), &mut notes, &mut growth)?;
         copper.outside_stack(&bp, &mut notes);
         growth.report(&notes)?;
-        if !b.footprints.is_empty() {
-            loss(&mut notes, &format!("{bp}/footprints"));
-        }
         let mut footprints: BTreeMap<&str, (Vec<String>, u64)> = BTreeMap::new();
         for (id, c) in &b.components {
             growth.report(&notes)?;
@@ -891,7 +891,6 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 loss(&mut notes, &source);
                 continue;
             };
-            loss(&mut notes, &format!("{source}/package_bounds_and_kind"));
             let mut part = json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"});
             let written = parts::describe(c, &mut part);
             out.push(part);

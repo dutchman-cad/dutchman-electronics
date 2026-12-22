@@ -192,9 +192,19 @@ fn a_second_mask_on_a_face_has_no_layer() {
 fn circuit_json_says_that_it_has_no_place_for_the_sheets() {
     let doc = convert(&read("four-layer"));
     let written = dutchman_board_format_tscircuit::encode(&doc, &Budget::default(), false).unwrap();
-    let notes = noted(&written.notes, "/boards/board/stackup/strata");
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].code, "target.feature_dropped");
+    // Each sheet with a thickness has one note that names it at that field.
+    let strata = &doc.boards["board"].stackup.as_ref().unwrap().strata;
+    assert!(strata.iter().any(|s| s.thickness.is_some()));
+    for (i, sheet) in strata.iter().enumerate() {
+        let path = format!("/boards/board/stackup/strata/{i}/thickness");
+        let notes = noted(&written.notes, &path);
+        assert_eq!(
+            notes.len(),
+            usize::from(sheet.thickness.is_some()),
+            "{path}"
+        );
+        assert!(notes.iter().all(|n| n.code == "target.feature_dropped"));
+    }
     let elements: Vec<serde_json::Value> = serde_json::from_slice(&written.bytes).unwrap();
     let board = elements.iter().find(|e| e["type"] == "pcb_board").unwrap();
     assert!(near(board["thickness"].as_f64().unwrap(), 1.812));

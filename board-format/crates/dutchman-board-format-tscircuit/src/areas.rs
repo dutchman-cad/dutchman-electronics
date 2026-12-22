@@ -83,6 +83,21 @@ impl<'a> Copper<'a> {
         }
     }
 
+    /// Whether this copper layer has a name in the target.
+    pub(super) fn is_listed(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
+
+    /// Whether the strata give the order of the copper layers.
+    pub(super) fn has_order(&self) -> bool {
+        !self.order.is_empty()
+    }
+
+    /// Whether this is an inner copper layer that the stack does not have.
+    pub(super) fn is_outside(&self, id: &str) -> bool {
+        self.outside.contains_key(id)
+    }
+
     /// How many copper layers one pad or via may look at.
     pub(super) fn named(&self) -> u64 {
         self.names.len().max(self.order.len()) as u64

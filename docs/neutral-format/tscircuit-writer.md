@@ -43,14 +43,17 @@ placements are the initial geometry envelope. Silk uses top or bottom
 layers; the copper areas section adds inner copper. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
 definitions. Names use the `source_component` link demonstrated by our CC0
 component fixtures. Component width and height are zero because neutral
-placements do not supply bounding boxes; we do not infer a package body.
+placements do not supply bounding boxes; we do not infer a package body. The document holds no
+size or kind of a package, so there is no note about one.
 
 Every omitted field or object group receives `target.feature_dropped` at encode
 stage, with its path. A note always names something that was lost:
 [What a note names](#what-a-note-names) says how. Layer definitions, padstack clearances,
-thermal settings, plating thickness, footprint definitions, project metadata, rules, resources,
-appearance, and other semantics are outside this geometry projection even when
-geometry survives. Strict mode therefore commonly refuses populated designs.
+thermal settings, plating thickness, resources, and other semantics are outside this geometry
+projection even when geometry survives.
+[What the board says beside its geometry](#what-the-board-says-beside-its-geometry) lists what
+we write of the project and the board, and where the notes about the rest stand. Strict mode
+therefore commonly refuses populated designs.
 Unsupported curves remain omitted with notes; trace arc point runs are reported
 as approximations as described below.
 Unknown drill spans and plating never become through holes. When the nominal
@@ -58,7 +61,7 @@ thickness is missing, we use the distance between the outer faces of the outer
 copper layers, with a `source.recovery_applied` note at `nominal_thickness`. When
 those faces are unknown too, we refuse a polygon board. The board element has a thickness, a
 material, and a number of layers, but no list of sheets. We write the thickness and the number of
-layers, and a note at `/stackup/strata` says that the sheets are left out. Multiple boards refuse rather than becoming
+layers, and each sheet that says more has a note at those fields. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express
 the omitted semantics. Designed zones and stale saved fills are not exported;
 the copper areas section covers current fills.
@@ -471,6 +474,37 @@ elements there say only how the mask treats copper or a hole:
 
 A copper area or a pad in place of the opening would add copper that the board does not have.
 
+## What the board says beside its geometry
+
+A board with nothing to lose gets no note. Each note stands at the field that holds what is lost,
+in the neutral document. The fields of the vendored `src/pcb/pcb_board.ts` hold these:
+
+| Neutral content | Field | Definition |
+| --- | --- | --- |
+| Solder mask color | `solder_mask_color`, as `#rrggbb` or `#rrggbbaa`, or as the source's word when it states no red, green, and blue | Line 60, `solder_mask_color: z.string().optional(),` |
+| Silkscreen color | `silkscreen_color`, written the same way | Line 61, `silkscreen_color: z.string().optional(),` |
+| Material of the substrate: FR-4, FR-1, or flex, when every dielectric sheet that states a material states that one | `material` | Line 59, `material: z.enum(["fr4", "fr1", "flex"]).default("fr4"),` |
+| Preferred width of the only track width rule for every object that states one | `default_nominal_trace_width` | Line 29, `default_nominal_trace_width: length` |
+
+The format has one color for both sides. We write the top's, or else the bottom's, and a side
+with another color has a note. A side that states no color gets no note.
+
+| Neutral content | A note when | Path |
+| --- | --- | --- |
+| Project | It has a name or attributes. Its ID is the document's own handle, like the IDs of other objects, and is no loss | `/project/name`, `/project/attributes/KEY` |
+| Extension | Always: we do not know what it holds | `/extensions/KEY` |
+| Board name | It is not empty | `/boards/b/name` |
+| Frame | The origin is not at zero, or there is a source transform other than the identity | `/boards/b/frame/origin`, `.../source_transform` |
+| Appearance | A color differs from the one written, loses its name or a part of a 256th step, or is a surface finish or a board edge | `/boards/b/appearance/...` |
+| Design rule | It is not the width rule above, at the rule. For that rule, at each other field it states | `/boards/b/rules/ID` |
+| Layer | Circuit JSON names layers only as `top`, `bottom`, and `inner1` to `inner8`. A layer of another kind or side is not in the file. A layer that is keeps its kind and side, and has a note at its name and each other field it states. Two layers of one kind on the top and bottom need no `paired_layer`, and a mapping origin of `source` is no loss. An inner layer that the stack does not have is [not part of the board](#copper-areas-inner-layers-and-holes) | `/boards/b/layers/ID` |
+| Sheet of the stack | It states a name, material, dielectric constant, loss tangent, thickness, position, copper weight, finish, or other field. The material `copper` of a copper sheet, and the material we write, are no loss | `/boards/b/stackup/strata/N/FIELD` |
+| Footprint | No part uses it. The pads of a used one are written at each part, and what else it says has its note at the part | `/boards/b/footprints/ID` |
+
+A board without an outline has no `pcb_board`, so its colors, rules, material, and thickness have
+notes. `board-format/crates/dutchman-board-format-tscircuit/tests/board_notes.rs` checks a board
+of 20 by 10 mm that loses nothing, and then each kind of note.
+
 ## What a note names
 
 A loss note stands at the smallest thing that was lost. When an object is written whole, it has none.
@@ -481,7 +515,7 @@ A loss note stands at the smallest thing that was lost. When an object is writte
 | Its padstack | A layer is drawn that the element does not list, whose copper differs from what is written, or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
 | Its drill | The source gives a plating thickness, a backdrill, or what the size means. A surface pad has no drill, so it has no such note |
 | Drawing | It is not written at all, for example because it is not on a silkscreen layer: at its own path. When only a part of it is lost, the note is at that part: a piece, `filled`, or `stroke`, as [the table of areas](#filled-silkscreen-areas) says. A dashed or dotted stroke has its note at `stroke/style` |
-| Component | Always for its package size and kind. For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |
+| Component | For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |
 
 An outer layer that the padstack of a through via or pad does not mention is still listed, because the
 barrel ends there. That is our assumption, so a `source.recovery_applied` note at `padstack/layers`

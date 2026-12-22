@@ -1042,3 +1042,136 @@ fn the_work_budget_bounds_the_chords() {
         assert_eq!(encode(&doc, &budget, false).is_ok(), fits, "{radius}");
     }
 }
+
+/// A clockwise or counterclockwise rectangle as a region without holes.
+fn plate(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
+    json!({"outer": contour(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])})
+}
+
+/// The zone `plain` alone, with these boundary regions and saved fills.
+fn of_regions(boundary: Value, fill: Value) -> (String, Encoded) {
+    let mut value = only("zones");
+    let zones = &mut value["boards"]["b1"]["zones"];
+    zones.as_object_mut().unwrap().remove("with_hole");
+    let zone = &mut zones["plain"];
+    zone["boundary"] = boundary;
+    zone["priority"] = json!(2);
+    zone["fill"]["regions"]["bot_cu"] = fill;
+    write(&value)
+}
+
+/// The written zones, each as its own piece of text.
+fn written_zones(text: &str) -> Vec<String> {
+    let parts = text.split("(zone ").skip(1);
+    parts.map(|part| format!("(zone {part}")).collect()
+}
+
+/// Each written zone has the settings of the zone of the document, and these areas.
+fn assert_zones(text: &str, want: &[(f64, &[f64])]) {
+    let zones = written_zones(text);
+    assert_eq!(zones.len(), want.len(), "{text}");
+    for (zone, (outline, fills)) in zones.iter().zip(want) {
+        assert!(
+            zone.starts_with(
+                "(zone (net \"GND\") (layer \"B.Cu\") (hatch edge 0.5) \
+                 (connect_pads (clearance 0.5)) (min_thickness 0.25) \
+                 (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))\n"
+            ),
+            "{zone}"
+        );
+        assert_areas(zone, "polygon", &[*outline]);
+        assert_areas(zone, "filled_polygon", fills);
+    }
+}
+
+fn note_at(encoded: &Encoded, path: &str, part: &str) -> bool {
+    let path = format!("/boards/b1/{path}");
+    encoded
+        .notes
+        .iter()
+        .any(|n| n.field_paths.contains(&path) && n.message.contains(part))
+}
+
+#[test]
+fn regions_apart_become_a_zone_each_with_its_own_fill() {
+    let (text, encoded) = of_regions(
+        json!([plate(5.0, 5.0, 15.0, 15.0), plate(25.0, 5.0, 37.0, 15.0)]),
+        json!([plate(26.0, 6.0, 34.0, 14.0), plate(6.0, 6.0, 13.0, 13.0)]),
+    );
+    assert_zones(&text, &[(100.0, &[49.0]), (120.0, &[64.0])]);
+    assert!(note_at(
+        &encoded,
+        "zones/plain/boundary",
+        "2 separate zones"
+    ));
+    assert!(flattened(&encoded, "zones/plain/boundary"));
+    assert!(!dropped(&encoded, "zones/plain"));
+    assert!(!dropped(&encoded, "zones/plain/fill/regions/bot_cu"));
+}
+
+#[test]
+fn overlapping_regions_are_one_zone() {
+    let (text, encoded) = of_regions(
+        json!([plate(5.0, 5.0, 15.0, 15.0), plate(10.0, 5.0, 20.0, 15.0)]),
+        json!([plate(6.0, 6.0, 9.0, 9.0), plate(16.0, 6.0, 19.0, 9.0)]),
+    );
+    assert_zones(&text, &[(150.0, &[9.0, 9.0])]);
+    assert!(note_at(&encoded, "zones/plain/boundary", "one zone"));
+    assert!(flattened(&encoded, "zones/plain/boundary"));
+}
+
+#[test]
+fn a_region_in_the_hole_of_another_is_a_zone_of_its_own() {
+    let mut ring = plate(5.0, 5.0, 25.0, 25.0);
+    ring["holes"] = json!([hole(10.0, 10.0, 20.0, 20.0)]);
+    let (text, encoded) = of_regions(
+        json!([ring, plate(12.0, 12.0, 18.0, 18.0)]),
+        json!([plate(13.0, 13.0, 17.0, 17.0), plate(6.0, 6.0, 9.0, 9.0)]),
+    );
+    assert_zones(&text, &[(300.0, &[9.0]), (36.0, &[16.0])]);
+    assert!(flattened(&encoded, "zones/plain/boundary/0/holes"));
+    assert!(note_at(
+        &encoded,
+        "zones/plain/boundary",
+        "2 separate zones"
+    ));
+}
+
+#[test]
+fn regions_that_share_edges_are_joined_and_those_that_share_a_point_are_not() {
+    // Four bars around a 10 by 10 hole: 400 - 100.
+    let (text, encoded) = of_regions(
+        json!([
+            plate(5.0, 5.0, 25.0, 10.0),
+            plate(5.0, 20.0, 25.0, 25.0),
+            plate(5.0, 10.0, 10.0, 20.0),
+            plate(20.0, 10.0, 25.0, 20.0),
+        ]),
+        json!([plate(6.0, 6.0, 9.0, 9.0)]),
+    );
+    assert_zones(&text, &[(300.0, &[9.0])]);
+    assert!(note_at(
+        &encoded,
+        "zones/plain/boundary",
+        "zero-width bridges"
+    ));
+    let (text, _) = of_regions(
+        json!([plate(5.0, 5.0, 15.0, 15.0), plate(15.0, 15.0, 25.0, 25.0)]),
+        json!([]),
+    );
+    assert_zones(&text, &[(100.0, &[]), (100.0, &[])]);
+}
+
+#[test]
+fn a_saved_fill_outside_every_zone_is_left_out() {
+    let (text, encoded) = of_regions(
+        json!([plate(5.0, 5.0, 15.0, 15.0), plate(25.0, 5.0, 35.0, 15.0)]),
+        json!([
+            // The whole second region: every corner is on its outline.
+            plate(25.0, 5.0, 35.0, 15.0),
+            plate(40.0, 20.0, 42.0, 22.0),
+        ]),
+    );
+    assert_zones(&text, &[(100.0, &[]), (100.0, &[100.0])]);
+    assert!(dropped(&encoded, "zones/plain/fill/regions/bot_cu"));
+}
