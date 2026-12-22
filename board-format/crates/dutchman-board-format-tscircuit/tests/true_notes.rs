@@ -187,9 +187,9 @@ fn a_pad_that_is_written_whole_has_no_note() {
     // The surface pad has no drill, so there is none to lose.
     assert_eq!(noted(&notes, SURFACE), [""; 0]);
     assert_eq!(noted(&notes, PLATED), [""; 0]);
-    // Nothing is known about the part's body, and it sits on the board.
+    // The document says nothing about the part's size or kind, and it sits on the board.
     let part = noted(&notes, "/boards/b/components/c");
-    assert_eq!(part, ["/package_bounds_and_kind"]);
+    assert_eq!(part, [""; 0]);
 }
 
 #[test]
@@ -200,10 +200,7 @@ fn a_part_that_is_raised_or_shows_no_body_keeps_its_notes() {
         part["body_mode"] = json!("hidden");
     });
     let part = noted(&notes, "/boards/b/components/c");
-    assert_eq!(
-        part,
-        ["/body_mode", "/package_bounds_and_kind", "/placement/z"]
-    );
+    assert_eq!(part, ["/body_mode", "/placement/z"]);
 }
 
 #[test]
