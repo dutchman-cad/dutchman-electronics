@@ -18,6 +18,13 @@ struct Pad {
     rotation: f64,
     owner: Option<String>,
 }
+/// The most bytes of net and part names copied onto the objects that carry them.
+const MAX_COPIED_NAME_BYTES: usize = 256 * 1024 * 1024;
+/// The most bytes of dictionary names kept beside the references inside their entries.
+const MAX_ENTRY_NAME_BYTES: usize = 64 * 1024 * 1024;
+/// The most segments of dictionary polygons copied onto the pads and graphics that use them.
+const MAX_COPIED_SEGMENTS: usize = 8_000_000;
+
 /// A pin name as the board gives it. The exporter writes `NPTH` and a count for a pad without a
 /// number (`k10-one-thru-hole-pads`: `NPTH0` on the pad its board leaves unnumbered), which is
 /// not a name of the board.
@@ -37,6 +44,17 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         .iter()
         .map(|c| c.designator.clone())
         .collect();
+    // The layers by name, found once and not by a walk over all layers for each use. The first pass
+    // refuses a repeated name.
+    let layer_index: BTreeMap<String, usize> = out
+        .board
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.name.clone(), i))
+        .collect();
+    let mut names = Budget::new(MAX_COPIED_NAME_BYTES, "copied net and part name limit");
+    let mut copied = Budget::new(MAX_COPIED_SEGMENTS, "copied primitive segment limit");
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
@@ -170,15 +188,16 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     "LayerFeature" => {
                         layer_name = get(&a, "layerRef")?.into();
                         protection_role = protection_layers.get(&layer_name).cloned();
-                        layer = out.board.layers.iter().position(|l| {
-                            l.name == layer_name
-                                && matches!(
+                        layer = layer_index.get(&layer_name).copied().filter(|i| {
+                            out.board.layers.get(*i).is_some_and(|l| {
+                                matches!(
                                     l.kind,
                                     LayerKind::Copper
                                         | LayerKind::Silkscreen
                                         | LayerKind::SolderMask
                                         | LayerKind::Paste
                                 )
+                            })
                         });
                     }
                     "Pad" if protection_role.is_some() => {
@@ -228,9 +247,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     "UserPrimitiveRef" if layer.is_some() && pad.is_none() => {
                         let id = get(&a, "id")?;
                         let contour = if let Some(c) = polygons.get(id) {
-                            let mut c: Contour = c.clone();
-                            move_contour(&mut c, location, 0.0);
-                            c
+                            placed(c, location, 0.0, &mut copied)?
                         } else if let Some((shape, x, y)) = shapes.get(id) {
                             let mut contour = pad_outline(*shape, *x, *y, Point::default(), 0.0);
                             move_contour(&mut contour, location, 0.0);
@@ -245,14 +262,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 layer: l,
                                 contour,
                                 width,
-                                owner: owner.clone(),
+                                owner: names.copy_some(owner.as_ref())?,
                             }
                         } else {
                             Graphic::Area {
                                 layer: l,
                                 contour,
                                 holes: vec![],
-                                owner: owner.clone(),
+                                owner: names.copy_some(owner.as_ref())?,
                             }
                         });
                     }
@@ -276,8 +293,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 &b,
                                 width,
                                 layer.ok_or_else(|| bad("line layer"))?,
-                                owner.clone(),
-                                net.clone(),
+                                names.copy_some(owner.as_ref())?,
+                                names.copy_some(net.as_ref())?,
                                 out,
                             )?;
                         } else if !polyline.is_empty() {
@@ -294,7 +311,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 layer: layer.ok_or_else(|| bad("polyline layer"))?,
                                 contour: Contour { segments },
                                 width,
-                                owner: owner.clone(),
+                                owner: names.copy_some(owner.as_ref())?,
                             });
                             polyline.clear();
                         }
@@ -325,7 +342,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Pad" if layer.is_some() => {
                         pad = Some(Pad {
-                            net: net.clone(),
+                            net: names.copy_some(net.as_ref())?,
                             stack: get(&a, "padstackDefRef")?.into(),
                             ..Pad::default()
                         });
@@ -375,8 +392,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             &b,
                             width,
                             layer.ok_or_else(|| bad("line layer"))?,
-                            owner.clone(),
-                            net.clone(),
+                            names.copy_some(owner.as_ref())?,
+                            names.copy_some(net.as_ref())?,
                             out,
                         )?;
                     }
@@ -499,7 +516,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     layer: layer.ok_or_else(|| bad("region layer"))?,
                                     contour,
                                     holes,
-                                    net: net.clone(),
+                                    net: names.copy_some(net.as_ref())?,
                                 });
                             }
                         }
@@ -543,9 +560,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .is_some_and(|l| l.kind == LayerKind::Paste)
         {
             let contour = if let Some(contour) = polygons.get(&p.shape) {
-                let mut contour = contour.clone();
-                move_contour(&mut contour, p.at, p.rotation);
-                contour
+                placed(contour, p.at, p.rotation, &mut copied)?
             } else if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
                 pad_outline(shape, x, y, p.at, p.rotation)
             } else {
@@ -588,8 +603,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
         let hole = if noncopper { None } else { holes.get(&key) };
         if let Some(contour) = polygons.get(&p.shape) {
-            let mut contour = contour.clone();
-            move_contour(&mut contour, p.at, p.rotation);
+            let contour = placed(contour, p.at, p.rotation, &mut copied)?;
             if noncopper {
                 out.board.mask_openings.push(MaskOpening {
                     side: out
@@ -653,10 +667,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 .get(span)
                 .ok_or_else(|| bad("unresolved drill span"))?;
             let index = |n: &String| {
-                out.board
-                    .layers
-                    .iter()
-                    .position(|l| &l.name == n && l.kind == LayerKind::Copper)
+                layer_index
+                    .get(n)
+                    .copied()
+                    .filter(|i| {
+                        let layer = out.board.layers.get(*i);
+                        layer.is_some_and(|l| l.kind == LayerKind::Copper)
+                    })
                     .ok_or_else(|| bad("unresolved span endpoint"))
             };
             let endpoints = (index(a)?, index(b)?);
@@ -696,14 +713,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
         }
     }
+    let first_copper = out
+        .board
+        .layers
+        .iter()
+        .position(|l| l.kind == LayerKind::Copper);
     for ((stack, x, y), (d, status, _)) in holes {
         if status == "NONPLATED" && !emitted.contains(&(stack, x, y)) {
-            let layer = out
-                .board
-                .layers
-                .iter()
-                .position(|l| l.kind == LayerKind::Copper)
-                .ok_or_else(|| bad("hole without copper layer"))?;
+            let layer = first_copper.ok_or_else(|| bad("hole without copper layer"))?;
             out.board.copper.push(CopperItem::Pad {
                 number: None,
                 net: None,
@@ -818,7 +835,8 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
     type Key = (String, String);
     let mut definitions = std::collections::BTreeSet::<Key>::new();
     let mut uses = Vec::<(Key, Option<Key>)>::new();
-    let mut owner = None;
+    let mut owner: Option<Key> = None;
+    let mut names = Budget::new(MAX_ENTRY_NAME_BYTES, "dictionary reference name limit");
     let mut r = Reader::from_reader(bytes);
     loop {
         let event = r.read_event().map_err(bad)?;
@@ -861,6 +879,7 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
                 };
                 if let Some(space) = space {
                     let attr = if space == "layer" { "name" } else { "id" };
+                    names.spend(owner.as_ref().map_or(0, |(_, id)| id.len()))?;
                     uses.push(((space.into(), get(&a, attr)?.into()), owner.clone()));
                 }
                 if uses.len() > 1_000_000 {
@@ -1120,6 +1139,20 @@ fn cell(value: f64) -> i64 {
     (value / 0.001).floor() as i64
 }
 
+/// A copy of a dictionary polygon turned by `turn` degrees and moved to `at`; its segments are spent
+/// from `copied`.
+fn placed(
+    contour: &Contour,
+    at: Point,
+    turn: f64,
+    copied: &mut Budget,
+) -> Result<Contour, ReadError> {
+    copied.spend(contour.segments.len())?;
+    let mut contour = contour.clone();
+    move_contour(&mut contour, at, turn);
+    Ok(contour)
+}
+
 fn move_contour(contour: &mut Contour, at: Point, turn: f64) {
     let (sin, cos) = turn.to_radians().sin_cos();
     let place = |p: Point| Point {
@@ -1292,5 +1325,22 @@ mod tests {
         assert_eq!(pin_name("1"), Some("1".to_string()));
         assert_eq!(pin_name("NPTH"), Some("NPTH".to_string()));
         assert_eq!(pin_name("NPTH0"), None);
+    }
+
+    #[test]
+    fn copies_of_a_polygon_stop_at_their_limit() {
+        let points = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.0, 0.0)];
+        let shape = polygon(&points.map(|(x, y)| Point { x, y })).unwrap();
+        let mut copied = Budget::new(7, "limit");
+        let at = Point { x: 10.0, y: 20.0 };
+        let copy = placed(&shape, at, 90.0, &mut copied).unwrap();
+        // The corner (1, 0) turns to (0, 1) and moves to (10, 21).
+        assert!(copy
+            .segments
+            .iter()
+            .any(|s| matches!(s, Segment::Line { from, .. }
+            if (from.x - 10.0).abs() < 0.001 && (from.y - 21.0).abs() < 0.001)));
+        assert!(placed(&shape, at, 0.0, &mut copied).is_ok());
+        assert!(placed(&shape, at, 0.0, &mut copied).is_err());
     }
 }

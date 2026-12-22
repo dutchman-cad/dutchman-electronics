@@ -17,6 +17,9 @@ const MAX_CONTOURS: usize = 10_000;
 const MAX_SYMBOLS: usize = 4096;
 /// The most net-to-feature entries and net names of `eda/data`.
 const MAX_NET_FEATURES: usize = 2_000_000;
+/// The most island edges tested while the surface holes of one layer look for their islands: a
+/// plane of 100,000 edges with 10,000 holes.
+const MAX_HOLE_TESTS: usize = 1_000_000_000;
 /// The largest symbol size we accept, in micrometers: 100 mm.
 const MAX_SIZE_UM: f64 = 100_000.0;
 /// Points closer than this, in mm, are the same point; a circle's two ends this close are
@@ -254,6 +257,10 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
     let (mut usage_at, mut smd_at, mut string_at) = (None, None, None);
     let (mut records, mut points) = (0usize, 0usize);
     let mut surface: Option<Surface> = None;
+    let mut tests = Budget::new(
+        MAX_HOLE_TESTS,
+        "a copper layer has too many surface holes for the size of its surfaces",
+    );
     for line in all {
         if line.starts_with('#') {
             continue;
@@ -309,7 +316,7 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
         }
         if tag == "SE" {
             match surface.take() {
-                Some(s) => finish_surface(s, &mut out),
+                Some(s) => finish_surface(s, &mut out, &mut tests)?,
                 None => out.lose(SURFACE),
             }
             continue;
@@ -495,15 +502,39 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
     Ok(out)
 }
 
-/// Turns a finished surface into regions: each island with the holes that lie inside it.
-fn finish_surface(s: Surface, out: &mut Layer) {
+/// The lowest and highest coordinates of a contour's points.
+fn bounds(points: &[Point]) -> (Point, Point) {
+    let mut lo = Point {
+        x: f64::INFINITY,
+        y: f64::INFINITY,
+    };
+    let mut hi = Point {
+        x: f64::NEG_INFINITY,
+        y: f64::NEG_INFINITY,
+    };
+    for p in points {
+        lo = Point {
+            x: lo.x.min(p.x),
+            y: lo.y.min(p.y),
+        };
+        hi = Point {
+            x: hi.x.max(p.x),
+            y: hi.y.max(p.y),
+        };
+    }
+    (lo, hi)
+}
+
+/// Turns a finished surface into regions: each island with the holes that lie inside it. Each island
+/// edge tested spends one of `tests`.
+fn finish_surface(s: Surface, out: &mut Layer, tests: &mut Budget) -> Result<(), ReadError> {
     if !s.positive && s.ok {
         out.lose(NEGATIVE);
-        return;
+        return Ok(());
     }
     if !s.ok || s.current.is_some() {
         out.lose(SURFACE);
-        return;
+        return Ok(());
     }
     let mut islands = Vec::new();
     let mut holes = Vec::new();
@@ -513,21 +544,31 @@ fn finish_surface(s: Surface, out: &mut Layer) {
             Some(r) => holes.push(r),
             None => {
                 out.lose(SURFACE);
-                return;
+                return Ok(());
             }
         }
     }
     if islands.is_empty() {
         out.lose(SURFACE);
-        return;
+        return Ok(());
     }
+    let boxes: Vec<(Point, Point)> = islands.iter().map(|(outer, _)| bounds(outer)).collect();
     for hole in holes {
-        let owner = hole.first().and_then(|p| {
-            islands
-                .iter_mut()
-                .find(|(outer, _): &&mut (Vec<Point>, Vec<Vec<Point>>)| inside(*p, outer))
-        });
-        match owner {
+        let mut owner = None;
+        if let Some(p) = hole.first() {
+            for (i, ((outer, _), (lo, hi))) in islands.iter().zip(&boxes).enumerate() {
+                tests.spend(1)?;
+                if p.x < lo.x || p.x > hi.x || p.y < lo.y || p.y > hi.y {
+                    continue;
+                }
+                tests.spend(outer.len())?;
+                if inside(*p, outer) {
+                    owner = Some(i);
+                    break;
+                }
+            }
+        }
+        match owner.and_then(|i| islands.get_mut(i)) {
             Some((_, inner)) => inner.push(hole),
             None => out.lose(HOLE),
         }
@@ -535,6 +576,7 @@ fn finish_surface(s: Surface, out: &mut Layer) {
     for (outer, holes) in islands {
         out.found.push((s.index, Shape::Region { outer, holes }));
     }
+    Ok(())
 }
 
 /// Net names from `eda/data`: which net each feature of each layer belongs to.
@@ -549,20 +591,30 @@ pub(super) struct Nets {
 }
 
 impl Nets {
-    fn of(&self, layer_folder: &str, feature: usize) -> Option<String> {
-        let at = self.layers.iter().position(|l| l == layer_folder)?;
-        let net = self.by_feature.get(&(at, feature))?;
-        self.names.get(*net).cloned()
+    /// The place of a layer in the file's list. Look it up once for a layer, not for each feature.
+    fn layer(&self, folder: &str) -> Option<usize> {
+        self.layers.iter().position(|l| l == folder)
+    }
+
+    /// The net of a feature of the layer at `layer`; its name's bytes are spent from `names`.
+    fn of(
+        &self,
+        layer: Option<usize>,
+        feature: usize,
+        names: &mut Budget,
+    ) -> Result<Option<String>, ReadError> {
+        layer
+            .and_then(|at| self.by_feature.get(&(at, feature)))
+            .and_then(|net| self.names.get(*net))
+            .map(|name| names.copy(name))
+            .transpose()
     }
 
     /// Whether the file says which net this feature is on, or that it is on none.
-    fn states(&self, layer_folder: &str, feature: usize) -> bool {
-        self.layers
-            .iter()
-            .position(|l| l == layer_folder)
-            .is_some_and(|at| {
-                self.by_feature.contains_key(&(at, feature)) || self.none.contains(&(at, feature))
-            })
+    fn states(&self, layer: Option<usize>, feature: usize) -> bool {
+        layer.is_some_and(|at| {
+            self.by_feature.contains_key(&(at, feature)) || self.none.contains(&(at, feature))
+        })
     }
 }
 
@@ -673,6 +725,10 @@ pub(super) fn read(
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut symbols: BTreeSet<String> = BTreeSet::new();
     let (mut unmarked, mut unplaced) = (0usize, 0usize);
+    let mut names = Budget::new(
+        MAX_NET_NAME_BYTES,
+        "the copper repeats too many bytes of net names",
+    );
     // Whether `eda/data` says of every piece of copper which net it is on.
     let mut nets_stated = true;
     for signal in job.signals() {
@@ -695,9 +751,11 @@ pub(super) fn read(
             continue;
         };
         let folder = folder_name(&signal.name).unwrap_or_default();
+        let listed = nets.layer(&folder);
+        let pins = owners.get(&folder);
         for (feature, shape) in layer.found {
-            let pin = owners.get(&(folder.clone(), feature));
-            nets_stated &= nets.states(&folder, feature);
+            let pin = pins.and_then(|p| p.get(&feature));
+            nets_stated &= nets.states(listed, feature);
             board.copper.push(match shape {
                 // Rings are only read on silkscreen layers.
                 Shape::Ring { .. } => continue,
@@ -706,7 +764,7 @@ pub(super) fn read(
                     from,
                     to,
                     width,
-                    net: nets.of(&folder, feature),
+                    net: nets.of(listed, feature, &mut names)?,
                 },
                 Shape::Arc {
                     from,
@@ -723,7 +781,7 @@ pub(super) fn read(
                         start_deg: angle(to),
                         end_deg: angle(from),
                         width,
-                        net: nets.of(&folder, feature),
+                        net: nets.of(listed, feature, &mut names)?,
                     }
                 }
                 Shape::Pad {
@@ -734,7 +792,7 @@ pub(super) fn read(
                     rotation_deg,
                 } => CopperItem::Pad {
                     number: pin.and_then(|p| p.number.clone()),
-                    net: nets.of(&folder, feature),
+                    net: nets.of(listed, feature, &mut names)?,
                     inner: Vec::new(),
                     layer: index,
                     at,
@@ -753,7 +811,7 @@ pub(super) fn read(
                     layer: index,
                     contour: contour(&outer),
                     holes: holes.iter().map(|h| contour(h)).collect(),
-                    net: nets.of(&folder, feature),
+                    net: nets.of(listed, feature, &mut names)?,
                 },
             });
         }
@@ -767,10 +825,10 @@ pub(super) fn read(
         symbols.extend(layer.symbols);
         via_pads.total = via_pads.total.saturating_add(layer.counts.vias);
         for (feature, at, d) in layer.via_pads {
-            nets_stated &= nets.states(&folder, feature);
+            nets_stated &= nets.states(listed, feature);
             via_pads
                 .round
-                .push((index, at, d, nets.of(&folder, feature)));
+                .push((index, at, d, nets.of(listed, feature, &mut names)?));
         }
         unmarked = unmarked.saturating_add(layer.unmarked);
     }
@@ -821,4 +879,73 @@ pub(super) fn read(
         ));
     }
     Ok((notes, via_pads))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(x: f64, side: f64) -> Vec<Point> {
+        [
+            (0.0, 0.0),
+            (side, 0.0),
+            (side, side),
+            (0.0, side),
+            (0.0, 0.0),
+        ]
+        .map(|(dx, dy)| Point { x: x + dx, y: dy })
+        .to_vec()
+    }
+
+    /// Two islands of 10 mm, 20 mm apart, and `holes` holes of 1 mm in the second.
+    fn surface(holes: usize) -> Surface {
+        let mut done = vec![(true, square(0.0, 10.0)), (true, square(20.0, 10.0))];
+        done.extend((0..holes).map(|_| (false, square(22.0, 1.0))));
+        Surface {
+            index: 7,
+            positive: true,
+            ok: true,
+            done,
+            current: None,
+        }
+    }
+
+    #[test]
+    fn holes_join_their_island_and_test_no_other() {
+        let mut out = Layer::default();
+        // Per hole: a box each for two islands, and the five points of the second.
+        let mut tests = Budget::new(3 * 7, "limit");
+        finish_surface(surface(3), &mut out, &mut tests).unwrap();
+        assert_eq!(tests.left, 0);
+        let holes: Vec<usize> = out
+            .found
+            .iter()
+            .filter_map(|(_, shape)| match shape {
+                Shape::Region { holes, .. } => Some(holes.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(holes, [0, 3]);
+    }
+
+    #[test]
+    fn hole_tests_stop_at_their_limit() {
+        let mut tests = Budget::new(3 * 7, "limit");
+        let refused = finish_surface(surface(4), &mut Layer::default(), &mut tests);
+        assert!(matches!(refused, Err(ReadError::Invalid(why)) if why == "limit"));
+    }
+
+    #[test]
+    fn copied_net_names_stop_at_their_limit() {
+        let nets = parse_nets(b"LYR f.cu b.cu\nNET LONG_NAME\nFID C 1 0\nFID C 1 1\n").unwrap();
+        let layer = nets.layer("b.cu");
+        assert_eq!(layer, Some(1));
+        let mut names = Budget::new(12, "limit");
+        let first = nets.of(layer, 0, &mut names).unwrap();
+        assert_eq!(first.as_deref(), Some("LONG_NAME"));
+        // A feature or a layer without a net copies nothing.
+        assert_eq!(nets.of(layer, 2, &mut names).unwrap(), None);
+        assert_eq!(nets.of(None, 0, &mut names).unwrap(), None);
+        assert!(nets.of(layer, 1, &mut names).is_err());
+    }
 }

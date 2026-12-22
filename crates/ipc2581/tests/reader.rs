@@ -1309,3 +1309,120 @@ fn curve_steps_in_a_pour_are_kept_straight_and_noted() {
         |n| n.message == "1 curve bulges on pour edges (each kept as a straight edge) omitted"
     ));
 }
+
+/// Reads `xml` and gives the reason it was refused.
+fn refusal(xml: &str) -> String {
+    match Ipc2581.read(xml.as_bytes()) {
+        Err(why) => why.to_string(),
+        Ok(_) => "read succeeded".into(),
+    }
+}
+
+/// An empty board with `features` in a set of the top copper layer that belongs to `net`.
+fn with_top_copper(net: &str, features: &str) -> String {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let anchor = "<LayerFeature layerRef=\"Edge.Cuts\">";
+    let copper = format!(
+        "<LayerFeature layerRef=\"F.Cu\"><Set net=\"{net}\"><Features>{features}</Features></Set></LayerFeature>"
+    );
+    let xml = base.replacen(anchor, &format!("{copper}{anchor}"), 1);
+    assert_ne!(xml, base);
+    xml
+}
+
+const TRACK: &str = "<Line startX=\"110\" startY=\"-110\" endX=\"120\" endY=\"-110\"><LineDesc lineWidth=\"0.2\" lineEnd=\"ROUND\"/></Line>";
+
+#[test]
+fn names_are_bounded_one_by_one_and_as_copies() {
+    let name = "N".repeat(4000);
+    let board = Ipc2581
+        .read(with_top_copper(&name, &TRACK.repeat(3)).as_bytes())
+        .unwrap()
+        .board;
+    assert_eq!(board.copper.len(), 3);
+    assert!(board.copper.iter().all(|c| matches!(c,
+        board_model::CopperItem::Track { net: Some(net), .. } if *net == name)));
+    // 68,000 copies of 4,000 bytes are over the limit of 256 MiB.
+    let why = refusal(&with_top_copper(&name, &TRACK.repeat(68_000)));
+    assert!(why.contains("copied net and part name limit"), "{why}");
+    let why = refusal(&with_top_copper(&"N".repeat(4097), TRACK));
+    assert!(why.contains("net is longer than 4096 bytes"), "{why}");
+}
+
+#[test]
+fn a_long_bom_value_is_not_copied_without_limit() {
+    let base = include_str!("boards/k10-one-resistor.xml");
+    // 70 parts share one value of 1,000,000 bytes; the limit is 64 MiB.
+    let value = format!(
+        "<Textual textualCharacteristicName=\"Value\" textualCharacteristicValue=\"{}\"/>",
+        "v".repeat(1_000_000)
+    );
+    let parts = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("<RefDes name=\"X{i}\" populate=\"true\"/>"))
+            .collect()
+    };
+    let with = |n: usize| {
+        let item = format!("<BomItem quantity=\"{n}\">{}{value}</BomItem>", parts(n));
+        let bom = base.find("<BomItem ").unwrap();
+        format!("{}{item}{}", &base[..bom], &base[bom..])
+    };
+    assert!(Ipc2581.read(with(3).as_bytes()).is_ok());
+    let why = refusal(&with(70));
+    assert!(why.contains("copied BOM value limit"), "{why}");
+}
+
+#[test]
+fn a_long_dictionary_name_is_not_copied_for_every_reference_in_it() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let entries = |n: usize| {
+        format!(
+            "<EntryUser id=\"A\"/><EntryUser id=\"{}\">{}</EntryUser></DictionaryUser>",
+            "B".repeat(4000),
+            "<UserPrimitiveRef id=\"A\"/>".repeat(n)
+        )
+    };
+    let with = |n: usize| base.replacen("</DictionaryUser>", &entries(n), 1);
+    assert_ne!(with(1), base);
+    assert!(Ipc2581.read(with(3).as_bytes()).is_ok());
+    // 17,000 copies of 4,000 bytes are over the limit of 64 MiB.
+    let why = refusal(&with(17_000));
+    assert!(why.contains("dictionary reference name limit"), "{why}");
+}
+
+#[test]
+fn features_of_many_layers_stay_on_their_own_layer() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let layers: String = (0..300)
+        .map(|i| format!("<Layer name=\"S{i}\" layerFunction=\"SILKSCREEN\" polarity=\"POSITIVE\" side=\"TOP\"/>"))
+        .collect();
+    // Layer i gets i % 3 lines, in two separate places of the file.
+    let features: String = (0..600)
+        .map(|k| {
+            let i = k % 300;
+            let lines = if k < 300 { (i % 3).min(1) } else { i % 3 / 2 };
+            format!(
+                "<LayerFeature layerRef=\"S{i}\"><Set><Features>{}</Features></Set></LayerFeature>",
+                TRACK.repeat(lines)
+            )
+        })
+        .collect();
+    let anchor = "<LayerFeature layerRef=\"Edge.Cuts\">";
+    let xml = base
+        .replacen("<Stackup ", &format!("{layers}<Stackup "), 1)
+        .replacen(anchor, &format!("{features}{anchor}"), 1);
+    let board = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    let mut drawn = vec![0; board.layers.len()];
+    for g in &board.graphics {
+        match g {
+            board_model::Graphic::Line { layer, .. } => drawn[*layer] += 1,
+            other => panic!("only lines were added: {other:?}"),
+        }
+    }
+    for i in 0..300 {
+        let name = format!("S{i}");
+        let at = board.layers.iter().position(|l| l.name == name).unwrap();
+        assert_eq!(drawn[at], i % 3, "{name}");
+        assert_eq!(board.layers[at].counts.unwrap().lines, i % 3, "{name}");
+    }
+}

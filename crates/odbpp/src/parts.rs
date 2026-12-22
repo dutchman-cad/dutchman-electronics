@@ -10,8 +10,8 @@ pub(super) struct Pin {
     pub number: Option<String>,
 }
 
-/// Each owned copper feature's pin, by layer folder and feature number.
-pub(super) type Owners = BTreeMap<(String, usize), Pin>;
+/// Each owned copper feature's pin, by layer folder, then feature number.
+pub(super) type Owners = BTreeMap<String, BTreeMap<usize, Pin>>;
 
 /// A pin name as the board gives it. The exporter writes `NPTH` and a count for a pad without a
 /// number (`k10-one-thru-hole-pads`: `NPTH0` on the pad its board leaves unnumbered), which is
@@ -49,6 +49,10 @@ pub(super) fn read(
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
     let mut dropped = 0usize;
+    let mut names = Budget::new(
+        MAX_PART_NAME_BYTES,
+        "the pins repeat too many bytes of part names",
+    );
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "COMPONENT") {
         let (side, code, mirror) = match layer.name.as_str() {
             "COMP_+_TOP" => (Side::Top, "T", "N"),
@@ -124,12 +128,13 @@ pub(super) fn read(
                     if pins.len() >= LIMIT {
                         return Err(bad("pin count limit"));
                     }
-                    let part = board
-                        .components
-                        .get(i)
-                        .ok_or_else(|| bad("missing component"))?
-                        .designator
-                        .clone();
+                    let part = names.copy(
+                        &board
+                            .components
+                            .get(i)
+                            .ok_or_else(|| bad("missing component"))?
+                            .designator,
+                    )?;
                     if pins
                         .insert((code.to_string(), component, pin), Pin { part, number })
                         .is_some()
@@ -143,6 +148,7 @@ pub(super) fn read(
         }
     }
     let mut owners = Owners::new();
+    let mut owned = 0usize;
     let mut geometry = 0usize;
     if let Some(bytes) = tree.file(&format!("steps/{step}/eda/data"), MAX_FEATURE_BYTES)? {
         let mut layers = Vec::new();
@@ -154,7 +160,6 @@ pub(super) fn read(
                 Some("SNT") => {
                     owner = if w.get(1) == Some(&"TOP") {
                         pins.get(&(word(&w, 2)?.into(), index(&w, 3)?, index(&w, 4)?))
-                            .cloned()
                     } else {
                         None
                     };
@@ -165,14 +170,15 @@ pub(super) fn read(
                         .get(index(&w, 2)?)
                         .ok_or_else(|| bad("unknown feature layer"))?;
                     let feature = index(&w, 3)?;
-                    if let Some(pin) = &owner {
-                        if owners.len() >= LIMIT {
+                    if let Some(pin) = owner {
+                        if owned >= LIMIT {
                             return Err(bad("ownership count limit"));
                         }
-                        if owners
-                            .insert((layer.clone(), feature), pin.clone())
-                            .is_some()
-                        {
+                        owned = owned.saturating_add(1);
+                        names.spend(pin.part.len())?;
+                        names.spend(pin.number.as_ref().map_or(0, String::len))?;
+                        let layer_owners = owners.entry(layer.clone()).or_default();
+                        if layer_owners.insert(feature, pin.clone()).is_some() {
                             return Err(bad("duplicate pad ownership"));
                         }
                     }
