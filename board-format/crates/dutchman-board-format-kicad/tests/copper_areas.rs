@@ -171,15 +171,22 @@ fn several_holes_are_bridged_with_the_exact_area() {
     // 400 - 4 - 4 - 8 - 8 (a square of diagonal 4).
     assert_areas(&text, "polygon", &[376.0]);
 
-    // Holes that cross each other, and one inside another, have no exact single ring.
-    for holes in [
-        json!([hole(8.0, 8.0, 12.0, 12.0), hole(10.0, 10.0, 14.0, 14.0)]),
-        json!([hole(8.0, 8.0, 16.0, 16.0), hole(10.0, 10.0, 12.0, 12.0)]),
+    // Holes that cross each other become one, and one inside another is no area of its own.
+    for (holes, area) in [
+        (
+            json!([hole(8.0, 8.0, 12.0, 12.0), hole(10.0, 10.0, 14.0, 14.0)]),
+            400.0 - 28.0,
+        ),
+        (
+            json!([hole(8.0, 8.0, 16.0, 16.0), hole(10.0, 10.0, 12.0, 12.0)]),
+            400.0 - 64.0,
+        ),
     ] {
         value["boards"]["b1"]["zones"]["with_hole"]["boundary"][0]["holes"] = holes;
         let (text, encoded) = write(&value);
-        assert!(!text.contains("(zone "));
-        assert!(dropped(&encoded, "zones/with_hole"));
+        assert_areas(&text, "polygon", &[area]);
+        assert!(!dropped(&encoded, "zones/with_hole"));
+        assert!(flattened(&encoded, "zones/with_hole/boundary/0"));
     }
 }
 
@@ -783,55 +790,141 @@ fn a_hole_with_a_long_arc_starts_at_its_leftmost_point() {
     assert_eq!(arcs(&ring).len(), 3);
 }
 
-#[test]
-fn round_contours_that_touch_or_cross_are_left_out() {
-    for (outer, holes) in [
-        // Touching the left side, crossing it, and touching the top.
-        (plate(), json!([round([31.0, 24.0], 1.0, true)])),
-        (plate(), json!([round([30.5, 24.0], 1.0, true)])),
-        (plate(), json!([round([35.0, 27.0], 1.0, true)])),
-        // Two discs that touch, two that cross, and one inside the other.
-        (
-            plate(),
-            json!([
-                round([33.0, 24.0], 1.0, true),
-                round([35.0, 24.0], 1.0, true)
-            ]),
-        ),
-        (
-            plate(),
-            json!([
-                round([33.0, 24.0], 1.0, true),
-                round([34.0, 24.5], 1.0, true)
-            ]),
-        ),
-        (
-            plate(),
-            json!([
-                round([35.0, 24.0], 2.0, true),
-                round([35.0, 24.0], 1.0, true)
-            ]),
-        ),
-        // A disc that touches its round boundary from inside, and a corner on a disc.
-        (
-            round([35.0, 24.0], 4.0, false),
-            json!([round([35.0, 27.0], 1.0, true)]),
-        ),
-        (
-            plate(),
-            json!([round([33.0, 24.0], 1.0, true), hole(34.0, 24.0, 36.0, 26.0)]),
-        ),
-    ] {
-        let (text, encoded) = write(&region(outer.clone(), holes.clone()));
-        assert!(!text.contains("(gr_poly "), "{holes}");
-        assert!(dropped(&encoded, "copper_regions/ell/regions/0"), "{holes}");
-        // The same shape as a zone boundary leaves the zone out.
-        let mut value = only("zones");
-        value["boards"]["b1"]["zones"]["plain"]["boundary"] =
-            json!([{"outer":outer,"holes":holes}]);
-        let (_, encoded) = write(&value);
-        assert!(dropped(&encoded, "zones/plain"), "{holes}");
+/// Writes one region of the 10 by 8 plate and checks the area of each ring, smallest first.
+fn pieces(outer: Value, holes: Value, areas: &[f64]) -> Encoded {
+    let (text, encoded) = write(&region(outer, holes.clone()));
+    assert!(
+        !dropped(&encoded, "copper_regions/ell/regions/0"),
+        "{holes}"
+    );
+    let mut got: Vec<f64> = rings(&text, "gr_poly")
+        .iter()
+        .map(|r| ring_area(r))
+        .collect();
+    got.sort_by(f64::total_cmp);
+    assert_eq!(got.len(), areas.len(), "{holes}: {got:?}");
+    for (got, want) in got.iter().zip(areas) {
+        // Each contour that is cut into chords may change by 0.001 mm2.
+        assert!((got - want).abs() < 0.002, "{holes}: {got} is not {want}");
     }
+    encoded
+}
+
+#[test]
+fn holes_that_overlap_or_touch_are_one_hole() {
+    use std::f64::consts::PI;
+    let disc = |x: f64, y: f64| round([x, y], 1.0, true);
+    // Centers 1 apart: the two discs cover 4 pi / 3 + sqrt(3) / 2.
+    let lens = 4.0 * PI / 3.0 + 3f64.sqrt() / 2.0;
+    let encoded = pieces(
+        plate(),
+        json!([disc(33.0, 24.0), disc(34.0, 24.0)]),
+        &[80.0 - lens],
+    );
+    let path = "copper_regions/ell/regions/0";
+    assert!(flattened(&encoded, path));
+    assert!(noted(&encoded, "geometry.approximated", path));
+    // Two that touch in a point, and the same one twice.
+    pieces(
+        plate(),
+        json!([disc(33.0, 24.0), disc(35.0, 24.0)]),
+        &[80.0 - 2.0 * PI],
+    );
+    pieces(
+        plate(),
+        json!([disc(33.0, 24.0), disc(33.0, 24.0)]),
+        &[80.0 - PI],
+    );
+    // A disc in a disc, and a corner on a disc.
+    pieces(
+        plate(),
+        json!([round([35.0, 24.0], 2.0, true), disc(35.0, 24.0)]),
+        &[80.0 - 4.0 * PI],
+    );
+    pieces(
+        plate(),
+        json!([disc(33.0, 24.0), hole(34.0, 24.0, 36.0, 26.0)]),
+        &[76.0 - PI],
+    );
+    // Squares that share a whole side, and part of one.
+    pieces(
+        plate(),
+        json!([hole(32.0, 22.0, 34.0, 24.0), hole(34.0, 22.0, 36.0, 24.0)]),
+        &[72.0],
+    );
+    pieces(
+        plate(),
+        json!([hole(32.0, 22.0, 34.0, 24.0), hole(34.0, 23.0, 36.0, 25.0)]),
+        &[72.0],
+    );
+}
+
+#[test]
+fn a_hole_on_or_over_the_edge_becomes_part_of_it() {
+    use std::f64::consts::PI;
+    let disc = |x: f64, y: f64| json!([round([x, y], 1.0, true)]);
+    // Touching the left side and the top, and half of the disc outside.
+    pieces(plate(), disc(31.0, 24.0), &[80.0 - PI]);
+    pieces(plate(), disc(35.0, 27.0), &[80.0 - PI]);
+    pieces(plate(), disc(30.0, 24.0), &[80.0 - PI / 2.0]);
+    // Center 0.5 inside the side: 2 pi / 3 + sqrt(3) / 4 of the disc lies on the copper.
+    let inside = 2.0 * PI / 3.0 + 3f64.sqrt() / 4.0;
+    pieces(plate(), disc(30.5, 24.0), &[80.0 - inside]);
+    // A disc that touches its round boundary from inside.
+    pieces(
+        round([35.0, 24.0], 4.0, false),
+        disc(35.0, 27.0),
+        &[15.0 * PI],
+    );
+}
+
+#[test]
+fn holes_that_cut_the_copper_leave_each_piece() {
+    // Three squares of 2 by 4 that overlap, from below the plate to above it.
+    let holes = json!([
+        hole(34.0, 19.0, 36.0, 23.0),
+        hole(34.0, 22.0, 36.0, 26.0),
+        hole(34.0, 25.0, 36.0, 29.0),
+    ]);
+    pieces(plate(), holes.clone(), &[32.0, 32.0]);
+    // As a zone boundary, each piece is a zone of its own.
+    let mut value = only("zones");
+    let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+    zones.remove("with_hole");
+    zones["plain"].as_object_mut().unwrap().remove("fill");
+    zones["plain"]["boundary"] = json!([{"outer":plate(),"holes":holes}]);
+    let (text, _) = write(&value);
+    assert_eq!(text.matches("(zone ").count(), 2);
+    assert_areas(&text, "polygon", &[32.0, 32.0]);
+}
+
+#[test]
+fn a_hole_away_from_the_others_keeps_its_arcs() {
+    use std::f64::consts::PI;
+    let holes = json!([
+        round([33.0, 24.0], 1.0, true),
+        round([33.5, 24.0], 1.0, true),
+        round([38.0, 24.0], 1.0, true),
+    ]);
+    let (text, _) = write(&region(plate(), holes));
+    let found = rings(&text, "gr_poly");
+    assert_eq!(found.len(), 1);
+    assert_eq!(arcs(&found[0]).len(), 2);
+    // Centers 0.5 apart: two discs less their lens.
+    let lens = 2.0 * 0.25f64.acos() - 0.25 * 3.75f64.sqrt();
+    let want = 80.0 - PI - (2.0 * PI - lens);
+    let got = ring_area(&found[0]);
+    assert!((got - want).abs() < 0.002, "{got} is not {want}");
+}
+
+#[test]
+fn too_many_overlapping_holes_end_in_a_note() {
+    let holes: Vec<Value> = (0..100_000)
+        .map(|i| round([33.0 + f64::from(i) * 1e-6, 24.0], 1.0, true))
+        .collect();
+    let (text, encoded) = write(&region(plate(), Value::Array(holes)));
+    assert!(!text.contains("(gr_poly "));
+    assert!(dropped(&encoded, "copper_regions/ell/regions/0"));
 }
 
 /// The largest distance the note at this path states, in millimeters.

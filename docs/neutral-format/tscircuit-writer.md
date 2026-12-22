@@ -137,7 +137,8 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | Neutral content | Circuit JSON output | Left out with a note |
 | --- | --- | --- |
 | Copper region with straight edges and no holes | `pcb_copper_pour` of shape `polygon` | |
-| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule or whose contours cross |
+| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule |
+| Copper region whose contours cross | The contours joined: one pour for each piece of copper, with arcs as chords and `geometry.approximated`, and `target.intent_flattened` | A region with too much to join |
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |

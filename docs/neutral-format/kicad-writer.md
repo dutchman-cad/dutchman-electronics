@@ -203,8 +203,8 @@ end of a line shares that corner.
 A copper region stays a graphic and never becomes a zone. It may hold lines and
 circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a
 `net` token after the layer: KiCad 10.0.9 saves a filled polygon and circle that way when
-its scripting gives them a net, and saves no token without one. A region with a fill
-rule or another curve is omitted with a note.
+its scripting gives them a net, and saves no token without one. A region with another
+curve is omitted with a note.
 
 KiCad saves a fill with holes as one ring, with a zero-width bridge to each hole
 (`k10-zone-cutout`). We write holes that way in copper regions, saved fills, zone
@@ -229,9 +229,27 @@ Contours may have circular arcs and circles, with or without holes:
   distance. For a round clearance of radius 1 mm the area changes by less than 0.001 mm2.
   The change grows with the radius.
 
-A contour that touches or crosses another one leaves the whole area out with a note. In a
-region with arcs, contours within 0.000001 mm of each other count as touching. In a region
-of lines only, we find crossings and a hole that touches the contour on its left.
+Contours that are apart are written one by one, as above. Contours that touch, overlap, or lie
+in one another are joined first, so that the copper on the layer is that of the document:
+
+- Holes that overlap or touch become one hole. A hole on or across the outer contour becomes part
+  of the edge. A hole inside a hole takes away nothing more. With a fill rule, the rule decides,
+  and a hole inside a hole can leave an island.
+- Where holes cut the copper into pieces, each piece is written by itself: one `gr_poly`, one
+  zone, or one rule area for each.
+- Only the contours that meet are redrawn, and the others keep their arcs. Arcs of redrawn
+  contours are chords, at most 0.0002 mm from the curve and closer for long contours, so that
+  the chords of one contour change its area by less than 0.001 mm2. A `geometry.approximated`
+  note at the region states the largest distance. Where an arc and its neighbor cannot be kept
+  apart this way, all arcs of the region are chords.
+
+We cut every edge where another one crosses or touches it, take each part once, and keep the parts
+with copper on one side only. A part that two contours share is one part with two owners, so edges
+that lie on one another need no special case. Corners within 0.000001 mm are one corner. Where
+several kept parts meet in a point, we walk around one piece of copper, so holes that touch in a
+point become one hole and pieces that touch in a point stay apart. Two arcs that touch between the
+corners of their chords can stay up to 0.0004 mm apart. One region is joined with a bounded amount
+of work and at most 1,000,000 chords. A region that needs more is left out with a note.
 
 A hole may start level with an edge that is not quite level, because the source rounds its
 coordinates. The way to the left then passes a corner by less than 0.000001 mm, and the bridge goes to
@@ -258,8 +276,7 @@ These stay outside the envelope, each with a note:
   only one island mode, whose meaning they do not tell.
 - Pad connections other than thermal relief, the spoke count, and the spoke angle.
   KiCad may then apply relief to the zone.
-- Zones and keepouts with ellipses, Béziers, or splines, a fill rule, or holes that touch
-  or cross.
+- Zones and keepouts with ellipses, Béziers, or splines, or with too much to join.
   A zone with several boundary regions is also omitted.
 - Outline fills, and hatches at angles other than 0 or 45 degrees. A square grid looks
   the same from both sides only at those angles, and our board shows only 45.
@@ -509,9 +526,9 @@ a variable. Another expression is written as its known value, with a
 
 These stay outside the envelope, each with a note:
 
-- Ellipses, Béziers, and splines, fill rules, and drawings with an unknown stroke width.
+- Ellipses, Béziers, and splines, and drawings with an unknown stroke width.
   An area that may or may not be filled is written as its stroke.
-- A filled area with holes that touch or cross.
+- A filled area with too much to join.
 - Dashed and dotted strokes, which are written solid.
 - Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
   our boards show one only on footprint fields.
