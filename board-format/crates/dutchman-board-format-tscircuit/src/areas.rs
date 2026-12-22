@@ -1,0 +1,467 @@
+//! Copper layer names, copper pours, and unplated holes, from the vendored `layer_ref.ts`,
+//! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
+use super::{extras, full_circle, loss, polygon, serialized, side, transform, SAME_POINT};
+use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
+use dutchman_board_model::*;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+/// The inner layer names the definitions list, from the top down.
+const INNER: [&str; 8] = [
+    "inner1", "inner2", "inner3", "inner4", "inner5", "inner6", "inner7", "inner8",
+];
+/// One edge of a ring turns at most this many degrees.
+const MAX_TURN: f64 = 90.0;
+
+/// The board's copper layers and their names in the target.
+pub(super) struct Copper<'a> {
+    pub(super) board: &'a Board,
+    /// Layer ID and name: the top, the bottom, then the inner layers from the top down.
+    names: Vec<(&'a str, &'static str)>,
+}
+
+impl<'a> Copper<'a> {
+    /// Outer layers are named by their side. Inner layers are named only when the strata give
+    /// the order of all of them; the order of their IDs means nothing.
+    pub(super) fn new(board: &'a Board) -> Self {
+        let copper = |l: &&Layer| l.kind == LayerKind::Copper;
+        let mut names: Vec<_> = board
+            .layers
+            .iter()
+            .filter(|(_, l)| copper(l))
+            .filter_map(|(id, l)| Some((id.as_str(), side(l.side)?)))
+            .collect();
+        names.sort_by_key(|(_, name)| *name == "bottom");
+        let stack: Vec<(&str, Side)> = board
+            .stackup
+            .iter()
+            .flat_map(|s| &s.strata)
+            .filter_map(|s| {
+                let id = s.layer.as_ref()?;
+                let layer = board.layers.get(id).filter(copper)?;
+                Some((id.as_str(), layer.side))
+            })
+            .collect();
+        if let [(_, Side::Top), inner @ .., (_, Side::Bottom)] = stack.as_slice() {
+            let internal: BTreeSet<&str> = board
+                .layers
+                .iter()
+                .filter(|(_, l)| copper(l) && l.side == Side::Internal)
+                .map(|(id, _)| id.as_str())
+                .collect();
+            let listed: BTreeSet<&str> = inner.iter().map(|(id, _)| *id).collect();
+            if listed == internal && inner.len() == internal.len() {
+                names.extend(inner.iter().map(|(id, _)| *id).zip(INNER));
+            }
+        }
+        Copper { board, names }
+    }
+
+    pub(super) fn is_copper(&self, id: &str) -> bool {
+        self.board
+            .layers
+            .get(id)
+            .is_some_and(|l| l.kind == LayerKind::Copper)
+    }
+
+    /// The name of a layer whose drawn shapes are copper. On a negative plane they are gaps.
+    pub(super) fn name(&self, id: &str) -> Option<&'static str> {
+        if self.board.layers.get(id)?.polarity == Some(Polarity::Negative) {
+            return None;
+        }
+        self.names.iter().find(|(l, _)| *l == id).map(|(_, n)| *n)
+    }
+
+    /// The layers a through pad or via has copper on. The outer ends of the barrel count unless
+    /// the padstack says they have none; an inner layer counts only when the padstack says so.
+    pub(super) fn through(&self, padstack: &Padstack, bottom: bool) -> Vec<&'static str> {
+        let has = |shape: Option<&LayerShape>| matches!(shape, Some(LayerShape::Shape { .. }));
+        // A copper layer without a side stands for all copper.
+        let all = padstack.layers.iter().any(|(id, shape)| {
+            has(Some(shape))
+                && self
+                    .board
+                    .layers
+                    .get(id)
+                    .is_some_and(|l| l.kind == LayerKind::Copper && l.side == Side::None)
+        });
+        let mut outer = Vec::new();
+        let mut inner = Vec::new();
+        for (id, name) in &self.names {
+            let shape = padstack.layers.get(*id);
+            match *name {
+                "top" | "bottom" if has(shape) || shape.is_none() => outer.push(match *name {
+                    "top" if bottom => "bottom",
+                    "bottom" if bottom => "top",
+                    name => name,
+                }),
+                "top" | "bottom" => {}
+                name => inner.push((name, has(shape) || (all && shape.is_none()))),
+            }
+        }
+        outer.sort_by_key(|name| *name == "bottom");
+        // The model does not say whether a bottom-side part mirrors its inner layers, so they
+        // are listed only when that makes no difference.
+        let same = inner
+            .iter()
+            .zip(inner.iter().rev())
+            .all(|(a, b)| a.1 == b.1);
+        if !bottom || same {
+            outer.extend(inner.iter().filter(|(_, on)| *on).map(|(name, _)| *name));
+        }
+        outer
+    }
+}
+
+/// A closed contour as ring vertices, traversed against its own direction: the target wants
+/// outer rings clockwise and inner rings counterclockwise, the model has the opposite. A
+/// vertex's `bulge` is the tangent of a quarter of the sweep of the edge that starts there,
+/// positive when counterclockwise. `None` for any curve but lines, arcs, and circles.
+fn ring(path: &[CurveUse], split: usize) -> Option<Vec<(Point, f64)>> {
+    let mut vertices: Vec<(Point, f64)> = Vec::new();
+    let mut end: Option<Point> = None;
+    for piece in path.iter().rev() {
+        let (a, b) = piece.effective_interval()?;
+        let (from, to) = if piece.reversed { (a, b) } else { (b, a) };
+        let turn = (to - from)
+            * match piece.curve {
+                Curve::Line { .. } => 0.0,
+                Curve::Arc { sweep, .. } => sweep,
+                Curve::Circle { .. } => 360.0,
+                _ => return None,
+            };
+        let count = if turn == 0.0 {
+            1
+        } else {
+            // A valid sweep is at most a full turn, so this is a handful of edges.
+            ((turn.abs() / MAX_TURN).ceil().clamp(1.0, 5.0) as usize).saturating_mul(split)
+        };
+        let start = piece.curve.point_at(from)?;
+        // Ends that only nearly meet keep both points, so no arc is pulled off its circle.
+        if let Some(end) = end.filter(|end| end.distance(start) > SAME_POINT) {
+            vertices.push((end, 0.0));
+        }
+        let bulge = (turn / count as f64 / 4.0).to_radians().tan();
+        for i in 0..count {
+            let t = from + (to - from) * (i as f64 / count as f64);
+            vertices.push((piece.curve.point_at(t)?, bulge));
+        }
+        end = Some(piece.curve.point_at(to)?);
+    }
+    let first = vertices.first()?.0;
+    if let Some(end) = end.filter(|end| end.distance(first) > SAME_POINT) {
+        vertices.push((end, 0.0));
+    }
+    Some(vertices)
+}
+
+/// A ring with at least three vertices, as the element's JSON.
+fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
+    let vertices = match ring(path, 1) {
+        // An arc and its chord are two edges; half arcs make three or more.
+        Some(few) if few.len() < 3 => ring(path, 2),
+        other => other,
+    };
+    let Some(vertices) = vertices.filter(|v| v.len() >= 3) else {
+        return Ok(None);
+    };
+    work.spend(vertices.len() as u64)
+        .map_err(|e| Refusal::new(RefusalKind::Budget, "encode.ring_budget", e.to_string()))?;
+    let vertices: Vec<Value> = vertices
+        .into_iter()
+        .map(|(p, bulge)| {
+            if bulge == 0.0 {
+                json!({"x":p.x,"y":p.y})
+            } else {
+                json!({"x":p.x,"y":p.y,"bulge":bulge})
+            }
+        })
+        .collect();
+    Ok(Some(json!({"vertices":vertices})))
+}
+
+/// The shape fields of a pour: a polygon for straight edges without holes, else a boundary
+/// representation. `None` when the definitions have no exact form for the region.
+fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
+    // The definitions name no fill rule for a contour that crosses itself.
+    if region.fill_rule.is_some() {
+        return Ok(None);
+    }
+    if region.holes.is_empty() {
+        if let Some(points) = polygon(&region.outer) {
+            return Ok(Some(
+                json!({"type":"pcb_copper_pour","shape":"polygon","points":points}),
+            ));
+        }
+    }
+    let Some(outer) = ring_element(&region.outer, work)? else {
+        return Ok(None);
+    };
+    let mut inner = Vec::new();
+    for hole in &region.holes {
+        let Some(hole) = ring_element(hole, work)? else {
+            return Ok(None);
+        };
+        inner.push(hole);
+    }
+    Ok(Some(
+        json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":outer,"inner_rings":inner}}),
+    ))
+}
+
+/// Writes copper regions, and the saved fills of zones that are current, as pours.
+pub(super) fn pours(
+    copper: &Copper,
+    bid: &str,
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+    work: &mut WorkMeter,
+) -> Result<(), Refusal> {
+    let mut write =
+        |region: &Region, id: String, layer: &str, net: &NetRef| -> Result<bool, Refusal> {
+            let Some(name) = copper.name(layer) else {
+                return Ok(false);
+            };
+            let Some(mut element) = pour(region, work)? else {
+                return Ok(false);
+            };
+            element["pcb_copper_pour_id"] = json!(id);
+            element["layer"] = json!(name);
+            if let NetRef::Net { id } = net {
+                element["source_net_id"] = json!(format!("{bid}/nets/{id}"));
+            }
+            out.push(element);
+            Ok(true)
+        };
+    for (id, c) in &copper.board.copper_regions {
+        let path = format!("/boards/{bid}/copper_regions/{id}");
+        for (i, region) in c.regions.iter().enumerate() {
+            if !write(region, format!("{path}/{i}"), &c.layer, &c.net)? {
+                loss(notes, &path);
+            }
+        }
+        if !matches!(c.net, NetRef::Net { .. }) {
+            loss(notes, &format!("{path}/net"));
+        }
+        extras(&serialized(c), &["layer", "regions", "net"], &path, notes);
+    }
+    for (id, zone) in &copper.board.zones {
+        let path = format!("/boards/{bid}/zones/{id}");
+        let current = zone
+            .fill
+            .as_ref()
+            .filter(|f| f.validity == FillValidity::Current);
+        let mut written = false;
+        if let Some(fill) = current {
+            for layer in &zone.layers {
+                let place = format!("{path}/fill/regions/{layer}");
+                let Some(regions) = fill.regions.get(layer) else {
+                    loss(notes, &place);
+                    continue;
+                };
+                for (i, region) in regions.iter().enumerate() {
+                    let part = format!("{place}/{i}");
+                    if write(region, part.clone(), layer, &zone.net)? {
+                        written = true;
+                    } else {
+                        loss(notes, &part);
+                    }
+                }
+            }
+        }
+        if !written {
+            loss(notes, &path);
+            continue;
+        }
+        notes.push(
+            Note::new(
+                "target.intent_flattened",
+                Stage::Encode,
+                "The zone's saved fill was written as plain pours; its designed boundary and pour rules were lost",
+            )
+            .with_path(path.as_str()),
+        );
+        if !matches!(zone.net, NetRef::Net { .. }) {
+            loss(notes, &format!("{path}/net"));
+        }
+        extras(
+            &serialized(zone),
+            &["net", "layers", "boundary", "fill"],
+            &path,
+            notes,
+        );
+        extras(
+            &serialized(&zone.fill),
+            &["validity", "regions"],
+            &format!("{path}/fill"),
+            notes,
+        );
+    }
+    Ok(())
+}
+
+/// Whether an angle is an odd number of quarter turns; `None` when it is no quarter turn.
+fn odd_quarter(angle: f64) -> Option<bool> {
+    let quarters = (angle / 90.0).round();
+    ((angle - quarters * 90.0).abs() <= SAME_POINT).then_some(quarters.rem_euclid(2.0) == 1.0)
+}
+
+/// The center, width, and height of a rectangle with sides along the axes.
+fn upright_rectangle(path: &[CurveUse]) -> Option<(Point, f64, f64)> {
+    let points = polygon(path)?;
+    let [a, b, c, d] = points.as_slice() else {
+        return None;
+    };
+    let level = |p: &Point, q: &Point| (p.y - q.y).abs() <= SAME_POINT;
+    let plumb = |p: &Point, q: &Point| (p.x - q.x).abs() <= SAME_POINT;
+    let upright = (level(a, b) && plumb(b, c) && level(c, d) && plumb(d, a))
+        || (plumb(a, b) && level(b, c) && plumb(c, d) && level(d, a));
+    upright.then(|| {
+        (
+            Point::new((a.x + c.x) / 2.0, (a.y + c.y) / 2.0),
+            (a.x - c.x).abs(),
+            (a.y - c.y).abs(),
+        )
+    })
+}
+
+/// The center of an unplated through hole in the drill's own frame, and its element's shape
+/// fields. `turn` is the frame's turn on the board; `flip` is for a bottom-side part.
+fn hole(drill: &Drill, turn: f64, flip: bool) -> Option<(Point, Value)> {
+    if drill.plating != Plating::Unplated
+        || drill.span != DrillSpan::Through
+        || drill.backdrill.is_some()
+    {
+        return None;
+    }
+    let turned = |own: f64| turn + if flip { -own } else { own };
+    let circle = |diameter: f64| json!({"hole_shape":"circle","hole_diameter":diameter});
+    // The rectangle has no rotation field.
+    let rectangle = |width: f64, height: f64, angle: f64| {
+        let (w, h) = if odd_quarter(angle)? {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        Some(json!({"hole_shape":"rect","hole_width":w,"hole_height":h}))
+    };
+    let at_center = |shape: Value| Some((Point::default(), shape));
+    match &drill.profile {
+        DrillProfile::Round { diameter } => at_center(circle(*diameter)),
+        DrillProfile::Slot { width, length, .. } if length - width <= SAME_POINT => {
+            at_center(circle(*width))
+        }
+        DrillProfile::Slot {
+            width,
+            length,
+            rotation,
+        } => {
+            let angle = turned(*rotation);
+            at_center(if odd_quarter(angle) == Some(false) {
+                json!({"hole_shape":"pill","hole_width":length,"hole_height":width})
+            } else {
+                json!({"hole_shape":"rotated_pill","hole_width":length,"hole_height":width,"ccw_rotation":angle})
+            })
+        }
+        DrillProfile::Square { size, rotation } => {
+            at_center(rectangle(*size, *size, turned(*rotation))?)
+        }
+        DrillProfile::Custom { region } if region.holes.is_empty() => {
+            if let Some((center, radius)) = full_circle(&region.outer) {
+                return Some((center, circle(2.0 * radius)));
+            }
+            let (center, width, height) = upright_rectangle(&region.outer)?;
+            Some((center, rectangle(width, height, turn)?))
+        }
+        DrillProfile::Custom { .. } => None,
+    }
+}
+
+/// Completes a hole element and notes what the drill says beyond it.
+fn push_hole(
+    mut element: Value,
+    drill: &Drill,
+    at: Point,
+    path: &str,
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+) {
+    element["type"] = json!("pcb_hole");
+    element["pcb_hole_id"] = json!(path);
+    element["x"] = json!(at.x);
+    element["y"] = json!(at.y);
+    out.push(element);
+    extras(
+        &serialized(drill),
+        &["id", "profile", "offset", "plating", "span"],
+        path,
+        notes,
+    );
+}
+
+/// Writes the board's stand-alone unplated through holes.
+pub(super) fn holes(board: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+    for (i, drill) in board.drills.iter().enumerate() {
+        let path = format!("{bp}/drills/{i}");
+        let Some((center, element)) = hole(drill, 0.0, false) else {
+            loss(notes, &path);
+            continue;
+        };
+        let at = Point::new(drill.offset.x + center.x, drill.offset.y + center.y);
+        push_hole(element, drill, at, &path, out, notes);
+    }
+}
+
+/// Writes a pad that is only unplated through holes, with no copper on any layer it names.
+/// Returns false, and writes nothing, for any other pad.
+pub(super) fn copperless_pad(
+    copper: &Copper,
+    pad: &Pad,
+    place: &Placement,
+    (owner, path): (&str, &str),
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+) -> bool {
+    let mut stated = pad
+        .padstack
+        .layers
+        .iter()
+        .filter(|(id, _)| copper.is_copper(id))
+        .map(|(_, shape)| shape)
+        .peekable();
+    if stated.peek().is_none() || !stated.all(|s| *s == LayerShape::NoCopper) {
+        return false;
+    }
+    let flip = place.side == Side::Bottom;
+    let turn = place.rotation + if flip { -pad.rotation } else { pad.rotation };
+    let shapes: Option<Vec<_>> = pad.drills.iter().map(|d| hole(d, turn, flip)).collect();
+    let Some(shapes) = shapes.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let (sn, cs) = pad.rotation.to_radians().sin_cos();
+    for (i, (drill, (center, mut element))) in pad.drills.iter().zip(shapes).enumerate() {
+        let (x, y) = (drill.offset.x + center.x, drill.offset.y + center.y);
+        let local = Point::new(
+            pad.position.x + x * cs - y * sn,
+            pad.position.y + x * sn + y * cs,
+        );
+        element["pcb_component_id"] = json!(owner);
+        let at = transform(local, place);
+        push_hole(
+            element,
+            drill,
+            at,
+            &format!("{path}/drills/{i}"),
+            out,
+            notes,
+        );
+    }
+    loss(notes, &format!("{path}/padstack"));
+    extras(
+        &serialized(pad),
+        &["position", "rotation", "padstack", "drills"],
+        path,
+        notes,
+    );
+    true
+}

@@ -331,15 +331,21 @@ impl Trip {
         stack.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// The stack when the KiCad writer names its layers: two or four of them, outer faces last
-    /// and first. Empty otherwise.
-    fn kicad_stack(&self) -> Vec<usize> {
+    /// The stack when it runs from the top face to the bottom face. Empty otherwise.
+    fn faced_stack(&self) -> Vec<usize> {
         let stack = self.stack();
         let side = |i: Option<&usize>| i.and_then(|i| self.source.layers[*i].side);
-        if matches!(stack.len(), 2 | 4)
-            && side(stack.first()) == Some(Side::Top)
-            && side(stack.last()) == Some(Side::Bottom)
-        {
+        if side(stack.first()) == Some(Side::Top) && side(stack.last()) == Some(Side::Bottom) {
+            stack
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The stack when the KiCad writer names its layers: two or four of them. Empty otherwise.
+    fn kicad_stack(&self) -> Vec<usize> {
+        let stack = self.faced_stack();
+        if matches!(stack.len(), 2 | 4) {
             stack
         } else {
             Vec::new()
@@ -359,7 +365,13 @@ impl Trip {
                 .map(|rank| format!("In{rank}.Cu")),
             (Target::Circuit, Some(Side::Top)) => Some("top".into()),
             (Target::Circuit, Some(Side::Bottom)) => Some("bottom".into()),
-            (Target::Circuit, None) => None,
+            // Circuit JSON names eight inner layers.
+            (Target::Circuit, None) => self
+                .faced_stack()
+                .iter()
+                .position(|i| *i == layer)
+                .filter(|rank| *rank <= 8)
+                .map(|rank| format!("inner{rank}")),
         }
     }
 
@@ -682,7 +694,13 @@ impl Trip {
             > 1;
         let circuit = self.target == Target::Circuit;
         let expected_net = net.as_ref().filter(|_| !circuit);
-        let same_face = |back: Option<Side>| back == on.side && (all || back.is_some());
+        let same_layer = |back: usize| {
+            if all {
+                self.back.layers[back].side.is_none()
+            } else {
+                self.on_layer(*layer, back)
+            }
+        };
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
@@ -708,7 +726,7 @@ impl Trip {
                 n.as_ref() == expected_net
                     && more.is_empty()
                     && other.is_none()
-                    && same_face(self.back.layers[*l].side)
+                    && same_layer(*l)
                     && close(*p, *at)
                     && got.0 == expected.0
                     && near(got.1, expected.1)
@@ -759,7 +777,7 @@ impl Trip {
             layer,
             contour,
             holes,
-            ..
+            net,
         } = item
         else {
             return;
@@ -770,23 +788,27 @@ impl Trip {
             return;
         }
         let found = take(left, |b| {
-            matches!(b, CopperItem::Region { layer: l, contour: c, holes: h, .. }
-                if self.on_layer(*layer, *l)
-                    && holes.is_empty()
-                    && h.is_empty()
-                    && same_contour(contour, c))
+            let CopperItem::Region {
+                layer: l,
+                contour: c,
+                holes: h,
+                net: n,
+            } = b
+            else {
+                return false;
+            };
+            let mut others: Vec<&Contour> = h.iter().collect();
+            self.on_layer(*layer, *l)
+                && n == net
+                && same_contour(contour, c)
+                && holes
+                    .iter()
+                    .all(|hole| take(&mut others, |other| same_contour(hole, other)))
+                && others.is_empty()
         });
-        let straight = contour
-            .segments
-            .iter()
-            .all(|s| matches!(s, Segment::Line { .. }));
-        let in_envelope = self.target_layer(*layer).is_some()
-            && holes.is_empty()
-            && straight
-            && contour.segments.len() >= 3;
-        self.settle(found, in_envelope, &path, item);
+        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
         assert!(
-            !found || self.is_lost(&format!("{path}/net")),
+            net.is_some() || self.is_lost(&format!("{path}/net")),
             "{}: {path}/net",
             self.label
         );
