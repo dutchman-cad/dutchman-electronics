@@ -270,14 +270,13 @@ fn only_a_current_fill_is_saved() {
         assert_areas(&text, "filled_polygon", &[300.0]);
         assert!(dropped(&encoded, "zones/plain/fill"));
     }
-    // One curved piece keeps the whole fill of that layer out.
+    // One piece outside the envelope keeps the whole fill of that layer out.
     let mut value = only("zones");
     let fill = &mut value["boards"]["b1"]["zones"]["plain"]["fill"];
     fill["engine"] = json!("example-fill");
-    fill["regions"]["bot_cu"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"outer":[{"curve":{"type":"circle","center":{"x":20,"y":15},"radius":2}}]}));
+    fill["regions"]["bot_cu"].as_array_mut().unwrap().push(
+        json!({"outer":[{"curve":{"type":"ellipse","center":{"x":20,"y":15},"rx":2,"ry":1}}]}),
+    );
     let (text, encoded) = write(&value);
     assert_areas(&text, "filled_polygon", &[300.0]);
     assert!(dropped(&encoded, "zones/plain/fill/regions/bot_cu"));
@@ -397,10 +396,11 @@ fn a_copper_region_with_holes_keeps_its_exact_area() {
     assert_areas(&text, "gr_poly", &[73.0]);
     assert!(!text.contains("(layer \"F.Cu\") (net"));
     assert!(dropped(&encoded, "copper_regions/ell/net"));
-    // A round hole has no exact straight form, so the region is left out with a note.
+    // An elliptical hole has no exact form, so the region is left out with a note.
     let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
-    ell["regions"][0]["holes"] =
-        json!([[{"curve":{"type":"circle","center":{"x":35,"y":24},"radius":1},"reversed":true}]]);
+    ell["regions"][0]["holes"] = json!([[
+        {"curve":{"type":"ellipse","center":{"x":35,"y":24},"rx":2,"ry":1},"reversed":true}
+    ]]);
     let (text, encoded) = write(&value);
     assert!(!text.contains("(gr_poly "));
     assert!(dropped(&encoded, "copper_regions/ell/regions/0"));
@@ -436,4 +436,416 @@ fn the_budgets_bound_the_areas() {
         ..Budget::default()
     };
     assert!(encode(&doc, &budget, false).is_err());
+}
+
+// ----- circular arcs with holes -----
+
+type Xy = (f64, f64);
+/// The start, the middle when it is an arc, and the end of one written edge.
+type Edge = (Xy, Option<Xy>, Xy);
+
+fn apart(a: Xy, b: Xy) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// Every `(token ... (pts ...))` as closed edges, with Y up again.
+fn rings(text: &str, token: &str) -> Vec<Vec<Edge>> {
+    text.split(&format!("({token} "))
+        .skip(1)
+        .map(|part| {
+            let list = part.split("(pts").nth(1).unwrap();
+            let mut depth = 1;
+            let end = list
+                .find(|c: char| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    depth == 0
+                })
+                .unwrap();
+            let words: Vec<&str> = list[..end]
+                .split([' ', '(', ')'])
+                .filter(|w| !w.is_empty())
+                .collect();
+            let xy = |i: usize| -> Xy {
+                (
+                    words[i].parse().unwrap(),
+                    -words[i + 1].parse::<f64>().unwrap(),
+                )
+            };
+            let mut pieces: Vec<Edge> = Vec::new();
+            let mut i = 0;
+            while i < words.len() {
+                if words[i] == "xy" {
+                    pieces.push((xy(i + 1), None, xy(i + 1)));
+                    i += 3;
+                } else {
+                    let names = [words[i], words[i + 1], words[i + 4], words[i + 7]];
+                    assert_eq!(names, ["arc", "start", "mid", "end"]);
+                    pieces.push((xy(i + 2), Some(xy(i + 5)), xy(i + 8)));
+                    i += 10;
+                }
+            }
+            let next = pieces.iter().cycle().skip(1);
+            let mut edges = Vec::new();
+            for (piece, next) in pieces.iter().zip(next) {
+                if piece.1.is_some() {
+                    edges.push(*piece);
+                }
+                if piece.2 != next.0 {
+                    edges.push((piece.2, None, next.0));
+                }
+            }
+            edges
+        })
+        .collect()
+}
+
+/// The center of the circle through three points.
+fn center((a, b, c): (Xy, Xy, Xy)) -> Xy {
+    let (bx, by, cx, cy) = (b.0 - a.0, b.1 - a.1, c.0 - a.0, c.1 - a.1);
+    let d = 2.0 * (bx * cy - by * cx);
+    let (b2, c2) = (bx * bx + by * by, cx * cx + cy * cy);
+    (a.0 + (cy * b2 - by * c2) / d, a.1 + (bx * c2 - cx * b2) / d)
+}
+
+/// The exact area inside a ring: the polygon of its corners, and the slice between each arc and
+/// its chord.
+fn ring_area(ring: &[Edge]) -> f64 {
+    ring.iter()
+        .map(|(a, mid, b)| {
+            let chord = (a.0 * b.1 - b.0 * a.1) / 2.0;
+            let slice = mid.map_or(0.0, |m| {
+                let c = center((*a, m, *b));
+                let r = apart(c, *a);
+                let half = 2.0 * (apart(*a, m) / (2.0 * r)).asin();
+                let side = (m.0 - a.0) * (b.1 - a.1) - (m.1 - a.1) * (b.0 - a.0);
+                (r * r / 2.0 * (2.0 * half - (2.0 * half).sin())).copysign(side)
+            });
+            chord + slice
+        })
+        .sum::<f64>()
+        .abs()
+}
+
+fn arc(center: [f64; 2], radius: f64, start: f64, sweep: f64) -> Value {
+    json!({"curve":{"type":"arc","center":{"x":center[0],"y":center[1]},"radius":radius,
+        "start_angle":start,"sweep":sweep}})
+}
+
+fn round(center: [f64; 2], radius: f64, reversed: bool) -> Value {
+    json!([{"curve":{"type":"circle","center":{"x":center[0],"y":center[1]},"radius":radius},
+        "reversed":reversed}])
+}
+
+/// The 10 by 8 rectangle from (30, 20) to (40, 28), counterclockwise.
+fn plate() -> Value {
+    contour(&[[30.0, 20.0], [40.0, 20.0], [40.0, 28.0], [30.0, 28.0]])
+}
+
+/// The example with one copper region of this shape on top copper, on net GND.
+fn region(outer: Value, holes: Value) -> Value {
+    let mut value = only("copper_regions");
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    ell["net"] = json!({"state":"net","id":"n_gnd"});
+    ell["regions"] = json!([{"outer":outer,"holes":holes}]);
+    value
+}
+
+/// Writes one region and checks its layer, net, exact area, and notes.
+fn one_ring(outer: Value, holes: Value, area: f64) -> Vec<Edge> {
+    let (text, encoded) = write(&region(outer, holes));
+    assert!(text
+        .contains("(stroke (width 0) (type default)) (fill yes) (layer \"F.Cu\") (net \"GND\"))"));
+    assert!(!dropped(&encoded, "copper_regions/ell/regions/0"));
+    assert!(flattened(&encoded, "copper_regions/ell/regions/0/holes"));
+    let mut found = rings(&text, "gr_poly");
+    assert_eq!(found.len(), 1);
+    let got = ring_area(&found[0]);
+    assert!((got - area).abs() < 0.001, "{got} is not {area}");
+    found.remove(0)
+}
+
+fn has_line(ring: &[Edge], a: Xy, b: Xy) -> bool {
+    ring.iter()
+        .any(|e| e.1.is_none() && apart(e.0, a) < 1e-6 && apart(e.2, b) < 1e-6)
+}
+
+/// The bridge is there in both directions, so it covers no area.
+fn assert_bridge(ring: &[Edge], from: Xy, to: Xy) {
+    assert!(has_line(ring, from, to), "{from:?} to {to:?}: {ring:?}");
+    assert!(has_line(ring, to, from), "{to:?} to {from:?}: {ring:?}");
+}
+
+fn arcs(ring: &[Edge]) -> Vec<Edge> {
+    ring.iter().filter(|e| e.1.is_some()).copied().collect()
+}
+
+#[test]
+fn a_round_hole_is_two_half_circles() {
+    use std::f64::consts::PI;
+    // 10 by 8, less a disc of radius 1.
+    let ring = one_ring(plate(), json!([round([35.0, 24.0], 1.0, true)]), 80.0 - PI);
+    assert_bridge(&ring, (30.0, 24.0), (34.0, 24.0));
+    let halves = arcs(&ring);
+    assert_eq!(halves.len(), 2);
+    assert!(apart(halves[0].0, (34.0, 24.0)) < 1e-9);
+    assert!(apart(halves[0].1.unwrap(), (35.0, 25.0)) < 1e-9);
+    assert!(apart(halves[0].2, (36.0, 24.0)) < 1e-9);
+    assert!(apart(halves[1].1.unwrap(), (35.0, 23.0)) < 1e-9);
+    assert!(apart(halves[1].2, (34.0, 24.0)) < 1e-9);
+}
+
+#[test]
+fn a_rounded_edge_keeps_round_and_straight_holes() {
+    use std::f64::consts::PI;
+    // The right side is a half disc of radius 4: 10 by 8, plus 8 pi, less pi, less 2 by 2.
+    let outer = json!([
+        line([30.0, 20.0], [40.0, 20.0]),
+        arc([40.0, 24.0], 4.0, -90.0, 180.0),
+        line([40.0, 28.0], [30.0, 28.0]),
+        line([30.0, 28.0], [30.0, 20.0]),
+    ]);
+    let holes = json!([round([40.0, 24.0], 1.0, true), hole(32.0, 22.0, 34.0, 24.0)]);
+    let ring = one_ring(outer, holes, 76.0 + 7.0 * PI);
+    // The round hole joins the corner of the straight one, which joins the left side.
+    assert_bridge(&ring, (30.0, 22.0), (32.0, 22.0));
+    assert_bridge(&ring, (34.0, 24.0), (39.0, 24.0));
+    assert_eq!(arcs(&ring).len(), 3);
+}
+
+#[test]
+fn a_bridge_splits_the_arc_it_meets() {
+    use std::f64::consts::PI;
+    // The left side is a half disc of radius 4 about (34, 24): 6 by 8, plus 8 pi, less 2 by 2.
+    let outer = json!([
+        line([34.0, 20.0], [40.0, 20.0]),
+        line([40.0, 20.0], [40.0, 28.0]),
+        line([40.0, 28.0], [34.0, 28.0]),
+        arc([34.0, 24.0], 4.0, 90.0, 180.0),
+    ]);
+    let ring = one_ring(
+        outer,
+        json!([hole(35.0, 25.0, 37.0, 27.0)]),
+        44.0 + 8.0 * PI,
+    );
+    // The bridge at Y 25 is 1 above the center, so it ends at 34 - sqrt(16 - 1).
+    let to = (34.0 - 15f64.sqrt(), 25.0);
+    assert_bridge(&ring, to, (35.0, 25.0));
+    let parts = arcs(&ring);
+    assert_eq!(parts.len(), 2);
+    assert!(apart(parts[0].0, (34.0, 28.0)) < 1e-9);
+    assert_eq!(parts[0].2, to);
+    assert_eq!(parts[1].0, to);
+    assert!(apart(parts[1].2, (34.0, 20.0)) < 1e-9);
+    for (a, mid, b) in parts {
+        for p in [a, mid.unwrap(), b] {
+            assert!((apart(p, (34.0, 24.0)) - 4.0).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn round_holes_in_a_row_are_bridged_to_each_other() {
+    use std::f64::consts::PI;
+    let holes = json!([
+        round([37.0, 24.0], 1.0, true),
+        round([33.0, 24.0], 1.0, true)
+    ]);
+    let ring = one_ring(plate(), holes, 80.0 - 2.0 * PI);
+    assert_bridge(&ring, (30.0, 24.0), (32.0, 24.0));
+    assert_bridge(&ring, (34.0, 24.0), (36.0, 24.0));
+    assert_eq!(arcs(&ring).len(), 4);
+}
+
+#[test]
+fn a_bridge_may_graze_a_round_hole() {
+    use std::f64::consts::PI;
+    // The square's lower left corner is level with the top of the disc, where the bridge ends.
+    let holes = json!([round([33.0, 22.0], 1.0, true), hole(36.0, 23.0, 38.0, 25.0)]);
+    let ring = one_ring(plate(), holes, 76.0 - PI);
+    assert_bridge(&ring, (33.0, 23.0), (36.0, 23.0));
+    assert_eq!(arcs(&ring).len(), 3);
+}
+
+#[test]
+fn a_hole_with_a_long_arc_starts_at_its_leftmost_point() {
+    use std::f64::consts::PI;
+    // Three quarters of a disc of radius 2, stored as a reversed counterclockwise arc.
+    let mut long = arc([35.0, 24.0], 2.0, 0.0, 270.0);
+    long["reversed"] = json!(true);
+    let holes = json!([[
+        line([35.0, 24.0], [35.0, 22.0]),
+        long,
+        line([37.0, 24.0], [35.0, 24.0]),
+    ]]);
+    let ring = one_ring(plate(), holes, 80.0 - 3.0 * PI);
+    assert_bridge(&ring, (30.0, 24.0), (33.0, 24.0));
+    // Two equal parts, one of them split again at the leftmost point.
+    assert_eq!(arcs(&ring).len(), 3);
+}
+
+#[test]
+fn round_contours_that_touch_or_cross_are_left_out() {
+    for (outer, holes) in [
+        // Touching the left side, crossing it, and touching the top.
+        (plate(), json!([round([31.0, 24.0], 1.0, true)])),
+        (plate(), json!([round([30.5, 24.0], 1.0, true)])),
+        (plate(), json!([round([35.0, 27.0], 1.0, true)])),
+        // Two discs that touch, two that cross, and one inside the other.
+        (
+            plate(),
+            json!([
+                round([33.0, 24.0], 1.0, true),
+                round([35.0, 24.0], 1.0, true)
+            ]),
+        ),
+        (
+            plate(),
+            json!([
+                round([33.0, 24.0], 1.0, true),
+                round([34.0, 24.5], 1.0, true)
+            ]),
+        ),
+        (
+            plate(),
+            json!([
+                round([35.0, 24.0], 2.0, true),
+                round([35.0, 24.0], 1.0, true)
+            ]),
+        ),
+        // A disc that touches its round boundary from inside, and a corner on a disc.
+        (
+            round([35.0, 24.0], 4.0, false),
+            json!([round([35.0, 27.0], 1.0, true)]),
+        ),
+        (
+            plate(),
+            json!([round([33.0, 24.0], 1.0, true), hole(34.0, 24.0, 36.0, 26.0)]),
+        ),
+    ] {
+        let (text, encoded) = write(&region(outer.clone(), holes.clone()));
+        assert!(!text.contains("(gr_poly "), "{holes}");
+        assert!(dropped(&encoded, "copper_regions/ell/regions/0"), "{holes}");
+        // The same shape as a zone boundary leaves the zone out.
+        let mut value = only("zones");
+        value["boards"]["b1"]["zones"]["plain"]["boundary"] =
+            json!([{"outer":outer,"holes":holes}]);
+        let (_, encoded) = write(&value);
+        assert!(dropped(&encoded, "zones/plain"), "{holes}");
+    }
+}
+
+/// The largest distance the note at this path states, in millimeters.
+fn stated_deviation(encoded: &Encoded, path: &str) -> f64 {
+    let path = format!("/boards/b1/{path}");
+    let note = encoded
+        .notes
+        .iter()
+        .find(|n| {
+            n.code == "target.intent_flattened"
+                && n.field_paths.contains(&path)
+                && n.message.contains("chords")
+        })
+        .unwrap();
+    let words: Vec<&str> = note.message.split(' ').collect();
+    let unit = words.iter().position(|w| *w == "mm").unwrap();
+    words[unit - 1].parse().unwrap()
+}
+
+/// Every edge near a circle is a chord with both ends on it, as close to it as stated.
+fn assert_chords(ring: &[Edge], center: Xy, radius: f64, stated: f64) {
+    let chords: Vec<_> = ring
+        .iter()
+        .filter(|e| {
+            [e.0, e.2]
+                .iter()
+                .all(|p| (apart(*p, center) - radius).abs() < 1e-9)
+        })
+        .collect();
+    assert!(chords.len() >= 8);
+    let mut largest = 0f64;
+    for (a, mid, b) in chords {
+        assert!(mid.is_none());
+        let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        largest = largest.max(radius - apart(middle, center));
+    }
+    assert!(largest <= stated, "{largest} is more than {stated}");
+    assert!(stated - largest < 2e-6, "{largest} is less than {stated}");
+    assert!(stated < 0.001);
+}
+
+#[test]
+fn a_round_clearance_in_a_fill_is_written_as_chords() {
+    use std::f64::consts::PI;
+    let mut value = only("zones");
+    let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+    zones.remove("with_hole");
+    zones["plain"]["fill"]["regions"]["bot_cu"][0]["holes"] =
+        json!([round([25.0, 15.0], 0.5, true)]);
+    let (text, encoded) = write(&value);
+    assert!(text.contains("(zone (net \"GND\") (layer \"B.Cu\")"));
+    assert!(text.contains("(filled_polygon (layer \"B.Cu\") (pts"));
+    assert!(!text.contains("(arc "));
+    // 40 by 20, less a disc of radius 0.5.
+    let fill = &rings(&text, "filled_polygon")[0];
+    let got = ring_area(fill);
+    assert!((got - (800.0 - PI / 4.0)).abs() < 0.001, "{got}");
+    assert_bridge(fill, (5.0, 15.0), (24.5, 15.0));
+    let path = "zones/plain/fill/regions/bot_cu";
+    assert!(!dropped(&encoded, path));
+    assert_chords(fill, (25.0, 15.0), 0.5, stated_deviation(&encoded, path));
+    // The straight boundary is exact and has no such note.
+    assert_areas(&text, "polygon", &[800.0]);
+    assert!(!flattened(&encoded, "zones/plain/boundary/0"));
+}
+
+#[test]
+fn round_zone_boundaries_and_keepouts_are_written_as_chords() {
+    use std::f64::consts::PI;
+    let mut value = example();
+    let board = &mut value["boards"]["b1"];
+    board["copper_regions"] = json!({});
+    board["zones"].as_object_mut().unwrap().remove("with_hole");
+    let plain = board["zones"]["plain"].as_object_mut().unwrap();
+    plain.remove("fill");
+    plain["boundary"] = json!([{"outer":round([15.0, 15.0], 1.0, false)}]);
+    // 6 by 6, less a disc of radius 1.
+    board["keepouts"]["quiet"]["regions"][0]["holes"] = json!([round([33.0, 21.0], 1.0, true)]);
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("(arc "));
+    let found = rings(&text, "polygon");
+    assert_eq!(found.len(), 2);
+    for (ring, area, center, path) in [
+        (&found[0], PI, (15.0, 15.0), "zones/plain/boundary/0"),
+        (
+            &found[1],
+            36.0 - PI,
+            (33.0, 21.0),
+            "keepouts/quiet/regions/0",
+        ),
+    ] {
+        let got = ring_area(ring);
+        assert!((got - area).abs() < 0.001, "{got} is not {area}");
+        assert_chords(ring, center, 1.0, stated_deviation(&encoded, path));
+    }
+    assert!(flattened(&encoded, "keepouts/quiet/regions/0/holes"));
+}
+
+#[test]
+fn the_work_budget_bounds_the_chords() {
+    let budget = Budget {
+        max_work_units: 40_000,
+        ..Budget::default()
+    };
+    // Only the number of chords grows with the radius.
+    for (radius, fits) in [(1.0, true), (90_000.0, false)] {
+        let mut value = only("zones");
+        let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+        zones.remove("with_hole");
+        let plain = zones["plain"].as_object_mut().unwrap();
+        plain.remove("fill");
+        plain["boundary"] = json!([{"outer":round([25.0, 15.0], radius, false)}]);
+        let doc: Document = serde_json::from_value(value).unwrap();
+        assert!(encode(&doc, &Budget::default(), false).is_ok());
+        assert_eq!(encode(&doc, &budget, false).is_ok(), fits, "{radius}");
+    }
 }

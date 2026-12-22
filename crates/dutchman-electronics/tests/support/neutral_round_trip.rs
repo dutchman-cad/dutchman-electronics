@@ -193,16 +193,23 @@ fn samples(c: &Contour) -> Vec<Point> {
     out
 }
 
-/// The area inside a contour and the length of its edge. An arc counts as sixteen chords.
+/// The exact area inside a contour and the length of its edge.
 fn area_and_edge(c: &Contour) -> (f64, f64) {
-    let points = samples(c);
-    let next = points.iter().cycle().skip(1);
-    let (twice, edge) = points
-        .iter()
-        .zip(next)
-        .fold((0.0, 0.0), |(twice, edge), (a, b)| {
-            (twice + a.x * b.y - b.x * a.y, edge + distance(*a, *b))
-        });
+    let (twice, edge) = c.segments.iter().fold((0.0, 0.0), |(twice, edge), s| {
+        let (more, length) = match s {
+            Segment::Line { from, to } => (from.x * to.y - to.x * from.y, distance(*from, *to)),
+            Segment::Arc { center, radius, .. } => {
+                let (start, sweep) = turn_of(s);
+                let a = on_circle(*center, *radius, start);
+                let b = on_circle(*center, *radius, start + sweep);
+                let turn = sweep.to_radians();
+                let sector = radius * radius * turn;
+                let moved = center.x * (b.y - a.y) - center.y * (b.x - a.x);
+                (sector + moved, radius * turn.abs())
+            }
+        };
+        (twice + more, edge + length)
+    });
     (f64::abs(twice / 2.0), edge)
 }
 
@@ -792,7 +799,7 @@ impl Trip {
         );
     }
 
-    /// A region is one filled KiCad shape. Straight holes join its edge through zero-width
+    /// A region is one filled KiCad shape. Holes join its edge through zero-width
     /// bridges, so the shape must follow every contour and cover exactly the same area.
     fn kicad_region(
         &self,
@@ -829,21 +836,12 @@ impl Trip {
             }) && (covered - own_area).abs() <= edge * TOLERANCE
         });
         let written = self.target_layer(layer).is_some();
-        let straight = std::iter::once(contour)
-            .chain(holes)
-            .flat_map(|c| &c.segments)
-            .all(|s| matches!(s, Segment::Line { .. }));
-        if found || (written && (holes.is_empty() || straight)) {
+        if found || written {
             assert!(found, "{}: {path} did not come back", self.label);
             return;
         }
-        // A layer without a KiCad name loses the region; curved holes lose its one shape.
-        let lost = if written {
-            format!("{path}/regions/0")
-        } else {
-            path.to_string()
-        };
-        assert!(self.is_lost(&lost), "{}: {lost}", self.label);
+        // A layer without a KiCad name loses the region.
+        assert!(self.is_lost(path), "{}: {path}", self.label);
     }
 
     /// Graphics, mask openings, and texts are outside the compared geometry. Each must still
