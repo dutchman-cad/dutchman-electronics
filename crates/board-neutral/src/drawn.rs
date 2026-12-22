@@ -1,4 +1,4 @@
-//! Drilled pads that a format draws once on each copper layer, as IPC-2581 does.
+//! Drilled pads that a format draws once on each copper layer, as ODB++ and IPC-2581 do.
 //!
 //! Each drawing repeats the hole. The document has one pad with one drill, and that pad has the
 //! shape that each layer draws.

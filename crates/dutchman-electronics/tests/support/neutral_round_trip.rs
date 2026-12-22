@@ -43,6 +43,9 @@ pub struct Trip {
     pub notes: Vec<Note>,
     /// The copper regions of the neutral document, by object ID.
     regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
+    /// Source items that an earlier item stands for, by index. Only the ODB++ test fills it,
+    /// after it has compared each of them with that item.
+    pub joined: BTreeSet<usize>,
 }
 
 /// Every file under a folder whose name ends in `ending`, in any case, by path.
@@ -165,6 +168,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
                 (id.clone(), c.regions.iter().map(area).collect())
             })
             .collect(),
+        joined: BTreeSet::new(),
         source: read.board,
         back,
         label,
@@ -787,7 +791,7 @@ impl Trip {
         // A pad without a component is carried by a generated one, and a note says so.
         for (i, item) in self.source.copper.iter().enumerate() {
             let pad = matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. });
-            if pad && self.owner(item).is_none() {
+            if pad && self.owner(item).is_none() && !self.joined.contains(&i) {
                 let carrier = format!("loose-pad-{i}");
                 assert!(
                     take(&mut left, |b| b.designator == carrier),
@@ -803,7 +807,11 @@ impl Trip {
         let mut left = self.back.copper.clone();
         // Arcs come last: a target may hold one as many short tracks.
         let arc = |c: &CopperItem| matches!(c, CopperItem::TrackArc { .. });
-        let items = || self.source.copper.iter().enumerate();
+        let (copper, joined) = (&self.source.copper, &self.joined);
+        let items = || {
+            let all = copper.iter().enumerate();
+            all.filter(move |(i, _)| !joined.contains(i))
+        };
         for (i, item) in items()
             .filter(|(_, c)| !arc(c))
             .chain(items().filter(|(_, c)| arc(c)))
