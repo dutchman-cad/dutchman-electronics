@@ -3284,7 +3284,7 @@
           ]
         },
         "number": {
-          "description": "The pad number or pin name; absent when the source does not supply it.",
+          "description": "The pad number or pin name. An empty string states that the pad has no number;\nabsent means unknown, because the source does not supply it.",
           "type": [
             "string",
             "null"
