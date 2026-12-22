@@ -100,7 +100,9 @@ all listed layers and cannot say that a ring is absent, so a `target.intent_flat
 Each region is a filled polygon with its net on its inner layer, on a four-layer stack. Holes
 join the edge through zero-width bridges, and arcs stay exact, so the covered area is the same.
 A `target.intent_flattened` note reports the bridges. A plane is not a zone, because the source
-gives us final copper. See [the writer](kicad-writer.md).
+gives us final copper. KiCad 10.0.9 counts a filled shape as connected copper, so the plane joins
+its pads and vias [without being a zone](kicad-writer.md#copper-that-kicad-joins). See
+[the writer](kicad-writer.md).
 
 Vias and plated pads are written so that KiCad draws no ring on a plane. A plane that reaches a
 hole joins it without one. We ran KiCad

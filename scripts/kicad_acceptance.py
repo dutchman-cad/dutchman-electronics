@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Check our written KiCad boards with KiCad itself. Uses only the standard library.
 
-  kicad_acceptance.py CONVERTED_DIR OUT_DIR [--kicad-cli kicad-cli] [--jobs N]
+  kicad_acceptance.py CONVERTED_DIR OUT_DIR [--kicad-cli kicad-cli] [--kicad-python python3]
+                      [--jobs N]
 
 CONVERTED_DIR holds NAME.kicad_pcb, NAME.neutral.json, and NAME.notes.json for each board, as
 the example `board_to_targets` of crates/board-neutral writes them. We run kicad-cli on every
-board and compare what it says with the neutral document. OUT_DIR gets kicad-acceptance.json
-and kicad-acceptance.md. docs/neutral-format/kicad-acceptance.md explains each cell.
+board, ask KiCad's Python module what it joins, and compare what both say with the neutral
+document. OUT_DIR gets kicad-acceptance.json and kicad-acceptance.md.
+docs/neutral-format/kicad-acceptance.md explains each cell.
 
 Exit code: 0 when KiCad loaded every board (wrong cells are results, not failures), 1 when it
 could not load one, 2 when the check itself broke.
@@ -25,7 +27,7 @@ import tempfile
 import threading
 
 COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'tracks', 'vias', 'pads', 'zones', 'texts',
-           'drawings', 'notes')
+           'drawings', 'connections', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
@@ -38,8 +40,33 @@ NO_NET = 'N/C'
 COMMAND_TIMEOUT = 300
 # Rounding of decimal numbers in binary must not fail a comparison at exactly the tolerance.
 ROUNDING = 1e-9
+# Asks KiCad's own Python module for the connections each net still needs. KiCad's report stops at
+# 499 of them, so we count the groups of joined items.
+COUNT = '''
+import collections, json, sys
+import pcbnew
+board = pcbnew.LoadBoard(sys.argv[1])
+board.BuildConnectivity()
+data = board.GetConnectivity()
+data.RecalculateRatsnest()
+items = [pad for part in board.GetFootprints() for pad in part.Pads()]
+items += list(board.GetTracks()) + list(board.Zones())
+items += [drawing for drawing in board.GetDrawings()
+          if drawing.IsOnCopperLayer() and hasattr(drawing, 'GetNetname')]
+seen, groups = set(), collections.Counter()
+for item in items:
+    net = item.GetNetname()
+    if net and item.m_Uuid.AsString() not in seen:
+        seen.add(item.m_Uuid.AsString())
+        seen.update(other.m_Uuid.AsString() for other in data.GetConnectedItems(item))
+        groups[net] += 1
+print('OPEN', json.dumps({'total': data.GetUnconnectedCount(False),
+                          'nets': {net: count - 1 for net, count in groups.items()}}))
+'''
 # A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
 HOLE_TOUCH = 0.0005
+# The farthest a chord may lie from its arc where we ask what touches what, millimeters.
+CHORD_ERROR = 0.0002
 
 
 class ParseError(ValueError):
@@ -237,6 +264,15 @@ def zone_nets(board):
 
 # --- Filled copper ------------------------------------------------------------------------------
 
+def chord_count(radius, sweep):
+    """How many chords keep an arc within `CHORD_ERROR` of its curve, at least 16."""
+    if radius <= CHORD_ERROR:
+        return 16
+    # The angle of a chord that lies `CHORD_ERROR` from its arc, for a small one.
+    step = math.sqrt(8 * CHORD_ERROR / radius)
+    return max(16, min(4096, math.ceil(abs(sweep) / step)))
+
+
 class Outline:
     """Closed contours of lines and arcs: their signed area, length, corners, and bounds."""
 
@@ -259,7 +295,8 @@ class Outline:
             return (center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle))
         a, b = at(start), at(start + sweep)
         self.line(a, b)
-        points = [at(start + sweep * i / 16) for i in range(17)]
+        count = chord_count(radius, sweep)
+        points = [at(start + sweep * i / count) for i in range(count + 1)]
         self.chords[-1:] = zip(points, points[1:])
         self.area += radius * radius * (sweep - math.sin(sweep)) / 2
         self.length += radius * abs(sweep) - math.dist(a, b)
@@ -275,7 +312,8 @@ class Outline:
         self.area += math.pi * radius * radius
         self.length += 2 * math.pi * radius
         self.edge += [(x + radius, y), (x, y + radius), (x - radius, y), (x, y - radius)]
-        points = [turned(radius, 0.0, 5.625 * i) for i in range(65)]
+        count = chord_count(radius, 2 * math.pi)
+        points = [turned(radius, 0.0, 360 / count * i) for i in range(count + 1)]
         points = [(x + dx, y + dy) for dx, dy in points]
         self.chords += zip(points, points[1:])
 
@@ -1812,28 +1850,310 @@ def compare_zones(board_id, board, nets, shapes, losses):
     return cell
 
 
+# --- What touches what --------------------------------------------------------------------------
+
+class Shape:
+    """Copper on one layer: chords with half a width around them (a track, a disc, or a slot), or
+    the area that closed chords enclose."""
+
+    CELL = 1.0
+
+    def __init__(self, chords, radius=0.0, filled=False):
+        self.chords, self.radius, self.filled = chords, radius, filled
+        xs = [point[0] for chord in chords for point in chord]
+        ys = [point[1] for chord in chords for point in chord]
+        self.box = min(xs) - radius, min(ys) - radius, max(xs) + radius, max(ys) + radius
+        # One point of each contour, to find a shape that lies wholly inside another one.
+        self.starts, end = [], None
+        for a, b in chords:
+            if end is None or math.dist(a, end) > TOLERANCE:
+                self.starts.append(a)
+            end = b
+        self.cells = self.bands = None
+
+    def near_chords(self, left, bottom, right, top):
+        """The chords that may reach into a box."""
+        if len(self.chords) <= 32:
+            return self.chords
+        size = self.CELL
+        if self.cells is None:
+            self.cells = {}
+            for chord in self.chords:
+                (ax, ay), (bx, by) = chord
+                # A long chord is filed piece by piece: the box of a long diagonal is huge.
+                count = max(1, math.ceil(max(abs(bx - ax), abs(by - ay)) / size))
+                for k in range(count):
+                    xs = sorted(ax + (bx - ax) * t / count for t in (k, k + 1))
+                    ys = sorted(ay + (by - ay) * t / count for t in (k, k + 1))
+                    for i in range(math.floor(xs[0] / size), math.floor(xs[1] / size) + 1):
+                        for j in range(math.floor(ys[0] / size), math.floor(ys[1] / size) + 1):
+                            self.cells.setdefault((i, j), []).append(chord)
+        columns = range(math.floor(left / size), math.floor(right / size) + 1)
+        rows = range(math.floor(bottom / size), math.floor(top / size) + 1)
+        if len(columns) * len(rows) > len(self.chords):
+            return self.chords
+        return {chord for i in columns for j in rows for chord in self.cells.get((i, j), ())}
+
+    def contains(self, point):
+        """Whether a point lies in the area, by the crossings of a line to its right."""
+        x, y = point
+        left, bottom, right, top = self.box
+        if not (self.filled and left <= x <= right and bottom <= y <= top):
+            return False
+        size = self.CELL
+        if self.bands is None:
+            self.bands = {}
+            for chord in self.chords:
+                (_, ay), (_, by) = chord
+                for j in range(math.floor(min(ay, by) / size), math.floor(max(ay, by) / size) + 1):
+                    self.bands.setdefault(j, []).append(chord)
+        crossings = 0
+        for (ax, ay), (bx, by) in self.bands.get(math.floor(y / size), ()):
+            if (ay > y) != (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay):
+                crossings += 1
+        return crossings % 2 == 1
+
+
+def chord_distance(a, b, c, d):
+    """The distance of the chords a-b and c-d."""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    if side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0:
+        return 0.0
+    return min(segment_distance(a, c, d), segment_distance(b, c, d),
+               segment_distance(c, a, b), segment_distance(d, a, b))
+
+
+def touching(one, two):
+    """Whether two shapes on one layer are within `TOLERANCE` of each other."""
+    if len(one.chords) > len(two.chords):
+        one, two = two, one
+    reach = one.radius + two.radius + TOLERANCE + ROUNDING
+    margin = TOLERANCE + ROUNDING
+    a, b = one.box, two.box
+    if a[0] > b[2] + margin or b[0] > a[2] + margin or a[1] > b[3] + margin \
+            or b[1] > a[3] + margin:
+        return False
+    for start, end in one.chords:
+        left, right = sorted((start[0], end[0]))
+        bottom, top = sorted((start[1], end[1]))
+        if left > b[2] + reach or right < b[0] - reach or bottom > b[3] + reach \
+                or top < b[1] - reach:
+            continue
+        for other in two.near_chords(left - reach, bottom - reach, right + reach, top + reach):
+            if chord_distance(start, end, *other) <= reach:
+                return True
+    return (any(two.contains(point) for point in one.starts)
+            or any(one.contains(point) for point in two.starts))
+
+
+def outline_shape(outline):
+    """The shape of an outline. One without corners and with one center is a disc, which we keep
+    exact."""
+    if not outline.corners and len(outline.edge) == 4:
+        left, bottom, right, top = outline.bounds()
+        middle_of = (left + right) / 2, (bottom + top) / 2
+        return Shape([(middle_of, middle_of)], (right - left) / 2)
+    return Shape(outline.chords, filled=True)
+
+
+def stack_names(board):
+    """KiCad's names of the copper layers, from the top down."""
+    names = [copper_name(board, s['layer'])
+             for s in (board.get('stackup') or {}).get('strata', [])
+             if s.get('layer') and board['layers'][s['layer']]['kind'] == 'copper']
+    return names or ['F.Cu', 'B.Cu']
+
+
+def hole_shapes(board, drill, place, bottom=False):
+    """The barrel of a plated hole on each copper layer that it joins, by layer name."""
+    profile, span = drill['profile'], drill['span']
+    if drill.get('plating') == 'unplated' or profile['type'] not in ('round', 'slot', 'square'):
+        return {}
+    stack = stack_names(board)
+    if span['type'] == 'through':
+        layers = stack
+    elif span['type'] == 'layers':
+        ends = [board_layer(board, span[end], bottom) for end in ('start', 'end')]
+        if not all(end in stack for end in ends):
+            return {}
+        first, last = sorted(stack.index(end) for end in ends)
+        layers = stack[first:last + 1]
+    else:
+        return {}
+    x, y = drill.get('offset', {}).get('x', 0.0), drill.get('offset', {}).get('y', 0.0)
+    # A square hole counts as the circle inside it.
+    size, dx, dy = profile.get('diameter', profile.get('size')), 0.0, 0.0
+    if profile['type'] == 'slot':
+        size = profile['width']
+        dx, dy = turned((profile['length'] - size) / 2, 0.0, profile.get('rotation', 0.0))
+    barrel = Shape([(place(x - dx, y - dy), place(x + dx, y + dy))], size / 2)
+    return dict.fromkeys(layers, barrel)
+
+
+def holed_nodes(rings, barrels):
+    """The nodes of a pad or via. A plated hole joins its layers into one node; without one, the
+    copper of each layer stands alone. Each node is a list of (layer, shape)."""
+    joined = [item for barrel in barrels for item in barrel.items()]
+    if joined:
+        return [joined + rings]
+    layers = {}
+    for layer, shape in rings:
+        layers.setdefault(layer, []).append((layer, shape))
+    return list(layers.values())
+
+
+def source_nodes(board_id, board):
+    """The pieces of copper of each net of the document, by net name."""
+    found = {}
+
+    def add(reference, node):
+        if (reference or {}).get('state') == 'net' and node:
+            found.setdefault(board['nets'][reference['id']]['net_name'], []).append(node)
+
+    for route in board.get('routes', {}).values():
+        layer, width = copper_name(board, route['layer']), route['width'].get('width')
+        for used in route['path']:
+            pieces = curve_pieces(used)
+            if pieces is None or width is None or layer is None:
+                continue
+            line = Outline()
+            if len(pieces[0]) == 1:
+                line.line(pieces[0][0], pieces[-1][0])
+            else:
+                for piece in pieces:
+                    arc_through(line, *piece)
+            add(route.get('net'), [(layer, Shape(line.chords, width / 2))])
+    for _, component, pad_id, pad in pads(board_id, board):
+        placement = component['placement']
+        bottom = placement['side'] == 'bottom'
+
+        def place(x, y, placement=placement, pad=pad):
+            x, y = turned(x, y, pad.get('rotation', 0.0))
+            return placed(placement, x + pad['position']['x'], y + pad['position']['y'])
+
+        copper = stack_copper(board, pad['padstack'], place, bottom)
+        rings = [(layer, outline_shape(outline)) for layer, said in copper.items()
+                 for outline in said['outlines']]
+        barrels = [hole_shapes(board, drill, place, bottom) for drill in pad.get('drills', [])]
+        for node in holed_nodes(rings, barrels):
+            add(component.get('pad_nets', {}).get(pad_id), node)
+    for via in board.get('vias', {}).values():
+        def place(x, y, via=via):
+            return x + via['position']['x'], y + via['position']['y']
+
+        copper = stack_copper(board, via['padstack'], place)
+        rings = [(layer, outline_shape(outline)) for layer, said in copper.items()
+                 for outline in said['outlines']]
+        barrels = [hole_shapes(board, drill, place) for drill in via.get('drills', [])]
+        for node in holed_nodes(rings, barrels):
+            add(via.get('net'), node)
+    for _, layer_id, net, _, _, pieces in saved_copper(board_id, board):
+        layer = copper_name(board, layer_id)
+        for piece in pieces:
+            outline = neutral_outline(piece)
+            if outline is not None and outline.chords and layer is not None:
+                add(net, [(layer, Shape(outline.chords, filled=True))])
+    return found
+
+
+def open_count(nodes):
+    """How many connections a net still needs: its groups of touching copper, less one."""
+    parent = list(range(len(nodes)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    layers = {}
+    for i, node in enumerate(nodes):
+        for layer, shape in node:
+            layers.setdefault(layer, []).append((i, shape))
+    groups = len(nodes)
+    for shapes in layers.values():
+        shapes.sort(key=lambda item: item[1].box[0])
+        active = []
+        for i, shape in shapes:
+            left, bottom, _, top = shape.box
+            active = [(j, other) for j, other in active if other.box[2] >= left - 2 * TOLERANCE]
+            for j, other in active:
+                if (other.box[1] > top + 2 * TOLERANCE or other.box[3] < bottom - 2 * TOLERANCE
+                        or root(i) == root(j)):
+                    continue
+                if touching(shape, other):
+                    parent[root(i)] = root(j)
+                    groups -= 1
+            active.append((i, shape))
+    return max(groups - 1, 0)
+
+
+def source_connections(board_id, board):
+    """The connections that each net of the document still needs, by net name."""
+    return {name: open_count(nodes) for name, nodes in source_nodes(board_id, board).items()}
+
+
+def parse_count(text):
+    """What `COUNT` printed, among the messages of KiCad."""
+    for line in text.splitlines():
+        if line.startswith('OPEN '):
+            return json.loads(line.removeprefix('OPEN '))
+    raise ParseError('KiCad printed no count of its connections')
+
+
+def compare_connections(wanted, written, refilled):
+    """The open connections of each net: in the source, in the board as written, and after KiCad
+    filled its zones again. No loss note explains a difference."""
+    cell = Cell(len(wanted))
+    for counted, when in ((written, ''), (refilled, ' after a refill')):
+        total = sum(counted['nets'].values())
+        if total != counted['total']:
+            cell.wrong.append(f'KiCad counts {counted["total"]} open connections{when}, and we '
+                              f'find {total} by net')
+    for name in sorted(set(wanted) | set(written['nets']) | set(refilled['nets'])):
+        want = wanted.get(name, 0)
+        got, after = (counted['nets'].get(name, 0) for counted in (written, refilled))
+        if got != want:
+            cell.wrong.append(f'net {name}: {got} open in KiCad, {want} in the source')
+        if after != want and after != got:
+            cell.wrong.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
+                              'source')
+    return cell
+
+
 # --- Running KiCad --------------------------------------------------------------------------
 
 class KiCad:
     """Runs kicad-cli. Runs at the same time need their own settings folder each."""
 
-    def __init__(self, program, homes):
+    def __init__(self, program, homes, python=sys.executable):
         self.program = program
+        self.python = python
         self.homes = homes
         self.local = threading.local()
 
-    def run(self, *args):
+    def run(self, *args, program=None):
         if not hasattr(self.local, 'home'):
             self.local.home = tempfile.mkdtemp(dir=self.homes)
         env = {**os.environ, 'HOME': self.local.home}
         for name in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):
             env.pop(name, None)
         try:
-            return subprocess.run([self.program, *args], env=env, text=True, errors='replace',
+            return subprocess.run([program or self.program, *args], env=env, text=True,
+                                  errors='replace',
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=COMMAND_TIMEOUT)
         except subprocess.TimeoutExpired as error:
             raise KiCadError(f'no answer in {COMMAND_TIMEOUT} seconds') from error
+
+    def count(self, board):
+        """The open connections of a board file, as KiCad counts them."""
+        done = self.run('-c', COUNT, str(board), program=self.python)
+        if done.returncode != 0:
+            lines = done.stdout.strip().splitlines() or ['no message']
+            raise KiCadError(f'{lines[-1]} (exit code {done.returncode})')
+        return parse_count(done.stdout)
 
     def make(self, output, *args):
         """Runs a command that must write `output`."""
@@ -1862,6 +2182,11 @@ def check_board(kicad, name, source, work):
     report, saved = work / 'drc.json', work / 'saved' / pcb.name
     saved.parent.mkdir()
     shutil.copyfile(pcb, saved)
+    # The project file holds settings that a refill follows.
+    project = source / f'{name}.kicad_pro'
+    if project.exists():
+        for folder in (work, saved.parent):
+            shutil.copyfile(project, folder / project.name)
     try:
         kicad.make(report, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
                    '--save-board', '-o', str(report), str(saved))
@@ -1928,9 +2253,14 @@ def check_board(kicad, name, source, work):
         return compare_drawings(neutral_drawings(board_id, board),
                                 file_drawings(kept, own_items(board, 'graphics')), losses)
 
+    def connections():
+        return compare_connections(source_connections(board_id, board), kicad.count(pcb),
+                                   kicad.count(saved))
+
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
-                            ('zones', zones), ('texts', texts), ('drawings', drawings)):
+                            ('zones', zones), ('texts', texts), ('drawings', drawings),
+                            ('connections', connections)):
         try:
             cell = compare()
         except KiCadError as error:
@@ -1981,6 +2311,7 @@ def main():
     parser.add_argument('converted', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--kicad-cli', default='kicad-cli')
+    parser.add_argument('--kicad-python', default=sys.executable)
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     names = sorted(path.name.removesuffix('.kicad_pcb')
@@ -1992,7 +2323,7 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         (scratch / 'homes').mkdir()
-        kicad = KiCad(args.kicad_cli, scratch / 'homes')
+        kicad = KiCad(args.kicad_cli, scratch / 'homes', args.kicad_python)
         version = kicad.run('version')
         if version.returncode != 0:
             print(f'kicad-cli does not run: {version.stdout}', file=sys.stderr)
