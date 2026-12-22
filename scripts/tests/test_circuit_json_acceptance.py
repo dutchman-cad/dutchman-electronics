@@ -809,6 +809,55 @@ class SilkscreenTests(unittest.TestCase):
             self.silk(board, elements + [{'type': 'pcb_silkscreen_star', 'layer': 'top'}])
 
 
+def table(tag, words):
+    """A font table that holds these 16-bit numbers at these places, and nothing else."""
+    data = bytearray(78)
+    for at, number in words.items():
+        data[at:at + 2] = number.to_bytes(2, 'big')
+    return tag, bytes(data)
+
+
+def font_file(units, ascent, descent):
+    tables = [table(b'head', {18: units}), table(b'OS/2', {74: ascent, 76: descent})]
+    directory, body = b'', b''
+    for tag, data in tables:
+        at = 12 + 16 * len(tables) + len(body)
+        directory += tag + bytes(4) + at.to_bytes(4, 'big') + len(data).to_bytes(4, 'big')
+        body += data
+    return b'\0\1\0\0' + len(tables).to_bytes(2, 'big') + bytes(6) + directory + body
+
+
+class TrueTypeTextTests(unittest.TestCase):
+    """The rule of docs/neutral-format/adapters.md: a height is the font's Windows cell."""
+    TEXT = {'at': {'x': 10.0, 'y': 10.0}, 'height': 1.0, 'rotation_deg': 0.0, 'content': 'RB',
+            'line_pitch': None, 'anchor': {'horizontal': 'Left', 'vertical': 'Baseline'},
+            'font': {'TrueType': {'name': 'DejaVu Sans Mono', 'bold': False, 'italic': False}}}
+    # The numbers of DejaVu Sans Mono.
+    FONTS = [{'family': 'dejavu sans mono', 'bold': False, 'italic': False,
+              'data': list(font_file(2048, 1901, 483))}]
+
+    def test_size_and_place(self):
+        size = 2048 / 2384 / check.KICAD_EM_PER_SIZE
+        found = check.placed_text(self.TEXT, self.FONTS)
+        self.assertAlmostEqual(found['height'], 0.614043, delta=0.000001)
+        self.assertAlmostEqual(found['at'][0], 10.0)
+        self.assertAlmostEqual(found['at'][1], 10.0 - 0.17 * size)
+        turned = check.placed_text({**self.TEXT, 'rotation_deg': 90.0}, self.FONTS)
+        self.assertAlmostEqual(turned['at'][0], 10.0 + 0.17 * size)
+        self.assertAlmostEqual(turned['at'][1], 10.0)
+
+    def test_without_the_file(self):
+        found = check.placed_text(self.TEXT, [])
+        self.assertAlmostEqual(found['height'], 0.819 / check.KICAD_EM_PER_SIZE, delta=0.000001)
+        self.assertIsNone(check.em_per_height(b'no font'))
+
+    def test_what_does_not_move(self):
+        lines_ = check.placed_text({**self.TEXT, 'content': 'R\nB'}, self.FONTS)
+        self.assertEqual(lines_['at'], (10.0, 10.0))
+        kicad = check.placed_text({**self.TEXT, 'line_pitch': 1.61}, self.FONTS)
+        self.assertEqual((kicad['at'], kicad['height']), ((10.0, 10.0), 1.0))
+
+
 class PasteTests(unittest.TestCase):
     """The pads A, B, and C of our CC0 board `paste`, with the numbers of its README.txt: 2 x 1 mm,
     with paste 0.05 mm inside the pad, 0.1 mm outside it, and none."""

@@ -40,6 +40,9 @@ COMMAND_TIMEOUT = 300
 ROUNDING = 1e-9
 # A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
 HOLE_TOUCH = 0.0005
+# The em of a TrueType font in multiples of the size KiCad gives a text in it, as
+# docs/neutral-format/kicad-writer.md states it. The document's size of such a text is the em.
+KICAD_EM_PER_SIZE = 1.4 * 358.0 / 358.25
 
 
 class ParseError(ValueError):
@@ -979,6 +982,14 @@ def neutral_drawings(board_id, board):
     return strokes, fills
 
 
+def kicad_text_size(text):
+    """The size KiCad should state for a text of the document, which it rounds to a
+    nanometer."""
+    if (text.get('font') or {}).get('type') == 'true_type':
+        return round(text['size'] / KICAD_EM_PER_SIZE, 6)
+    return text['size']
+
+
 def neutral_texts(board_id, board):
     """What a board file should say about each text of the board, with or without a part."""
     found = []
@@ -987,7 +998,7 @@ def neutral_texts(board_id, board):
         words = {'top', 'bottom', 'left', 'right'} & {up, across}
         at = text['position']['x'], text['position']['y']
         found.append({'path': f'/boards/{board_id}/texts/{text_id}', 'at': at, 'text': text['text'],
-                      'label': f'text {text_id} at {where(*at)}', 'height': text['size'],
+                      'label': f'text {text_id} at {where(*at)}', 'height': kicad_text_size(text),
                       'layer': drawing_layer(board, text['layer']),
                       'expression': bool(text.get('expression')), 'part': owner_of(board, text),
                       'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),

@@ -123,8 +123,14 @@ fn main() -> Result<(), String> {
     });
     let notes = serde_json::to_vec_pretty(&notes).map_err(|e| format!("{name}: notes: {e}"))?;
     // The JSON of a board does not say whether a missing net name means no net, and it leaves out
-    // the solder paste of the pads.
-    let mut read = json!({"board": source.board, "nets_stated": source.board.nets_stated});
+    // the solder paste of the pads. A TrueType text's size depends on its font's file.
+    let fonts: Vec<Value> = source
+        .fonts
+        .iter()
+        .map(|f| json!({"family": f.family, "bold": f.bold, "italic": f.italic, "data": f.data}))
+        .collect();
+    let mut read =
+        json!({"board": source.board, "nets_stated": source.board.nets_stated, "fonts": fonts});
     if let Some(board) = read.get_mut("board").and_then(Value::as_object_mut) {
         board.insert("pad_paste".into(), json!(source.board.pad_paste));
     }

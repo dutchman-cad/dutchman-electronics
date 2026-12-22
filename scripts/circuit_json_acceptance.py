@@ -22,8 +22,9 @@ from pathlib import Path
 import re
 import sys
 
-from kicad_acceptance import (ParseError, TOLERANCE, cell_text, near, neutral_holes, pads, pair,
-                              placed, the_board, turned, where)
+from kicad_acceptance import (KICAD_EM_PER_SIZE, ParseError, TOLERANCE, cell_text,
+                              kicad_text_size, near, neutral_holes, pads, pair, placed,
+                              the_board, turned, where)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
            'paste', 'parts')
@@ -538,9 +539,56 @@ def source_paste(pasted, lands):
     return pastes
 
 
+# The em per Altium height of a font whose file the board does not give, and how far above the
+# bottom of a TrueType text its baseline lies, in KiCad's sizes: both from
+# docs/neutral-format/adapters.md.
+EM_PER_HEIGHT = 0.819
+BASELINE_ABOVE_BOTTOM = 0.17
+
+
+def em_per_height(data):
+    """Units per em divided by the Windows cell (`usWinAscent` plus `usWinDescent`), read from
+    the tables of a TrueType file or the first face of a collection. None when it states none."""
+    def number(at, size):
+        word = data[at:at + size]
+        if at < 0 or len(word) != size:
+            raise ValueError('past the end of the font')
+        return int.from_bytes(word, 'big')
+
+    try:
+        start = number(12, 4) if data[:4] == b'ttcf' else 0
+        tables = {bytes(data[at:at + 4]): number(at + 8, 4) for at in
+                  (start + 12 + 16 * i for i in range(number(start + 4, 2)))}
+        units = number(tables[b'head'] + 18, 2)
+        cell = number(tables[b'OS/2'] + 74, 2) + number(tables[b'OS/2'] + 76, 2)
+    except (KeyError, ValueError):
+        return None
+    return units / cell if cell and 0.25 <= units / cell <= 4.0 else None
+
+
+def placed_text(text, fonts):
+    """The height and place that the written file should give a text of a source board. Only a
+    TrueType text differs from the source. A source that states a line pitch is KiCad, whose size
+    and place we keep. Else the source states the height of the font's cell and we write KiCad's
+    size, and a one-line text placed by its baseline moves down to its bottom."""
+    at, height = xy(text['at']), text['height']
+    font = (text.get('font') or {}).get('TrueType') if isinstance(text.get('font'), dict) else None
+    if not font or not font['name'].strip() or text.get('line_pitch') is not None:
+        return {'at': at, 'height': height}
+    wanted = (font['name'].lower(), font['bold'], font['italic'])
+    data = next((bytes(f['data']) for f in fonts
+                 if (f['family'].lower(), f['bold'], f['italic']) == wanted), b'')
+    size = height * (em_per_height(data) or EM_PER_HEIGHT) / KICAD_EM_PER_SIZE
+    if text['anchor']['vertical'] == 'Baseline' and '\n' not in text['content']:
+        down, turn = size * BASELINE_ABOVE_BOTTOM, math.radians(text['rotation_deg'])
+        at = at[0] + down * math.sin(turn), at[1] - down * math.cos(turn)
+    return {'at': at, 'height': round(size, 6)}
+
+
 def source_board(source):
     """What the Circuit JSON should hold, from a board of crates/board-model."""
     board, stated = source['board'], source['nets_stated']
+    fonts = source.get('fonts', [])
     layers, order = board['layers'], layer_order(board['layers'])
     names = layer_names(order)
     # A board with one outer copper layer has only the layer of that side.
@@ -600,12 +648,12 @@ def source_board(source):
     for i, text in enumerate(board['texts']):
         if layers[text['layer']]['kind'] in ('Copper', 'Plane') and text['content'].strip():
             texts.append({'key': f'/texts/{i}', 'text': text['content'], 'at': xy(text['at']),
-                          'layer': names.get(text['layer']), 'height': text['height']})
+                          'layer': names.get(text['layer']), **placed_text(text, fonts)})
     outline = board['outline']
     drawing_texts = [
         {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
-         'layer': sheet_of(layers[t['layer']]), 'text': t['content'], 'at': xy(t['at']),
-         'height': t['height'], 'part': '' if t.get('component') is None else
+         'layer': sheet_of(layers[t['layer']]), 'text': t['content'], **placed_text(t, fonts),
+         'part': '' if t.get('component') is None else
          board['components'][t['component']]['designator']}
         for i, t in enumerate(board['texts'])
         if sheet_of(layers[t['layer']]) and t['content'].strip()]
@@ -615,8 +663,7 @@ def source_board(source):
             'silk': source_silk(board.get('graphics', []), layers),
             # A text without letters draws nothing.
             'silk_texts': [{'key': f'/boards/board/texts/text-{i}', 'text': t['content'],
-                            'group': t['layer'],
-                            'at': xy(t['at']), 'height': t['height'],
+                            'group': t['layer'], **placed_text(t, fonts),
                             'part': '' if t.get('component') is None else
                             board['components'][t['component']]['designator'],
                             'side': (layers[t['layer']]['side'] or 'no side').lower()}
@@ -798,7 +845,7 @@ def neutral_drawings(board, root):
                          'width': stroke['width'] if stroke else None, 'circle': circle_of,
                          'lines': lines, 'part': part_of(board, g)})
     texts = [{'key': f'{root}/texts/{i}', 'group': text['layer'], 'layer': sheets[text['layer']],
-              'text': text['text'], 'at': xy(text['position']), 'height': text['size'],
+              'text': text['text'], 'at': xy(text['position']), 'height': kicad_text_size(text),
               'part': part_of(board, text)}
              for i, text in board.get('texts', {}).items() if text['layer'] in sheets]
     return drawings, texts
@@ -926,10 +973,10 @@ def neutral_source(document):
         raise ParseError('solder paste in a document written by hand')
     silk_texts = [{'key': f'{root}/texts/{i}', 'text': text['text'], 'at': xy(text['position']),
                    'part': part_of(board, text), 'side': silk[text['layer']],
-                   'group': text['layer'], 'height': text['size']}
+                   'group': text['layer'], 'height': kicad_text_size(text)}
                   for i, text in board.get('texts', {}).items() if text['layer'] in silk]
     texts = [{'key': f'{root}/texts/{i}', 'text': text['text'], 'at': xy(text['position']),
-              'layer': names[text['layer']], 'height': text['size']}
+              'layer': names[text['layer']], 'height': kicad_text_size(text)}
              for i, text in board.get('texts', {}).items() if text['layer'] in names]
     [outline] = board['boundary']
     parts = [{'key': f'{root}/components/{i}', 'ref': c['designator'],

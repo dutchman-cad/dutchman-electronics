@@ -153,6 +153,11 @@ so two identical lines need two identical lines in the file, and one more is ext
 | Filled areas | Side, place, and shape |
 | Texts | Side, content, place, and height |
 
+A TrueType text of a source board is not written as tall as the source states it, unless the source is
+KiCad. We work out its size and place from the rule in [Fonts](adapters.md#fonts), with the font's
+file when the board embeds it. In a document written by hand, the size of such a text is the font's
+em, and we expect the size that KiCad states for it.
+
 What counts is what an element draws, not its name: a filled rectangle with a stroke is one area and four
 lines. A filled area that the file gives only as an edge is therefore missing, and the edge is extra.
 When a `geometry.approximated` note at a silkscreen area states an `error_bound`, its filled shapes
