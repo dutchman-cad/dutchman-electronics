@@ -92,6 +92,13 @@ jobs:
           converted=$(find "$RUNNER_TEMP/written/converted" -name '*.kicad_pcb' | wc -l)
           echo "$converted of $boards boards converted"
           test "$converted" -eq "$boards"
+          # Hand-made boards with features that no Altium test board has, such as blind vias.
+          mkdir -p "$RUNNER_TEMP/written/examples"
+          for name in copper-areas four-layer-vias tscircuit-connectivity tscircuit-shapes; do
+            cargo run --locked -q -p dutchman-board-cli -- write-tscircuit \
+              "board-format/examples/valid/$name.json" \
+              --out "$RUNNER_TEMP/written/examples/$name.circuit.json"
+          done
       - name: Open the KiCad boards in KiCad
         if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
         env:
@@ -112,7 +119,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/circuit-json-check
           table="$RUNNER_TEMP/written/circuit-json-check.md"
           status=0
-          node scripts/circuit-json-check/check.mjs "$RUNNER_TEMP/written/converted" > "$table" || status=$?
+          node scripts/circuit-json-check/check.mjs "$RUNNER_TEMP/written/converted" \
+            "$RUNNER_TEMP/written/examples" > "$table" || status=$?
           cat "$table"
           cat "$table" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

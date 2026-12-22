@@ -21,6 +21,10 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
         // Identifiers and lookup fields are bookkeeping. Only report known design intent.
         if let Some(fields) = e.as_object() {
             for key in fields.keys().filter(|key| {
+                // A component's own mark becomes its fitted state.
+                if kind == "pcb_component" && key.as_str() == "do_not_place" {
+                    return false;
+                }
                 key.starts_with("min_")
                     || matches!(
                         key.as_str(),

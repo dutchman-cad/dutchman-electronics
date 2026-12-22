@@ -5,8 +5,11 @@ use serde_json::Value;
 
 mod annotations;
 mod copper_areas;
+mod fit;
 mod mask_settings;
 mod pad_shapes;
+mod project;
+pub use project::{combine_notes, encode_project};
 
 /// A staged artifact and the additional encode losses.
 pub struct Encoded {
@@ -403,7 +406,7 @@ fn vias(
 fn footprints(
     board: &dutchman_board_model::Board,
     budget: &Budget,
-    annotations: &mut annotations::Writer,
+    (annotations, variants): (&mut annotations::Writer, &fit::Variants),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -438,6 +441,7 @@ fn footprints(
         if let Some(value) = &component.value {
             output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
         }
+        fit::part(component, footprint, budget, output, notes, &field)?;
         pad_shapes::write_pads(
             board,
             component,
@@ -448,13 +452,14 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(footprint, placement, output, notes, &field)?;
+        variants.footprint(id, component, budget, output)?;
         output.push_str(")\n");
     }
     Ok(())
 }
 
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
-/// No project file, resource loading, or destination I/O is performed.
+/// No project file ([`encode_project`] returns it), resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
     let checked = check(document, budget)?;
     if !checked.findings.is_empty() {
@@ -500,6 +505,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
                     | "drills"
                     | "graphics"
                     | "texts"
+                    | "variants"
             ) && meaningful(v)
             {
                 let path = format!("/boards/{id}/{key}");
@@ -531,6 +537,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         ));
     }
     output.push_str(&stack_output);
+    let variants = fit::Variants::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     routes(
         board,
         &copper,
@@ -542,7 +549,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     footprints(
         board,
         budget,
-        &mut annotations,
+        (&mut annotations, &variants),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),

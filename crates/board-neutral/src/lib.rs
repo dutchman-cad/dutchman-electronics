@@ -5,7 +5,9 @@ use dutchman_board_model as n;
 use serde_json::json;
 
 mod copper;
+mod fit;
 mod mask;
+pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
@@ -544,8 +546,15 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
         );
         out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":c.designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
-        if !c.models.is_empty() || !c.source_kind.is_empty() || c.height.is_some() || !c.fitted {
-            dropped(&mut doc, &format!("/components/{i}"), "Component bodies, source kind, height, and fitted state are outside this envelope.");
+        if let Some(part) = out.components.get_mut(&format!("component-{i}")) {
+            fit::part(c, part);
+        }
+        if !c.models.is_empty() || c.height.is_some() {
+            dropped(
+                &mut doc,
+                &format!("/components/{i}"),
+                "Component bodies and height are outside this envelope.",
+            );
         }
     }
     for (i, l) in board.layers.iter().enumerate() {
@@ -852,9 +861,9 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         dropped(&mut doc,&format!("/texts/{i}"),"Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.");
     }
     design_rules(board, &mut out, &mut doc);
+    fit::variants(board, &mut out, &mut doc);
     for (field, present) in [
         ("stack", board.stack.is_some()),
-        ("variants", !board.variants.is_empty()),
         ("free_models", !board.free_models.is_empty()),
         ("appearance", board.appearance != b::Appearance::default()),
     ] {

@@ -18,7 +18,7 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Unrepresentable edge openings | Noted and left out | A cut that splits the board into pieces, a nonmanifold point junction, or subtraction beyond the edge budget is omitted with a note. See [opening limits][edges]. |
 | Traces, SMT pads, and plated holes | Read exactly | We retain the tested saved dimensions and layer assignments. The [reader tests][tests] check the trace width and via/pad dimensions within 0.001 mm against the [fixture numbers][boards]. This is not a rendered-layer maximum. |
 | Copper pours and zones | Read exactly | We read rectangular, polygonal, and boundary-representation pours, including holes and circular bulges. We use the saved geometry; no new fill calculation is established. A pour’s `source_net_id`, or its `source_trace_id` through `connected_source_net_ids`, resolves to the source net’s name. Missing links leave the net unset; unresolved or ambiguous links receive a note. See [pour behavior][look] and the [pour regressions][tests]. |
-| Vias and route drills | Read exactly | We retain explicit drills even when the STEP or viewer reference omits them. We keep all 17 explicit internal multiport drills; the [reader tests][tests] cover the 0.3 mm drill fixture. |
+| Vias and route drills | Read exactly | We retain explicit drills even when the STEP or viewer reference omits them. We keep all 17 explicit internal multiport drills; the [reader tests][tests] cover the 0.3 mm drill fixture. A via whose `topmost_drill_layer` and `bottommost_drill_layer` stop short of an outer layer is read as blind or buried. We checked this on elements we wrote ourselves from the published definition; no export among our test boards has such a via. A pair that names no span gets a note, and the via is read as through. |
 | Curved copper overlays | Approximated | Sampled rings and recovered arcs follow the [package geometry contract](../../README.md#module-interface). No measured bound now. |
 | Solder mask and tenting | Approximated | We follow the viewer's pad margins, per-side rectangular margins, covered holes, and via tenting. See [mask rules][look]. There is no published worst geometric difference across these mask cases; we do not infer it from board-body accuracy. |
 | Silkscreen graphics and text | Approximated | We draw the viewer's stroke alphabet, anchor alignment, bottom mirroring, and pen width. The [reader tests][tests] check fixture ink placement within 0.001 mm; no measured worst rendered difference is published. See [text rules][look]. |
@@ -61,11 +61,11 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. |
 | `pcb_smtpad` | Read | `smt_pad` and `pad_mask`, into pads and mask openings. |
 | `pcb_trace` | Read | `traces`, into tracks and vias. |
-| `pcb_via` | Read | The `pcb_via` arm of `Reader::read`, with `via_tenting`. |
+| `pcb_via` | Read | The `pcb_via` arm of `Reader::read`, with `via_tenting` and `via_span::read`. |
 | `pcb_copper_pour` | Read | `pour_contour`, with its net from [`nets.rs`][netsource]. |
 | `pcb_silkscreen_circle`, `pcb_silkscreen_line`, `pcb_silkscreen_path`, `pcb_silkscreen_rect` | Read | `silk_graphics`. |
 | `pcb_silkscreen_text` | Read | `silk_text`, as pen strokes. |
-| `pcb_component` | Read in part | Placements in `Reader::read`. A part without a named source component is noted. |
+| `pcb_component` | Read in part | Placements in `Reader::read`. `do_not_place` leaves the part out. A part without a named source component is noted. |
 | `pcb_port` | Read in part | Only links a pad to its part. |
 | `pcb_courtyard_circle`, `pcb_courtyard_outline`, `pcb_courtyard_rect` | Read in part | [`courtyard.rs`][courtyardsource]: listed by `layers`, and read by a layer mapping. A plain read notes them as dropped. |
 | `pcb_fabrication_note_path`, `pcb_fabrication_note_rect`, `pcb_fabrication_note_text` | Noted as dropped | The `pcb_fabrication_note` arm of `Reader::read`. |

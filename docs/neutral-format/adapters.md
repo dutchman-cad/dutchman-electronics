@@ -23,8 +23,8 @@ The command is unchanged. This is a limited milestone 2 envelope.
 | Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
 | Mask openings | Explicit filled regions on mask layers |
 | Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, and knockout flag. Font metrics, baseline anchoring, ownership, and knockout geometry retain encode notes |
-| Components | Designator, nonempty value, footprint name, position, rotation, and side; bodies, height, source kind, and fitted state get encode-loss notes when present |
-| Variants | Outside this envelope: `target.feature_dropped` |
+| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). Bodies and height get encode-loss notes when present |
+| Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
 | Free models and appearance | Outside this initial envelope: `target.feature_dropped` per populated field |
 | Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance` or `track_width`), with its source kind and scope as attributes. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. Only the [Altium reader](../altium-design-rules.md) supplies rules |
@@ -103,6 +103,28 @@ A pad number is text: `1`, `A7`, or a name such as `GND`. Each reader takes it f
 The `NPTH0` that our IPC-2581 and ODB++ exports hold for a pad without a number is not a name
 of the board, so we leave such a pad without one. Bare holes have no number.
 
+## Fitted state, properties, and variants
+
+| Reader field | Neutral field |
+|---|---|
+| `Placement::fitted` | `Component.fitted`, always known. The reader model does not separate a part marked as fitted from a part without a mark, so both become `true` |
+| `Placement::source_kind` | The component property `source_kind`, when it is not empty. Only the Circuit JSON reader supplies it |
+| `Variant::name` | The variant's name; an empty one is left out. IDs follow the order of the list |
+| `Variant::not_fitted` and `Variant::fitted` | `fitted` of the override of that component |
+| `Variant::values` | `value` of the override of that component |
+
+A variant names its parts by designator, and the neutral document by component ID. We match
+the designators exactly. These get a `target.feature_dropped` note at their own path, such as
+`/variants/0/values/1`:
+
+- a designator that the board does not have;
+- a part listed as fitted and as not fitted, where not fitted wins;
+- a second value for the same part, where the last one wins.
+
+An Altium board file has no variants of its own. They are in the project file, so a caller
+reads that too and sets them on the board before converting it, as our tests do with
+`variants-project`: Lite does not fit R2, and Alt gives R1 the value 22k.
+
 ## Altium end to end
 
 We read every committed Altium test board, convert it, write it with both writers, and read
@@ -117,23 +139,24 @@ the boards' README.txt are also checked directly on the final read.
 | Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
 | Thickness | Kept | Kept |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a four-layer stack, when they have a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
-| Vias | Through, blind, and buried vias with a net, on a two- or four-layer stack | Through vias, with or without a net |
+| Vias | Through, blind, and buried vias with a net, on a two- or four-layer stack | Through, blind, and buried vias, with or without a net |
 | Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
 | Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
 | Solder mask settings | Pads: the tented side, and one margin for both sides. Vias with a net: tenting on both sides, without a margin | Left out |
-| Net names | Kept, including the nets of pads | Kept for tracks, vias, filled copper regions, and pads with a number |
-| Components | Designator, place, turn, side, value, and footprint name | Designator, place, turn, and side |
+| Net names | Kept, including the nets of pads | Kept, including the nets of pads |
+| Components | Designator, place, turn, side, value, footprint name, and fitted state | Designator, place, turn, side, and fitted state |
+| Assembly variants of the project | Name, fitted parts, and values | A note for each variant |
 | Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Holes join the edge through zero-width bridges, with a `target.intent_flattened` note | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
-object's path, such as `/boards/board/routes/copper-3`. That covers blind and buried vias in
-Circuit JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
-shape differs between layers. In KiCad, graphics, mask openings, and texts are written on the
-layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each
-carries a note.
+object's path, such as `/boards/board/routes/copper-3`. That covers tracks and vias without
+a net in KiCad, square holes, polygon pads, and pads whose shape differs between layers. In
+KiCad, graphics, mask openings, and texts are written on the layer of the same kind and
+side; one without such a layer gets a note. In Circuit JSON each carries a note.
 
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
-name and keeps its net. Such a Circuit JSON pad gets no port, so its net is lost. The
-conversion notes it at the pad's `number`. Every pad on our Altium test boards has one. A pad without a component is carried by a generated
+name and keeps its net. Such a Circuit JSON pad on a net gets a port with a generated name, such
+as `unnumbered-pad-3`, that keeps the net. The conversion notes it at the pad's `number`. Every
+pad on our Altium test boards has one. A pad without a component is carried by a generated
 component named `loose-pad-` and its index, with a note at the pad's `owner`.

@@ -23,7 +23,8 @@ podman run --rm --network none --user 0 -v "$PWD/scripts:/scripts:ro,z" -v "$PWD
   python3 /scripts/kicad_acceptance.py /output/converted /output
 ```
 
-For each board the example writes `NAME.kicad_pcb`, `NAME.circuit.json`, `NAME.neutral.json`,
+A board that a project file (`.PrjPcb`) in its folder lists is converted with that project's
+assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.circuit.json`, `NAME.neutral.json`,
 and `NAME.notes.json`. The notes file lists the notes of reading and adapting the source
 (`document`), of the KiCad writer (`kicad`), and of the Circuit JSON writer (`circuit_json`).
 
