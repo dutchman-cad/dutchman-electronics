@@ -37,15 +37,15 @@ not see them. This is a limited milestone 2 envelope.
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
 | Free models and appearance | Outside this initial envelope: `target.feature_dropped` per populated field |
 | Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance`, `track_width`, or `hole_size`), with its source kind and scope as attributes. A width that differs by layer is left out of the neutral rule. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. Only the [Altium reader](../altium-design-rules.md) supplies rules |
+| Net classes | Net classes with their names, and the class of each net. A net that has a class but no copper is added. A class gets no width, clearance, or other value; when a design rule that is on names it in its scope, one `Degraded` `rule.opaque_retained` note at `/boards/board/netclasses` counts and names such classes. Only the [Altium reader](../altium-design-rules.md#net-classes) supplies classes |
 | Reader notes | Decode notes: `source.unsupported_dropped` for dropped data; `legacy.unclassified` for other diagnostics |
 
 We split major arcs and full turns into two exact arcs of at most 180 degrees.
 Winding normalization reverses traversal without changing the curve carrier.
 We keep coordinates in millimeters and degrees, Y up, without recentering.
 IDs follow collection order; net IDs use the reader's explicit net names. We do
-not infer connectivity from touching geometry. Net classes, differential pairs, designed pour
-boundaries, pad numbers the source does not give, and reusable padstack definitions remain
-unknown.
+not infer connectivity from touching geometry. Differential pairs, designed pour boundaries, pad
+numbers the source does not give, and reusable padstack definitions remain unknown.
 
 We test all committed Altium boards for conversion, validation, route counts,
 and via counts. The one-track board supplies independent README.txt checks for
