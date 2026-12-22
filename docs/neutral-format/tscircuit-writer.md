@@ -162,6 +162,19 @@ Tests write one six-layer board with known numbers
 (`board-format/crates/dutchman-board-format-tscircuit/tests/support/areas_board.rs`) and read
 it back with our reader, comparing position, area, layer, and net within 0.001 mm.
 
+## Fitted state, properties, and variants
+
+The only field for any of these in the vendored definitions is `do_not_place` of
+`pcb_component.ts`. We write it when the fitted state is known: `true` for a part that is not
+fitted, and `false` for one that is. An unknown state writes no field.
+
+The definitions we hold have no field for a free property of a part or for an assembly
+variant. Each property and each variant gets a `target.feature_dropped` note at its own path, such as
+`/boards/b/variants/v`.
+
+Our reader takes `do_not_place` of a `pcb_component` as the fitted state; a part without the
+field is fitted. The tests write `k10-dnp`, where only R2 is not fitted, and read it back.
+
 ## Via spans and pad nets
 
 The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, and

@@ -131,11 +131,8 @@ pub fn trip(path: &Path, target: Target) -> Trip {
             notes.extend(written.notes);
             let tree =
                 kicad_pcb::sexpr::parse(std::str::from_utf8(&written.bytes).unwrap()).unwrap();
-            let nets = tree
-                .children("net")
-                .filter_map(|n| n.str_at(0))
-                .map(str::to_string)
-                .collect();
+            let mut nets = BTreeSet::new();
+            net_names(&tree, &mut nets);
             let back = kicad_pcb::read_with(&written.bytes, &Default::default())
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
             (back.board, nets)
@@ -336,6 +333,17 @@ pub fn same_contour(a: &Contour, b: &Contour) -> bool {
     !a.segments.is_empty() && !b.segments.is_empty() && covers(a, b) && covers(b, a)
 }
 
+/// Every net name that an object of a KiCad file carries.
+fn net_names(node: &kicad_pcb::sexpr::Node, names: &mut BTreeSet<String>) {
+    if node.head() == Some("net") {
+        // Copper without a net has an empty name.
+        names.extend(node.str_at(0).filter(|n| !n.is_empty()).map(str::to_string));
+    }
+    for child in node.args() {
+        net_names(child, names);
+    }
+}
+
 /// Removes the first item that matches.
 fn take<T>(left: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> bool {
     match left.iter().position(matches) {
@@ -486,10 +494,11 @@ impl Trip {
         }
     }
 
-    /// The stack when the KiCad writer names its layers: two or four of them. Empty otherwise.
+    /// The stack when the KiCad writer names its layers: an even number of them, 2 to 32.
+    /// Empty otherwise.
     fn kicad_stack(&self) -> Vec<usize> {
         let stack = self.faced_stack();
-        if matches!(stack.len(), 2 | 4) {
+        if (2..=32).contains(&stack.len()) && stack.len().is_multiple_of(2) {
             stack
         } else {
             Vec::new()
@@ -564,12 +573,25 @@ impl Trip {
             .iter()
             .filter_map(|c| c.net().map(str::to_string))
             .collect();
-        assert_eq!(self.nets, nets, "{label}: net names");
-        for (path, present) in [
-            ("/variants", !self.source.variants.is_empty()),
-            ("/free_models", !self.source.free_models.is_empty()),
-        ] {
-            assert!(!present || self.is_lost(path), "{label}: {path}");
+        match self.target {
+            // KiCad names a net only on its objects, and some of those are left out with a
+            // note. Each object that came back is compared with its own net.
+            Target::Kicad => assert!(self.nets.is_subset(&nets), "{label}: net names"),
+            Target::Circuit => assert_eq!(self.nets, nets, "{label}: net names"),
+        }
+        assert!(
+            self.source.free_models.is_empty() || self.is_lost("/free_models"),
+            "{label}: free models"
+        );
+        match self.target {
+            Target::Kicad => assert_eq!(self.back.variants, self.source.variants, "{label}"),
+            Target::Circuit => {
+                assert!(self.back.variants.is_empty(), "{label}");
+                for i in 0..self.source.variants.len() {
+                    let path = format!("/boards/board/variants/variant-{i}");
+                    assert!(self.is_lost(&path), "{label}: {path}");
+                }
+            }
         }
     }
 
@@ -595,6 +617,7 @@ impl Trip {
                     && close(b.at, c.at)
                     && same_angle(b.rotation_deg, c.rotation_deg, 360.0)
                     && b.side == c.side
+                    && b.fitted == c.fitted
                     && (self.target == Target::Circuit
                         || (b.comment == c.comment
                             && Some(b.footprint.as_str()) == c.footprint.rsplit(':').next()))
@@ -652,11 +675,6 @@ impl Trip {
         );
     }
 
-    /// A KiCad track needs a net; a Circuit JSON one does not.
-    fn holds_track(&self, layer: usize, net: &Option<String>) -> bool {
-        self.target_layer(layer).is_some() && (self.target == Target::Circuit || net.is_some())
-    }
-
     fn track(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::Track {
             layer,
@@ -676,7 +694,7 @@ impl Trip {
                     && n == net)
         });
         let path = format!("/boards/board/routes/copper-{i}");
-        self.settle(found, self.holds_track(*layer, net), &path, item);
+        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
     }
 
     /// The pieces of an arc: arcs of its circle, or chords of it, that add up to its sweep.
@@ -742,7 +760,7 @@ impl Trip {
             );
             left.retain(|b| piece(b).is_none());
         }
-        self.settle(found, self.holds_track(*layer, net), &path, item);
+        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
     }
 
     fn via(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
@@ -778,7 +796,7 @@ impl Trip {
                     }) == ends)
         });
         let in_envelope = match self.target {
-            Target::Kicad => net.is_some() && !self.kicad_stack().is_empty(),
+            Target::Kicad => !self.kicad_stack().is_empty(),
             Target::Circuit => {
                 through
                     || layers.is_some_and(|(a, z)| {

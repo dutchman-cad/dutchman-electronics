@@ -1106,6 +1106,7 @@ fn openings(
             }
         }
     } else {
+        super::mask_settings::far_side(board, pad, notes, path);
         paste(board, pad, flip, built, &mut out, notes, path);
     }
     out

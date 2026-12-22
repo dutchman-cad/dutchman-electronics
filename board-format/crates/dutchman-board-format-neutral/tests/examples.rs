@@ -33,6 +33,7 @@ fn the_valid_examples_are_the_expected_set() {
             "minimal",
             "outline-arcs",
             "project-rules",
+            "six-layer-board",
             "tscircuit-connectivity",
             "tscircuit-envelope",
             "tscircuit-shapes",

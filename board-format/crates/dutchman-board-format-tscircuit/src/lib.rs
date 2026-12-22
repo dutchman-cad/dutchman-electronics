@@ -5,6 +5,7 @@ use dutchman_board_model::*;
 use serde_json::{json, Value};
 
 mod areas;
+mod fit;
 mod ports;
 mod spans;
 
@@ -512,10 +513,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "graphics",
                 "texts",
                 "nets",
+                "variants",
             ],
             &bp,
             &mut notes,
         );
+        fit::variants(b, &bp, &mut notes);
         if let Some(region) = b.boundary.first() {
             if b.boundary.len() != 1 {
                 loss(&mut notes, &format!("{bp}/boundary"));
@@ -585,7 +588,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             };
             loss(&mut notes, &format!("{source}/package_bounds_and_kind"));
             out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
-            out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
+            let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
+            fit::mark(c, &mut element);
+            out.push(element);
             if let Some(fp) = b.footprints.get(&c.footprint) {
                 pads(&copper, fp, c, &owner, &source, &mut out, &mut notes);
                 extras(
@@ -608,10 +613,18 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             extras(
                 &serialized(c),
-                &["placement", "designator", "footprint", "pad_nets"],
+                &[
+                    "placement",
+                    "designator",
+                    "footprint",
+                    "pad_nets",
+                    "fitted",
+                    "properties",
+                ],
                 &source,
                 &mut notes,
             );
+            fit::properties(c, &source, &mut notes);
         }
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");

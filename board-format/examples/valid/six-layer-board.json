@@ -1,0 +1,596 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "six-layer-board"
+  },
+  "boards": {
+    "b1": {
+      "boundary": [
+        {
+          "outer": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 0
+                },
+                "end": {
+                  "x": 40,
+                  "y": 0
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 40,
+                  "y": 0
+                },
+                "end": {
+                  "x": 40,
+                  "y": 30
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 40,
+                  "y": 30
+                },
+                "end": {
+                  "x": 0,
+                  "y": 30
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 30
+                },
+                "end": {
+                  "x": 0,
+                  "y": 0
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "layers": {
+        "top_cu": {
+          "kind": "copper",
+          "side": "top"
+        },
+        "gnd": {
+          "kind": "copper",
+          "side": "internal"
+        },
+        "sig_a": {
+          "kind": "copper",
+          "side": "internal"
+        },
+        "sig_b": {
+          "kind": "copper",
+          "side": "internal"
+        },
+        "pwr": {
+          "kind": "copper",
+          "side": "internal"
+        },
+        "bot_cu": {
+          "kind": "copper",
+          "side": "bottom"
+        }
+      },
+      "stackup": {
+        "nominal_thickness": 1.6,
+        "strata": [
+          {
+            "id": "cu0",
+            "layer": "top_cu",
+            "thickness": 0.035
+          },
+          {
+            "id": "d0",
+            "thickness": 0.1
+          },
+          {
+            "id": "cu1",
+            "layer": "gnd",
+            "thickness": 0.0175
+          },
+          {
+            "id": "d1",
+            "thickness": 0.4
+          },
+          {
+            "id": "cu2",
+            "layer": "sig_a",
+            "thickness": 0.0175
+          },
+          {
+            "id": "d2",
+            "thickness": 0.46
+          },
+          {
+            "id": "cu3",
+            "layer": "sig_b",
+            "thickness": 0.0175
+          },
+          {
+            "id": "d3",
+            "thickness": 0.4
+          },
+          {
+            "id": "cu4",
+            "layer": "pwr",
+            "thickness": 0.0175
+          },
+          {
+            "id": "d4",
+            "thickness": 0.1
+          },
+          {
+            "id": "cu5",
+            "layer": "bot_cu",
+            "thickness": 0.035
+          }
+        ]
+      },
+      "nets": {
+        "gnd": {
+          "net_name": "GND"
+        },
+        "sig": {
+          "net_name": "SIG"
+        },
+        "vcc": {
+          "net_name": "VCC"
+        }
+      },
+      "routes": {
+        "inner_signal": {
+          "net": {
+            "state": "net",
+            "id": "sig"
+          },
+          "layer": "sig_b",
+          "width": {
+            "type": "fixed",
+            "width": 0.25
+          },
+          "path": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 5,
+                  "y": 12
+                },
+                "end": {
+                  "x": 35,
+                  "y": 12
+                }
+              }
+            }
+          ]
+        },
+        "inner_power": {
+          "net": {
+            "state": "net",
+            "id": "vcc"
+          },
+          "layer": "pwr",
+          "width": {
+            "type": "fixed",
+            "width": 0.4
+          },
+          "path": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 5,
+                  "y": 16
+                },
+                "end": {
+                  "x": 5,
+                  "y": 22
+                }
+              }
+            }
+          ]
+        }
+      },
+      "vias": {
+        "through": {
+          "position": {
+            "x": 10,
+            "y": 25
+          },
+          "via_type": "through",
+          "net": {
+            "state": "net",
+            "id": "gnd"
+          },
+          "span": {
+            "start": "top_cu",
+            "end": "bot_cu"
+          },
+          "padstack": {
+            "layers": {
+              "top_cu": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "gnd": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "sig_a": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "sig_b": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "pwr": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "bot_cu": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "through-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.4
+              },
+              "plating": "plated",
+              "span": {
+                "type": "through"
+              }
+            }
+          ]
+        },
+        "blind": {
+          "position": {
+            "x": 15,
+            "y": 25
+          },
+          "via_type": "blind",
+          "net": {
+            "state": "net",
+            "id": "sig"
+          },
+          "span": {
+            "start": "top_cu",
+            "end": "sig_a"
+          },
+          "padstack": {
+            "layers": {
+              "top_cu": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "gnd": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "sig_a": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "blind-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.4
+              },
+              "plating": "plated",
+              "span": {
+                "type": "layers",
+                "start": "top_cu",
+                "end": "sig_a"
+              }
+            }
+          ]
+        },
+        "buried": {
+          "position": {
+            "x": 20,
+            "y": 25
+          },
+          "via_type": "buried",
+          "net": {
+            "state": "net",
+            "id": "gnd"
+          },
+          "span": {
+            "start": "gnd",
+            "end": "pwr"
+          },
+          "padstack": {
+            "layers": {
+              "gnd": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "sig_a": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "sig_b": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "pwr": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "buried-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.4
+              },
+              "plating": "plated",
+              "span": {
+                "type": "layers",
+                "start": "gnd",
+                "end": "pwr"
+              }
+            }
+          ]
+        },
+        "micro": {
+          "position": {
+            "x": 25,
+            "y": 25
+          },
+          "via_type": "micro",
+          "net": {
+            "state": "net",
+            "id": "vcc"
+          },
+          "span": {
+            "start": "pwr",
+            "end": "bot_cu"
+          },
+          "padstack": {
+            "layers": {
+              "pwr": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.5
+                }
+              },
+              "bot_cu": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.5
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "micro-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.2
+              },
+              "plating": "plated",
+              "span": {
+                "type": "layers",
+                "start": "pwr",
+                "end": "bot_cu"
+              }
+            }
+          ]
+        }
+      },
+      "zones": {
+        "plane": {
+          "net": {
+            "state": "net",
+            "id": "gnd"
+          },
+          "layers": [
+            "gnd"
+          ],
+          "boundary": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 5,
+                      "y": 2
+                    },
+                    "end": {
+                      "x": 35,
+                      "y": 2
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 35,
+                      "y": 2
+                    },
+                    "end": {
+                      "x": 35,
+                      "y": 8
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 35,
+                      "y": 8
+                    },
+                    "end": {
+                      "x": 5,
+                      "y": 8
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 5,
+                      "y": 8
+                    },
+                    "end": {
+                      "x": 5,
+                      "y": 2
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "clearance": 0.5,
+          "min_width": 0.25,
+          "thermal": {
+            "mode": "relief",
+            "spoke_width": 0.5,
+            "gap": 0.5
+          },
+          "fill_style": "solid",
+          "fill": {
+            "validity": "current",
+            "regions": {
+              "gnd": [
+                {
+                  "outer": [
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 5,
+                          "y": 2
+                        },
+                        "end": {
+                          "x": 35,
+                          "y": 2
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 35,
+                          "y": 2
+                        },
+                        "end": {
+                          "x": 35,
+                          "y": 8
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 35,
+                          "y": 8
+                        },
+                        "end": {
+                          "x": 5,
+                          "y": 8
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 5,
+                          "y": 8
+                        },
+                        "end": {
+                          "x": 5,
+                          "y": 2
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

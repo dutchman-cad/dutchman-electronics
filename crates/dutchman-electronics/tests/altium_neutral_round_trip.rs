@@ -95,10 +95,12 @@ fn every_board_survives_circuit_json_or_says_what_it_lost() {
 #[test]
 fn tracks_keep_their_recorded_numbers() {
     let ends = (at(10.0, 15.0), at(20.0, 15.0));
-    // A KiCad track needs a net, so the one without a net is dropped with a note there.
-    let trip = named("one-track.PcbDoc", Target::Circuit);
-    assert!(has_track(&trip, ends.0, ends.1, 0.5, Side::Top, None));
     for target in BOTH {
+        let trip = named("one-track.PcbDoc", target);
+        assert!(
+            has_track(&trip, ends.0, ends.1, 0.5, Side::Top, None),
+            "{target:?}"
+        );
         let trip = named("one-net.PcbDoc", target);
         assert!(
             has_track(&trip, ends.0, ends.1, 0.5, Side::Top, Some("GND")),
@@ -255,9 +257,22 @@ fn vias_keep_their_recorded_nets_and_spans() {
 
 #[test]
 fn arcs_keep_their_recorded_numbers() {
-    // The arc has no net, so only Circuit JSON holds it, as short chords.
-    let back = named("one-arc.PcbDoc", Target::Circuit).back;
     let center = at(25.0, 15.0);
+    // KiCad holds the arc itself, and Circuit JSON short chords of it.
+    let back = named("one-arc.PcbDoc", Target::Kicad).back;
+    let [CopperItem::TrackArc {
+        center: c,
+        radius,
+        width,
+        net,
+        ..
+    }] = back.copper.as_slice()
+    else {
+        panic!("{:?}", back.copper)
+    };
+    assert!(close(*c, center) && near(*radius, 5.0) && near(*width, 0.5));
+    assert!(net.is_none());
+    let back = named("one-arc.PcbDoc", Target::Circuit).back;
     let mut ends = Vec::new();
     for c in &back.copper {
         let CopperItem::Track {
