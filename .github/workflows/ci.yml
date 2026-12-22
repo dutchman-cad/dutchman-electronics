@@ -36,6 +36,9 @@ jobs:
     runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The merge commit and its parents, to see what a pull request changes.
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -57,6 +60,67 @@ jobs:
       - run: cargo test --workspace --no-fail-fast
         env:
           DUTCHMAN_EAGLE_BOARDS: ${{ runner.temp }}/eagle-boards
+      # Everything our writers make must open in the programs it is for, so this belongs to the
+      # required `test` job. A pull request that cannot change the written files skips it.
+      - id: writers
+        if: ${{ !cancelled() }}
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            board-format crates/board-neutral crates/board-model crates/altium-pcbdoc \
+            scripts/kicad_acceptance.py scripts/tests/test_kicad_acceptance.py \
+            scripts/circuit-json-check .github/workflows/ci.yml; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Convert every Altium test board
+        id: convert
+        if: ${{ !cancelled() && steps.writers.outputs.run == 'true' }}
+        run: |
+          python3 -m unittest discover -s scripts/tests -p test_kicad_acceptance.py
+          cargo build --locked -p board-neutral --example altium_to_targets
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/written/converted"
+          find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' -print0 | sort -z |
+            while IFS= read -r -d '' board; do
+              target/debug/examples/altium_to_targets "$board" "$RUNNER_TEMP/written/converted"
+            done
+          # Two boards with one name would overwrite each other.
+          boards=$(find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' | wc -l)
+          converted=$(find "$RUNNER_TEMP/written/converted" -name '*.kicad_pcb' | wc -l)
+          echo "$converted of $boards boards converted"
+          test "$converted" -eq "$boards"
+      - name: Open the KiCad boards in KiCad
+        if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+        env:
+          # KiCad 10.0.9, docker.io/kicad/kicad:10.0.
+          KICAD_IMAGE: docker.io/kicad/kicad@sha256:95b9db852c7025111dcbe2cd774e2a102522fad71d74c0257807368513180793
+        run: |
+          status=0
+          docker run --rm --network none --user 0 \
+            -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/written:/written" "$KICAD_IMAGE" \
+            python3 /scripts/kicad_acceptance.py /written/converted /written || status=$?
+          if [ -f "$RUNNER_TEMP/written/kicad-acceptance.md" ]; then
+            cat "$RUNNER_TEMP/written/kicad-acceptance.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - name: Read the Circuit JSON with tscircuit's parser
+        if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/circuit-json-check
+          table="$RUNNER_TEMP/written/circuit-json-check.md"
+          status=0
+          node scripts/circuit-json-check/check.mjs "$RUNNER_TEMP/written/converted" > "$table" || status=$?
+          cat "$table"
+          cat "$table" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+        with:
+          name: written-boards
+          path: ${{ runner.temp }}/written
 
   # The neutral board format crates stand alone: their tests pass without the readers, the
   # command, or any fixture outside board-format.
