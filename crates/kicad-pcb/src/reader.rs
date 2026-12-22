@@ -3190,7 +3190,19 @@ pub fn read(
             }
             h if h.starts_with("gr_") => {
                 let kind = h.trim_start_matches("gr_");
+                let before = r.copper.len();
                 r.graphic_item(kind, item, &Frame::IDENTITY, None);
+                // KiCad 10 saves the net of a shape drawn on copper in the shape itself.
+                if let Some(name) = r.net_name(item) {
+                    for piece in r.copper.iter_mut().skip(before) {
+                        if let CopperItem::Track { net, .. }
+                        | CopperItem::TrackArc { net, .. }
+                        | CopperItem::Region { net, .. } = piece
+                        {
+                            *net = Some(name.clone());
+                        }
+                    }
+                }
             }
             other => r.tally.add(
                 Severity::Dropped,

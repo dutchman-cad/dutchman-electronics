@@ -137,7 +137,7 @@ keep-out zones and drawings on layers we do not draw.
 | `embedded_fonts` | Skipped | `read`: a yes/no setting; the fonts themselves are under `embedded_files`. |
 | `embedded_files` | Read | `fonts.rs` and `embedded_models.rs`: fonts and 3D models. Other file types are noted. |
 | `footprint` | Read | `Reader::footprint`; see [Inside a footprint](#inside-a-footprint). |
-| `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper, and solder mask (paste when mapped). Drawings on other layers are noted unless mapped. |
+| `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper with its net, and solder mask (paste when mapped). Drawings on other layers are noted unless mapped. |
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
 | `gr_text` | Read | `Reader::text`: silkscreen, copper, and solder mask. Texts on other layers are noted. |
 | `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
