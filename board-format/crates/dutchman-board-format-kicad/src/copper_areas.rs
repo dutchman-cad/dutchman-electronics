@@ -236,18 +236,15 @@ impl Writer<'_> {
     }
 
     fn zone(&mut self, path: &str, zone: &Zone) -> Result<(), Refusal> {
-        let boundary = match zone.boundary.as_slice() {
-            [region] => rings(region, Arcs::Chords, &mut self.meter)?
-                .map(|found| (found, !region.holes.is_empty())),
-            _ => None,
-        };
-        let Some((boundary, has_holes)) = boundary else {
+        let Some(found) = merged::union(&zone.boundary, Arcs::Chords, &mut self.meter)? else {
             self.dropped(
                 path,
-                "A zone is written with one boundary region of lines and circular arcs, and not too much to join",
+                "A zone is written with boundary regions of lines and circular arcs, and not too much to join",
             );
             return Ok(());
         };
+        let boundary = &found.rings;
+        let several = zone.boundary.len() > 1;
         let mut layers = Vec::new();
         for (i, id) in zone.layers.iter().enumerate() {
             self.check()?;
@@ -265,14 +262,18 @@ impl Writer<'_> {
                 "One zone on several layers becomes one zone for each layer",
             );
         }
-        if has_holes {
-            self.flattened(&format!("{path}/boundary/0/holes"), BRIDGED);
+        for (i, region) in zone.boundary.iter().enumerate() {
+            self.check()?;
+            if !region.holes.is_empty() {
+                self.flattened(&format!("{path}/boundary/{i}/holes"), BRIDGED);
+            }
         }
-        let boundary_path = format!("{path}/boundary/0");
-        if boundary.joined {
-            self.joined(&boundary_path, &boundary);
+        if several {
+            self.several_regions(&format!("{path}/boundary"), zone.boundary.len(), &found);
+        } else if boundary.joined {
+            self.joined(&format!("{path}/boundary/0"), boundary);
         } else {
-            self.chorded(&boundary_path, boundary.deviation());
+            self.chorded(&format!("{path}/boundary/0"), boundary.deviation());
         }
         let net = match self.net_name(&zone.net) {
             Some(name) => format!(" (net {name})"),
@@ -292,14 +293,29 @@ impl Writer<'_> {
             // A saved ring goes into the zone of the piece that has most of its corners.
             let mut owners = Vec::with_capacity(saved.len());
             for ring in saved {
-                owners.push(owner(&boundary.rings, ring, &mut self.meter)?);
+                // One region in one piece has nothing to choose between.
+                owners.push(if several || boundary.rings.len() > 1 {
+                    owner(&boundary.rings, ring, &mut self.meter)?
+                } else {
+                    Some(0)
+                });
+            }
+            if owners.contains(&None) {
+                self.dropped(
+                    &format!("{path}/fill/regions/{id}"),
+                    "A saved fill outside every written zone is left out",
+                );
             }
             for (piece, outline) in boundary.rings.iter().enumerate() {
                 self.output.push_str(&format!(
                     "(zone{net} (layer {name}) {DISPLAY_HATCH}{settings}\n(polygon {})\n",
                     points(&outline.corners)
                 ));
-                for (ring, _) in saved.iter().zip(&owners).filter(|(_, o)| **o == piece) {
+                for (ring, _) in saved
+                    .iter()
+                    .zip(&owners)
+                    .filter(|(_, o)| **o == Some(piece))
+                {
                     self.output.push_str(&format!(
                         "(filled_polygon (layer {name}) {})\n",
                         points(ring)
@@ -317,6 +333,29 @@ impl Writer<'_> {
             zone.locked,
         );
         Ok(())
+    }
+
+    /// Says how the boundary regions of one zone were written.
+    fn several_regions(&mut self, path: &str, regions: usize, found: &merged::Union) {
+        let written = found.rings.rings.len();
+        let zones = if written == 1 {
+            "one zone".to_string()
+        } else {
+            format!("{written} separate zones with the same settings")
+        };
+        let joined = if found.joined {
+            "; contours and regions that touch or overlap are joined"
+        } else {
+            ""
+        };
+        self.flattened(
+            path,
+            &format!("The {regions} boundary regions of one zone are written as {zones}{joined}"),
+        );
+        if found.holed {
+            self.flattened(path, BRIDGED);
+        }
+        self.chorded(path, found.rings.deviation());
     }
 
     /// The known zone settings as tokens. Each unknown or unsupported one gets a note.
@@ -1097,24 +1136,44 @@ pub(super) fn ring(
     }))
 }
 
-/// Which piece has most of the corners of a ring inside it.
-fn owner(pieces: &[Ring], ring: &[Corner], meter: &mut WorkMeter) -> Result<usize, Refusal> {
-    let mut best = (0, 0);
-    if pieces.len() < 2 {
-        return Ok(0);
-    }
+/// Millimeters: a corner of a saved fill this close to the outline of a piece belongs to it.
+const ON_OUTLINE: f64 = 0.001;
+
+/// Which piece has most of the corners of a ring inside it or on its outline. `None` when no
+/// piece has one.
+fn owner(
+    pieces: &[Ring],
+    ring: &[Corner],
+    meter: &mut WorkMeter,
+) -> Result<Option<usize>, Refusal> {
+    let mut best = (None, 0);
     for (i, piece) in pieces.iter().enumerate() {
         meter.spend((piece.corners.len() as u64).saturating_mul(ring.len() as u64))?;
         let outline: Vec<Point> = piece.corners.iter().map(|c| c.at).collect();
         let inside = ring
             .iter()
-            .filter(|c| point_in_polygon(c.at, &outline))
+            .filter(|c| point_in_polygon(c.at, &outline) || on_outline(c.at, &outline))
             .count();
         if inside > best.1 {
-            best = (i, inside);
+            best = (Some(i), inside);
         }
     }
     Ok(best.0)
+}
+
+/// Whether a point lies on an edge of a polygon. [`point_in_polygon`] may say either there.
+fn on_outline(p: Point, outline: &[Point]) -> bool {
+    let ends = outline.iter().cycle().skip(1);
+    outline.iter().zip(ends).any(|(a, b)| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let square = dx * dx + dy * dy;
+        let t = if square > 0.0 {
+            (((p.x - a.x) * dx + (p.y - a.y) * dy) / square).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        near(Point::new(a.x + t * dx, a.y + t * dy), p, ON_OUTLINE)
+    })
 }
 
 /// Where a ray to the left from `from` meets the edge from `a` to `b`: the nearest X, and for an

@@ -1651,15 +1651,22 @@ def compare_zones(board_id, board, nets, shapes, losses):
     if not nets and not shapes and (zones or regions):
         cell.written = False
         return cell
+    # The nets of zones that a note says were written by their boundary regions: each of those
+    # may be several zones in the file.
+    split = set()
     for zone_id, zone in zones.items():
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
+        if f'/boards/{board_id}/zones/{zone_id}/boundary' in losses.paths:
+            split.add(name)
         if name in remaining:
             remaining.remove(name)
         else:
             cell.differ(losses, f'/boards/{board_id}/zones/{zone_id}',
                         f'zone {zone_id} on {name or "no net"} is missing')
-    cell.wrong.extend(f'a zone on {name or "no net"} is extra' for name in remaining)
+    for name in remaining:
+        items = cell.noted if name in split else cell.wrong
+        items.append(f'a zone on {name or "no net"} is extra')
     compare_copper(cell, board_id, board, shapes, losses)
     return cell
 
