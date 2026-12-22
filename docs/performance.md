@@ -47,5 +47,5 @@ hotspots; those timers are absent from production code.
 The Gerber reader gives each drill hit the net of the copper it touches through a grid of the
 copper objects (`crates/gerber/src/net_index.rs`) instead of comparing every drill with every
 object. A unit test matches 20,000 drills against 20,000 copper objects in under 2 seconds. The old
-comparison stopped at 50 million checks and left the remaining nets unnamed; the grid has no such
-cutoff.
+comparison compared every pair, so a large set reached its limit of 50 million checks and left the
+remaining nets unnamed. The grid keeps that limit, but spends it only on copper near each hole.

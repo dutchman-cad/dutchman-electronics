@@ -1127,7 +1127,9 @@ mod contact_tests {
         assert_eq!(result.nets.len(), 100);
         assert!(result.nets.values().all(|&n| n == 1));
         assert!(result.shorts.is_empty());
-        assert!(elapsed.as_secs_f64() < 2.0, "took {elapsed:?}");
+        // A build without optimizations runs about ten times slower.
+        let limit = if cfg!(debug_assertions) { 20.0 } else { 2.0 };
+        assert!(elapsed.as_secs_f64() < limit, "took {elapsed:?}");
     }
 
     #[test]
