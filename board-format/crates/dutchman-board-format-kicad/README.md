@@ -8,5 +8,5 @@ We write known circular through, blind, buried, and top microvias on supported s
 spans, and named nets. We also write footprint placements and centered basic SMD and through-hole pads
 with named nets, round drills, and axis-aligned slot drills. We write copper regions as filled graphics, zones with their known settings and
 current fills, and keepouts as rule areas. We write a `.kicad_pro` project
-file with the project's text variables; net classes, rules, and differential pairs get notes, because
-our test files do not show how KiCad saves them.
+file with the project's text variables, net classes, the nets of each class, and board minimums.
+Differential pairs, and rules that do not hold for the whole board, get notes.
