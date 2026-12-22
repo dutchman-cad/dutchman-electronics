@@ -156,10 +156,10 @@ fn filled_rectangles_come_back_at_any_turn() {
     ] {
         let areas = trip.areas(side);
         // The two rectangles, and the strips of the trapezoid, which is 7 mm high and has an
-        // area of 70 mm2.
+        // area of 56 mm2: 7 high, 10 wide below and 6 above.
         assert_eq!(areas.len(), 2 + 141, "{side:?}");
         let all: f64 = areas.iter().map(|a| size(a)).sum();
-        assert!((all - (48.0 + 70.0)).abs() < 0.01, "{side:?}: {all}");
+        assert!((all - (48.0 + 56.0)).abs() < 0.01, "{side:?}: {all}");
         for corners in [
             turned(upright, (6.0, 4.0), 0.0),
             turned(slanted, (6.0, 4.0), 30.0),
