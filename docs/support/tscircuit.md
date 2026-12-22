@@ -65,7 +65,7 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `pcb_copper_pour` | Read | `pour_contour`, with its net from [`nets.rs`][netsource]. |
 | `pcb_silkscreen_circle`, `pcb_silkscreen_line`, `pcb_silkscreen_path`, `pcb_silkscreen_rect` | Read | `silk_graphics`. |
 | `pcb_silkscreen_text` | Read | `silk_text`, as pen strokes. |
-| `pcb_component` | Read in part | Placements in `Reader::read`. A part without a named source component is noted. |
+| `pcb_component` | Read in part | Placements in `Reader::read`. `do_not_place` leaves the part out. A part without a named source component is noted. |
 | `pcb_port` | Read in part | Only links a pad to its part. |
 | `pcb_courtyard_circle`, `pcb_courtyard_outline`, `pcb_courtyard_rect` | Read in part | [`courtyard.rs`][courtyardsource]: listed by `layers`, and read by a layer mapping. A plain read notes them as dropped. |
 | `pcb_fabrication_note_path`, `pcb_fabrication_note_rect`, `pcb_fabrication_note_text` | Noted as dropped | The `pcb_fabrication_note` arm of `Reader::read`. |

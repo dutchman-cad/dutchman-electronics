@@ -51,7 +51,7 @@ We use `target.feature_dropped`, stage `encode`, with field paths for each exclu
 nonempty board field and each excluded document field. Each graphic, text, copper
 region, zone, keepout, dimension, table, barcode, body, and frame left
 out also gets a note at its own path. The field notes include stackup,
-layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, variants, groups,
+layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, groups,
 annotations, bodies, appearance,
 frame, project metadata, resources, extensions, and source fidelity. Unsupported
 boundary regions receive a separate path. Identity and project metadata are not
@@ -245,6 +245,40 @@ compare edge points, area, hole, and mask opening within 0.001 mm (0.001 mm2 for
 write the pads of `k10-padstack`, `k10-oval-drills`, and part of `k10-pad-shapes-turned` from
 their README numbers and compare them with the files KiCad saved. The mask drawings on the
 board itself are written with the [text and graphics](#text-and-graphics).
+
+## Fitted state, properties, and variants
+
+| Neutral value | Written form | Board that shows it |
+|---|---|---|
+| A part that is not fitted | `(attr smd dnp)` | R2 of `k10-dnp`, and R3 of `k10-all-features` |
+| A property | A `property` of that name with `hide yes` | The field `SECRET` of `k10-text-vars`, on both sides |
+| The variants of the board | `(variants (variant (name "LITE")))` after `setup` | `k10-dnp` and `k10-all-features` |
+| A variant that does not fit a part, or fits one that the board leaves out | `dnp yes` or `dnp no` in the footprint's `variant` | R1 and R2 of `k10-dnp` |
+| A value in a variant | `field` with the `name` `Value` and a `value` | R1 of `k10-dnp` |
+
+A footprint's `variant` entry holds only what differs from the part itself, as on `k10-dnp`. An
+override that repeats the part's own state or value therefore writes nothing and needs no note.
+A variant without a name takes its neutral ID as its name.
+
+The place, layer, and text size of a property field are ours, taken from the hidden fields of
+our boards: at the footprint's origin, on the Fab layer of its side, and 1.27 mm high.
+
+These stay outside the envelope, each with a note at its own path:
+
+- The do-not-populate mark on a part with a hole in a pad, or without pads. All our boards with
+  the mark show it beside `smd`, which would be wrong for such a part, so KiCad shows it as
+  fitted. Its variants are still written.
+- Properties named `Reference` or `Value`, because KiCad keeps the designator and the value
+  there, and properties without a name.
+- A second variant of the same name, or one named `< Default >`, which is what KiCad calls the
+  board without a variant.
+- Replacement footprints and models, and the attributes, source reference, and lock of a variant.
+
+A property whose text holds `${` is written as it is, with a note: KiCad reads it as a variable.
+
+The tests write `variants-project`, an Altium project, and `k10-dnp`, read them back with our KiCad
+reader, and compare designators, places within 0.001 mm, fitted states, values, and variants
+with their README.txt.
 
 ## Text and graphics
 

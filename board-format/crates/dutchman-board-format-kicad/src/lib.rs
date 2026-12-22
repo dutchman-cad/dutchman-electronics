@@ -5,6 +5,7 @@ use serde_json::Value;
 
 mod annotations;
 mod copper_areas;
+mod fit;
 mod pad_shapes;
 
 /// A staged artifact and the additional encode losses.
@@ -401,7 +402,7 @@ fn vias(
 fn footprints(
     board: &dutchman_board_model::Board,
     budget: &Budget,
-    annotations: &mut annotations::Writer,
+    (annotations, variants): (&mut annotations::Writer, &fit::Variants),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -436,6 +437,7 @@ fn footprints(
         if let Some(value) = &component.value {
             output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
         }
+        fit::part(component, footprint, budget, output, notes, &field)?;
         pad_shapes::write_pads(
             board,
             component,
@@ -446,6 +448,7 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(footprint, placement, output, notes, &field)?;
+        variants.footprint(id, component, budget, output)?;
         output.push_str(")\n");
     }
     Ok(())
@@ -498,6 +501,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
                     | "drills"
                     | "graphics"
                     | "texts"
+                    | "variants"
             ) && meaningful(v)
             {
                 let path = format!("/boards/{id}/{key}");
@@ -529,6 +533,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         ));
     }
     output.push_str(&stack_output);
+    let variants = fit::Variants::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     routes(
         board,
         &copper,
@@ -540,7 +545,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     footprints(
         board,
         budget,
-        &mut annotations,
+        (&mut annotations, &variants),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),

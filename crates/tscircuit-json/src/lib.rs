@@ -874,7 +874,8 @@ impl Reader {
                                 .and_then(|s| kinds.get(s).copied())
                                 .unwrap_or_default()
                                 .to_string(),
-                            fitted: true,
+                            // Named by `pcb_component.ts` of the definitions; absent is placed.
+                            fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
                             comment: String::new(),
                         }),

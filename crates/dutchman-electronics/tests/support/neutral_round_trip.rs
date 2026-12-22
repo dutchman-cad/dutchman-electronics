@@ -562,11 +562,19 @@ impl Trip {
             .filter_map(|c| c.net().map(str::to_string))
             .collect();
         assert_eq!(self.nets, nets, "{label}: net names");
-        for (path, present) in [
-            ("/variants", !self.source.variants.is_empty()),
-            ("/free_models", !self.source.free_models.is_empty()),
-        ] {
-            assert!(!present || self.is_lost(path), "{label}: {path}");
+        assert!(
+            self.source.free_models.is_empty() || self.is_lost("/free_models"),
+            "{label}: free models"
+        );
+        match self.target {
+            Target::Kicad => assert_eq!(self.back.variants, self.source.variants, "{label}"),
+            Target::Circuit => {
+                assert!(self.back.variants.is_empty(), "{label}");
+                for i in 0..self.source.variants.len() {
+                    let path = format!("/boards/board/variants/variant-{i}");
+                    assert!(self.is_lost(&path), "{label}: {path}");
+                }
+            }
         }
     }
 
@@ -592,6 +600,7 @@ impl Trip {
                     && close(b.at, c.at)
                     && same_angle(b.rotation_deg, c.rotation_deg, 360.0)
                     && b.side == c.side
+                    && b.fitted == c.fitted
                     && (self.target == Target::Circuit
                         || (b.comment == c.comment
                             && Some(b.footprint.as_str()) == c.footprint.rsplit(':').next()))
