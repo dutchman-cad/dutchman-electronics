@@ -87,7 +87,7 @@ fn board() -> Board {
         layers: vec![
             layer("Top", Some(Side::Top), Some(0.0)),
             layer("Bottom", Some(Side::Bottom), Some(1.565)),
-            layer("Multi-Layer", None, None),
+            layer("All", None, None),
             layer("Flex Signal", None, None),
         ],
         outline: Outline {
@@ -114,6 +114,7 @@ fn board() -> Board {
             via(2.0, None),
             via(5.0, Some((0, 3))),
         ],
+        unplaced_copper: vec![3],
         ..Board::default()
     }
 }

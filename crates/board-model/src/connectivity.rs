@@ -684,11 +684,10 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             return Err("a pad has invalid bottom dimensions");
         }
     }
-    let source = board
-        .layers
-        .get(layer)
-        .ok_or("a pad refers to a missing layer")?;
-    let all = source.is_all_copper();
+    if layer >= board.layers.len() {
+        return Err("a pad refers to a missing layer");
+    }
+    let all = board.is_all_copper(layer);
     let targets = if all { layers.to_vec() } else { vec![layer] };
     let mut result = Vec::new();
     for target in targets {
@@ -1043,7 +1042,6 @@ mod contact_tests {
     fn through_board() -> Board {
         let mut layers = layers();
         let mut all = layers[0].clone();
-        all.name = "Multi-Layer".into();
         all.side = None;
         layers.push(all);
         Board {

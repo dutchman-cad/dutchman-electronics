@@ -556,6 +556,7 @@ impl Altium {
                 mask_openings,
                 texts,
                 keepouts: layers.keepouts,
+                unplaced_copper: layers.unplaced,
                 components: components.placements,
                 free_models: components.free_models,
                 appearance,

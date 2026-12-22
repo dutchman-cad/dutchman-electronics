@@ -217,23 +217,13 @@ fn copper_stack(board: &b::Board) -> Vec<usize> {
     stack.into_iter().map(|(_, _, i)| i).collect()
 }
 
-/// A copper layer whose place in the stack is not known: it has no side and no position, and it
-/// does not stand for all copper. Its copper is on it alone.
-fn unplaced(layer: &b::Layer) -> bool {
-    matches!(layer.kind, b::LayerKind::Copper | b::LayerKind::Plane)
-        && layer.side.is_none()
-        && layer.position.is_none()
-        && !layer.is_all_copper()
-}
-
 /// Whether the board has a via, or a pad on all copper at once.
 fn goes_through(board: &b::Board) -> bool {
     board.copper.iter().any(|item| match item {
         b::CopperItem::Via { .. } => true,
-        b::CopperItem::Pad { layer, .. } | b::CopperItem::PolygonPad { layer, .. } => board
-            .layers
-            .get(*layer)
-            .is_some_and(b::Layer::is_all_copper),
+        b::CopperItem::Pad { layer, .. } | b::CopperItem::PolygonPad { layer, .. } => {
+            board.is_all_copper(*layer)
+        }
         _ => false,
     })
 }
@@ -439,7 +429,7 @@ fn pad(
     for (j, contours) in inner {
         own_shapes.entry(*j).or_insert(contours);
     }
-    let all = source.is_all_copper();
+    let all = board.is_all_copper(layer);
     let mut ps = n::Padstack::default();
     let drawings = lookup.drawings.first.get(&i);
     let only_a_hole = lookup.drawings.only_a_hole(i);
@@ -815,7 +805,7 @@ fn build(
         if let Some(message) = drawings::layer_losses(board, i, l) {
             dropped(&mut doc, &format!("/layers/{i}"), message);
         }
-        if !stack.is_empty() && unplaced(l) && goes_through(board) {
+        if !stack.is_empty() && board.unplaced_copper.contains(&i) && goes_through(board) {
             dropped(
                 &mut doc,
                 &format!("/layers/{i}"),

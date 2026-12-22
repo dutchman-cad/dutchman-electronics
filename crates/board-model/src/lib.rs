@@ -200,27 +200,6 @@ pub struct Layer {
     pub counts: Option<LayerCounts>,
 }
 
-/// The names the readers give the one layer that stands for all copper at once: Altium's, KiCad's,
-/// the Eagle and tscircuit readers', and the Gerber reader's for drill hits.
-const ALL_COPPER_NAMES: [&str; 4] = [
-    "Multi-Layer",
-    "*.Cu",
-    "all copper layers",
-    "drills (all copper layers)",
-];
-
-impl Layer {
-    /// Whether this is the layer that stands for all copper at once. A copper layer without a
-    /// side and without a position is not enough: a copper layer whose place in the stack is not
-    /// known has neither too, and its copper is on that layer only.
-    pub fn is_all_copper(&self) -> bool {
-        self.kind == LayerKind::Copper
-            && self.side.is_none()
-            && self.position.is_none()
-            && ALL_COPPER_NAMES.contains(&self.name.as_str())
-    }
-}
-
 /// Where a copper layer lies in the board's stack.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1190,6 +1169,18 @@ pub struct Keepout {
     pub parts: Option<bool>,
 }
 
+impl Board {
+    /// Whether the layer at this index stands for all copper at once (Altium's Multi-Layer,
+    /// KiCad's `*.Cu`): it has no side and no position, and the reader does not name it as a
+    /// layer it could not place.
+    pub fn is_all_copper(&self, layer: usize) -> bool {
+        self.layers
+            .get(layer)
+            .is_some_and(|l| l.side.is_none() && l.position.is_none())
+            && !self.unplaced_copper.contains(&layer)
+    }
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1213,6 +1204,11 @@ pub struct Board {
     /// them. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub keepouts: Vec<Keepout>,
+    /// The copper layers whose place in the stack the reader could not tell, as indexes into
+    /// `layers`. Such a layer has no side and no position, like the layer that stands for all
+    /// copper, but its copper is on that layer only. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub unplaced_copper: Vec<usize>,
     /// The assembly variants of the board's project, in the project's order; empty when the
     /// board was read without its project or the project has none.
     pub variants: Vec<Variant>,
@@ -1700,32 +1696,5 @@ mod stack_tests {
     #[test]
     fn unspecified_stack_keeps_legacy_placement() {
         assert!(super::Board::default().stack.is_none());
-    }
-}
-
-#[cfg(test)]
-mod all_copper_tests {
-    use super::*;
-
-    fn layer(name: &str, side: Option<Side>) -> Layer {
-        Layer {
-            name: name.into(),
-            kind: LayerKind::Copper,
-            side,
-            position: None,
-            purpose: None,
-            pair: None,
-            counts: None,
-        }
-    }
-
-    /// A copper layer without a side and a position is all copper only under a reader's name
-    /// for that layer.
-    #[test]
-    fn a_layer_without_a_place_is_not_all_copper() {
-        assert!(layer("Multi-Layer", None).is_all_copper());
-        assert!(layer("*.Cu", None).is_all_copper());
-        assert!(!layer("Flex Signal", None).is_all_copper());
-        assert!(!layer("Multi-Layer", Some(Side::Top)).is_all_copper());
     }
 }
