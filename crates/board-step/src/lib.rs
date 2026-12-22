@@ -439,7 +439,9 @@ fn contour_edges(contour: &Contour) -> Result<Vec<Edge2>, String> {
                 // Signed: negative when the arc runs clockwise.
                 let total = segment.sweep_deg().unwrap_or(360.0).to_radians();
                 // Pieces of at most half a circle, so every side face has four edges.
-                let pieces = (total.abs() / PI).ceil().max(1.0) as usize;
+                // A turned slot's end is a half circle that rounding can leave a hair longer: it
+                // stays one piece.
+                let pieces = (total.abs() / PI - 1e-9).ceil().max(1.0) as usize;
                 for k in 0..pieces {
                     let from = a0 + total * (k as f64) / (pieces as f64);
                     let to = a0 + total * ((k + 1) as f64) / (pieces as f64);
