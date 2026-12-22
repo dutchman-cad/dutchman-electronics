@@ -243,6 +243,10 @@ place for it. One `target.feature_dropped` note at the layer gives its name and 
 with copper on it. Such a layer does not keep a via or a drilled pad out of the file: we compare
 their padstacks with the layers of the stack only.
 
+Copper on a layer whose side is `none` is never written on another layer. Routes, areas,
+drawings, and vias with copper there are left out, and so is a pad with a shape there, each with
+a note at its own path.
+
 A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
 with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
 gap is the neutral pitch less the line width: our hatched board has 0.5 mm lines and

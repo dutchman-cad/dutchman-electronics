@@ -71,7 +71,7 @@ fn board() -> Board {
         layers: vec![
             layer("Top", Some(Side::Top), Some(0.0)),
             layer("Bottom", Some(Side::Bottom), Some(1.565)),
-            layer("All", None, None),
+            layer("Multi-Layer", None, None),
         ],
         outline: Outline {
             outer: rectangle(0.0, 0.0, 300.0, 300.0),

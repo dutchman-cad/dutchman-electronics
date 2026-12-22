@@ -688,7 +688,7 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
         .layers
         .get(layer)
         .ok_or("a pad refers to a missing layer")?;
-    let all = source.side.is_none() && source.position.is_none();
+    let all = source.is_all_copper();
     let targets = if all { layers.to_vec() } else { vec![layer] };
     let mut result = Vec::new();
     for target in targets {
@@ -1043,6 +1043,7 @@ mod contact_tests {
     fn through_board() -> Board {
         let mut layers = layers();
         let mut all = layers[0].clone();
+        all.name = "Multi-Layer".into();
         all.side = None;
         layers.push(all);
         Board {

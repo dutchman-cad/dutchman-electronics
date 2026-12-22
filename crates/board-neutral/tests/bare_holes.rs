@@ -41,7 +41,7 @@ fn board(plated: bool) -> Board {
         layers: vec![
             layer("Top", Some(Side::Top), Some(0.0)),
             layer("Bottom", Some(Side::Bottom), Some(1.565)),
-            layer("Drills", None, None),
+            layer("Multi-Layer", None, None),
         ],
         outline: Outline {
             outer: Contour {

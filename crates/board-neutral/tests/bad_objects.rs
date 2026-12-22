@@ -83,7 +83,7 @@ fn layer(name: &str, side: Side, depth: f64) -> Layer {
 
 /// A board of 20 mm by 10 mm with two copper layers, a layer for all copper, and this copper.
 fn board(copper: Vec<CopperItem>) -> Board {
-    let mut all = layer("All", Side::Top, 0.0);
+    let mut all = layer("Multi-Layer", Side::Top, 0.0);
     (all.side, all.position) = (None, None);
     Board {
         name: "bad-object".into(),

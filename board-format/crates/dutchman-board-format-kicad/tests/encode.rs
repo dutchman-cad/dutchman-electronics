@@ -313,12 +313,12 @@ fn a_footprint_is_written_by_name() {
 }
 
 #[test]
-fn a_layer_that_stands_for_all_copper_is_not_counted() {
+fn a_copper_layer_without_a_side_is_not_counted() {
     let mut value: serde_json::Value = serde_json::from_str(include_str!(
         "../../../examples/valid/tscircuit-envelope.json"
     ))
     .unwrap();
-    value["boards"]["b"]["layers"]["all"] = serde_json::json!({"kind":"copper","side":"none"});
+    value["boards"]["b"]["layers"]["unsided"] = serde_json::json!({"kind":"copper","side":"none"});
     let doc: Document = serde_json::from_value(value).unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
     let text = std::str::from_utf8(&result.bytes).unwrap();

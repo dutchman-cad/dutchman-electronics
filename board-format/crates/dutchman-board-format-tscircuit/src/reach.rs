@@ -115,9 +115,9 @@ fn lands(board: &Board, from: &str, bottom: bool, to: &str) -> bool {
     if own.kind != LayerKind::Copper || other.kind != LayerKind::Copper {
         return false;
     }
-    // A layer without a side stands for all copper.
+    // Where a layer without a side lies is not known, so its copper is on that layer only.
     if own.side == Side::None || other.side == Side::None {
-        return true;
+        return from == to;
     }
     match own.side {
         Side::Top if bottom => other.side == Side::Bottom,

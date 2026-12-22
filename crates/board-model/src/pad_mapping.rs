@@ -146,7 +146,7 @@ pub fn map_pad_roles(
         let all = original
             .get(layer)
             .is_none_or(|l| Some(l) == layers.get(layer))
-            && source.is_some_and(|l| copper(l) && l.position.is_none() && l.side.is_none());
+            && source.is_some_and(Layer::is_all_copper);
         let targets: Vec<_> = if all {
             original
                 .iter()
@@ -291,7 +291,7 @@ mod tests {
             pair: None,
             counts: None,
         };
-        let original = vec![layer("top", Some(Side::Top)), layer("all", None)];
+        let original = vec![layer("top", Some(Side::Top)), layer("Multi-Layer", None)];
         let mut layers = original.clone();
         layers[0].kind = LayerKind::Other;
         layers[0].side = None;

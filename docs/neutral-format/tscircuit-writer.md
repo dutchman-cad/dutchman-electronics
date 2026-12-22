@@ -125,8 +125,9 @@ Our board adapter sends most text on copper as copper regions, not as text: see
 
 Loss notes use the neutral document's own paths, such as
 `/boards/b/components/c/pads/p`, so each note leads to its object. `num_layers` counts
-copper layers of the stack; a copper layer with the side `none` stands for all copper and
-is not counted.
+copper layers of the stack; a copper layer with the side `none` is not counted. Its side is
+not known, so we never write its copper on other layers: each route, via, pad, area, and
+graphic with copper there is written without it or left out, with a note.
 
 ## Copper areas, inner layers, and holes
 
