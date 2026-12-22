@@ -231,7 +231,7 @@ fn unsupported_zone_settings_are_named() {
     let mut value = only("zones");
     let zone = &mut value["boards"]["b1"]["zones"]["plain"];
     zone["name"] = json!("Ground");
-    zone["priority"] = json!(3);
+    zone["priority"] = json!(-3);
     zone["tie"] = json!("source_order");
     zone["island_removal"] = json!({"enabled":true,"min_area":0.5});
     zone["thermal"] = json!({"mode":"solid","gap":0.7});
@@ -1074,7 +1074,7 @@ fn assert_zones(text: &str, want: &[(f64, &[f64])]) {
         assert!(
             zone.starts_with(
                 "(zone (net \"GND\") (layer \"B.Cu\") (hatch edge 0.5) \
-                 (connect_pads (clearance 0.5)) (min_thickness 0.25) \
+                 (priority 2) (connect_pads (clearance 0.5)) (min_thickness 0.25) \
                  (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))\n"
             ),
             "{zone}"
@@ -1207,4 +1207,18 @@ fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
     let (text, encoded) = write(&value);
     assert!(dropped(&encoded, "zones/plain"));
     assert_areas(&text, "gr_poly", &[800.0]);
+}
+
+/// KiCad fills the higher priority first, and no token means 0.
+#[test]
+fn a_zone_priority_is_written() {
+    let mut value = only("zones");
+    value["boards"]["b1"]["zones"]["plain"]["priority"] = json!(2);
+    value["boards"]["b1"]["zones"]["with_hole"]["priority"] = json!(0);
+    let (text, encoded) = write(&value);
+    assert_eq!(text.matches("(priority ").count(), 1);
+    assert!(text.contains("(hatch edge 0.5) (priority 2) "));
+    for zone in ["plain", "with_hole"] {
+        assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
+    }
 }

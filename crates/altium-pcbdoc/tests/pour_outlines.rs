@@ -116,9 +116,9 @@ fn only_the_solid_pour_of_pour_modes_is_listed() {
         .clearance
         .is_some_and(|c| (c - 0.254).abs() <= TOLERANCE));
     assert!(says(&out, "3 hatched or outline-only pour(s)"));
-    assert!(says(&out, "pour order"));
+    assert!(says(&out, "island removal"));
     // These are kept apart from the notes of the read, which package manifests hold.
-    assert!(!out.notes.iter().any(|n| n.message.contains("pour order")));
+    assert!(!out.notes.iter().any(|n| n.message.contains("island removal")));
 }
 
 #[test]

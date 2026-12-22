@@ -287,3 +287,127 @@ fn kicad_gets_zones_with_the_saved_fill_and_circuit_json_the_same_pours() {
     };
     assert_eq!(pours(&doc), pours(&plain));
 }
+
+/// four-layer with pours on its first inner layer: each has an outline, a net, and its saved copper
+/// as (contour, hole) pieces.
+type Saved = (Contour, &'static str, Vec<(Contour, Option<Contour>)>);
+
+fn poured(pours: &[Saved]) -> Board {
+    let (mut board, layer) = inner();
+    board.pours.clear();
+    for (outline, net, pieces) in pours {
+        let net = Some(net.to_string());
+        let mut copper = Vec::new();
+        for (contour, hole) in pieces {
+            copper.push(board.copper.len());
+            board.copper.push(CopperItem::Region {
+                layer,
+                contour: contour.clone(),
+                holes: hole.iter().cloned().collect(),
+                net: net.clone(),
+            });
+        }
+        board.pours.push(Pour {
+            outline: outline.clone(),
+            layers: BTreeSet::from([layer]),
+            net,
+            fill: PourFill::Solid,
+            copper,
+            clearance: None,
+            thermal: None,
+        });
+    }
+    board
+}
+
+fn priorities(doc: &Document, count: usize) -> Vec<Option<i32>> {
+    let zones = &doc.boards["board"].zones;
+    (0..count)
+        .map(|k| zones[&format!("pour-{k}")].priority)
+        .collect()
+}
+
+fn noted(doc: &Document, part: &str) -> bool {
+    doc.notes.iter().any(|n| n.message.contains(part))
+}
+
+/// A plate with the outline `square(x, y, side)`, filled around the square hole.
+fn plate(x: f64, y: f64, side: f64, hole: Contour, net: &'static str) -> Saved {
+    let outline = square(x, y, side);
+    (outline.clone(), net, vec![(outline, Some(hole))])
+}
+
+fn whole(x: f64, y: f64, side: f64, net: &'static str) -> Saved {
+    let outline = square(x, y, side);
+    (outline.clone(), net, vec![(outline, None)])
+}
+
+#[test]
+fn the_pour_with_the_copper_in_the_overlap_is_higher() {
+    let doc = convert(&poured(&[
+        plate(10.0, 10.0, 30.0, square(17.75, 17.75, 10.5), "GND"),
+        whole(18.0, 18.0, 10.0, "PWR"),
+    ]));
+    assert_eq!(priorities(&doc, 2), [Some(0), Some(1)]);
+    assert!(noted(&doc, "derived from the saved copper"));
+    assert!(!noted(&doc, "pour order"));
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(written.bytes).unwrap();
+    assert_eq!(text.matches("(priority 1)").count(), 1);
+    assert_eq!(text.matches("(priority ").count(), 1);
+}
+
+#[test]
+fn three_nested_pours_get_three_priorities() {
+    let doc = convert(&poured(&[
+        plate(10.0, 10.0, 30.0, square(13.75, 13.75, 20.5), "GND"),
+        plate(14.0, 14.0, 20.0, square(17.75, 17.75, 10.5), "PWR"),
+        whole(18.0, 18.0, 10.0, "V5"),
+    ]));
+    assert_eq!(priorities(&doc, 3), [Some(0), Some(1), Some(2)]);
+}
+
+#[test]
+fn pours_side_by_side_need_no_order() {
+    let doc = convert(&poured(&[
+        whole(10.0, 10.0, 10.0, "GND"),
+        whole(20.0, 10.0, 10.0, "PWR"),
+    ]));
+    assert_eq!(priorities(&doc, 2), [None, None]);
+    assert!(!noted(&doc, "pour order"));
+    assert!(!noted(&doc, "derived from the saved copper"));
+}
+
+#[test]
+fn copper_of_both_in_the_overlap_gives_no_order() {
+    let doc = convert(&poured(&[
+        whole(10.0, 10.0, 30.0, "GND"),
+        whole(18.0, 18.0, 10.0, "PWR"),
+    ]));
+    assert_eq!(priorities(&doc, 2), [None, None]);
+    assert!(noted(&doc, "pour order of 1 pair(s)"));
+}
+
+/// The large pour has copper around a via of its net inside the small one, which is there in
+/// either order, so the small pour is still the higher one.
+#[test]
+fn copper_at_a_via_of_its_own_net_is_no_evidence() {
+    let mut large = plate(10.0, 10.0, 30.0, square(17.75, 17.75, 10.5), "GND");
+    large.2.push((square(21.7, 21.7, 0.6), None));
+    let small = plate(18.0, 18.0, 10.0, square(21.2, 21.2, 1.6), "PWR");
+    let mut board = poured(&[large, small]);
+    let doc = convert(&board);
+    assert_eq!(priorities(&doc, 2), [None, None]);
+    board.copper.push(CopperItem::Via {
+        protection: Default::default(),
+        net: Some("GND".into()),
+        at: Point { x: 22.0, y: 22.0 },
+        diameter: 0.6,
+        drill: 0.3,
+        tented: [None, None],
+        mask_expansion: [None, None],
+        layers: None,
+    });
+    let doc = convert(&board);
+    assert_eq!(priorities(&doc, 2), [Some(0), Some(1)]);
+}

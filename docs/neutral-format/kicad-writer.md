@@ -319,10 +319,22 @@ zones. We gave KiCad 10.0.9, run as a program, a hand-made board with three such
 one of them in the hole of another: it filled each within its outline, and its design check found
 no zones that intersect.
 
+A zone priority above 0 is written as `(priority N)`; no token means 0. We gave KiCad 10.0.9,
+run as a program, hand-made boards with saved fills and had it fill the zones again:
+
+| Board | Priorities | Filled again |
+|---|---|---|
+| A small zone inside a large one of another net | 0, 0 | the small zone is empty |
+| The same | 0 (large), 1 (small) | each within 0.2 mm2 of its saved fill |
+| Three nested zones | 0, 1, 2 | each within 0.5 mm2 of its saved fill |
+| Two zones side by side | none | each within 0.02 mm2 of its saved fill |
+| A small zone inside a large one of the same net | 0 (large), 1 (small) | the large one meets the small one with no gap, and no connection is missing |
+| The same, both filled whole | 0, 0 | both filled whole; the design check says the zones intersect |
+
 These stay outside the envelope, each with a note:
 
-- Zone priority, tie behavior, and island removal. Our boards show no priority and
-  only one island mode, whose meaning they do not tell.
+- A negative zone priority, tie behavior, and island removal. Our boards show only one island
+  mode, whose meaning they do not tell.
 - Pad connections other than thermal relief, the spoke count, and the spoke angle.
   KiCad may then apply relief to the zone.
 - Zones and keepouts with ellipses, Béziers, or splines, or with too much to join.

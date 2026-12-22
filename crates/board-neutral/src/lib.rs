@@ -17,6 +17,7 @@ mod letters;
 mod mask;
 mod paste;
 mod plain;
+mod pour_order;
 mod pours;
 mod repair;
 mod stackup;
@@ -950,7 +951,7 @@ fn build(
     } else {
         n::NetRef::Unknown
     };
-    let mut zones = pours::Zones::new(board, &mut doc);
+    let mut zones = pours::Zones::new(board, &mut doc, &mut limits.work)?;
     let mut masks = mask::Masks::new(board, &mut out)?;
     let mut pastes = paste::Pastes::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {

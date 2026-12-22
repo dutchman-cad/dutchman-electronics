@@ -334,8 +334,24 @@ plots from that file.
 
 The zone gets a clearance and a thermal relief only when the board has exactly one rule of that
 kind, switched on, for every object. With more rules, one for some objects may hold for the pour.
-It gets no minimum width, priority, or island removal: our test boards do not show which values of
-a pour mean them. A target that fills the zone again uses its own values for all of these.
+It gets no minimum width or island removal: our test boards do not show which values of a pour
+mean them. A target that fills the zone again uses its own values for all of these.
+
+### Pour order
+
+A target that fills zones again needs to know which of two overlapping pours is filled first, or
+it can leave one of them empty. We do not read an order from the board. We derive it from the saved
+copper: where the outlines of two pours on one layer overlap, farther than the clearance (0.25 mm
+when the board states none) from both outlines, and the saved copper of exactly one of them lies
+there, that pour ranks above the other. When both have copper there, we pass over the copper at
+pads, vias, and tracks of each pour's own net, which is there in either order. Each pour gets the
+lowest priority that is above every pour it ranks above, and a `target.setting_derived` note says
+that the priority is derived. A pour that no other pour settles gets no priority. A pair with
+copper of both or of neither, and pairs that form a cycle, get no order, with one counted note.
+
+The overlap is sampled, so copper in it that is narrower than the edge zone can be missed. The work
+is limited: a board with too many overlapping pours keeps the order found up to the limit, with a
+note.
 
 Every other pour stays as copper only, with a note that says why: a hatched or outline-only pour,
 a pour with a curved edge, a pour without saved copper, and a pour with anything we could not read.
