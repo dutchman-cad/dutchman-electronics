@@ -116,8 +116,9 @@ within 0.001 mm. Other microvia spans remain outside the tested envelope.
 
 ## Copper regions, zones, and keepouts
 
-We write each area only in a form that our CC0 KiCad 10 boards show. All corners
-keep their exact coordinates, with Y reflected.
+We write each area only in a form that our CC0 KiCad 10 boards show. Corners keep
+their coordinates, with Y reflected. An arc that starts within 0.000001 mm of the
+end of a line shares that corner.
 
 | Neutral object | Written form | Board that shows it |
 |---|---|---|
@@ -131,15 +132,31 @@ keep their exact coordinates, with Y reflected.
 A copper region stays a graphic and never becomes a zone. It may hold lines and
 circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a
 `net` token after the layer: KiCad 10.0.9 saves a filled polygon and circle that way when
-its scripting gives them a net, and saves no token without one. Holes are written as
-below when every contour is straight. A region with a curved contour and a hole, a fill
-rule, or another curve is omitted with a note.
+its scripting gives them a net, and saves no token without one. A region with a fill
+rule or another curve is omitted with a note.
 
 KiCad saves a fill with holes as one ring, with a zero-width bridge to each hole
 (`k10-zone-cutout`). We write holes that way in copper regions, saved fills, zone
-boundaries, and keepouts. The covered area is exact. None of our boards shows a hole in a zone
+boundaries, and keepouts. A bridge runs straight left from the leftmost point of the
+hole to the nearest contour, and it covers no area. None of our boards shows a hole in a zone
 *boundary*, so there the separate hole contour is reported as `target.intent_flattened`,
 and refilling such a zone in KiCad remains to verify.
+
+Contours may have circular arcs and circles, with or without holes:
+
+- In copper regions they stay exact. Pad 8 of `k10-all-features` mixes `xy` and `arc` in one
+  point list, and so does a bridged ring. A round hole becomes two half circles. A bridge that
+  meets an arc splits it there into two shorter arcs of the same circle. No board of ours
+  shows such a bridge between arcs, so opening one in KiCad remains to verify.
+- In zone boundaries, saved fills, and keepouts our boards show only `xy`, so we write chords.
+  Their corners lie on the arc, and no chord is farther than 0.0002 mm from it. A
+  `target.intent_flattened` note on the region, or on the filled layer, states the largest
+  distance. For a round clearance of radius 1 mm the area changes by less than 0.001 mm2.
+  The change grows with the radius.
+
+A contour that touches or crosses another one leaves the whole area out with a note. In a
+region with arcs, contours within 0.000001 mm of each other count as touching. In a region
+of lines only, we find crossings and a hole that touches the contour on its left.
 
 A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
 with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
@@ -152,7 +169,8 @@ These stay outside the envelope, each with a note:
   only one island mode, whose meaning they do not tell.
 - Pad connections other than thermal relief, the spoke count, and the spoke angle.
   KiCad may then apply relief to the zone.
-- Zones and keepouts with curved contours, a fill rule, or holes that touch or cross.
+- Zones and keepouts with ellipses, Béziers, or splines, a fill rule, or holes that touch
+  or cross.
   A zone with several boundary regions is also omitted.
 - Outline fills, and hatches at angles other than 0 or 45 degrees. A square grid looks
   the same from both sides only at those angles, and our board shows only 45.
@@ -162,7 +180,8 @@ These stay outside the envelope, each with a note:
 An unknown value is left out with a note. `hatch edge 0.5` is how KiCad draws the
 boundary on the screen; it is our display choice, as all our boards have it, and not a
 design value. The tests read `copper-areas.json` back and compare the net, layer, and
-area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). The reader
+area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). Tests with
+round holes and rounded edges change that example and compare areas worked out by hand. The reader
 only counts keepouts, so we check the corners and layer of the rule area in the parsed
 file. Opening the output in KiCad remains to verify.
 
@@ -225,4 +244,62 @@ The tests read each shape back on the top and the bottom, turned by 0, 90, and 3
 compare edge points, area, hole, and mask opening within 0.001 mm (0.001 mm2 for areas). Others
 write the pads of `k10-padstack`, `k10-oval-drills`, and part of `k10-pad-shapes-turned` from
 their README numbers and compare them with the files KiCad saved. The mask drawings on the
-board itself, outside a footprint, are graphics and are not written here.
+board itself are written with the [text and graphics](#text-and-graphics).
+
+## Text and graphics
+
+We write the board's own text and graphics, and those of each footprint occurrence.
+They go on the KiCad layer of the same kind and side: copper, silkscreen, fabrication,
+courtyard, solder mask, or paste. The layer table lists each layer that a written
+object names, with the number and user name that all our KiCad 10 boards give it.
+
+A mechanical layer becomes `User.1` to `User.4`, in the order of the layer IDs that hold
+a drawing. Our reader brings a user layer back as the same kind. An unclassified layer
+would come back as mechanical, so its drawings are omitted with a note, as are drawings on
+outline layers, on layers without a side, and on a fifth mechanical layer.
+
+| Neutral object | Written form | Board that shows it |
+|---|---|---|
+| Line, arc, and circle | `gr_line`, `gr_arc`, and `gr_circle` with `stroke` and `fill no` on a circle | `k10-silkscreen` and `k10-mask-shapes` |
+| Filled area | `gr_poly` or `gr_circle` with `fill yes`; stroke width 0 without a stroke | `k10-silk-filled` and `k10-mask-shapes` |
+| Footprint graphics | `fp_line`, `fp_arc`, `fp_circle`, and `fp_poly` | `k10-silk-filled` and `k10-mask-shapes` for the circle, the polygon, and the bottom side; the common syntax page for the line and the arc |
+| Text | `gr_text` with `at`, `layer`, `size`, and `thickness` | `k10-silkscreen` and `k10-text-upright` |
+| Footprint text | `fp_text user` | `k10-text-upright` and `k10-text-vars` |
+| Alignment and mirror | `justify` with `left`, `right`, `top`, `bottom`, and `mirror` | `k10-text-vars` and `text-justify` |
+| Bold, italic, and a locked board text | `bold yes`, `italic yes`, and `locked yes` | `k10-feature-sweep` |
+| Knockout | `knockout` after the layer name | `text-knockout`, whose form we measured in [text metrics](../kicad-text-metrics.md) |
+| Named font | `face` in `font` | `k10-all-features` |
+
+A path becomes one KiCad object for each curve, and an arc of more than 180 degrees
+becomes two exact arcs. An area that is not filled is its stroke alone. A filled area with holes is
+written as one ring with zero-width bridges, as for copper regions, and its stroke follows
+as separate lines, so that no ink lies along a bridge.
+
+Footprint drawings take the reflection that pads take, and a drawing on the top layer
+of a bottom footprint goes to the bottom layer. The stored angle of a footprint text
+includes the footprint's own angle. KiCad draws footprint text upright: it turns an angle above 90
+and up to 270 degrees by a half turn. We write such a text already turned, with the
+opposite alignment, so it covers the same place. It then reads the other way up,
+which a `target.intent_flattened` note at its `rotation` reports. Board text keeps its angle.
+
+A text that holds a KiCad variable, such as `${REVISION}`, is written as authored and stays
+a variable. Another expression is written as its known value, with a
+`target.intent_flattened` note.
+
+These stay outside the envelope, each with a note:
+
+- Ellipses, Béziers, and splines, fill rules, and drawings with an unknown stroke width.
+  An area that may or may not be filled is written as its stroke.
+- A filled area with holes that touch or cross.
+- Dashed and dotted strokes, which are written solid.
+- Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
+  our boards show one only on footprint fields.
+- Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font,
+  and the data of an embedded font. An unknown pen width is left out.
+- Names, attributes, owners, source references, and locks other than on board text.
+
+The tests read strings, positions, sizes, and stroke widths back within 0.001 mm, on both
+sides and at 0, 90, and 30 degrees. Our reader draws no fabrication, courtyard, paste, or user
+layer by itself, so that test maps those layers to silkscreen while reading. We opened
+hand-made samples of the text, shape, and pad forms in KiCad 10.0.9: it read the positions, layers,
+holes, and copper areas we wrote. CI checks that it opens the converted boards.

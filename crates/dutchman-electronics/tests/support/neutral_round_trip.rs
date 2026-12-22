@@ -9,8 +9,8 @@
     clippy::unreachable
 )]
 use board_model::{
-    Board, Contour, CopperItem, Hole, InputFormat, Layer, LayerKind, PadShape, Placement, Point,
-    Segment, Side,
+    Board, Contour, CopperItem, Graphic, Hole, InputFormat, Layer, LayerKind, PadShape, Placement,
+    Point, Segment, Side,
 };
 use dutchman_board_core::Budget;
 use std::collections::BTreeSet;
@@ -193,16 +193,23 @@ fn samples(c: &Contour) -> Vec<Point> {
     out
 }
 
-/// The area inside a contour and the length of its edge. An arc counts as sixteen chords.
+/// The exact area inside a contour and the length of its edge.
 fn area_and_edge(c: &Contour) -> (f64, f64) {
-    let points = samples(c);
-    let next = points.iter().cycle().skip(1);
-    let (twice, edge) = points
-        .iter()
-        .zip(next)
-        .fold((0.0, 0.0), |(twice, edge), (a, b)| {
-            (twice + a.x * b.y - b.x * a.y, edge + distance(*a, *b))
-        });
+    let (twice, edge) = c.segments.iter().fold((0.0, 0.0), |(twice, edge), s| {
+        let (more, length) = match s {
+            Segment::Line { from, to } => (from.x * to.y - to.x * from.y, distance(*from, *to)),
+            Segment::Arc { center, radius, .. } => {
+                let (start, sweep) = turn_of(s);
+                let a = on_circle(*center, *radius, start);
+                let b = on_circle(*center, *radius, start + sweep);
+                let turn = sweep.to_radians();
+                let sector = radius * radius * turn;
+                let moved = center.x * (b.y - a.y) - center.y * (b.x - a.x);
+                (sector + moved, radius * turn.abs())
+            }
+        };
+        (twice + more, edge + length)
+    });
     (f64::abs(twice / 2.0), edge)
 }
 
@@ -386,15 +393,21 @@ impl Trip {
         stack.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// The stack when the KiCad writer names its layers: two or four of them, outer faces last
-    /// and first. Empty otherwise.
-    fn kicad_stack(&self) -> Vec<usize> {
+    /// The stack when it runs from the top face to the bottom face. Empty otherwise.
+    fn faced_stack(&self) -> Vec<usize> {
         let stack = self.stack();
         let side = |i: Option<&usize>| i.and_then(|i| self.source.layers[*i].side);
-        if matches!(stack.len(), 2 | 4)
-            && side(stack.first()) == Some(Side::Top)
-            && side(stack.last()) == Some(Side::Bottom)
-        {
+        if side(stack.first()) == Some(Side::Top) && side(stack.last()) == Some(Side::Bottom) {
+            stack
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The stack when the KiCad writer names its layers: two or four of them. Empty otherwise.
+    fn kicad_stack(&self) -> Vec<usize> {
+        let stack = self.faced_stack();
+        if matches!(stack.len(), 2 | 4) {
             stack
         } else {
             Vec::new()
@@ -414,7 +427,13 @@ impl Trip {
                 .map(|rank| format!("In{rank}.Cu")),
             (Target::Circuit, Some(Side::Top)) => Some("top".into()),
             (Target::Circuit, Some(Side::Bottom)) => Some("bottom".into()),
-            (Target::Circuit, None) => None,
+            // Circuit JSON names eight inner layers.
+            (Target::Circuit, None) => self
+                .faced_stack()
+                .iter()
+                .position(|i| *i == layer)
+                .filter(|rank| *rank <= 8)
+                .map(|rank| format!("inner{rank}")),
         }
     }
 
@@ -795,7 +814,13 @@ impl Trip {
             .count()
             > 1;
         let expected_net = net.as_ref().filter(|_| !circuit);
-        let same_face = |back: Option<Side>| back == on.side && (all || back.is_some());
+        let same_layer = |back: usize| {
+            if all {
+                self.back.layers[back].side.is_none()
+            } else {
+                self.on_layer(*layer, back)
+            }
+        };
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
@@ -817,7 +842,7 @@ impl Trip {
                         && !circuit
                         && n == net
                         && more.is_empty()
-                        && same_face(self.back.layers[*l].side)
+                        && same_layer(*l)
                         && close(*p, *at)
                         && drawn_as(std::slice::from_ref(&front), shapes)
                         && same_hole(*hole, *rotation_deg, *h, 0.0)
@@ -856,7 +881,7 @@ impl Trip {
                         }
                         _ => false,
                     }
-                    && same_face(self.back.layers[*l].side)
+                    && same_layer(*l)
                     && close(*p, *at)
                     && got.0 == expected.0
                     && near(got.1, expected.1)
@@ -904,7 +929,7 @@ impl Trip {
             layer,
             contour,
             holes,
-            ..
+            net,
         } = item
         else {
             return;
@@ -915,29 +940,33 @@ impl Trip {
             return;
         }
         let found = take(left, |b| {
-            matches!(b, CopperItem::Region { layer: l, contour: c, holes: h, .. }
-                if self.on_layer(*layer, *l)
-                    && holes.is_empty()
-                    && h.is_empty()
-                    && same_contour(contour, c))
+            let CopperItem::Region {
+                layer: l,
+                contour: c,
+                holes: h,
+                net: n,
+            } = b
+            else {
+                return false;
+            };
+            let mut others: Vec<&Contour> = h.iter().collect();
+            self.on_layer(*layer, *l)
+                && n == net
+                && same_contour(contour, c)
+                && holes
+                    .iter()
+                    .all(|hole| take(&mut others, |other| same_contour(hole, other)))
+                && others.is_empty()
         });
-        let straight = contour
-            .segments
-            .iter()
-            .all(|s| matches!(s, Segment::Line { .. }));
-        let in_envelope = self.target_layer(*layer).is_some()
-            && holes.is_empty()
-            && straight
-            && contour.segments.len() >= 3;
-        self.settle(found, in_envelope, &path, item);
+        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
         assert!(
-            !found || self.is_lost(&format!("{path}/net")),
+            net.is_some() || self.is_lost(&format!("{path}/net")),
             "{}: {path}/net",
             self.label
         );
     }
 
-    /// A region is one filled KiCad shape. Straight holes join its edge through zero-width
+    /// A region is one filled KiCad shape. Holes join its edge through zero-width
     /// bridges, so the shape must follow every contour and cover exactly the same area.
     fn kicad_region(
         &self,
@@ -974,37 +1003,81 @@ impl Trip {
             }) && (covered - own_area).abs() <= edge * TOLERANCE
         });
         let written = self.target_layer(layer).is_some();
-        let straight = std::iter::once(contour)
-            .chain(holes)
-            .flat_map(|c| &c.segments)
-            .all(|s| matches!(s, Segment::Line { .. }));
-        if found || (written && (holes.is_empty() || straight)) {
+        if found || written {
             assert!(found, "{}: {path} did not come back", self.label);
             return;
         }
-        // A layer without a KiCad name loses the region; curved holes lose its one shape.
-        let lost = if written {
-            format!("{path}/regions/0")
-        } else {
-            path.to_string()
-        };
-        assert!(self.is_lost(&lost), "{}: {lost}", self.label);
+        // A layer without a KiCad name loses the region.
+        assert!(self.is_lost(path), "{}: {path}", self.label);
     }
 
-    /// Graphics, mask openings, and texts are outside the compared geometry. Each must still
-    /// carry a note of its own.
+    /// Each drawing carries a note at its own path, or the KiCad file has it. Exact shapes are
+    /// compared in `neutral_kicad_annotations.rs`; here every drawing must be accounted for.
     fn check_drawings(&self) {
-        let graphics = (0..self.source.graphics.len()).map(|i| format!("graphic-{i}"));
-        let masks = (0..self.source.mask_openings.len()).map(|i| format!("mask-opening-{i}"));
-        for id in graphics.chain(masks) {
+        let graphics = self.source.graphics.iter().enumerate().map(|(i, g)| {
+            let layer = match g {
+                Graphic::Path { layer, .. }
+                | Graphic::Area { layer, .. }
+                | Graphic::Line { layer, .. }
+                | Graphic::Arc { layer, .. } => *layer,
+            };
+            (format!("graphic-{i}"), layer)
+        });
+        for (id, layer) in graphics {
             let path = format!("/boards/board/graphics/{id}");
-            assert!(self.is_lost(&path), "{}: {path}", self.label);
+            let back = |b: &Graphic| match b {
+                Graphic::Path { layer: l, .. }
+                | Graphic::Area { layer: l, .. }
+                | Graphic::Line { layer: l, .. }
+                | Graphic::Arc { layer: l, .. } => self.same_drawing_layer(layer, *l),
+            };
+            assert!(
+                self.is_lost(&path)
+                    || self.drawn_in_kicad(layer)
+                        && (!self.reads_back(layer) || self.back.graphics.iter().any(back)),
+                "{}: {path}",
+                self.label
+            );
         }
-        for i in 0..self.source.texts.len() {
+        for i in 0..self.source.mask_openings.len() {
+            let path = format!("/boards/board/graphics/mask-opening-{i}");
+            assert!(
+                self.is_lost(&path)
+                    || self.target == Target::Kicad && !self.back.mask_openings.is_empty(),
+                "{}: {path}",
+                self.label
+            );
+        }
+        for (i, text) in self.source.texts.iter().enumerate() {
             let path = format!("/boards/board/texts/text-{i}");
-            // A text that is written still loses its font.
-            let font = self.target == Target::Circuit && self.is_lost(&format!("{path}/font"));
-            assert!(font || self.is_lost(&path), "{}: {path}", self.label);
+            let written = match self.target {
+                // A text that is written still loses its font.
+                Target::Circuit => self.is_lost(&format!("{path}/font")),
+                Target::Kicad => {
+                    self.drawn_in_kicad(text.layer)
+                        && (!self.reads_back(text.layer)
+                            || self.back.texts.iter().any(|b| {
+                                self.same_drawing_layer(text.layer, b.layer)
+                                    && close(b.at, text.at)
+                                    && b.content == text.content
+                            }))
+                }
+            };
+            assert!(written || self.is_lost(&path), "{}: {path}", self.label);
         }
+    }
+
+    fn drawn_in_kicad(&self, layer: usize) -> bool {
+        self.target == Target::Kicad && self.source.layers.get(layer).is_some()
+    }
+
+    /// Our KiCad reader keeps silkscreen drawings; it only counts those on other layers.
+    fn reads_back(&self, layer: usize) -> bool {
+        self.source.layers[layer].kind == LayerKind::Silkscreen
+    }
+
+    fn same_drawing_layer(&self, source: usize, back: usize) -> bool {
+        let (a, b) = (&self.source.layers[source], &self.back.layers[back]);
+        a.kind == b.kind && a.side == b.side
     }
 }
