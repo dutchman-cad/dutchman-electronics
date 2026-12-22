@@ -61,6 +61,8 @@
 //! designator). Any other scope, or a name scope on a component's pad, whose query name no test
 //! board shows yet, is not read, and a note names the rule.
 
+use std::collections::BTreeMap;
+
 use board_model::{Contour, CopperItem, Hole, Note, Point, Segment, Severity};
 
 use crate::board::{vertex_contour, Properties};
@@ -86,6 +88,43 @@ const SPOKES_DEG: [f64; 4] = [45.0, 135.0, 225.0, 315.0];
 const DEFAULT_PULL_BACK: f64 = 0.508;
 /// Arcs are cut into straight pieces of at most this many degrees to test where a hole lies.
 const FLATTEN_STEP_DEG: f64 = 5.0;
+
+/// The most outline pieces held for the holes of all split-plane regions together: every region
+/// can be cut by every via, pad, and cutout.
+const MAX_HOLE_SEGMENTS: usize = 8_000_000;
+/// The most steps spent testing vias, pads, and cutouts against the edges of all split-plane
+/// regions together.
+const MAX_EDGE_TESTS: u64 = 2_000_000_000;
+/// The most points one grown piece of a cutout's edge is cut into: two lines and two half circles.
+const CAPSULE_POINTS: usize = 74;
+/// How far past a hole's reach (mm) a region's box may lie before the hole is skipped, so that
+/// rounding never decides.
+const BOX_MARGIN: f64 = 1e-6;
+
+/// What reading the split-plane regions may still hold and do, shared by all regions.
+struct Work {
+    segments: usize,
+    tests: u64,
+}
+
+impl Work {
+    /// Takes `n` outline pieces before they are built.
+    fn hold(&mut self, n: usize) -> Result<(), String> {
+        self.segments = self.segments.checked_sub(n).ok_or(
+            "/Polygons6/Data: the holes in the split-plane regions have too many outline pieces",
+        )?;
+        Ok(())
+    }
+
+    /// Takes `n` steps before they are done.
+    fn test(&mut self, n: usize) -> Result<(), String> {
+        self.tests = u64::try_from(n)
+            .ok()
+            .and_then(|n| self.tests.checked_sub(n))
+            .ok_or("/Polygons6/Data: the split-plane regions take too many steps to cut")?;
+        Ok(())
+    }
+}
 
 /// How a via or pad of a plane's own net joins the plane.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,16 +162,20 @@ pub(crate) struct Rules {
     pub connect_priority: i64,
     /// Connect rules for single pads, by priority, best first.
     pub for_pads: Vec<ObjectRule>,
+    /// The place in `for_pads` of the best rule for each pad, by the pad's name.
+    best_for_pad: BTreeMap<String, usize>,
 }
 
 impl Rules {
     /// How a via or pad joins its own net's plane: the best of the rules that take it.
     fn connect_for(&self, of: &DrillOf) -> Connect {
         if let DrillOf::Pad(name) = of {
+            // The best rule for the pad has the lowest number, so no other can win if it does not.
             if let Some(rule) = self
-                .for_pads
-                .iter()
-                .find(|r| &r.pad == name && r.priority < self.connect_priority)
+                .best_for_pad
+                .get(name)
+                .and_then(|&i| self.for_pads.get(i))
+                .filter(|r| r.priority < self.connect_priority)
             {
                 return rule.connect;
             }
@@ -239,11 +282,16 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
         });
     }
     pads.sort_by_key(|r| r.priority);
+    let mut best_for_pad = BTreeMap::new();
+    for (i, rule) in pads.iter().enumerate() {
+        best_for_pad.entry(rule.pad.clone()).or_insert(i);
+    }
     Ok(Rules {
         clearance,
         connect,
         connect_priority,
         for_pads: pads,
+        best_for_pad,
     })
 }
 
@@ -334,6 +382,24 @@ pub(crate) fn read(
     rules: &Rules,
     notes: &mut Vec<Note>,
 ) -> Result<Planes, String> {
+    let work = Work {
+        segments: MAX_HOLE_SEGMENTS,
+        tests: MAX_EDGE_TESTS,
+    };
+    read_within(data, layers, drills, cutouts, rules, work, notes)
+}
+
+/// [`read`] with at most `work` held and done; past it the board is refused, not read in part.
+fn read_within(
+    data: &[u8],
+    layers: &CopperLayers,
+    drills: &[Drill],
+    cutouts: &[Contour],
+    rules: &Rules,
+    mut work: Work,
+    notes: &mut Vec<Note>,
+) -> Result<Planes, String> {
+    let cutouts: Vec<Cutout> = cutouts.iter().map(Cutout::new).collect();
     let mut planes = Planes::default();
     let mut cut = 0usize;
     let mut default_pull_back = 0usize;
@@ -382,8 +448,21 @@ pub(crate) fn read(
             None
         });
         let edge = flatten(&contour);
+        let region_box = bounds(&edge);
+        let steps = edge
+            .len()
+            .saturating_add(net.as_ref().map_or(0, String::len));
         let mut holes = Vec::new();
         for drill in drills {
+            work.test(1)?;
+            let reach = drill
+                .hole
+                .inset(-rules.clearance)
+                .map_or(0.0, |grown| grown.bounding_diameter() / 2.0);
+            if beyond(region_box, drill.at, reach + BOX_MARGIN) {
+                continue;
+            }
+            work.test(steps)?;
             let inside = contains(&edge, drill.at);
             let own = inside && net.is_some() && drill.net.as_deref() == net.as_deref();
             let connect = if own {
@@ -397,13 +476,19 @@ pub(crate) fn read(
                 width,
             } = connect
             {
+                // Four pieces of four segments each.
+                work.hold(16)?;
                 let inner = drill.hole.bounding_diameter() / 2.0 + expansion;
                 holes.extend(relief(drill.at, inner, inner + air_gap, width));
                 name_rounded(drill);
             } else if connect == Connect::Direct {
                 // Solid copper up to the hole, which every overlay has cut anyway.
             } else if let Some((air, reach)) = anti_pad(drill.at, drill.hole, rules.clearance) {
+                if !inside {
+                    work.test(edge.len())?;
+                }
                 if inside || distance(&edge, drill.at) < reach {
+                    work.hold(air.segments.len())?;
                     holes.push(air);
                 }
             }
@@ -415,9 +500,17 @@ pub(crate) fn read(
                 default_pull_back += 1;
                 DEFAULT_PULL_BACK
             });
-            let region_box = bounds(&edge);
-            for cutout in cutouts {
-                let pieces = grown(cutout, pull_back);
+            for cutout in &cutouts {
+                work.test(1)?;
+                if !overlap(
+                    widen(cutout.bounds, pull_back.abs() + BOX_MARGIN),
+                    region_box,
+                ) {
+                    continue;
+                }
+                work.test(cutout.corners.saturating_mul(CAPSULE_POINTS))?;
+                work.hold(cutout.segments)?;
+                let pieces = grown(cutout.contour, pull_back);
                 let near = pieces
                     .iter()
                     .any(|piece| overlap(bounds(&flatten(piece)), region_box));
@@ -497,6 +590,34 @@ pub(crate) fn read(
         });
     }
     Ok(planes)
+}
+
+/// A board cutout with what is needed to tell, for each region, whether to grow it.
+struct Cutout<'a> {
+    contour: &'a Contour,
+    bounds: (f64, f64, f64, f64),
+    /// The corners of its flattened edge, and the most segments [`grown`] makes of them.
+    corners: usize,
+    segments: usize,
+}
+
+impl<'a> Cutout<'a> {
+    fn new(contour: &'a Contour) -> Self {
+        let points = flatten(contour);
+        let bounds = match round(contour) {
+            Some((c, r)) => (c.x - r, c.y - r, c.x + r, c.y + r),
+            None => bounds(&points),
+        };
+        Cutout {
+            contour,
+            bounds,
+            corners: points.len(),
+            segments: points
+                .len()
+                .saturating_mul(4)
+                .saturating_add(contour.segments.len()),
+        }
+    }
 }
 
 /// The clearance a plane keeps round a hole centered at `at` that it does not join: the hole's
@@ -702,6 +823,17 @@ fn bounds(points: &[Point]) -> (f64, f64, f64, f64) {
         ),
         |(x0, y0, x1, y1), p| (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)),
     )
+}
+
+/// Bounds moved out by `by` on every side.
+fn widen(b: (f64, f64, f64, f64), by: f64) -> (f64, f64, f64, f64) {
+    (b.0 - by, b.1 - by, b.2 + by, b.3 + by)
+}
+
+/// Whether `p` lies more than `by` outside the bounds.
+fn beyond(b: (f64, f64, f64, f64), p: Point, by: f64) -> bool {
+    let b = widen(b, by);
+    p.x < b.0 || p.y < b.1 || p.x > b.2 || p.y > b.3
 }
 
 /// Whether two bounds overlap.
@@ -1153,5 +1285,99 @@ mod tests {
         assert!(contains(&square, p(0.5, 0.0)));
         assert!(!contains(&square, p(1.5, 0.0)));
         assert!((distance(&square, p(1.5, 0.0)) - 0.5).abs() < 0.01);
+    }
+
+    /// Reads `count` square plane regions over (0, 0) to (50, 30), one on top of the other, with
+    /// at most `segments` held and `tests` steps.
+    fn squares_within(
+        count: usize,
+        drills: &[Drill],
+        cutouts: &[Contour],
+        (segments, tests): (usize, u64),
+    ) -> Result<Planes, String> {
+        let layers = CopperLayers::new(&Properties::parse(
+            b"|V9_STACK_LAYER0_NAME=Layer 1|V9_STACK_LAYER0_COPTHICK=1.4mil|LAYER39NAME=Layer 1",
+        ));
+        let text = "|POLYGONTYPE=Split Plane|LAYER=PLANE1\
+                    |KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1968.5mil|VY1=0mil\
+                    |KIND2=0|VX2=1968.5mil|VY2=1181.1mil|KIND3=0|VX3=0mil|VY3=1181.1mil\
+                    |KIND4=0|VX4=0mil|VY4=0mil";
+        let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        data.extend_from_slice(text.as_bytes());
+        let mut notes = Vec::new();
+        let rules = rules(None, &mut notes)?;
+        let work = Work { segments, tests };
+        read_within(
+            &data.repeat(count),
+            &layers,
+            drills,
+            cutouts,
+            &rules,
+            work,
+            &mut notes,
+        )
+    }
+
+    /// A round clearance is two arcs, so three regions cut by one drill hold six pieces.
+    #[test]
+    fn the_holes_of_all_regions_share_one_limit() {
+        let drill = [pad_drill(
+            p(20.0, 15.0),
+            Hole::Round { diameter: 0.9 },
+            None,
+        )];
+        let planes = squares_within(3, &drill, &[], (6, 1_000)).unwrap();
+        assert_eq!(planes.copper.len(), 3);
+        assert!(squares_within(3, &drill, &[], (5, 1_000)).is_err());
+    }
+
+    /// A drill far outside a region costs one step, whatever the number of the region's edges.
+    #[test]
+    fn a_drill_outside_a_region_s_box_costs_one_step() {
+        let drill = |x: f64| pad_drill(p(x, 15.0), Hole::Round { diameter: 0.9 }, None);
+        let far = [drill(1_000.0), drill(-1_000.0)];
+        let planes = squares_within(3, &far, &[], (0, 6)).unwrap();
+        assert_eq!(planes.copper.len(), 3);
+        assert!(squares_within(3, &far, &[], (0, 5)).is_err());
+        assert!(squares_within(1, &[drill(20.0)], &[], (100, 2)).is_err());
+    }
+
+    #[test]
+    fn only_a_cutout_near_a_region_is_grown() {
+        let far = [circle(p(1_000.0, 15.0), 1.0)];
+        let planes = squares_within(2, &[], &far, (0, 2)).unwrap();
+        assert!(planes
+            .copper
+            .iter()
+            .all(|c| matches!(c, CopperItem::Region { holes, .. } if holes.is_empty())));
+        let near = [circle(p(20.0, 15.0), 1.0)];
+        let planes = squares_within(1, &[], &near, (1_000, 100_000)).unwrap();
+        let [CopperItem::Region { holes, .. }] = planes.copper.as_slice() else {
+            panic!("{:?}", planes.copper);
+        };
+        assert_eq!(holes, &[circle(p(20.0, 15.0), 1.0 + DEFAULT_PULL_BACK)]);
+        assert!(squares_within(1, &[], &near, (0, 100_000)).is_err());
+        assert!(squares_within(1, &[], &near, (1_000, 1)).is_err());
+    }
+
+    #[test]
+    fn the_best_of_two_rules_for_one_pad_wins() {
+        let for_pad = |priority: u32, style: &str| {
+            rule(
+                0x32,
+                &format!(
+                    "|RULEKIND=PlaneConnect|NAME=D|ENABLED=TRUE|PRIORITY={priority}\
+                     |SCOPE1EXPRESSION=IsPad And (Name = 'Free-D')|SCOPE2EXPRESSION=All\
+                     |PLANECONNECTSTYLE={style}"
+                ),
+            )
+        };
+        let mut data = for_pad(2, "NoConnect");
+        data.extend(for_pad(1, "Direct"));
+        let r = rules(Some(&data), &mut Vec::new()).unwrap();
+        assert_eq!(
+            r.connect_for(&DrillOf::Pad("Free-D".into())),
+            Connect::Direct
+        );
     }
 }

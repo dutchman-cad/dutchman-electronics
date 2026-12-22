@@ -151,8 +151,9 @@ pub(crate) fn read(
 
         let content = read_u32(body, WIDE_STRING_AT)
             .and_then(|i| wide.get(&i))
-            .cloned()
+            .map(|text| components.copies.copy(text))
             .or_else(|| short_string(block));
+        components.copies.check()?;
         let component = read_u16(body, COMPONENT_AT)
             .filter(|&c| c != NO_COMPONENT)
             .and_then(|c| {
@@ -529,5 +530,26 @@ mod tests {
             .unwrap()
             .texts
             .is_empty());
+    }
+
+    /// Two texts that refer to one stored string of four characters, with room for one copy.
+    #[test]
+    fn copies_of_a_shared_text_stop_at_the_limit() {
+        let mut record = vec![TEXT_RECORD];
+        record.extend_from_slice(&232u32.to_le_bytes());
+        record.extend_from_slice(&[0u8; 232]);
+        record.extend_from_slice(&0u32.to_le_bytes());
+        let wide = BTreeMap::from([(0usize, "LONG".to_string())]);
+        let read_with = |limit: usize| {
+            let components = Components {
+                copies: crate::components::NameCopies::within(limit),
+                ..Components::default()
+            };
+            let mut layers = CopperLayers::new(&crate::board::Properties::default());
+            let two = record.repeat(2);
+            read(&two, &wide, &components, &mut layers, &mut Vec::new()).is_ok()
+        };
+        assert!(read_with(8));
+        assert!(!read_with(7));
     }
 }

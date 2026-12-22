@@ -47,6 +47,32 @@ At this base, moire generation still uses its existing `MAX_MOIRE_RINGS` clamp.
 Gerber job JSON remains dependent on the first-pass preflight change for its
 nesting bound; the byte cap alone does not provide that protection.
 
+## Altium work bounded by the size of the file
+
+We reviewed the Altium reader again for work and memory that grow faster than the
+file: a search of all objects for each object, a list built again for each object,
+and long names repeated for each object. A file that stays under these limits
+reads as before. Paths are relative to `crates/altium-pcbdoc/src/`.
+
+| Resource | Guard and failure behavior | Regression input |
+|---|---|---|
+| Search for the `;` of an XML reference in the privacy check | `privacy.rs:split_reference`, `MAX_REFERENCE`: only the 11 bytes after an `&` are looked at | References of 10 and 11 characters; 5,000 `&` with no `;` |
+| Split-plane regions times vias, pads, and cutouts | `planes.rs:Work`, shared by all regions: `MAX_HOLE_SEGMENTS` outline pieces and `MAX_EDGE_TESTS` steps, charged before the work; `ReadError::Invalid` past either. A hole or cutout whose reach misses the region's box costs one step | Three square regions with one hole inside, two holes far outside, and a cutout near or far, under small budgets |
+| Plane rules for single pads, searched for each pad | `planes.rs:Rules::best_for_pad`, an index built once | Two rules for one pad, the worse one first |
+| Copper regions of chamfered and custom pads, searched for each pad | An index by pad and layer, built once in `copper.rs:pads` | Five regions that name three pads, out of order and on two layers |
+| Copies of net names, designators, and stored texts, one for each object that refers to them | `components.rs:NameCopies`, one budget of `MAX_INPUT_BYTES` for the net names and one for the rest; `ReadError::Invalid` past it | Two objects that share one name, with room for one copy |
+| Layer and stack names, designators, and linked file names, repeated for each object | `MAX_NAME_BYTES` (1,024) in `board.rs`; the error gives the length, not the name | Names of 1,024 and 1,025 bytes |
+| Stack thickness and stack names repeated for each board region | `flex.rs:note` names `MAX_NAMED_REGIONS` (20) regions and counts the rest; stacks are found through an index built once | 25 regions and two stacks with one id |
+| Bending lines looked up by number up to a count the record gives | `flex.rs:region` walks the fields the record holds | A count of 1,000,000 in a record with four lines |
+| Parts named in notes on 3D models | `MAX_NAMED_PARTS` (20) also for a model that cannot be unpacked; `unread_note` counts through an index | 25 parts with one broken model |
+| Project parameters, variant lines, and section names searched again for each line | `project.rs`: names, keys, and Comment values are indexed once, and a section is classified once | A repeated `ParamDesignator` line, whose first value wins |
+| A variant's name repeated in each of its notes, and a changed parameter's designator copied for each line | `MAX_VARIANT_NOTES` (20) for each variant, with a note that counts the rest; `MAX_DESIGNATOR` (1,024) | 25 changes in one variant; designators of 1,024 and 1,025 bytes |
+| Project parameters searched for each reference in a text | `special_strings.rs:resolve_within`: an index built once | Two parameters whose names differ only in case |
+| Embedded fonts searched for each font the texts use | `fonts.rs:read_within`: an index built once | Two fonts of one face |
+| Strings of a font's `name` table, limited for each font only | `privacy.rs:check_fonts` also charges them to the shared unpacking budget | A font whose two name records share one string |
+| Paths of nested folders, whose lengths add up to the square of the depth | `lib.rs:check_path_length`, `MAX_PATH_BYTES` (1,024); `ReadError::Invalid` | 32 and 33 nested folders with names of 31 characters |
+| A note for each component that cannot be read | `components.rs`: `MAX_UNREAD_NOTES` (20), with a note that counts the rest | 25 empty component records |
+
 ## Helper verdicts
 
 Every row below names the size driver and the bound that holds it. The one

@@ -163,12 +163,16 @@ fn read_within(
     let mut fonts: Vec<EmbeddedFont> = Vec::new();
     let mut missing = Vec::new();
     let mut taken = vec![false; records.len()];
-    for ((_, bold, italic), (name, n)) in &used {
-        let face = describe(name, *bold, *italic);
-        let found = records.iter().enumerate().find(|(_, r)| {
-            r.family.eq_ignore_ascii_case(name) && r.bold == *bold && r.italic == *italic
-        });
-        let Some((index, record)) = found else {
+    // The first font of each face, by the key of `used`.
+    let mut faces: BTreeMap<(String, bool, bool), (usize, &Record<'_>)> = BTreeMap::new();
+    for (i, r) in records.iter().enumerate() {
+        faces
+            .entry((r.family.to_ascii_lowercase(), r.bold, r.italic))
+            .or_insert((i, r));
+    }
+    for (key, (name, n)) in &used {
+        let face = describe(name, key.1, key.2);
+        let Some(&(index, record)) = faces.get(key) else {
             missing.push(format!(
                 "{n} text(s) use the TrueType font {face}, which the board does not embed; their \
                  position, height, and rotation are read"
@@ -539,5 +543,19 @@ mod tests {
     fn describes_the_style() {
         assert_eq!(describe("A", false, false), "\"A\"");
         assert_eq!(describe("A", true, true), "\"A\" bold italic");
+    }
+
+    #[test]
+    fn the_first_of_two_fonts_of_one_face_is_used() {
+        let mut data = record("One", "Book", false, false, &zlib(b"first"));
+        data.extend(record("Two", "Book", false, false, &zlib(b"second")));
+        let fonts = read(
+            None,
+            Some(&data),
+            &[text(false, false, "TEST SANS")],
+            &mut Vec::new(),
+        );
+        let files: Vec<&[u8]> = fonts.iter().map(|f| f.data.as_slice()).collect();
+        assert_eq!(files, [b"first"]);
     }
 }

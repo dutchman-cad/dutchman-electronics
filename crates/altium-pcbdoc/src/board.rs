@@ -118,6 +118,10 @@ fn parse_length_mm(key: &str, value: &str) -> Result<f64, String> {
     }
 }
 
+/// The longest name of a layer, a part, or a linked model, in bytes. Names like these are repeated
+/// in the board and in notes for the objects that use them, so a huge one would multiply.
+pub(crate) const MAX_NAME_BYTES: usize = 1_024;
+
 /// Reads the one record in `/Board6/Data`.
 pub(crate) fn board_record(data: &[u8]) -> Result<Properties, String> {
     let len_bytes: [u8; 4] = data
@@ -129,7 +133,21 @@ pub(crate) fn board_record(data: &[u8]) -> Result<Properties, String> {
         .checked_add(len)
         .and_then(|end| data.get(4..end))
         .ok_or("/Board6/Data is shorter than its record says")?;
-    Ok(Properties::parse(text))
+    let record = Properties::parse(text);
+    for (key, value) in record.fields() {
+        let names_layer = ["LAYER", "V9_STACK_LAYER", "V9_SUBSTACK"]
+            .iter()
+            .any(|p| key.starts_with(p))
+            && (key.ends_with("NAME") || key.ends_with("MECHKIND"));
+        if names_layer && value.len() > MAX_NAME_BYTES {
+            return Err(format!(
+                "/Board6/Data: a layer or stack name is {} bytes long; the most read is \
+                 {MAX_NAME_BYTES}",
+                value.len()
+            ));
+        }
+    }
+    Ok(record)
 }
 
 /// One vertex of an outline that may have arcs: the edge from it to the next vertex is straight
@@ -981,5 +999,15 @@ mod tests {
         .unwrap();
         assert_eq!(t, None);
         assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn a_layer_name_over_the_cap_is_refused_without_repeating_it() {
+        for key in ["LAYER57NAME", "LAYER57MECHKIND", "V9_STACK_LAYER0_NAME"] {
+            let name = "x".repeat(MAX_NAME_BYTES);
+            assert!(board_record(&record(&format!("|{key}={name}"))).is_ok());
+            let why = board_record(&record(&format!("|{key}={name}x"))).unwrap_err();
+            assert!(why.contains("1025 bytes") && why.len() < 200, "{why}");
+        }
     }
 }

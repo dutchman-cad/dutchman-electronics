@@ -169,7 +169,7 @@ use board_model::{
 pub(crate) mod layer_list;
 
 use crate::board::{OtherRegion, Properties};
-use crate::components::Components;
+use crate::components::{Components, NameCopies};
 
 /// Millimeters per internal unit (1/10000 mil).
 const MM_PER_UNIT: f64 = 0.0254 / 10_000.0;
@@ -273,6 +273,8 @@ pub(crate) struct CopperLayers {
     pub nets: Vec<String>,
     /// The net of each record of `/Polygons6/Data`, by record index (see [`polygon_net`]).
     polygon_nets: Vec<Result<Option<String>, ()>>,
+    /// What copies of the net names may still take.
+    pub(crate) net_copies: NameCopies,
     mapped: std::collections::BTreeMap<u8, usize>,
     pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
@@ -488,6 +490,7 @@ impl CopperLayers {
             names,
             nets: Vec::new(),
             polygon_nets: Vec::new(),
+            net_copies: NameCopies::default(),
             mapped: Default::default(),
             original_layers: Vec::new(),
             pull_backs,
@@ -653,7 +656,10 @@ impl CopperLayers {
     fn net_index(&self, index: Option<u16>) -> Result<Option<String>, ()> {
         match index {
             None | Some(NO_NET) => Ok(None),
-            Some(i) => self.nets.get(usize::from(i)).cloned().map(Some).ok_or(()),
+            Some(i) => self
+                .net_name(usize::from(i))
+                .map(|name| Some(self.net_copies.copy(name)))
+                .ok_or(()),
         }
     }
 
@@ -665,10 +671,10 @@ impl CopperLayers {
     /// The net of the polygon with this record index: `Ok(None)` for a polygon on no net,
     /// `Err(())` for an index or a net the file does not have.
     fn net_of_polygon(&self, index: u16) -> Result<Option<String>, ()> {
-        self.polygon_nets
-            .get(usize::from(index))
-            .cloned()
-            .unwrap_or(Err(()))
+        match self.polygon_nets.get(usize::from(index)) {
+            Some(Ok(net)) => Ok(net.as_deref().map(|name| self.net_copies.copy(name))),
+            _ => Err(()),
+        }
     }
 
     /// Whether the file says of every piece of copper read so far which net it is on.
@@ -682,7 +688,9 @@ impl CopperLayers {
         let stated = match read_u16(body, 3) {
             None => false,
             Some(NO_NET) => read_u16(body, POLYGON_INDEX_AT) == Some(NO_NET),
-            Some(_) => return self.check_net(&self.net(body)),
+            Some(i) => self
+                .net_name(usize::from(i))
+                .is_some_and(|name| !name.is_empty()),
         };
         if !stated {
             self.net_unknown.set(true);
@@ -994,6 +1002,17 @@ pub(crate) fn pads(
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
     let mut own_masks = OwnMasks::default();
+    // The regions that name a pad, by that pad and their layer, each list in the file's order.
+    let mut regions_of: std::collections::BTreeMap<(usize, u8), Vec<(usize, &OtherRegion)>> =
+        Default::default();
+    for (i, region) in pad_regions.iter().enumerate() {
+        if let Some(pad) = region.pad_index {
+            regions_of
+                .entry((pad, region.layer))
+                .or_default()
+                .push((i, region));
+        }
+    }
     let mut at = 0usize;
     let mut count = 0usize;
     while at < data.len() {
@@ -1119,12 +1138,7 @@ pub(crate) fn pads(
             middle_own += 1;
         }
         // A chamfered or custom pad: its copper is the regions that name this pad.
-        let own_regions: Vec<(usize, &OtherRegion)> = pad_regions
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.pad_index == Some(count) && r.layer == layer_number)
-            .collect();
-        if !own_regions.is_empty() {
+        if let Some(own_regions) = regions_of.get(&(count, layer_number)) {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
             items.push(CopperItem::PolygonPad {
                 number,
@@ -1809,7 +1823,7 @@ pub(crate) fn polygon_net(
             .parse::<usize>()
             .ok()
             .and_then(|index| layers.net_name(index))
-            .map(|name| Some(name.to_string()))
+            .map(|name| Some(layers.net_copies.copy(name)))
             .ok_or(()),
     }
 }
@@ -2556,5 +2570,78 @@ mod tests {
         assert_eq!(pad_mask(&g).expansion, Some([0.0, 0.0]));
         g.truncate(PAD_MASK_TOP_AT + 2);
         assert_eq!(pad_mask(&g), PadMask::default());
+    }
+
+    /// Each pad gets the regions that name it on its own layer, in the file's order.
+    #[test]
+    fn regions_go_to_the_pad_they_name() {
+        let corner = |x: f64| {
+            closed(&[
+                Point { x, y: 0.0 },
+                Point { x: x + 1.0, y: 0.0 },
+                Point { x, y: 1.0 },
+            ])
+        };
+        let region = |pad: usize, layer: u8, x: f64| OtherRegion {
+            layer,
+            net_index: None,
+            polygon_index: None,
+            kind: Some("0".into()),
+            poured: false,
+            contour: corner(x),
+            holes: Vec::new(),
+            keepout: false,
+            pad_index: Some(pad),
+        };
+        let regions = [
+            region(3, 74, 10.0),
+            region(1, 74, 20.0),
+            region(3, 74, 30.0),
+            region(2, 1, 40.0),
+            region(9, 74, 50.0),
+        ];
+        let data = turned_slot_pad(5.0, 1, 0.0, 0.0).repeat(3);
+        let mut used = std::collections::BTreeSet::new();
+        let items = pads(
+            &data,
+            &top_only(),
+            &Components::default(),
+            &regions,
+            &mut used,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let shapes: Vec<Option<Vec<Contour>>> = items
+            .iter()
+            .map(|item| match item {
+                CopperItem::PolygonPad { shapes, .. } => Some(shapes.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                Some(vec![corner(20.0)]),
+                None,
+                Some(vec![corner(10.0), corner(30.0)])
+            ]
+        );
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn copies_of_net_names_stop_at_the_limit() {
+        let mut layers = top_only();
+        layers.nets = vec!["GND".into()];
+        layers.net_copies = NameCopies::within(6);
+        assert_eq!(layers.net_index(Some(0)), Ok(Some("GND".into())));
+        assert_eq!(
+            polygon_net(&board("|NET=0"), &layers),
+            Ok(Some("GND".into()))
+        );
+        assert!(layers.net_copies.check().is_ok());
+        let _ = layers.net_index(Some(0));
+        assert!(layers.net_copies.check().is_err());
     }
 }
