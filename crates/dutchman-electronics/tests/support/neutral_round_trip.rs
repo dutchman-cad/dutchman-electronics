@@ -811,6 +811,33 @@ impl Trip {
             .position(|c| c.designator == *owner)
     }
 
+    /// A Circuit JSON file holds the value of a tscircuit resistor or capacitor, and the
+    /// footprint name of a tscircuit part on top or unturned on the bottom. A note names what
+    /// it does not hold.
+    fn part_info(&self, source: &Placement, path: &str, designator: &str) {
+        let back = self
+            .back
+            .components
+            .iter()
+            .find(|b| b.designator == designator && close(b.at, source.at));
+        let back = back.unwrap_or_else(|| panic!("{}: {path}", self.label));
+        let kind = source.source_kind.as_str();
+        let typed = matches!(kind, "simple_resistor" | "simple_capacitor");
+        if typed && !source.comment.is_empty() {
+            assert_eq!(back.comment, source.comment, "{path}");
+            assert!(!self.is_lost(&format!("{path}/value")), "{path}");
+        } else {
+            assert!(source.comment.is_empty() || self.is_lost(&format!("{path}/value")));
+        }
+        let posed = source.side == Side::Top || source.rotation_deg == 0.0;
+        if !kind.is_empty() && !source.footprint.is_empty() && posed {
+            assert_eq!(back.footprint, source.footprint, "{path}");
+            assert!(!self.is_lost(&format!("{path}/footprint/name")), "{path}");
+        } else {
+            assert!(self.is_lost(&format!("{path}/footprint/name")), "{path}");
+        }
+    }
+
     fn check_components(&self) {
         let label = &self.label;
         let mut left = self.back.components.clone();
@@ -841,8 +868,7 @@ impl Trip {
                 "{label}: component {c:?}, left {left:?}"
             );
             if self.target == Target::Circuit {
-                assert!(c.comment.is_empty() || self.is_lost(&format!("{path}/value")));
-                assert!(self.is_lost(&format!("{path}/footprint/name")), "{path}");
+                self.part_info(c, &path, designator);
             }
             assert!(
                 c.models.is_empty() || self.is_lost(&format!("/components/{j}")),

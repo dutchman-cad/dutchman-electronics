@@ -247,7 +247,9 @@ fn source_kinds_become_properties_and_kicad_fields() {
             .unwrap();
         assert_eq!(field(footprint, "source_kind").as_ref(), kept);
         let path = format!("/boards/board/components/{id}/properties/source_kind");
-        assert!(lost(&circuit_notes, &path), "{path}");
+        // A resistor or capacitor with a value is written as one, which keeps its kind.
+        let typed = !part.comment.is_empty();
+        assert_eq!(lost(&circuit_notes, &path), !typed, "{path}");
     }
     // The fields are hidden, so none of them is drawn.
     assert!(!back.texts.iter().any(|t| t.content.starts_with("simple_")));

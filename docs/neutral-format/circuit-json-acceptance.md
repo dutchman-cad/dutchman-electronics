@@ -41,6 +41,7 @@ does not see it. The tests of each reader compare it with the numbers in the boa
 | tracks | See [Tracks](#tracks) |
 | silkscreen | See [Silkscreen](#silkscreen) |
 | paste | See [Solder paste](#solder-paste) |
+| parts | For each part, matched by side and place: its value, its footprint name, its kind, and the number of a resistor or capacitor |
 
 Lengths must agree within 0.001 mm. We draw arcs as chords at most 0.0001 mm off, and allow twice
 that more where we compare drawn edges. An edge of a copper area may move by 0.001 mm, so two areas

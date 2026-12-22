@@ -72,7 +72,7 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `pcb_solder_paste` | Noted as dropped | The `pcb_solder_paste` arm of `Reader::read`. |
 | `pcb_panel` | Noted as dropped | `board_elements`; a file with one board uses the note for unread `pcb_` elements. |
 | `cad_component` | Read in part | Model links and the footprint string, in `Reader::read`. |
-| `source_component` | Read in part | Designator and part kind, in `Reader::read`. |
+| `source_component` | Read in part | Designator, part kind, and the displayed value of a resistor or capacitor (at most 256 bytes; a longer one is noted as omitted), in `Reader::read`. |
 | `source_net`, `source_trace` | Read in part | Pour net names, in [`nets.rs`][netsource]. Also counted as source data in [`loss.rs`][losssource]. |
 | `source_group` | Read in part | Board membership on panels, in `board_elements`. Also counted in [`loss.rs`][losssource]. |
 | `source_board`, `source_manually_placed_via`, `source_port`, `source_project_metadata` | Noted as dropped | [`loss.rs`][losssource]. |

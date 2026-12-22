@@ -10,6 +10,7 @@ mod fit;
 mod growth;
 mod joined;
 mod mask;
+mod parts;
 mod pieces;
 mod plated;
 mod ports;
@@ -814,6 +815,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             &mut notes,
         );
         fit::variants(b, &bp, &mut notes, &mut growth)?;
+        // The thickness of a written board, which places a part's body on its face.
+        let mut surface = None;
         if let Some(region) = b.boundary.first() {
             if b.boundary.len() != 1 {
                 loss(&mut notes, &format!("{bp}/boundary"));
@@ -833,6 +836,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         "board thickness must be known",
                     )
                 })?;
+                surface = Some(thickness);
                 let copper_layers = copper.count();
                 growth.points(out.len(), "outline", &points)?;
                 out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers}));
@@ -884,11 +888,17 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 continue;
             };
             loss(&mut notes, &format!("{source}/package_bounds_and_kind"));
-            out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
+            let mut part = json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"});
+            let typed = parts::typed(c, &mut part);
+            out.push(part);
             let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
             fit::mark(c, &mut element);
             out.push(element);
-            if let Some(fp) = b.footprints.get(&c.footprint) {
+            let footprint = b.footprints.get(&c.footprint);
+            let body = parts::body(c, footprint, &owner, l, surface);
+            let named = body.is_some();
+            out.extend(body);
+            if let Some(fp) = footprint {
                 let (lost, copied) = footprints
                     .entry(c.footprint.as_str())
                     .or_insert_with(|| shared(fp));
@@ -899,7 +909,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let stack = (&copper, &planes, &mut others);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
-                for field in lost.iter() {
+                for field in lost.iter().filter(|f| !named || *f != "/footprint/name") {
                     loss(&mut notes, &format!("{source}{field}"));
                 }
             }
@@ -943,8 +953,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             if c.body_mode == BodyMode::Unknown {
                 kept.push("body_mode");
             }
+            if typed {
+                kept.push("value");
+            }
             extras(&serialized(c), &kept, &source, &mut notes);
-            fit::properties(c, &source, &mut notes, &mut growth)?;
+            let written = typed.then_some(parts::KIND);
+            fit::properties(c, written, &source, &mut notes, &mut growth)?;
             growth.check(&out, &notes)?;
         }
         for (id, v) in &b.vias {

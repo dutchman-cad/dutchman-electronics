@@ -25,7 +25,8 @@ import sys
 from kicad_acceptance import (ParseError, TOLERANCE, cell_text, near, neutral_holes, pads, pair,
                               placed, the_board, turned, where)
 
-COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'paste')
+COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'paste',
+           'parts')
 KNOWN = Path(__file__).with_name('circuit-json-known.json')
 WORDS = ('right', 'noted', 'wrong', 'nothing to compare')
 # An arc becomes chords this close to it, millimeters.
@@ -471,7 +472,8 @@ def source_board(source):
             texts.append({'key': f'/texts/{i}', 'text': text['content'], 'at': xy(text['at']),
                           'layer': names.get(text['layer']), 'height': text['height']})
     outline = board['outline']
-    return {'silk': source_silk(board.get('graphics', []), layers),
+    return {'parts': source_parts(board),
+            'silk': source_silk(board.get('graphics', []), layers),
             # A text without letters draws nothing.
             'silk_texts': [{'key': f'/boards/board/texts/text-{i}', 'text': t['content'],
                             'at': xy(t['at']), 'height': t['height'],
@@ -486,6 +488,17 @@ def source_board(source):
             'cutouts': [{'key': f'/boards/board/boundary/holes/{i}', 'contour': contour_of(c)}
                         for i, c in enumerate(outline['cutouts'])],
             'thickness': board['thickness'], 'layers': len(order), 'board': '/boards/board'}
+
+
+def source_parts(board):
+    """Each part with its value, footprint name, and kind, or None for a board that lists none."""
+    if 'components' not in board:
+        return None
+    return [{'key': f'/boards/board/components/component-{i}', 'ref': c.get('designator', ''),
+             'at': xy(c['at']) if c.get('at') else None, 'side': c.get('side', '').lower(),
+             'value': c.get('comment') or None, 'footprint': c.get('footprint') or None,
+             'kind': c.get('source_kind') or None}
+            for i, c in enumerate(board['components'])]
 
 
 def fits(shape, hole):
@@ -721,7 +734,13 @@ def neutral_source(document):
               'layer': names[text['layer']], 'height': text['size']}
              for i, text in board.get('texts', {}).items() if text['layer'] in names]
     [outline] = board['boundary']
-    return {'silk': neutral_silk(board, root, silk), 'silk_texts': silk_texts, 'paste': [],
+    parts = [{'key': f'{root}/components/{i}', 'ref': c['designator'],
+              'at': xy(c['placement']['position']), 'side': c['placement']['side'],
+              'value': c.get('value') or None,
+              'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
+              'kind': c.get('properties', {}).get('source_kind')}
+             for i, c in board.get('components', {}).items()]
+    return {'parts': parts, 'silk': neutral_silk(board, root, silk), 'silk_texts': silk_texts, 'paste': [],
             'tracks': tracks, 'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
             'outline': curve_points(outline['outer']),
             'cutouts': [{'key': f'{root}/boundary/holes/{i}', 'contour': curve_points(c)}
@@ -947,7 +966,29 @@ def written_board(elements):
     texts = [{'text': e['text'], 'layer': e['layer'], 'at': xy(e['anchor_position'])}
              for e in by_type.get('pcb_copper_text', [])]
     return {'lands': lands, 'holes': holes, 'areas': areas, 'cutouts': cutouts, 'texts': texts,
-            'board': boards[0] if boards else None}
+            'board': boards[0] if boards else None, 'parts': written_parts(elements)}
+
+
+def written_parts(elements):
+    """What the file says of each placed part."""
+    sources = {e['source_component_id']: e for e in elements
+               if e['type'] == 'source_component'}
+    footprints = {e['pcb_component_id']: e.get('footprinter_string') for e in elements
+                  if e['type'] == 'cad_component'}
+    parts = []
+    for e in elements:
+        if e['type'] != 'pcb_component':
+            continue
+        source = sources.get(e.get('source_component_id'), {})
+        ftype = source.get('ftype', 'simple_chip')
+        field = {'simple_resistor': 'resistance', 'simple_capacitor': 'capacitance'}.get(ftype)
+        parts.append({'ref': source.get('name', ''),
+                      'at': xy(e['center']) if e.get('center') else None, 'side': e.get('layer'),
+                      'kind': None if ftype == 'simple_chip' else ftype,
+                      'number': source.get(field) if field else None,
+                      'value': source.get(f'display_{field}') if field else None,
+                      'footprint': footprints.get(e.get('pcb_component_id'))})
+    return parts
 
 
 # --- The notes ------------------------------------------------------------------------------
@@ -1588,6 +1629,57 @@ def load(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+# The unit and the prefixes, as powers of ten, of each typed part.
+QUANTITIES = {
+    'simple_resistor': ('(?:\u03a9|\u2126|ohm)?', {'m': -3, 'k': 3, 'M': 6, 'G': 9}),
+    'simple_capacitor': ('F', {'p': -12, 'n': -9, 'u': -6, '\u00b5': -6, '\u03bc': -6, 'm': -3}),
+}
+
+
+def stated(kind, text):
+    """The number a whole value text states for this kind of part, or None."""
+    if kind not in QUANTITIES or text is None:
+        return None
+    unit, prefixes = QUANTITIES[kind]
+    match = re.fullmatch(rf'([0-9]+(?:\.[0-9]+)?)([{"".join(prefixes)}]?){unit}', text)
+    return float(f'{match[1]}e{prefixes.get(match[2], 0)}') if match else None
+
+
+def compare_parts(source, written, notes):
+    """The value, footprint name, and kind of each part. Parts are matched by side and place."""
+    cell = Cell()
+    if source is None:
+        return cell
+    left = list(written)
+    for part in source:
+        key, label = part['key'], f'part {part["ref"] or "without a designator"}'
+        near_it = [p for p in left if p['side'] == part['side'] and p['at'] and part['at']
+                   and math.dist(p['at'], part['at']) <= TOLERANCE]
+        cell.compared += 1
+        if not near_it:
+            cell.differ(notes.left_out(key, ''), f'{label}: missing')
+            continue
+        read = next((p for p in near_it if p['ref'] == part['ref']), near_it[0])
+        left.remove(read)
+        for name, field, path in (('value', 'value', '/value'),
+                                  ('footprint', 'footprint name', '/footprint/name')):
+            if read[name] != part[name]:
+                cell.differ(read[name] is None and notes.left_out(key, path, ''),
+                            f'{label}: {field} {read[name]!r}, expected {part[name]!r}')
+        if read['kind'] is not None:
+            number = stated(read['kind'], read['value'])
+            if read['kind'] != part['kind']:
+                cell.differ(False, f'{label}: {read["kind"]}, expected {part["kind"]}')
+            elif number is None or read['number'] is None or not math.isclose(
+                    read['number'], number, rel_tol=1e-12):
+                cell.differ(False, f'{label}: {read["number"]!r} for the value {read["value"]!r}')
+    for read in left:
+        # The adapter gives a pad that belongs to no part a part of its own.
+        if not re.fullmatch(r'loose-pad-[0-9]+', read['ref']):
+            cell.differ(False, f'part {read["ref"]}: not in the source')
+    return cell
+
+
 def compare(source, elements, notes):
     """The cells of one board: its source, the elements of its file, and the notes."""
     written = written_board(elements)
@@ -1602,6 +1694,7 @@ def compare(source, elements, notes):
         'tracks': compare_tracks(source.get('tracks', []), elements, notes),
         'silkscreen': compare_silk(source['silk'], source['silk_texts'], elements, notes),
         'paste': compare_paste(source['paste'], elements, notes),
+        'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
     return {name: cell.result() for name, cell in cells.items()}
 
