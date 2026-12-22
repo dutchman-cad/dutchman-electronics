@@ -220,7 +220,7 @@ pub(crate) fn settle(
                 *known = known.with(&around(piece));
             }
         }
-        let areas = BoxIndex::new(bounds.into_iter());
+        let areas = BoxIndex::new(bounds);
         let mut rings = Rings::default();
         for (hole, path) in holes.into_iter().zip(paths) {
             let Some(hole) = hole else {
