@@ -101,20 +101,19 @@ and our reader do, so this check cannot confirm that meaning.
 - The place and turn of parts, and the generated names of ports.
 - Whether tscircuit draws the elements as we understand them.
 
-## Track comparison envelope
+## Tracks
 
-We additionally compare `NAME.source.json` copper lines and circular arcs against
-wire edges of `pcb_trace`, by layer, net name, width, and position. We consume
-edges once, so identical tracks require identical multiplicity. Via route points
-split incoming and outgoing layers. Unsupported route point kinds refuse the
-check instead of silently disappearing. Neutral routes support fixed widths and untrimmed lines and circular arcs.
-Other route curves and trimmed uses refuse comparison.
-Silkscreen and paste remain unchecked.
+We compare the lines and circular arcs of the source copper with the wire pieces of `pcb_trace`, by
+layer, net name, width, and position. Each written piece counts once, so two identical tracks need two
+identical pieces. A via point in a route ends the piece on one layer and starts the next on another.
 
-We bucket endpoints by layer and 0.001 mm cells before matching. Circular arcs
-are sampled with 0.0001 mm sagitta. Each written chord's ends and midpoint must
-follow that open path within 0.0011 mm. A missing track needs a note at its exact
-object path; a width, layer, or position difference cannot use that note.
+The ends and the midpoint of each written piece must be within 0.0011 mm of the source track: 0.001 mm,
+and 0.0001 mm for the chords we compare arcs with. Tracks shorter than 0.001 mm are matched first,
+because a longer track that starts at the same place could otherwise take their piece.
+
+A missing track needs a note at its exact path. No note excuses another layer, width, or position. The
+check refuses a route point of an unknown kind, a width that is not fixed, a trimmed curve, and any
+other kind of curve.
 
 | Fields | Vendored evidence (Measured: repository source) |
 |---|---|
@@ -122,6 +121,6 @@ object path; a width, layer, or position difference cannot use that note.
 | Wire geometry | Same file, lines 11–14: `route_type: z.literal("wire"),`, `x: distance,`, `y: distance,`, `width: distance,`; line 22: `layer: layer_ref,` |
 | Via transition | Same file, line 54: `route_type: z.literal("via"),`; lines 63–64: `from_layer: layer_ref,`, `to_layer: layer_ref,` |
 
-The hand-written comparison test records two 3 mm segments with 0.5 mm width
-and a quarter circle of radius 3 mm. We test missing, extra, duplicated, moved,
-wrong-layer, wrong-width, wrong-net, and coarse-chord output independently.
+The tests use two hand-written tracks of 3 mm, 0.5 mm wide, a quarter circle of radius 3 mm, and tracks
+shorter than the tolerance. They change one thing at a time: a missing, extra, doubled, or moved track,
+another layer, width, or net, and chords that are too coarse.

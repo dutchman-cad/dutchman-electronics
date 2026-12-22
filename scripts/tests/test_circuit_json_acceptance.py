@@ -313,6 +313,28 @@ class TrackTests(unittest.TestCase):
         elements[-1]['route'] = elements[-1]['route'][::10]
         self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
 
+    def test_tracks_shorter_than_the_tolerance_keep_their_own_edges(self):
+        # At (4, 2), where two tracks meet: one of 0.0008 mm, and one without a length.
+        def add(board, elements, end):
+            board['board']['copper'].append({'Track': {
+                'from': {'x': 4, 'y': 2}, 'to': {'x': end, 'y': 2},
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+            elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+                {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+                for x in (4, end)]})
+        for first in (False, True):
+            board, elements = self.fixture()
+            add(board, elements, 4.0008)
+            add(board, elements, 4)
+            if first:
+                board['board']['copper'].reverse()
+                elements[-3:] = elements[-3:][::-1]
+            found = cells(board, elements)['tracks']
+            self.assertEqual((found['result'], found['compared']), ('right', 4), found)
+            for i in (-1, -2, -3):
+                less = elements[:len(elements) + i] + elements[len(elements) + i + 1:]
+                self.assertEqual(cells(board, less)['tracks']['result'], 'wrong', i)
+
     def test_only_an_exact_missing_object_note_applies(self):
         board, elements = self.fixture()
         paths = ['/copper/5', '/copper/6']

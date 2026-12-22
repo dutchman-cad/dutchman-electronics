@@ -949,7 +949,9 @@ def compare_tracks(source, elements, notes):
 
     We compare open paths: closing them would conceal a missing end segment. Both
     vertices and chord midpoints must follow the source within 0.001 mm plus the
-    source sampling sagitta. Duplicate edges retain separate identities.
+    source sampling sagitta. Duplicate edges retain separate identities. A track no longer
+    than the tolerance starts and ends at any corner next to it, so those go first, each with
+    the edge nearest to it, and every other track takes the longest edge that follows it.
     """
     nets = {e['source_net_id']: e['name'] for e in elements if e['type'] == 'source_net'}
     links = {e['source_trace_id']: e['connected_source_net_ids'] for e in elements
@@ -975,8 +977,6 @@ def compare_tracks(source, elements, notes):
             if layer != end_layer:
                 raise ParseError('wire changes layer without a via')
             start, end = xy(a), xy(b)
-            if math.dist(start, end) <= NOTHING:
-                continue
             index = len(edges)
             edges.append((start, end, layer, width, names))
             for point in (start, end):
@@ -999,12 +999,26 @@ def compare_tracks(source, elements, notes):
                 return True
         return False
 
-    for track in source:
+    def length(points):
+        return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+
+    def order(i, points, short):
+        a, b = edges[i][:2]
+        if not short:
+            return -math.dist(a, b), i
+        ends = points[0], points[-1]
+        return min(math.dist(a, ends[0]) + math.dist(b, ends[1]),
+                   math.dist(b, ends[0]) + math.dist(a, ends[1])), i
+
+    sizes = [length(track['points']) for track in source]
+    for short, track in sorted(((size <= TOLERANCE, track) for size, track in zip(sizes, source)),
+                               key=lambda pair: not pair[0]):
         points = track['points']
         current, used = points[0], set()
         while True:
             found = None
-            for i in sorted(candidates(current, track['layer']) - used):
+            for i in sorted(candidates(current, track['layer']) - used,
+                            key=lambda i: order(i, points, short)):
                 a, b, _, width, names = edges[i]
                 if math.dist(a, current) > TOLERANCE:
                     a, b = b, a
