@@ -36,7 +36,7 @@ pub(super) fn write(
         notes,
     };
     for (id, region) in &board.copper_regions {
-        writer.copper_region(&format!("{path}/copper_regions/{id}"), region);
+        writer.copper_region(&format!("{path}/copper_regions/{id}"), region)?;
         writer.check(budget)?;
     }
     for (id, zone) in &board.zones {
@@ -139,38 +139,45 @@ impl Writer<'_> {
         }
     }
 
-    fn copper_region(&mut self, path: &str, copper: &CopperRegion) {
+    fn copper_region(&mut self, path: &str, copper: &CopperRegion) -> Result<(), Refusal> {
         let Some(layer) = self.layers.get(&copper.layer).cloned() else {
             self.dropped(path, "The copper layer has no written KiCad layer");
-            return;
+            return Ok(());
         };
+        let net = self
+            .net_name(&copper.net)
+            .map(|name| format!(" (net {name})"))
+            .unwrap_or_default();
         let mut written = false;
         for (i, region) in copper.regions.iter().enumerate() {
-            match filled_graphic(region) {
+            let shape = if region.holes.is_empty() {
+                filled_graphic(region)
+            } else {
+                ring(region, &mut self.meter)?.map(|r| format!("(gr_poly {}", points(&r)))
+            };
+            match shape {
                 Some(shape) => {
+                    if !region.holes.is_empty() {
+                        self.flattened(&format!("{path}/regions/{i}/holes"), BRIDGED);
+                    }
                     self.output.push_str(&format!(
-                        "{shape} (stroke (width 0) (type default)) (fill yes) (layer {}))\n",
+                        "{shape} (stroke (width 0) (type default)) (fill yes) (layer {}){net})\n",
                         quoted(&layer)
                     ));
                     written = true;
                 }
                 None => self.dropped(
                     &format!("{path}/regions/{i}"),
-                    "A filled KiCad graphic carries no holes, fill rule, or curves other than circular arcs",
+                    "A filled KiCad graphic is written without a fill rule, with circular arcs at most, and with holes only when every contour is straight and they are apart",
                 ),
             }
         }
         if !written {
-            return;
+            return Ok(());
         }
-        match copper.net {
-            // A filled graphic with no net says exactly this.
-            NetRef::Unconnected => {}
-            NetRef::Net { .. } => self.dropped(
-                &format!("{path}/net"),
-                "A filled KiCad graphic is written without its net",
-            ),
-            NetRef::Unknown => self.dropped(&format!("{path}/net"), UNKNOWN),
+        // A filled graphic with no net says exactly that it is unconnected.
+        if net.is_empty() && copper.net != NetRef::Unconnected {
+            self.dropped(&format!("{path}/net"), UNKNOWN);
         }
         self.metadata(
             path,
@@ -179,6 +186,7 @@ impl Writer<'_> {
             &copper.source_ref,
             copper.locked,
         );
+        Ok(())
     }
 
     fn zone(&mut self, path: &str, zone: &Zone) -> Result<(), Refusal> {

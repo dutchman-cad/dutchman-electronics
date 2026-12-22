@@ -358,19 +358,44 @@ fn copper_regions_keep_arcs_and_circles_exact() {
     let (text, encoded) = write(&value);
     assert!(text.contains(
         "(gr_circle (center 36 -8) (end 39 -8) (stroke (width 0) (type default)) (fill yes) \
-         (layer \"F.Cu\"))"
+         (layer \"F.Cu\") (net \"GND\"))"
     ));
-    assert_eq!(text.matches("(gr_poly ").count(), 2);
+    assert_eq!(text.matches("(gr_poly ").count(), 3);
+    assert_eq!(text.matches("(layer \"F.Cu\") (net \"GND\"))").count(), 4);
     assert_eq!(text.matches(" (arc (start ").count(), 3);
     assert!(!text.contains("(zone "));
-    assert!(dropped(&encoded, "copper_regions/ell/regions/3"));
-    for i in 0..3 {
+    // The square with a square hole is one bridged ring.
+    assert!(flattened(&encoded, "copper_regions/ell/regions/3/holes"));
+    for i in 0..4 {
         assert!(!dropped(
             &encoded,
             &format!("copper_regions/ell/regions/{i}")
         ));
     }
+    assert!(!dropped(&encoded, "copper_regions/ell/net"));
+}
+
+#[test]
+fn a_copper_region_with_holes_keeps_its_exact_area() {
+    let mut value = only("copper_regions");
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    ell["regions"] = json!([
+        {"outer":contour(&[[30.0, 20.0], [40.0, 20.0], [40.0, 28.0], [30.0, 28.0]]),
+         "holes":[hole(32.0, 22.0, 34.0, 24.0), hole(36.0, 22.0, 37.0, 25.0)]}
+    ]);
+    ell["net"] = json!({"state":"unknown"});
+    let (text, encoded) = write(&value);
+    // 10 by 8, less 2 by 2, less 1 by 3.
+    assert_areas(&text, "gr_poly", &[73.0]);
+    assert!(!text.contains("(layer \"F.Cu\") (net"));
     assert!(dropped(&encoded, "copper_regions/ell/net"));
+    // A round hole has no exact straight form, so the region is left out with a note.
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    ell["regions"][0]["holes"] =
+        json!([[{"curve":{"type":"circle","center":{"x":35,"y":24},"radius":1},"reversed":true}]]);
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("(gr_poly "));
+    assert!(dropped(&encoded, "copper_regions/ell/regions/0"));
 }
 
 #[test]

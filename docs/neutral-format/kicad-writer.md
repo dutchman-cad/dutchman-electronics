@@ -125,13 +125,15 @@ keep their exact coordinates, with Y reflected.
 | Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
 
 A copper region stays a graphic and never becomes a zone. It may hold lines and
-circular arcs; an arc of more than 180 degrees becomes two exact arcs. A region with
-holes, a fill rule, or another curve is omitted with a note. The graphic has no net
-in our boards, so a known net receives a note.
+circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a
+`net` token after the layer: KiCad 10.0.9 saves a filled polygon and circle that way when
+its scripting gives them a net, and saves no token without one. Holes are written as
+below when every contour is straight. A region with a curved contour and a hole, a fill
+rule, or another curve is omitted with a note.
 
 KiCad saves a fill with holes as one ring, with a zero-width bridge to each hole
-(`k10-zone-cutout`). We write holes that way in saved fills, zone boundaries, and
-keepouts. The covered area is exact. None of our boards shows a hole in a zone
+(`k10-zone-cutout`). We write holes that way in copper regions, saved fills, zone
+boundaries, and keepouts. The covered area is exact. None of our boards shows a hole in a zone
 *boundary*, so there the separate hole contour is reported as `target.intent_flattened`,
 and refilling such a zone in KiCad remains to verify.
 
