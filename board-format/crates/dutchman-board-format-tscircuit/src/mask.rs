@@ -1,6 +1,6 @@
 //! Solder mask settings of pads and vias, from the vendored `pcb_via.ts`, `pcb_smtpad.ts`, and
 //! `pcb_plated_hole.ts`.
-use super::{areas::set, loss};
+use super::{areas::set, loss, SAME_POINT};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -212,6 +212,168 @@ pub(super) fn through_pad(
     if top.grows() || bottom.grows() {
         loss(notes, &format!("{path}/padstack/margins"));
     }
+}
+
+/// The margin by which an opening is larger than the copper on every side of it. `None` when the
+/// opening is not the copper with one margin: it lies elsewhere, is turned, or has another shape.
+fn margin_of(copper: &LayerShape, opening: &LayerShape) -> Option<f64> {
+    let (
+        LayerShape::Shape {
+            shape: copper,
+            offset: at,
+            rotation: turn,
+        },
+        LayerShape::Shape {
+            shape,
+            offset,
+            rotation,
+        },
+    ) = (copper, opening)
+    else {
+        return None;
+    };
+    if at.distance(*offset) > SAME_POINT {
+        return None;
+    }
+    let turned = (turn - rotation).abs() > NO_MARGIN;
+    if let (Shape::Circle { diameter: a }, Shape::Circle { diameter: b }) = (copper, shape) {
+        return Some((b - a) / 2.0);
+    }
+    if turned {
+        return None;
+    }
+    if copper == shape {
+        return Some(0.0);
+    }
+    match (copper, shape) {
+        (
+            Shape::Rectangle {
+                width: a,
+                height: b,
+            },
+            Shape::Rectangle { width, height },
+        )
+        | (
+            Shape::Oval {
+                width: a,
+                height: b,
+            },
+            Shape::Oval { width, height },
+        ) => {
+            let (x, y) = ((width - a) / 2.0, (height - b) / 2.0);
+            ((x - y).abs() <= SAME_POINT).then_some(x)
+        }
+        _ => None,
+    }
+}
+
+const UNSAID: &str = "Circuit JSON cannot say this solder mask opening of the pad's own, so the \
+                      pad is left uncovered: the mask opens over all of its copper, also where \
+                      the source covers it, and not beyond the copper";
+
+/// Writes the mask openings that the padstack draws itself on `sides`, the faces the element opens
+/// to. An element has a margin and no shape, so an opening that is the copper with one margin, the
+/// same on all of these faces, is written as that margin. Any other leaves the pad uncovered, which
+/// opens no less than the source does over the copper, with a note at the opening.
+pub(super) fn openings(
+    board: &Board,
+    padstack: &Padstack,
+    sides: &[Side],
+    element: &mut Value,
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    let on = |id: &str, kind: LayerKind, side: Side| {
+        let layer = board.layers.get(id);
+        layer.is_some_and(|l| l.kind == kind && l.side == side)
+    };
+    // Each drawn opening, by its layer, with its margin.
+    let mut drawn = Vec::new();
+    let mut faces = 0usize;
+    for side in sides {
+        let copper = padstack
+            .layers
+            .iter()
+            .find(|(id, _)| on(id, LayerKind::Copper, *side))
+            .map(|(_, shape)| shape);
+        let before = drawn.len();
+        for (id, opening) in &padstack.layers {
+            if matches!(opening, LayerShape::Shape { .. }) && on(id, LayerKind::SolderMask, *side) {
+                drawn.push((id, copper.and_then(|c| margin_of(c, opening))));
+            }
+        }
+        faces = faces.saturating_add(usize::from(drawn.len() > before));
+    }
+    let Some(&(_, first)) = drawn.first() else {
+        return;
+    };
+    for (id, _) in &drawn {
+        // The drawn opening is the opening, so a margin or tenting of the pad beside it is not
+        // applied.
+        let own = padstack.margins.get(*id).is_some_and(|m| {
+            m.inherited_from != Some(Inheritance::BoardRule)
+                && [m.absolute, m.ratio]
+                    .iter()
+                    .any(|v| v.is_some_and(|v| v != 0.0))
+        });
+        if own {
+            loss(notes, &format!("{path}/padstack/margins/{id}"));
+        }
+        if padstack.tenting.get(*id) == Some(&true) {
+            loss(notes, &format!("{path}/padstack/tenting/{id}"));
+        }
+    }
+    let alike = |margin: Option<f64>| {
+        margin
+            .zip(first)
+            .is_some_and(|(m, first)| (m - first).abs() <= SAME_POINT)
+    };
+    let said = faces == sides.len() && drawn.iter().all(|(_, margin)| alike(*margin));
+    let at_copper = |margin: Option<f64>| margin.is_some_and(|m| m.abs() <= SAME_POINT);
+    // An opening at the copper on one face says nothing against the setting of the other.
+    if !said && drawn.iter().all(|(_, margin)| at_copper(*margin)) {
+        return;
+    }
+    let margin = first.filter(|m| said && m.abs() > SAME_POINT);
+    if let Some(fields) = element.as_object_mut() {
+        fields.remove("soldermask_margin");
+    }
+    set(
+        element,
+        "is_covered_with_solder_mask",
+        json!(margin.is_some()),
+    );
+    if let Some(margin) = margin {
+        set(element, "soldermask_margin", json!(margin));
+    }
+    if !said {
+        for (id, margin) in drawn {
+            if !at_copper(margin) {
+                notes.push(
+                    Note::new("target.feature_dropped", Stage::Encode, UNSAID)
+                        .with_path(format!("{path}/padstack/layers/{id}")),
+                );
+            }
+        }
+    }
+}
+
+/// `padstack` without the openings it draws on the mask of the top and the bottom, or `None` when
+/// it draws none.
+pub(super) fn without_openings(board: &Board, padstack: &Padstack) -> Option<Padstack> {
+    let opening = |id: &str, shape: &LayerShape| {
+        let layer = board.layers.get(id);
+        matches!(shape, LayerShape::Shape { .. })
+            && layer.is_some_and(|l| {
+                l.kind == LayerKind::SolderMask && matches!(l.side, Side::Top | Side::Bottom)
+            })
+    };
+    if !padstack.layers.iter().any(|(id, s)| opening(id, s)) {
+        return None;
+    }
+    let mut without = padstack.clone();
+    without.layers.retain(|id, shape| !opening(id, shape));
+    Some(without)
 }
 
 /// Notes the mask settings of a pad that is written as a hole without copper. An open mask with

@@ -60,8 +60,9 @@ read a note narrowly:
 
 | Difference | The note that explains it |
 |---|---|
-| An object is missing | One at the path of the object |
-| One copper layer of a pad is missing | The same, or one at that layer of its padstack |
+| An object other than a pad is missing | One at the path of the object |
+| A pad, or one copper layer of it, is missing, and Circuit JSON cannot hold that copper: its holes have no element (a square plated hole, several plated holes, or a hole that does not go through), the layer is a plane, or it is an inner layer of a part on the bottom | One at the pad, or at that layer of its padstack |
+| Any other pad, or copper layer of a pad, is missing | None. A note about a mask, paste, margin, number, or other field never excuses the copper |
 | One layer of a plated pad has another shape or size: such a pad has one for all layers | One at that same layer of its padstack. It explains no other layer |
 | A net is unknown in the source and absent in the file | One at the net of that pad, via, or area |
 | A surface pad became several pads, one for each piece of its copper. Together they must be exactly that copper, each with the part, the number, and the net of the pad | One at its `padstack/layers` |

@@ -110,8 +110,8 @@ fn plain(face: &Face) -> Option<Value> {
     })
 }
 
-/// Notes what a padstack draws that is neither the copper of its elements nor their paste: a mask
-/// opening of its own shape, paste that is stated for a face without copper, and copper on a layer
+/// Notes what a padstack draws that is neither the copper of its elements, their paste, nor their
+/// mask openings (those are `mask.rs`'s): paste that is stated for a face without copper, and copper on a layer
 /// that the stack does not have. Other copper without an element has its note already.
 pub(super) fn unheld(
     copper: &Copper,
@@ -120,20 +120,22 @@ pub(super) fn unheld(
     path: &str,
     notes: &mut Vec<Note>,
 ) {
-    let pasted = |id: &str| {
+    // Paste and mask on a face with copper.
+    let on_face = |id: &str| {
         copper.board.layers.get(id).is_some_and(|l| {
-            l.kind == LayerKind::Paste && faces.iter().any(|face| face.local == Some(l.side))
+            matches!(l.kind, LayerKind::Paste | LayerKind::SolderMask)
+                && faces.iter().any(|face| face.local == Some(l.side))
         })
     };
     for (id, drawn) in &stack.layers {
-        if matches!(drawn, LayerShape::Shape { .. }) && !copper.in_stack(id) && !pasted(id) {
+        if matches!(drawn, LayerShape::Shape { .. }) && !copper.in_stack(id) && !on_face(id) {
             loss(notes, &format!("{path}/padstack/layers/{id}"));
         }
     }
     for (id, margin) in &stack.margins {
         let paste = copper.board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Paste);
         // The rule of the board says nothing about a face without copper.
-        if paste && !pasted(id) && margin.inherited_from != Some(Inheritance::BoardRule) {
+        if paste && !on_face(id) && margin.inherited_from != Some(Inheritance::BoardRule) {
             loss(notes, &format!("{path}/padstack/margins/{id}"));
         }
     }

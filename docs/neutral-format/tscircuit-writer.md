@@ -88,9 +88,12 @@ layers differ [keeps its hole](#plated-pads-that-no-element-holds). The [last se
 with an explicit radius or a radius ratio; polygons become board-coordinate
 point arrays, including placement and pad rotation. [Surface pads of any other shape](#surface-pads-that-no-plain-shape-holds)
 become polygons. Copper with a padstack layer offset or rotation is drawn about the pad's middle,
-so it is written as a polygon of the same copper. [Solder paste](#more-pad-shapes-and-curved-silkscreen)
-openings keep their offset and rotation. Offsets and rotations on mask layers, and other bore
-profiles, remain outside this envelope and receive encode loss notes.
+so it is written as a polygon of the same copper. A plated through hole that lies off the middle of
+its pad becomes the pad's place in the file, so the hole and the copper both stay where they are.
+[Solder paste](#more-pad-shapes-and-curved-silkscreen) openings keep their offset and rotation.
+[Mask openings of a pad's own](#solder-mask-of-pads-and-vias) become a margin or leave the pad
+uncovered. Other bore profiles remain outside this envelope and receive encode loss notes. A mask,
+paste, margin, number, or name that we cannot write never takes a pad's copper or hole with it.
 A plating thickness, the meaning of a drill size, and padstack settings without a field here
 receive loss notes.
 
@@ -526,6 +529,15 @@ of [the reader notes](../tscircuit.md).
 | Margin that is a share of the pad's size | Nothing | The margin |
 | Solder paste of a surface pad, on a face with copper | See [solder paste](#more-pad-shapes-and-curved-silkscreen) | |
 | Other solder paste settings | Nothing | The setting, except the board's own rule on a face where a surface pad has no copper |
+
+**Openings of a pad's own.** A padstack can draw its opening as a shape on a mask layer. The
+elements have a margin and no shape for it. An opening that is the copper with one margin on every
+side, at the same offset and rotation, is written as that margin; for a plated pad, both faces have
+to open by the same one. Every other opening leaves the pad uncovered
+(`is_covered_with_solder_mask` set to false), with a `target.feature_dropped` note at the opening:
+the mask then opens over all of the copper, also where the source covers it, and not beyond the
+copper. That opens no less than the source does over the pad. We do not write the per-side margins
+of a rectangle: the definitions do not say in which frame a turned rectangle reads them.
 
 A margin that comes from a rule of the board is written like one of the pad's own. Where it came from
 gets no note, because the opening is the same.
