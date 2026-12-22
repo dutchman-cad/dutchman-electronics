@@ -623,6 +623,18 @@ fn connectivity(
     }
     Ok(())
 }
+/// Resolves only components that were actually emitted; ownership does not change coordinates.
+fn silk_owner(owner: Option<&ObjectRef>, bp: &str, out: &[Value]) -> Option<String> {
+    let owner = owner.filter(|o| o.kind == ObjectKind::Component)?;
+    let bid = bp.strip_prefix("/boards/")?;
+    let id = format!("{bid}/{}", owner.id);
+    out.iter()
+        .any(|e| {
+            e.get("type").and_then(Value::as_str) == Some("pcb_component")
+                && e.get("pcb_component_id").and_then(Value::as_str) == Some(id.as_str())
+        })
+        .then_some(id)
+}
 fn text_elements(
     b: &Board,
     bp: &str,
@@ -656,7 +668,8 @@ fn text_elements(
             Anchor::BottomCenter => "bottom_center",
             Anchor::BottomRight => "bottom_right",
         };
-        let mut e = json!({"type":kind,"pcb_component_id":"","font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
+        let owner = silk_owner(t.owner.as_ref(), bp, out);
+        let mut e = json!({"type":kind,"pcb_component_id":owner.as_deref().unwrap_or(""),"font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
         if let Some(fields) = e.as_object_mut() {
             fields.insert(format!("{kind}_id"), json!(path));
         }
@@ -665,12 +678,21 @@ fn text_elements(
             &serialized(t),
             &[
                 "text", "size", "layer", "anchor", "position", "rotation", "mirror", "knockout",
+                "owner", "font",
             ],
             &path,
             notes,
         );
-        // The target font is fixed, even when the source leaves its font unknown.
-        loss(notes, &format!("{path}/font"));
+        if t.owner.is_some() && owner.is_none() {
+            loss(notes, &format!("{path}/owner"));
+        }
+        // Only a stated, different font is lost.
+        if let Some(font) = &t.font {
+            if !matches!(font, FontRef::Stroke { name, namespace: None, version: None } if name == "tscircuit2024")
+            {
+                loss(notes, &format!("{path}/font"));
+            }
+        }
     }
     Ok(())
 }

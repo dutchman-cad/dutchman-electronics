@@ -23,6 +23,8 @@ pub(super) fn graphics(
             .get(&g.layer)
             .is_some_and(|l| l.kind == LayerKind::Silkscreen);
         let side = layer(b, &g.layer).filter(|_| silk);
+        let owner = super::silk_owner(g.owner.as_ref(), bp, out);
+        let start = out.len();
         let lost = match side {
             Some(side) => graphic(g, side, &path, out, notes, work, growth)?,
             None => None,
@@ -31,15 +33,26 @@ pub(super) fn graphics(
             loss(notes, &path);
             continue;
         };
+        for element in out.iter_mut().skip(start) {
+            if let Some(fields) = element.as_object_mut() {
+                fields.insert(
+                    "pcb_component_id".into(),
+                    json!(owner.as_deref().unwrap_or("")),
+                );
+            }
+        }
         for field in lost {
             loss(notes, &format!("{path}/{field}"));
         }
         extras(
             &serialized(g),
-            &["layer", "geometry", "stroke", "filled"],
+            &["layer", "geometry", "stroke", "filled", "owner"],
             &path,
             notes,
         );
+        if g.owner.is_some() && owner.is_none() {
+            loss(notes, &format!("{path}/owner"));
+        }
         let style = g.stroke.as_ref().and_then(|s| s.style);
         if matches!(style, Some(StrokeStyle::Dashed | StrokeStyle::Dotted)) {
             loss(notes, &format!("{path}/stroke/style"));
