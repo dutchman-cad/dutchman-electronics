@@ -1,5 +1,5 @@
-//! Solder mask settings from Altium boards to a KiCad file and back: tenting and margins against
-//! the numbers in the boards' README.txt, within 0.001 mm.
+//! Solder mask and paste settings from Altium boards to a KiCad file and back: tenting and
+//! margins against the numbers in the boards' README.txt, within 0.001 mm.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -53,6 +53,24 @@ impl Written {
             .filter(|n| n.code == "target.feature_dropped")
             .filter(|n| n.field_paths.iter().any(|p| p.ends_with(end)))
             .count()
+    }
+
+    /// The paste layers a pad names in the file, and its paste margin there.
+    fn paste(&self, number: &str) -> (Vec<String>, Option<f64>) {
+        let token = self
+            .tree
+            .children("footprint")
+            .flat_map(|f| f.children("pad"))
+            .find(|p| p.str_at(0) == Some(number))
+            .unwrap();
+        let layers = token.child("layers").unwrap().args().iter();
+        let paste = layers
+            .filter_map(Node::text)
+            .filter(|l| l.ends_with(".Paste"))
+            .map(str::to_string)
+            .collect();
+        let margin = token.child("solder_paste_margin").and_then(|m| m.num(0));
+        (paste, margin)
     }
 
     /// The mask layers a pad names in the file, and the margin our reader takes from it.
@@ -113,8 +131,38 @@ fn the_board_expansion_comes_back_on_each_pad() {
             );
         }
         assert_eq!(written.lost("/mask/top"), 0, "{name}");
-        // The reader model has no paste margin, so each pad still says that its paste is unknown.
-        assert_eq!(written.lost("/paste"), 2, "{name}");
+        // Both pads follow the board's paste rule, 0 on these boards.
+        assert_eq!(written.lost("/paste"), 0, "{name}");
+        for number in ["1", "2"] {
+            let (layers, margin) = written.paste(number);
+            assert_eq!(layers, ["F.Paste"], "{name} pad {number}");
+            assert!(same(margin, Some(0.0)), "{name} pad {number}: {margin:?}");
+        }
+    }
+}
+
+#[test]
+fn paste_follows_the_rule_and_the_pads_own_settings() {
+    // README.txt, "paste.PcbDoc": the board's rule is -0.05, B has 0.1, and C gets no paste.
+    let written = write(&source("paste.PcbDoc"));
+    for (number, wanted, expansion) in [
+        ("1", vec!["F.Paste"], Some(-0.05)),
+        ("2", vec!["F.Paste"], Some(-0.05)),
+        ("A", vec!["F.Paste"], Some(-0.05)),
+        ("B", vec!["F.Paste"], Some(0.1)),
+        ("C", vec![], None),
+    ] {
+        let (layers, margin) = written.paste(number);
+        assert_eq!(layers, wanted, "{number}");
+        assert!(same(margin, expansion), "{number}: {margin:?}");
+    }
+    assert_eq!(written.lost("/paste"), 0);
+    // README.txt, "one-bottom-resistor": both pads are on the bottom, and the rule is 0.
+    let written = write(&source("one-bottom-resistor.PcbDoc"));
+    for number in ["1", "2"] {
+        let (layers, margin) = written.paste(number);
+        assert_eq!(layers, ["B.Paste"], "{number}");
+        assert!(same(margin, Some(0.0)), "{number}: {margin:?}");
     }
 }
 

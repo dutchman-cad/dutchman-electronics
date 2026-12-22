@@ -241,6 +241,27 @@ has each of these pad shapes.
 | Silkscreen circle, also when it is drawn as arcs that go round once | `pcb_silkscreen_circle` |
 | Other silkscreen arcs | `pcb_silkscreen_path` with chords, sagitta at most 0.0001 mm, and a `geometry.approximated` note |
 
+**Surface pads on several layers.** A `pcb_smtpad` lies on one layer, which may be the face its part is
+not on. A pad without a hole and with copper on several layers becomes one element for each. The first
+has the pad's own ID, and each other one adds its layer, such as `b/c/pads/p/bottom`. All of them share
+the pad's port, which lists their layers, and a `target.intent_flattened` note at `padstack/layers` says
+so.
+
+**Solder paste.** A surface pad whose paste is known gets a `pcb_solder_paste` with the ID of the pad
+and `/paste`. The definitions we keep do not include this element, so its fields are those of our
+compiled board `feature-sweep`. The paste margin is added to each side of the pad.
+
+| Pad | Paste |
+|---|---|
+| Circle | `circle` |
+| Rectangle | `rotated_rect` |
+| Oval | `rotated_pill` |
+| Polygon with a margin of zero | `polygon` |
+| Rounded rectangle, polygon with another margin, margin given as a ratio, or an opening of its own shape | None, with a note at the pad's `paste` |
+
+A margin that leaves nothing of the pad gives no paste and no note. When the document does not say
+whether a pad gets paste, we write no paste element, and there is no note, because nothing is lost.
+
 An oval pad with a slot at another angle, a contour with arcs, and a pad of several contours stay
 outside the envelope, each with a note at the pad.
 

@@ -1125,6 +1125,18 @@ pub struct DesignRule {
     pub fields: std::collections::BTreeMap<String, String>,
 }
 
+/// The solder paste on a pad, by how far its opening extends beyond the pad's edge, in mm.
+/// Negative shrinks the opening; one that shrinks to nothing is no paste.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PadPaste {
+    /// The pad follows the board's rule, which gives this expansion.
+    Rule(f64),
+    /// The pad has an expansion of its own.
+    Own(f64),
+    /// The pad gets no paste.
+    Off,
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1169,6 +1181,11 @@ pub struct Board {
     /// gap is never given. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub strata: Vec<Stratum>,
+    /// The solder paste on pads without a hole and with copper on one face, by index into
+    /// `copper`. The paste is on that face. A pad that is not in it gets paste or not: the file
+    /// does not say, or the reader does not know. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pad_paste: std::collections::BTreeMap<usize, PadPaste>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

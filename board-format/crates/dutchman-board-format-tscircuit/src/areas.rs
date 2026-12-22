@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The inner layer names the definitions list, from the top down.
-const INNER: [&str; 8] = [
+pub(super) const INNER: [&str; 8] = [
     "inner1", "inner2", "inner3", "inner4", "inner5", "inner6", "inner7", "inner8",
 ];
 /// One edge of a ring turns at most this many degrees.

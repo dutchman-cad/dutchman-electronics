@@ -11,6 +11,7 @@ mod growth;
 mod joined;
 mod ports;
 mod spans;
+mod surface;
 use growth::{least_bytes, Growth, POINT_BYTES};
 
 /// Completed artifact and inherited and additional loss accounting.
@@ -269,24 +270,12 @@ fn pads(
                 _ => None,
             })
             .collect();
-        let Some((lid, s)) = ls.first() else {
+        let Some((_, s)) = ls.first() else {
             loss(notes, &path);
             continue;
         };
         let bottom = place.side == Side::Bottom;
         let sign = if bottom { -1.0 } else { 1.0 };
-        let l = match copper.name(lid) {
-            Some("top") if bottom => Some("bottom"),
-            Some("bottom") if bottom => Some("top"),
-            // The model does not say which inner layer a bottom-side part's pad ends up on.
-            Some(_) if bottom => None,
-            name => name,
-        };
-        // A through pad lists its layers below.
-        if l.is_none() && p.drills.is_empty() {
-            loss(notes, &path);
-            continue;
-        }
         let angle = one_turn(place.rotation, sign * p.rotation);
         let pos = transform(p.position, place);
         let on_board = |pt: &Point| {
@@ -299,7 +288,71 @@ fn pads(
                 place,
             )
         };
-        let mut e = if !p.drills.is_empty() {
+        // The number is the pad's port hint; a pad on a net also gets a port named by it.
+        let written = ["number", "position", "rotation", "padstack", "drills"];
+        if p.drills.is_empty() {
+            let mut faces = Vec::new();
+            for (lid, shape) in &ls {
+                let (layer, local) = match copper.name(lid) {
+                    Some("top") => (Some(if bottom { "bottom" } else { "top" }), Some(Side::Top)),
+                    Some("bottom") => {
+                        let layer = if bottom { "top" } else { "bottom" };
+                        (Some(layer), Some(Side::Bottom))
+                    }
+                    // The model does not say which inner layer a bottom-side part's pad ends up on.
+                    Some(_) if bottom => (None, None),
+                    name => (name, None),
+                };
+                let Some(layer) = layer else {
+                    loss(notes, &format!("{path}/padstack/layers/{lid}"));
+                    continue;
+                };
+                faces.push(surface::Face {
+                    shape,
+                    layer,
+                    local,
+                    angle,
+                });
+            }
+            surface::sort(&mut faces);
+            let mut count = 0usize;
+            for face in &faces {
+                let Some(mut e) = surface::copper(face, on_board) else {
+                    continue;
+                };
+                let id = surface::id(&element, face.layer, count == 0);
+                count += 1;
+                if let Some(m) = e.as_object_mut() {
+                    m.insert("pcb_smtpad_id".into(), json!(id));
+                    m.insert("layer".into(), json!(face.layer));
+                    m.insert("pcb_component_id".into(), json!(owner));
+                    if let Some(number) = &p.number {
+                        m.insert("port_hints".into(), json!([number]));
+                    }
+                    // A polygon has absolute coordinates; the schema has no center fields.
+                    if corners(face.shape).is_none() {
+                        m.insert("x".into(), json!(pos.x));
+                        m.insert("y".into(), json!(pos.y));
+                    }
+                }
+                let paste = surface::paste(copper.board, &p.padstack, face, &e, &path, notes);
+                out.push(e);
+                out.extend(paste);
+            }
+            surface::split(count, &path, notes);
+            if count < ls.len() {
+                loss(notes, &path);
+            }
+            if count == 0 {
+                continue;
+            }
+            loss(notes, &format!("{path}/padstack"));
+            extras(&serialized(p), &written, &path, notes);
+            extras(&serialized(&p.padstack), &["layers"], &path, notes);
+            loss(notes, &format!("{path}/drills"));
+            continue;
+        }
+        let mut e = {
             if ls.iter().any(|(_, other)| other != s) {
                 loss(notes, &path);
                 continue;
@@ -359,70 +412,23 @@ fn pads(
                     continue;
                 }
             }
-        } else {
-            if ls.len() != 1 {
-                loss(notes, &path);
-                continue;
-            }
-            match s {
-                Shape::Circle { diameter } => {
-                    json!({"type":"pcb_smtpad","shape":"circle","radius":diameter/2.0})
-                }
-                Shape::Rectangle { width, height } => {
-                    json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle})
-                }
-                Shape::RoundedRectangle {
-                    width,
-                    height,
-                    corner_radius,
-                    corner_radius_ratio,
-                    corners,
-                } if corners.is_none()
-                    && (corner_radius.is_some() || corner_radius_ratio.is_some()) =>
-                {
-                    let radius = corner_radius
-                        .or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
-                    json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"corner_radius":radius})
-                }
-                Shape::Oval { width, height } => {
-                    json!({"type":"pcb_smtpad","shape":"rotated_pill","width":width,"height":height,"radius":width.min(*height)/2.0,"ccw_rotation":angle})
-                }
-                other => {
-                    let Some(points) = corners(other) else {
-                        loss(notes, &path);
-                        continue;
-                    };
-                    let points: Vec<_> = points.iter().map(on_board).collect();
-                    json!({"type":"pcb_smtpad","shape":"polygon","points":points})
-                }
-            }
         };
         if let Some(m) = e.as_object_mut() {
-            if p.drills.is_empty() {
-                m.insert("pcb_smtpad_id".into(), json!(element));
-                m.insert("layer".into(), json!(l));
-            } else {
-                m.insert("pcb_plated_hole_id".into(), json!(element));
-                let stack = (&p.padstack, component.pad_nets.get(id));
-                let joined = planes.layers(copper, stack, (pos, bottom), work)?;
-                joined::note(&joined, &path, notes);
-                let layers = copper.through(&p.padstack, bottom, &joined);
-                m.insert("layers".into(), json!(layers));
-            }
+            m.insert("pcb_plated_hole_id".into(), json!(element));
+            let stack = (&p.padstack, component.pad_nets.get(id));
+            let joined = planes.layers(copper, stack, (pos, bottom), work)?;
+            joined::note(&joined, &path, notes);
+            let layers = copper.through(&p.padstack, bottom, &joined);
+            m.insert("layers".into(), json!(layers));
             m.insert("pcb_component_id".into(), json!(owner));
             if let Some(number) = &p.number {
                 m.insert("port_hints".into(), json!([number]));
             }
-            // A polygon surface pad has absolute coordinates; the schema has no center fields.
-            if !p.drills.is_empty() || corners(s).is_none() {
-                m.insert("x".into(), json!(pos.x));
-                m.insert("y".into(), json!(pos.y));
-            }
+            m.insert("x".into(), json!(pos.x));
+            m.insert("y".into(), json!(pos.y));
         }
         out.push(e);
         loss(notes, &format!("{path}/padstack"));
-        // The number is the pad's port hint; a pad on a net also gets a port named by it.
-        let written = ["number", "position", "rotation", "padstack", "drills"];
         extras(&serialized(p), &written, &path, notes);
         extras(&serialized(&p.padstack), &["layers"], &path, notes);
         loss(notes, &format!("{path}/drills"));
@@ -513,10 +519,22 @@ fn connectivity(
             let name = ports::name(generated, pid, pad, &source, notes);
             let port_id = format!("{pad_id}/port");
             element["pcb_port_id"] = json!(port_id);
-            let layers = element
+            let mut layers = element
                 .get("layers")
                 .cloned()
                 .unwrap_or_else(|| json!([element.get("layer")]));
+            // A pad without a hole has one more element for each further copper layer.
+            let shapes = pad.padstack.layers.len();
+            if pad.drills.is_empty() && shapes > 1 {
+                for layer in ["top", "bottom"].into_iter().chain(areas::INNER) {
+                    let id = surface::id(&pad_id, layer, false);
+                    let more = pads.get(&id).and_then(|i| out.get_mut(*i));
+                    if let (Some(more), Some(layers)) = (more, layers.as_array_mut()) {
+                        more["pcb_port_id"] = json!(port_id);
+                        layers.push(json!(layer));
+                    }
+                }
+            }
             let pos = transform(pad.position, &c.placement);
             out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
             out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));

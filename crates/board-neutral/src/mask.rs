@@ -36,9 +36,9 @@ fn settings(item: &b::CopperItem) -> Option<Settings> {
     }
 }
 
-/// The first solder mask layer that the board lists on this side.
-fn listed(board: &b::Board, side: b::Side) -> Option<usize> {
-    let on_side = |l: &b::Layer| l.kind == b::LayerKind::SolderMask && l.side == Some(side);
+/// The first layer of this kind that the board lists on this side.
+fn listed(board: &b::Board, kind: b::LayerKind, side: b::Side) -> Option<usize> {
+    let on_side = |l: &b::Layer| l.kind == kind && l.side == Some(side);
     board.layers.iter().position(on_side)
 }
 
@@ -49,13 +49,28 @@ pub(crate) fn layer(
     side: b::Side,
     out: &mut n::Board,
 ) -> Result<String, Refusal> {
-    if let Some(j) = listed(board, side) {
+    face_layer(board, b::LayerKind::SolderMask, side, out)
+}
+
+/// [`layer`] for the solder mask or, with [`b::LayerKind::Paste`], for the solder paste.
+pub(crate) fn face_layer(
+    board: &b::Board,
+    kind: b::LayerKind,
+    side: b::Side,
+    out: &mut n::Board,
+) -> Result<String, Refusal> {
+    if let Some(j) = listed(board, kind, side) {
         return Ok(format!("layer-{j}"));
     }
-    let id = format!("mask-{side:?}");
+    let (prefix, name) = if kind == b::LayerKind::Paste {
+        ("paste", "paste")
+    } else {
+        ("mask", "solder_mask")
+    };
+    let id = format!("{prefix}-{side:?}");
     let layer = json!({
         "attributes": {},
-        "kind": "solder_mask",
+        "kind": name,
         "side": if side == b::Side::Top { "top" } else { "bottom" },
     });
     let layer = serde_json::from_value(layer).map_err(invalid)?;
@@ -82,7 +97,7 @@ impl Masks {
             vias: 0,
         };
         for (i, (side, id)) in SIDES.into_iter().zip(&mut masks.layers).enumerate() {
-            let listed = listed(board, side).is_some();
+            let listed = listed(board, b::LayerKind::SolderMask, side).is_some();
             let needed = board.copper.iter().filter_map(settings).any(|(tent, own)| {
                 board.solder_mask_expansion.is_some()
                     || tent.get(i).is_some_and(Option::is_some)

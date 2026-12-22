@@ -237,3 +237,138 @@ fn two_arcs_over_the_same_half_are_not_a_circle() {
         assert!(element(&elements, "pcb_silkscreen_path_id", &id).is_some());
     }
 }
+
+const SURFACE: &str = "/boards/b/components/c/pads/p";
+
+/// Gives the board paste layers, and the surface pad this copper and these paste margins.
+fn pasted(board: &mut Value, side: &str, copper: Value, margins: Value) {
+    for face in ["top", "bottom"] {
+        board["layers"][format!("{face}_paste")] = json!({"kind": "paste", "side": face});
+    }
+    board["components"]["c"]["placement"]["side"] = json!(side);
+    let stack = &mut board["footprints"]["fp"]["pads"]["p"]["padstack"];
+    stack["layers"] = copper;
+    stack["margins"] = margins;
+}
+
+fn shape(shape: Value) -> Value {
+    json!({"state": "shape", "shape": shape})
+}
+
+fn paste<'a>(elements: &'a [Value], pad: &str) -> Option<&'a Value> {
+    let mut found = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_solder_paste" && e["pcb_smtpad_id"] == pad);
+    let first = found.next();
+    assert!(found.next().is_none());
+    first
+}
+
+fn surface_pad<'a>(elements: &'a [Value], id: &str) -> Option<&'a Value> {
+    elements
+        .iter()
+        .find(|e| e["type"] == "pcb_smtpad" && e["pcb_smtpad_id"] == id)
+}
+
+#[test]
+fn a_surface_pad_may_lie_on_the_far_face() {
+    let rectangle = shape(json!({"type": "rectangle", "width": 1, "height": 0.8}));
+    for (side, layer) in [("top", "bottom"), ("bottom", "top")] {
+        let (elements, notes) = written(|board| {
+            let margins = json!({"bottom_paste": {"absolute": -0.05}});
+            pasted(board, side, json!({"bottom": rectangle}), margins);
+        });
+        let pad = surface_pad(&elements, "b/c/pads/p").unwrap();
+        assert_eq!(pad["layer"], layer);
+        near(&pad["x"], -11.0);
+        near(&pad["y"], 0.0);
+        // 0.05 less on each side of 1 by 0.8.
+        let paste = paste(&elements, "b/c/pads/p").unwrap();
+        assert_eq!(paste["layer"], layer);
+        assert_eq!(paste["shape"], "rotated_rect");
+        near(&paste["width"], 0.9);
+        near(&paste["height"], 0.7);
+        near(&paste["x"], -11.0);
+        near(&paste["y"], 0.0);
+        assert!(!noted(&notes, "target.feature_dropped", SURFACE));
+        assert!(!noted(
+            &notes,
+            "target.feature_dropped",
+            &format!("{SURFACE}/paste")
+        ));
+    }
+}
+
+#[test]
+fn copper_on_both_faces_without_a_hole_is_two_pads_on_one_port() {
+    let circle = |d: f64| shape(json!({"type": "circle", "diameter": d}));
+    let (elements, notes) = written(|board| {
+        let copper = json!({"top": circle(1.0), "bottom": circle(0.8),
+            "bottom_paste": {"state": "no_copper"}});
+        pasted(
+            board,
+            "top",
+            copper,
+            json!({"top_paste": {"absolute": 0.1}}),
+        );
+    });
+    let port = json!("b/c/pads/p/port");
+    for (id, layer, radius) in [
+        ("b/c/pads/p", "top", 0.5),
+        ("b/c/pads/p/bottom", "bottom", 0.4),
+    ] {
+        let pad = surface_pad(&elements, id).unwrap();
+        assert_eq!(pad["layer"], layer);
+        assert_eq!(pad["pcb_port_id"], port);
+        near(&pad["radius"], radius);
+    }
+    let port = elements
+        .iter()
+        .find(|e| e["type"] == "pcb_port" && e["pcb_port_id"] == port)
+        .unwrap();
+    assert_eq!(port["layers"], json!(["top", "bottom"]));
+    let top = paste(&elements, "b/c/pads/p").unwrap();
+    near(&top["radius"], 0.6);
+    assert!(paste(&elements, "b/c/pads/p/bottom").is_none());
+    let layers = format!("{SURFACE}/padstack/layers");
+    assert!(noted(&notes, "target.intent_flattened", &layers));
+    assert!(!noted(&notes, "target.feature_dropped", SURFACE));
+}
+
+#[test]
+fn paste_is_written_in_the_shapes_we_have_seen() {
+    let write = |copper: Value, margin: f64| {
+        written(|board| {
+            let margins = json!({"top_paste": {"absolute": margin}});
+            pasted(board, "top", json!({"top": shape(copper.clone())}), margins);
+        })
+    };
+    let lost = format!("{SURFACE}/paste");
+    let oval = json!({"type": "oval", "width": 2, "height": 1});
+    let (elements, _) = write(oval.clone(), 0.1);
+    let found = paste(&elements, "b/c/pads/p").unwrap();
+    assert_eq!(found["shape"], "rotated_pill");
+    near(&found["width"], 2.2);
+    near(&found["height"], 1.2);
+    near(&found["radius"], 0.6);
+    // Half the height off each side leaves nothing, so there is no paste and nothing is lost.
+    let (elements, notes) = write(oval, -0.5);
+    assert!(paste(&elements, "b/c/pads/p").is_none());
+    assert!(!noted(&notes, "target.feature_dropped", &lost));
+    let triangle = json!({"type": "polygon",
+        "points": [{"x": -1, "y": -1}, {"x": 1, "y": -1}, {"x": 0, "y": 1}]});
+    let (elements, _) = write(triangle.clone(), 0.0);
+    let found = paste(&elements, "b/c/pads/p").unwrap();
+    corners(
+        &found["points"],
+        &[(-12.0, -1.0), (-10.0, -1.0), (-11.0, 1.0)],
+    );
+    let rounded =
+        json!({"type": "rounded_rectangle", "width": 2, "height": 1, "corner_radius": 0.2});
+    for (copper, margin) in [(triangle, 0.1), (rounded, 0.0)] {
+        let (elements, notes) = write(copper, margin);
+        assert!(surface_pad(&elements, "b/c/pads/p").is_some());
+        assert!(paste(&elements, "b/c/pads/p").is_none());
+        assert!(noted(&notes, "target.feature_dropped", &lost));
+    }
+}

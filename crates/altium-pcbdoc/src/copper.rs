@@ -94,9 +94,9 @@
 //!   (1.000 + 0.200 - 2.000) / 2 = -0.400), and a note counts the pads whose opening ends up
 //!   smaller than the pad. On `paste`, pad C has its paste turned off (Enabled unticked): mode
 //!   byte 101 is 2 and bytes 86..90 hold -99999 mil, so a paste expansion below -1000 mm is
-//!   read as no paste, not as an expansion; B has its own 0.100. The paste expansion has no
-//!   place in the board model and is only
-//!   counted in a note.
+//!   read as no paste, not as an expansion; B has its own 0.100. A pad by the rule repeats the
+//!   rule's value there (-0.050 on A and on R1's pads). A note counts the pads with a setting of
+//!   their own, and `Board::pad_paste` has the paste of the pads without a hole (`mask.rs`).
 //! - Pad holes that are not round (`pad-hole-shapes`): the hole size at byte 45 of block 4 is a
 //!   slot's width (0.800) or a square's side (1.000), and block 5 has its 651 bytes, with the
 //!   hole type at byte 262 (1 square, 2 slot; a round hole has an empty block 5), the slot's
@@ -162,8 +162,8 @@
 //!   layer are not drawn. Bytes 39 to 54 are taken to be the 16 planes Altium offers.
 
 use board_model::{
-    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, LayerPurpose, Note, PadShape, Point,
-    Segment, Severity, Side, StackPosition,
+    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, LayerPurpose, Note, PadPaste, PadShape,
+    Point, Segment, Severity, Side, StackPosition,
 };
 
 pub(crate) mod layer_list;
@@ -191,6 +191,8 @@ const PAD_FLAGS_AT: usize = 1;
 const PAD_PASTE_EXPANSION_AT: usize = 86;
 const PAD_MASK_TOP_AT: usize = 90;
 const PAD_PASTE_MODE_AT: usize = 101;
+/// The paste mode of a pad that follows the board's rule.
+const PASTE_BY_RULE: u8 = 1;
 const PAD_MASK_MODE_AT: usize = 102;
 const PAD_MASK_UNLINKED_AT: usize = 120;
 const PAD_MASK_BOTTOM_AT: usize = 121;
@@ -1000,8 +1002,9 @@ pub(crate) fn pads(
     used_regions: &mut std::collections::BTreeSet<usize>,
     drills: &mut Vec<Drill>,
     notes: &mut Vec<Note>,
-) -> Result<Vec<CopperItem>, String> {
+) -> Result<Pads, String> {
     let mut items = Vec::new();
+    let mut paste = std::collections::BTreeMap::new();
     let mut skipped = Skipped::default();
     let mut middle_own = 0usize;
     let mut bottom_unread = 0usize;
@@ -1128,6 +1131,10 @@ pub(crate) fn pads(
         let plated = hole > 0.0 && g.get(60) == Some(&1);
         let own = pad_mask(g);
         own_masks.count(&own);
+        // Every pad that gets this far adds one item.
+        if let Some(stated) = pad_paste(g) {
+            paste.insert(items.len(), stated);
+        }
         let tented = own.tented.map(|t| t.then_some(true));
         let [top, middle, bottom] = sizes;
         let (size_x, size_y) = top;
@@ -1305,7 +1312,26 @@ pub(crate) fn pads(
     }
     own_masks.into_note(notes);
     skipped.into_notes("pad(s)", notes);
-    Ok(items)
+    Ok(Pads { items, paste })
+}
+
+/// The pads of a board, and what each says about its solder paste, by index into `items`.
+#[derive(Debug)]
+pub(crate) struct Pads {
+    pub items: Vec<CopperItem>,
+    pub paste: std::collections::BTreeMap<usize, PadPaste>,
+}
+
+/// What a pad's geometry block says about its paste (see the module notes). `None` when the
+/// block is too short or has a mode that no board of ours shows.
+fn pad_paste(g: &[u8]) -> Option<PadPaste> {
+    let expansion = length(g, PAD_PASTE_EXPANSION_AT).ok()?;
+    match *g.get(PAD_PASTE_MODE_AT)? {
+        PASTE_BY_RULE => Some(PadPaste::Rule(expansion)),
+        MASK_MANUAL if expansion < PASTE_OFF_BELOW_MM => Some(PadPaste::Off),
+        MASK_MANUAL => Some(PadPaste::Own(expansion)),
+        _ => None,
+    }
 }
 
 /// A pad's hole from its hole size (byte 45 of block 4: a round hole's diameter, a square's side
@@ -2092,7 +2118,8 @@ mod tests {
             &mut Vec::new(),
             &mut notes,
         )
-        .unwrap();
+        .unwrap()
+        .items;
         let on_board = |item: &CopperItem| match item {
             CopperItem::Pad {
                 rotation_deg, hole, ..
@@ -2618,7 +2645,8 @@ mod tests {
             &mut Vec::new(),
             &mut Vec::new(),
         )
-        .unwrap();
+        .unwrap()
+        .items;
         let shapes: Vec<Option<Vec<Contour>>> = items
             .iter()
             .map(|item| match item {

@@ -64,8 +64,8 @@ Only the Altium reader lists the sheets of the stack. For the other formats we r
 unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
 with an encode note; these generated designators do not claim source identities.
-Paste artwork already represented as graphics stays on its original layer; the reader
-model has no separate pad paste-margin field. Custom contours remain exact curves;
+Paste artwork already represented as graphics stays on its original layer. Only the Altium reader
+says which [pads get paste](#solder-paste-of-pads). Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
 
 ## Copper on no net
@@ -244,7 +244,6 @@ stack](#the-sheets-of-the-stack) needs them. Only a sheet gives them a thickness
 | Tented or open, by side | `tenting` on the mask layer of that side. A side the source does not mention stays unknown |
 | An expansion of the pad or via itself | `margins` on that side, with no `inherited_from`. It stays on a tented side too |
 | The board's expansion | `margins` on each open side without a value of its own, with `inherited_from` set to `board_rule`. A via takes it only on the sides its ring reaches |
-| Paste expansion | Nothing. The reader model has no such field, so the reader's note stays |
 
 The document has no field for the board's expansion itself, so a `target.intent_flattened` note at
 `/solder_mask_expansion` gives its value and counts the pads and vias that took it. When none
@@ -257,6 +256,29 @@ The numbers come from the README.txt of our Altium boards: 0, 0.05, 0.15, and 0.
 `vias-tenting` and `vias-tented-rule`. What KiCad can hold of them is in
 [Mask and paste](kicad-writer.md#mask-and-paste). No board has a bottom part with a mask
 setting of its own, so that test changes one in memory.
+
+## Solder paste of pads
+
+The Altium reader says how much paste a pad gets when the pad has no hole and has copper on one face. We
+write it on the paste layer of that face. When the board lists no paste layer, we add `paste-Top` and
+`paste-Bottom`.
+
+| Source | Neutral padstack |
+|---|---|
+| The board's paste rule | `margins` on the paste layer, with `inherited_from` set to `board_rule` |
+| An expansion of the pad itself | `margins` on the paste layer, with no `inherited_from` |
+| No paste | `no_copper` on the paste layer |
+| Unknown | Nothing |
+
+A `target.intent_flattened` note at `/pad_paste` gives the rule's value and counts the pads that took
+it.
+
+The numbers come from our Altium boards. On `paste`, the rule is -0.05, one pad has 0.1, and one has
+no paste. On `all-features`, the paste files that Altium wrote have an opening for each of the 107
+pads without a hole, the size of its copper, and none for the 17 pads with one. Three cases stay
+unknown, because no board shows them: a paste rule for some objects only, a pad on all copper layers
+without a hole, and a pad with a hole and paste of its own. We list the
+[boards they need](../altium-design-rules.md#test-boards-needed).
 
 ## Inner copper of a pad
 
