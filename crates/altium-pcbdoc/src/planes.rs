@@ -12,6 +12,10 @@
 //!   pull-back from the board edge (0.508 in from the 50 x 30 outline) and the split line (0.25
 //!   either side of x = 25): Layer 1 is one region, Layer 2 two. Each lies a few micrometers
 //!   inside where we expected (0.51046, 24.74784, 25.25216): that is the file, not rounding.
+//!   `/Board6/Data` also has a `PLANEnNETNAME`, which is not the net of a region: it is VCC for
+//!   Layer 2, whose right part README.txt leaves without a net, and that part has no `NET`. On
+//!   `all-features` before its step 14 it named GND and +3V3, no region had a `NET`, and Altium
+//!   showed both planes on no net and cleared every hole. So we do not read it as a net.
 //! - Altium stores no clearance or relief shapes. It cuts them from two design rules in
 //!   `/Rules6/Data` (records of a `u16` kind, a `u32` length and text, like those of
 //!   `/Nets6/Data` after the kind): `RULEKIND=PlaneClearance` with `CLEARANCE`, and

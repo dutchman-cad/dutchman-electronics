@@ -82,6 +82,7 @@ These readers set it, each only as far as our own test boards show:
 | Reader | What says "no net" | Source |
 |---|---|---|
 | Altium: tracks, arcs, vias, fills, and pads | The net index `ff ff` in bytes 3..5, and no polygon in bytes 5..7 | Measured: `one-track`, `one-arc`, `one-via`, `one-fill`, and `one-resistor`, which have no net by their README.txt |
+| Altium: tracks of hatched and outline-only pours | The net index `ff ff`, and a polygon record without `NET` in bytes 5..7 | Measured: `pour-modes`, whose 62 pour tracks name their polygon's record there; that a record without `NET` is no net is measured on `one-pour` |
 | Altium: regions, pours, and planes | The same, or a polygon record without `NET` | Measured: `one-region` and `one-pour` (no net by README.txt), and Layer 2 of `four-layer-planes`, right of x = 25 |
 | KiCad, file version 20260206: pads | No `net` token | Measured: KiCad's ODB++ export of `k10-one-resistor` lists the two pads, which have no token, under `NET $NONE$` (`crates/odbpp/tests/boards/k10-one-resistor`) |
 | KiCad, file version 20260206: zones | No `net` token | Measured: `k10-footprint-zone`, whose README.txt gives both zones no net |
@@ -89,8 +90,9 @@ These readers set it, each only as far as our own test boards show:
 
 These boards keep the field false:
 
-- **Altium** boards with hatched or outline-only pours, such as `pour-modes`. The tracks of those
-  pours hold the net index `ff ff`, but their polygon is on GND.
+- **Altium** boards with an arc, via, pad, or fill that has the net index `ff ff` and names a
+  polygon. None of our boards has one. A track that names a polygon takes that polygon's net;
+  when the file does not have the polygon or its net, the field is false too, with a note.
 - **KiCad** boards of any other file version, boards with shapes drawn on copper, and boards with
   a track or via without a net name. None of our boards shows what a missing net means there.
 - **ODB++** jobs with a copper feature that `eda/data` does not list, or with a drill hit that has
