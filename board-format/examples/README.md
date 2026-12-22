@@ -17,7 +17,8 @@ own tests.
 | `valid/curves.json` | Every curve family kept exact: line; circle; arc; ellipse; elliptical arc; quadratic Bézier; cubic Bézier; a rational spline; a trimmed and reversed use; and a joined path |
 | `valid/tscircuit-envelope.json` | The objects the tscircuit writer supports, at hand-picked positions: a 50 by 30 mm board, R1 with a rectangular SMT pad and a circular plated pad, a through via, a straight top route, a circular cutout, an unplated hole, a silkscreen line, and a copper polygon |
 | `valid/unknown-values.json` | What a source did not say stays unknown: no stack; an unknown body mode; an unknown via type and span; an unknown drill span and plating; an unknown fill validity; an unresolved text expression; a linked resource; and an unmapped layer |
-| `valid/two-layer-board.json` | One small board that uses every object family: layers; stack; appearance; nets; rules; footprints with every pad shape; drills and a back-drill; components with placement transforms and 3D models; variants; groups; routes; vias; a zone with a saved fill; a copper region; keepouts; text; graphics; a frame; a table; a barcode; a dimension; free bodies; resources; a source-fidelity record; an extension; and a note |
+| `valid/project-rules.json` | Net classes, a differential pair, board rules, and project attributes; exact numbers below |
+| `valid/two-layer-board.json` | One small board that uses every object family: layers; stack; appearance; nets; net classes; a differential pair; rules; footprints with every pad shape; drills and a back-drill; components with placement transforms and 3D models; variants; groups; routes; vias; a zone with a saved fill; a copper region; keepouts; text; graphics; a frame; a table; a barcode; a dimension; free bodies; resources; a source-fidelity record; an extension; and a note |
 
 Every valid example decodes, has no findings, writes back equal, and writes the same canonical
 bytes again.
@@ -106,3 +107,17 @@ The layer IDs are not in physical order when sorted, so only the strata tell the
 - Zone `plane`: `gnd`, net GND, (5, 2) to (35, 8), 180 mm2, clearance 0.5, minimum
   width 0.25, thermal relief with gap 0.5 and spoke width 0.5, solid. The saved fill
   is current and equals the boundary.
+
+### Project rules
+
+We release `valid/project-rules.json` under CC0 1.0. The board is a 40 by 20 mm
+rectangle with one corner at (0, 0). All lengths are in millimeters:
+
+- Project attributes: PCB_NUMBER is `DN-0200`, and BOARD_ID is `${PCB_NUMBER}-A`.
+- Net class Default, for GND: clearance 0.2, track width 0.25, via 0.6, drill 0.3.
+- Net class USB, for USB_P and USB_N: clearance 0.15, track width 0.2, via 0.5,
+  drill 0.25, pair width 0.18, pair gap 0.16. Net SPARE is in no class.
+- Differential pair USB: positive net USB_P, negative net USB_N.
+- Rules for everything: clearance 0.15, track width 0.15, via 0.5 with drill 0.25,
+  and one expression of another program. The rule for class USB has gap 0.16,
+  width 0.18, and largest skew 0.5.

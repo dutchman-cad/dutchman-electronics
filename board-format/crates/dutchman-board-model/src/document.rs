@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::annotations::{Barcode, Dimension, Frame, Graphic, Table, Text};
 use crate::common::Transform3;
 use crate::common::{Id, ObjectRef};
-use crate::design::{Body, Component, Footprint, Group, Net, NetClass, Resource, Rule, Variant};
+use crate::design::{
+    Body, Component, DifferentialPair, Footprint, Group, Net, NetClass, Resource, Rule, Variant,
+};
 use crate::geometry::{Point, Region};
 use crate::layers::{Appearance, Layer, Stackup};
 use crate::pads::{Drill, Via};
@@ -106,6 +108,9 @@ pub struct Board {
     pub nets: BTreeMap<Id, Net>,
     #[serde(default)]
     pub netclasses: BTreeMap<Id, NetClass>,
+    /// Which two nets form each differential pair. Left out when there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub differential_pairs: BTreeMap<Id, DifferentialPair>,
     #[serde(default)]
     pub rules: BTreeMap<Id, Rule>,
     #[serde(default)]

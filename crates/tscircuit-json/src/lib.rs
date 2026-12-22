@@ -30,6 +30,7 @@ mod layer_list;
 mod loss;
 mod mapping;
 mod nets;
+mod via_span;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -686,6 +687,7 @@ impl Reader {
             .collect();
         let copper_nets = nets::CopperNets::new(elements);
         let mut reused_vias = 0usize;
+        let pin_names = nets::PinNames::new(elements);
         for e in elements {
             let Some(kind) = text(e, "type") else {
                 self.bad("element without a type");
@@ -738,7 +740,10 @@ impl Reader {
                         // tscircuit's view; an open via's opening is the via itself.
                         tented: via_tenting(e, board),
                         mask_expansion: [Some(0.0), Some(0.0)],
-                        layers: None,
+                        layers: via_span::read(e, &copper_layer).unwrap_or_else(|| {
+                            self.skip(via_span::UNUSABLE);
+                            None
+                        }),
                     }),
                     _ => self.bad(kind),
                 },
@@ -873,7 +878,8 @@ impl Reader {
                                 .and_then(|s| kinds.get(s).copied())
                                 .unwrap_or_default()
                                 .to_string(),
-                            fitted: true,
+                            // Named by `pcb_component.ts` of the definitions; absent is placed.
+                            fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
                             comment: String::new(),
                         }),
@@ -917,7 +923,13 @@ impl Reader {
             }
             if copper.len() > copper_start {
                 let name = copper_nets.resolve(e, &mut self.notes);
+                let pin = pin_names.of(e);
                 for item in copper.iter_mut().skip(copper_start) {
+                    if let CopperItem::Pad { number, .. } | CopperItem::PolygonPad { number, .. } =
+                        item
+                    {
+                        number.clone_from(&pin);
+                    }
                     match item {
                         CopperItem::Track { net, .. }
                         | CopperItem::TrackArc { net, .. }
@@ -1721,6 +1733,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             _ => return None,
         };
         return Some(CopperItem::PolygonPad {
+            number: None,
             net: None,
             layer: multi,
             at: Point {
@@ -1795,6 +1808,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
     };
     if offset.0.abs() < 1e-9 && offset.1.abs() < 1e-9 {
         return Some(CopperItem::Pad {
+            number: None,
             net: None,
             layer: multi,
             at,
@@ -1816,6 +1830,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
         y: at.y + offset.1,
     };
     Some(CopperItem::PolygonPad {
+        number: None,
         net: None,
         layer: multi,
         at: drill_at,
@@ -1944,6 +1959,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
         let mask = pad_mask(e, at, (0.0, 0.0), 0.0, 0.0);
         return Some((
             CopperItem::PolygonPad {
+                number: None,
                 net: None,
                 layer,
                 at,
@@ -1988,6 +2004,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
     let mask = pad_mask(e, at, (size_x, size_y), rotation, corner);
     Some((
         CopperItem::Pad {
+            number: None,
             net: None,
             layer,
             at,

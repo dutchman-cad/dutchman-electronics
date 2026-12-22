@@ -1,0 +1,463 @@
+//! The KiCad project file (`.kicad_pro`) beside a board.
+//!
+//! We write only the keys our own test files show: `meta`, `text_variables`, the net classes and
+//! exact class assignments in `net_settings`, and the board minimums in
+//! `board.design_settings.rules`. Everything else gets an encode note.
+use crate::{meaningful, refuse, Encoded};
+use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Severity, Stage};
+use dutchman_board_model::{check, Board, Constraint, Document, NetClass, Selector};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The `meta` version of all our test files.
+const META_VERSION: u32 = 3;
+
+/// The class KiCad gives every net, beneath any other class.
+const DEFAULT_CLASS: &str = "Default";
+
+/// KiCad 10.0.9 keeps a class value of 2000 mm, and turns 3000 mm into a negative number.
+const MAX_CLASS_VALUE: f64 = 2000.0;
+
+/// KiCad 10.0.9 keeps a board minimum of 25 mm, and replaces 25.1 mm with its own default.
+const MAX_BOARD_MINIMUM: f64 = 25.0;
+
+/// Board collections the project notes name object by object.
+const COLLECTIONS: [&str; 3] = ["netclasses", "rules", "differential_pairs"];
+
+fn escaped(id: &str) -> String {
+    id.replace('~', "~0").replace('/', "~1")
+}
+
+fn dropped(notes: &mut Vec<Note>, path: String, message: &str) {
+    notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
+}
+
+/// A plain file name with a stem, never a path.
+fn is_project_file_name(name: &str) -> bool {
+    name.strip_suffix(".kicad_pro")
+        .is_some_and(|stem| !stem.is_empty())
+        && !name.contains(|c: char| c == '/' || c == '\\' || c.is_control())
+}
+
+/// Whether a text can name the variable as `${NAME}`. A colon asks for a footprint's field.
+fn is_variable_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(|c: char| matches!(c, '$' | '{' | '}' | ':') || c.is_control())
+}
+
+/// Project attributes become text variables; the rest of the project is noted.
+fn text_variables(document: &Document, notes: &mut Vec<Note>) -> Map<String, Value> {
+    let project = &document.project;
+    dropped(
+        notes,
+        "/project/id".into(),
+        "Our KiCad project files show no place for the IDs of the project, its net classes, or its rules",
+    );
+    if project.name.is_some() {
+        dropped(
+            notes,
+            "/project/name".into(),
+            "Our KiCad project files show no place for the project's name",
+        );
+    }
+    let mut variables = Map::new();
+    for (name, value) in &project.attributes {
+        if is_variable_name(name) {
+            variables.insert(name.clone(), Value::String(value.clone()));
+        } else {
+            dropped(
+                notes,
+                format!("/project/attributes/{}", escaped(name)),
+                "A KiCad text cannot name this attribute as a text variable",
+            );
+        }
+    }
+    variables
+}
+
+/// Notes every field of a written object that has a value and is not in `written`.
+fn leftover(
+    object: serde_json::Result<Value>,
+    written: &[&str],
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Result<(), Refusal> {
+    let value = object.map_err(|_| refuse("Cannot inspect project data"))?;
+    for (key, value) in value.as_object().into_iter().flatten() {
+        if !written.contains(&key.as_str()) && meaningful(value) {
+            dropped(
+                notes,
+                format!("{path}/{key}"),
+                "Our KiCad project files show no place for this field",
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The entry of one class. A value the document does not state is left out.
+fn class_entry(
+    class: &NetClass,
+    name: &str,
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Value, Refusal> {
+    let values = [
+        ("clearance", class.clearance),
+        ("track_width", class.track_width),
+        ("via_diameter", class.via_diameter),
+        ("via_drill", class.via_drill),
+        ("diff_pair_width", class.diff_pair_width),
+        ("diff_pair_gap", class.diff_pair_gap),
+    ];
+    let mut entry = Map::new();
+    entry.insert("name".into(), json!(name));
+    let mut accounted = vec!["name"];
+    for (key, value) in values {
+        accounted.push(key);
+        match value {
+            Some(value) if value <= MAX_CLASS_VALUE => {
+                // Adding zero turns a negative zero into zero.
+                entry.insert(key.into(), json!(value + 0.0));
+            }
+            Some(_) => dropped(
+                notes,
+                format!("{path}/{key}"),
+                "KiCad cannot hold a net class value above 2000 mm",
+            ),
+            None => {}
+        }
+    }
+    leftover(serde_json::to_value(class), &accounted, path, notes)?;
+    Ok(Value::Object(entry))
+}
+
+/// The class entries, and the KiCad name of each class that has one, by neutral ID.
+fn classes<'a>(
+    board: &'a Board,
+    base: &str,
+    notes: &mut Vec<Note>,
+) -> Result<(Vec<Value>, BTreeMap<&'a str, &'a str>), Refusal> {
+    let mut entries = Vec::new();
+    let mut names = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for (id, class) in &board.netclasses {
+        let path = format!("{base}/netclasses/{}", escaped(id));
+        let name = class.name.as_deref().unwrap_or(id);
+        if name.is_empty() {
+            dropped(notes, path, "KiCad needs a name for a net class");
+        } else if !taken.insert(name) {
+            dropped(
+                notes,
+                path,
+                "Another net class has this name, and KiCad keeps only one of them",
+            );
+        } else {
+            entries.push(class_entry(class, name, &path, notes)?);
+            names.insert(id.as_str(), name);
+        }
+    }
+    if !taken.contains(DEFAULT_CLASS) {
+        dropped(
+            notes,
+            format!("{base}/netclasses"),
+            "The board has no net class named Default, and KiCad cannot leave it unknown. KiCad 10 \
+             fills in its own: clearance 0.2, track width 0.2, via diameter 0.6, via drill 0.3, \
+             pair width 0.2, and pair gap 0.25 mm",
+        );
+    }
+    Ok((entries, names))
+}
+
+/// The class names of each net, by exact net name. KiCad joins nets that share a name.
+fn assignments(
+    board: &Board,
+    names: &BTreeMap<&str, &str>,
+    base: &str,
+    notes: &mut Vec<Note>,
+) -> Map<String, Value> {
+    let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut members = Vec::new();
+    for (id, net) in &board.nets {
+        let path = format!("{base}/nets/{}/classes", escaped(id));
+        if net.net_name.is_empty() {
+            if !net.classes.is_empty() {
+                dropped(
+                    notes,
+                    path,
+                    "KiCad cannot give a net without a name a class",
+                );
+            }
+            continue;
+        }
+        let own: BTreeSet<&str> = net
+            .classes
+            .iter()
+            .filter_map(|class| names.get(class.as_str()).copied())
+            .collect();
+        if own.len() < net.classes.len() {
+            dropped(
+                notes,
+                path.clone(),
+                "This net is in a net class the project file does not get",
+            );
+        }
+        joined
+            .entry(&net.net_name)
+            .or_default()
+            .extend(own.iter().copied());
+        members.push((path, net.net_name.as_str(), own));
+    }
+    for (path, name, own) in members {
+        let all = joined.get(name);
+        if all.is_some_and(|all| *all != own) {
+            dropped(
+                notes,
+                path,
+                "Another net has the same name, so KiCad gives both nets the classes of either",
+            );
+        } else if own.len() > 1 {
+            dropped(
+                notes,
+                path,
+                "The board gives this net's classes no order, and KiCad chooses which one's values \
+                 apply. We leave out Default, which KiCad gives every net",
+            );
+        }
+    }
+    joined
+        .into_iter()
+        .filter(|(_, classes)| !classes.is_empty())
+        .map(|(name, mut classes)| {
+            // Named beside another class, Default would win over it.
+            if classes.len() > 1 {
+                classes.remove(DEFAULT_CLASS);
+            }
+            (name.to_string(), json!(classes))
+        })
+        .collect()
+}
+
+/// A value of a board-wide rule, on its way to one of KiCad's board minimums.
+struct Minimum {
+    path: String,
+    value: f64,
+}
+
+/// The board minimums. Only a rule for the whole board is one; the others are noted.
+fn minimums(
+    board: &Board,
+    base: &str,
+    notes: &mut Vec<Note>,
+) -> Result<Map<String, Value>, Refusal> {
+    let mut stated: BTreeMap<&str, Vec<Minimum>> = BTreeMap::new();
+    for (id, rule) in &board.rules {
+        let path = format!("{base}/rules/{}", escaped(id));
+        let whole_board = rule.scope.iter().all(|s| matches!(s, Selector::All));
+        let mut state = |key, field: &str, value: Option<f64>| {
+            if let Some(value) = value {
+                stated.entry(key).or_default().push(Minimum {
+                    path: format!("{path}/constraint/{field}"),
+                    value,
+                });
+            }
+        };
+        match &rule.constraint {
+            Constraint::Opaque { .. } => {
+                dropped(
+                    notes,
+                    path,
+                    "The KiCad project file does not get a rule kept as another program's expression",
+                );
+                continue;
+            }
+            _ if !whole_board => {
+                dropped(
+                    notes,
+                    path,
+                    "KiCad's board minimums hold for the whole board, and this rule has a scope",
+                );
+                continue;
+            }
+            Constraint::Clearance { min } => state("min_clearance", "min", Some(*min)),
+            Constraint::TrackWidth {
+                min,
+                preferred,
+                max,
+            } => {
+                state("min_track_width", "min", *min);
+                for (field, value) in [("preferred", preferred), ("max", max)] {
+                    if value.is_some() {
+                        dropped(
+                            notes,
+                            format!("{path}/constraint/{field}"),
+                            "KiCad's board settings hold only the smallest track width",
+                        );
+                    }
+                }
+            }
+            Constraint::Via { .. } => {
+                dropped(
+                    notes,
+                    path,
+                    "The rule states a via size, and KiCad's board settings hold only the smallest one",
+                );
+                continue;
+            }
+            Constraint::DifferentialPair { .. } | Constraint::Length { .. } => {
+                dropped(
+                    notes,
+                    path,
+                    "Our KiCad project files show no board minimum for this kind of rule",
+                );
+                continue;
+            }
+        }
+        leftover(
+            serde_json::to_value(rule),
+            &["scope", "constraint"],
+            &path,
+            notes,
+        )?;
+    }
+    let mut rules = Map::new();
+    for (key, minimums) in stated {
+        let Some(value) = minimums.first().map(|m| m.value) else {
+            continue;
+        };
+        let refused = if minimums.iter().any(|m| m.value != value) {
+            Some("The board's rules state different values, and KiCad holds only one")
+        } else if value > MAX_BOARD_MINIMUM {
+            Some("KiCad replaces a board minimum above 25 mm with its own default")
+        } else {
+            rules.insert(key.into(), json!(value + 0.0));
+            None
+        };
+        if let Some(message) = refused {
+            for minimum in minimums {
+                dropped(notes, minimum.path, message);
+            }
+        }
+    }
+    Ok(rules)
+}
+
+/// Adds one board's net classes, their nets, and the board minimums, and notes the rest.
+fn electrical(
+    id: &str,
+    board: &Board,
+    root: &mut Map<String, Value>,
+    notes: &mut Vec<Note>,
+) -> Result<(), Refusal> {
+    let base = format!("/boards/{}", escaped(id));
+    let (entries, names) = classes(board, &base, notes)?;
+    let assignments = assignments(board, &names, &base, notes);
+    let rules = minimums(board, &base, notes)?;
+    for pair in board.differential_pairs.keys() {
+        dropped(
+            notes,
+            format!("{base}/differential_pairs/{}", escaped(pair)),
+            "A KiCad project file has no place for a differential pair; KiCad pairs nets by name",
+        );
+    }
+    if !entries.is_empty() {
+        let mut settings = Map::new();
+        settings.insert("classes".into(), Value::Array(entries));
+        if !assignments.is_empty() {
+            settings.insert("netclass_assignments".into(), Value::Object(assignments));
+        }
+        root.insert("net_settings".into(), Value::Object(settings));
+    }
+    if !rules.is_empty() {
+        root.insert(
+            "board".into(),
+            json!({ "design_settings": { "rules": rules } }),
+        );
+    }
+    Ok(())
+}
+
+/// Validates and stages the project file of one board. `file_name` is the name the file will
+/// have, such as `controller.kicad_pro`; KiCad takes a board's project from the same stem.
+///
+/// The notes cover only what belongs in a project file; [`crate::encode`] accounts for the
+/// board. Strict mode refuses any inherited or additional loss. Nothing is written to disk.
+pub fn encode_project(
+    document: &Document,
+    file_name: &str,
+    budget: &Budget,
+    strict: bool,
+) -> Result<Encoded, Refusal> {
+    if !is_project_file_name(file_name) {
+        return Err(Refusal::new(
+            RefusalKind::Usage,
+            "kicad.project_name",
+            "the project needs a plain file name that ends in .kicad_pro",
+        ));
+    }
+    if !check(document, budget)?.findings.is_empty() {
+        return Err(Refusal::new(
+            RefusalKind::Invalid,
+            "check.invalid",
+            "Invalid neutral document",
+        ));
+    }
+    if document.boards.len() != 1 {
+        return Err(refuse("Select exactly one board"));
+    }
+    let mut notes = Vec::new();
+    let variables = text_variables(document, &mut notes);
+    let mut root = Map::new();
+    for (id, board) in &document.boards {
+        electrical(id, board, &mut root, &mut notes)?;
+    }
+    if strict
+        && notes
+            .iter()
+            .chain(&document.notes)
+            .any(|n| n.severity != Severity::Info)
+    {
+        return Err(refuse("Strict mode refuses encode or inherited losses"));
+    }
+    root.insert(
+        "meta".into(),
+        json!({ "filename": file_name, "version": META_VERSION }),
+    );
+    if !variables.is_empty() {
+        root.insert("text_variables".into(), Value::Object(variables));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&root).map_err(|_| {
+        Refusal::new(
+            RefusalKind::Internal,
+            "kicad.project_json",
+            "Cannot build the project file",
+        )
+    })?;
+    bytes.push(b'\n');
+    budget.check(
+        "max_output_bytes",
+        budget.max_output_bytes,
+        bytes.len() as u64,
+    )?;
+    Ok(Encoded { bytes, notes })
+}
+
+/// The notes of a board written together with its project file. The board's own notes on the
+/// project, net classes, rules, and differential pairs give way to the project's notes, which
+/// name what is still lost object by object.
+pub fn combine_notes(document: &Document, board: Vec<Note>, project: Vec<Note>) -> Vec<Note> {
+    let mut covered = vec!["/project".to_string()];
+    for id in document.boards.keys() {
+        covered.extend(COLLECTIONS.iter().map(|c| format!("/boards/{id}/{c}")));
+    }
+    let mut notes: Vec<Note> = board
+        .into_iter()
+        .filter(|n| {
+            n.code != "target.feature_dropped"
+                || n.field_paths.is_empty()
+                || n.field_paths.iter().any(|p| !covered.contains(p))
+        })
+        .collect();
+    notes.extend(project);
+    notes
+}

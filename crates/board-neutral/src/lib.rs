@@ -4,6 +4,11 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
+mod copper;
+mod fit;
+mod mask;
+pub use fit::SOURCE_KIND;
+
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
@@ -188,11 +193,11 @@ fn pad(
     stack: &[usize],
     out: &mut n::Board,
     doc: &mut n::Document,
-    item: &b::CopperItem,
-    i: usize,
+    (i, item): (usize, &b::CopperItem),
     net: n::NetRef,
+    masks: &mut mask::Masks,
 ) -> Result<(), b::ReadError> {
-    let (layer, at, owner, hole, plated, rotation, inner, tented, expansion) = match item {
+    let (layer, at, owner, hole, plated, rotation, inner) = match item {
         b::CopperItem::Pad {
             layer,
             at,
@@ -201,20 +206,8 @@ fn pad(
             plated,
             rotation_deg,
             inner,
-            tented,
-            mask_expansion,
             ..
-        } => (
-            *layer,
-            *at,
-            owner,
-            *hole,
-            *plated,
-            *rotation_deg,
-            inner,
-            tented,
-            mask_expansion,
-        ),
+        } => (*layer, *at, owner, *hole, *plated, *rotation_deg, inner),
         b::CopperItem::PolygonPad {
             layer,
             at,
@@ -222,20 +215,8 @@ fn pad(
             hole,
             plated,
             inner,
-            tented,
-            mask_expansion,
             ..
-        } => (
-            *layer,
-            *at,
-            owner,
-            *hole,
-            *plated,
-            0.0,
-            inner,
-            tented,
-            mask_expansion,
-        ),
+        } => (*layer, *at, owner, *hole, *plated, 0.0, inner),
         _ => return Ok(()),
     };
     let component = owner.as_ref().and_then(|o| {
@@ -357,38 +338,7 @@ fn pad(
             },
         );
     }
-    for (j, l) in board
-        .layers
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.kind == b::LayerKind::SolderMask)
-    {
-        // The board side this footprint-local mask layer ends up on.
-        let index = match (l.side, flip) {
-            (Some(b::Side::Top), false) | (Some(b::Side::Bottom), true) => 0,
-            (Some(b::Side::Bottom), false) | (Some(b::Side::Top), true) => 1,
-            (None, _) => continue,
-        };
-        if let Some(t) = tented.get(index).copied().flatten() {
-            ps.tenting.insert(format!("layer-{j}"), t);
-        }
-        if let Some(e) = expansion
-            .get(index)
-            .copied()
-            .flatten()
-            .or(board.solder_mask_expansion)
-        {
-            ps.margins.insert(
-                format!("layer-{j}"),
-                n::Margin {
-                    absolute: Some(e),
-                    ratio: None,
-                    order: None,
-                    inherited_from: None,
-                },
-            );
-        }
-    }
+    masks.pad(item, flip, &mut ps);
     let drills = hole
         .map(|h| {
             let mut d = drill(h, format!("pad-drill-{i}"), plated);
@@ -404,12 +354,10 @@ fn pad(
         })
         .into_iter()
         .collect::<Vec<_>>();
-    if tented.iter().any(Option::is_some) || expansion.iter().any(Option::is_some) {
-        dropped(doc, &format!("/copper/{i}/mask"), "Mask settings without a corresponding mask layer and margin inheritance are outside this envelope.");
-    }
     let pid = format!("pad-{i}");
+    let number = item.pad_number().filter(|n| !n.is_empty());
     let p = serde_json::from_value(
-        json!({"attributes":{},"position":point(position),"rotation":turn,"padstack":ps,"drills":drills}),
+        json!({"attributes":{},"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
     )
     .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
     if let Some(f) = out.footprints.get_mut(&fid) {
@@ -418,12 +366,136 @@ fn pad(
     if let Some(c) = out.components.get_mut(&cid) {
         c.pad_nets.insert(pid, net);
     }
-    dropped(
-        doc,
-        &format!("/copper/{i}/number"),
-        "The reader model does not supply pad numbers; the pad number remains unknown.",
-    );
+    if number.is_none() {
+        dropped(
+            doc,
+            &format!("/copper/{i}/number"),
+            "The source does not give this pad a number; the pad number remains unknown.",
+        );
+    }
     Ok(())
+}
+
+/// The document extension that holds every design rule as its source record.
+pub const SOURCE_RULES: &str = "board_neutral.source_rules";
+
+/// The most rules one note names; its count is exact, and it says how many names it left out.
+const MAX_NAMED_RULES: usize = 64;
+
+/// One note for the rules in `names`, all kept as source records for the reason `message` gives.
+fn retained(message: &str, names: Vec<String>) -> Option<Note> {
+    if names.is_empty() {
+        return None;
+    }
+    let mut note = Note::new("rule.opaque_retained", Stage::Encode, message)
+        .with_path(format!("/extensions/{SOURCE_RULES}"));
+    note.count = names.len() as u64;
+    note.omitted_examples = names.len().saturating_sub(MAX_NAMED_RULES) as u64;
+    note.objects = names.into_iter().take(MAX_NAMED_RULES).collect();
+    Some(note)
+}
+
+/// Writes the design rules. A rule that is on, applies to every object, and has values we
+/// understand becomes a neutral rule. Every rule also keeps its source record, and notes name
+/// those that have nothing else: a narrower scope never becomes a board-wide rule.
+fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
+    if board.design_rules.is_empty() {
+        return;
+    }
+    let mut records = Vec::new();
+    let (mut off, mut beside, mut narrower, mut unread) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // The kinds with a neutral rule: another rule of such a kind may be an exception to it.
+    let typed: std::collections::BTreeSet<&str> = board
+        .design_rules
+        .iter()
+        .filter(|r| r.enabled && r.board_wide && r.constraint.is_some())
+        .map(|r| r.kind.as_str())
+        .collect();
+    for (i, rule) in board.design_rules.iter().enumerate() {
+        let mut record = json!({
+            "name": rule.name,
+            "kind": rule.kind,
+            "scopes": rule.scopes,
+            "enabled": rule.enabled,
+            "fields": rule.fields,
+        });
+        let scopes = rule.scopes.join("; ");
+        let label = format!("{} ({}): {scopes}", rule.name, rule.kind);
+        match rule.constraint {
+            _ if !rule.enabled => off.push(label),
+            Some(constraint) if rule.board_wide => {
+                let id = format!("rule-{i}");
+                if let Some(fields) = record.as_object_mut() {
+                    fields.insert("rule".into(), json!(id));
+                }
+                let constraint = match constraint {
+                    b::RuleConstraint::Clearance { min } => n::Constraint::Clearance { min },
+                    b::RuleConstraint::TrackWidth {
+                        min,
+                        preferred,
+                        max,
+                    } => n::Constraint::TrackWidth {
+                        min: Some(min),
+                        preferred: Some(preferred),
+                        max: Some(max),
+                    },
+                };
+                out.rules.insert(
+                    id,
+                    n::Rule {
+                        name: Some(rule.name.clone()),
+                        attributes: [
+                            ("source_kind".to_string(), rule.kind.clone()),
+                            ("source_scope".to_string(), scopes),
+                        ]
+                        .into_iter()
+                        .collect(),
+                        source_ref: None,
+                        locked: None,
+                        scope: vec![n::Selector::All],
+                        priority: rule.priority,
+                        constraint,
+                    },
+                );
+            }
+            _ if typed.contains(rule.kind.as_str()) => beside.push(label),
+            _ if !rule.board_wide => narrower.push(label),
+            _ => unread.push(label),
+        }
+        records.push(record);
+    }
+    doc.extensions.insert(
+        SOURCE_RULES.into(),
+        n::Extension {
+            version: "1".into(),
+            required: false,
+            value: json!({ "rules": records }),
+        },
+    );
+    doc.notes.extend(retained(
+        "Design rules of a kind, or with values, that we do not read are kept as source records.",
+        unread,
+    ));
+    doc.notes.extend(retained(
+        "Design rules for some objects only are kept as source records with their scope as written.",
+        narrower,
+    ));
+    doc.notes.extend(
+        retained(
+            "Design rules beside a board-wide rule of the same kind are kept as source records \
+             with their scope as written; the board-wide values may not hold where these apply.",
+            beside,
+        )
+        .map(|mut note| {
+            note.severity = dutchman_board_core::Severity::Degraded;
+            note
+        }),
+    );
+    doc.notes.extend(retained(
+        "Design rules that are switched off are kept as source records.",
+        off,
+    ));
 }
 
 /// Converts a reader board and its decode notes. Invalid geometry returns an error;
@@ -474,8 +546,15 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
         );
         out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":c.designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
-        if !c.models.is_empty() || !c.source_kind.is_empty() || c.height.is_some() || !c.fitted {
-            dropped(&mut doc, &format!("/components/{i}"), "Component bodies, source kind, height, and fitted state are outside this envelope.");
+        if let Some(part) = out.components.get_mut(&format!("component-{i}")) {
+            fit::part(c, part);
+        }
+        if !c.models.is_empty() || c.height.is_some() {
+            dropped(
+                &mut doc,
+                &format!("/components/{i}"),
+                "Component bodies and height are outside this envelope.",
+            );
         }
     }
     for (i, l) in board.layers.iter().enumerate() {
@@ -586,6 +665,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             );
         }
     }
+    let mut masks = mask::Masks::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
         let id = format!("copper-{i}");
         let net = if let Some(name) = item.net() {
@@ -660,7 +740,15 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         }
         match item {
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
-                pad(board, &stack, &mut out, &mut doc, item, i, net)?;
+                pad(
+                    board,
+                    &stack,
+                    &mut out,
+                    &mut doc,
+                    (i, item),
+                    net,
+                    &mut masks,
+                )?;
             }
             b::CopperItem::Region {
                 layer,
@@ -668,6 +756,10 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 holes,
                 ..
             } => {
+                let regions = match copper::separate(contour, holes) {
+                    Some(areas) => areas.iter().map(|(c, h)| region(c, h)).collect(),
+                    None => vec![region(contour, holes)],
+                };
                 out.copper_regions.insert(
                     id,
                     n::CopperRegion {
@@ -677,7 +769,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                         locked: None,
                         net,
                         layer: format!("layer-{layer}"),
-                        regions: vec![region(contour, holes)],
+                        regions,
                     },
                 );
             }
@@ -726,9 +818,10 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                         (l.clone(), ring)
                     })
                     .collect();
-                let v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+                let mut v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+                masks.via(item, [from == 0, Some(to) == last], &mut v.padstack);
                 out.vias.insert(id, v);
-                dropped(&mut doc, &format!("/copper/{i}"), "Via protection, tenting, mask expansion, and microvia intent are outside this adapter envelope.");
+                mask::via_losses(&mut doc, i, item, through);
             }
             _ => dropped(
                 &mut doc,
@@ -767,15 +860,12 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         out.texts.insert(format!("text-{i}"),serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
         dropped(&mut doc,&format!("/texts/{i}"),"Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.");
     }
+    design_rules(board, &mut out, &mut doc);
+    fit::variants(board, &mut out, &mut doc);
     for (field, present) in [
         ("stack", board.stack.is_some()),
-        ("variants", !board.variants.is_empty()),
         ("free_models", !board.free_models.is_empty()),
         ("appearance", board.appearance != b::Appearance::default()),
-        (
-            "solder_mask_expansion",
-            board.solder_mask_expansion.is_some(),
-        ),
     ] {
         if present {
             dropped(
@@ -785,6 +875,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             );
         }
     }
+    masks.finish(&mut doc);
     for note in notes {
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",

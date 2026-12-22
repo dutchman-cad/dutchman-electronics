@@ -13,7 +13,8 @@ We use “must” for a requirement and “may” for an optional capability.
 Review approval does not claim that any existing reader meets these requirements.
 The first implementation follows only after review, one milestone at a time.
 
-We document the initial reader conversion envelope in [Adapters](adapters.md).
+We document the initial reader conversion envelope in [Adapters](adapters.md), and what becomes
+of Altium planes in [Internal planes](planes.md).
 
 ## Specification map
 

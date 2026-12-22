@@ -60,6 +60,10 @@
 //!   reader cannot shape (a rounded rectangle's, or another shape under an octagon) is noted.
 //!   Bytes 7..9 are the index of the component the pad belongs to (see `components.rs`);
 //!   its designator becomes the pad's owner.
+//!   Block 0 is the pad's name, its number or pin name: a length byte, then that many bytes. It
+//!   holds `1` and `2` on `one-resistor`, `R`, `D`, and `N` on `plane-polygon-connect`, and `P1`
+//!   to `P8` on `pad-mask-overrides`, the names README.txt gives those pads. Pads may share a
+//!   name (the four `0` mounting pads of `dense-board`).
 //! - A pad's own solder and paste mask (`pad-mask-overrides`, each pad compared with its
 //!   reference pad P1, which keeps the rule). The block lines up with the via body 36 bytes on
 //!   (pad bytes 68..86 are via bytes 32..50). Byte 1 holds the via's tenting bits: 0x20 on P4,
@@ -861,6 +865,20 @@ fn pad_designator(block: &[u8]) -> String {
     String::from_utf8_lossy(block.get(1..1 + n).unwrap_or_default()).into_owned()
 }
 
+/// A pad's number or pin name from its name block, as written. `Ok(None)` without a name,
+/// `Err(())` for one that is cut short or is not plain text.
+fn pad_number(block: &[u8]) -> Result<Option<String>, ()> {
+    let Some((&length, rest)) = block.split_first() else {
+        return Ok(None);
+    };
+    let name = rest.get(..usize::from(length)).ok_or(())?;
+    let name = std::str::from_utf8(name).map_err(|_| ())?;
+    if name.chars().any(char::is_control) {
+        return Err(());
+    }
+    Ok((!name.is_empty()).then(|| name.to_string()))
+}
+
 /// Reads the pads from `/Pads6/Data`. Each through-hole pad's hole also goes into `drills`.
 pub(crate) fn pads(
     data: &[u8],
@@ -877,6 +895,7 @@ pub(crate) fn pads(
     let mut bottom_unread = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
+    let mut unread_names = 0usize;
     let mut own_masks = OwnMasks::default();
     let mut at = 0usize;
     let mut count = 0usize;
@@ -975,6 +994,10 @@ pub(crate) fn pads(
             skipped.bad_angle += 1;
             continue;
         };
+        let number = pad_number(name_block).unwrap_or_else(|()| {
+            unread_names += 1;
+            None
+        });
         // One rule for every pad: the hole turns with the pad, then by its own turn. A plain pad
         // carries the pad's turn in `rotation_deg`; a polygon pad has none, so its hole carries it.
         let polygon_hole = pad_hole.map(|h| h.turned(rotation));
@@ -1006,6 +1029,7 @@ pub(crate) fn pads(
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
             items.push(CopperItem::PolygonPad {
+                number,
                 net: net.clone(),
                 inner: Vec::new(),
                 bottom: None,
@@ -1051,6 +1075,7 @@ pub(crate) fn pads(
             Some(2) => PadShape::Rectangle,
             Some(3) => {
                 items.push(CopperItem::PolygonPad {
+                    number,
                     net: net.clone(),
                     inner: Vec::new(),
                     bottom: match (bottom_differs, bottom_code) {
@@ -1087,6 +1112,7 @@ pub(crate) fn pads(
             }
         };
         items.push(CopperItem::Pad {
+            number,
             net: net.clone(),
             inner: Vec::new(),
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
@@ -1147,6 +1173,14 @@ pub(crate) fn pads(
             message: format!(
                 "{unread_slots} pad(s) have a slot hole whose length could not be read; each is \
                  read as a round hole of the slot's width"
+            ),
+        });
+    }
+    if unread_names > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{unread_names} pad name(s) could not be read and were omitted; the pads are kept"
             ),
         });
     }
@@ -1814,6 +1848,17 @@ fn point(data: &[u8], at: usize) -> Result<Point, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pad_name_is_kept_as_written_or_reported() {
+        assert_eq!(pad_number(b"\x021A"), Ok(Some("1A".into())));
+        assert_eq!(pad_number(b"\x00"), Ok(None));
+        assert_eq!(pad_number(b""), Ok(None));
+        // Cut short, not UTF-8, and a control character.
+        for block in [b"\x031A".as_slice(), b"\x01\xff", b"\x01\n"] {
+            assert_eq!(pad_number(block), Err(()), "{block:?}");
+        }
+    }
 
     /// A pad's block 5 with a hole of `kind`, a slot length of `long` mm and a turn.
     fn hole_block(kind: u8, long: f64, turn: f64) -> Vec<u8> {

@@ -456,6 +456,7 @@ impl V<'_> {
                 self.opt_nonneg(&j(&p, name), v);
             }
         }
+        self.differential_pairs(path, b);
         self.rules(path, b);
         for (id, fp) in &b.footprints {
             self.footprint(doc, path, b, id, fp);
@@ -1364,6 +1365,25 @@ impl V<'_> {
                 if !b.netclasses.contains_key(c) {
                     self.err("ref.missing", &j(&p, "classes"), "netclass does not exist");
                 }
+            }
+        }
+    }
+
+    fn differential_pairs(&mut self, path: &str, b: &Board) {
+        for (id, pair) in &b.differential_pairs {
+            let p = j(&j(path, "differential_pairs"), id);
+            self.id(&p, id);
+            for (side, net) in [("positive", &pair.positive), ("negative", &pair.negative)] {
+                if !b.nets.contains_key(net) {
+                    self.err("ref.missing", &j(&p, side), "paired net does not exist");
+                }
+            }
+            if pair.positive == pair.negative {
+                self.err(
+                    "id.duplicate",
+                    &j(&p, "negative"),
+                    "a differential pair needs two different nets",
+                );
             }
         }
     }

@@ -1,0 +1,24 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+A project file KiCad 10.0.9 saved itself. We set these values with KiCad's own scripting (pcbnew)
+on an empty two-layer board and called its save function. Only the file name inside the file was
+changed afterwards. Lengths are millimeters.
+
+Net classes   clearance  track  via   via drill  pair width  pair gap
+Default       0.21       0.22   0.63  0.34       0.25        0.26
+Fast          0.31       0.32   0.73  0.44       0.35        0.36
+
+USB_P and USB_N were given to Fast by pattern.
+
+Board minimums: clearance 0.11, track width 0.12, via diameter 0.43, through-hole drill 0.24,
+hole clearance 0.26, copper to board edge 0.52, via annular ring 0.07, hole to hole 0.28.
+Every other value in the file is KiCad's own default.
+
+A second save with the Default clearance set to 0.29 changed only that number.
+
+What KiCad 10.0.9 did with project files we wrote by hand, beside a board with one track per net:
+- A file with only board.design_settings.rules, meta, and net_settings (classes and assignments)
+  loads. Its design rule check used our minimum track width, and each net had the class and
+  clearance we gave it. A class with only a name and a clearance loads too.
+- "netclass_assignments": {"NET": ["Class"]} is exact, also for the names /A*, D[0], and A?.
+- "netclass_patterns" entries are wildcards: the pattern A? also gave its class to the net AB.

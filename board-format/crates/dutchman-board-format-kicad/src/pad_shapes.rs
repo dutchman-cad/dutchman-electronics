@@ -1,0 +1,1329 @@
+//! Footprint pads, their solder mask and paste, and standalone holes, in the forms of our CC0
+//! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
+//!
+//! A KiCad pad has one frame: its hole sits at the pad position, the copper is moved off it by the
+//! drill offset, and every layer turns with the pad. We pick that frame for each pad, so a hole
+//! off the pad center, an offset shape, and a turned slot all keep their exact place.
+use super::{dropped, point, quoted};
+use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
+use dutchman_board_model::{
+    point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Drill, DrillProfile,
+    DrillSpan, LayerKind, LayerShape, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp, Side,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Lengths closer than this are equal, millimeters, and angles, degrees.
+const SAME: f64 = 1e-9;
+/// The least room, in millimeters, that the anchor of a custom pad needs inside the copper.
+const ANCHOR_ROOM: f64 = 0.002;
+/// Straight pieces an arc is sampled with when we look for a point inside the copper.
+const SAMPLES: usize = 64;
+/// The most contours of one custom shape we search for that point.
+const SEARCHED: usize = 16;
+
+/// Writes every pad of one placed footprint, then the mask openings drawn for them.
+pub(super) fn write_pads(
+    board: &Board,
+    component: &Component,
+    pads: &BTreeMap<String, Pad>,
+    (budget, meter): (&Budget, &mut WorkMeter),
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    let placement = &component.placement;
+    let flip = Flip {
+        mirror: placement.mirror == Some(true),
+        bottom: placement.side == Side::Bottom,
+    };
+    let mut drawn = String::new();
+    for (id, pad) in pads {
+        let path = format!("{path}/pads/{id}");
+        // One footprint may be placed many times, so its shapes are paid for each time.
+        meter.spend(work(pad))?;
+        budget.check(
+            "max_output_bytes",
+            budget.max_output_bytes,
+            output.len() as u64,
+        )?;
+        let built = match build(board, pad, flip) {
+            Ok(built) => built,
+            Err(reason) => {
+                note(notes, "target.feature_dropped", &path, reason);
+                continue;
+            }
+        };
+        let opening = openings(board, pad, flip, &built, notes, &path);
+        drawn.push_str(&opening.drawn);
+        let at = flip.apply(add(pad.position, turned(built.origin, pad.rotation)));
+        output.push_str(&format!(
+            "(pad {} {} {} (size {} {}) (layers {}{}){}{} (at {} {})",
+            quoted(pad.number.as_deref().unwrap_or_default()),
+            built.kind,
+            built.copper.name,
+            num(built.copper.width),
+            num(built.copper.height),
+            built.layers,
+            opening.layers,
+            built.drill,
+            built.copper.extra,
+            place(at),
+            num(placement.rotation + flip.sign() * (pad.rotation + built.turn)),
+        ));
+        output.push_str(&opening.margins);
+        match component.pad_nets.get(id) {
+            Some(NetRef::Net { id }) => {
+                if let Some(net) = board.nets.get(id) {
+                    output.push_str(&format!(" (net {})", quoted(&net.net_name)));
+                }
+            }
+            Some(NetRef::Unconnected) => {}
+            _ => dropped(notes, &format!("{path}/net")),
+        }
+        output.push_str(&built.stack);
+        output.push_str(")\n");
+        if pad.number.is_none() {
+            dropped(notes, &format!("{path}/number"));
+        }
+        if length(built.origin) > SAME {
+            note(
+                notes,
+                "target.intent_flattened",
+                &format!("{path}/position"),
+                "The KiCad pad sits at the hole or inside the copper; the geometry is exact, the pad center is not kept",
+            );
+        }
+        if built.unknown_copper {
+            note(
+                notes,
+                "target.feature_dropped",
+                &format!("{path}/copper"),
+                "The copper around this hole is unknown on some layers, so none is written",
+            );
+        }
+    }
+    output.push_str(&drawn);
+    Ok(())
+}
+
+/// The work of writing one pad, by the number of corners and contours in its shapes.
+fn work(pad: &Pad) -> u64 {
+    let shape = |s: &LayerShape| match parts(s) {
+        Some((Shape::Polygon { points }, ..)) => points.len(),
+        Some((Shape::Custom { operations }, ..)) => {
+            let pieces: usize = operations.iter().map(|o| o.region.outer.len()).sum();
+            pieces.saturating_mul(operations.len().clamp(1, SEARCHED))
+        }
+        _ => 1,
+    };
+    let total = pad.padstack.layers.values().map(shape);
+    total.fold(1, |sum: u64, n| sum.saturating_add(n as u64))
+}
+
+/// Writes the holes that belong to no footprint, each as an unplated pad KiCad drills. A KiCad
+/// hole needs a footprint around it; its name is ours and its reference stays empty.
+pub(super) fn write_board_drills(
+    board: &Board,
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) {
+    for (i, drill) in board.drills.iter().enumerate() {
+        let path = format!("{path}/drills/{i}");
+        let bore = match bore(board, drill) {
+            Ok(bore) if drill.plating == Plating::Unplated => bore,
+            Ok(_) => {
+                note(
+                    notes,
+                    "target.feature_dropped",
+                    &path,
+                    "Only an unplated standalone hole is written; our boards show no plated hole without a pad",
+                );
+                continue;
+            }
+            Err(reason) => {
+                note(notes, "target.feature_dropped", &path, reason);
+                continue;
+            }
+        };
+        let (copper, turn) = bare_hole(&bore);
+        output.push_str(&format!(
+            "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at {})\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole {} (size {} {}) (layers \"*.Cu\"{}){} (at 0 0 {}))\n)\n",
+            place(drill.offset),
+            copper.name,
+            num(copper.width),
+            num(copper.height),
+            all_masks(board),
+            bore.token(turn, Point::default()),
+            num(turn),
+        ));
+        note(
+            notes,
+            "target.intent_flattened",
+            &path,
+            "The hole becomes a footprint with one unplated pad; that footprint, its name, and its empty reference are synthetic",
+        );
+        if drill.size_meaning.is_some() {
+            dropped(notes, &format!("{path}/size_meaning"));
+        }
+    }
+}
+
+/// The layer table entries of the mask and paste layers the board has.
+pub(super) fn mask_table(board: &Board) -> String {
+    [
+        (LayerKind::SolderMask, Side::Top, 1, "F.Mask"),
+        (LayerKind::SolderMask, Side::Bottom, 3, "B.Mask"),
+        (LayerKind::Paste, Side::Top, 13, "F.Paste"),
+        (LayerKind::Paste, Side::Bottom, 15, "B.Paste"),
+    ]
+    .into_iter()
+    .filter(|(kind, side, ..)| has_layer(board, *kind, *side))
+    .map(|(_, _, number, name)| format!("({number} \"{name}\" user) "))
+    .collect()
+}
+
+fn has_layer(board: &Board, kind: LayerKind, side: Side) -> bool {
+    board
+        .layers
+        .values()
+        .any(|l| l.kind == kind && l.side == side)
+}
+
+fn all_masks(board: &Board) -> &'static str {
+    let has = |side| has_layer(board, LayerKind::SolderMask, side);
+    match (has(Side::Top), has(Side::Bottom)) {
+        (true, true) => " \"*.Mask\"",
+        (true, false) => " \"F.Mask\"",
+        (false, true) => " \"B.Mask\"",
+        (false, false) => "",
+    }
+}
+
+fn note(notes: &mut Vec<Note>, code: &str, path: &str, message: &str) {
+    notes.push(Note::new(code, Stage::Encode, message).with_path(path));
+}
+
+// ----- numbers and frames -----
+
+/// A computed number without rounding noise: a millionth of a micrometer, and no negative zero.
+fn num(value: f64) -> f64 {
+    let rounded = (value * 1e9).round() / 1e9;
+    if rounded == 0.0 {
+        0.0
+    } else if rounded.is_finite() {
+        rounded
+    } else {
+        value
+    }
+}
+
+fn place(p: Point) -> String {
+    point(Point::new(num(p.x), num(p.y)))
+}
+
+fn add(a: Point, b: Point) -> Point {
+    Point::new(a.x + b.x, a.y + b.y)
+}
+
+fn sub(a: Point, b: Point) -> Point {
+    Point::new(a.x - b.x, a.y - b.y)
+}
+
+fn length(p: Point) -> f64 {
+    p.x.hypot(p.y)
+}
+
+/// How many quarter turns an angle is, when it is a whole number of them.
+fn quarters(degrees: f64) -> Option<u8> {
+    let turn = degrees.rem_euclid(360.0);
+    [(0.0, 0), (90.0, 1), (180.0, 2), (270.0, 3), (360.0, 0)]
+        .into_iter()
+        .find(|(angle, _)| (turn - angle).abs() <= SAME)
+        .map(|(_, n)| n)
+}
+
+fn quarter_turned(p: Point, quarters: u8) -> Point {
+    match quarters {
+        1 => Point::new(-p.y, p.x),
+        2 => Point::new(-p.x, -p.y),
+        3 => Point::new(p.y, -p.x),
+        _ => p,
+    }
+}
+
+fn turned(p: Point, degrees: f64) -> Point {
+    if let Some(n) = quarters(degrees) {
+        return quarter_turned(p, n);
+    }
+    let (s, c) = degrees.to_radians().sin_cos();
+    Point::new(p.x * c - p.y * s, p.x * s + p.y * c)
+}
+
+/// How a placement reflects the footprint before turning it: KiCad stores the reflected numbers.
+#[derive(Clone, Copy)]
+struct Flip {
+    mirror: bool,
+    bottom: bool,
+}
+
+impl Flip {
+    fn apply(self, p: Point) -> Point {
+        Point::new(
+            if self.mirror { -p.x } else { p.x },
+            if self.bottom { -p.y } else { p.y },
+        )
+    }
+
+    /// The sign an angle takes when the footprint is reflected.
+    fn sign(self) -> f64 {
+        if self.mirror == self.bottom {
+            1.0
+        } else {
+            -1.0
+        }
+    }
+
+    /// The board side a footprint-local side ends up on.
+    fn front(self, local: Side) -> bool {
+        (local == Side::Top) != self.bottom
+    }
+}
+
+// ----- holes -----
+
+struct Bore {
+    /// The size along the hole's own x axis, then across it.
+    long: f64,
+    wide: f64,
+    slot: bool,
+    rotation: f64,
+}
+
+impl Bore {
+    /// The `drill` token in a pad turned by `turn`, with the copper `offset` off the hole. The
+    /// caller keeps a slot on an axis of the pad.
+    fn token(&self, turn: f64, offset: Point) -> String {
+        let upright = quarters(self.rotation - turn).is_some_and(|n| n % 2 == 1);
+        let size = match (self.slot, upright) {
+            (false, _) => format!("{}", num(self.long)),
+            (true, false) => format!("oval {} {}", num(self.long), num(self.wide)),
+            (true, true) => format!("oval {} {}", num(self.wide), num(self.long)),
+        };
+        if length(offset) <= SAME {
+            format!(" (drill {size})")
+        } else {
+            format!(" (drill {size} (offset {}))", place(offset))
+        }
+    }
+}
+
+fn bore(board: &Board, drill: &Drill) -> Result<Bore, &'static str> {
+    if drill.backdrill.is_some() {
+        return Err("A back-drill is outside the KiCad board writer envelope");
+    }
+    let through = match &drill.span {
+        DrillSpan::Through => true,
+        DrillSpan::Layers { start, end } => {
+            let side = |id: &String| {
+                board
+                    .layers
+                    .get(id)
+                    .filter(|l| l.kind == LayerKind::Copper)
+                    .map(|l| l.side)
+            };
+            matches!(
+                (side(start), side(end)),
+                (Some(Side::Top), Some(Side::Bottom)) | (Some(Side::Bottom), Some(Side::Top))
+            )
+        }
+        _ => false,
+    };
+    if !through {
+        return Err("Only a hole through the whole board is written");
+    }
+    match &drill.profile {
+        DrillProfile::Round { diameter } => Ok(Bore {
+            long: *diameter,
+            wide: *diameter,
+            slot: false,
+            rotation: 0.0,
+        }),
+        DrillProfile::Slot {
+            width,
+            length,
+            rotation,
+        } => Ok(Bore {
+            long: *length,
+            wide: *width,
+            slot: true,
+            rotation: *rotation,
+        }),
+        _ => Err("Only round holes and slots are written; our boards show no other drill"),
+    }
+}
+
+/// An unplated hole without copper: KiCad gives such a pad the size of its hole.
+fn bare_hole(bore: &Bore) -> (Copper, f64) {
+    let copper = Copper {
+        name: if bore.slot { "oval" } else { "circle" },
+        width: bore.long,
+        height: bore.wide,
+        extra: String::new(),
+        chamfered: false,
+    };
+    (copper, bore.rotation)
+}
+
+// ----- pad copper -----
+
+/// A pad shape as KiCad writes it.
+#[derive(Clone, PartialEq)]
+struct Copper {
+    name: &'static str,
+    width: f64,
+    height: f64,
+    extra: String,
+    chamfered: bool,
+}
+
+struct Built<'a> {
+    kind: &'static str,
+    copper: Copper,
+    /// Quoted copper layer names.
+    layers: &'static str,
+    drill: String,
+    /// The `padstack` token when layers differ.
+    stack: String,
+    /// The KiCad pad position and turn in the neutral pad's own frame.
+    origin: Point,
+    turn: f64,
+    /// The outer copper by footprint-local side.
+    top: Option<&'a LayerShape>,
+    /// Whether the pad is a hole without copper, and whether some copper layer is not described.
+    bare: bool,
+    unknown_copper: bool,
+}
+
+fn parts(shape: &LayerShape) -> Option<(&Shape, Point, f64)> {
+    match shape {
+        LayerShape::Shape {
+            shape,
+            offset,
+            rotation,
+        } => Some((shape, *offset, *rotation)),
+        LayerShape::NoCopper => None,
+    }
+}
+
+fn build<'a>(board: &Board, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'static str> {
+    let bore = match pad.drills.as_slice() {
+        [] => None,
+        [drill] => Some((drill, bore(board, drill)?)),
+        _ => return Err("A KiCad pad has one hole"),
+    };
+    // Copper by footprint-local side. A layer without a side stands for all copper; it is not in
+    // the stack.
+    let on = |side: Side| {
+        board
+            .layers
+            .iter()
+            .filter(move |(_, l)| l.kind == LayerKind::Copper && l.side == side)
+            .map(|(id, _)| pad.padstack.layers.get(id))
+            .collect::<Vec<_>>()
+    };
+    let (top, inner, bottom) = (on(Side::Top), on(Side::Internal), on(Side::Bottom));
+    let physical = || top.iter().chain(&inner).chain(&bottom);
+    let copper: Vec<&LayerShape> = physical()
+        .filter_map(|s| *s)
+        .filter(|s| parts(s).is_some())
+        .collect();
+    if on(Side::None).iter().flatten().any(|s| parts(s).is_some()) {
+        return Err("Copper on a layer that stands for all layers is not written");
+    }
+    let top_shape = top.iter().find_map(|s| *s);
+    let Some((drill, bore)) = bore else {
+        let ([only], Some(true)) = (copper.as_slice(), top_shape.map(|s| parts(s).is_some()))
+        else {
+            return Err("A pad without a hole is written with copper on the component side only");
+        };
+        return surface_pad(only, flip);
+    };
+    let kind = match drill.plating {
+        Plating::Plated => "thru_hole",
+        Plating::Unplated => "np_thru_hole",
+        Plating::Unknown => return Err("Whether the hole is plated is unknown"),
+    };
+    if copper.is_empty() {
+        if drill.plating == Plating::Plated {
+            return Err("A plated hole is written with copper on every layer");
+        }
+        let (copper, turn) = bare_hole(&bore);
+        return Ok(Built {
+            kind,
+            copper,
+            layers: "\"*.Cu\"",
+            drill: bore.token(turn, Point::default()),
+            stack: String::new(),
+            origin: drill.offset,
+            turn,
+            top: None,
+            bare: true,
+            unknown_copper: physical().any(|s| s.is_none()),
+        });
+    }
+    if copper.len() != physical().count() {
+        return Err("A pad with a hole is written with a known shape on every copper layer");
+    }
+    // KiCad's own shape is the one on the front copper of the board, whatever side the part is on.
+    let (front, back) = if flip.bottom {
+        (&bottom, &top)
+    } else {
+        (&top, &bottom)
+    };
+    let one = |layers: &[Option<&'a LayerShape>]| -> Result<Option<&'a LayerShape>, &'static str> {
+        let first = layers.first().copied().flatten();
+        if layers.iter().any(|s| *s != first) {
+            return Err("Inner copper layers of one pad are written with the same shape");
+        }
+        Ok(first)
+    };
+    let (front, middle, back) = (one(front)?, one(&inner)?, one(back)?);
+    let Some(main) = front.or(back).or(middle) else {
+        return Err("The pad has no copper");
+    };
+    let Some((shape, offset, rotation)) = parts(main) else {
+        return Err("The pad has no copper");
+    };
+    // A slot lies on an axis of its KiCad pad, so a turned slot gives the pad its angle.
+    let turn = if bore.slot && quarters(bore.rotation - rotation).is_none() {
+        bore.rotation
+    } else {
+        rotation
+    };
+    let origin = drill.offset;
+    let mut center = offset;
+    let mut stack = String::new();
+    let copper = match plain(shape, rotation - turn, flip) {
+        Some(copper) => {
+            let mut entries = Vec::new();
+            for layer in [middle, back] {
+                let Some((shape, other, rotation)) = layer.and_then(parts) else {
+                    entries.push(copper.clone());
+                    continue;
+                };
+                if length(sub(other, offset)) > SAME {
+                    return Err("Copper that is offset differently on each layer is not written");
+                }
+                entries.push(
+                    plain(shape, rotation - turn, flip)
+                        .ok_or("A custom shape is written only when every layer has it")?,
+                );
+            }
+            if entries.iter().any(|e| *e != copper) {
+                if entries.iter().any(|e| e.chamfered) {
+                    return Err(
+                        "Chamfered corners are written on the front layer of a padstack only",
+                    );
+                }
+                stack.push_str(" (padstack (mode front_inner_back)");
+                for (name, e) in ["Inner", "B.Cu"].into_iter().zip(&entries) {
+                    stack.push_str(&format!(
+                        " (layer \"{name}\" (shape {}) (size {} {}){})",
+                        e.name,
+                        num(e.width),
+                        num(e.height),
+                        e.extra
+                    ));
+                }
+                stack.push(')');
+            }
+            copper
+        }
+        None => {
+            if [middle, back].into_iter().flatten().any(|s| s != main) {
+                return Err("A custom shape is written only when every layer has it");
+            }
+            let hole = turned(sub(origin, offset), -rotation);
+            let (copper, anchor) = custom(shape, rotation - turn, flip, hole)?;
+            center = add(offset, turned(anchor, rotation));
+            copper
+        }
+    };
+    let moved = flip.apply(turned(sub(center, origin), -turn));
+    Ok(Built {
+        kind,
+        copper,
+        layers: "\"*.Cu\"",
+        drill: bore.token(turn, moved),
+        stack,
+        origin,
+        turn,
+        top: top_shape,
+        bare: false,
+        unknown_copper: false,
+    })
+}
+
+/// A pad without a hole. KiCad's drill offset needs a drill, so the pad sits at its copper.
+fn surface_pad(only: &LayerShape, flip: Flip) -> Result<Built<'_>, &'static str> {
+    let Some((shape, offset, turn)) = parts(only) else {
+        return Err("The pad has no copper");
+    };
+    let (copper, origin) = match plain(shape, 0.0, flip) {
+        Some(copper) => (copper, offset),
+        None => {
+            let center = turned(sub(Point::default(), offset), -turn);
+            let (copper, anchor) = custom(shape, 0.0, flip, center)?;
+            // The pad center itself, without rounding noise, when the copper covers it.
+            let origin = if anchor == center {
+                Point::default()
+            } else {
+                add(offset, turned(anchor, turn))
+            };
+            (copper, origin)
+        }
+    };
+    Ok(Built {
+        kind: "smd",
+        copper,
+        layers: if flip.bottom { "\"B.Cu\"" } else { "\"F.Cu\"" },
+        drill: String::new(),
+        stack: String::new(),
+        origin,
+        turn,
+        top: Some(only),
+        bare: false,
+        unknown_copper: false,
+    })
+}
+
+const CORNERS: [(Corner, f64, f64, &str); 4] = [
+    (Corner::TopLeft, -1.0, 1.0, "top_left"),
+    (Corner::TopRight, 1.0, 1.0, "top_right"),
+    (Corner::BottomLeft, -1.0, -1.0, "bottom_left"),
+    (Corner::BottomRight, 1.0, -1.0, "bottom_right"),
+];
+
+fn has_corner(corners: &Option<BTreeSet<Corner>>, corner: Corner) -> bool {
+    corners.as_ref().is_none_or(|set| set.contains(&corner))
+}
+
+/// A shape KiCad has a name for, after `turn` degrees and the reflection. `None` when it has none.
+fn plain(shape: &Shape, turn: f64, flip: Flip) -> Option<Copper> {
+    if let Shape::Circle { diameter } = shape {
+        return Some(Copper {
+            name: "circle",
+            width: *diameter,
+            height: *diameter,
+            extra: String::new(),
+            chamfered: false,
+        });
+    }
+    let turn = quarters(turn)?;
+    let mut chamfered = false;
+    let (name, width, height, extra) = match shape {
+        Shape::Oval { width, height } => ("oval", *width, *height, String::new()),
+        Shape::Rectangle { width, height } => ("rect", *width, *height, String::new()),
+        Shape::RoundedRectangle {
+            width,
+            height,
+            corner_radius,
+            corner_radius_ratio,
+            corners,
+        } => {
+            let round = CORNERS.iter().filter(|c| has_corner(corners, c.0)).count();
+            if round == 0 {
+                ("rect", *width, *height, String::new())
+            } else {
+                let ratio = corner_radius_ratio
+                    .or_else(|| corner_radius.map(|r| r / width.min(*height)))?;
+                // KiCad rounds all four corners or cuts some; it has no square ones among them.
+                if round != 4 {
+                    return None;
+                }
+                let extra = format!(" (roundrect_rratio {})", num(ratio));
+                ("roundrect", *width, *height, extra)
+            }
+        }
+        Shape::ChamferedRectangle {
+            width,
+            height,
+            chamfer,
+            corners,
+        } => {
+            let cut: Vec<Point> = CORNERS
+                .iter()
+                .filter(|c| has_corner(corners, c.0))
+                .map(|(_, x, y, _)| flip.apply(quarter_turned(Point::new(*x, *y), turn)))
+                .collect();
+            let ratio = chamfer / width.min(*height);
+            if cut.is_empty() {
+                ("rect", *width, *height, String::new())
+            } else if ratio <= 0.5 {
+                chamfered = true;
+                let names: String = CORNERS
+                    .iter()
+                    .filter(|(_, x, y, _)| cut.contains(&Point::new(*x, *y)))
+                    .map(|(.., name)| format!(" {name}"))
+                    .collect();
+                let extra = format!(
+                    " (roundrect_rratio 0) (chamfer_ratio {}) (chamfer{names})",
+                    num(ratio)
+                );
+                ("roundrect", *width, *height, extra)
+            } else {
+                return None;
+            }
+        }
+        Shape::Trapezoid {
+            width,
+            top_width,
+            height,
+        } => {
+            // KiCad's size is the mean width. A positive second delta widens the bottom edge, a
+            // positive first one the left edge.
+            let delta = (width - top_width) / 2.0;
+            let (x, y) = match turn {
+                1 => (-delta, 0.0),
+                2 => (0.0, -delta),
+                3 => (delta, 0.0),
+                _ => (0.0, delta),
+            };
+            let extra = format!(
+                " (rect_delta {} {})",
+                num(if flip.mirror { -x } else { x }),
+                num(if flip.bottom { -y } else { y })
+            );
+            ("trapezoid", (width + top_width) / 2.0, *height, extra)
+        }
+        _ => return None,
+    };
+    let (width, height) = if turn % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    Some(Copper {
+        name,
+        width,
+        height,
+        extra,
+        chamfered,
+    })
+}
+
+/// A shape drawn as polygons around an anchor. The anchor is copper too, so it lies inside the
+/// shape: at `wanted` when there is room, else where the copper is widest. Returns the anchor in
+/// the shape's frame.
+fn custom(
+    shape: &Shape,
+    turn: f64,
+    flip: Flip,
+    wanted: Point,
+) -> Result<(Copper, Point), &'static str> {
+    const CURVES: &str =
+        "A custom shape is written from lines and circular arcs, without holes, differences, or a fill rule";
+    let paths = outline(shape).ok_or(CURVES)?;
+    let (anchor, room) =
+        inside(&paths, wanted).ok_or("The shape has no room for the anchor of a custom pad")?;
+    let mut extra = String::from(" (options (clearance outline) (anchor circle)) (primitives");
+    for path in &paths {
+        let points = corners(path, |p| flip.apply(turned(sub(p, anchor), turn))).ok_or(CURVES)?;
+        extra.push_str(&format!(" (gr_poly {points} (width 0) (fill yes))"));
+    }
+    extra.push(')');
+    // Half the free radius keeps the anchor inside the copper with room to spare.
+    let copper = Copper {
+        name: "custom",
+        width: room,
+        height: room,
+        extra,
+        chamfered: false,
+    };
+    Ok((copper, anchor))
+}
+
+// ----- outlines -----
+
+enum Cut {
+    Round(f64),
+    Straight(f64),
+}
+
+/// The closed contours whose union is the shape, in its own frame.
+fn outline(shape: &Shape) -> Option<Vec<Path>> {
+    let line = |a: Point, b: Point| CurveUse::new(Curve::Line { start: a, end: b });
+    let polygon = |points: &[Point]| -> Path {
+        let ends = points.iter().cycle().skip(1);
+        points.iter().zip(ends).map(|(a, b)| line(*a, *b)).collect()
+    };
+    let one = |path: Path| Some(vec![path]);
+    match shape {
+        Shape::Circle { diameter } => one(vec![CurveUse::new(Curve::Circle {
+            center: Point::default(),
+            radius: diameter / 2.0,
+        })]),
+        Shape::Oval { width, height } => one(cut_rectangle(*width, *height, |_| {
+            Cut::Round(width.min(*height) / 2.0)
+        })?),
+        Shape::Rectangle { width, height } => {
+            one(cut_rectangle(*width, *height, |_| Cut::Straight(0.0))?)
+        }
+        Shape::RoundedRectangle {
+            width,
+            height,
+            corner_radius,
+            corner_radius_ratio,
+            corners,
+        } => {
+            let side = width.min(*height);
+            let radius = corner_radius_ratio.map(|r| r * side).or(*corner_radius)?;
+            one(cut_rectangle(*width, *height, |c| {
+                Cut::Round(if has_corner(corners, c) { radius } else { 0.0 })
+            })?)
+        }
+        Shape::ChamferedRectangle {
+            width,
+            height,
+            chamfer,
+            corners,
+        } => one(cut_rectangle(*width, *height, |c| {
+            Cut::Straight(if has_corner(corners, c) {
+                *chamfer
+            } else {
+                0.0
+            })
+        })?),
+        Shape::Trapezoid {
+            width,
+            top_width,
+            height,
+        } => {
+            let (b, t, h) = (width / 2.0, top_width / 2.0, height / 2.0);
+            one(polygon(&[
+                Point::new(-b, -h),
+                Point::new(b, -h),
+                Point::new(t, h),
+                Point::new(-t, h),
+            ]))
+        }
+        Shape::Polygon { points } => one(polygon(points)),
+        Shape::Custom { operations } => operations
+            .iter()
+            .map(|o| {
+                let whole = o.op == ShapeOp::Union
+                    && o.region.holes.is_empty()
+                    && o.region.fill_rule.is_none();
+                whole.then(|| o.region.outer.clone())
+            })
+            .collect(),
+    }
+}
+
+/// A rectangle around the origin with its corners cut, counterclockwise. `None` when two cuts
+/// overlap on an edge.
+fn cut_rectangle(width: f64, height: f64, cut: impl Fn(Corner) -> Cut) -> Option<Path> {
+    let size = |c: &Cut| match c {
+        Cut::Round(r) | Cut::Straight(r) => *r,
+    };
+    let corners = [
+        (Corner::BottomLeft, -1.0, -1.0, 180.0),
+        (Corner::BottomRight, 1.0, -1.0, 270.0),
+        (Corner::TopRight, 1.0, 1.0, 0.0),
+        (Corner::TopLeft, -1.0, 1.0, 90.0),
+    ]
+    .map(|(c, x, y, angle)| (cut(c), x, y, angle));
+    // The first edge runs along the bottom, the next one up the right side, and so on.
+    let edges = [width, height, width, height];
+    let next = corners.iter().cycle().skip(1);
+    for ((a, b), edge) in corners.iter().zip(next).zip(edges) {
+        if size(&a.0) + size(&b.0) > edge + SAME {
+            return None;
+        }
+    }
+    let line = |a: Point, b: Point| CurveUse::new(Curve::Line { start: a, end: b });
+    let pieces = corners.each_ref().map(|(cut, x, y, angle)| {
+        let d = size(cut);
+        let at = Point::new(x * width / 2.0, y * height / 2.0);
+        let (along_x, along_y) = (
+            Point::new(at.x - x * d, at.y),
+            Point::new(at.x, at.y - y * d),
+        );
+        // At the bottom left and top right corners we arrive along the vertical edge.
+        let (from, to) = if x == y {
+            (along_y, along_x)
+        } else {
+            (along_x, along_y)
+        };
+        let piece = match cut {
+            _ if d <= SAME => None,
+            Cut::Straight(_) => Some(line(from, to)),
+            Cut::Round(radius) => Some(CurveUse::new(Curve::Arc {
+                center: Point::new(at.x - x * d, at.y - y * d),
+                radius: *radius,
+                start_angle: *angle,
+                sweep: 90.0,
+            })),
+        };
+        (from, piece, to)
+    });
+    let mut path = Vec::new();
+    let next = pieces.iter().cycle().skip(1);
+    for ((_, piece, to), (from, ..)) in pieces.iter().zip(next) {
+        path.extend(piece.clone());
+        if length(sub(*from, *to)) > SAME {
+            path.push(line(*to, *from));
+        }
+    }
+    Some(path)
+}
+
+/// The center, radius, start angle, and signed sweep of a circular piece, after trimming.
+fn circular(used: &CurveUse) -> Option<(Point, f64, f64, f64)> {
+    let (a, b) = used.effective_interval()?;
+    match &used.curve {
+        Curve::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep,
+        } => Some((*center, *radius, start_angle + sweep * a, sweep * (b - a))),
+        Curve::Circle { center, radius } => Some((*center, *radius, 360.0 * a, 360.0 * (b - a))),
+        _ => None,
+    }
+}
+
+/// A closed contour as a KiCad `pts` list with every corner moved by `map`, which must not bend
+/// anything. `None` for a curve KiCad's list cannot hold.
+fn corners(path: &[CurveUse], map: impl Fn(Point) -> Point) -> Option<String> {
+    // No test board shows an arc of more than half a turn, so we write two shorter ones.
+    let halves = |used: &CurveUse| match circular(used) {
+        Some((.., sweep)) if sweep.abs() > 180.0 + SAME => 2u32,
+        _ => 1,
+    };
+    let pieces: u32 = path.iter().map(halves).sum();
+    let mut out = String::from("(pts");
+    let mut last: Option<Point> = None;
+    for used in path {
+        let (a, b) = used.effective_interval()?;
+        let (a, b) = if used.reversed { (b, a) } else { (a, b) };
+        let start = used.curve.point_at(a)?;
+        if matches!(used.curve, Curve::Line { .. }) {
+            // An arc before this line already ends here.
+            if last.is_none_or(|p| length(sub(p, start)) > SAME) {
+                out.push_str(&format!(" (xy {})", place(map(start))));
+            }
+            last = None;
+            continue;
+        }
+        circular(used)?;
+        // A list needs three entries, so a contour of one or two arcs gets shorter ones.
+        let count = halves(used) * if pieces < 3 { 2 } else { 1 };
+        for i in 0..count {
+            let at = |k: f64| used.curve.point_at(a + (b - a) * k / f64::from(count));
+            let i = f64::from(i);
+            let end = at(i + 1.0)?;
+            out.push_str(&format!(
+                " (arc (start {}) (mid {}) (end {}))",
+                place(map(at(i)?)),
+                place(map(at(i + 0.5)?)),
+                place(map(end))
+            ));
+            last = Some(end);
+        }
+    }
+    out.push(')');
+    Some(out)
+}
+
+/// The distance from a point to one piece of a contour.
+fn distance(p: Point, used: &CurveUse) -> Option<f64> {
+    let (from, to) = used.endpoints()?;
+    let ends = p.distance(from).min(p.distance(to));
+    if let Some((center, radius, start, sweep)) = circular(used) {
+        let angle = (p.y - center.y).atan2(p.x - center.x).to_degrees();
+        let along = ((angle - start) * sweep.signum()).rem_euclid(360.0);
+        return Some(if along <= sweep.abs() {
+            (p.distance(center) - radius).abs()
+        } else {
+            ends
+        });
+    }
+    let (d, q) = (sub(to, from), sub(p, from));
+    let square = d.x * d.x + d.y * d.y;
+    if square <= 0.0 {
+        return Some(ends);
+    }
+    let t = ((q.x * d.x + q.y * d.y) / square).clamp(0.0, 1.0);
+    Some(p.distance(Point::new(from.x + d.x * t, from.y + d.y * t)))
+}
+
+/// A point inside the copper and its distance to the edge of the contour around it.
+fn inside(paths: &[Path], wanted: Point) -> Option<(Point, f64)> {
+    let sampled: Vec<(&Path, Vec<Point>, f64)> = paths
+        .iter()
+        .map(|path| {
+            // How far the sampled chords can lie off the arcs: 1 - cos(half a step), rounded up.
+            let step = (360.0 / SAMPLES as f64 / 2.0).to_radians();
+            let sag = path
+                .iter()
+                .filter_map(circular)
+                .map(|(_, radius, ..)| radius * (1.0 - step.cos()) * 1.01)
+                .fold(0.0, f64::max);
+            (path, sample_path(path, SAMPLES), sag)
+        })
+        .collect();
+    let room = |p: Point| {
+        sampled
+            .iter()
+            .filter(|(_, points, _)| point_in_polygon(p, points))
+            .filter_map(|(path, _, sag)| {
+                let edge = path
+                    .iter()
+                    .map(|used| distance(p, used))
+                    .try_fold(f64::INFINITY, |least, d| d.map(|d| least.min(d)))?;
+                (edge > ANCHOR_ROOM.max(*sag)).then_some(edge)
+            })
+            .fold(None, |best: Option<f64>, d| {
+                Some(best.map_or(d, |b| b.max(d)))
+            })
+    };
+    if let Some(edge) = room(wanted) {
+        return Some((wanted, edge));
+    }
+    let mut best: Option<(Point, f64)> = None;
+    for (_, points, _) in sampled.iter().take(SEARCHED) {
+        let low = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let high = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+        for i in 1..16u32 {
+            let y = low + (high - low) * f64::from(i) / 16.0;
+            let mut crossings: Vec<f64> = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .filter(|(a, b)| (a.y > y) != (b.y > y))
+                .map(|(a, b)| (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x)
+                .collect();
+            crossings.sort_by(f64::total_cmp);
+            // Only the widest run of each line is measured, so the work stays in step with the
+            // number of corners.
+            let widest = crossings
+                .chunks_exact(2)
+                .filter_map(|run| Some((*run.first()?, *run.last()?)))
+                .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+            let Some((left, right)) = widest else {
+                continue;
+            };
+            let p = Point::new((left + right) / 2.0, y);
+            if let Some(edge) = room(p) {
+                if best.is_none_or(|(_, found)| edge > found) {
+                    best = Some((p, edge));
+                }
+            }
+        }
+    }
+    best
+}
+
+// ----- solder mask and paste -----
+
+#[derive(Default)]
+struct Openings {
+    /// Mask and paste layer names for the pad, each with a space before it.
+    layers: String,
+    margins: String,
+    /// Openings drawn beside the pad.
+    drawn: String,
+}
+
+fn openings(
+    board: &Board,
+    pad: &Pad,
+    flip: Flip,
+    built: &Built,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Openings {
+    let mut out = Openings::default();
+    let drilled = built.kind != "smd";
+    let sides: &[Side] = if drilled {
+        &[Side::Top, Side::Bottom]
+    } else {
+        &[Side::Top]
+    };
+    let mut open = Vec::new();
+    let mut margins: Vec<(String, Option<f64>)> = Vec::new();
+    for &side in sides {
+        match mask_side(
+            board,
+            pad,
+            flip,
+            side,
+            built.bare,
+            &mut out.drawn,
+            notes,
+            path,
+        ) {
+            Mask::Closed => {}
+            Mask::Open => open.push(flip.front(side)),
+            Mask::Margin(field, value) => {
+                open.push(flip.front(side));
+                margins.push((field, value));
+            }
+        }
+    }
+    out.layers
+        .push_str(match (open.contains(&true), open.contains(&false)) {
+            (true, true) => " \"*.Mask\"",
+            (true, false) => " \"F.Mask\"",
+            (false, true) => " \"B.Mask\"",
+            (false, false) => "",
+        });
+    // One KiCad value serves both sides.
+    let known: Vec<f64> = margins.iter().filter_map(|(_, m)| *m).collect();
+    let common = known
+        .first()
+        .copied()
+        .filter(|first| known.iter().all(|m| m == first));
+    if let Some(margin) = common {
+        out.margins
+            .push_str(&format!(" (solder_mask_margin {})", num(margin)));
+    }
+    for (field, margin) in &margins {
+        if margin.is_none() || common.is_none() {
+            note(
+                notes,
+                "target.feature_dropped",
+                field,
+                "A KiCad pad has one known mask margin for both sides; KiCad applies its own value here",
+            );
+        }
+    }
+    if drilled {
+        for id in layer_ids(board, LayerKind::Paste, &[Side::Top, Side::Bottom]) {
+            if pad.padstack.layers.contains_key(id) || pad.padstack.margins.contains_key(id) {
+                dropped(notes, &format!("{path}/padstack/layers/{id}"));
+            }
+        }
+    } else {
+        super::mask_settings::far_side(board, pad, notes, path);
+        paste(board, pad, flip, built, &mut out, notes, path);
+    }
+    out
+}
+
+fn layer_ids<'a>(board: &'a Board, kind: LayerKind, sides: &[Side]) -> Vec<&'a String> {
+    board
+        .layers
+        .iter()
+        .filter(|(_, l)| l.kind == kind && sides.contains(&l.side))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+enum Mask {
+    Closed,
+    Open,
+    /// Open, with the field path of the margin and its value when it is known.
+    Margin(String, Option<f64>),
+}
+
+/// What the mask does over the pad on one footprint-local side. A drawn opening wins over a
+/// margin, and a tented pad has neither.
+#[allow(clippy::too_many_arguments)]
+fn mask_side(
+    board: &Board,
+    pad: &Pad,
+    flip: Flip,
+    side: Side,
+    bare: bool,
+    drawn: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Mask {
+    let stack = &pad.padstack;
+    let ids = layer_ids(board, LayerKind::SolderMask, &[side]);
+    let stated = ids.iter().find(|id| {
+        stack.tenting.contains_key(**id)
+            || stack.layers.contains_key(**id)
+            || stack.margins.contains_key(**id)
+    });
+    let Some(&id) = stated else {
+        // The mask over a hole without copper opens the hole alone, as on our boards.
+        if bare {
+            return if ids.is_empty() {
+                Mask::Closed
+            } else {
+                Mask::Open
+            };
+        }
+        note(
+            notes,
+            "target.feature_dropped",
+            &format!(
+                "{path}/mask/{}",
+                if side == Side::Top { "top" } else { "bottom" }
+            ),
+            "Whether the solder mask opens over this pad is unknown, so the pad names no mask layer on that side",
+        );
+        return Mask::Closed;
+    };
+    let shape = stack.layers.get(id);
+    let margin = stack.margins.get(id);
+    let shape_path = format!("{path}/padstack/layers/{id}");
+    let margin_path = format!("{path}/padstack/margins/{id}");
+    let tented = stack.tenting.get(id).copied();
+    if tented == Some(true) || shape.is_some() {
+        if margin.is_some() {
+            note(
+                notes,
+                "target.feature_dropped",
+                &margin_path,
+                "The mask is tented or its opening is drawn, so its margin is not written",
+            );
+        }
+        let Some((shape, offset, rotation)) = shape.and_then(parts) else {
+            return Mask::Closed;
+        };
+        if tented == Some(true) {
+            note(
+                notes,
+                "target.feature_dropped",
+                &shape_path,
+                "The pad is tented, so its drawn mask opening is not written",
+            );
+            return Mask::Closed;
+        }
+        let map = |p: Point| {
+            let local = turned(add(offset, turned(p, rotation)), pad.rotation);
+            flip.apply(add(pad.position, local))
+        };
+        let layer = if flip.front(side) { "F.Mask" } else { "B.Mask" };
+        match drawing(shape, map, layer) {
+            Some(tokens) => {
+                drawn.push_str(&tokens);
+                note(
+                    notes,
+                    "target.intent_flattened",
+                    &shape_path,
+                    "The mask opening is an exact drawing in the footprint, no longer part of the pad",
+                );
+            }
+            None => note(
+                notes,
+                "target.feature_dropped",
+                &shape_path,
+                "A mask opening is drawn from lines and circular arcs, without holes, differences, or a fill rule",
+            ),
+        }
+        return Mask::Closed;
+    }
+    let Some(margin) = margin else {
+        return Mask::Margin(margin_path, None);
+    };
+    if margin.ratio.is_some() {
+        dropped(notes, &format!("{margin_path}/ratio"));
+    }
+    if margin.inherited_from.is_some() {
+        inherited(notes, &margin_path);
+    }
+    Mask::Margin(format!("{margin_path}/absolute"), margin.absolute)
+}
+
+fn inherited(notes: &mut Vec<Note>, margin_path: &str) {
+    note(
+        notes,
+        "target.intent_flattened",
+        &format!("{margin_path}/inherited_from"),
+        "An inherited margin becomes the pad's own value",
+    );
+}
+
+/// A shape as filled footprint drawings without a stroke.
+fn drawing(shape: &Shape, map: impl Fn(Point) -> Point, layer: &str) -> Option<String> {
+    let end = format!("(stroke (width 0) (type default)) (fill yes) (layer \"{layer}\"))\n");
+    if let Shape::Circle { diameter } = shape {
+        let center = map(Point::default());
+        let edge = Point::new(center.x + diameter / 2.0, center.y);
+        return Some(format!(
+            "(fp_circle (center {}) (end {}) {end}",
+            place(center),
+            place(edge)
+        ));
+    }
+    let mut out = String::new();
+    for path in outline(shape)? {
+        out.push_str(&format!("(fp_poly {} {end}", corners(&path, &map)?));
+    }
+    Some(out)
+}
+
+/// The paste over a surface pad: a layer name, and the pad's own margin when it is known.
+fn paste(
+    board: &Board,
+    pad: &Pad,
+    flip: Flip,
+    built: &Built,
+    out: &mut Openings,
+    notes: &mut Vec<Note>,
+    path: &str,
+) {
+    let stack = &pad.padstack;
+    let stated = layer_ids(board, LayerKind::Paste, &[Side::Top])
+        .into_iter()
+        .find(|id| stack.layers.contains_key(*id) || stack.margins.contains_key(*id));
+    let Some(id) = stated else {
+        note(
+            notes,
+            "target.feature_dropped",
+            &format!("{path}/paste"),
+            "Whether this pad gets solder paste is unknown, so the pad names no paste layer",
+        );
+        return;
+    };
+    let margin = stack.margins.get(id);
+    let margin_path = format!("{path}/padstack/margins/{id}");
+    if let Some(shape) = stack.layers.get(id) {
+        if margin.is_some() {
+            note(
+                notes,
+                "target.feature_dropped",
+                &margin_path,
+                "The paste opening is drawn or absent, so its margin is not written",
+            );
+        }
+        if *shape == LayerShape::NoCopper {
+            return;
+        }
+        if Some(shape) != built.top {
+            note(
+                notes,
+                "target.feature_dropped",
+                &format!("{path}/padstack/layers/{id}"),
+                "A paste opening is written only when it is the pad's own copper; the pad gets no paste",
+            );
+            return;
+        }
+    }
+    out.layers.push_str(if flip.bottom {
+        " \"B.Paste\""
+    } else {
+        " \"F.Paste\""
+    });
+    let Some(margin) = margin.filter(|_| !stack.layers.contains_key(id)) else {
+        return;
+    };
+    match margin.absolute {
+        Some(value) => out
+            .margins
+            .push_str(&format!(" (solder_paste_margin {})", num(value))),
+        None => dropped(notes, &format!("{margin_path}/absolute")),
+    }
+    // Whether KiCad's ratio is a fraction or a percentage is not in our evidence.
+    if margin.ratio.is_some() {
+        dropped(notes, &format!("{margin_path}/ratio"));
+    }
+    if margin.inherited_from.is_some() {
+        inherited(notes, &margin_path);
+    }
+}

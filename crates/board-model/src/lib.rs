@@ -593,6 +593,10 @@ pub enum CopperItem {
         layers: Option<(usize, usize)>,
     },
     Pad {
+        /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
+        /// component may share it. `None` means the file does not give one.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+        number: Option<String>,
         net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
@@ -629,6 +633,10 @@ pub enum CopperItem {
     /// coordinates that may overlap (an anchor plus drawn pieces). `at` is the pad's center: the
     /// hole, when there is one, is drilled there.
     PolygonPad {
+        /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
+        /// component may share it. `None` means the file does not give one.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+        number: Option<String>,
         net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
@@ -679,6 +687,16 @@ impl CopperItem {
             | Self::Pad { net, .. }
             | Self::PolygonPad { net, .. }
             | Self::Region { net, .. } => net.as_deref(),
+        }
+    }
+
+    /// A pad's number or pin name, when the source file gives one. `None` for other copper.
+    pub fn pad_number(&self) -> Option<&str> {
+        match self {
+            Self::Pad { number, .. } | Self::PolygonPad { number, .. } => number.as_deref(),
+            Self::Track { .. } | Self::TrackArc { .. } | Self::Via { .. } | Self::Region { .. } => {
+                None
+            }
         }
     }
 }
@@ -1039,6 +1057,38 @@ pub struct Stack {
     pub part_plane: [f64; 2],
 }
 
+/// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RuleConstraint {
+    /// The least distance between copper of different nets on one layer.
+    Clearance { min: f64 },
+    /// The widths a track may have, on every copper layer the board has.
+    TrackWidth { min: f64, preferred: f64, max: f64 },
+}
+
+/// A design rule as the file states it. Storing a rule does not check the board against it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DesignRule {
+    pub name: String,
+    /// The source's own name for the kind of rule.
+    pub kind: String,
+    /// What the rule applies to, as the source writes it. A rule between two objects has two.
+    pub scopes: Vec<String>,
+    /// Whether the reader understands `scopes` as every object. `false` also covers a scope it
+    /// does not understand, so such a rule must not be applied to the whole board.
+    pub board_wide: bool,
+    /// Whether the source says that the rule is switched on.
+    pub enabled: bool,
+    /// The rank among the rules of one kind: the higher one wins. `None` when not known.
+    pub priority: Option<i32>,
+    /// The values, when the reader understands all of them.
+    pub constraint: Option<RuleConstraint>,
+    /// Every field of the source's record, by its own name.
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1071,6 +1121,8 @@ pub struct Board {
     /// `None` means the file does not say; readers of the board then use
     /// [`DEFAULT_SOLDER_MASK_EXPANSION`]. Per-pad overrides take precedence.
     pub solder_mask_expansion: Option<f64>,
+    /// The design rules the file states, in its order; empty when the reader reads none.
+    pub design_rules: Vec<DesignRule>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

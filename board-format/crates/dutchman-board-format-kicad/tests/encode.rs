@@ -82,12 +82,16 @@ fn route_envelope_and_exact_major_arcs() {
     let doc: Document = serde_json::from_value(value).unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
     let text = std::str::from_utf8(&result.bytes).unwrap();
-    assert_eq!(text.matches("(arc ").count(), 2);
-    assert!(!text.contains("(segment"));
-    assert!(result
-        .notes
+    // Track arcs have a line of their own; the arcs of a custom pad stand inside its line.
+    assert_eq!(text.lines().filter(|l| l.starts_with("(arc ")).count(), 2);
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("(segment ")).count(),
+        1
+    );
+    assert!(result.notes.iter().any(|n| n
+        .field_paths
         .iter()
-        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/routes/unknown"))));
+        .any(|p| p.ends_with("/routes/unknown/net"))));
     assert!(!result
         .notes
         .iter()
@@ -99,19 +103,18 @@ fn route_envelope_and_exact_major_arcs() {
 }
 
 #[test]
-fn through_via_requires_known_geometry_and_connectivity() {
+fn through_via_requires_known_geometry() {
     let doc: Document =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
-    for case in 0..5 {
+    for case in 0..4 {
         let mut doc = doc.clone();
         let board = doc.boards.values_mut().next().unwrap();
         board.vias.remove("via2");
         let via = board.vias.get_mut("via1").unwrap();
         match case {
             1 => via.span = None,
-            2 => via.net = dutchman_board_model::NetRef::Unknown,
-            3 => via.drills.clear(),
-            4 => via.padstack.layers.clear(),
+            2 => via.drills.clear(),
+            3 => via.padstack.layers.clear(),
             _ => {}
         }
         // A via without drills or padstack layers is refused by the validator before the
@@ -134,6 +137,42 @@ fn through_via_requires_known_geometry_and_connectivity() {
 }
 
 #[test]
+fn copper_without_a_net_is_written_with_an_empty_name() {
+    use dutchman_board_model::NetRef;
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    for (net, noted) in [(NetRef::Unconnected, false), (NetRef::Unknown, true)] {
+        let mut doc = doc.clone();
+        let board = doc.boards.get_mut("b1").unwrap();
+        board.vias.remove("via2");
+        board.vias.get_mut("via1").unwrap().net = net.clone();
+        let mut route = board.routes.values().next().unwrap().clone();
+        route.net = net;
+        // The path goes on with a curve that KiCad tracks do not have.
+        route.path.truncate(1);
+        board.routes = [("bare".to_string(), route)].into();
+        board.groups.clear();
+        let encoded = encode(&doc, &Budget::default(), false).unwrap();
+        let text = std::str::from_utf8(&encoded.bytes).unwrap();
+        for start in ["(via ", "(segment "] {
+            let lines: Vec<_> = text.lines().filter(|l| l.starts_with(start)).collect();
+            assert!(!lines.is_empty(), "{start}");
+            assert!(lines.iter().all(|l| l.contains(" (net \"\")")), "{lines:?}");
+        }
+        let has = |path: &str| {
+            encoded
+                .notes
+                .iter()
+                .any(|n| n.field_paths.iter().any(|p| p == path))
+        };
+        for path in ["/boards/b1/vias/via1", "/boards/b1/routes/bare"] {
+            assert_eq!(has(&format!("{path}/net")), noted, "{path}");
+            assert!(!has(path), "{path}");
+        }
+    }
+}
+
+#[test]
 fn absent_pad_number_is_written_empty_with_a_note() {
     let mut doc: Document =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
@@ -144,7 +183,8 @@ fn absent_pad_number_is_written_empty_with_a_note() {
             .iter()
             .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p1/number")));
         let text = String::from_utf8(encoded.bytes).unwrap();
-        (text.matches("(pad \"\" ").count(), noted)
+        // The board's mounting hole is an unplated pad without a number; these are surface pads.
+        (text.matches("(pad \"\" smd ").count(), noted)
     };
     assert_eq!(empty_pads(&doc), (0, false));
     let board = doc.boards.get_mut("b1").unwrap();
@@ -250,14 +290,12 @@ fn copper_order_alone_carries_vias_and_inner_routes() {
 
 #[test]
 fn every_object_left_out_has_a_note_at_its_own_path() {
-    let doc: Document = serde_json::from_str(include_str!(
-        "../../../examples/valid/tscircuit-envelope.json"
-    ))
-    .unwrap();
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
-    for path in ["/boards/b/graphics/line", "/boards/b/drills/0"] {
-        assert!(has_note(&result.notes, path), "{path}");
-    }
+    // A route with a curve that KiCad tracks do not have.
+    let path = "/boards/b1/routes/r1";
+    assert!(has_note(&result.notes, path), "{path}");
 }
 
 #[test]
