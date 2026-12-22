@@ -38,6 +38,8 @@ NO_NET = 'N/C'
 COMMAND_TIMEOUT = 300
 # Rounding of decimal numbers in binary must not fail a comparison at exactly the tolerance.
 ROUNDING = 1e-9
+# A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
+HOLE_TOUCH = 0.0005
 
 
 class ParseError(ValueError):
@@ -427,20 +429,99 @@ def rings(node, layers):
     return kept
 
 
+def joining_copper(board):
+    """The copper that can join a hole, by layer and net name: tracks, zone fills, and filled
+    shapes, each as (kind, outline, half width)."""
+    found = {}
+    def add(layer, net, kind, outline, half):
+        if net and outline.chords:
+            found.setdefault((layer, net), []).append((kind, outline, half))
+    for track in children(board, 'segment') + children(board, 'arc'):
+        line = Outline()
+        start, end = xy(children(track, 'start')[0]), xy(children(track, 'end')[0])
+        if track[0] == 'arc':
+            arc_through(line, start, xy(children(track, 'mid')[0]), end)
+        else:
+            line.line(start, end)
+        add(value(track, 'layer'), value(track, 'net', ''), 'track', line,
+            float(value(track, 'width')) / 2)
+    for zone in children(board, 'zone'):
+        for fill in children(zone, 'filled_polygon'):
+            points = [xy(point) for point in children(fill, 'pts')[0][1:] if point[0] == 'xy']
+            outline = Outline()
+            for a, b in zip(points, points[1:] + points[:1]):
+                outline.line(a, b)
+            add(value(fill, 'layer'), value(zone, 'net', ''), 'zone', outline, 0.0)
+    for shape in filled_copper(board):
+        add(shape['layer'], shape['net'], 'shape', shape['outline'], 0.0)
+    return found
+
+
+def segment_distance(point, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    square = dx * dx + dy * dy
+    t = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / square if square else 0.0
+    t = max(0.0, min(1.0, t))
+    return math.dist(point, (a[0] + t * dx, a[1] + t * dy))
+
+
+def removed_ring(copper, at, hole, reach):
+    """What KiCad does with a ring of radius `reach` around a hole of radius `hole` that it
+    removes by connection. Returns whether the ring's copper is there all the same, and whether
+    copper of the net touches only the ring, so that nothing joins it."""
+    joined = covered = ring_only = False
+    for kind, outline, half in copper:
+        left, bottom, right, top = outline.bounds()
+        margin = reach + half
+        if not (left - margin <= at[0] <= right + margin
+                and bottom - margin <= at[1] <= top + margin):
+            continue
+        edge = min(segment_distance(at, a, b) for a, b in outline.chords)
+        within = kind != 'track' and inside(outline, at)
+        gap = 0.0 if within else edge - half
+        reaches = gap <= hole + HOLE_TOUCH
+        joined |= reaches and kind != 'shape'
+        covered |= edge >= reach - HOLE_TOUCH if within else half - edge >= reach - HOLE_TOUCH
+        ring_only |= kind != 'zone' and not reaches and gap < reach - HOLE_TOUCH
+    # KiCad keeps a ring that a track or zone joins, and copper on it is then joined too.
+    return joined or covered, ring_only and not joined
+
+
 def file_vias(board):
-    """Every via: place, type, first and last layer, and its ring on each layer that has one."""
+    """Every via: place, type, first and last layer, its ring on each layer that has one, and the
+    layers where copper of its net touches only a ring that KiCad removes."""
     stack, found = copper_layers(board), []
+    copper = joining_copper(board)
     for via in children(board, 'via'):
         words = [word for word in via[1:] if isinstance(word, str)]
         if words not in ([], ['blind'], ['buried'], ['micro']):
             raise ParseError(f'unknown via: {" ".join(words)}')
         first, last = children(via, 'layers')[0][1:]
         at = xy(children(via, 'at')[0])
-        ring = Outline()
-        ring.disc(at, float(value(via, 'size')) / 2)
-        joined = stack[stack.index(first):stack.index(last) + 1]
+        size, hole = float(value(via, 'size')), float(value(via, 'drill', 0))
+        span = stack[stack.index(first):stack.index(last) + 1]
+        own = {entry[1]: float(value(entry, 'size'))
+               for padstack in children(via, 'padstack') for entry in children(padstack, 'layer')}
+        drawn, unjoined = {}, set()
+        kept = rings(via, span)
+        for layer in span:
+            width = own.get(layer, size)
+            # Copper as large as the hole is drilled away.
+            there = width > hole + HOLE_TOUCH if own else layer in kept
+            if not own and not there:
+                near_copper = copper.get((layer, value(via, 'net', '')), [])
+                there, alone = removed_ring(near_copper, at, hole / 2, size / 2)
+                if alone:
+                    unjoined.add(layer)
+            if there:
+                drawn[layer] = width
+        discs = {}
+        for width in set(drawn.values()):
+            discs[width] = Outline()
+            discs[width].disc(at, width / 2)
         found.append({'at': at, 'type': words[0] if words else 'through', 'layers': (first, last),
-                      'copper': {layer: [ring] for layer in rings(via, joined)}})
+                      'copper': {layer: [discs[width]] for layer, width in drawn.items()},
+                      'unjoined': unjoined})
     return found
 
 
@@ -616,6 +697,7 @@ def inside(outline, point):
 def file_pads(board):
     """Every pad: part, number, place, copper on each layer, and openings on each side."""
     stack, found = copper_layers(board), []
+    joining = joining_copper(board)
     general = next((float(value(setup, 'pad_to_mask_clearance', 0))
                     for setup in children(board, 'setup')), 0.0)
     for part in children(board, 'footprint'):
@@ -625,13 +707,13 @@ def file_pads(board):
             if value(shape, 'layer') in drawn and value(shape, 'fill') in ('yes', 'solid'):
                 drawn[value(shape, 'layer')].append(file_outline(shape, on_board))
         for pad in children(part, 'pad'):
-            found.append(file_pad(pad, stack, on_board))
+            found.append(file_pad(pad, stack, on_board, joining))
             margin = value(pad, 'solder_mask_margin', value(part, 'solder_mask_margin', general))
             found[-1].update(ref=reference, drawn=drawn, mask_margin=float(margin))
     return found
 
 
-def file_pad(pad, stack, on_board):
+def file_pad(pad, stack, on_board, joining=None):
     number, kind, shape = pad[1:4]
     spot = children(pad, 'at')[0]
     at = on_board(*xy(spot))
@@ -660,21 +742,35 @@ def file_pad(pad, stack, on_board):
             raise ParseError(f'a pad on an unknown layer: {name}')
     shapes = dict.fromkeys(stack, (shape, pad))
     for own in children(pad, 'padstack'):
-        if value(own, 'mode') != 'front_inner_back':
+        if value(own, 'mode') not in ('front_inner_back', 'custom'):
             raise ParseError(f'unknown pad stack: {value(own, "mode")}')
         for entry in children(own, 'layer'):
             names = stack[1:-1] if entry[1] == 'Inner' else [entry[1]]
+            sizes = [float(word) for word in children(entry, 'size')[0][1:3]]
+            # Copper as large as the hole is drilled away.
+            if value(own, 'mode') == 'custom' and hole and value(entry, 'shape') == 'circle' \
+                    and max(sizes) <= min(hole) + HOLE_TOUCH:
+                layers.difference_update(names)
             shapes.update(dict.fromkeys(names, (value(entry, 'shape'), entry)))
-    copper, drawn = {}, {}
+    copper, drawn, unjoined = {}, {}, set()
     own_layers = [name for name in stack if name in layers]
+    kept = rings(pad, own_layers)
+    size = tuple(float(word) for word in children(pad, 'size')[0][1:3])
     for layer in own_layers:
-        if not hole or layer in rings(pad, own_layers):
+        there = not hole or layer in kept
+        if not there and joining:
+            reach = max(size) / 2 if shape in ('circle', 'oval') else math.hypot(*size) / 2
+            near_copper = joining.get((layer, value(pad, 'net', '')), [])
+            there, alone = removed_ring(near_copper, at, min(hole) / 2, reach)
+            if alone:
+                unjoined.add(layer)
+        if there:
             word, node = shapes[layer]
             if id(node) not in drawn:
                 drawn[id(node)] = pad_outlines(word, node, place)
             copper[layer] = drawn[id(node)]
-    size = tuple(float(word) for word in children(pad, 'size')[0][1:3])
     return {'number': number, 'at': at, 'copper': copper, 'open': layers - set(stack),
+            'unjoined': unjoined,
             # An unplated pad as large as its hole is how KiCad says a hole without copper.
             'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
             'paste_margin': float(value(pad, 'solder_paste_margin', 0))}
@@ -1425,6 +1521,13 @@ def compare_texts(expected, actual, losses):
     return cell
 
 
+def unjoined_layers(wanted, read):
+    """The layers where the document has a ring, and copper of the net touches it in the file
+    without being joined. No loss note explains that."""
+    return sorted(layer for layer in read.get('unjoined', ())
+                  if wanted.get(layer, {}).get('state') == 'shape')
+
+
 def compare_vias(expected, actual, losses):
     cell = Cell(len(expected))
     pairs, missing, extra = pair(expected, actual, lambda v: v['at'], TOLERANCE,
@@ -1440,6 +1543,8 @@ def compare_vias(expected, actual, losses):
                         + (to(via['layers']) if via['layers'] else 'an unknown span'))
         for field, text in copper_differences(via['copper'], read['copper']):
             cell.differ(losses, f'{via["path"]}/padstack/{field}', f'{via["label"]}: {text}')
+        for layer in unjoined_layers(via['copper'], read):
+            cell.wrong.append(f'{via["label"]}: not joined to copper on {layer}')
     for via in missing:
         cell.differ(losses, via['path'], f'{via["label"]} is missing')
     for read in extra:
@@ -1521,6 +1626,8 @@ def compare_pads(expected, actual, losses):
                                                     f'{where(*read["at"])}')
         for field, text in copper_differences(pad['copper'], read['copper']):
             cell.differ(losses, f'{path}/padstack/{field}', f'{label}: {text}')
+        for layer in unjoined_layers(pad['copper'], read):
+            cell.wrong.append(f'{label}: not joined to copper on {layer}')
         for layer, said in pad['openings'].items():
             difference = opening_difference(layer, said, pad, read)
             if difference:

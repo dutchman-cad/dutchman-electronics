@@ -10,6 +10,9 @@ use dutchman_board_model::{Bounds, BoxIndex, Point};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+mod held;
+pub(super) use held::settle;
+
 /// KiCad 10.0.9 reports a distance only when it is more than this below the minimum, in millimeters.
 /// A distance no larger than this is contact for us: as a minimum it would turn the check off.
 const TOLERANCE: f64 = 0.0005;
@@ -584,13 +587,26 @@ impl<'t> Parts<'t> {
         let layers = (last << 1).wrapping_sub(first);
         let half = value(form, "size")? / 2.0;
         let radius = value(form, "drill")? / 2.0;
-        let copper = self.put(
-            Kind::Route,
-            net(form),
-            layers,
-            vec![(vec![at], half, false)],
-        );
-        self.belongs(copper, Some(self.holes.len()), None);
+        // A `padstack` gives some layers a size of their own.
+        let mut sizes = vec![(layers, half)];
+        if let Some(stack) = find(form, "padstack") {
+            for entry in lists(stack).filter(|l| word(l, 0) == Some("layer")) {
+                let own = self::layers(word(entry, 1)?) & layers;
+                let radius = value(entry, "size")? / 2.0;
+                if own == 0 || radius == half {
+                    continue;
+                }
+                for size in &mut sizes {
+                    size.0 &= !own;
+                }
+                sizes.push((own, radius));
+            }
+        }
+        for (layers, half) in sizes {
+            let outline = vec![(vec![at], half, false)];
+            let copper = self.put(Kind::Route, net(form), layers, outline);
+            self.belongs(copper, Some(self.holes.len()), None);
+        }
         self.holes.push(Hole {
             axis: at,
             radius,
@@ -726,10 +742,9 @@ impl<'t> Parts<'t> {
         if let Some(stack) = find(form, "padstack") {
             shapes = vec![(all & 1, word(form, 3)?, (width, height), form)];
             for layer in lists(stack).filter(|l| word(l, 0) == Some("layer")) {
-                let own = if word(layer, 1) == Some("Inner") {
-                    !(1 | (1 << BACK))
-                } else {
-                    1 << BACK
+                let own = match word(layer, 1)? {
+                    "Inner" => !(1 | (1 << BACK)),
+                    name => layers(name),
                 };
                 let shape = word(find(layer, "shape")?, 1)?;
                 shapes.push((all & own, shape, size(layer)?, layer));

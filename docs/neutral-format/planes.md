@@ -102,7 +102,8 @@ join the edge through zero-width bridges, and arcs stay exact, so the covered ar
 A `target.intent_flattened` note reports the bridges. A plane is not a zone, because the source
 gives us final copper. See [the writer](kicad-writer.md).
 
-Vias and plated pads say that KiCad removes the rings of layers that nothing joins. We ran KiCad
+Vias and plated pads are written so that KiCad draws no ring on a plane. A plane that reaches a
+hole joins it without one. We ran KiCad
 10.0.9 on our three boards with and without this. With rings, its design rule check found vias
 and pads too close to a plane or shorted to it: 4 on `four-layer-planes`, 2 on
 `plane-polygon-connect`, and 29 on `all-features`. Without rings it found none of these. Holes

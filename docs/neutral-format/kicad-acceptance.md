@@ -79,10 +79,16 @@ A route of the document is one object for each of its lines and arcs in KiCad, a
 the rest. The two ends may be in either order. The middle also tells an arc from a line: KiCad
 saves an arc that leaves its chord by less than a step of its grid as a line.
 
-A via has a ring on each layer that KiCad's copy gives it one. The size of a ring is compared as an
-outline, like the copper of a pad. KiCad drops the name of a layer from its list of kept rings
-when no track or zone joins the ring there, so such a ring is `noted`
-([why](kicad-writer.md#rings-on-some-layers-only)).
+A via has a ring on each layer where KiCad's copy gives it one. The size of a ring is compared as
+an outline, like the copper of a pad. In a `padstack`, copper no larger than the hole is no ring.
+KiCad saves a filled board without the names of the rings it kept, so for a removed ring we apply
+its rule, which we [measured](kicad-writer.md#rings-on-some-layers-only): the ring is there where a
+track or zone of the net reaches the hole, and its copper is there where a filled shape covers the
+whole ring.
+
+Where the document has a ring, KiCad's copy has none, and copper of the net touches only that ring,
+the via or plated pad is `wrong` with `not joined to copper on` and the layer. No loss note
+explains that.
 
 The layers a hole joins come from the header of each drill file, not from the via.
 

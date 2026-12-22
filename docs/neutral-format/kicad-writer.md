@@ -422,15 +422,46 @@ needs copper on both faces. We write the form that KiCad 10.0.9 saves in `k10-un
 
 The document says by layer which rings exist. KiCad decides by connection: it removes a ring where
 nothing joins the hole, and `zone_layer_connections` holds the others by name only until zones are
-filled. We ran KiCad 10.0.9 to see where the two differ. A `target.intent_flattened` note at
-`padstack/layers` reports the first three cases:
+filled. We ran KiCad 10.0.9 to see what its connection check then counts, with a via of 0.6 mm and
+a hole of 0.3 mm on a net of its own for each case:
 
-- A track or zone of the same net on a layer without a ring brings the ring back.
-- After KiCad fills zones, a named ring stays only where a track or zone joins it.
-- Copper that touches only a named ring, and not the hole, does not count as connected in KiCad's
-  check. It does count for a via with all its rings.
-- Filled shapes, which is how we write a plane, do not bring a ring back. They still connect
-  where they cover the hole.
+| Copper of the net on an inner layer | Ring removed | Ring kept |
+|---|---|---|
+| Filled shape over the whole ring | Joined | Joined |
+| Filled shape with a round hole of 0.15 mm radius, the edge of the drill | Joined | Joined |
+| Filled shape with a round hole of 0.16 or 0.22 mm radius | Not joined | Joined |
+| Filled shape with a round hole of 0.35 mm radius, outside the ring | Not joined | Not joined |
+| Track of 0.1 mm that ends 0.19 mm from the center | Joined | Joined |
+| Track of 0.1 mm that ends 0.21 or 0.3 mm from the center | Not joined | Joined |
+
+A removed ring therefore joins only copper that reaches the hole. A track that does brings the ring
+back; a filled shape does not.
+
+So when the whole board is written, we look at the copper of the net around each hole with named
+rings, on each layer that names one:
+
+- **Copper touches only the ring,** and no track or zone reaches the hole on that layer. KiCad
+  would not join it, so we write every ring as a `padstack` in `custom` mode in place of the three
+  tokens. A layer with a ring keeps its size. A layer without one gets copper as large as the hole,
+  which the drill removes. Its connections are those of the source, and nothing is noted. KiCad's
+  rule check reports `annular_width` with an actual width of 0 for such a via, and `padstack` for
+  such a pad. When the copper on a layer is smaller than KiCad's own minimum via diameter, the
+  project file states that size.
+- **No track or zone reaches the hole, and no filled shape covers the whole ring.** KiCad removes
+  the ring when it fills zones, and a `target.intent_flattened` note at `padstack/layers` says so.
+  No copper of the net touches only that ring.
+- **Otherwise** the ring stays or its copper is there anyway, and nothing is noted.
+
+We can keep the rings of a pad with a round drill in its middle and circular, oval, rectangular, or
+rounded copper. Another pad that needs them gets a `target.feature_dropped` note.
+
+KiCad also draws a ring on a layer that has none in the document where a track or zone of the same
+net joins the hole. A `target.intent_flattened` note reports that.
+
+We measured the forms on boards made by hand with KiCad 10.0.9. It saved a via's `padstack` with an
+entry for every copper layer but `F.Cu`, for through, blind, and buried vias, and joined copper on
+each layer as far as that layer's size reaches. A pad with `remove_unused_layers no` and a
+`padstack` did the same.
 
 Tests write the vias and pads of `k10-unused-layers` from its README numbers and compare these
 tokens with the saved file.
