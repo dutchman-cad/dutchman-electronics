@@ -379,12 +379,12 @@ fn pours_of(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Ref
     }))
 }
 
+/// The corners of a polygon, and how far its edges lie from the arcs they stand for.
+type Chorded = (Vec<Point>, Option<f64>);
+
 /// A closed contour as a polygon, and how far its chords lie from its arcs. The chords of one
 /// contour change its area by less than 0.001 mm2.
-fn chords(
-    path: &[CurveUse],
-    work: &mut WorkMeter,
-) -> Result<Option<(Vec<Point>, Option<f64>)>, Refusal> {
+fn chords(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Chorded>, Refusal> {
     let turn = |used: &CurveUse| {
         let (a, b) = used.effective_interval()?;
         match used.curve {
