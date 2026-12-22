@@ -14,6 +14,7 @@ use board_model::{english_list, Conjunction};
 use dutchman_board_core::{
     Artifact, Budget, CommandReport, LossCounts, Note, Refusal, RefusalKind, Severity, Stage,
 };
+use dutchman_board_format_kicad::{ModelFile, MODEL_FOLDER};
 use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
 
 use crate::package;
@@ -40,7 +41,8 @@ and we never change the file.
 --to says what to write:
   kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
               smallest widths and clearances, or text variables, we also write them to the
-              KiCad project file something.kicad_pro beside it
+              KiCad project file something.kicad_pro beside it. The parts' 3D models that
+              the board holds go as STEP files into the folder 3dmodels beside it
   tscircuit   a Circuit JSON file; name it something.circuit.json
   neutral     our own neutral design document (JSON)
 
@@ -52,8 +54,8 @@ over, by kind, with the first few names. Check that list before you rely on the 
 options:
   --notes          also write every note to FILE.notes.json
   --strict         write nothing if anything would be lost
-  --force          replace FILE, its KiCad project file, and with --notes FILE.notes.json,
-                   if they already exist
+  --force          replace FILE, its KiCad project file, its 3D model files, and with
+                   --notes FILE.notes.json, if they already exist
   --board NAME     which board of an Altium project or tscircuit panel to convert
   --project FILE   the project whose parameters the board's texts use
   --entry NAME     which file of a ZIP of Gerber files to start from
@@ -228,13 +230,14 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
     }
     let (format, outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
-    let mut document = board_neutral::convert_read(&outcome).map_err(|e| {
-        format!(
-            "cannot convert {}: {}",
-            request.input.display(),
-            shortened(&e.to_string(), MOST_ERROR)
-        )
-    })?;
+    let mut document = board_neutral::convert_read_within(&outcome, &limits(request.target))
+        .map_err(|e| {
+            format!(
+                "cannot convert {}: {}",
+                request.input.display(),
+                shortened(&e.to_string(), MOST_ERROR)
+            )
+        })?;
     document.project.attributes = input.parameters.iter().cloned().collect();
     let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
         format!(
@@ -267,6 +270,8 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
         )),
         _ => {}
     }
+    let models = model_files(request, encoded.models, &input.path)?;
+    files.extend(models.new);
     files.push((request.out.clone(), encoded.bytes));
     if request.notes {
         let mut report = CommandReport::new("convert");
@@ -275,6 +280,7 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
         report.artifacts = files
             .iter()
             .rev()
+            .chain(&models.same)
             .map(|(path, bytes)| Artifact {
                 path: path.display().to_string(),
                 sha256: dutchman_board_format_neutral::sha256_hex(bytes),
@@ -289,8 +295,82 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
         // First in place, so a converted board never lacks the notes that were asked for.
         files.insert(0, (beside, text));
     }
-    publish(&files, request.force)?;
+    let made = make_folder(models.folder.as_deref())?;
+    if let Err(error) = publish(&files, request.force) {
+        if let Some(folder) = made {
+            // Only when it is empty again.
+            let _ = std::fs::remove_dir(folder);
+        }
+        return Err(error);
+    }
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// The model files of a KiCad board, sorted by what there is to do.
+#[derive(Default)]
+struct Placed {
+    /// The folder to make before they are written.
+    folder: Option<PathBuf>,
+    new: Vec<(PathBuf, Vec<u8>)>,
+    /// Those that are there already with the same bytes, and stay.
+    same: Vec<(PathBuf, Vec<u8>)>,
+}
+
+/// Where the model files go, beside the board. Another file in the way is refused without
+/// `--force`.
+fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Result<Placed, String> {
+    let mut placed = Placed::default();
+    if models.is_empty() {
+        return Ok(placed);
+    }
+    let beside = request.out.parent().unwrap_or(Path::new(""));
+    let folder = beside.join(MODEL_FOLDER);
+    if std::fs::symlink_metadata(&folder).is_ok() && !folder.is_dir() {
+        return Err(format!(
+            "{} is a file, and the board's 3D models need a folder of that name",
+            folder.display()
+        ));
+    }
+    for model in models {
+        let mut path = beside.to_path_buf();
+        path.extend(model.path.split('/'));
+        let same = std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_file() && u64::try_from(model.bytes.len()) == Ok(m.len()))
+            && std::fs::read(&path).is_ok_and(|held| held == model.bytes);
+        if same {
+            placed.same.push((path, model.bytes));
+        } else {
+            placed.new.push((path, model.bytes));
+        }
+    }
+    let wanted: Vec<&Path> = placed.new.iter().map(|(path, _)| path.as_path()).collect();
+    check_free(request, &wanted, None)?;
+    for path in &wanted {
+        check_source(path, std::iter::once(source))?;
+    }
+    placed.folder = (!placed.new.is_empty()).then_some(folder);
+    Ok(placed)
+}
+
+/// Makes the folder when it is not there, and says which one it made.
+fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
+    let Some(folder) = folder.filter(|folder| !folder.is_dir()) else {
+        return Ok(None);
+    };
+    std::fs::create_dir(folder).map_err(|e| format!("cannot write {}: {e}", folder.display()))?;
+    Ok(Some(folder))
+}
+
+/// The limits of the neutral document for one target. A neutral file must be readable again, so
+/// it holds only the 3D models that fit in the default limits. For a KiCad board the document
+/// between is never written, so it takes all the models that the writer can.
+fn limits(target: Target) -> Budget {
+    let mut budget = Budget::default();
+    if target == Target::Kicad {
+        budget.max_string_bytes = 48 << 20;
+        budget.max_input_bytes = 384 << 20;
+    }
+    budget
 }
 
 /// What a target's writer gave.
@@ -298,6 +378,8 @@ struct Encoded {
     bytes: Vec<u8>,
     /// The KiCad project file, when it holds something of the board.
     project: Option<Vec<u8>>,
+    /// The model files that a KiCad board links.
+    models: Vec<ModelFile>,
     /// Every note, those the document already carries included.
     notes: Vec<Note>,
 }
@@ -307,12 +389,13 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
     let budget = Budget::default();
     match target {
         Target::Kicad => {
-            let (board, beside) = match project {
+            let (board, beside, models) = match project {
                 Some(path) => encode_with_project(document, path, &budget)?,
-                None => (
-                    dutchman_board_format_kicad::encode(document, &budget, false)?,
-                    None,
-                ),
+                None => {
+                    let (board, models) =
+                        dutchman_board_format_kicad::encode_with_models(document, &budget, false)?;
+                    (board, None, models)
+                }
             };
             let mut notes = document.notes.clone();
             let project = match beside {
@@ -332,6 +415,7 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
             Ok(Encoded {
                 bytes: board.bytes,
                 project,
+                models,
                 notes,
             })
         }
@@ -341,6 +425,7 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
             Ok(Encoded {
                 bytes: written.bytes,
                 project: None,
+                models: Vec::new(),
                 notes: written.notes,
             })
         }
@@ -349,13 +434,15 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
             Ok(Encoded {
                 bytes: written.bytes,
                 project: None,
+                models: Vec::new(),
                 notes: document.notes.clone(),
             })
         }
     }
 }
 
-/// The board, and the project file for `path` unless it would say no more than its own name.
+/// The board, the project file for `path` unless it would say no more than its own name, and the
+/// model files.
 fn encode_with_project(
     document: &Document,
     path: &Path,
@@ -364,12 +451,14 @@ fn encode_with_project(
     (
         dutchman_board_format_kicad::Encoded,
         Option<dutchman_board_format_kicad::Encoded>,
+        Vec<ModelFile>,
     ),
     Refusal,
 > {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let (board, project) =
-        dutchman_board_format_kicad::encode_with_project(document, &name, budget, false)?;
+    let (board, project, models) = dutchman_board_format_kicad::encode_with_project_and_models(
+        document, &name, budget, false,
+    )?;
     let keys: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&project.bytes)
         .map_err(|_| {
         Refusal::new(
@@ -379,7 +468,7 @@ fn encode_with_project(
         )
     })?;
     let says_more = keys.keys().any(|key| key != "meta");
-    Ok((board, says_more.then_some(project)))
+    Ok((board, says_more.then_some(project), models))
 }
 
 // ---- files -----------------------------------------------------------------------------

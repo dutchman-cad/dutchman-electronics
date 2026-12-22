@@ -585,3 +585,60 @@ fn an_unread_kicad_version_gives_no_empty_board() {
     assert!(said.contains("20171130"), "{said}");
     assert_eq!(scratch.files(), ["old.kicad_pcb"]);
 }
+
+/// The one file in the folder of the models.
+fn the_model(folder: &Path) -> PathBuf {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    files.remove(0)
+}
+
+#[test]
+fn a_parts_model_is_written_beside_the_kicad_board_and_no_other_file_is_replaced() {
+    let scratch = Scratch::new("models");
+    let out = scratch.0.join("m.kicad_pcb");
+    let board = altium("one-step-resistor.PcbDoc");
+    let done = convert(&board, "kicad", &out, &[]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    let model = the_model(&scratch.0.join("3dmodels"));
+    let read = altium_pcbdoc::Altium
+        .read(&std::fs::read(&board).unwrap())
+        .unwrap();
+    let held = std::fs::read(&model).unwrap();
+    assert_eq!(held, read.models[0].step);
+    let name = model.file_name().unwrap().to_str().unwrap();
+    let link = format!("(model \"${{KIPRJMOD}}/3dmodels/{name}\"");
+    assert!(std::fs::read_to_string(&out).unwrap().contains(&link));
+    assert!(text(&done.stdout).contains(name));
+
+    // A model that is there with the same bytes stays, also for a second board.
+    let second = scratch.0.join("n.kicad_pcb");
+    let done = convert(&board, "kicad", &second, &[]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert!(!text(&done.stdout).contains(name));
+
+    // Another file under its name is not replaced, and nothing else is written.
+    std::fs::write(&model, b"mine").unwrap();
+    let third = scratch.0.join("o.kicad_pcb");
+    let done = convert(&board, "kicad", &third, &[]);
+    assert_eq!(done.status.code(), Some(1));
+    assert!(text(&done.stderr).contains("--force"));
+    assert_eq!(std::fs::read(&model).unwrap(), b"mine");
+    assert!(!third.exists());
+    let done = convert(&board, "kicad", &third, &["--force"]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(std::fs::read(&model).unwrap(), held);
+}
+
+#[test]
+fn a_file_where_the_models_folder_goes_stops_the_conversion() {
+    let scratch = Scratch::new("folder");
+    std::fs::write(scratch.0.join("3dmodels"), b"mine").unwrap();
+    let out = scratch.0.join("m.kicad_pcb");
+    let done = convert(&altium("one-step-resistor.PcbDoc"), "kicad", &out, &[]);
+    assert_eq!(done.status.code(), Some(1));
+    assert_eq!(scratch.files(), ["3dmodels"]);
+}

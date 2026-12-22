@@ -9,11 +9,15 @@ mod distances;
 mod fit;
 mod losses;
 mod mask_settings;
+mod models;
 mod pad_shapes;
 mod project;
 mod sizes;
 mod unused_layers;
-pub use project::{combine_notes, encode_project, encode_with_project};
+pub use models::{ModelFile, MODEL_FOLDER};
+pub use project::{
+    combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
+};
 
 /// A staged artifact and the additional encode losses.
 #[derive(Debug)]
@@ -609,10 +613,14 @@ fn vias(
 
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
-    board: &dutchman_board_model::Board,
+    (document, board): (&Document, &dutchman_board_model::Board),
     layers: &pad_shapes::Layers,
     growth: &mut Growth,
-    (annotations, variants): (&mut annotations::Writer, &fit::Variants),
+    (annotations, variants, models): (
+        &mut annotations::Writer,
+        &fit::Variants,
+        &mut models::Models,
+    ),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -655,6 +663,7 @@ fn footprints(
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
         variants.footprint(id, component, budget, output)?;
+        models.part(document, component, growth, output, notes, &field)?;
         output.push_str(")\n");
         growth.check(output, notes)?;
     }
@@ -663,16 +672,30 @@ fn footprints(
 
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
 /// No project file ([`encode_project`] returns it), resource loading, or destination I/O is performed.
+///
+/// The board alone has no 3D models: when its parts have some, one note counts them. Use
+/// [`encode_with_models`] to get the model files too.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
-    write_board(document, budget, strict).map(|(encoded, _)| encoded)
+    write_board(document, budget, strict, false).map(|(encoded, _, _)| encoded)
 }
 
-/// The board, and the smallest objects in it.
+/// The board of [`encode`] with its parts' 3D models, and the STEP files it links. The caller
+/// writes each file at its path, which starts at the folder of the board.
+pub fn encode_with_models(
+    document: &Document,
+    budget: &Budget,
+    strict: bool,
+) -> Result<(Encoded, Vec<ModelFile>), Refusal> {
+    write_board(document, budget, strict, true).map(|(encoded, _, files)| (encoded, files))
+}
+
+/// The board, the smallest objects in it, and with `with_models` the model files it links.
 fn write_board(
     document: &Document,
     budget: &Budget,
     strict: bool,
-) -> Result<(Encoded, sizes::Sizes), Refusal> {
+    with_models: bool,
+) -> Result<(Encoded, sizes::Sizes, Vec<ModelFile>), Refusal> {
     let checked = check(document, budget)?;
     if !checked.findings.is_empty() {
         return Err(Refusal::new(
@@ -710,6 +733,8 @@ fn write_board(
                     | "notes"
                     | "project"
                     | "extensions"
+                    // The models account for every resource.
+                    | "resources"
             ) && meaningful(v)
             {
                 dropped(&mut notes, &format!("/{key}"));
@@ -808,11 +833,12 @@ fn write_board(
         &format!("/boards/{id}"),
     )?;
     let mut annotations = annotations::Writer::new(board, &copper, budget, format!("/boards/{id}"));
+    let mut models = models::Models::new(with_models);
     footprints(
-        board,
+        (document, board),
         &layers,
         &mut growth,
-        (&mut annotations, &variants),
+        (&mut annotations, &variants, &mut models),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -897,6 +923,7 @@ fn write_board(
         }
         growth.check(&output, &notes)?;
     }
+    let files = models.finish(document, &mut growth, &output, &mut notes)?;
     if strict
         && (notes
             .iter()
@@ -911,5 +938,5 @@ fn write_board(
         bytes: output.into_bytes(),
         notes,
     };
-    Ok((encoded, growth.sizes))
+    Ok((encoded, growth.sizes, files))
 }

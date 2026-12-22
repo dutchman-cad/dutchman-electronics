@@ -67,6 +67,7 @@ name = "board-neutral"
 version = "0.4.0"
 dependencies = [
  "altium-pcbdoc",
+ "base64",
  "board-model",
  "board-text",
  "cfb",
@@ -79,6 +80,7 @@ dependencies = [
  "geo",
  "kicad-pcb",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -238,6 +240,7 @@ dependencies = [
 name = "dutchman-board-format-kicad"
 version = "0.4.0"
 dependencies = [
+ "base64",
  "dutchman-board-core",
  "dutchman-board-model",
  "serde_json",
