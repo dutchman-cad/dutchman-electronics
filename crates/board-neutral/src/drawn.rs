@@ -3,7 +3,7 @@
 //! Each drawing repeats the hole. The document has one pad with one drill, and that pad has the
 //! shape that each layer draws.
 use board_model as b;
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 /// The drawings that belong together, by their index in [`b::Board::copper`].
 pub(crate) struct Drawings<'a> {
@@ -25,8 +25,8 @@ impl<'a> Drawings<'a> {
             let at = *pads.entry(key).or_insert(i);
             let on_layers: &mut BTreeMap<_, _> = first.entry(at).or_default();
             // A second drawing on one layer is a pad of its own.
-            if !on_layers.contains_key(&layer) {
-                on_layers.insert(layer, item);
+            if let Entry::Vacant(place) = on_layers.entry(layer) {
+                place.insert(item);
                 if at != i {
                     later.insert(i, at);
                 }
