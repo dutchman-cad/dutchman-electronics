@@ -104,12 +104,11 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, ownership, and visibility |
-| Silk graphics | Straight path runs, axis-aligned rectangular areas, complete circles, and circular arcs as chords | Other curves, area holes, the fill of other areas, stroke styles other than solid, and ownership |
+| Silk graphics | Straight path runs, rectangular areas at any turn, complete circles, and circular arcs as chords | Other curves, areas with holes, the fill of other areas, stroke styles other than solid, and ownership |
 
 We preserve a single straight silk segment as a line for compatibility. Longer
 straight paths become individual path runs so disconnected segments never gain
-invented joins. Rectangles are recognized only as four axis-aligned corners;
-other areas remain outside the envelope. Footprint-local annotations remain
+invented joins. [Filled silkscreen areas](#filled-silkscreen-areas) says which areas are written. Footprint-local annotations remain
 outside the envelope and receive encode notes. A drawing that is written with its
 ink gets no note of its own.
 A pad with a number carries it in `port_hints`, with or without a net, as tscircuit's own
@@ -258,6 +257,7 @@ has each of these pad shapes.
 | Plated pad of any other shape, with a round hole or a slot | `hole_with_polygon_pad`. The outline is given from the hole, so its offset is zero. Arcs become chords, sagitta at most 0.0001 mm, with a `geometry.approximated` note. Contours that overlap become one outline |
 | Silkscreen circle, also when it is drawn as arcs that go round once | `pcb_silkscreen_circle` |
 | Other silkscreen arcs | `pcb_silkscreen_path` with chords, sagitta at most 0.0001 mm, and a `geometry.approximated` note |
+| Rectangular silkscreen area at any turn | `pcb_silkscreen_rect`, with `ccw_rotation` when it is not upright |
 
 **Surface pads on several layers.** A `pcb_smtpad` lies on one layer, which may be the face its part is
 not on. A pad without a hole and with copper on several layers becomes one element for each. The first
@@ -277,7 +277,7 @@ compiled board `feature-sweep`. The paste margin is added to each side of the pa
 | Polygon with a margin of zero | `polygon` |
 | Rounded rectangle, polygon with another margin, margin given as a ratio, or an opening of its own shape | None, with a note at the pad's `paste` |
 
-A margin that leaves nothing of the pad gives no paste and no note. When the document does not say
+A margin that leaves nothing of the pad gives no paste and no note, whatever the shape of the pad. When the document does not say
 whether a pad gets paste, we write no paste element, and there is no note, because nothing is lost.
 
 When only some of the copper layers of such a pad can be written, each of the others has a note at
@@ -312,6 +312,39 @@ chords are exact. We leave out such slivers and such gaps.
 Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/surface_pads.rs` draw each row.
 `crates/dutchman-electronics/tests/neutral_tscircuit_surface_pads.rs` writes our own KiCad boards
 `pad-shapes`, `pad-arcs`, and `copper-rule-ring-w0.2-d0`, and reads their pads back.
+
+## Filled silkscreen areas
+
+Two of the vendored silkscreen elements can say that they are filled.
+
+| Element | What it can say |
+|---|---|
+| `pcb_silkscreen_rect` | Documented: `src/pcb/pcb_silkscreen_rect.ts` line 20, `is_filled: z.boolean().default(true).optional(),`, line 21, `has_stroke: z.boolean().optional(),`, and line 23, `ccw_rotation: z.number().optional(),` |
+| `pcb_silkscreen_circle` | Documented: `src/pcb/pcb_silkscreen_circle.ts` line 25, `is_filled: z.boolean().optional(),`. It has no `has_stroke` |
+| `pcb_silkscreen_path` | Documented: `src/pcb/pcb_silkscreen_path.ts` line 18, `route: z.array(point),`, and line 19, `stroke_width: length,`. It has no field for a fill |
+
+So this is what we write:
+
+| Area | What we write | The note |
+|---|---|---|
+| Filled circle or rectangle | The element with `is_filled` set to true | None |
+| Filled and stroked rectangle | The same, with `has_stroke` set to true and the width of the stroke | None |
+| Filled and stroked circle | The filled circle | At `stroke` |
+| Filled and stroked area of another shape | Its strokes | At `filled` |
+| Filled area of another shape, without a stroke | Nothing | At the drawing |
+| Stroked area that does not say whether it is filled | Its strokes | At `filled` |
+| Area with holes | Nothing | At the drawing |
+
+We do not draw the edge of a filled area in place of its fill. An edge needs a stroke width, and the
+drawing states none, so every width would be our invention. A width of zero is no way out either:
+our own reader leaves such a line out.
+
+When a drawing has an arc that would need more than 50,000 chords, only that arc is left out, with a
+note at its place in the drawing, such as `geometry/path/1`.
+
+`crates/dutchman-electronics/tests/neutral_tscircuit_silk.rs` writes our own Altium board
+`overlay-region-fill` and our own KiCad board `k10-silk-filled`, and reads the areas and strokes back
+within 0.001 mm. It also checks the paste sizes of our board `paste`.
 
 ## Plated pads that no element holds
 
@@ -374,6 +407,19 @@ of [the reader notes](../tscircuit.md).
 A margin that comes from a rule of the board is written like one of the pad's own. Where it came from
 gets no note, because the opening is the same.
 
+**Mask openings that are drawn.** A board can also have openings in its solder mask that are drawn as
+areas and belong to no pad. No vendored element holds one, so each gets a note at the drawing. The
+elements there say only how the mask treats copper or a hole:
+
+- Documented: `src/pcb/pcb_smtpad.ts` lines 20 and 21, `is_covered_with_solder_mask: z.boolean().optional(),`
+  and `soldermask_margin: z.number().optional(),`. `pcb_plated_hole.ts` and `pcb_hole.ts` have the same two.
+- Documented: `src/pcb/pcb_via.ts` line 36, `tented_on_top: z.boolean().optional(),`.
+- Documented: `src/pcb/pcb_copper_pour.ts` line 16, `covered_with_solder_mask: z.boolean().optional().default(true),`.
+  It opens the mask over a whole copper area, and an opening elsewhere, or of another shape, has no copper
+  area of its own.
+
+A copper area or a pad in place of the opening would add copper that the board does not have.
+
 ## What a note names
 
 A loss note stands at the smallest thing that was lost. When an object is written whole, it has none.
@@ -383,7 +429,7 @@ A loss note stands at the smallest thing that was lost. When an object is writte
 | Via or pad | It is not written at all: at its own path |
 | Its padstack | A layer is drawn that the element does not list, whose copper differs from what is written, or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
 | Its drill | The source gives a plating thickness, a backdrill, or what the size means. A surface pad has no drill, so it has no such note |
-| Drawing | It is not on a silkscreen layer, a piece of it is not written, or its ink is not kept: an area that is both filled and stroked, or that does not say whether it is filled. A dashed or dotted stroke has its note at `stroke/style` |
+| Drawing | It is not written at all, for example because it is not on a silkscreen layer: at its own path. When only a part of it is lost, the note is at that part: a piece, `filled`, or `stroke`, as [the table of areas](#filled-silkscreen-areas) says. A dashed or dotted stroke has its note at `stroke/style` |
 | Component | Always for its package size and kind. For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |
 
 An outer layer that the padstack of a through via or pad does not mention is still listed, because the

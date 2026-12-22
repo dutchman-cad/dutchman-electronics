@@ -181,6 +181,10 @@ pub(super) fn paste(
             let (width, height) = both(*width, *height)?;
             json!({"shape":"rotated_pill","width":width,"height":height,"radius":width.min(height)/2.0,"ccw_rotation":face.angle})
         }
+        // Paste that shrinks to nothing is no loss, whatever the corners are.
+        Shape::RoundedRectangle { width, height, .. } if both(*width, *height).is_none() => {
+            return None;
+        }
         _ if grown == 0.0 && pad.get("shape") == Some(&json!("polygon")) => {
             json!({"shape":"polygon","points":pad.get("points")})
         }

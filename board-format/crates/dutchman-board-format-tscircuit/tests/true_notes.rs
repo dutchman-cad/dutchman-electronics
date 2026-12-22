@@ -546,13 +546,47 @@ fn a_drawing_that_is_written_whole_has_no_note() {
     }
     assert_eq!(noted(&notes, "/boards/b/graphics"), [""; 0]);
 
-    // Filled, and without a stroke.
+    // Filled, without a stroke and with one.
+    for stroke in [false, true] {
+        let (elements, notes) = written(|board| {
+            let rect = &mut board["graphics"]["rect"];
+            rect["filled"] = json!(true);
+            if !stroke {
+                rect.as_object_mut().unwrap().remove("stroke");
+            }
+        });
+        let rect = only(&elements, "pcb_silkscreen_rect");
+        assert_eq!(rect["is_filled"], true);
+        assert_eq!(rect["has_stroke"], stroke);
+        near(&rect["stroke_width"], if stroke { 0.1 } else { 0.0 });
+        assert!(rect.get("ccw_rotation").is_none());
+        assert_eq!(noted(&notes, "/boards/b/graphics"), [""; 0]);
+    }
+}
+
+/// A closed outline of straight edges.
+fn outline(corners: &[[f64; 2]]) -> Value {
+    let next = corners.iter().cycle().skip(1);
+    json!({"type":"area","region":{"outer":
+        corners.iter().zip(next).map(|(a, b)| line(*a, *b)).collect::<Vec<_>>()}})
+}
+
+#[test]
+fn a_turned_rectangle_is_written_whole() {
+    // 6 x 4 mm at (35, 21), turned by 30 degrees, as on our board `overlay-region-fill`.
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let corners = [[-3.0, -2.0], [3.0, -2.0], [3.0, 2.0], [-3.0, 2.0]]
+        .map(|[x, y]: [f64; 2]| [35.0 + x * cos - y * sin, 21.0 + x * sin + y * cos]);
     let (elements, notes) = written(|board| {
-        let rect = &mut board["graphics"]["rect"];
-        rect["filled"] = json!(true);
-        rect.as_object_mut().unwrap().remove("stroke");
+        board["graphics"] =
+            json!({"g":{"layer":"silk","geometry":outline(&corners),"filled":true}});
     });
     let rect = only(&elements, "pcb_silkscreen_rect");
+    near(&rect["center"]["x"], 35.0);
+    near(&rect["center"]["y"], 21.0);
+    near(&rect["width"], 6.0);
+    near(&rect["height"], 4.0);
+    near(&rect["ccw_rotation"], 30.0);
     assert_eq!(rect["is_filled"], true);
     assert_eq!(rect["has_stroke"], false);
     assert_eq!(noted(&notes, "/boards/b/graphics"), [""; 0]);
@@ -561,9 +595,7 @@ fn a_drawing_that_is_written_whole_has_no_note() {
 #[test]
 fn a_drawing_keeps_the_note_of_what_it_lost() {
     type Change = fn(&mut Value);
-    let triangle = json!({"type":"area","region":{"outer":[
-        line([0.0, 0.0], [2.0, 0.0]), line([2.0, 0.0], [0.0, 2.0]), line([0.0, 2.0], [0.0, 0.0])]}});
-    let cases: [(&str, Change, &str); 6] = [
+    let cases: [(&str, Change, &str); 7] = [
         // Nothing says dashed.
         (
             "line",
@@ -573,15 +605,24 @@ fn a_drawing_keeps_the_note_of_what_it_lost() {
         ("line", |g| g["name"] = json!("frame"), "/line/name"),
         // Not a silkscreen layer.
         ("line", |g| g["layer"] = json!("mask_top"), "/line"),
-        // Neither says whether the inside has ink.
+        // The edge is written, but nothing says whether the inside has ink.
         (
             "rect",
             |g| {
                 g.as_object_mut().unwrap().remove("filled");
             },
+            "/rect/filled",
+        ),
+        // Nothing says that the edge of a filled circle has a stroke as well.
+        ("circle", |g| g["filled"] = json!(true), "/circle/stroke"),
+        // Without a fill and a stroke, nothing says that it has ink.
+        (
+            "rect",
+            |g| {
+                g.as_object_mut().unwrap().remove("stroke");
+            },
             "/rect",
         ),
-        ("rect", |g| g["filled"] = json!(true), "/rect"),
         (
             "line",
             |g| {
@@ -594,13 +635,49 @@ fn a_drawing_keeps_the_note_of_what_it_lost() {
         let (_, notes) = written(|board| change(&mut board["graphics"][id]));
         assert_eq!(noted(&notes, "/boards/b/graphics"), [path]);
     }
-    // Only the edge of a filled triangle can be written.
-    let (elements, notes) = written(|board| {
-        board["graphics"] = json!({"g":{"layer":"silk","geometry":triangle,"filled":true}});
-    });
-    let edges = elements
+}
+
+/// Counts the elements of a drawing `g` on the silkscreen, and lists its notes.
+fn drawn(graphic: &Value) -> (usize, Vec<String>) {
+    let (elements, notes) = written(|board| board["graphics"] = json!({"g": graphic}));
+    let count = elements
         .iter()
-        .filter(|e| e["type"] == "pcb_silkscreen_path");
-    assert_eq!(edges.count(), 3);
-    assert_eq!(noted(&notes, "/boards/b/graphics"), ["/g"]);
+        .filter(|e| {
+            let kind = e["type"].as_str().unwrap();
+            kind.starts_with("pcb_silkscreen_") && kind != "pcb_silkscreen_text"
+        })
+        .count();
+    let paths = noted(&notes, "/boards/b/graphics/g");
+    (count, paths)
+}
+
+#[test]
+fn a_filled_shape_is_written_only_when_an_element_says_filled() {
+    let triangle = outline(&[[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]]);
+    let trapezoid = outline(&[[5.0, 18.0], [15.0, 18.0], [13.0, 25.0], [7.0, 25.0]]);
+    for shape in [&triangle, &trapezoid] {
+        // Its edge alone would need a stroke width that the drawing does not state.
+        let filled = json!({"layer":"silk","geometry":shape,"filled":true});
+        assert_eq!(drawn(&filled), (0, vec![String::new()]));
+        // A stroked edge is written as it is, and only the fill is lost.
+        let edge = json!({"layer":"silk","geometry":shape,"stroke":{"width":0.2},"filled":false});
+        let count = shape["region"]["outer"].as_array().unwrap().len();
+        assert_eq!(drawn(&edge), (count, vec![]));
+        let mut both = edge;
+        both["filled"] = json!(true);
+        assert_eq!(drawn(&both), (count, vec!["/filled".to_string()]));
+    }
+}
+
+#[test]
+fn a_drawing_with_one_arc_too_many_names_that_arc() {
+    // At a radius of 100 m, 330 degrees need 64,395 chords, and one arc may have 50,000.
+    let arc = json!({"curve":{"type":"arc","center":{"x":0.0,"y":0.0},"radius":1e5,
+        "start_angle":0.0,"sweep":330.0}});
+    let mut path = json!({"layer":"silk","stroke":{"width":0.2},"filled":false,
+        "geometry":{"type":"path","path":[line([0.0, 0.0], [1e5, 0.0]), arc]}});
+    assert_eq!(drawn(&path), (1, vec!["/geometry/path/1".to_string()]));
+    // Without the line, nothing is written.
+    path["geometry"]["path"].as_array_mut().unwrap().remove(0);
+    assert_eq!(drawn(&path), (0, vec![String::new()]));
 }

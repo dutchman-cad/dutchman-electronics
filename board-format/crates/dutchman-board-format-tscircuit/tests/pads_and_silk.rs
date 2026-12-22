@@ -383,6 +383,10 @@ fn paste_is_written_in_the_shapes_we_have_seen() {
     );
     let rounded =
         json!({"type": "rounded_rectangle", "width": 2, "height": 1, "corner_radius": 0.2});
+    // Nothing is left of the rounded pad either, so nothing is lost.
+    let (elements, notes) = write(rounded.clone(), -0.5);
+    assert!(paste(&elements, "b/c/pads/p").is_none());
+    assert!(!noted(&notes, "target.feature_dropped", &lost));
     for (copper, margin) in [(triangle, 0.1), (rounded, 0.0)] {
         let (elements, notes) = write(copper, margin);
         assert!(surface_pad(&elements, "b/c/pads/p").is_some());
