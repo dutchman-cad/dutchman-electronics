@@ -493,7 +493,7 @@ impl Writer<'_> {
 const BRIDGED: &str =
     "Holes join the outer contour through zero-width bridges; the covered area is exact";
 
-fn points(ring: &[Point]) -> String {
+pub(super) fn points(ring: &[Point]) -> String {
     let mut out = String::from("(pts");
     for p in ring {
         out.push_str(&format!(" (xy {})", point(*p)));
@@ -509,7 +509,7 @@ fn near(a: Point, b: Point, tolerance: f64) -> bool {
 // ----- plain copper -----
 
 /// A region without holes as an unfinished `gr_circle` or `gr_poly`: exact, or nothing.
-fn filled_graphic(region: &Region) -> Option<String> {
+pub(super) fn filled_graphic(region: &Region) -> Option<String> {
     if !region.holes.is_empty() || region.fill_rule.is_some() {
         return None;
     }
@@ -591,7 +591,7 @@ fn corners(path: &[CurveUse]) -> Option<Vec<Point>> {
 /// The region as one closed ring. Each hole is reached by a zero-width bridge from its leftmost
 /// corner to the nearest contour on its left, the form KiCad saves its own fills in. `None` when
 /// a contour is not made of lines, has a fill rule, or touches or crosses another contour.
-fn ring(region: &Region, meter: &mut WorkMeter) -> Result<Option<Vec<Point>>, Refusal> {
+pub(super) fn ring(region: &Region, meter: &mut WorkMeter) -> Result<Option<Vec<Point>>, Refusal> {
     if region.fill_rule.is_some() {
         return Ok(None);
     }
