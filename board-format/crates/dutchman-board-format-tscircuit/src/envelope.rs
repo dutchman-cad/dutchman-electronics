@@ -22,7 +22,7 @@ fn lost(
 }
 
 /// `a`, `a and b`, or `a, b, and c`.
-fn listed(items: &[String]) -> String {
+pub(super) fn listed(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [only] => only.clone(),
@@ -451,7 +451,8 @@ fn layers(
     for (id, layer) in &board.layers {
         // A copper layer that the stack does not have is not part of the board. When it has
         // copper, its own note says so.
-        if copper.is_outside(id) {
+        // The layers below `inner8` share one note at the start of the report.
+        if copper.is_outside(id) || copper.is_beyond(id) {
             continue;
         }
         let path = format!("{path}/layers/{id}");
@@ -466,10 +467,8 @@ fn layers(
         };
         if !held {
             let why = match layer.kind {
-                LayerKind::Copper if layer.side == Side::None => {
-                    "which side of the board it is on is not known"
-                }
-                LayerKind::Copper => "Circuit JSON names no inner layer after inner8",
+                // Every other copper layer with a side is held, or has its note elsewhere.
+                LayerKind::Copper => "which side of the board it is on is not known",
                 LayerKind::Silkscreen | LayerKind::SolderMask | LayerKind::Paste => {
                     "it is on neither the top nor the bottom"
                 }

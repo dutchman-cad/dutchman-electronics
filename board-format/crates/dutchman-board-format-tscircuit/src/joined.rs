@@ -107,7 +107,9 @@ impl<'a> Joined<'a> {
             return Ok(Vec::new());
         };
         let none = |id: &str| padstack.layers.get(id) == Some(&LayerShape::NoCopper);
-        if bottom && !copper.inner().all(|(id, _)| none(id)) {
+        let mut inner = copper.inner().map(|(id, _)| id);
+        let mut beyond = copper.beyond().iter();
+        if bottom && !(inner.all(none) && beyond.all(|id| none(id))) {
             return Ok(Vec::new());
         }
         let mut found = Vec::new();

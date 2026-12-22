@@ -1,5 +1,6 @@
 //! Copper layer names, copper pours, and unplated holes, from the vendored `layer_ref.ts`,
 //! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
+use super::beyond::{Lost, Tally};
 use super::growth::Growth;
 use super::{
     extras, full_circle, loss, mask, one_turn, polygon, serialized, side, transform, SAME_POINT,
@@ -32,6 +33,9 @@ pub(super) struct Copper<'a> {
     by_id: BTreeMap<&'a str, &'static str>,
     /// Every copper layer ID from the top down; empty when the strata do not give the order.
     order: Vec<&'a str>,
+    /// The inner copper layers of the stack below `inner8`, from the top down. The target has no
+    /// name for them.
+    beyond: Vec<&'a str>,
     /// The inner copper layers that the stack does not have, with the number of objects on each.
     outside: BTreeMap<&'a str, u64>,
 }
@@ -60,12 +64,14 @@ impl<'a> Copper<'a> {
             })
             .collect();
         let mut order = Vec::new();
+        let mut beyond = Vec::new();
         if let [(_, Side::Top), inner @ .., (_, Side::Bottom)] = stack.as_slice() {
             let listed: BTreeSet<&str> = inner.iter().map(|(id, _)| *id).collect();
             let internal = inner.iter().all(|(_, side)| *side == Side::Internal);
             if internal && listed.len() == inner.len() {
                 names.extend(inner.iter().map(|(id, _)| *id).zip(INNER));
                 order = stack.iter().map(|(id, _)| *id).collect();
+                beyond = inner.iter().skip(INNER.len()).map(|(id, _)| *id).collect();
             }
         }
         let by_id = names.iter().copied().collect();
@@ -79,6 +85,7 @@ impl<'a> Copper<'a> {
             names,
             by_id,
             order,
+            beyond,
             outside,
         }
     }
@@ -86,6 +93,16 @@ impl<'a> Copper<'a> {
     /// Whether this copper layer has a name in the target.
     pub(super) fn is_listed(&self, id: &str) -> bool {
         self.by_id.contains_key(id)
+    }
+
+    /// Whether this is an inner copper layer of the stack that the target cannot name.
+    pub(super) fn is_beyond(&self, id: &str) -> bool {
+        self.beyond.contains(&id)
+    }
+
+    /// The inner copper layers of the stack that the target cannot name, from the top down.
+    pub(super) fn beyond(&self) -> &[&'a str] {
+        &self.beyond
     }
 
     /// Whether the strata give the order of the copper layers.
@@ -139,23 +156,22 @@ impl<'a> Copper<'a> {
         }
     }
 
-    /// The copper layers from `start` down to `end` with their names, and whether they are the
-    /// whole stack. `None` when the order or a name in between is unknown, or `end` is not below
-    /// `start`.
+    /// The named copper layers from `start` down to `end`, and whether that is the whole stack.
+    /// `None` when the order or the name of an end is unknown, or `end` is not below `start`. A
+    /// layer in between without a name is not in the list.
     pub(super) fn between(&self, start: &str, end: &str) -> Option<(Vec<Named<'a>>, bool)> {
         let place = |id: &str| self.order.iter().position(|l| *l == id);
         let (from, to) = (place(start)?, place(end)?);
-        if from >= to {
+        if from >= to || !self.is_listed(start) || !self.is_listed(end) {
             return None;
         }
-        let layers: Option<Vec<_>> = self
+        let layers: Vec<_> = self
             .order
             .get(from..=to)?
             .iter()
-            .map(|id| self.by_id.get_key_value(id).map(|(l, n)| (*l, *n)))
+            .filter_map(|id| self.by_id.get_key_value(id).map(|(l, n)| (*l, *n)))
             .collect();
-        let layers = layers?;
-        let whole = layers.len() == self.order.len();
+        let whole = from == 0 && to.checked_add(1) == Some(self.order.len());
         Some((layers, whole))
     }
 
@@ -194,6 +210,10 @@ impl<'a> Copper<'a> {
         notes: &mut Vec<Note>,
     ) {
         for (id, drawn) in &padstack.layers {
+            // The layers the target cannot name have their own notes.
+            if self.is_beyond(id) {
+                continue;
+            }
             let LayerShape::Shape {
                 shape,
                 offset,
@@ -277,10 +297,13 @@ impl<'a> Copper<'a> {
         outer.sort_by_key(|name| *name == "bottom");
         // The model does not say whether a bottom-side part mirrors its inner layers, so they
         // are listed only when that makes no difference.
-        let same = inner
+        // Every inner layer of the stack counts for that, also one the target cannot name.
+        let drawn: Vec<bool> = inner
             .iter()
-            .zip(inner.iter().rev())
-            .all(|(a, b)| a.1 == b.1);
+            .map(|(_, on)| *on)
+            .chain(self.beyond.iter().map(|id| has(padstack.layers.get(*id))))
+            .collect();
+        let same = drawn.iter().eq(drawn.iter().rev());
         if !bottom || same {
             let listed = |(name, on): &&(&'static str, bool)| *on || joined.contains(name);
             outer.extend(inner.iter().filter(listed).map(|(name, _)| *name));
@@ -546,13 +569,13 @@ pub(super) fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
 }
 
 /// Writes copper regions, and the saved fills of zones that are current, as pours.
-pub(super) fn pours(
-    copper: &Copper,
+pub(super) fn pours<'a>(
+    copper: &Copper<'a>,
     bid: &str,
+    tally: &mut Tally<'a>,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
-    work: &mut WorkMeter,
-    growth: &mut Growth,
+    (work, growth): (&mut WorkMeter, &mut Growth),
 ) -> Result<(), Refusal> {
     let mut write = |region: &Region,
                      id: String,
@@ -603,6 +626,10 @@ pub(super) fn pours(
     };
     for (id, c) in &copper.board.copper_regions {
         let path = format!("/boards/{bid}/copper_regions/{id}");
+        if copper.is_beyond(&c.layer) {
+            tally.add(Lost::Area, path, Some(&c.net));
+            continue;
+        }
         for (i, region) in c.regions.iter().enumerate() {
             if !write(
                 region,
@@ -634,6 +661,10 @@ pub(super) fn pours(
             for layer in &zone.layers {
                 growth.report(notes)?;
                 let place = format!("{path}/fill/regions/{layer}");
+                if copper.is_beyond(layer) {
+                    tally.add(Lost::Area, place, Some(&zone.net));
+                    continue;
+                }
                 let Some(regions) = fill.regions.get(layer) else {
                     loss(notes, &place);
                     continue;
@@ -648,6 +679,10 @@ pub(super) fn pours(
                     }
                 }
             }
+        }
+        let beyond = |layer: &String| copper.is_beyond(layer);
+        if !written && current.is_some() && zone.layers.iter().all(beyond) {
+            continue;
         }
         if !written {
             loss(notes, &path);

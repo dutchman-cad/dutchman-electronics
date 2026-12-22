@@ -147,7 +147,7 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |
-| Inner copper | `inner1` to `inner8`, from the top down | Inner layers past the eighth, inner layers whose order is unknown, and inner layers that are not in the stack |
+| Inner copper | `inner1` to `inner8`, from the top down | [Inner layers past the eighth](#more-than-eight-inner-layers), inner layers whose order is unknown, and inner layers that are not in the stack |
 | Unplated round hole or slot | `circle`, `pill`, or `rotated_pill` | |
 | Unplated square hole, or a custom upright rectangle | `rect` | Squares and rectangles not turned by a multiple of 90 degrees: `rect` has no rotation |
 | Custom hole that is one full circle | `circle` | Every other custom profile |
@@ -240,6 +240,40 @@ lengths in the plane of the board, and the neutral component states no height.
 Our reader takes `display_value` as the part's value, or else `display_resistance` or
 `display_capacitance`.
 
+## More than eight inner layers
+
+The definitions name eight inner layers. Documented:
+[`layer_ref.ts`](../../third_party/circuit-json/src/pcb/properties/layer_ref.ts) lists
+`"inner8",` as the last entry of `all_layers`. So the file holds at most ten copper layers: `top`,
+`inner1` to `inner8`, and `bottom`. On a board with more, the inner layers below the eighth are
+left out. Nothing moves from them to another layer.
+
+One `target.feature_dropped` note comes before the other notes of the writer. It gives the number
+of copper layers, names the layers that are left out, and has their paths. `num_layers` still
+counts all copper layers of the stack, so `bottom` stays below all of them. Our reader then also
+makes the layers past `inner8`, which hold nothing.
+
+| Object | What the file holds |
+|---|---|
+| Track, copper region, or saved zone fill on such a layer | Nothing |
+| Surface pad with copper on such a layer only | Nothing, and no port |
+| Surface pad with copper on other layers too | Its copper on those |
+| Through via or plated pad | The hole and the copper on the named layers. A shape of a lost layer does not choose its diameter or outline when a named layer has one |
+| Blind, buried, or micro via with an end on such a layer | Nothing: the file cannot name its span |
+| Blind via whose two ends have names, such as `inner8` to `bottom` | The via with that span. `layers` lists the named layers only |
+
+The report does not grow with the number of objects: there is one note for each kind of loss,
+with the number of objects and the first ten of their paths. One more note names the first ten
+nets that lose copper this way, and counts the rest. Those nets may not join all their pads in the
+file. The file's `source_trace` still lists the ports of each net.
+
+A part on the bottom side may mirror its inner layers. So a through pad lists inner layers only
+when mirroring makes no difference over all inner layers of the stack, also the lost ones.
+
+Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/many_inner_layers.rs` write
+hand-made boards of 10, 11, and 18 copper layers. No test board of ours in another format has more
+than ten.
+
 ## Via spans and pad nets
 
 The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, and
@@ -258,7 +292,7 @@ The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, 
 **Vias.** We write a partial span only when the source states it and nothing contradicts it: the
 via's span and its one round plated drill name the same layers, the type fits them, every ring
 has one diameter, and no copper lies outside the span. The strata must give the order of the
-copper, and every layer of the span needs a name. `layers` lists the layers in the span where
+copper, and both ends of the span need a name. `layers` lists the named layers in the span where
 the padstack has copper, and those where a copper region of its net covers the hole. A via with no
 ring on any layer of its span gets the diameter of its hole. We also write `from_layer` and `to_layer`: the definitions mark them
 as deprecated, but the exports among our test boards still carry them.
