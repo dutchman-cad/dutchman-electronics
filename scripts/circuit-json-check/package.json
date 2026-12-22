@@ -1,0 +1,11 @@
+{
+  "name": "circuit-json-check",
+  "description": "The published tscircuit parser that our written Circuit JSON must pass. Used by CI only.",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "circuit-json": "0.0.574",
+    "format-si-unit": "0.0.14",
+    "zod": "3.25.76"
+  }
+}

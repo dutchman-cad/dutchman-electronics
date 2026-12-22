@@ -7,10 +7,11 @@ We run the published KiCad 10.0.9 container as a program; we never read KiCad's 
 
 ## Run it
 
-The workflow `.github/workflows/kicad-neutral.yml` runs the check on every pull request that
-touches the board format, the adapter, or the script, and on request. It converts every Altium
-test board, shows the table in the job summary, and keeps the table, the JSON, and the converted
-boards as the `kicad-acceptance` artifact. By hand, with Podman:
+The `test` job of `.github/workflows/ci.yml` runs the check, so a pull request that writes a
+board KiCad cannot open cannot merge. It runs on `main` and on every pull request that touches
+the board format, the adapter, the board model, the Altium reader, or the check. It converts
+every Altium test board, shows the table in the job summary, and keeps the table, the JSON, and
+the converted boards as the `written-boards` artifact. By hand, with Podman:
 
 ```sh
 cargo build -p board-neutral --example altium_to_targets
@@ -86,3 +87,16 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 - Track, graphic, text, and pad shapes, and the layers a via or drill connects.
 - Copper layers of a board whose stackup is not written: the cell is `not written`.
 - KiCad's own edit and save of our boards, and the Circuit JSON output.
+
+## The same for Circuit JSON
+
+The job also reads every written Circuit JSON file with `circuit-json`, the parser tscircuit
+publishes (ISC license), pinned in `scripts/circuit-json-check`. CI alone uses it; nothing we ship
+does. The job fails when the parser refuses an element. The parser drops a key it does not know
+without a word, so the table names such keys; tscircuit's own exports have some, so they are no
+failure. By hand, after the commands above:
+
+```sh
+npm ci --ignore-scripts --prefix scripts/circuit-json-check
+node scripts/circuit-json-check/check.mjs output/converted
+```
