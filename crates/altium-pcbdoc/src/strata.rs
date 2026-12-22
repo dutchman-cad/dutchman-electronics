@@ -12,16 +12,19 @@
 //! - `DIELMATERIAL` is the material: `FR-4` on Dielectric 1, `Core-009` on the core of
 //!   `rigid-flex`.
 //! - `DIELCONST` is the dielectric constant, without a unit: `4.800` where README.txt has Dk 4.8.
+//! - `LAYERID` is the layer's number (see `layer_number.rs`). It says which copper layer a sheet
+//!   is, and which records are overlays, paste, and solder masks. The name is only shown.
 //! - The overlays and the paste layers have none of these keys. README.txt gives the overlays no
 //!   thickness, and a paste layer is a stencil.
 //!
 //! A board with several sub-stacks gives the sheets of the one it is read with (`flex.rs`).
 //! When one sheet cannot be told, none is given: a stack with a gap would look like a whole one.
 
-use board_model::{Layer, Note, Severity, Stratum, StratumKind};
+use board_model::{Note, Severity, Side, Stratum, StratumKind};
 
 use crate::board::{left_out, Properties, MAX_STACK_LAYERS};
-use crate::copper::{is_overlay, solder_mask_side};
+use crate::copper::CopperLayers;
+use crate::layer_number::{of_stack_record, overlay_side, paste_side, solder_mask_side};
 
 /// The `DIELTYPE` of a solder mask.
 const SOLDER_MASK: &str = "3";
@@ -32,7 +35,7 @@ const SOLDER_MASK: &str = "3";
 pub(crate) fn read(
     board: &Properties,
     stack: Option<&str>,
-    layers: &[Layer],
+    layers: &CopperLayers,
     notes: &mut Vec<Note>,
 ) -> Vec<Stratum> {
     let mut constants = 0usize;
@@ -64,7 +67,7 @@ pub(crate) fn read(
 fn sheets(
     board: &Properties,
     stack: Option<&str>,
-    layers: &[Layer],
+    layers: &CopperLayers,
     constants: &mut usize,
 ) -> Result<Vec<Stratum>, String> {
     let mut strata: Vec<Stratum> = Vec::new();
@@ -85,8 +88,10 @@ fn sheets(
         if copper.is_some_and(|t| t < 0.0) || dielectric.is_some_and(|t| t < 0.0) {
             return Err(format!("the thickness of {name:?} is negative"));
         }
+        let number = of_stack_record(board, n);
+        let is_on = |side: fn(u8) -> Option<Side>| number.and_then(side).is_some();
         let (thickness, layer) = match (copper, dielectric) {
-            (None, None) if is_overlay(name) || name.ends_with("Paste") => continue,
+            (None, None) if is_on(overlay_side) || is_on(paste_side) => continue,
             (None, None) => return Err(format!("{name:?} has no thickness")),
             (Some(_), Some(d)) if d > 0.0 => {
                 return Err(format!("{name:?} is both copper and dielectric"));
@@ -97,9 +102,8 @@ fn sheets(
                 return Err(format!("the copper of {name:?} is 0 mm thick"))
             }
             (Some(t), _) => {
-                let layer = layers
-                    .iter()
-                    .position(|l| l.name == name)
+                let layer = number
+                    .and_then(|number| layers.stack_index(number))
                     .filter(|i| strata.iter().all(|s| s.layer != Some(*i)))
                     .ok_or_else(|| format!("{name:?} is not one layer of the board"))?;
                 (t, Some(layer))
@@ -113,7 +117,7 @@ fn sheets(
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
         };
-        let mask = text("DIELTYPE") == Some(SOLDER_MASK) || solder_mask_side(name).is_some();
+        let mask = text("DIELTYPE") == Some(SOLDER_MASK) || is_on(solder_mask_side);
         let mut dielectric_constant = None;
         if layer.is_none() {
             if let Some(value) = text("DIELCONST") {
@@ -130,7 +134,10 @@ fn sheets(
                 None if mask => StratumKind::SolderMask,
                 None => StratumKind::Dielectric,
             },
-            name: name.to_string(),
+            // Copper without a name is called as in the board's layers: by its number.
+            name: number
+                .filter(|_| layer.is_some() && name.trim().is_empty())
+                .map_or_else(|| name.to_string(), |number| layers.name(number)),
             thickness,
             layer,
             material: text("DIELMATERIAL")
@@ -145,30 +152,15 @@ fn sheets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use board_model::LayerKind;
-
-    fn layers() -> Vec<Layer> {
-        ["Top Layer", "Bottom Layer"]
-            .map(|name| Layer {
-                name: name.into(),
-                kind: LayerKind::Copper,
-                side: None,
-                position: None,
-                purpose: None,
-                pair: None,
-                counts: None,
-            })
-            .into()
-    }
 
     /// The stack of `empty-outline`, one line of keys for each layer.
     const STACK: [&str; 7] = [
-        "NAME=Top Paste",
-        "NAME=Top Overlay",
+        "NAME=Top Paste|LAYERID=16973832",
+        "NAME=Top Overlay|LAYERID=16973830",
         "NAME=Top Solder|DIELTYPE=3|DIELCONST=3.500|DIELHEIGHT=0.3937mil|DIELMATERIAL=Solder Resist",
-        "NAME=Top Layer|COPTHICK=1.378mil",
+        "NAME=Top Layer|LAYERID=16777217|COPTHICK=1.378mil",
         "NAME=Dielectric 1|DIELTYPE=0|DIELCONST=4.800|DIELHEIGHT=59.4488mil|DIELMATERIAL=FR-4",
-        "NAME=Bottom Layer|COPTHICK=1.378mil",
+        "NAME=Bottom Layer|LAYERID=16842751|COPTHICK=1.378mil",
         "NAME=Bottom Solder|DIELTYPE=3|DIELCONST=3.500|DIELHEIGHT=0.3937mil|DIELMATERIAL=Solder Resist",
     ];
 
@@ -182,12 +174,16 @@ mod tests {
             }
         }
         let mut notes = Vec::new();
-        let strata = read(
-            &Properties::parse(text.as_bytes()),
-            None,
-            &layers(),
-            &mut notes,
-        );
+        let board = Properties::parse(text.as_bytes());
+        // The layers of the board are those of the unchanged stack.
+        let own: String = STACK
+            .iter()
+            .enumerate()
+            .flat_map(|(i, own)| own.split('|').map(move |field| (i, field)))
+            .map(|(i, field)| format!("|V9_STACK_LAYER{i}_{field}"))
+            .collect();
+        let layers = CopperLayers::new(&Properties::parse(own.as_bytes()));
+        let strata = read(&board, None, &layers, &mut notes);
         (strata, notes)
     }
 
@@ -205,8 +201,13 @@ mod tests {
             (4, "NAME=Dielectric 1|DIELHEIGHT=NaNmil", "is not readable"),
             (4, "NAME=Dielectric 1|DIELHEIGHT=-1mil", "is negative"),
             (3, "NAME=Top Layer|COPTHICK=0mil", "is 0 mm thick"),
-            (5, "NAME=Top Layer|COPTHICK=1mil", "is not one layer"),
-            (5, "NAME=Unknown|COPTHICK=1mil", "is not one layer"),
+            (1, "NAME=Top Overlay", "\"Top Overlay\" has no thickness"),
+            (
+                5,
+                "NAME=Bottom Layer|LAYERID=16777217|COPTHICK=1mil",
+                "is not one layer",
+            ),
+            (5, "NAME=Bottom Layer|COPTHICK=1mil", "is not one layer"),
             (
                 3,
                 "NAME=Top Layer|COPTHICK=1mil|DIELHEIGHT=1mil",

@@ -57,14 +57,12 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
         }
     }
     let mut listed: Vec<LayerListing> = Vec::new();
-    for layer in &layers {
+    for (index, layer) in layers.iter().enumerate() {
         if listed.iter().any(|l| l.name == layer.name) {
             continue;
         }
         let drawn_as = match layer.kind {
-            LayerKind::Copper | LayerKind::Plane => {
-                DrawnAs::Copper(copper_number(&layers, &layer.name))
-            }
+            LayerKind::Copper | LayerKind::Plane => DrawnAs::Copper(copper_number(&layers, index)),
             LayerKind::Silkscreen => DrawnAs::Silkscreen(layer.side),
             LayerKind::SolderMask => layer.side.map_or(DrawnAs::LeftOut, DrawnAs::Mask),
             LayerKind::Outline => DrawnAs::Outline,

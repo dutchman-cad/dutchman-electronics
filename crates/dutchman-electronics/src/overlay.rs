@@ -222,6 +222,19 @@ fn finite(p: Point) -> bool {
 }
 
 /// Steps needed for the chord tolerance and minimum circle resolution.
+/// What an inner copper overlay is called: by its layer's name, and also by its number from the
+/// top when another copper layer of the stack has that name.
+fn inner_copper_name(layers: &[board_model::Layer], index: usize, name: &str) -> String {
+    let same = board_model::copper_stack(layers)
+        .iter()
+        .filter(|l| l.name == name)
+        .count();
+    match board_model::copper_number(layers, index).filter(|_| same > 1) {
+        Some(number) => format!("Copper {name} ({number})"),
+        None => format!("Copper {name}"),
+    }
+}
+
 #[cfg(test)]
 fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
     Geometry {
@@ -3154,7 +3167,7 @@ fn overlays_with_system_fonts_and_budget(
             let t = place.thickness.clamp(0.0, thickness);
             let z = (thickness - place.depth - t).clamp(0.0, (thickness - t).max(0.0));
             built.push(Built {
-                name: format!("Copper {}", layer.name),
+                name: inner_copper_name(&board.layers, i, &layer.name),
                 kind: "copper",
                 finish: None,
                 side: "inner",
@@ -3742,3 +3755,35 @@ impl Geometry {
 
 #[cfg(test)]
 mod text_cross_format;
+
+#[cfg(test)]
+mod inner_name_tests {
+    use super::inner_copper_name;
+    use board_model::{Layer, LayerKind, StackPosition};
+
+    #[test]
+    fn inner_copper_layers_with_one_name_get_two_names() {
+        let layer = |name: &str, depth: f64| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side: None,
+            position: Some(StackPosition {
+                depth,
+                thickness: 0.035,
+            }),
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        let layers = [
+            layer("Top", 0.0),
+            layer("Ground", 1.0),
+            layer("Ground", 0.5),
+            layer("Power", 1.5),
+        ];
+        let name = |i: usize| inner_copper_name(&layers, i, &layers[i].name);
+        assert_eq!(name(1), "Copper Ground (3)");
+        assert_eq!(name(2), "Copper Ground (2)");
+        assert_eq!(name(3), "Copper Power");
+    }
+}

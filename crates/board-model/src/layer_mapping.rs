@@ -104,7 +104,8 @@ impl LayerMap {
     /// Resolves every override before objects are read. Copper numbers are one-based stack order.
     /// Purpose entries apply first, in order, to every layer of that purpose (and side) that no
     /// entry names by name; then name entries, in order. So a name entry wins over a purpose
-    /// entry whatever the order, and among either kind the last entry wins. A layer name the
+    /// entry whatever the order, and among either kind the last entry wins. A name that several
+    /// layers have means each of them, but as a copper target it is an error. A layer name the
     /// board does not have is an error; a purpose no layer has is a note, since one mapping file
     /// may serve boards whose layers differ.
     pub fn resolve(
@@ -146,12 +147,19 @@ impl LayerMap {
             if purpose_source(name).is_some() {
                 continue;
             }
-            let source = layers.iter().position(|l| l.name == *name).ok_or_else(|| {
-                ReadError::Invalid(format!("layer mapping: no layer named {name}"))
-            })?;
-            let target = map_one(layers, source, role, "mapping", notes)?;
-            resolved.retain(|(i, _)| *i != source);
-            resolved.push((source, target));
+            // A board may have two layers with one name; the entry means them all.
+            let mut matched = false;
+            for (source, _) in layers.iter().enumerate().filter(|(_, l)| l.name == *name) {
+                matched = true;
+                let target = map_one(layers, source, role, "mapping", notes)?;
+                resolved.retain(|(i, _)| *i != source);
+                resolved.push((source, target));
+            }
+            if !matched {
+                return Err(ReadError::Invalid(format!(
+                    "layer mapping: no layer named {name}"
+                )));
+            }
         }
         Ok(resolved)
     }
@@ -183,9 +191,19 @@ fn map_one(
         let candidates = crate::layer_list::copper_stack(layers);
         let found = match copper.parse::<usize>() {
             Ok(n) => n.checked_sub(1).and_then(|i| candidates.get(i).copied()),
-            Err(_) => layers.iter().find(|l| {
-                l.name == copper && matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
-            }),
+            Err(_) => {
+                let mut named = layers.iter().filter(|l| {
+                    l.name == copper && matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                });
+                let first = named.next();
+                if named.next().is_some() {
+                    return Err(ReadError::Invalid(format!(
+                        "layer mapping: more than one copper layer is named {copper}; give its \
+                         number instead, as in copper-1"
+                    )));
+                }
+                first
+            }
         }
         .ok_or_else(|| ReadError::Invalid(format!("layer mapping: no copper layer {copper}")))?;
         target.kind = LayerKind::Copper;
@@ -248,6 +266,37 @@ mod tests {
             pair: None,
             counts: None,
         }
+    }
+
+    #[test]
+    fn a_name_two_layers_have_means_both_and_is_no_copper_target() {
+        let copper = |depth: f64| Layer {
+            kind: LayerKind::Copper,
+            position: Some(crate::StackPosition {
+                depth,
+                thickness: 0.035,
+            }),
+            ..layer("Copper", None, None)
+        };
+        let layers = [
+            copper(0.0),
+            copper(1.5),
+            layer("Mill", None, None),
+            layer("Mill", None, None),
+        ];
+        let resolve = |text: &str| {
+            LayerMap::parse(text)
+                .unwrap()
+                .resolve(&layers, &mut Vec::new())
+        };
+        let both = resolve("Mill=silkscreen-top").unwrap();
+        let at: Vec<usize> = both.iter().map(|(i, _)| *i).collect();
+        assert_eq!(at, [2, 3]);
+        assert!(both.iter().all(|(_, l)| l.kind == LayerKind::Silkscreen));
+        let why = resolve("Mill=copper-Copper").unwrap_err().to_string();
+        assert!(why.contains("more than one copper layer"), "{why}");
+        let second = resolve("Mill=copper-2").unwrap();
+        assert_eq!(second[0].1.position, layers[1].position);
     }
 
     #[test]
