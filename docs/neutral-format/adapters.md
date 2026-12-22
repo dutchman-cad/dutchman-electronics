@@ -40,6 +40,13 @@ outline size, thickness, track endpoints, and width, plus repeatable canonical
 JSON bytes. Fusion f03-smd and f04-tht add expected.json placement and unplated-hole checks.
 We also check resistor pad count, local positions, and dimensions, including rotated and bottom placements, plus the plated-pad hole and copper dimensions. Fusion checks also retain expected plated-pad drill counts and diameters. This adapter makes no lossless claim.
 
+## Schematics
+
+`board_neutral::schematic::add_eagle_schematic` adds a Fusion Electronics `.sch` to a converted
+document and links it to the board. [The schematic page](schematic.md#from-a-fusion-electronics-sch)
+lists what it maps, links, and leaves out. To link pins, it needs the pad names that
+`eagle_brd::read_with_pad_names` returns beside the board, since the reader board has no field for them.
+
 ## Tolerance
 
 The converted document sets its linear tolerance to 0.001 mm: the readers join outline pieces whose ends meet within that distance, so a finer tolerance would report their joins as gaps.

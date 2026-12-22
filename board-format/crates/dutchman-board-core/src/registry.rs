@@ -119,6 +119,12 @@ pub const NOTE_CODES: &[CodeInfo] = &[
         ],
         meaning: "Original diagnostic retained pending code audit",
     },
+    CodeInfo {
+        code: "schematic.link_unresolved",
+        severity: S::Degraded,
+        dispositions: &[D::Unresolved],
+        meaning: "A schematic object has no single, consistent match on the board; its link stays unknown",
+    },
 ];
 
 /// Why a note was refused by the registry.

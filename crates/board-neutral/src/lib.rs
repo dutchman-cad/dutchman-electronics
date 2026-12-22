@@ -4,6 +4,8 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
+pub mod schematic;
+
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
@@ -718,6 +720,20 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             );
         }
     }
+    decode_notes(&mut doc, notes);
+    doc.boards.insert("board".into(), out);
+    let findings =
+        n::validate(&doc, &Budget::default()).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+    if !findings.is_empty() {
+        return Err(b::ReadError::Invalid(format!(
+            "neutral adapter validation: {findings:?}"
+        )));
+    }
+    Ok(doc)
+}
+
+/// Carries a reader's notes into the document as decode notes.
+fn decode_notes(doc: &mut n::Document, notes: &[b::Note]) {
     for note in notes {
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",
@@ -730,13 +746,4 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         }
         doc.notes.push(converted);
     }
-    doc.boards.insert("board".into(), out);
-    let findings =
-        n::validate(&doc, &Budget::default()).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
-    if !findings.is_empty() {
-        return Err(b::ReadError::Invalid(format!(
-            "neutral adapter validation: {findings:?}"
-        )));
-    }
-    Ok(doc)
 }

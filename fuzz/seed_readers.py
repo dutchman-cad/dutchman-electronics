@@ -17,6 +17,7 @@ def seed(root, corpus, cap):
 
     for crate, target, pattern in (
         ("eagle-brd", "eagle_brd", "*.brd"),
+        ("eagle-brd", "eagle_brd", "*.sch"),
         ("ipc2581", "ipc2581", "*.xml"),
     ):
         base = root / "crates" / crate / "tests"

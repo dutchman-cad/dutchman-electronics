@@ -8,13 +8,14 @@ publish = false
 
 [dependencies]
 board-model = { path = "../board-model" }
+# The schematic reader's own types; the board readers share `board-model` instead.
+eagle-brd = { path = "../eagle-brd" }
 dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
 dutchman-board-model = { path = "../../board-format/crates/dutchman-board-model" }
 # Builds typed objects with optional fields left unknown; MIT or Apache-2.0.
 serde_json = "1"
 
 [dev-dependencies]
-eagle-brd = { path = "../eagle-brd" }
 altium-pcbdoc = { path = "../altium-pcbdoc" }
 dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
 

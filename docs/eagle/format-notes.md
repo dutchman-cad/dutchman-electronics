@@ -528,3 +528,30 @@ on we give it the inner rule, because both of its ends are on inner layers.
 
 The model holds one diameter per via. We store the outer ring and add a counted
 warning when the inner ring differs.
+
+## Schematics
+
+We used our own ten CC0 `.sch` files and the scripts that made them, listed in
+[the schematic plan](schematic-plan.md) with an example line for each element. The scripts
+confirm the coordinates: `ADD R0603@fixtures 'R4' R0 (20 20)` on sheet 2 of f11 is saved as
+`x="20" y="20"` on the second `sheet`, and `NET 'D0' (20 60) (20 50)` as one wire with those
+ends. So sheet coordinates are millimeters, Y up, and an unturned symbol has no `rot`.
+
+Pins of our library's symbols are saved at 25.4 times the numbers in the script that made it:
+`fixtures.scr` puts pin 1 of the resistor at (-7.62, 1.27), and `fixtures.lbr` and every `.sch`
+save (-193.548, 32.258). The factor is already in the library, so it does not come from the schematic
+format, and we keep the pins as saved.
+
+No file has the shapes below. We took each from the nearest element that we have seen, and the
+reader counts one of another shape in a note instead of refusing the file:
+
+| Element | Assumed shape | Taken from |
+|---|---|---|
+| `pinref` in a net segment | `part`, `gate`, and `pin` | `instance` (part, gate) and `connect` (gate, pin); a board's `contactref` names a part and pad the same way |
+| `junction` in a net segment | `x` and `y` | `via` in a board signal |
+| `label` in a net segment | `x`, `y`, and an optional `rot`; it shows the net's name | Board texts |
+| `rot` of an instance | As on a board element: turned first, then mirrored left to right | Placed pads, above |
+| `curve` of a net wire | As on a board wire | The outline, above |
+
+A symbol at MR0 or MR180 is the same in either order. At MR90 and MR270 the order matters, so we
+add a note.

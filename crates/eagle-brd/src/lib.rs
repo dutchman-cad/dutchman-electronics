@@ -5,9 +5,20 @@ mod layers;
 mod mapping;
 mod mask;
 mod pour;
+pub mod schematic;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The saved name of each package pad, by its index in [`Board::copper`].
+pub type PadNames = BTreeMap<usize, String>;
+
+/// Reads a board like [`Eagle`], and also returns the saved names of its pads, which the board
+/// model has no place for. A schematic's library names pads the same way.
+pub fn read_with_pad_names(bytes: &[u8]) -> Result<(ReadOutcome, PadNames), ReadError> {
+    let (outcome, _, pad_names) = read_with_map(bytes, &LayerMap::default())?;
+    Ok((outcome, pad_names))
+}
 
 #[derive(Debug, Default)]
 pub struct Eagle;
@@ -79,6 +90,28 @@ impl InputFormat for Eagle {
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read(bytes)
     }
+}
+/// An element's attributes, at most 128 of 65,536 bytes each.
+fn attributes(
+    e: &quick_xml::events::BytesStart<'_>,
+    decoder: quick_xml::Decoder,
+) -> Result<BTreeMap<String, String>, ReadError> {
+    let mut a = BTreeMap::new();
+    for attr in e.attributes() {
+        let attr = attr.map_err(invalid)?;
+        if attr.value.len() > 65_536 || a.len() >= 128 {
+            return Err(invalid("XML attribute limit exceeded"));
+        }
+        let k = std::str::from_utf8(attr.key.as_ref())
+            .map_err(invalid)?
+            .to_string();
+        let v = attr
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
+            .map_err(invalid)?
+            .into_owned();
+        a.insert(k, v);
+    }
+    Ok(a)
 }
 fn num(s: &str) -> Result<f64, ReadError> {
     let n: f64 = s.parse().map_err(invalid)?;
@@ -242,7 +275,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
 fn read_with_map(
     bytes: &[u8],
     mapping: &LayerMap,
-) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
+) -> Result<(ReadOutcome, Vec<LayerListing>, PadNames), ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -288,24 +321,7 @@ fn read_with_map(
                 let name = std::str::from_utf8(e.name().as_ref())
                     .map_err(invalid)?
                     .to_string();
-                let mut a = BTreeMap::new();
-                for attr in e.attributes() {
-                    let attr = attr.map_err(invalid)?;
-                    if attr.value.len() > 65_536 || a.len() >= 128 {
-                        return Err(invalid("XML attribute limit exceeded"));
-                    }
-                    let k = std::str::from_utf8(attr.key.as_ref())
-                        .map_err(invalid)?
-                        .to_string();
-                    let v = attr
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Implicit1_0,
-                            r.decoder(),
-                        )
-                        .map_err(invalid)?
-                        .into_owned();
-                    a.insert(k, v);
-                }
+                let a = attributes(&e, r.decoder())?;
                 inventory.capture(&path, &name, &a);
                 let get = |k: &str| {
                     a.get(k)
@@ -728,7 +744,7 @@ fn read_with_map(
     }
     out.board.thickness = Some(thickness);
     let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
-    saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
+    let pad_names = saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
         mapping::apply(&mut out, &original.board.layers)?;
@@ -748,5 +764,5 @@ fn read_with_map(
         }
         true
     });
-    Ok((out, listed))
+    Ok((out, listed, pad_names))
 }

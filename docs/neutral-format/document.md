@@ -114,6 +114,7 @@ We reserve these initial stable codes (meanings never change or get reused):
 | `target.intent_flattened` | Editable feature becomes final geometry or text |
 | `fidelity.invalidated` | Retained native data no longer safe after editing |
 | `legacy.unclassified` | Original diagnostic retained pending code audit |
+| `schematic.link_unresolved` | A schematic object has no single, consistent match on the board; its link stays unknown |
 
 Codes identify facts, not English messages. Each code has a registered default
 severity and allowed dispositions; a loss cannot be demoted to pass strict mode.

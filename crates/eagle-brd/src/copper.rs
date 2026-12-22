@@ -238,7 +238,8 @@ impl Saved {
         legend_ids: &[u8],
         rules: &Attrs,
         out: &mut ReadOutcome,
-    ) -> Result<(), ReadError> {
+    ) -> Result<PadNames, ReadError> {
+        let mut pad_names = PadNames::new();
         // XML and capture limits bound both collections. URNs are identifiers, never paths.
         let mut used = BTreeSet::new();
         let mut cloud = 0usize;
@@ -831,6 +832,10 @@ impl Saved {
                             mask_expansion: [None; 2],
                         }
                     };
+                    // Both ways on from here push `item` next.
+                    if let Some(name) = a.get("name") {
+                        pad_names.insert(out.board.copper.len(), name.clone());
+                    }
                     if !through && !a.get("cream").is_some_and(|v| v == "no") {
                         let side = out.board.layers.get(layer).and_then(|l| l.side);
                         if let Some(side) = side {
@@ -911,7 +916,7 @@ impl Saved {
             );
         }
         super::pour::draw(self.pours, ids, rules, out)?;
-        Ok(())
+        Ok(pad_names)
     }
 }
 

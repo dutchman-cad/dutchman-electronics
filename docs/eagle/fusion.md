@@ -94,7 +94,7 @@ Additional gaps exposed by these boards:
   We do not infer full design-rule evaluation from key names.
 - **Schematic and 3D.** f10–f12 have no `package3d` or model file link in XML.
   FIXT3's footprint is readable, but a model cannot be recovered from its name.
-  f11–f12 schematic numbers belong to the separate `.sch`, outside this reader.
+  f11–f12 schematic numbers belong to the separate `.sch`, which its own reader covers.
 - **Buried vias.** Despite f09's folder name, these five exports provide no
   buried via. Buried spans remain untested.
 
@@ -186,8 +186,8 @@ From the eleven exports:
   `MR270` reads 270).
 - Nothing in these `.brd` files links a 3D package (no `package3d`): Fusion
   keeps its 3D models outside the XML.
-- The `.brd` has no schematic. The matching `.sch` is a separate file that we
-  keep with each design and do not read.
+- The `.brd` has no schematic. The matching `.sch` is a separate file, read on
+  its own ([what we keep](../neutral-format/schematic.md#from-a-fusion-electronics-sch)).
 
 The refreshed f03–f06 and f08–f12 STEP references were inspected again. The
 f04 hole radius (0.0011428125 cm), long-pad x bounds (0.80680719 to
@@ -207,5 +207,5 @@ the reference for later comparison with our 3D output.
 
 Cloud library links and manufacturing settings, which the contributor expects
 the XML export to drop (to be confirmed in Fusion); the autorouter and design
-rule sections (counted as not read); the `.sch` schematics; everything in the
+rule sections (counted as not read); everything in the
 list above that no design covers yet.

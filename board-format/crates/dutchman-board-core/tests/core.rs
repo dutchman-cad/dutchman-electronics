@@ -16,7 +16,7 @@ use dutchman_board_core::{
 };
 
 /// The initial stable codes the specification reserves, in its table order.
-const SPEC_CODES: [&str; 16] = [
+const SPEC_CODES: [&str; 17] = [
     "source.opaque_retained",
     "source.unsupported_dropped",
     "source.recovery_applied",
@@ -33,6 +33,7 @@ const SPEC_CODES: [&str; 16] = [
     "target.intent_flattened",
     "fidelity.invalidated",
     "legacy.unclassified",
+    "schematic.link_unresolved",
 ];
 
 #[test]

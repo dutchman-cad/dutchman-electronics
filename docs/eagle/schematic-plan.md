@@ -1,9 +1,12 @@
 # Eagle / Fusion Electronics schematic plan
 
-We plan to read XML `.sch` files into a future neutral schematic model. This
-is an evidence inventory and implementation plan, not a declaration of schematic
-support. We change no reader, add no crate, and keep the existing `Board` and
-`InputFormat` boundary intact. A schematic needs sheets and electrical connections
+**Status:** `eagle_brd::schematic` now reads these files, and
+[the schematic page](../neutral-format/schematic.md#from-a-fusion-electronics-sch) says what it
+keeps and leaves out. The rest of this page is the evidence inventory and plan it was built from.
+The missing files named at the end are still missing.
+
+We planned to read XML `.sch` files into a neutral schematic model. We keep the
+existing `Board` and `InputFormat` boundary intact. A schematic needs sheets and electrical connections
 rather than a board substrate.
 
 ## Sources and limits
