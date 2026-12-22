@@ -1,0 +1,414 @@
+//! Pads, mask and paste, and standalone holes: the written tokens and the loss notes. Dimensions
+//! are those of the CC0 boards `k10-pad-shapes`, `k10-pad-shapes-turned`, `k10-padstack`, and
+//! `k10-oval-drills`, or are given beside the test.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use dutchman_board_core::{Budget, Registry};
+use dutchman_board_format_kicad::{encode, Encoded};
+use dutchman_board_model::Document;
+use serde_json::{json, Value};
+
+const PAD: &str = "/boards/b/components/c/pads/p";
+
+fn layers() -> Value {
+    let mut layers = json!({});
+    for (id, kind, side) in [
+        ("top", "copper", "top"),
+        ("bottom", "copper", "bottom"),
+        ("top_mask", "solder_mask", "top"),
+        ("bottom_mask", "solder_mask", "bottom"),
+        ("top_paste", "paste", "top"),
+        ("bottom_paste", "paste", "bottom"),
+    ] {
+        layers[id] = json!({"kind": kind, "side": side});
+    }
+    layers
+}
+
+/// One component at (10, -20) with one pad.
+fn document(pad: Value, side: &str, rotation: f64) -> Document {
+    serde_json::from_value(json!({
+        "format": "name.pcb", "format_version": "1.0", "project": {"id": "pads"},
+        "boards": {"b": {
+            "layers": layers(),
+            "footprints": {"f": {"pads": {"p": pad}}},
+            "components": {"c": {
+                "footprint": "f", "designator": "U1", "body_mode": "unknown",
+                "placement": {"position": {"x": 10, "y": -20}, "rotation": rotation, "side": side},
+                "pad_nets": {"p": {"state": "unconnected"}}
+            }}
+        }}
+    }))
+    .unwrap()
+}
+
+fn write(doc: &Document) -> (String, Encoded) {
+    let result = encode(doc, &Budget::default(), false).unwrap();
+    let again = encode(doc, &Budget::default(), false).unwrap();
+    assert_eq!(result.bytes, again.bytes);
+    for note in &result.notes {
+        Registry::core().check_note(note).unwrap();
+    }
+    (String::from_utf8(result.bytes.clone()).unwrap(), result)
+}
+
+fn shape(shape: Value) -> Value {
+    json!({"state": "shape", "shape": shape})
+}
+
+/// A surface pad with this copper.
+fn surface(copper: Value) -> Value {
+    json!({"number": "1", "position": {"x": 1, "y": 2}, "padstack": {"layers": {"top": copper}}})
+}
+
+/// A plated pad with the same copper on both layers.
+fn drilled(copper: Value, drill: Value) -> Value {
+    let mut drill = drill;
+    drill["id"] = json!("d");
+    drill["span"] = json!({"type": "through"});
+    if drill["plating"].is_null() {
+        drill["plating"] = json!("plated");
+    }
+    json!({"number": "1", "position": {"x": 0, "y": 0}, "drills": [drill],
+        "padstack": {"layers": {"top": copper.clone(), "bottom": copper}}})
+}
+
+/// The codes of the notes at exactly this path.
+fn codes<'a>(result: &'a Encoded, path: &str) -> Vec<&'a str> {
+    result
+        .notes
+        .iter()
+        .filter(|n| n.field_paths.iter().any(|p| p == path))
+        .map(|n| n.code.as_str())
+        .collect()
+}
+
+fn assert_has(text: &str, part: &str) {
+    assert!(text.contains(part), "{part} is not in\n{text}");
+}
+
+#[test]
+fn chamfered_corners_and_trapezoids_follow_the_side() {
+    let chamfer = json!({"type": "chamfered_rectangle", "width": 3, "height": 2, "chamfer": 0.5,
+        "corners": ["top_left", "bottom_right"]});
+    let trapezoid = json!({"type": "trapezoid", "width": 4, "top_width": 2, "height": 2});
+    // k10-pad-shapes on the top, k10-pad-shapes-turned U3 on the bottom.
+    for (side, corners, delta) in [
+        ("top", "top_left bottom_right", "0 1"),
+        ("bottom", "top_right bottom_left", "0 -1"),
+    ] {
+        let (text, _) = write(&document(surface(shape(chamfer.clone())), side, 0.0));
+        assert_has(&text, "smd roundrect (size 3 2)");
+        assert_has(&text, &format!("(chamfer_ratio 0.25) (chamfer {corners})"));
+        let (text, _) = write(&document(surface(shape(trapezoid.clone())), side, 0.0));
+        assert_has(&text, "smd trapezoid (size 3 2)");
+        assert_has(&text, &format!("(rect_delta {delta})"));
+    }
+}
+
+#[test]
+fn a_hole_off_the_copper_becomes_a_drill_offset() {
+    // k10-oval-drills pad 4: the copper lies 0.4 beside its slot.
+    let rectangle = json!({"type": "rectangle", "width": 3, "height": 2});
+    let slot = json!({"type": "slot", "width": 0.8, "length": 1.6});
+    let mut copper = shape(rectangle.clone());
+    copper["offset"] = json!({"x": 0.4, "y": 0});
+    let (text, result) = write(&document(
+        drilled(copper, json!({"profile": slot})),
+        "top",
+        0.0,
+    ));
+    assert_has(&text, "(drill oval 1.6 0.8 (offset 0.4 0)) (at 0 0 0)");
+    assert!(codes(&result, &format!("{PAD}/position")).is_empty());
+
+    // The same pad described around its copper: the KiCad pad moves to the hole, and says so.
+    let drill = json!({"profile": slot, "offset": {"x": -0.4, "y": 0}});
+    let (text, result) = write(&document(drilled(shape(rectangle), drill), "top", 90.0));
+    assert_has(&text, "(drill oval 1.6 0.8 (offset 0.4 0)) (at -0.4 0 90)");
+    assert_eq!(
+        codes(&result, &format!("{PAD}/position")),
+        ["target.intent_flattened"]
+    );
+    assert!(codes(&result, PAD).is_empty());
+}
+
+#[test]
+fn a_padstack_is_written_from_the_front_of_the_board() {
+    // k10-padstack U1 pad 1 and U2: circle 2 on the part's own side, rectangle 3 x 1.5 behind.
+    let mut pad = drilled(
+        shape(json!({"type": "circle", "diameter": 2})),
+        json!({"profile": {"type": "round", "diameter": 0.8}}),
+    );
+    pad["padstack"]["layers"]["bottom"] =
+        shape(json!({"type": "rectangle", "width": 3, "height": 1.5}));
+    let (text, _) = write(&document(pad.clone(), "top", 0.0));
+    assert_has(&text, "thru_hole circle (size 2 2)");
+    assert_has(
+        &text,
+        "(padstack (mode front_inner_back) (layer \"Inner\" (shape circle) (size 2 2)) (layer \"B.Cu\" (shape rect) (size 3 1.5)))",
+    );
+    let (text, _) = write(&document(pad.clone(), "bottom", 180.0));
+    assert_has(&text, "thru_hole rect (size 3 1.5)");
+    assert_has(&text, "(layer \"B.Cu\" (shape circle) (size 2 2)))");
+
+    // No board shows a layer of a padstack with its own offset or with a custom shape.
+    let mut moved = pad.clone();
+    moved["padstack"]["layers"]["bottom"]["offset"] = json!({"x": 0.1, "y": 0});
+    let mut custom = pad;
+    custom["padstack"]["layers"]["bottom"] = shape(json!({"type": "polygon",
+        "points": [{"x": -1, "y": -1}, {"x": 1, "y": -1}, {"x": 0, "y": 1}]}));
+    for pad in [moved, custom] {
+        let (text, result) = write(&document(pad, "top", 0.0));
+        assert!(!text.contains("(pad "));
+        assert_eq!(codes(&result, PAD), ["target.feature_dropped"]);
+    }
+}
+
+#[test]
+fn a_custom_pad_hides_its_anchor_in_the_copper() {
+    // The L of k10-pad-shapes pad 6, with Y up. The pad center is a corner of it, so the KiCad
+    // pad moves inside.
+    let points: Vec<Value> = [(0, 0), (0, -2), (1, -2), (1, -1), (2, -1), (2, 0)]
+        .iter()
+        .map(|(x, y)| json!({"x": x, "y": y}))
+        .collect();
+    let polygon = json!({"type": "polygon", "points": points});
+    let (text, result) = write(&document(surface(shape(polygon)), "top", 0.0));
+    assert_has(&text, "smd custom");
+    assert_has(&text, "(options (clearance outline) (anchor circle))");
+    assert_eq!(text.matches("(gr_poly (pts (xy ").count(), 1);
+    assert_eq!(
+        codes(&result, &format!("{PAD}/position")),
+        ["target.intent_flattened"]
+    );
+    // A centered shape keeps the pad center.
+    let round = json!({"type": "rounded_rectangle", "width": 3, "height": 2,
+        "corner_radius": 0.5, "corners": ["top_left"]});
+    let (text, result) = write(&document(surface(shape(round)), "top", 0.0));
+    assert_has(&text, "(at 1 -2 0)");
+    assert_eq!(text.matches("(arc ").count(), 1);
+    assert!(codes(&result, &format!("{PAD}/position")).is_empty());
+}
+
+#[test]
+fn shapes_outside_the_envelope_keep_their_note() {
+    let square = |x: f64| {
+        let corner = |a: f64, b: f64| json!({"x": x + a, "y": b});
+        let line = |a: Value, b: Value| json!({"curve": {"type": "line", "start": a, "end": b}});
+        json!({"outer": [
+            line(corner(-1.0, -1.0), corner(1.0, -1.0)), line(corner(1.0, -1.0), corner(1.0, 1.0)),
+            line(corner(1.0, 1.0), corner(-1.0, 1.0)), line(corner(-1.0, 1.0), corner(-1.0, -1.0)),
+        ]})
+    };
+    let mut holed = square(0.0);
+    holed["holes"] = json!([[{"curve": {"type": "circle", "center": {"x": 0, "y": 0},
+        "radius": 0.5}, "reversed": true}]]);
+    let custom =
+        |operations: Value| surface(shape(json!({"type": "custom", "operations": operations})));
+    let circle = || shape(json!({"type": "circle", "diameter": 2}));
+    let round = json!({"type": "round", "diameter": 1});
+    let mut blind = drilled(circle(), json!({"profile": round}));
+    blind["drills"][0]["span"] = json!({"type": "unknown"});
+    let mut bare = drilled(circle(), json!({"profile": round}));
+    bare["padstack"]["layers"] =
+        json!({"top": {"state": "no_copper"}, "bottom": {"state": "no_copper"}});
+    for (name, pad) in [
+        (
+            "hole in copper",
+            custom(json!([{"op": "union", "region": holed}])),
+        ),
+        (
+            "difference",
+            custom(json!([{"op": "union", "region": square(0.0)},
+                {"op": "difference", "region": square(1.0)}])),
+        ),
+        ("unknown span", blind),
+        ("plated without copper", bare),
+        (
+            "unknown plating",
+            drilled(circle(), json!({"profile": round, "plating": "unknown"})),
+        ),
+        (
+            "square hole",
+            drilled(circle(), json!({"profile": {"type": "square", "size": 1}})),
+        ),
+    ] {
+        let (text, result) = write(&document(pad, "top", 0.0));
+        assert!(!text.contains("(pad "), "{name}");
+        assert_eq!(codes(&result, PAD), ["target.feature_dropped"], "{name}");
+    }
+}
+
+#[test]
+fn mask_and_paste_layers_follow_what_is_known() {
+    let copper = || shape(json!({"type": "rectangle", "width": 3, "height": 2}));
+    // Unknown: no layer is named, and two notes say so.
+    let (text, result) = write(&document(surface(copper()), "top", 0.0));
+    assert_has(&text, "(layers \"F.Cu\") ");
+    for field in ["mask/top", "paste"] {
+        assert_eq!(
+            codes(&result, &format!("{PAD}/{field}")),
+            ["target.feature_dropped"]
+        );
+    }
+    // Known margins, on the side the part is on.
+    let mut pad = surface(copper());
+    pad["padstack"]["margins"] =
+        json!({"top_mask": {"absolute": 0.07}, "top_paste": {"absolute": -0.05, "ratio": 0.1}});
+    for (side, letter) in [("top", "F"), ("bottom", "B")] {
+        let (text, result) = write(&document(pad.clone(), side, 0.0));
+        assert_has(
+            &text,
+            &format!("(layers \"{letter}.Cu\" \"{letter}.Mask\" \"{letter}.Paste\")"),
+        );
+        assert_has(
+            &text,
+            "(solder_mask_margin 0.07) (solder_paste_margin -0.05)",
+        );
+        assert_has(&text, "(1 \"F.Mask\" user) (3 \"B.Mask\" user) (13 \"F.Paste\" user) (15 \"B.Paste\" user) (25 ");
+        assert!(codes(&result, &format!("{PAD}/mask/top")).is_empty());
+        assert!(codes(&result, &format!("{PAD}/paste")).is_empty());
+        assert_eq!(
+            codes(&result, &format!("{PAD}/padstack/margins/top_paste/ratio")),
+            ["target.feature_dropped"]
+        );
+    }
+    // Paste over the whole pad, and mask over all of it.
+    let mut pad = surface(copper());
+    pad["padstack"]["layers"]["top_paste"] = copper();
+    pad["padstack"]["tenting"] = json!({"top_mask": true});
+    let (text, result) = write(&document(pad.clone(), "top", 0.0));
+    assert_has(&text, "(layers \"F.Cu\" \"F.Paste\")");
+    assert!(codes(&result, &format!("{PAD}/mask/top")).is_empty());
+    // A paste shape of its own is not written, and neither is a full one in its place.
+    pad["padstack"]["layers"]["top_paste"] = shape(json!({"type": "circle", "diameter": 1}));
+    let (text, result) = write(&document(pad, "top", 0.0));
+    assert_has(&text, "(layers \"F.Cu\") ");
+    assert_eq!(
+        codes(&result, &format!("{PAD}/padstack/layers/top_paste")),
+        ["target.feature_dropped"]
+    );
+}
+
+#[test]
+fn a_drilled_pad_has_one_mask_margin() {
+    let pad = |top: f64, bottom: f64| {
+        let mut pad = drilled(
+            shape(json!({"type": "circle", "diameter": 2})),
+            json!({"profile": {"type": "round", "diameter": 1}}),
+        );
+        pad["padstack"]["margins"] =
+            json!({"top_mask": {"absolute": top}, "bottom_mask": {"absolute": bottom}});
+        pad
+    };
+    let (text, _) = write(&document(pad(0.1, 0.1), "top", 0.0));
+    assert_has(&text, "(layers \"*.Cu\" \"*.Mask\")");
+    assert_has(&text, "(solder_mask_margin 0.1)");
+    let (text, result) = write(&document(pad(0.1, 0.2), "top", 0.0));
+    assert!(!text.contains("solder_mask_margin"));
+    for id in ["top_mask", "bottom_mask"] {
+        assert_eq!(
+            codes(&result, &format!("{PAD}/padstack/margins/{id}/absolute")),
+            ["target.feature_dropped"]
+        );
+    }
+    // Tented on its own top side: only the other side of the board opens.
+    let mut tented = pad(0.1, 0.2);
+    tented["padstack"]["tenting"] = json!({"top_mask": true});
+    let (text, _) = write(&document(tented, "bottom", 0.0));
+    assert_has(&text, "(layers \"*.Cu\" \"F.Mask\")");
+    assert_has(&text, "(solder_mask_margin 0.2)");
+}
+
+#[test]
+fn unplated_holes_are_pads_the_size_of_the_hole() {
+    // The unplated slot of k10-oval-drills.
+    let mut pad = drilled(
+        json!({"state": "no_copper"}),
+        json!({"profile": {"type": "slot", "width": 1, "length": 2.4}, "plating": "unplated"}),
+    );
+    let form = "np_thru_hole oval (size 2.4 1) (layers \"*.Cu\" \"*.Mask\") (drill oval 2.4 1)";
+    let (text, result) = write(&document(pad.clone(), "top", 0.0));
+    assert_has(&text, form);
+    assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
+    // With only one side described, the copper on the other is unknown.
+    pad["padstack"]["layers"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bottom");
+    let (text, result) = write(&document(pad, "top", 0.0));
+    assert_has(&text, form);
+    assert_eq!(
+        codes(&result, &format!("{PAD}/copper")),
+        ["target.feature_dropped"]
+    );
+}
+
+#[test]
+fn standalone_holes_are_drilled_and_their_footprint_is_declared() {
+    let mut doc: Value =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    // The example has a 3.2 mm unplated hole at (4, 26).
+    let drills = doc["boards"]["b1"]["drills"].as_array_mut().unwrap();
+    drills.push(
+        json!({"id": "plated", "profile": {"type": "round", "diameter": 1},
+        "offset": {"x": 5, "y": 5}, "plating": "plated", "span": {"type": "through"}}),
+    );
+    let doc: Document = serde_json::from_value(doc).unwrap();
+    let (text, result) = write(&doc);
+    assert_eq!(text.matches("neutral:board_drill").count(), 1);
+    assert_has(
+        &text,
+        "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at 4 -26)\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole circle (size 3.2 3.2) (layers \"*.Cu\" \"F.Mask\") (drill 3.2) (at 0 0 0))\n)",
+    );
+    // No cut-out stands in for the hole.
+    assert!(!text.contains("(center 4 -26)"));
+    assert_eq!(
+        codes(&result, "/boards/b1/drills/0"),
+        ["target.intent_flattened"]
+    );
+    assert_eq!(
+        codes(&result, "/boards/b1/drills/1"),
+        ["target.feature_dropped"]
+    );
+    assert!(codes(&result, "/boards/b1/drills").is_empty());
+}
+
+#[test]
+fn many_placements_of_a_large_shape_stay_within_the_budget() {
+    let points: Vec<Value> = (0..200)
+        .map(|i| {
+            let (y, x) = (f64::from(i) * 1.8).to_radians().sin_cos();
+            json!({"x": x, "y": y})
+        })
+        .collect();
+    let mut doc = document(
+        surface(shape(json!({"type": "polygon", "points": points}))),
+        "top",
+        0.0,
+    );
+    let board = doc.boards.get_mut("b").unwrap();
+    let part = board.components["c"].clone();
+    for i in 0..2000 {
+        let mut part = part.clone();
+        // A designator used twice is refused before anything is written.
+        part.designator = format!("R{i}");
+        board.components.insert(format!("c{i}"), part);
+    }
+    // Checking costs about as much as one footprint; writing pays for every placement.
+    let budget = Budget {
+        max_work_units: 100_000,
+        ..Budget::default()
+    };
+    assert!(dutchman_board_model::check(&doc, &budget).is_ok());
+    let Err(refusal) = encode(&doc, &budget, false) else {
+        panic!("the placements were not counted")
+    };
+    assert_ne!(refusal.code, "check.invalid");
+    assert!(encode(&doc, &Budget::default(), false).is_ok());
+}

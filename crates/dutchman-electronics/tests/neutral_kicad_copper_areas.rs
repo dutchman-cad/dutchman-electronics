@@ -149,3 +149,70 @@ fn copper_areas_survive_readback() {
     );
     assert!((area(&points) - 36.0).abs() < 0.001);
 }
+
+/// The exact area inside a contour of lines and arcs, by the boundary integral of each piece.
+fn exact_area(contour: &Contour) -> f64 {
+    let twice: f64 = contour
+        .segments
+        .iter()
+        .map(|s| match s {
+            Segment::Line { from, to } => from.x * to.y - to.x * from.y,
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                ..
+            } => {
+                let sweep = s.sweep_deg().unwrap();
+                let (s0, c0) = start_deg.to_radians().sin_cos();
+                let (s1, c1) = (start_deg + sweep).to_radians().sin_cos();
+                radius * radius * sweep.to_radians()
+                    + radius * (center.x * (s1 - s0) - center.y * (c1 - c0))
+            }
+        })
+        .sum();
+    (twice / 2.0).abs()
+}
+
+#[test]
+fn round_holes_survive_readback() {
+    use std::f64::consts::PI;
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/copper-areas.json"
+    ))
+    .unwrap();
+    let round = |x: f64, y: f64, radius: f64| {
+        serde_json::json!([[{
+            "curve":{"type":"circle","center":{"x":x,"y":y},"radius":radius},"reversed":true
+        }]])
+    };
+    let board = &mut value["boards"]["b1"];
+    board["zones"].as_object_mut().unwrap().remove("with_hole");
+    // Copper of 40 by 20 mm with a clearance of radius 0.5, and of 42 mm2 with one of radius 1.
+    board["zones"]["plain"]["fill"]["regions"]["bot_cu"][0]["holes"] = round(25.0, 15.0, 0.5);
+    board["copper_regions"]["ell"]["regions"][0]["holes"] = round(37.0, 6.5, 1.0);
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let read = kicad_pcb::read_with(&written.bytes, &Default::default()).unwrap();
+    assert_eq!(read.board.copper.len(), 2);
+    for (name, on_net, separate_holes, want) in [
+        ("B.Cu", Some("GND"), 1, 800.0 - PI / 4.0),
+        // A graphic is read as the one ring that is written, bridge and all.
+        ("F.Cu", None, 0, 42.0 - PI),
+    ] {
+        let found = read.board.copper.iter().find_map(|item| match item {
+            CopperItem::Region {
+                layer,
+                contour,
+                holes,
+                net,
+            } if read.board.layers[*layer].name == name => Some((contour, holes, net)),
+            _ => None,
+        });
+        let (contour, holes, net) = found.unwrap();
+        assert_eq!(net.as_deref(), on_net);
+        assert_eq!(holes.len(), separate_holes);
+        let got = exact_area(contour) - holes.iter().map(exact_area).sum::<f64>();
+        assert!((got - want).abs() < 0.001, "{name}: {got} is not {want}");
+    }
+}

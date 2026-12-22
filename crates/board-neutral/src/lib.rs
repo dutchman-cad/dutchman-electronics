@@ -410,8 +410,9 @@ fn pad(
         dropped(doc, &format!("/copper/{i}/mask"), "Mask settings without a corresponding mask layer and margin inheritance are outside this envelope.");
     }
     let pid = format!("pad-{i}");
+    let number = item.pad_number().filter(|n| !n.is_empty());
     let p = serde_json::from_value(
-        json!({"attributes":{},"position":point(position),"rotation":turn,"padstack":ps,"drills":drills}),
+        json!({"attributes":{},"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
     )
     .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
     if let Some(f) = out.footprints.get_mut(&fid) {
@@ -420,11 +421,13 @@ fn pad(
     if let Some(c) = out.components.get_mut(&cid) {
         c.pad_nets.insert(pid, net);
     }
-    dropped(
-        doc,
-        &format!("/copper/{i}/number"),
-        "The reader model does not supply pad numbers; the pad number remains unknown.",
-    );
+    if number.is_none() {
+        dropped(
+            doc,
+            &format!("/copper/{i}/number"),
+            "The source does not give this pad a number; the pad number remains unknown.",
+        );
+    }
     Ok(())
 }
 

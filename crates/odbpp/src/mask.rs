@@ -430,6 +430,7 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
 
     fn pad(x: f64) -> CopperItem {
         CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             layer: 0,

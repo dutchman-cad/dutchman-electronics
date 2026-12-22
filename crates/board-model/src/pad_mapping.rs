@@ -78,9 +78,10 @@ pub fn map_pad_roles(
     let mut result = Vec::new();
     let mut changed = 0usize;
     for item in std::mem::take(items) {
-        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net) =
+        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net, number) =
             match &item {
                 CopperItem::Pad {
+                    number,
                     net,
                     layer,
                     at,
@@ -107,8 +108,10 @@ pub fn map_pad_roles(
                     *tented,
                     *mask_expansion,
                     net,
+                    number,
                 ),
                 CopperItem::PolygonPad {
+                    number,
                     net,
                     layer,
                     at,
@@ -132,6 +135,7 @@ pub fn map_pad_roles(
                     *tented,
                     *mask_expansion,
                     net,
+                    number,
                 ),
                 _ => {
                     result.push(item);
@@ -198,6 +202,7 @@ pub fn map_pad_roles(
                             (*shape, *size_x, *size_y)
                         };
                         result.push(CopperItem::Pad {
+                            number: number.clone(),
                             net: net.clone(),
                             layer: index,
                             at,
@@ -217,6 +222,7 @@ pub fn map_pad_roles(
                     }
                 }
                 result.push(CopperItem::PolygonPad {
+                    number: number.clone(),
                     net: net.clone(),
                     layer: index,
                     at,
@@ -248,6 +254,7 @@ pub fn map_pad_roles(
         }
         if let Some(hole) = hole {
             result.push(CopperItem::PolygonPad {
+                number: number.clone(),
                 net: net.clone(),
                 layer,
                 at,
@@ -289,6 +296,7 @@ mod tests {
         layers[0].kind = LayerKind::Other;
         layers[0].side = None;
         let mut items = vec![CopperItem::Pad {
+            number: Some("7".into()),
             net: Some("GND".into()),
             layer: 1,
             at: Point::default(),
@@ -308,6 +316,7 @@ mod tests {
         let mut notes = vec![];
         map_pad_roles(&mut items, &mut graphics, &original, &layers, &mut notes).unwrap();
         assert_eq!(items.first().and_then(CopperItem::net), Some("GND"));
+        assert_eq!(items.first().and_then(CopperItem::pad_number), Some("7"));
         assert!(
             matches!(items.as_slice(),[CopperItem::PolygonPad { hole: Some(_), plated: true, shapes, .. }] if shapes.is_empty())
         );

@@ -1025,6 +1025,7 @@ mod contact_tests {
 
     fn pad(shapes: Vec<Contour>, hole: Option<Hole>, plated: bool) -> CopperItem {
         CopperItem::PolygonPad {
+            number: None,
             layer: 2,
             at: Point { x: 0.0, y: 0.0 },
             shapes,
@@ -1248,6 +1249,7 @@ mod contact_tests {
             for size in [0.0, 0.6, 0.8] {
                 let mut board = through_board();
                 board.copper.push(CopperItem::Pad {
+                    number: None,
                     layer: 2,
                     at: Point { x: 0.0, y: 0.0 },
                     shape: crate::PadShape::Round,
