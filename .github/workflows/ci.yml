@@ -93,6 +93,8 @@ jobs:
             while IFS= read -r -d '' board; do
               target/debug/examples/board_to_targets "$board" "$RUNNER_TEMP/written/converted"
             done
+          # With this program anyone can make the same files from a board of their own.
+          cp target/debug/examples/board_to_targets "$RUNNER_TEMP/written/"
           # Two boards with one name would overwrite each other.
           boards=$(find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' | wc -l)
           converted=$(find "$RUNNER_TEMP/written/converted" -name '*.kicad_pcb' | wc -l)

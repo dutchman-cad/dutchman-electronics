@@ -71,7 +71,8 @@ fn read(input: &Path) -> Result<(ReadOutcome, bool), String> {
     let bytes = std::fs::read(input).map_err(|e| show(&e))?;
     let altium = extension.eq_ignore_ascii_case("PcbDoc");
     let read: Result<ReadOutcome, ReadError> = if altium {
-        altium_pcbdoc::Altium.read(&bytes)
+        // As the `convert` command reads it: with what is drawn on the mechanical layers.
+        altium_pcbdoc::Altium.read_with_mechanical(&bytes)
     } else if extension.eq_ignore_ascii_case("kicad_pcb") {
         kicad_pcb::KiCad.read(&bytes)
     } else if extension.eq_ignore_ascii_case("brd") {
