@@ -13,6 +13,7 @@ mod fit;
 mod mask;
 mod plain;
 mod repair;
+mod stackup;
 pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
@@ -689,10 +690,6 @@ pub fn convert_within(
         out.boundary
             .push(region(&board.outline.outer, &board.outline.cutouts));
     }
-    out.stackup = Some(n::Stackup {
-        nominal_thickness: board.thickness,
-        strata: Vec::new(),
-    });
     let lookup = Lookup::new(board);
     let stack = &lookup.stack;
     for (i, l) in board.layers.iter().enumerate() {
@@ -746,27 +743,8 @@ pub fn convert_within(
         }
         limits.check(1, &doc)?;
     }
-    for (i, l) in board.layers.iter().enumerate() {
-        if let Some(p) = l.position {
-            if let Some(stack) = out.stackup.as_mut() {
-                stack.strata.push(serde_json::from_value(json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}"),"z_top":-p.depth,"z_bottom":-p.depth-p.thickness,"thickness":p.thickness})).map_err(invalid)?);
-            }
-        }
-    }
-    if let Some(stack) = out.stackup.as_mut() {
-        if !stack.strata.is_empty() {
-            // The reader does not supply the intervening dielectric stack.
-            stack.strata.push(
-                serde_json::from_value(json!({"id":"unresolved-interior","attributes":{}}))
-                    .map_err(invalid)?,
-            );
-        }
-        stack.strata.sort_by(|a, b| {
-            b.z_top
-                .partial_cmp(&a.z_top)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-    }
+    limits.check(board.strata.len(), &doc)?;
+    stackup::write(board, &mut out, &mut doc)?;
     for (i, g) in board.graphics.iter().enumerate() {
         // The document has no line without a length. tscircuit's own glyphs hold some.
         if matches!(g, b::Graphic::Line { from, to, .. } if from == to) {

@@ -27,6 +27,7 @@ pub mod project;
 mod rules;
 mod shape_based;
 pub mod special_strings;
+mod strata;
 mod texts;
 
 /// Altium's checksum of a model file (also [`InputFormat::model_checksum`]).
@@ -487,6 +488,7 @@ impl InputFormat for Altium {
         )
         .ok();
         layers.complete(&record, tally.as_ref());
+        let strata = strata::read(&record, stack_id, &layers.layers, &mut notes);
         for (path, what) in NOT_READ_YET {
             if let Some(s) = streams.iter().find(|s| s.path == *path && s.len > 0) {
                 notes.push(Note {
@@ -518,6 +520,7 @@ impl InputFormat for Altium {
                 solder_mask_expansion,
                 design_rules,
                 nets_stated,
+                strata,
                 ..Board::default()
             },
             notes,

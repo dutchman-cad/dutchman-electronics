@@ -15,7 +15,7 @@ not see them. This is a limited milestone 2 envelope.
 |---|---|
 | Name | Board name |
 | Outline and cutouts | Boundary region with normalized winding and exact lines and circular arcs |
-| Thickness | Nominal stackup thickness; no inferred dielectric material |
+| Thickness | Nominal stackup thickness |
 | Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper has the side `none` |
 | Layer position, purpose, pair, and counts | `target.feature_dropped` at the layer path |
 | Tracks and track arcs | Routes with fixed widths and explicit nets; for a missing net see [Copper on no net](#copper-on-no-net) |
@@ -25,7 +25,7 @@ not see them. This is a limited milestone 2 envelope.
 | Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source gives none stays without one, with an encode note at `/copper/<index>/number` |
-| Physical stack | Explicit copper layer positions and thicknesses become ordered strata; an unresolved interior stratum keeps dielectric thickness unknown. Body planes and mask coat thickness remain encode losses |
+| Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
 | Mask openings | Explicit filled regions on mask layers |
 | Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, and knockout flag. Font metrics, baseline anchoring, ownership, and knockout geometry retain encode notes |
@@ -57,9 +57,8 @@ The converted document sets its linear tolerance to 0.001 mm: the readers join o
 ## Unknown reader fields
 
 We keep an absent neutral pad number distinct from a known nonempty pin name.
-The reader model does not carry dielectric strata, dielectric thickness,
-or material names, so we cannot reconstruct them from a component or copper drawing.
-We retain an unresolved interior stratum instead of inventing dielectric data.
+Only the Altium reader lists the sheets of the stack. For the other formats we retain an
+unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
 with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
@@ -101,6 +100,32 @@ These boards keep the field false:
   missing statement: a pad in no signal, a `Set` without `net`, an element without a link to a
   source net, or an object without the `.N` attribute. No board of ours shows that it means no
   net. The **EasyEDA** reader reads no copper.
+
+## The sheets of the stack
+
+The Altium reader lists every sheet of the board from the top face down: solder mask, copper, and
+dielectric, each with its name and thickness, and a dielectric or mask also with its material and
+dielectric constant when the file states them. Each becomes a stratum that touches the next. A copper sheet links to its copper
+layer, a mask sheet to the mask layer of its side, and a dielectric to no layer.
+
+- Overlays and paste have no thickness in the stack, so they are no sheets.
+- A board with several stacks gives the sheets of the stack its thickness comes from. `rigid-flex`
+  gives its rigid stack of 1.6 mm, and `flex` its only one of 0.19 mm.
+- When one sheet has no thickness, the reader lists no sheets and says so in a note.
+- When the sheets differ from the board thickness by more than 0.001 mm, we do not use them. A
+  `target.feature_dropped` note at `/strata` gives both numbers.
+- A second mask on one face, or a mask between copper layers, stays a stratum without a layer,
+  with a note at `/strata/<index>/kind`.
+
+Where no sheets are used, the stack has the copper at its known positions and one stratum of
+unknown thickness for all the rest. Such a stack is not written to KiCad.
+
+| What we read in `/Board6/Data` | Measured |
+|---|---|
+| `V9_STACK_LAYERn_COPTHICK` and `V9_STACK_LAYERn_DIELHEIGHT` are the thickness of copper and of the other sheets | `four-layer.PcbDoc`: the nine sheets of its README.txt, 1.812 mm in all |
+| `V9_STACK_LAYERn_DIELTYPE` is 3 on solder mask | Both masks of `four-layer.PcbDoc` and `rigid-flex.PcbDoc`; the dielectrics have 0, 1, or 2 |
+| `V9_STACK_LAYERn_DIELMATERIAL` is the material | `one-track.PcbDoc`: `FR-4`, as in README.txt |
+| `V9_STACK_LAYERn_DIELCONST` is the dielectric constant | `one-track.PcbDoc`: `4.800`, and README.txt has Dk 4.8 |
 
 ## Large boards
 
@@ -167,8 +192,8 @@ None of our test boards from a design program has such an object.
 
 A pad or via may state for each side whether the mask covers it (tenting), and how far the mask
 opens past its copper (the margin). The neutral padstack keeps both by mask layer. The Altium
-reader lists no mask layer, so we add `mask-Top` and `mask-Bottom` when a setting needs them.
-They hold no thickness and are not part of the stack.
+reader lists no mask layer, so we add `mask-Top` and `mask-Bottom` when a setting or a [sheet of the
+stack](#the-sheets-of-the-stack) needs them. Only a sheet gives them a thickness.
 
 | Source | Neutral padstack |
 |---|---|
@@ -267,6 +292,7 @@ the boards' README.txt are also checked directly on the final read.
 |---|---|---|
 | Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
 | Thickness | Kept | Kept |
+| Sheets of the stack | Order and thickness of copper, dielectric, and solder mask. Names, materials, and dielectric constants are left out | Left out, with a note at `/boards/board/stackup/strata` |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32 | Through, blind, and buried vias, with or without a net |
 | Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |

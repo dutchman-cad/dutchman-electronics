@@ -209,40 +209,102 @@ fn stack(
     if stack.strata.iter().any(|s| s.thickness.is_none()) {
         return Ok(out);
     }
-    out.push_str("(setup (stackup\n");
-    let mut dielectric = 0;
+    if let Some(sheets) = sheets(board, stack, &names, growth, notes, path)? {
+        out.push_str("(setup (stackup\n");
+        for (name, thickness) in sheets {
+            out.push_str(&format!("(layer \"{name}\""));
+            // The neutral model does not distinguish core from prepreg. Leave type absent.
+            if name.ends_with(".Cu") {
+                out.push_str(" (type \"copper\")");
+            }
+            out.push_str(&format!(" (thickness {thickness}))\n"));
+        }
+        out.push_str("))\n");
+    }
+    Ok(out)
+}
+
+/// The sheets of the physical stack, as KiCad name and thickness. `None`, with a note, when their
+/// order is not one our boards show: at most one mask outside each outer copper layer, and one
+/// dielectric between two copper layers. Dielectrics that touch become one of the same height.
+fn sheets(
+    board: &dutchman_board_model::Board,
+    stack: &dutchman_board_model::Stackup,
+    names: &std::collections::BTreeMap<String, String>,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<Option<Vec<(String, f64)>>, Refusal> {
+    use dutchman_board_model::LayerKind;
+    let mut sheets: Vec<(String, f64)> = Vec::new();
+    // The stratum that a run of touching dielectrics began with.
+    let mut run: Option<usize> = None;
+    let mut dielectrics = 0;
+    let mut merged = Vec::new();
     for (i, stratum) in stack.strata.iter().enumerate() {
-        let name = stratum.layer.as_ref().and_then(|id| names.get(id)).cloned();
-        let name = match name {
-            Some(name) => name,
-            None if stratum.layer.is_none()
-                || stratum
-                    .layer
-                    .as_ref()
-                    .and_then(|id| board.layers.get(id))
-                    .is_some_and(|l| l.kind == LayerKind::Dielectric) =>
-            {
-                dielectric += 1;
-                format!("dielectric {dielectric}")
+        let Some(thickness) = stratum.thickness else {
+            return Ok(None);
+        };
+        let layer = stratum.layer.as_ref();
+        let kind = layer.and_then(|id| board.layers.get(id)).map(|l| l.kind);
+        let above = sheets.last().map(|(name, _)| name.as_str());
+        let fits = match layer.and_then(|id| names.get(id)) {
+            Some(name) => {
+                let fits = match name.as_str() {
+                    "F.Mask" => above.is_none(),
+                    "F.Cu" => matches!(above, None | Some("F.Mask")),
+                    "B.Mask" => above == Some("B.Cu"),
+                    _ => run.is_some(),
+                };
+                run = None;
+                sheets.push((name.clone(), thickness));
+                fits
+            }
+            None if layer.is_none() || kind == Some(LayerKind::Dielectric) => {
+                let fits = above.is_some_and(|name| name.ends_with(".Cu") && name != "B.Cu");
+                if let (Some(first), Some((_, height))) = (run, sheets.last_mut()) {
+                    *height += thickness;
+                    merged.push((first, i));
+                    continue;
+                }
+                run = Some(i);
+                dielectrics += 1;
+                sheets.push((format!("dielectric {dielectrics}"), thickness));
+                fits
             }
             None => {
                 dropped(notes, &format!("{path}/strata/{i}"));
                 growth.report(notes)?;
+                growth.report(notes)?;
                 continue;
             }
         };
-        out.push_str(&format!("(layer \"{name}\""));
-        // The neutral model does not distinguish core from prepreg. Leave type absent.
-        if name.ends_with(".Cu") {
-            out.push_str(" (type \"copper\")");
+        if !fits {
+            notes.push(
+                Note::new(
+                    "target.feature_dropped",
+                    Stage::Encode,
+                    "The physical stack is not written: our boards show no sheet in this place",
+                )
+                .with_path(format!("{path}/strata/{i}")),
+            );
+            return Ok(None);
         }
-        if let Some(t) = stratum.thickness {
-            out.push_str(&format!(" (thickness {t})"));
-        }
-        out.push_str(")\n");
     }
-    out.push_str("))\n");
-    Ok(out)
+    for (first, i) in merged {
+        for field in [format!("{first}/thickness"), i.to_string()] {
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "Dielectric sheets that touch become one of the same height",
+                )
+                .with_path(format!("{path}/strata/{field}")),
+            );
+            growth.report(notes)?;
+        }
+    }
+    Ok(Some(sheets))
 }
 
 // Quoting follows the existing KiCad reader's string escape vocabulary.

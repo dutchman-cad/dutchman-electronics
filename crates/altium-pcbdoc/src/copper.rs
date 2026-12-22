@@ -1842,7 +1842,7 @@ fn is_paste(name: &str) -> bool {
 }
 
 /// The side of a solder mask layer, by its name (`Top Solder`, `Bottom Solder`).
-fn solder_mask_side(name: &str) -> Option<Side> {
+pub(crate) fn solder_mask_side(name: &str) -> Option<Side> {
     match name {
         "Top Solder" => Some(Side::Top),
         "Bottom Solder" => Some(Side::Bottom),
@@ -1851,7 +1851,7 @@ fn solder_mask_side(name: &str) -> Option<Side> {
 }
 
 /// Whether a layer is one of the silkscreen layers, by its name.
-fn is_overlay(name: &str) -> bool {
+pub(crate) fn is_overlay(name: &str) -> bool {
     name.ends_with("Overlay")
 }
 

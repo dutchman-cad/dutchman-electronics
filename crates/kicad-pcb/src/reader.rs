@@ -3412,6 +3412,8 @@ pub fn read(
             solder_mask_expansion: mask_expansion,
             design_rules: Vec::new(),
             nets_stated: r.nets_stated,
+            // The stack-up gives the planes in `stack`; its sheets are not listed.
+            strata: Vec::new(),
         },
         notes,
         models: r.models_used,

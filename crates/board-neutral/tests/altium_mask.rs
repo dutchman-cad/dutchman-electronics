@@ -267,6 +267,8 @@ fn a_bottom_footprint_swaps_the_sides_and_protection_is_named() {
 fn a_board_without_settings_gets_no_mask_layer() {
     let mut source = read("one-resistor.PcbDoc");
     source.board.solder_mask_expansion = None;
+    // The solder mask sheets of the stack have layers of their own.
+    source.board.strata.clear();
     let doc = convert(&source);
     let layers = &doc.boards["board"].layers;
     assert!(layers.values().all(|l| l.kind != LayerKind::SolderMask));

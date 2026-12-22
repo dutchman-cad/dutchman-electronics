@@ -338,6 +338,35 @@ fn arcs_keep_their_recorded_numbers() {
     }
 }
 
+/// four-layer and four-layer-planes: copper of 0.035, prepregs of 0.071, and a core of 1.510.
+#[test]
+fn inner_copper_keeps_its_recorded_height() {
+    for name in ["four-layer.PcbDoc", "four-layer-planes.PcbDoc"] {
+        let back = named(name, Target::Kicad).back;
+        assert!(near(back.thickness.unwrap(), 1.812), "{name}");
+        let place = |layer: &str| {
+            let found = back.layers.iter().find(|l| l.name == layer).unwrap();
+            found.position.unwrap()
+        };
+        let top = place("F.Cu").depth;
+        for (layer, below) in [("In1.Cu", 0.106), ("In2.Cu", 1.651), ("B.Cu", 1.757)] {
+            let found = place(layer);
+            assert!(near(found.depth - top, below), "{name} {layer}: {found:?}");
+            assert!(near(found.thickness, 0.035), "{name} {layer}: {found:?}");
+        }
+    }
+}
+
+/// The sheets are for the neutral document. The JSON of a board does not have them.
+#[test]
+fn the_sheets_of_a_board_are_not_in_its_json() {
+    let bytes = std::fs::read(root().join("one-track.PcbDoc")).unwrap();
+    let board = altium_pcbdoc::Altium.read(&bytes).unwrap().board;
+    assert_eq!(board.strata.len(), 5);
+    let json = serde_json::to_value(&board).unwrap();
+    assert!(json.get("thickness").is_some() && json.get("strata").is_none());
+}
+
 /// One plane, or one half of a split plane, with the area its README.txt numbers give.
 struct Plane {
     board: &'static str,

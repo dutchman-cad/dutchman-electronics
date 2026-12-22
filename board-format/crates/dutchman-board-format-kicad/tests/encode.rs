@@ -421,3 +421,63 @@ fn each_via_kind_is_written_with_its_own_word() {
     // Nothing on this board changes its meaning, the buried via included.
     assert!(notes.iter().all(|n| n.code != "target.intent_flattened"));
 }
+
+/// The two-layer example with these strata, as layer ID and thickness.
+fn stacked(strata: &[(Option<&str>, f64)]) -> (String, Vec<dutchman_board_core::Note>) {
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let board = &mut value["boards"]["b1"];
+    board["stackup"]["nominal_thickness"] = strata.iter().map(|(_, t)| t).sum::<f64>().into();
+    let listed = strata.iter().enumerate();
+    board["stackup"]["strata"] = listed
+        .map(
+            |(i, (layer, t))| serde_json::json!({"id":format!("s{i}"),"layer":layer,"thickness":t}),
+        )
+        .collect();
+    encoded(value)
+}
+
+const MASK: (Option<&str>, f64) = (Some("top_mask"), 0.01);
+const TOP: (Option<&str>, f64) = (Some("top_cu"), 0.035);
+const BOTTOM: (Option<&str>, f64) = (Some("bot_cu"), 0.035);
+
+#[test]
+fn dielectrics_that_touch_become_one() {
+    let (text, notes) = stacked(&[MASK, TOP, (None, 0.25), (None, 0.5), (None, 0.75), BOTTOM]);
+    assert!(text.contains(
+        "(setup (stackup\n(layer \"F.Mask\" (thickness 0.01))\n\
+         (layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n\
+         (layer \"dielectric 1\" (thickness 1.5))\n\
+         (layer \"B.Cu\" (type \"copper\") (thickness 0.035))\n))\n"
+    ));
+    let flattened: std::collections::BTreeSet<_> = notes
+        .iter()
+        .filter(|n| n.code == "target.intent_flattened")
+        .flat_map(|n| &n.field_paths)
+        .filter_map(|p| p.strip_prefix("/boards/b1/stackup/strata/"))
+        .collect();
+    assert_eq!(
+        flattened.into_iter().collect::<Vec<_>>(),
+        ["2/thickness", "3", "4"]
+    );
+}
+
+#[test]
+fn a_sheet_in_a_place_our_boards_do_not_show_leaves_the_stack_out() {
+    for (strata, at) in [
+        // A dielectric above the top copper, and one below the bottom copper.
+        (vec![(None, 0.1), TOP, (None, 1.5), BOTTOM], 0),
+        (vec![TOP, (None, 1.5), BOTTOM, (None, 0.1)], 3),
+        // A mask under the copper, two masks, and copper on copper.
+        (vec![TOP, MASK, (None, 1.5), BOTTOM], 1),
+        (vec![MASK, MASK, TOP, (None, 1.5), BOTTOM], 1),
+        (vec![TOP, BOTTOM], 1),
+    ] {
+        let (text, notes) = stacked(&strata);
+        assert!(!text.contains("(stackup"), "{strata:?}");
+        // The layer table does not need the sheets.
+        assert!(text.contains("(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)"));
+        let path = format!("/boards/b1/stackup/strata/{at}");
+        assert!(has_note(&notes, &path), "{strata:?}");
+    }
+}
