@@ -256,7 +256,7 @@ fn two_arcs_over_the_same_half_are_not_a_circle() {
     }
 }
 
-const SURFACE: &str = "/boards/b/components/c/pads/p";
+const SURFACE_PATH: &str = "/boards/b/components/c/pads/p";
 
 /// Gives the board paste layers, and the surface pad this copper and these paste margins.
 fn pasted(board: &mut Value, side: &str, copper: Value, margins: Value) {
@@ -308,11 +308,11 @@ fn a_surface_pad_may_lie_on_the_far_face() {
         near(&paste["height"], 0.7);
         near(&paste["x"], -11.0);
         near(&paste["y"], 0.0);
-        assert!(!noted(&notes, "target.feature_dropped", SURFACE));
+        assert!(!noted(&notes, "target.feature_dropped", SURFACE_PATH));
         assert!(!noted(
             &notes,
             "target.feature_dropped",
-            &format!("{SURFACE}/paste")
+            &format!("{SURFACE_PATH}/paste")
         ));
     }
 }
@@ -348,9 +348,9 @@ fn copper_on_both_faces_without_a_hole_is_two_pads_on_one_port() {
     let top = paste(&elements, "b/c/pads/p").unwrap();
     near(&top["radius"], 0.6);
     assert!(paste(&elements, "b/c/pads/p/bottom").is_none());
-    let layers = format!("{SURFACE}/padstack/layers");
+    let layers = format!("{SURFACE_PATH}/padstack/layers");
     assert!(noted(&notes, "target.intent_flattened", &layers));
-    assert!(!noted(&notes, "target.feature_dropped", SURFACE));
+    assert!(!noted(&notes, "target.feature_dropped", SURFACE_PATH));
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn paste_is_written_in_the_shapes_we_have_seen() {
             pasted(board, "top", json!({"top": shape(copper.clone())}), margins);
         })
     };
-    let lost = format!("{SURFACE}/paste");
+    let lost = format!("{SURFACE_PATH}/paste");
     let oval = json!({"type": "oval", "width": 2, "height": 1});
     let (elements, _) = write(oval.clone(), 0.1);
     let found = paste(&elements, "b/c/pads/p").unwrap();
