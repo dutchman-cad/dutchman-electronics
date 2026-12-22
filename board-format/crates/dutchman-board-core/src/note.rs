@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::budget::{Budget, BudgetExceeded};
 use crate::registry::{Registry, NOTE_CODES};
 
 /// How much a note says was lost. Ordered: a loss must never be reported below its default.
@@ -193,6 +194,34 @@ impl NoteAggregator {
 
     pub fn finish(self) -> Vec<Note> {
         self.merged.into_values().collect()
+    }
+}
+
+/// Limits the notes of one operation. A report is output too, so its size counts against
+/// `max_output_bytes` on its own: one shared footprint placed many times must not grow a list
+/// of losses without end.
+#[derive(Debug, Default)]
+pub struct NoteMeter {
+    seen: usize,
+    bytes: u64,
+}
+
+impl NoteMeter {
+    /// The JSON of a note without its texts takes more than this.
+    const LEAST_BYTES: u64 = 100;
+
+    /// Counts the notes added since the last call. The size is a lower bound of their JSON.
+    pub fn check(&mut self, budget: &Budget, notes: &[Note]) -> Result<(), BudgetExceeded> {
+        for note in notes.iter().skip(self.seen) {
+            let texts = note.objects.iter().chain(&note.field_paths);
+            let bytes = texts.chain([&note.code, &note.message]).map(String::len);
+            self.bytes = bytes.fold(
+                self.bytes.saturating_add(NoteMeter::LEAST_BYTES),
+                |sum, n| sum.saturating_add(n as u64),
+            );
+        }
+        self.seen = notes.len();
+        budget.check("max_output_bytes", budget.max_output_bytes, self.bytes)
     }
 }
 

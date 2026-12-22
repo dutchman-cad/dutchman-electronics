@@ -5,6 +5,7 @@ We write one deterministic JSON array from a validated neutral document with
 resource loading, or fill calculation. `--strict` refuses inherited and encode
 loss before publishing the artifact. The public `encode` function returns bytes,
 a digest, and notes; invalid documents and exhausted budgets refuse output.
+[The limits](interfaces.md#work-and-size-limits) cover work, output, and notes.
 
 ## Sources and coordinates
 

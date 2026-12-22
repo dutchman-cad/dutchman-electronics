@@ -21,9 +21,53 @@ const SAMPLES: usize = 64;
 /// The most contours of one custom shape we search for that point.
 const SEARCHED: usize = 16;
 
+/// The copper, mask, and paste layers of a board by side, in ID order. We find them once,
+/// because every pad asks for them.
+pub(super) struct Layers<'a> {
+    board: &'a Board,
+    copper: BTreeMap<Side, Vec<&'a String>>,
+    mask: BTreeMap<Side, Vec<&'a String>>,
+    /// The paste layers of both faces.
+    paste: Vec<(&'a String, Side)>,
+    /// How many layers one pad may look at.
+    looked_at: u64,
+}
+
+impl<'a> Layers<'a> {
+    pub(super) fn new(board: &'a Board) -> Layers<'a> {
+        let mut layers = Layers {
+            board,
+            copper: BTreeMap::new(),
+            mask: BTreeMap::new(),
+            paste: Vec::new(),
+            looked_at: 0,
+        };
+        for (id, layer) in &board.layers {
+            match layer.kind {
+                LayerKind::Copper => layers.copper.entry(layer.side).or_default().push(id),
+                LayerKind::SolderMask => layers.mask.entry(layer.side).or_default().push(id),
+                LayerKind::Paste if matches!(layer.side, Side::Top | Side::Bottom) => {
+                    layers.paste.push((id, layer.side));
+                }
+                _ => continue,
+            }
+            layers.looked_at += 1;
+        }
+        layers
+    }
+
+    fn copper(&self, side: Side) -> &[&'a String] {
+        self.copper.get(&side).map_or(&[], Vec::as_slice)
+    }
+
+    fn mask(&self, side: Side) -> &[&'a String] {
+        self.mask.get(&side).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Writes every pad of one placed footprint, then the mask openings drawn for them.
 pub(super) fn write_pads(
-    board: &Board,
+    layers: &Layers,
     component: &Component,
     pads: &BTreeMap<String, Pad>,
     (budget, meter): (&Budget, &mut WorkMeter),
@@ -31,6 +75,7 @@ pub(super) fn write_pads(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
+    let board = layers.board;
     let placement = &component.placement;
     let flip = Flip {
         mirror: placement.mirror == Some(true),
@@ -40,20 +85,20 @@ pub(super) fn write_pads(
     for (id, pad) in pads {
         let path = format!("{path}/pads/{id}");
         // One footprint may be placed many times, so its shapes are paid for each time.
-        meter.spend(work(pad))?;
+        meter.spend(work(pad).saturating_add(layers.looked_at))?;
         budget.check(
             "max_output_bytes",
             budget.max_output_bytes,
-            output.len() as u64,
+            output.len().saturating_add(drawn.len()) as u64,
         )?;
-        let built = match build(board, pad, flip) {
+        let built = match build(layers, pad, flip) {
             Ok(built) => built,
             Err(reason) => {
                 note(notes, "target.feature_dropped", &path, reason);
                 continue;
             }
         };
-        let opening = openings(board, pad, flip, &built, notes, &path);
+        let opening = openings(layers, pad, flip, &built, notes, &path);
         drawn.push_str(&opening.drawn);
         let at = flip.apply(add(pad.position, turned(built.origin, pad.rotation)));
         output.push_str(&format!(
@@ -123,11 +168,12 @@ fn work(pad: &Pad) -> u64 {
 /// Writes the holes that belong to no footprint, each as an unplated pad KiCad drills. A KiCad
 /// hole needs a footprint around it; its name is ours and its reference stays empty.
 pub(super) fn write_board_drills(
-    board: &Board,
+    layers: &Layers,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
 ) {
+    let board = layers.board;
     for (i, drill) in board.drills.iter().enumerate() {
         let path = format!("{path}/drills/{i}");
         let bore = match bore(board, drill) {
@@ -153,7 +199,7 @@ pub(super) fn write_board_drills(
             copper.name,
             num(copper.width),
             num(copper.height),
-            all_masks(board),
+            all_masks(layers),
             bore.token(turn, Point::default()),
             num(turn),
         ));
@@ -190,8 +236,8 @@ fn has_layer(board: &Board, kind: LayerKind, side: Side) -> bool {
         .any(|l| l.kind == kind && l.side == side)
 }
 
-fn all_masks(board: &Board) -> &'static str {
-    let has = |side| has_layer(board, LayerKind::SolderMask, side);
+fn all_masks(layers: &Layers) -> &'static str {
+    let has = |side| !layers.mask(side).is_empty();
     match (has(Side::Top), has(Side::Bottom)) {
         (true, true) => " \"*.Mask\"",
         (true, false) => " \"F.Mask\"",
@@ -416,20 +462,19 @@ fn parts(shape: &LayerShape) -> Option<(&Shape, Point, f64)> {
     }
 }
 
-fn build<'a>(board: &Board, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'static str> {
+fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'static str> {
     let bore = match pad.drills.as_slice() {
         [] => None,
-        [drill] => Some((drill, bore(board, drill)?)),
+        [drill] => Some((drill, bore(layers.board, drill)?)),
         _ => return Err("A KiCad pad has one hole"),
     };
     // Copper by footprint-local side. A layer without a side stands for all copper; it is not in
     // the stack.
     let on = |side: Side| {
-        board
-            .layers
+        layers
+            .copper(side)
             .iter()
-            .filter(move |(_, l)| l.kind == LayerKind::Copper && l.side == side)
-            .map(|(id, _)| pad.padstack.layers.get(id))
+            .map(|id| pad.padstack.layers.get(*id))
             .collect::<Vec<_>>()
     };
     let (top, inner, bottom) = (on(Side::Top), on(Side::Internal), on(Side::Bottom));
@@ -1037,7 +1082,7 @@ struct Openings {
 }
 
 fn openings(
-    board: &Board,
+    layers: &Layers,
     pad: &Pad,
     flip: Flip,
     built: &Built,
@@ -1055,7 +1100,7 @@ fn openings(
     let mut margins: Vec<(String, Option<f64>)> = Vec::new();
     for &side in sides {
         match mask_side(
-            board,
+            layers,
             pad,
             flip,
             side,
@@ -1100,25 +1145,16 @@ fn openings(
         }
     }
     if drilled {
-        for id in layer_ids(board, LayerKind::Paste, &[Side::Top, Side::Bottom]) {
-            if pad.padstack.layers.contains_key(id) || pad.padstack.margins.contains_key(id) {
+        for (id, _) in &layers.paste {
+            if pad.padstack.layers.contains_key(*id) || pad.padstack.margins.contains_key(*id) {
                 dropped(notes, &format!("{path}/padstack/layers/{id}"));
             }
         }
     } else {
-        super::mask_settings::far_side(board, pad, notes, path);
-        paste(board, pad, flip, built, &mut out, notes, path);
+        super::mask_settings::far_side(layers.board, pad, notes, path);
+        paste(layers, pad, flip, built, &mut out, notes, path);
     }
     out
-}
-
-fn layer_ids<'a>(board: &'a Board, kind: LayerKind, sides: &[Side]) -> Vec<&'a String> {
-    board
-        .layers
-        .iter()
-        .filter(|(_, l)| l.kind == kind && sides.contains(&l.side))
-        .map(|(id, _)| id)
-        .collect()
 }
 
 enum Mask {
@@ -1132,7 +1168,7 @@ enum Mask {
 /// margin, and a tented pad has neither.
 #[allow(clippy::too_many_arguments)]
 fn mask_side(
-    board: &Board,
+    layers: &Layers,
     pad: &Pad,
     flip: Flip,
     side: Side,
@@ -1142,7 +1178,7 @@ fn mask_side(
     path: &str,
 ) -> Mask {
     let stack = &pad.padstack;
-    let ids = layer_ids(board, LayerKind::SolderMask, &[side]);
+    let ids = layers.mask(side);
     let stated = ids.iter().find(|id| {
         stack.tenting.contains_key(**id)
             || stack.layers.contains_key(**id)
@@ -1260,7 +1296,7 @@ fn drawing(shape: &Shape, map: impl Fn(Point) -> Point, layer: &str) -> Option<S
 
 /// The paste over a surface pad: a layer name, and the pad's own margin when it is known.
 fn paste(
-    board: &Board,
+    layers: &Layers,
     pad: &Pad,
     flip: Flip,
     built: &Built,
@@ -1269,8 +1305,11 @@ fn paste(
     path: &str,
 ) {
     let stack = &pad.padstack;
-    let stated = layer_ids(board, LayerKind::Paste, &[Side::Top])
-        .into_iter()
+    let stated = layers
+        .paste
+        .iter()
+        .filter(|(_, side)| *side == Side::Top)
+        .map(|(id, _)| *id)
         .find(|id| stack.layers.contains_key(*id) || stack.margins.contains_key(*id));
     let Some(id) = stated else {
         note(
