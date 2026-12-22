@@ -413,3 +413,66 @@ fn a_plated_pad_lists_the_planes_that_join_it() {
         assert_eq!(pad["layers"], layers, "{side} {inner:?}");
     }
 }
+
+/// An inner layer that the stack does not have, with the name of one that it has, takes nothing
+/// from the layers of the stack.
+#[test]
+fn an_unused_inner_layer_changes_nothing() {
+    let named = |board: &mut Value| board["layers"]["y"]["name"] = "Mid Layer 1".into();
+    let (plain, notes) = written(named);
+    let (elements, with_unused) = written(|board| {
+        named(board);
+        board["layers"]["a-unused"] =
+            json!({"kind":"copper","side":"internal","name":"Mid Layer 1"});
+        board["vias"]["v"]["padstack"]["layers"]["a-unused"] = json!({"state":"no_copper"});
+    });
+    assert_eq!(elements, plain);
+    assert_eq!(with_unused, notes);
+    let boards: Vec<_> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_board")
+        .collect();
+    assert_eq!(boards[0]["num_layers"], 6);
+}
+
+/// Copper on such a layer is left out with a counted note, and all other copper stays: the track
+/// on inner2, 0.25 wide, and the via of 0.8 with a 0.4 hole.
+#[test]
+fn copper_on_an_inner_layer_outside_the_stack_is_counted() {
+    let (elements, notes) = written(|board| {
+        board["layers"]["a-unused"] = json!({"kind":"copper","side":"internal","name":"Spare"});
+        let mut route = board["routes"]["r"].clone();
+        route["layer"] = "a-unused".into();
+        board["routes"]["stray"] = route;
+        let ring = json!({"state":"shape","shape":{"type":"circle","diameter":0.9}});
+        board["vias"]["v"]["padstack"]["layers"]["a-unused"] = ring.clone();
+        board["footprints"]["fp"]["pads"]["all"]["padstack"]["layers"]["a-unused"] = ring;
+    });
+    let trace = element(&elements, "pcb_trace_id", "/boards/b/routes/r").unwrap();
+    assert_eq!(trace["route"][0]["layer"], "inner2");
+    near(&trace["route"][0]["width"], 0.25);
+    assert!(element(&elements, "pcb_trace_id", "/boards/b/routes/stray").is_none());
+    let via = element(&elements, "pcb_via_id", "/boards/b/vias/v").unwrap();
+    near(&via["outer_diameter"], 0.8);
+    near(&via["hole_diameter"], 0.4);
+    let pad = element(&elements, "pcb_plated_hole_id", "b/c/pads/all").unwrap();
+    near(&pad["outer_diameter"], 2.0);
+    for path in [
+        "routes/stray",
+        "vias/v/padstack/layers/a-unused",
+        "components/c/pads/all/padstack/layers/a-unused",
+    ] {
+        assert!(lost(&notes, path), "{path}");
+    }
+    let about: Vec<_> = notes
+        .iter()
+        .filter(|n| n.field_paths == ["/boards/b/layers/a-unused"])
+        .collect();
+    assert_eq!(about.len(), 1);
+    assert_eq!(about[0].count, 3);
+    assert!(
+        about[0].message.contains("\"Spare\""),
+        "{}",
+        about[0].message
+    );
+}

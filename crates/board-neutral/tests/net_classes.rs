@@ -156,3 +156,32 @@ fn many_classes_stay_within_the_callers_limits() {
     let refusal = board_neutral::convert_within(&board, &[], &budget).unwrap_err();
     assert_eq!(refusal.code, "budget.max_work_units");
 }
+
+/// KiCad has a class named Default of its own. A class of that name states no clearance on an
+/// Altium board, and KiCad would then check none.
+#[test]
+fn a_class_named_default_keeps_the_clearance_check() {
+    let mut board = small_board();
+    board.net_classes = vec![class("Default", &["GND"]), class("POWER", &["SIG"])];
+    let doc = convert(&board);
+    // The document says what the file says.
+    assert_eq!(doc.boards["board"].netclasses["netclass-0"].clearance, None);
+    let project = dutchman_board_format_kicad::encode_project(
+        &doc,
+        "small-board.kicad_pro",
+        &Budget::default(),
+        false,
+    )
+    .unwrap();
+    let written: Value = serde_json::from_slice(&project.bytes).unwrap();
+    let settings = &written["net_settings"];
+    let classes = settings["classes"].as_array().unwrap();
+    assert_eq!(classes.len(), 2);
+    let default = classes.iter().find(|c| c["name"] == "Default").unwrap();
+    let clearance = default["clearance"].as_f64().unwrap();
+    assert!(clearance > 0.0 && clearance <= 0.2, "{clearance}");
+    assert_eq!(
+        settings["netclass_assignments"],
+        json!({ "GND": ["Default"], "SIG": ["POWER"] })
+    );
+}

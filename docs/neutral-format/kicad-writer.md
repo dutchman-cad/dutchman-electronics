@@ -13,8 +13,10 @@ We also write nominal thickness and the layer table of stacks with any even numb
 of copper layers from 2 to 32, whose copper sides follow top, internal, and bottom
 order. Names and order come from the strata, top to bottom: `F.Cu`, `In1.Cu`, `In2.Cu`,
 and so on, then `B.Cu`. Tracks, vias, zones, copper regions, keepouts, and the stackup
-all use these names. An odd count, more than 32 layers, another side order, or a layer
-that is in the stack twice stays outside the envelope: we then write outer copper only,
+all use these names. A note at `layers` says which name of the source stands behind each of them,
+so a name is not lost when two layers share it. An odd count, more than 32 layers,
+another side order, or a layer that is in the stack twice stays outside the envelope: we then
+write outer copper only,
 and note each inner track, each via, each inner area, and the stackup. The physical
 stackup is added only when every stratum has a known thickness and the strata are in the
 order [our boards show](#order-of-the-physical-stack). We preserve dielectric and outer solder
@@ -235,7 +237,9 @@ that corner. KiCad 10.0.9 opened a hand-made board with two such holes: the shap
 of 1088 mm2, and filling a zone around it made no short.
 
 Copper on an inner layer that the stack of the board does not have is left out, because KiCad has no
-place for it; the note says so.
+place for it. One `target.feature_dropped` note at the layer gives its name and the number of objects
+with copper on it. Such a layer does not keep a via or a drilled pad out of the file: we compare
+their padstacks with the layers of the stack only.
 
 A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
 with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
@@ -508,7 +512,7 @@ number in every net class value and board minimum. We write these keys and no ot
 | `meta.filename` | The name of the project file |
 | `meta.version` | Always 3, as in all three files |
 | `text_variables` | The project's attributes, by name; left out when there are none |
-| `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it. Also a `Default` class when the clearance rule needs one; see [Net classes](#net-classes) |
+| `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it; a `Default` class always gets a `clearance`. Also a `Default` class when the clearance rule needs one; see [Net classes](#net-classes) |
 | `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
 | `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object. `min_hole_clearance` and `min_copper_edge_clearance`, from the board's smallest distance. See [Board minimums](#board-minimums) |
 
@@ -528,6 +532,13 @@ KiCad gives every net the class `Default`. When the board has no class of that n
 none, and a note gives the values KiCad 10.0.9 then fills in: clearance 0.2, track width 0.2, via
 diameter 0.6, via drill 0.3, pair width 0.2, and pair gap 0.25 mm. When the board has a `Default`
 class that leaves a value out, KiCad leaves that value unset.
+
+A `Default` class without a clearance would turn the clearance check off. In a board made by hand,
+KiCad 10.0.9 then reported nothing for copper of two nets 0.05 mm apart, and with 0.2 mm in the class
+it did. So we add the clearance: 0.2 mm, or the clearance of the board's own rule when that is
+smaller, with a `target.setting_derived` note. Every Altium class named `Default` is such a class.
+KiCad also puts every other net of the board into it, which gets a `target.intent_flattened` note
+when the class only groups nets.
 
 A class may have a name and no values, as every class of an Altium board does. KiCad 10.0.9 then listed
 the class for each of its nets, and its design rule check reported the same errors as without the

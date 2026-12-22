@@ -162,8 +162,8 @@ pub(super) fn paste(
 }
 
 /// Notes what a padstack draws that is neither the copper of its elements nor their paste: a mask
-/// opening of its own shape, and paste that is stated for a face without copper. Copper on a layer
-/// without an element has its note already.
+/// opening of its own shape, paste that is stated for a face without copper, and copper on a layer
+/// that the stack does not have. Other copper without an element has its note already.
 pub(super) fn unheld(
     copper: &Copper,
     stack: &Padstack,
@@ -177,7 +177,7 @@ pub(super) fn unheld(
         })
     };
     for (id, drawn) in &stack.layers {
-        if matches!(drawn, LayerShape::Shape { .. }) && !copper.is_copper(id) && !pasted(id) {
+        if matches!(drawn, LayerShape::Shape { .. }) && !copper.in_stack(id) && !pasted(id) {
             loss(notes, &format!("{path}/padstack/layers/{id}"));
         }
     }

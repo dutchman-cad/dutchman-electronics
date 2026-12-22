@@ -141,7 +141,7 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |
-| Inner copper | `inner1` to `inner8`, from the top down | Inner layers past the eighth, and inner layers whose order is unknown |
+| Inner copper | `inner1` to `inner8`, from the top down | Inner layers past the eighth, inner layers whose order is unknown, and inner layers that are not in the stack |
 | Unplated round hole or slot | `circle`, `pill`, or `rotated_pill` | |
 | Unplated square hole, or a custom upright rectangle | `rect` | Squares and rectangles not turned by a multiple of 90 degrees: `rect` has no rotation |
 | Custom hole that is one full circle | `circle` | Every other custom profile |
@@ -155,8 +155,14 @@ counterclockwise. No Circuit JSON export among our test boards contains a bulge,
 meaning is checked only against our own reader.
 
 **Layers.** The order of the inner layers comes from the strata of the stack, never from layer
-IDs. The strata must run from the top copper to the bottom copper and list every inner copper
-layer once. Traces, surface pads, and pours name their layer. Through vias and plated pads list
+IDs. The strata must run from the top copper to the bottom copper and list no layer twice.
+An inner copper layer that the strata do not list is not in the board: it takes no `inner` name,
+`num_layers` does not count it, and it changes nothing for the other layers. When something has
+copper on it, that copper is left out with one `target.feature_dropped` note at the layer, which
+gives the layer's name and the number of objects. Layers are told apart by their IDs, so two layers
+with the same name stay two layers.
+
+Traces, surface pads, and pours name their layer. Through vias and plated pads list
 the layers where their padstack has copper. They also list an inner layer without a ring when a
 copper region of the same net covers the hole there, as an [internal plane](planes.md) does, with
 a `target.intent_flattened` note at `padstack/layers`. Zone fills are not looked at for this. For a

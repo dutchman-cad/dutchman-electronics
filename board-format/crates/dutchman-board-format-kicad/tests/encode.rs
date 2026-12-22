@@ -517,3 +517,54 @@ fn a_sheet_in_a_place_our_boards_do_not_show_leaves_the_stack_out() {
         assert!(has_note(&notes, &path), "{strata:?}");
     }
 }
+
+/// The six-layer example has four vias and two inner tracks, 0.25 wide on In3.Cu and 0.4 wide on
+/// In4.Cu. An inner layer outside its stack must take none of them.
+#[test]
+fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
+    let plain: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/six-layer-board.json")).unwrap();
+    let (before, _) = encoded(plain.clone());
+    assert_eq!(before.matches("(via ").count(), 4);
+
+    let mut value = plain;
+    let id = value["boards"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let board = &mut value["boards"][&id];
+    board["layers"]["a-unused"] =
+        serde_json::json!({"kind":"copper","side":"internal","name":"Spare"});
+    for via in ["through", "blind", "buried", "micro"] {
+        board["vias"][via]["padstack"]["layers"]["a-unused"] =
+            serde_json::json!({"state":"no_copper"});
+    }
+    let path = format!("/boards/{id}/layers/a-unused");
+    let (text, notes) = encoded(value.clone());
+    assert_eq!(text, before);
+    assert!(!has_note(&notes, &path));
+
+    let board = &mut value["boards"][&id];
+    board["vias"]["through"]["padstack"]["layers"]["a-unused"] =
+        board["vias"]["through"]["padstack"]["layers"]["gnd"].clone();
+    let mut stray = board["routes"]["inner_signal"].clone();
+    stray["layer"] = "a-unused".into();
+    board["routes"]["stray"] = stray;
+    let (text, notes) = encoded(value);
+    assert_eq!(text, before);
+    let about: Vec<_> = notes
+        .iter()
+        .filter(|n| n.field_paths == [path.as_str()])
+        .collect();
+    assert_eq!(about.len(), 1);
+    assert_eq!(about[0].count, 2);
+    assert!(
+        about[0].message.contains("\"Spare\""),
+        "{}",
+        about[0].message
+    );
+    assert!(has_note(&notes, &format!("/boards/{id}/routes/stray")));
+}

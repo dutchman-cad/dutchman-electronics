@@ -827,3 +827,48 @@ fn a_board_and_its_project_written_together_are_the_same_as_apart() {
         assert_eq!(beside.notes, alone.notes);
     }
 }
+
+/// A class that only groups nets, as an Altium board has them, may be called Default too. KiCad
+/// 10.0.9 checks no clearance at all when its Default class states none, so we always state one:
+/// 0.2 mm is KiCad's own, and a smaller rule for the whole board goes before it.
+#[test]
+fn a_default_class_without_a_clearance_gets_one() {
+    let all = json!([{ "type": "all" }]);
+    for (rule, clearance) in [(None, 0.2), (Some(0.3), 0.2), (Some(0.1), 0.1)] {
+        let mut value = example();
+        let board = &mut value["boards"]["b1"];
+        board["netclasses"] = json!({ "a": { "name": "Default" }, "b": { "name": "POWER" } });
+        board["nets"] = json!({
+            "n1": { "net_name": "GND", "classes": ["a"] },
+            "n2": { "net_name": "VCC", "classes": ["a", "b"] },
+            "n3": { "net_name": "SIG" }
+        });
+        board["rules"] = json!({});
+        if let Some(min) = rule {
+            board["rules"]["r"] = json!({
+                "scope": all, "constraint": { "type": "clearance", "min": min }
+            });
+        }
+        let doc = document(value);
+        let settings = &written(&doc)["net_settings"];
+        assert_eq!(
+            settings["classes"],
+            json!([{ "name": "Default", "clearance": clearance }, { "name": "POWER" }])
+        );
+        assert_eq!(
+            settings["netclass_assignments"],
+            json!({ "GND": ["Default"], "VCC": ["POWER"] })
+        );
+        let notes = project(&doc).notes;
+        assert_eq!(
+            codes(&notes, "/boards/b1/netclasses/a/clearance"),
+            [("target.setting_derived".to_string(), Severity::Info)]
+        );
+        // SIG is in no class of the board, and KiCad puts it in Default as well.
+        assert_eq!(
+            codes(&notes, "/boards/b1/netclasses/a"),
+            [("target.intent_flattened".to_string(), Severity::Degraded)]
+        );
+        assert!(messages(&notes, "/boards/b1/netclasses").is_empty());
+    }
+}

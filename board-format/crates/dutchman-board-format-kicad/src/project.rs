@@ -152,6 +152,59 @@ fn class_entry(
     Ok(Value::Object(entry))
 }
 
+/// Gives the class `Default` a clearance when the board states none for it. KiCad 10.0.9 checks no
+/// clearance at all between nets of a `Default` class without one, so copper of two nets that
+/// touches would pass. The number is the one KiCad uses without that class, or the clearance of
+/// the board's own rule when that is smaller.
+fn complete_default(entry: &mut Value, clearance: Option<f64>, path: &str, notes: &mut Vec<Note>) {
+    let Some(entry) = entry
+        .as_object_mut()
+        .filter(|e| !e.contains_key("clearance"))
+    else {
+        return;
+    };
+    let own = clearance.filter(|c| *c < DEFAULT_CLASS_CLEARANCE);
+    let value = own.unwrap_or(DEFAULT_CLASS_CLEARANCE);
+    entry.insert("clearance".into(), json!(value));
+    let from = if own.is_some() {
+        "the clearance of the board's own rule"
+    } else {
+        "KiCad's own clearance"
+    };
+    derived(
+        notes,
+        format!("{path}/clearance"),
+        format!(
+            "The net class Default states no clearance, and KiCad would then check none. We write \
+             {from}, {value} mm"
+        ),
+    );
+}
+
+/// Notes that a class named `Default` without values, which only groups its nets, no longer does:
+/// KiCad gives every net that class.
+fn shared_default(
+    board: &Board,
+    (id, class): (&str, &NetClass),
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    let states = [
+        class.clearance,
+        class.track_width,
+        class.via_diameter,
+        class.via_drill,
+        class.diff_pair_width,
+        class.diff_pair_gap,
+    ];
+    let outside = board.nets.values().any(|net| !net.classes.contains(id));
+    if states.iter().all(Option::is_none) && outside {
+        let message = "KiCad gives every net the class Default, so the nets of this class can no \
+                       longer be told from the others";
+        notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
+    }
+}
+
 /// The class entries, and the KiCad name of each class that has one, by neutral ID. `clearance` is
 /// the one the board's rules state for the whole board.
 fn classes<'a>(
@@ -177,7 +230,12 @@ fn classes<'a>(
                 "Another net class has this name, and KiCad keeps only one of them",
             );
         } else {
-            entries.push(class_entry(class, name, &path, notes)?);
+            let mut entry = class_entry(class, name, &path, notes)?;
+            if name == DEFAULT_CLASS {
+                complete_default(&mut entry, clearance, &path, notes);
+                shared_default(board, (id, class), &path, notes);
+            }
+            entries.push(entry);
             names.insert(id.as_str(), name);
         }
     }

@@ -19,6 +19,26 @@ use std::path::Path;
 /// for a board whose inner layers have the layer bytes `inner`. The unused layers `unused` get
 /// the inner names the other way around.
 fn document(board: &str, names: [&str; 4], inner: [u8; 2], unused: [u8; 2]) -> Document {
+    let [top, upper, lower, bottom] = names;
+    changed(
+        board,
+        &[
+            ("V9_STACK_LAYER3_NAME".to_string(), top),
+            ("V9_STACK_LAYER5_NAME".to_string(), upper),
+            ("V9_STACK_LAYER7_NAME".to_string(), lower),
+            ("V9_STACK_LAYER9_NAME".to_string(), bottom),
+            ("LAYER1NAME".to_string(), top),
+            ("LAYER32NAME".to_string(), bottom),
+            (format!("LAYER{}NAME", inner[0]), upper),
+            (format!("LAYER{}NAME", inner[1]), lower),
+            (format!("LAYER{}NAME", unused[0]), lower),
+            (format!("LAYER{}NAME", unused[1]), upper),
+        ],
+    )
+}
+
+/// The document of one of our boards with other values for these keys of `/Board6/Data`.
+fn changed(board: &str, keys: &[(String, &str)]) -> Document {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards");
     let bytes = std::fs::read(root.join(format!("{board}.PcbDoc"))).unwrap();
     let mut container = cfb::CompoundFile::open(Cursor::new(bytes)).unwrap();
@@ -28,20 +48,8 @@ fn document(board: &str, names: [&str; 4], inner: [u8; 2], unused: [u8; 2]) -> D
         .unwrap()
         .read_to_end(&mut data)
         .unwrap();
-    let [top, upper, lower, bottom] = names;
     let mut text = data[4..].to_vec();
-    for (key, value) in [
-        ("V9_STACK_LAYER3_NAME".to_string(), top),
-        ("V9_STACK_LAYER5_NAME".to_string(), upper),
-        ("V9_STACK_LAYER7_NAME".to_string(), lower),
-        ("V9_STACK_LAYER9_NAME".to_string(), bottom),
-        ("LAYER1NAME".to_string(), top),
-        ("LAYER32NAME".to_string(), bottom),
-        (format!("LAYER{}NAME", inner[0]), upper),
-        (format!("LAYER{}NAME", inner[1]), lower),
-        (format!("LAYER{}NAME", unused[0]), lower),
-        (format!("LAYER{}NAME", unused[1]), upper),
-    ] {
+    for (key, value) in keys {
         let start = format!("|{key}=").into_bytes();
         let at = text
             .windows(start.len())
@@ -199,4 +207,101 @@ fn tracks_and_spans_reach_kicad_with_crossed_names() {
             assert!(found, "{x} {from} {to}");
         }
     }
+}
+
+/// `four-layer` with a plane as its upper inner layer and Mid-Layer 1 as its lower one, and with
+/// two unused layers of the same two names. README.txt: a track from (10, 10) to (20, 10) on layer
+/// byte 2, one from (10, 20) to (20, 20) on layer byte 3, both 0.250 wide, and a via at (30, 15)
+/// of 0.600 with a hole of 0.300. Byte 2 is now the lower inner layer, and byte 3 is in no stack.
+#[test]
+fn a_plane_and_a_signal_layer_share_their_names_with_unused_layers() {
+    let doc = changed(
+        "four-layer",
+        &[
+            ("V9_STACK_LAYER5_NAME", "Mid Layer 1"),
+            ("V9_STACK_LAYER5_LAYERID", "16842753"),
+            ("V9_STACK_LAYER7_NAME", "Mid Layer 2"),
+            ("V9_STACK_LAYER7_LAYERID", "16777218"),
+            ("LAYER2NAME", "Mid Layer 2"),
+            ("LAYER3NAME", "Mid Layer 1"),
+            ("LAYER39NAME", "Mid Layer 1"),
+            ("LAYER40NAME", "Mid Layer 2"),
+        ]
+        .map(|(key, value)| (key.to_string(), value)),
+    );
+    let lost: Vec<&str> = doc
+        .notes
+        .iter()
+        .map(|n| n.message.as_str())
+        .filter(|m| m.contains("not in the layer stack"))
+        .collect();
+    assert_eq!(
+        lost,
+        ["1 track(s) on Mid Layer 1 (mid-layer 2, not in the layer stack) not read yet"]
+    );
+
+    let text = kicad(&doc);
+    let segments: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("(segment "))
+        .collect();
+    assert_eq!(segments.len(), 1, "{segments:?}");
+    assert!(segments[0].contains("(layer \"In2.Cu\")"), "{segments:?}");
+    assert!(near(number(segments[0], "(width "), 0.25));
+    for (start, x) in [("(start ", 10.0), ("(end ", 20.0)] {
+        assert!(near(number(segments[0], start), x));
+        let (_, rest) = segments[0].split_once(start).unwrap();
+        assert!(near(number(rest, " "), -10.0));
+    }
+    let vias: Vec<&str> = text.lines().filter(|l| l.starts_with("(via ")).collect();
+    assert_eq!(vias.len(), 1);
+    assert!(vias[0].contains("(layers \"F.Cu\" \"B.Cu\")"), "{vias:?}");
+    assert!(near(number(vias[0], "(size "), 0.6) && near(number(vias[0], "(drill "), 0.3));
+
+    let elements: Vec<serde_json::Value> = serde_json::from_slice(&circuit_json(&doc)).unwrap();
+    let of = |kind: &str| -> Vec<&serde_json::Value> {
+        elements.iter().filter(|e| e["type"] == kind).collect()
+    };
+    assert_eq!(of("pcb_board")[0]["num_layers"], 4);
+    let traces = of("pcb_trace");
+    assert_eq!(traces.len(), 1);
+    let route = traces[0]["route"].as_array().unwrap();
+    assert_eq!(route.len(), 2);
+    for (point, x) in route.iter().zip([10.0, 20.0]) {
+        assert_eq!(point["layer"], "inner2");
+        assert!(near(point["x"].as_f64().unwrap(), x));
+        assert!(near(point["y"].as_f64().unwrap(), 10.0));
+        assert!(near(point["width"].as_f64().unwrap(), 0.25));
+    }
+    // The via has no ring on the plane.
+    assert_eq!(
+        of("pcb_via")[0]["layers"],
+        serde_json::json!(["top", "bottom", "inner2"])
+    );
+}
+
+/// KiCad has names of its own, so a note gives the name of each layer, repeated or not.
+#[test]
+fn a_note_gives_the_names_that_kicad_does_not_show() {
+    let doc = document(
+        "vias-blind-buried",
+        ["Top Layer", "Signal", "Signal", "Bottom Layer"],
+        [2, 3],
+        [39, 40],
+    );
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let mut about = written
+        .notes
+        .iter()
+        .filter(|n| n.field_paths == ["/boards/board/layers"]);
+    let note = about.next().unwrap();
+    assert!(about.next().is_none());
+    assert_eq!(note.code, "target.feature_dropped");
+    assert!(
+        note.message.ends_with(
+            "F.Cu is \"Top Layer\"; In1.Cu is \"Signal\"; In2.Cu is \"Signal\"; B.Cu is \"Bottom Layer\""
+        ),
+        "{}",
+        note.message
+    );
 }
