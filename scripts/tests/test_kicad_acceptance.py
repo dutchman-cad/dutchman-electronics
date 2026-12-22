@@ -870,6 +870,12 @@ class ObjectTests(unittest.TestCase):
                                  f'wrong: text t at (3, 4): {expected}')
         self.assertEqual(texts('', '/boards/b/texts/t'), 'noted: text t at (3, 4) is missing')
 
+    def test_the_size_of_a_truetype_text_is_its_em(self):
+        text = {'size': 2.0 * 1.4 * 358.0 / 358.25,
+                'font': {'type': 'true_type', 'name': 'Sample Sans'}}
+        self.assertEqual(check.kicad_text_size(text), 2.0)
+        self.assertEqual(check.kicad_text_size({'size': 1.2}), 1.2)
+
     def test_drawings(self):
         square = [line((0, 0), (2, 0)), line((2, 0), (2, 2)), line((2, 2), (0, 2)),
                   line((0, 2), (0, 0))]

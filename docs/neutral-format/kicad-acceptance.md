@@ -189,6 +189,9 @@ line as a track is, and a filled one by its outline as a copper region is. KiCad
 drawings, or two equal filled shapes on copper, as one, and we count that as right. It keeps both
 of two equal tracks.
 
+The document's size of a TrueType text is the font's em, and KiCad's size is another measure of it.
+We work out the size KiCad should state from [the writer's rule](kicad-writer.md#text-and-graphics).
+
 ## Copper regions
 
 An Altium pour, plane, fill, or region is final copper. We write it as a filled shape and not as

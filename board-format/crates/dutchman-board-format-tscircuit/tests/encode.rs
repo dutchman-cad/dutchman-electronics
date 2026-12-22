@@ -431,7 +431,7 @@ fn has(notes: &[dutchman_board_core::Note], path: &str) -> bool {
 }
 
 #[test]
-fn a_plane_without_a_place_or_a_single_meaning_is_left_out() {
+fn a_plane_without_a_place_is_left_out_and_crossing_holes_are_joined() {
     let plane = "/boards/b/copper_regions/plane";
     // Without strata nothing tells which inner layer it is.
     let (elements, notes) = changed(|board| {
@@ -440,7 +440,8 @@ fn a_plane_without_a_place_or_a_single_meaning_is_left_out() {
     });
     assert!(elements.iter().all(|e| e["type"] != "pcb_copper_pour"));
     assert!(has(&notes, plane));
-    // Holes that cross are not one shape.
+    // Holes that cross are joined into one: the circle of radius 2 about (3, 0) and the upper
+    // half of the circle of radius 1 about (5, 0) together cover 13.4356.
     let (elements, notes) = changed(|board| {
         with_inner_plane(board);
         let holes = &mut board["copper_regions"]["plane"]["regions"][0]["holes"];
@@ -448,8 +449,21 @@ fn a_plane_without_a_place_or_a_single_meaning_is_left_out() {
             holes[0][curve]["curve"]["center"]["x"] = 3.0.into();
         }
     });
-    assert!(elements.iter().all(|e| e["type"] != "pcb_copper_pour"));
-    assert!(has(&notes, plane));
+    let pours: Vec<_> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_copper_pour")
+        .collect();
+    assert_eq!(pours.len(), 1);
+    let inner = pours[0]["brep_shape"]["inner_rings"].as_array().unwrap();
+    assert_eq!(inner.len(), 1);
+    assert!((twice_area(&inner[0]) / 2.0 - 13.4356).abs() < 0.005);
+    assert!(!has(&notes, plane));
+    for code in ["target.intent_flattened", "geometry.approximated"] {
+        let noted = notes
+            .iter()
+            .any(|n| n.code == code && n.field_paths.iter().any(|p| p.starts_with(plane)));
+        assert!(noted, "{code}");
+    }
     // An unknown net is named as lost, and the copper stays.
     let (elements, notes) = changed(|board| {
         with_inner_plane(board);

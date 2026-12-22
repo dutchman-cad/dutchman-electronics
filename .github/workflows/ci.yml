@@ -57,6 +57,8 @@ jobs:
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
       - run: fixtures/eagle/fetch.sh "$RUNNER_TEMP/eagle-boards"
+        # The tests run even after a failed lint, and then need these boards too.
+        if: ${{ !cancelled() }}
       - run: cargo test --workspace --no-fail-fast
         # One run then shows the lints and the failing tests together.
         if: ${{ !cancelled() }}

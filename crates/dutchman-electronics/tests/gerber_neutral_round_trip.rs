@@ -433,17 +433,17 @@ fn unplated_holes_and_slots_come_back() {
     }
 }
 
-/// The plated holes that no pad of the set surrounds. KiCad has no place for them. Circuit JSON
-/// gets each one as a pad of the hole's own size, except a square one.
+/// The plated holes that no pad of the set surrounds. KiCad and Circuit JSON each get one as a
+/// pad of the hole's own size, except a square one, which neither has a form for.
 #[test]
 fn each_plated_hole_without_a_pad_is_kept_or_named() {
     for target in BOTH {
         for (set, kicad, circuit) in [
             // 59 round holes, two slots, and a square hole.
-            (ALTIUM, 62, 1),
+            (ALTIUM, 1, 1),
             // The three 0.8 mm component holes.
-            (ALL_FEATURES, 3, 0),
-            (SLOTS, 8, 0),
+            (ALL_FEATURES, 0, 0),
+            (SLOTS, 0, 0),
             (VIA_FILL, 0, 0),
         ] {
             let wanted = match target {

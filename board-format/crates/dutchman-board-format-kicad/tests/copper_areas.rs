@@ -880,9 +880,10 @@ fn a_hole_on_or_over_the_edge_becomes_part_of_it() {
 
 #[test]
 fn holes_that_cut_the_copper_leave_each_piece() {
-    // Three squares of 2 by 4 that overlap, from below the plate to above it.
+    // Three squares of 2 by 4 that overlap, from below the plate to above it. A valid hole starts
+    // inside the outline, so the lowest one starts at its upper left corner.
     let holes = json!([
-        hole(34.0, 19.0, 36.0, 23.0),
+        contour(&[[34.0, 23.0], [36.0, 23.0], [36.0, 19.0], [34.0, 19.0]]),
         hole(34.0, 22.0, 36.0, 26.0),
         hole(34.0, 25.0, 36.0, 29.0),
     ]);

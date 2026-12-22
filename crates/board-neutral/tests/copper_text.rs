@@ -321,10 +321,12 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     // Recorded before text on copper had a rule of its own, and again when the stack of an Altium
     // board got its masks and materials: only the stack, the two mask layers, and the hole-size
     // rule differ. And again when the notes became exact: the ten notes about layers whose every
-    // fact is in the document are gone, and the one about the text names what is lost.
+    // fact is in the document are gone, and the one about the text names what is lost. And again
+    // when a TrueType text got its font's name and the em as its size: only that text, with its
+    // place at the bottom anchor, and its note differ.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "7296c6253f60a63cebf1f1a14f75cdb233c21c7c78e12816455fbe09de5437fd"
+        "dd45819768bb242c73efa13ad3b5801e22ad7cc571553da1df221b2d7a633c6b"
     );
     // Without the font file, `convert` differs only for a TrueType text's size.
     read.fonts.clear();

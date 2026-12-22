@@ -396,6 +396,23 @@ fn a_square_hole_keeps_its_note_and_never_becomes_a_round_one() {
 }
 
 #[test]
+fn a_hole_stated_to_have_no_number_loses_none() {
+    let (_, notes) = written(|board| {
+        draw(
+            board,
+            &LAYERS,
+            &json!({"type":"oval","width":2.2,"height":0.8}),
+        );
+        pad(board)["drills"][0]["profile"] =
+            json!({"type":"slot","width":0.8,"length":2.2,"rotation":0});
+        pad(board)["drills"][0]["plating"] = json!("unplated");
+        pad(board)["number"] = json!("");
+    });
+    let lost = noted(&notes, "target.feature_dropped");
+    assert!(lost.iter().all(|(path, _)| *path != "/number"), "{lost:?}");
+}
+
+#[test]
 fn an_unplated_slot_is_a_hole_with_or_without_copper_around_it() {
     for (width, height, rings) in [(2.2, 0.8, 0), (3.0, 1.6, 6)] {
         let (elements, notes) = written(|board| {

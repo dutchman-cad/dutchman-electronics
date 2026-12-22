@@ -1,5 +1,5 @@
 //! Pads that are only a hole, as a Gerber set's drill files give them: the neutral document says
-//! that they have no copper. Each writer keeps an unplated one, and Circuit JSON a plated one too.
+//! that they have no copper. Each writer keeps the hole, plated or not.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -101,14 +101,22 @@ fn a_hole_without_copper_has_none_on_any_layer() {
 }
 
 #[test]
-fn both_writers_keep_an_unplated_hole_and_circuit_json_a_plated_one() {
+fn both_writers_keep_a_hole_without_copper() {
     let budget = Budget::default();
     for plated in [false, true] {
         let doc = board_neutral::convert(&board(plated), &[]).unwrap();
         let kicad = dutchman_board_format_kicad::encode(&doc, &budget, false).unwrap();
         let text = String::from_utf8(kicad.bytes).unwrap();
         assert_eq!(text.contains("np_thru_hole"), !plated);
-        assert_eq!(left_out(&kicad.notes), plated);
+        // A plated hole is a pad as wide as the hole, with no ring on any layer.
+        assert_eq!(text.contains(" thru_hole circle "), plated, "{text}");
+        assert_eq!(
+            text.contains("(remove_unused_layers yes)"),
+            plated,
+            "{text}"
+        );
+        assert!(text.contains("(size 1 1)"), "{text}");
+        assert!(!left_out(&kicad.notes));
         let circuit = dutchman_board_format_tscircuit::encode(&doc, &budget, false).unwrap();
         let elements: Vec<serde_json::Value> = serde_json::from_slice(&circuit.bytes).unwrap();
         let holes: Vec<_> = elements

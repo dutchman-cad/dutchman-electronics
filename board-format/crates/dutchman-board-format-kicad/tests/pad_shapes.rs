@@ -174,16 +174,24 @@ fn a_padstack_is_written_from_the_front_of_the_board() {
     assert_has(&text, "thru_hole rect (size 3 1.5)");
     assert_has(&text, "(layer \"B.Cu\" (shape circle) (size 2 2)))");
 
-    // No board shows a layer of a padstack with its own offset or with a custom shape.
+    // A back layer about another point, or of a custom shape, is a custom shape about the middle
+    // of the front copper. The rectangle 3 x 1.5 moved by 0.1 reaches from -1.4 to 1.6.
     let mut moved = pad.clone();
     moved["padstack"]["layers"]["bottom"]["offset"] = json!({"x": 0.1, "y": 0});
     let mut custom = pad;
     custom["padstack"]["layers"]["bottom"] = shape(json!({"type": "polygon",
         "points": [{"x": -1, "y": -1}, {"x": 1, "y": -1}, {"x": 0, "y": 1}]}));
-    for pad in [moved, custom] {
+    for (pad, points) in [
+        (moved, ["(xy -1.4 ", "(xy 1.6 "]),
+        (custom, ["(xy -1 1)", "(xy 0 -1)"]),
+    ] {
         let (text, result) = write(&document(pad, "top", 0.0));
-        assert!(!text.contains("(pad "));
-        assert_eq!(codes(&result, PAD), ["target.feature_dropped"]);
+        assert_has(&text, "thru_hole circle (size 2 2)");
+        assert_has(&text, "(layer \"B.Cu\" (shape custom) ");
+        for point in points {
+            assert_has(&text, point);
+        }
+        assert!(codes(&result, PAD).is_empty());
     }
 }
 

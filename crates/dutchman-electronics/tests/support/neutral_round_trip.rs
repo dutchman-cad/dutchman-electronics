@@ -1505,10 +1505,10 @@ impl Trip {
         Some(plain_contour(PadShape::Round, length, width, *at, turn))
     }
 
-    /// A hole without copper, as a Gerber set's drill files or an IPC-2581 file give it. An
-    /// unplated one comes back from KiCad as a pad of the hole's own size, and from Circuit JSON
-    /// as a cutout, which `check_board` compares. A plated one comes back from Circuit JSON as a
-    /// pad of the hole's own size, unless it is square. KiCad has no place for it.
+    /// A hole without copper, as a Gerber set's drill files or an IPC-2581 file give it. KiCad
+    /// gives back a pad of the hole's own size, plated or not; a plated one has no ring on any
+    /// layer. Circuit JSON gives an unplated one back as a cutout, which `check_board` compares,
+    /// and a plated one as a pad of the hole's own size. A square hole has no form in either.
     fn bare_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let (CopperItem::PolygonPad {
             net,
@@ -1535,7 +1535,7 @@ impl Trip {
         let path = self.pad_path(i, item);
         // An unplated KiCad pad comes back with an empty number.
         let number = if circuit { item.pad_number() } else { Some("") };
-        let written = *plated == circuit && {
+        let written = (*plated || !circuit) && {
             take(left, |b| {
                 matches!(b, CopperItem::Pad {
                     net: n, layer: l, at: p, shape: PadShape::Round | PadShape::Oval,
@@ -1551,7 +1551,8 @@ impl Trip {
             })
         };
         let found = written || (circuit && unplated);
-        self.settle(found, unplated || walled, &path, item);
+        let held = !circuit && *plated && size.is_some();
+        self.settle(found, unplated || walled || held, &path, item);
         assert!(
             !walled || self.flattened(&format!("{path}/padstack/layers")),
             "{}: nothing says that {path} is only a wall",
