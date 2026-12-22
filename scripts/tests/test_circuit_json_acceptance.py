@@ -655,6 +655,72 @@ class SilkscreenTests(unittest.TestCase):
         elements += [e for e in elements if e['type'] == 'pcb_silkscreen_rect']
         self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
 
+    def holed(self):
+        """A square of 10 mm with a square hole of 6 mm, and the four rectangles around it."""
+        board, elements = self.fixture()
+        board['board']['graphics'].append({'Area': {
+            'layer': 4, 'contour': lines(corners(0, 30, 10, 40)),
+            'holes': [lines(corners(2, 32, 8, 38))], 'owner': None}})
+
+        def rect(x, y, width, height):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': width, 'height': height, 'stroke_width': 0, 'is_filled': True,
+                    'has_stroke': False}
+        around = [rect(5, 31, 10, 2), rect(1, 35, 2, 6), rect(9, 35, 2, 6), rect(5, 39, 10, 2)]
+        return board, elements, around, rect
+
+    def test_rectangles_around_a_hole_are_the_area(self):
+        board, elements, around, _ = self.holed()
+        found = self.silk(board, elements + around, self.DRAWN + '0')
+        self.assertEqual((found['result'], found['compared']), ('noted', 8), found)
+        self.assertEqual(found['noted'], ['area on top at (10, 21.5) is missing or different'])
+
+    def test_a_filled_hole_is_wrong(self):
+        board, elements, around, rect = self.holed()
+        for name, drawn in (('one square', [rect(5, 35, 10, 10)]),
+                            ('a filled hole', around + [rect(5, 35, 6, 6)])):
+            with self.subTest(name):
+                found = self.silk(board, elements + drawn, self.DRAWN + '0')
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_missing_area_with_a_hole_needs_its_note(self):
+        board, elements, around, _ = self.holed()
+        for drawn in ([], around[:3]):
+            found = self.silk(board, elements + drawn, self.DRAWN + '0')
+            self.assertEqual(found['result'], 'wrong', found)
+        found = self.silk(board, elements, self.DRAWN + '0', self.DRAWN + '7')
+        self.assertEqual(found['result'], 'noted', found)
+
+    def strips(self, bound, narrower=0.0):
+        """The trapezoid of the fixture, 7 mm high, as 100 level strips, with a note of `bound`."""
+        board, elements = self.fixture()
+        for i in range(100):
+            y = 18 + 0.07 * (i + 0.5)
+            width = 10 - 4 * (y - 18) / 7 - narrower
+            elements.append({'type': 'pcb_silkscreen_rect', 'layer': 'top',
+                             'center': {'x': 10, 'y': y}, 'width': width, 'height': 0.07,
+                             'stroke_width': 0, 'is_filled': True, 'has_stroke': False})
+        said = [] if bound is None else [{'code': 'geometry.approximated',
+                                          'paths': [self.DRAWN + '0'], 'error_bound': bound}]
+        notes = {'document': [], 'circuit_json': said}
+        found = check.compare(check.source_board(board), elements, check.adapted_notes(notes))
+        return found['silkscreen']
+
+    def test_strips_within_the_bound_of_their_note_are_right(self):
+        found = self.strips(0.035)
+        self.assertEqual((found['result'], found['compared']), ('right', 7), found)
+
+    def test_strips_beyond_the_bound_of_their_note_are_wrong(self):
+        # A bound that is smaller than the strips are, and strips that are 0.2 mm too narrow.
+        for bound, narrower in ((0.001, 0.0), (0.035, 0.2)):
+            with self.subTest(bound=bound, narrower=narrower):
+                found = self.strips(bound, narrower)
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_strips_without_a_note_are_wrong(self):
+        found = self.strips(None)
+        self.assertEqual(found['result'], 'wrong', found)
+
     def test_a_path_written_in_part_names_the_missing_piece(self):
         board, elements = self.fixture()
         corner = {'segments': lines([(1, 5), (4, 5), (4, 7)])['segments'][:2]}

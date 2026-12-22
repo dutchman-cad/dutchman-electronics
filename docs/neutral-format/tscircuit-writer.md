@@ -109,7 +109,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, and visibility |
-| Silk graphics | Straight path runs, rectangular areas at any turn, complete circles, and circular arcs as chords | Other curves, areas with holes, the fill of other areas, and stroke styles other than solid |
+| Silk graphics | Straight path runs, rectangular areas at any turn, other filled areas as rectangles, complete circles, and circular arcs as chords | Other curves in paths, splines, areas with holes that are not filled, and stroke styles other than solid |
 
 We preserve a single straight silk segment as a line for compatibility. Longer
 straight paths become individual path runs so disconnected segments never gain
@@ -408,10 +408,38 @@ So this is what we write:
 | Filled circle or rectangle | The element with `is_filled` set to true | None |
 | Filled and stroked rectangle | The same, with `has_stroke` set to true and the width of the stroke | None |
 | Filled and stroked circle | The filled circle | At `stroke` |
-| Filled and stroked area of another shape | Its strokes | At `filled` |
-| Filled area of another shape, without a stroke | Nothing | At the drawing |
-| Stroked area that does not say whether it is filled | Its strokes | At `filled` |
-| Area with holes | Nothing | At the drawing |
+| Any other filled area, with holes or without, whose edges are straight and all parallel or square to one another | Filled rectangles without a stroke that cover it exactly | None |
+| Any other filled area | Thin filled rectangles without a stroke: strips | `geometry.approximated` at the drawing, with `error_bound` |
+| A stroke around an area of the last two rows | Its strokes, along the outer edge and along each hole, as well as the rectangles | None |
+| Filled area with a spline edge, or past a bound below | Nothing for the fill; its strokes, if it has a stroke | At the drawing, or at `filled` when its strokes are written |
+| Stroked area that does not say whether it is filled, without holes | Its strokes | At `filled` |
+| Area with holes that is not marked as filled | Nothing | At the drawing |
+
+No vendored silkscreen element has a field for a hole, and only the rectangle and the circle have a
+fill, so these areas become rectangles. `has_stroke` is false, so no line is drawn between them.
+We join holes that touch or overlap first. Rectangles with the same left and right sides that lie on
+one another are one.
+
+**Exact rectangles.** When all edges are straight and square to one another, we turn the area so
+that they are level and plumb, and cut it at the height of each corner.
+
+**Strips.** Elsewhere we cut the area into parallel strips, each as wide as the area at the middle
+of the strip, also cutting at the top and bottom of each contour and at each level edge. Curves
+become chords first, at most 0.001 mm from them. The strips are level, or go along the longest
+straight edge when that needs fewer rectangles. The written edge lies within 0.025 mm of the true
+edge, or within 0.05 mm when 0.025 would need more rectangles than the bounds allow. The note
+states the distance that was reached: half the highest strip, plus how far the chords lie from
+their curves.
+
+Why that bounds the distance: where the strips and the area differ, at a point, the point straight
+across the strip on its middle line is in both or in neither. So the true edge passes between the
+two, at most half a strip away, however level that edge is. For the same reason the areas differ by
+no more than that distance times the length of the edge. A sharp tip, or another part of the area
+that is thinner than a strip may come out shorter or narrower than it is.
+
+**Bounds.** One area may have 10,000 corners, counting the ends of the chords, and become 4,096
+rectangles. All filled areas of a board may become 20,000 rectangles, taken in the order of their
+IDs.
 
 We do not draw the edge of a filled area in place of its fill. An edge needs a stroke width, and the
 drawing states none, so every width would be our invention. A width of zero is no way out either:

@@ -151,6 +151,9 @@ so two identical lines need two identical lines in the file, and one more is ext
 
 What counts is what an element draws, not its name: a filled rectangle with a stroke is one area and four
 lines. A filled area that the file gives only as an edge is therefore missing, and the edge is extra.
+When a `geometry.approximated` note at a silkscreen area states an `error_bound`, its filled shapes
+may reach that far past the edge of the area, and may differ from it by at most that bound times the
+length of the edge. Without the note, the shapes must draw the area itself.
 
 Notes are checked in both directions. A missing drawing needs a note that says it is left out. A drawing
 that is in the file must not have such a note, or the cell is wrong: a reader of the notes would look for

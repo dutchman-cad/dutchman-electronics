@@ -114,6 +114,25 @@ fn is_polygon(contour: &Contour, corners: &[(f64, f64)]) -> bool {
         && corners.iter().all(|c| starts.iter().any(|p| close(*p, *c)))
 }
 
+/// The area of a closed contour of straight edges.
+fn size(contour: &Contour) -> f64 {
+    let points: Vec<Point> = contour
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            Segment::Line { from, .. } => Some(*from),
+            Segment::Arc { .. } => None,
+        })
+        .collect();
+    let next = points.iter().cycle().skip(1);
+    let twice: f64 = points
+        .iter()
+        .zip(next)
+        .map(|(a, b)| a.x * b.y - b.x * a.y)
+        .sum();
+    twice.abs() / 2.0
+}
+
 fn is_circle(contour: &Contour, at: (f64, f64), size: f64) -> bool {
     let turn: f64 = contour
         .segments
@@ -136,7 +155,11 @@ fn filled_rectangles_come_back_at_any_turn() {
         (Side::Bottom, (23.0, 8.0), (35.0, 8.0)),
     ] {
         let areas = trip.areas(side);
-        assert_eq!(areas.len(), 2, "{side:?}: {areas:?}");
+        // The two rectangles, and the strips of the trapezoid, which is 7 mm high and has an
+        // area of 70 mm2.
+        assert_eq!(areas.len(), 2 + 141, "{side:?}");
+        let all: f64 = areas.iter().map(|a| size(a)).sum();
+        assert!((all - (48.0 + 70.0)).abs() < 0.01, "{side:?}: {all}");
         for corners in [
             turned(upright, (6.0, 4.0), 0.0),
             turned(slanted, (6.0, 4.0), 30.0),
@@ -147,8 +170,7 @@ fn filled_rectangles_come_back_at_any_turn() {
             );
         }
     }
-    // The trapezoid on each side has no element that says it is filled, and nothing stands for it.
-    assert_eq!(trip.left_out, 2);
+    assert_eq!(trip.left_out, 0);
     let strokes = trip
         .back
         .graphics
@@ -163,7 +185,8 @@ fn filled_shapes_and_their_strokes_come_back() {
     // README.txt counts from the corner of the board at (100, 100), with Y down.
     let at = |x: f64, y: f64| (100.0 + x, -(100.0 + y));
     let areas = trip.areas(Side::Top);
-    assert_eq!(areas.len(), 4, "{areas:?}");
+    // Four shapes that one element draws, and the two rectangles that the L is cut into.
+    assert_eq!(areas.len(), 6, "{areas:?}");
     for (center, size) in [
         (at(24.0, 8.5), (8.0, 7.0)),
         // The one in U1.
@@ -181,9 +204,16 @@ fn filled_shapes_and_their_strokes_come_back() {
             "{center:?} is not in {areas:?}"
         );
     }
-    // The L on the top, and the two triangles on the bottom.
-    assert!(trip.areas(Side::Bottom).is_empty());
-    assert_eq!(trip.left_out, 3);
+    // The L has 42 mm2. The two triangles on the bottom, of 15 and 9 mm2, are strips.
+    let top: f64 = areas
+        .iter()
+        .filter(|a| a.segments.iter().all(|s| s.sweep_deg().is_none()))
+        .map(|a| size(a))
+        .sum();
+    assert!((top - (42.0 + 56.0 + 9.0)).abs() < 0.01, "{top}");
+    let bottom: f64 = trip.areas(Side::Bottom).iter().map(|a| size(a)).sum();
+    assert!((bottom - 24.0).abs() < 0.2, "{bottom}");
+    assert_eq!(trip.left_out, 0);
     // The strokes of a filled rectangle, of an open one, and of a filled triangle.
     assert_eq!(trip.lines(Side::Top, 0.2), 4);
     assert_eq!(trip.lines(Side::Top, 0.25), 4);

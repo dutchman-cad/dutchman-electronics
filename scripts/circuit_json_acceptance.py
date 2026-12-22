@@ -1017,8 +1017,8 @@ class Notes:
     """
 
     def __init__(self, notes, adapted):
-        self.paths, self.dropped = set(), set()
-        for code, path in notes:
+        self.paths, self.dropped, self.bounds = set(), set(), {}
+        for code, path, *bound in notes:
             pad = PAD_NET.fullmatch(path)
             if pad:
                 path = f'{pad[1]}/pads/{pad[2]}/net'
@@ -1029,6 +1029,8 @@ class Notes:
             self.paths.add(path)
             if code == 'target.feature_dropped':
                 self.dropped.add(path)
+            if code == 'geometry.approximated' and bound and bound[0] is not None:
+                self.bounds[path] = max(bound[0], self.bounds.get(path, 0))
 
     def left_out(self, key, *fields):
         """The same as `on`, only for notes that say that something is left out. A note that says
@@ -1426,6 +1428,26 @@ def lies_in(shape, area):
             and uncovered([area, shape], 1)[1] <= length_of(shape) * TOLERANCE + CROSSING)
 
 
+def as_close_as(area, shapes, bound):
+    """The drawings that draw an area within the bound of its note: they reach no further than the
+    bound past its edge, and what differs from it is at most the bound times the length of its
+    edge. None when they do not."""
+    x0, y0, x1, y1 = bounds(area)
+    reach = bound + TOLERANCE
+    parts = []
+    for shape in shapes:
+        corners = [p for c in drawing(shape['shape']) for p in c]
+        if (all(x0 - reach <= x <= x1 + reach and y0 - reach <= y <= y1 + reach
+                for x, y in corners)
+                and all(inside(p, area[0]) and not any(inside(p, hole) for hole in area[1:])
+                        for p in off_edge(corners, area, reach))):
+            parts.append(shape)
+    if not parts:
+        return None
+    differs = sum(uncovered([area, *([c] for part in parts for c in drawing(part['shape']))], 1))
+    return parts if differs <= bound * length_of(area) + CROSSING else None
+
+
 def same_part(item, read):
     """Whether both belong to the same part. A drawing of a board belongs to none."""
     return item['part'] == read['part']
@@ -1505,6 +1527,16 @@ def compare_silk(source, texts, elements, notes):
         same_area)
     whole += there_too
     for item in missing:
+        # An area that a note says is approximated may differ by that much, and no more.
+        bound = notes.bounds.get(item['key'])
+        near_it = bound and as_close_as(
+            item['area'], [area for area in extra if area['side'] == item['side']], bound)
+        if near_it:
+            extra = [area for area in extra if not any(area is part for part in near_it)]
+            for part in near_it:
+                compare_part(cell, item, part, label_of(item), notes)
+            whole.append(item)
+            continue
         # The document may give an area as several drawings, and some of them may be written.
         parts = [area for area in extra if area['side'] == item['side']
                  and lies_in(drawing(area['shape']), item['area'])]
@@ -1512,7 +1544,9 @@ def compare_silk(source, texts, elements, notes):
             extra = [area for area in extra if not any(area is part for part in parts)]
             shapes = [c for part in parts for c in drawing(part['shape'])]
             bare = uncovered([item['area'], *([c] for c in shapes)], 1)[0]
-            if (len(parts) > 1 and bare <= length_of(item['area']) * TOLERANCE + CROSSING
+            # One drawing with no hole cannot stand for an area with holes unless it covers
+            # exactly what the holes leave.
+            if ((len(parts) > 1 or len(item['area']) > 1) and bare <= length_of(item['area']) * TOLERANCE + CROSSING
                     and not off_edge([p for c in item['area'] for p in c], shapes,
                                      TOLERANCE + CHORDS)):
                 for part in parts:
@@ -1709,7 +1743,8 @@ def compare(source, elements, notes):
 
 def adapted_notes(notes):
     """The notes of NAME.notes.json, from reading and adapting the source and from writing."""
-    return Notes([(note['code'], path) for stage in ('document', 'circuit_json')
+    return Notes([(note['code'], path, note.get('error_bound'))
+                  for stage in ('document', 'circuit_json')
                   for note in notes[stage] for path in note['paths']], True)
 
 
@@ -1726,7 +1761,8 @@ def check_board(path):
             notes = adapted_notes(load(beside('notes')))
         else:
             source = neutral_source(load(beside('neutral')))
-            notes = Notes([(note['code'], path) for note in load(beside('report'))['notes']
+            notes = Notes([(note['code'], path, note.get('error_bound'))
+                           for note in load(beside('report'))['notes']
                            for path in note['field_paths']], False)
         row['cells'] = compare(source, load(path), notes)
     except Exception as error:  # Report every other board before we fail.

@@ -25,6 +25,7 @@ fn listed(notes: &[Note]) -> Vec<Value> {
                 "stage": n.stage,
                 "paths": n.field_paths,
                 "count": n.count,
+                "error_bound": n.error_bound,
                 "message": n.message,
             })
         })
