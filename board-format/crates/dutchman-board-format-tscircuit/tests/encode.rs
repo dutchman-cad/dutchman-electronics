@@ -143,6 +143,23 @@ fn unwritten_net_and_text_fields_have_loss_notes() {
     }
 }
 #[test]
+fn a_font_loss_note_names_the_font() {
+    let budget = Budget::default();
+    let decoded = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../examples/valid/unknown-values.json"),
+        &budget,
+    )
+    .unwrap();
+    let encoded = encode(&decoded.document, &budget, false).unwrap();
+    assert!(encoded
+        .notes
+        .iter()
+        .any(|n| n.code == "target.feature_dropped"
+            && n.field_paths.iter().any(|p| p.ends_with("/texts/t2/font"))
+            && n.message.contains("\"Example Sans\"")));
+}
+
+#[test]
 fn absent_pad_number_still_makes_a_port() {
     let budget = Budget::default();
     let mut document = dutchman_board_format_neutral::decode(

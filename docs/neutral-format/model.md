@@ -178,7 +178,8 @@ Text retains literal text, variable expressions with their scope, optional resol
 snapshot, layer, owner, visibility, mirror, anchor, size, pen width, rotation,
 line spacing, wrapping, bold/italic, and knockout. Fonts reference a named stroke
 font with namespace/version or a TrueType resource. Embedded TrueType bytes stay
-as data with digest and license metadata; a missing font remains unresolved.
+as data with digest and license metadata; a missing font remains unresolved, and the
+text keeps its name.
 A similar-looking replacement is a rendering choice with a note. Outlines may be
 cached, but do not replace editable text or assert that substituted glyphs match.
 

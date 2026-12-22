@@ -64,8 +64,8 @@ pub(crate) fn layer_losses(board: &b::Board, index: usize, layer: &b::Layer) -> 
     ))
 }
 
-/// Gives a text the font, the pen, and the style that the document can hold. A TrueType font needs
-/// its file in the document, so only its style is kept.
+/// Gives a text the font, the pen, and the style that the document can hold. A TrueType font is
+/// held by its name, without its file; one without a name states no font.
 pub(crate) fn set_font(font: &b::TextFont, text: &mut n::Text) {
     let (bold, italic) = match font {
         b::TextFont::Stroke { width, font } => {
@@ -88,7 +88,15 @@ pub(crate) fn set_font(font: &b::TextFont, text: &mut n::Text) {
                 matches!(font, F::KiCadItalic | F::KiCadBoldItalic),
             )
         }
-        b::TextFont::TrueType { bold, italic, .. } => (*bold, *italic),
+        b::TextFont::TrueType { name, bold, italic } => {
+            if !name.trim().is_empty() {
+                text.font = Some(n::FontRef::TrueType {
+                    resource: None,
+                    name: name.clone(),
+                });
+            }
+            (*bold, *italic)
+        }
     };
     text.bold = bold.then_some(true);
     text.italic = italic.then_some(true);
@@ -105,11 +113,26 @@ pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
         );
     }
     if let b::TextFont::TrueType { name, .. } = &text.font {
-        let name: String = name.chars().take(MAX_NAME).collect();
-        lost.push(format!(
-            "The document does not hold its font {name:?}, so a program draws its letters in \
-             another one."
-        ));
+        if name.trim().is_empty() {
+            lost.push(
+                "Its TrueType font has no name, so a program draws its letters in another one."
+                    .into(),
+            );
+        } else {
+            let name: String = name.chars().take(MAX_NAME).collect();
+            lost.push(format!(
+                "The document names its font {name:?} but does not hold the font's file."
+            ));
+        }
+        // Only a KiCad text has a line pitch. No other source measures a TrueType text as KiCad
+        // does, and our boards prove the ratio for one font family only, so nothing is scaled.
+        if text.line_pitch.is_none() {
+            lost.push(
+                "Its height and place are those of the source, which measures TrueType text \
+                 differently from KiCad, so its letters can differ in size and place there."
+                    .into(),
+            );
+        }
     }
     let own_box = text.knockout_margin.is_some()
         || text.knockout_shape.is_some()

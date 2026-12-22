@@ -34,7 +34,7 @@ not see them. This is a limited milestone 2 envelope.
 | Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
-| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of a stroke font, and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge), a TrueType font (the document names one only with its file), and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
+| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
 | Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). Bodies and height get encode-loss notes when present |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
@@ -106,6 +106,18 @@ These boards keep the field false:
   missing statement: a pad in no signal, a `Set` without `net`, an element without a link to a
   source net, or an object without the `.N` attribute. No board of ours shows that it means no
   net. The **EasyEDA** reader reads no copper.
+
+## Fonts
+
+A stroke font is named. A TrueType font is named too, with no resource: the adapter does not put
+font files in the document. Validation says so with `resource.unresolved` at the font, and the
+note of the text names the font. A TrueType font whose name is empty is not stated at all.
+
+The height is the source's own. Altium and KiCad do not mean the same by it. In our boards in
+DejaVu Sans Mono, an Altium height is the font's ascender less its descender, 2384 of its 2048
+units per em, and a KiCad size is 1.4 times smaller than its em. Both hold for that one family on
+our boards, so we do not know the ratio for another font, and we scale nothing. A note on every
+TrueType text of a source other than KiCad says that its letters can differ in size and place.
 
 ## Text on copper
 

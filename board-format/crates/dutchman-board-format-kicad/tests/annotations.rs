@@ -502,6 +502,23 @@ fn a_text_in_kicads_own_font_has_no_font_note() {
 }
 
 #[test]
+fn a_truetype_font_is_the_face_of_the_text() {
+    let mut value = board();
+    let mut named = text("silk");
+    named["font"] = json!({"type": "true_type", "name": "Sample \"Sans\""});
+    named["bold"] = json!(true);
+    named["italic"] = json!(true);
+    named.as_object_mut().unwrap().remove("pen_width");
+    value["boards"]["b1"]["texts"] = json!({"named": named});
+    let (written, encoded) = write(&value);
+    assert!(written.contains("(font (face \"Sample \\\"Sans\\\"\") (size "));
+    assert!(written.contains("(bold yes) (italic yes)"));
+    assert!(dropped(&encoded, "texts/named/font"));
+    // Outline letters have no pen, so an unstated one is no loss.
+    assert!(!dropped(&encoded, "texts/named/pen_width"));
+}
+
+#[test]
 fn the_output_budget_covers_drawings() {
     let mut value = board();
     value["boards"]["b1"]["texts"] = json!({"t": text("silk")});

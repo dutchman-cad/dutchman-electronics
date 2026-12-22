@@ -19,10 +19,10 @@ pub enum FontRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<String>,
     },
-    /// A TrueType font in `resources`. A missing font stays unresolved; it is never replaced
-    /// by a similar-looking one in the document.
+    /// A TrueType font by name, with its file in `resources` when the document has it. A missing
+    /// font stays unresolved; it is never replaced by a similar-looking one in the document.
     TrueType {
-        /// Resource ID; absent when the named font is not available.
+        /// Resource ID; absent when the document does not have the font's file.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resource: Option<Id>,
         name: String,

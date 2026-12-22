@@ -2006,13 +2006,13 @@
         },
         {
           "additionalProperties": false,
-          "description": "A TrueType font in `resources`. A missing font stays unresolved; it is never replaced\nby a similar-looking one in the document.",
+          "description": "A TrueType font by name, with its file in `resources` when the document has it. A missing\nfont stays unresolved; it is never replaced by a similar-looking one in the document.",
           "properties": {
             "name": {
               "type": "string"
             },
             "resource": {
-              "description": "Resource ID; absent when the named font is not available.",
+              "description": "Resource ID; absent when the document does not have the font's file.",
               "type": [
                 "string",
                 "null"

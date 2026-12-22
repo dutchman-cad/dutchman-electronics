@@ -50,6 +50,21 @@ fn loss(notes: &mut Vec<Note>, path: &str) {
         .with_path(path),
     );
 }
+/// The most characters of a font name that a note repeats.
+const MAX_FONT_NAME: usize = 40;
+/// The loss of a text's font, which the note names.
+fn font_loss(notes: &mut Vec<Note>, path: &str, font: &FontRef) {
+    let (FontRef::Stroke { name, .. } | FontRef::TrueType { name, .. }) = font;
+    let name: String = name.chars().take(MAX_FONT_NAME).collect();
+    notes.push(
+        Note::new(
+            "target.feature_dropped",
+            Stage::Encode,
+            format!("The font {name:?} was omitted; Circuit JSON text has one font of its own"),
+        )
+        .with_path(path),
+    );
+}
 fn extras(v: &Value, allowed: &[&str], path: &str, notes: &mut Vec<Note>) {
     for (key, value) in entries(v) {
         let empty = value.is_null()
@@ -717,7 +732,7 @@ fn text_elements(
         if let Some(font) = &t.font {
             if !matches!(font, FontRef::Stroke { name, namespace: None, version: None } if name == "tscircuit2024")
             {
-                loss(notes, &format!("{path}/font"));
+                font_loss(notes, &format!("{path}/font"), font);
             }
         }
     }
