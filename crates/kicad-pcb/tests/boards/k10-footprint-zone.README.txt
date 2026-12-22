@@ -20,6 +20,5 @@ Made with KiCad 10.0.8 (file version 20260206) by fixtures/kicad/build_k10_coppe
 
 What the reader gives:
 - one copper region with one hole on F.Cu and one on B.Cu, each 118.2093 mm2 of copper;
-- the keep-out rule area as a keepout on B.Cu that keeps out tracks, vias, and pads (a package read
-  names it in the note "1 keep-out zone(s) (they hold no copper)" instead);
+- the keep-out rule area named in the note "1 keep-out zone(s) (they hold no copper)";
 - no other note above Info.
