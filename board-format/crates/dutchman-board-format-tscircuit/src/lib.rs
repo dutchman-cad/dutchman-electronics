@@ -303,17 +303,11 @@ fn pads<'a>(
         }
         // The clearance check below knows the pad by the one the footprint holds.
         let stated = p;
-        let centered = shapes::centered(p, |id| copper.is_copper(id));
-        let p = centered.as_ref().unwrap_or(stated);
-        // A paste opening may lie off the middle of its pad: `paste.rs` places it.
-        let pasted =
-            |id: &str| copper.board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Paste);
-        let mut kept_layers = p
-            .padstack
-            .layers
-            .iter()
-            .filter(|(id, _)| !copper.is_beyond(id) && !pasted(id));
-        if kept_layers.any(|(_, l)| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
+        // A plated hole off the middle of its pad becomes the middle.
+        let shifted = shapes::on_hole(stated);
+        let own = shifted.as_ref().unwrap_or(stated);
+        let centered = shapes::centered(own, |id| copper.is_copper(id));
+        let p = centered.as_ref().unwrap_or(own);
         let ls: Vec<_> = p
             .padstack
             .layers
@@ -393,6 +387,14 @@ fn pads<'a>(
                 });
             }
             surface::sort(&mut faces);
+            // Copper that could not be drawn about the pad's middle is not among the faces.
+            for (lid, drawn) in &p.padstack.layers {
+                let off = matches!(drawn, LayerShape::Shape { offset, rotation, .. }
+                    if *offset != Point::default() || *rotation != 0.0);
+                if off && copper.in_stack(lid) && !copper.is_beyond(lid) {
+                    loss(notes, &format!("{path}/padstack/layers/{lid}"));
+                }
+            }
             let masks = mask::surface(copper.board, &p.padstack, &path, notes);
             let (mut count, mut layers, mut chords) = (0usize, 0usize, None);
             for face in &faces {
@@ -418,6 +420,8 @@ fn pads<'a>(
                     let mut again = Vec::new();
                     let told = if piece == 0 { &mut *notes } else { &mut again };
                     mask::on_face(&masks, face.local, &mut e, &path, told);
+                    let side = face.local.as_slice();
+                    mask::openings(copper.board, &own.padstack, side, &mut e, &path, told);
                     let id = surface::id(&element, face.layer, layers == 0, piece);
                     count += 1;
                     let drawn = e.get("shape") == Some(&json!("polygon"));
@@ -515,12 +519,17 @@ fn pads<'a>(
             copper.through(&p.padstack, bottom, &joined)
         };
         let before = notes.len();
-        copper.unheld(&p.padstack, &written.shape, &layers, bottom, &path, notes);
+        // The mask openings have their own notes, from `mask::openings`.
+        let unmasked = mask::without_openings(copper.board, &p.padstack);
+        let held = unmasked.as_ref().unwrap_or(&p.padstack);
+        copper.unheld(held, &written.shape, &layers, bottom, &path, notes);
         plated::explain(&written.why, &path, notes, before);
         if !walled {
             copper.assumed(&p.padstack, &path, notes);
         }
         mask::through_pad(copper.board, &p.padstack, &mut e, &path, notes);
+        let sides = [Side::Top, Side::Bottom];
+        mask::openings(copper.board, &own.padstack, &sides, &mut e, &path, notes);
         if let Some(m) = e.as_object_mut() {
             m.insert("pcb_plated_hole_id".into(), json!(element));
             m.insert("layers".into(), json!(layers));
@@ -671,7 +680,7 @@ fn connectivity(
                     }
                 }
             }
-            let pos = transform(pad.position, &c.placement);
+            let pos = transform(shapes::middle(pad), &c.placement);
             out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
             out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
             ports.push(port_id);
@@ -1052,11 +1061,16 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 .iter()
                 .filter(|(id, _)| copper.in_stack(id))
                 .filter_map(|(id, l)| match l {
+                    // A turned circle is the same circle.
                     LayerShape::Shape {
                         shape,
                         offset,
                         rotation,
-                    } if *offset == Point::default() && *rotation == 0.0 => Some((id, shape)),
+                    } if *offset == Point::default()
+                        && (*rotation == 0.0 || matches!(shape, Shape::Circle { .. })) =>
+                    {
+                        Some((id, shape))
+                    }
                     _ => None,
                 })
                 .collect();

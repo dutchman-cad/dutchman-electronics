@@ -196,7 +196,7 @@ fn the_same_document_needs_its_exact_size() {
 
 #[test]
 fn a_shared_pad_costs_its_size_for_every_part() {
-    // A pad of 400 corners whose hole is off its center is left out, so it adds no output.
+    // A pad of 400 corners whose plating is unknown is left out, so it adds no output.
     let points: Vec<Value> = (0..400)
         .map(|i| {
             let angle = f64::from(i) * std::f64::consts::TAU / 400.0;
@@ -210,8 +210,8 @@ fn a_shared_pad_costs_its_size_for_every_part() {
             "geometry":{"type":"path","path":[line([0.0, 0.0], [1.0, 0.0])]}}},
         "pads":{"p":{"number":"1","position":{"x":0,"y":0},
             "padstack":{"layers":{"top":shape,"bot":shape}},
-            "drills":[{"id":"d","profile":{"type":"round","diameter":0.3},"plating":"plated",
-                "offset":{"x":0.5,"y":0},"span":{"type":"through"}}]}}
+            "drills":[{"id":"d","profile":{"type":"round","diameter":0.3},"plating":"unknown",
+                "span":{"type":"through"}}]}}
     }});
     for i in 0..1000 {
         value["components"][format!("c{i:04}")] = json!({

@@ -216,14 +216,39 @@ class ComparisonTests(unittest.TestCase):
     def test_a_note_explains_only_what_it_names(self):
         def without(kind):
             return [e for e in written() if e['type'] != kind]
-        # The path of a pad explains that it is missing.
-        self.assertEqual(self.results(source(), without('pcb_smtpad'), PAD)['pads'], 'noted')
-        self.assertEqual(self.results(source(), without('pcb_smtpad'), PAD + '/padstack')['pads'],
-                         'wrong')
+        # A pad with copper that Circuit JSON can hold is wrong when it is missing, whatever
+        # note names it.
+        for path in (PAD, PAD + '/padstack', PAD + '/padstack/layers/layer-1',
+                     PAD + '/padstack/layers/mask', PAD + '/number'):
+            found = self.results(source(), without('pcb_smtpad'), path)
+            self.assertEqual((found['pads'], found['nets']), ('wrong', 'wrong'), path)
         # It explains nothing about a pad that is there.
         elements = written()
         by_type(elements, 'pcb_smtpad')['width'] = 1.9
         self.assertEqual(self.results(source(), elements, PAD, PAD + '/padstack')['pads'], 'wrong')
+
+    def test_a_pad_is_noted_only_when_no_element_can_hold_it(self):
+        board = source()
+        elements = [e for e in written() if e['type'] != 'pcb_plated_hole']
+        path = '/boards/board/components/component-0/pads/pad-2'
+        # No plated pad has a square hole; a slot can be written.
+        for hole, word in (({'Square': {'side': 0.5, 'rotation_deg': 0.0}}, 'noted'),
+                           ({'Slot': {'width': 0.5, 'length': 1.0, 'rotation_deg': 0.0}},
+                            'wrong')):
+            board['board']['copper'][2] = pad('2', 8.0, 10.0, 'Oval', 3.0, 1.5, 3, plated=True,
+                                              hole=hole)
+            self.assertEqual(self.results(board, elements, path)['pads'], word)
+            self.assertEqual(self.results(board, elements)['pads'], 'wrong')
+
+    def test_which_holes_of_a_neutral_pad_have_no_element(self):
+        def drill(plating, span='through'):
+            return {'plating': plating, 'span': {'type': span}}
+        for drills, none in (([], False), ([drill('plated')], False),
+                             ([drill('unplated'), drill('unplated')], False),
+                             ([drill('unknown')], True),
+                             ([drill('plated'), drill('plated')], True),
+                             ([drill('plated', 'layers')], True)):
+            self.assertEqual(check.no_element_for(drills), none, drills)
 
     def test_the_layers_note_explains_a_layer_too_many_and_never_one_too_few(self):
         path = '/boards/board/vias/copper-0/padstack/layers'

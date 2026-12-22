@@ -540,7 +540,7 @@ def source_board(source):
                    for i, own in zip(order, order[::-1] if below else order)}
             if land['copper'] or c['plated']:
                 lands.append({'key': key, 'label': f'{label} at {where(*xy(c["at"]))}',
-                              'via': False, 'ref': c['owner'] or None,
+                              'via': False, 'ref': c['owner'] or None, 'below': below,
                               'pin': c.get('number') or None, 'ids': ids,
                               'drilled': bool(hole and c['plated']), **land, **net})
             if hole:
@@ -624,7 +624,28 @@ def source_pad(c, plain, layers, order, names, planes):
         gone = hole and not c['plated'] and isinstance(shape, dict) and fits(shape, hole)
         if shape and not gone and layer in names:
             copper[names[layer]] = shape
-    return {'copper': copper, 'hole': hole, 'at': (x, y)}
+    # No plated pad of Circuit JSON has a square hole, and a `pcb_hole` rectangle has no turn.
+    unsayable = False
+    if c['hole']:
+        kind, h = variant(c['hole'])
+        unsayable = kind == 'Square' and (c['plated'] or not upright(turn + h['rotation_deg']))
+    return {'copper': copper, 'hole': hole, 'at': (x, y), 'unsayable': unsayable,
+            'planes': {names[layer] for layer in planes if layer in names}}
+
+
+def upright(degrees):
+    """Whether an angle is a whole number of quarter turns."""
+    return min(degrees % 90, 90 - degrees % 90) <= NOTHING
+
+
+def no_element_for(drills):
+    """Whether Circuit JSON has no element for the holes of a neutral pad with copper: it takes
+    unplated through holes, or one plated through hole."""
+    def through(drill):
+        return drill['span']['type'] == 'through' and not drill.get('backdrill')
+    unplated = all(d['plating'] == 'unplated' and through(d) for d in drills)
+    plated = len(drills) == 1 and drills[0]['plating'] == 'plated' and through(drills[0])
+    return bool(drills) and not (unplated or plated)
 
 
 # --- The source: a neutral document written by hand -----------------------------------------
@@ -765,6 +786,9 @@ def neutral_source(document):
         lands.append({'key': key, 'label': f'pad {component["designator"]} {pad_id}', 'via': False,
                       'ref': component['designator'], 'pin': pad.get('number'), 'copper': shapes,
                       'hole': bool(pad.get('drills')), 'drilled': plated, 'at': at, 'ids': ids,
+                      'unsayable': no_element_for(pad.get('drills', [])),
+                      'planes': {names[i] for i in copper if i in names
+                                 and board['layers'][i].get('polarity') == 'negative'},
                       **net(component.get('pad_nets', {}).get(pad_id))})
     ends = {}
     for via_id, via in board.get('vias', {}).items():
@@ -1232,7 +1256,15 @@ def compare_nets(pairs, missing, extra, notes):
 
 
 def gone(land, layer, notes):
-    """Whether a note says that a land, or its copper on one layer, is left out."""
+    """Whether a note says that a land, or its copper on one layer, is left out. Of a pad, a note
+    excuses that only for copper that Circuit JSON cannot hold: around a hole that no element has,
+    on a plane layer, which is drawn as gaps, or on an inner layer of a part on the bottom, where
+    the source does not say which layer it ends up on. A mask, paste, number, or other field that
+    is left out never takes the copper."""
+    inner = land.get('below') and (layer or '').startswith('inner')
+    plane = layer in land.get('planes', ())
+    if not (land['via'] or land.get('unsayable') or inner or plane):
+        return False
     return notes.on(land['key'], '', *(() if layer is None else ('/padstack/layers/',)))
 
 
