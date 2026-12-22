@@ -258,6 +258,6 @@ fn via_tenting_is_written_as_kicad_saves_it() {
         let start = text.find("(tenting").unwrap();
         let end = start + text[start..].find("))").unwrap() + 2;
         let token = packed(&text[start..end]);
-        assert!(saved.contains(token), "{id}: {token}");
+        assert!(saved.contains(&token), "{id}: {token}");
     }
 }
