@@ -395,6 +395,13 @@ impl Writer<'_> {
     /// The known zone settings as tokens. Each unknown or unsupported one gets a note.
     fn zone_settings(&mut self, path: &str, zone: &Zone) -> String {
         let mut out = String::new();
+        // KiCad fills the higher priority first. No priority token means 0, the lowest.
+        match zone.priority {
+            Some(0) => {}
+            Some(priority @ 1..) => out.push_str(&format!(" (priority {priority})")),
+            Some(_) => self.dropped(&format!("{path}/priority"), OUTSIDE),
+            None => self.dropped(&format!("{path}/priority"), UNKNOWN),
+        }
         match zone.clearance {
             Some(clearance) => {
                 out.push_str(&format!(" (connect_pads (clearance {clearance}))"));
@@ -413,16 +420,12 @@ impl Writer<'_> {
         self.thermal(&format!("{path}/thermal"), zone.thermal.as_ref(), &mut out);
         out.push_str(&hatch.unwrap_or_default());
         out.push(')');
-        // Our boards show neither a zone priority nor what each island mode number means.
-        for (key, known) in [
-            ("priority", zone.priority.is_some()),
-            ("island_removal", zone.island_removal.is_some()),
-        ] {
-            self.dropped(
-                &format!("{path}/{key}"),
-                if known { OUTSIDE } else { UNKNOWN },
-            );
-        }
+        // Our boards do not show what each island mode number means.
+        let known = zone.island_removal.is_some();
+        self.dropped(
+            &format!("{path}/island_removal"),
+            if known { OUTSIDE } else { UNKNOWN },
+        );
         if zone.tie.is_some() {
             self.dropped(&format!("{path}/tie"), OUTSIDE);
         }

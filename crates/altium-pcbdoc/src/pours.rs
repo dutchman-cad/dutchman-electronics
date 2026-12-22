@@ -206,8 +206,8 @@ pub(crate) fn read(
     let count = found.pours.len();
     if count > 0 {
         found.notes.push(note(format!(
-            "{count} solid pour(s): the pour order, island removal, and minimum width are \
-             omitted, so filling them again follows the rules of the program that does it"
+            "{count} solid pour(s): island removal and the minimum width are omitted, so \
+             filling them again follows the rules of the program that does it"
         )));
         for (known, what, kind) in [
             (clearance.is_some(), "clearance", "Clearance"),

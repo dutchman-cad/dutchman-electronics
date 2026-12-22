@@ -3,7 +3,7 @@
 //!
 //! The fill is current because it is the copper that the source file holds, the copper that the
 //! source program shows and plots from that file.
-use super::{copper, region};
+use super::{copper, pour_order, region};
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, Note, Stage, WorkMeter};
 use dutchman_board_model as n;
@@ -26,14 +26,21 @@ pub(crate) struct Zones<'a> {
     board: &'a b::Board,
     /// The pour that each of its copper items fills, by item index.
     of: BTreeMap<usize, usize>,
+    /// The priority of each pour that lies above or below another one.
+    priority: BTreeMap<usize, i32>,
     /// The net and the fill by layer of each pour.
     found: BTreeMap<usize, (n::NetRef, BTreeMap<n::Id, Vec<n::Region>>)>,
 }
 
 impl<'a> Zones<'a> {
     /// A pour whose description does not fit its copper is no zone: its copper stays as it is.
-    pub(crate) fn new(board: &'a b::Board, doc: &mut n::Document) -> Zones<'a> {
+    pub(crate) fn new(
+        board: &'a b::Board,
+        doc: &mut n::Document,
+        work: &mut WorkMeter,
+    ) -> Result<Zones<'a>, BudgetExceeded> {
         let mut of = BTreeMap::new();
+        let mut fitting = Vec::new();
         for (k, pour) in board.pours.iter().enumerate() {
             let mut items = BTreeSet::new();
             let fits = !pour.outline.segments.is_empty()
@@ -48,6 +55,7 @@ impl<'a> Zones<'a> {
                 });
             if fits {
                 of.extend(items.into_iter().map(|i| (i, k)));
+                fitting.push(k);
             } else {
                 let message = "This pour does not fit its saved copper, so it is no zone; the \
                                copper is written as plain areas.";
@@ -55,11 +63,14 @@ impl<'a> Zones<'a> {
                 doc.notes.push(note.with_path(format!("/pours/{k}")));
             }
         }
-        Zones {
+        let order = pour_order::order(board, &fitting, work)?;
+        order_notes(&order, doc);
+        Ok(Zones {
             board,
             of,
+            priority: order.ranks,
             found: BTreeMap::new(),
-        }
+        })
     }
 
     /// Takes the areas of copper item `i` into the fill of its pour. Gives them back when the item
@@ -103,7 +114,7 @@ impl<'a> Zones<'a> {
                     net,
                     layers: pour.layers.iter().map(|l| format!("layer-{l}")).collect(),
                     boundary: vec![region(&pour.outline, &[])],
-                    priority: None,
+                    priority: self.priority.get(&k).copied(),
                     tie: None,
                     clearance: pour.clearance,
                     min_width: None,
@@ -121,6 +132,36 @@ impl<'a> Zones<'a> {
                 },
             );
         }
+    }
+}
+
+/// Says which priorities were worked out, and which pairs have none.
+fn order_notes(order: &pour_order::Order, doc: &mut n::Document) {
+    if !order.ranks.is_empty() {
+        let message = format!(
+            "{} pour zone(s) get a priority that is derived from the saved copper, not read from \
+             the board: where two outlines overlap, the pour with the copper there is higher.",
+            order.ranks.len()
+        );
+        let mut note = Note::new("target.setting_derived", Stage::Encode, message);
+        for &k in order.ranks.keys() {
+            note = note.with_path(format!("/pours/{k}"));
+        }
+        doc.notes.push(note);
+    }
+    let dropped = |message: String| Note::new("target.feature_dropped", Stage::Encode, message);
+    if order.unknown > 0 {
+        let message = format!(
+            "The pour order of {} pair(s) of overlapping pours is omitted, because the saved \
+             copper does not show it; filling them again may give the shared area to either one.",
+            order.unknown
+        );
+        doc.notes.push(dropped(message).with_path("/pours"));
+    }
+    if order.stopped {
+        let message = "The pour order of some pours is omitted: the board has too many \
+                       overlapping pours to compare them all.";
+        doc.notes.push(dropped(message.into()).with_path("/pours"));
     }
 }
 
