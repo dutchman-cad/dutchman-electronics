@@ -45,7 +45,7 @@ Offsets, differing layer shapes, partial drill spans, and independently rotated
 slots omit the pad with a note. Mask, paste, process settings, and other metadata
 remain covered by aggregate footprint and component loss notes. We reflect local
 coordinates for bottom placement and explicit mirrors; pad angles are absolute.
-We write no `.kicad_pro`. Unknown values receive no invented
+The project file has [its own section](#project-file). Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
 Without a supported stack, the two copper layer table entries are structural declarations only.
@@ -168,3 +168,48 @@ design value. The tests read `copper-areas.json` back and compare the net, layer
 area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). The reader
 only counts keepouts, so we check the corners and layer of the rule area in the parsed
 file. Opening the output in KiCad remains to verify.
+
+## Project file
+
+We write a `.kicad_pro` beside the board on request: `encode_project` returns its bytes
+and notes apart from the board's, and `dutchman-board write-kicad` takes
+`--project FILE`. KiCad takes a board's project from the file with the same stem.
+Budget and strict mode work as they do for the board. The command writes both files or neither.
+
+Our evidence is two CC0 files, `k10-all-features.kicad_pro` and `k10-text-vars.kicad_pro`.
+`fixtures/kicad/add_text_vars.py` wrote them, and KiCad 10.0.8 loaded the second one with
+its board and showed the variables (`k10-text-vars.README.txt`). They hold these keys, and
+we write no others:
+
+| Written key | From |
+|---|---|
+| `meta.filename` | The name of the project file |
+| `meta.version` | Always 3, as in both files |
+| `text_variables` | The project's attributes, by name; left out when there are none |
+
+KiCad resolves a `${NAME}` inside a value, so we keep it as it is. An attribute whose
+name is empty or holds `$`, `{`, `}`, `:`, or a control character gets a note,
+because no text could name it.
+
+The two files show no net class, board rule, or differential pair, and no page we cite
+describes them. We do not guess their keys. The neutral document keeps these values, and
+each one gets a `target.feature_dropped` note at its own path:
+
+- Every net class, with its clearance, track width, via size, and pair width and gap.
+- The class membership of every net.
+- Every rule. An expression from another program gets its own message. The neutral
+  format has no rule type for hole clearance or edge clearance.
+- Every differential pair.
+- The project's ID and name.
+
+These notes replace the board's general notes on the project, net classes, rules, and
+differential pairs when both files are written.
+
+To write them we need one more CC0 board, saved by KiCad 10 with its own project file kept:
+two net classes with different known values for every field, nets assigned to each, one
+differential pair, and known board minimums for clearance, track width, via diameter, drill,
+hole clearance, and edge clearance. A second save with one value changed
+shows which key holds it. `project-rules.json` already has such numbers.
+
+Tests compare the output with both files, read the variables back with our reader, and
+require a note for each value above. Opening a written project in KiCad remains to verify.
