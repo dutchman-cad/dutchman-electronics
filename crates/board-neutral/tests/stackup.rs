@@ -54,7 +54,9 @@ fn kicad(doc: &Document) -> Vec<(String, f64)> {
         .filter_map(|line| {
             let name = line.split('"').nth(1).unwrap().to_string();
             let (_, thickness) = line.split_once("(thickness ")?;
-            Some((name, thickness.trim_end_matches(')').parse().unwrap()))
+            // Material values may follow the thickness.
+            let thickness = thickness.split(')').next()?;
+            Some((name, thickness.parse().unwrap()))
         })
         .collect()
 }

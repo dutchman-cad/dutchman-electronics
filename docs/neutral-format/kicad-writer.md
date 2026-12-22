@@ -13,16 +13,16 @@ We also write nominal thickness and the layer table of stacks with any even numb
 of copper layers from 2 to 32, whose copper sides follow top, internal, and bottom
 order. Names and order come from the strata, top to bottom: `F.Cu`, `In1.Cu`, `In2.Cu`,
 and so on, then `B.Cu`. Tracks, vias, zones, copper regions, keepouts, and the stackup
-all use these names. A note at `layers` says which name of the source stands behind each of them,
-so a name is not lost when two layers share it. An odd count, more than 32 layers,
+all use these names. A note at the `name` of each renamed layer says which name of the source
+stands behind each of them, so a name is not lost when two layers share it. An odd count, more than 32 layers,
 another side order, or a layer that is in the stack twice stays outside the envelope: we then
 write outer copper only,
 and note each inner track, each via, each inner area, and the stackup. The physical
 stackup is added only when every stratum has a known thickness and the strata are in the
 order [our boards show](#order-of-the-physical-stack). We preserve dielectric and outer solder
-mask thicknesses.
-Copper table entries use canonical names and signal declarations; other copper
-purposes remain reported as losses. We leave dielectric type absent because the
+mask thicknesses, and the [material values](#what-each-sheet-says) of those sheets.
+Copper table entries use canonical names and signal declarations; a plane, a mixed layer, or a
+negative one gets a note. We leave dielectric type absent because the
 neutral model does not distinguish core from prepreg. Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
@@ -33,8 +33,8 @@ Route layers follow the order of the copper strata, with or without their
 thicknesses; outer copper layers also work without a stack. A track or via without a net is
 written with an empty net name, as KiCad 10.0.9 saves one; when the document does not know the
 net, a note says so at the object's `net`. Variable widths and unsupported curves omit the entire route with an encode note. Route metadata,
-cap, and join fields receive separate loss notes. Net aliases, classes, ties,
-pin membership, and identity remain covered by the aggregate net loss note.
+cap, and join fields receive separate loss notes. So do the aliases, classes, ties, and other
+data of a net. The pads say which pins are on it.
 
 We write circular through vias and partial-span vias on every stack we write.
 Their order is enough; no thickness is needed.
@@ -43,15 +43,15 @@ We preserve position, diameter, round plated drill, layer span, and net.
 The rings must have one diameter, and the drill span must agree. A layer may have
 [no ring](#rings-on-some-layers-only).
 Absent written layers, unknown spans, unequal shapes, and depth
-drills receive encode loss notes. Process fields and identity
-remain covered by loss notes.
+drills receive encode loss notes. Each other field of a via or its hole
+that says something, such as its fill or plating thickness, has a note of its own.
 
 We write footprint occurrences with reference, value, position, rotation, and side,
 under the footprint's name, or its neutral ID when it has no name. The drawings and texts that a
 part owns are in [its footprint](#what-a-part-owns), so they move with it.
 Missing pad numbers become empty strings with an encode loss note. Pad shapes, holes,
-mask, and paste have [their own section](#pads-mask-and-holes). Process settings and other
-metadata remain covered by aggregate footprint and component loss notes. We reflect local
+mask, and paste have [their own section](#pads-mask-and-holes). Each other field of a part,
+footprint, or pad that says something has a note of its own. We reflect local
 coordinates for bottom placement and explicit mirrors; pad angles are absolute.
 The project file has [its own section](#project-file). Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
@@ -60,16 +60,33 @@ Without a supported stack, the two copper layer table entries are structural dec
 
 ## Loss accounting
 
-We use `target.feature_dropped`, stage `encode`, with field paths for each excluded
-nonempty board field and each excluded document field. Each graphic, text, copper
-region, zone, keepout, dimension, table, barcode, body, and frame left
-out also gets a note at its own path. The field notes include stackup,
-layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, groups,
-annotations, bodies, appearance,
-frame, project metadata, resources, extensions, and source fidelity. Unsupported
-boundary regions receive a separate path. Identity and project metadata are not
-mapped, so even an outline-only document has a project loss. Strict mode refuses
-these losses and inherited losses before returning bytes. No sidecar is implied.
+A note names what the document says and the board file does not, at the field that says it. A
+value that is written, an empty value, and a value that KiCad takes without a word get no note,
+so a board with nothing to lose has none. We use `target.feature_dropped`, stage `encode`, for
+what is left out.
+
+| What the document says | Board file | Note |
+|---|---|---|
+| The board's name | `(title_block (title "..."))`, before the layer table, as on `k10-all-features` | None |
+| The project's name or an attribute | Not there; a project file holds attributes | `/project/name`, `/project/attributes/NAME` |
+| An extension | Not there | `/extensions/NAME` |
+| An origin other than (0, 0), or a source transform other than the identity | Not there | `frame/origin`, `frame/source_transform` |
+| A design rule | Not there; a project file holds some | `rules/ID` |
+| A layer name that differs from KiCad's | KiCad's name | `layers/ID/name`, one note for the copper layers and one for the others, each listing the names |
+| A layer that the layer table does not get | Not there | `layers/ID`, one note that lists them |
+| A second layer of one kind on one side | One KiCad layer | `layers/ID` |
+| A net that no written object is on, a second net of one name, or a net without a name | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
+| A footprint that no written part places | Not there | `footprints/ID` |
+| Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
+| Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
+| Appearance, groups, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
+
+Paths without a leading slash are below `/boards/ID/`. The ID of the project, like every other
+ID, is an identity and not a loss of the board file; the [project file](#project-file) notes it.
+How a reader learned the kind of a layer (`mapping_origin`) says nothing of the board and has no
+note. Unsupported boundary regions receive a separate path, and each graphic, text, copper
+region, zone, and keepout that is left out does too. Strict mode refuses these losses and
+inherited losses before returning bytes. No sidecar is implied.
 We validate first, and we check the output and the notes against the budget while they grow and
 before we return the artifact. [The limits](interfaces.md#work-and-size-limits) are the same for
 both writers, and so are [sums of angles](interfaces.md#angles).
@@ -93,6 +110,8 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `unlocked` | The openly licensed board `savitar-v2` in `crates/kicad-pcb/tests/open-hardware`, on fields and footprint texts |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
+| `title_block` and `title` | The CC0 board `k10-all-features` |
+| `material`, `epsilon_r`, `loss_tangent`, and `copper_finish` | The CC0 board `stackup-4layer-0p8-resaved`; see [what each sheet says](#what-each-sheet-says) |
 
 We follow the forms in `k10-outline-shapes.kicad_pcb` and its README, plus the
 reader's published-document-based token handling. Edge stroke width 0.1 is a
@@ -103,10 +122,8 @@ known line coordinates and arc radii, and require identical bytes across runs.
 Stack tests also use the exact dimensions in `k10-four-layer-stackup.README.txt`
 and `four-layer-stackup.README.txt`, comparing copper thickness and depth from the
 laminate datum within 0.001 mm. The two-layer neutral example supplies its own
-known dimensions. We keep aggregate layer and stackup loss notes because source
-identities, materials, electrical properties, Z metadata, pairing, and fabrication
-semantics are not fully mapped. Unknown stratum thickness leaves the physical
-stackup unwritten; the layer table stays. [KiCad itself opens every converted Altium
+known dimensions. Unknown stratum thickness leaves the physical stackup unwritten,
+with one note at `stackup`; the layer table stays. [KiCad itself opens every converted Altium
 board](kicad-acceptance.md) in CI.
 
 We follow named-net route forms in `k10-one-track-arc-via.kicad_pcb`.
@@ -144,8 +161,8 @@ We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends w
   notes at the thickness of the first and at each of the others.
 - With a stratum in any other place we leave the physical stack out, with a note at that stratum.
   The layer table and the nominal thickness stay.
-- The dielectrics are named `dielectric 1`, `dielectric 2`, and so on from the top. Their own
-  names, materials, and dielectric constants are not written; the note on the stackup covers them.
+- The dielectrics are named `dielectric 1`, `dielectric 2`, and so on from the top. A stratum
+  with another name gets a note at its `name`.
 - Each mask, paste, and silkscreen layer of the layer table has a line in the stack: silkscreen,
   paste, and mask above `F.Cu`, and the same in reverse below `B.Cu`. Paste and silkscreen have no
   thickness. A mask layer without a sheet in the document has a line without a thickness, and a
@@ -156,6 +173,23 @@ We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends w
 |---|---|
 | Mask, copper, and dielectric in this order, each with `thickness` | `k10-four-layer-stackup.kicad_pcb` |
 | Silkscreen and paste, each with its `type` and no `thickness` | `k10-four-layer-stackup.kicad_pcb` |
+
+### What each sheet says
+
+A dielectric or mask sheet gets `material`, `epsilon_r`, and `loss_tangent` after its thickness,
+each when the document states it. Dielectrics that touch keep a value only when all of them state
+the same one. When both outer copper strata state one finish, the stack ends with
+`copper_finish`. Everything else that a stratum says has a note at its own path, including a
+height that the thicknesses do not give.
+
+| Written form | Measured |
+|---|---|
+| `material`, `epsilon_r`, and `loss_tangent` on a mask and on a dielectric | `stackup-4layer-0p8-resaved.kicad_pcb` |
+| `copper_finish` after the last sheet | `stackup-4layer-0p8-resaved.kicad_pcb` |
+| Each value on a sheet without a `type` | KiCad 10.0.9, run as a program, saved them again with the same values |
+
+KiCad gives a sheet that states no value one of its own: for a dielectric `FR4`, 4.5, and 0.02,
+and for a mask 3.3 and 0. Those are not values of the board's designer.
 
 ## Layer numbers
 
