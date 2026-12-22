@@ -27,6 +27,7 @@
   "four-layer": [50.0, 30.0, 1.11],
   "four-layer-stackup": [50.0, 30.0, 1.51],
   "k10-all-features": [100.0, 70.0, 1.51],
+  "k10-buried-via": [40.0, 30.0, 1.51],
   "k10-castellated": [50.0, 30.0, 1.51],
   "k10-copper-shapes": [50.0, 30.0, 1.51],
   "k10-dims-tables": [180.0, 100.0, 1.51],
