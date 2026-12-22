@@ -147,24 +147,9 @@ fn pad_overrides_come_back_or_are_named() {
 /// A via as it came back: x, diameter, drill, and tenting.
 type Via = (f64, f64, f64, [Option<bool>; 2]);
 
-/// The vias of a board, from left to right. The Altium vias have no net, and no KiCad 10 board of
-/// ours shows such a via, so the writer leaves them out. Here each gets a net first.
+/// The vias of a board, from left to right. None of them has a net.
 fn vias(name: &str) -> (Written, Vec<Via>) {
-    let mut source = source(name);
-    let bare = write(&source);
-    assert!(!bare
-        .back
-        .copper
-        .iter()
-        .any(|c| matches!(c, CopperItem::Via { .. })));
-    for (i, item) in source.board.copper.iter_mut().enumerate() {
-        if let CopperItem::Via { net, .. } = item {
-            assert_eq!(bare.lost(&format!("/vias/copper-{i}")), 1);
-            assert!(net.is_none());
-            *net = Some("GND".into());
-        }
-    }
-    let written = write(&source);
+    let written = write(&source(name));
     let mut found: Vec<_> = written
         .back
         .copper
@@ -175,9 +160,11 @@ fn vias(name: &str) -> (Written, Vec<Via>) {
                 diameter,
                 drill,
                 tented,
+                net,
                 ..
             } => {
                 assert!(near(at.y, 15.0));
+                assert!(net.is_none());
                 Some((at.x, *diameter, *drill, *tented))
             }
             _ => None,

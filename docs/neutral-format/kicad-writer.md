@@ -20,17 +20,18 @@ We write fixed-width copper routes made of lines, arcs, and circles, with their
 nets. A net is named only on the objects that carry it: KiCad 10.0.9 refuses a file
 with a list of nets. We split full circles and sweeps above 180 degrees into two exact arcs.
 Route layers follow the order of the copper strata, with or without their
-thicknesses; outer copper layers also work without a stack. Unknown or deliberately unconnected net states, variable widths,
-and unsupported curves omit the entire route with an encode note. Route metadata,
+thicknesses; outer copper layers also work without a stack. A track or via without a net is
+written with an empty net name, as KiCad 10.0.9 saves one; when the document does not know the
+net, a note says so at the object's `net`. Variable widths and unsupported curves omit the entire route with an encode note. Route metadata,
 cap, and join fields receive separate loss notes. Net aliases, classes, ties,
 pin membership, and identity remain covered by the aggregate net loss note.
 
 We write circular through vias and partial-span vias on two- and four-layer stacks.
 Their order is enough; no thickness is needed.
 Blind and buried vias use `blind`; top-to-first-internal microvias use `micro`.
-We preserve position, diameter, round plated drill, layer span, and named net.
+We preserve position, diameter, round plated drill, layer span, and net.
 Copper shapes must match on every spanned layer, and the drill span must agree.
-Absent written layers, unknown spans, unknown nets, unequal shapes, depth drills, and
+Absent written layers, unknown spans, unequal shapes, depth drills, and
 other microvia spans receive encode loss notes. Process fields and identity
 remain covered by loss notes.
 
@@ -102,7 +103,7 @@ Through-via evidence is `k10-one-track-arc-via.kicad_pcb` and its README:
 page position (140, 120), diameter 0.8 mm, drill 0.4 mm, F.Cu to B.Cu,
 and GND. We test neutral output by reading it back and comparing those numbers
 within 0.001 mm, plus layer names and net names. Negative tests require omission
-and encode notes for missing span, net, drill, or copper shape. Footprint readback tests compare both sides, rotated local placement, pad sizes,
+and encode notes for missing span, drill, or copper shape. Footprint readback tests compare both sides, rotated local placement, pad sizes,
 round drills, slot drills, and named nets within 0.001 mm.
 
 Partial-span evidence comes from the CC0 `k10-via-tenting-spans` and
@@ -257,9 +258,8 @@ Everything else gets a note at its own path in the padstack: a mask margin, sinc
 shows one on a via; tenting known on one side only; and tenting of buried vias and microvias.
 Without the token KiCad applies the board's own default.
 
-The Altium boards `vias-tenting` and `vias-tented-rule` have vias without a net. None of our
-KiCad 10 boards has such a via, so the writer leaves them out with a note, and the round-trip test
-gives them a net before it compares position, size, and tenting.
+The round-trip test compares position, size, and tenting of the vias on the Altium boards
+`vias-tenting` and `vias-tented-rule`.
 
 ### Mask on the side without copper
 

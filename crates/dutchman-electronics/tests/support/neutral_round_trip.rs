@@ -661,11 +661,6 @@ impl Trip {
         );
     }
 
-    /// A KiCad track needs a net; a Circuit JSON one does not.
-    fn holds_track(&self, layer: usize, net: &Option<String>) -> bool {
-        self.target_layer(layer).is_some() && (self.target == Target::Circuit || net.is_some())
-    }
-
     fn track(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::Track {
             layer,
@@ -685,7 +680,7 @@ impl Trip {
                     && n == net)
         });
         let path = format!("/boards/board/routes/copper-{i}");
-        self.settle(found, self.holds_track(*layer, net), &path, item);
+        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
     }
 
     /// The pieces of an arc: arcs of its circle, or chords of it, that add up to its sweep.
@@ -751,7 +746,7 @@ impl Trip {
             );
             left.retain(|b| piece(b).is_none());
         }
-        self.settle(found, self.holds_track(*layer, net), &path, item);
+        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
     }
 
     fn via(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
@@ -787,7 +782,7 @@ impl Trip {
                     }) == ends)
         });
         let in_envelope = match self.target {
-            Target::Kicad => net.is_some() && !self.kicad_stack().is_empty(),
+            Target::Kicad => !self.kicad_stack().is_empty(),
             Target::Circuit => {
                 through
                     || layers.is_some_and(|(a, z)| {

@@ -84,11 +84,14 @@ fn route_envelope_and_exact_major_arcs() {
     let text = std::str::from_utf8(&result.bytes).unwrap();
     // Track arcs have a line of their own; the arcs of a custom pad stand inside its line.
     assert_eq!(text.lines().filter(|l| l.starts_with("(arc ")).count(), 2);
-    assert!(!text.contains("(segment"));
-    assert!(result
-        .notes
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("(segment ")).count(),
+        1
+    );
+    assert!(result.notes.iter().any(|n| n
+        .field_paths
         .iter()
-        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/routes/unknown"))));
+        .any(|p| p.ends_with("/routes/unknown/net"))));
     assert!(!result
         .notes
         .iter()
@@ -100,19 +103,18 @@ fn route_envelope_and_exact_major_arcs() {
 }
 
 #[test]
-fn through_via_requires_known_geometry_and_connectivity() {
+fn through_via_requires_known_geometry() {
     let doc: Document =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
-    for case in 0..5 {
+    for case in 0..4 {
         let mut doc = doc.clone();
         let board = doc.boards.values_mut().next().unwrap();
         board.vias.remove("via2");
         let via = board.vias.get_mut("via1").unwrap();
         match case {
             1 => via.span = None,
-            2 => via.net = dutchman_board_model::NetRef::Unknown,
-            3 => via.drills.clear(),
-            4 => via.padstack.layers.clear(),
+            2 => via.drills.clear(),
+            3 => via.padstack.layers.clear(),
             _ => {}
         }
         // A via without drills or padstack layers is refused by the validator before the
@@ -131,6 +133,40 @@ fn through_via_requires_known_geometry_and_connectivity() {
             .field_paths
             .iter()
             .any(|p| p.starts_with("/boards/b1/vias/via1"))));
+    }
+}
+
+#[test]
+fn copper_without_a_net_is_written_with_an_empty_name() {
+    use dutchman_board_model::NetRef;
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    for (net, noted) in [(NetRef::Unconnected, false), (NetRef::Unknown, true)] {
+        let mut doc = doc.clone();
+        let board = doc.boards.get_mut("b1").unwrap();
+        board.vias.remove("via2");
+        board.vias.get_mut("via1").unwrap().net = net.clone();
+        let mut route = board.routes.values().next().unwrap().clone();
+        route.net = net;
+        board.routes = [("bare".to_string(), route)].into();
+        board.groups.clear();
+        let encoded = encode(&doc, &Budget::default(), false).unwrap();
+        let text = std::str::from_utf8(&encoded.bytes).unwrap();
+        for start in ["(via ", "(segment "] {
+            let lines: Vec<_> = text.lines().filter(|l| l.starts_with(start)).collect();
+            assert!(!lines.is_empty(), "{start}");
+            assert!(lines.iter().all(|l| l.contains(" (net \"\")")), "{lines:?}");
+        }
+        let has = |path: &str| {
+            encoded
+                .notes
+                .iter()
+                .any(|n| n.field_paths.iter().any(|p| p == path))
+        };
+        for path in ["/boards/b1/vias/via1", "/boards/b1/routes/bare"] {
+            assert_eq!(has(&format!("{path}/net")), noted, "{path}");
+            assert!(!has(path), "{path}");
+        }
     }
 }
 

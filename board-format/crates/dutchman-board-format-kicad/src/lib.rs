@@ -221,6 +221,27 @@ fn quoted(text: &str) -> String {
     )
 }
 
+/// The net token of a track or a via. KiCad 10.0.9 saves copper without a net with an empty name;
+/// it has no other form for a net that is not known, so that state gets a note at `net`. `None`
+/// when the board does not have the net.
+fn net_token(
+    board: &dutchman_board_model::Board,
+    net: &dutchman_board_model::NetRef,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Option<String> {
+    use dutchman_board_model::NetRef;
+    let name = match net {
+        NetRef::Net { id } => board.nets.get(id)?.net_name.as_str(),
+        NetRef::Unconnected => "",
+        NetRef::Unknown => {
+            dropped(notes, &format!("{path}/net"));
+            ""
+        }
+    };
+    Some(format!(" (net {})", quoted(name)))
+}
+
 fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
@@ -228,7 +249,7 @@ fn routes(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    use dutchman_board_model::{LayerKind, NetRef, Side, Width};
+    use dutchman_board_model::{LayerKind, Side, Width};
     // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
     // refuses a file with a `net` line of its own.
     for (id, route) in &board.routes {
@@ -246,15 +267,7 @@ fn routes(
                 .map(|(_, name)| name.clone()),
             _ => None,
         });
-        let net = match &route.net {
-            NetRef::Net { id } => board
-                .nets
-                .get(id)
-                .map(|n| format!(" (net {})", quoted(&n.net_name))),
-            // Unknown and deliberately unconnected are distinct neutral states.
-            _ => None,
-        };
-        let (Some(name), Some(net), Width::Fixed { width }) = (name, net, &route.width) else {
+        let (Some(name), Width::Fixed { width }) = (name, &route.width) else {
             dropped(notes, &field);
             continue;
         };
@@ -275,6 +288,10 @@ fn routes(
             dropped(notes, &field);
             continue;
         }
+        let Some(net) = net_token(board, &route.net, notes, &field) else {
+            dropped(notes, &field);
+            continue;
+        };
         for part in geometry {
             let part = part
                 .replacen("gr_line", "segment", 1)
@@ -308,9 +325,7 @@ fn vias(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    use dutchman_board_model::{
-        DrillProfile, DrillSpan, LayerShape, NetRef, Plating, Shape, ViaType,
-    };
+    use dutchman_board_model::{DrillProfile, DrillSpan, LayerShape, Plating, Shape, ViaType};
     for (id, via) in &board.vias {
         let field = format!("{path}/vias/{id}");
         let geometry = (|| {
@@ -364,27 +379,20 @@ fn vias(
             {
                 return None;
             }
-            let NetRef::Net { id } = &via.net else {
-                return None;
-            };
-            Some((
-                size?,
-                *diameter,
-                &board.nets.get(id)?.net_name,
-                token,
-                from,
-                to,
-            ))
+            Some((size?, *diameter, token, from, to))
         })();
-        let Some((size, drill, net, token, start, end)) = geometry else {
+        let Some((size, drill, token, start, end)) = geometry else {
+            dropped(notes, &field);
+            continue;
+        };
+        let Some(net) = net_token(board, &via.net, notes, &field) else {
             dropped(notes, &field);
             continue;
         };
         let tenting = mask_settings::via_tenting(board, via, notes, &field);
         output.push_str(&format!(
-            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting} (net {}))\n",
-            point(via.position),
-            quoted(net)
+            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting}{net})\n",
+            point(via.position)
         ));
         // Preserve geometry while explicitly accounting for all remaining semantics.
         let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
