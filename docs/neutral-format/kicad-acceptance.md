@@ -32,12 +32,20 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 
 | Column | What KiCad prints | Compared with the neutral document |
 |---|---|---|
-| loads | `pcb drc --format json` | KiCad must read the file and write its report. Rule violations are counted in the JSON; they are not failures |
+| loads | `pcb drc --format json --refill-zones --save-board` | KiCad must read the file, write its report, and save its own copy. Rule violations are counted in the JSON; they are not failures |
 | nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin |
 | stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask |
-| drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, and plating |
-| zones | Its own saved copy, `pcb drc --refill-zones --save-board` | Number of copper zones and the net of each, and [every copper region](#copper-regions). A file without either needs no saved copy |
+| drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, plating, and the first and last copper layer it joins |
+| tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle |
+| vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
+| pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
+| zones | The saved copy | Number of copper zones and the net of each, and [every copper region](#copper-regions) |
+| texts | The saved copy | [Every text of the board itself](#texts-and-drawings): string, layer, position, turn, height, and alignment |
+| drawings | The saved copy | [Every drawing of the board itself](#texts-and-drawings) on silkscreen and solder mask |
 | notes | Nothing | Number of notes from reading and from writing |
+
+The saved copy holds what KiCad read, so we open each board once for `loads` and for the six columns
+that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.
 
 Lengths must agree within 0.001 mm. The netlist counts in steps of 0.0001 inch, so its positions
 must agree within one step, 0.00254 mm.
@@ -56,12 +64,70 @@ must agree within one step, 0.00254 mm.
 
 The writer also puts one note on every nonempty collection of a board, such as
 `/boards/board/vias`, whatever happened to its members. That note names no object, so it explains
-no single difference. A pad on no net is written without a net, and the cell is `right` when
+no single difference. The notes that every written via has on its whole `padstack` and `drills` are
+of the same kind. A pad on no net is written without a net, and the cell is `right` when
 KiCad agrees. A pad whose net is unknown in the source is written the same way. That is not the
 same statement, so the cell is `noted`, not `right`.
 
 The check fails only when KiCad cannot load a board (exit code 1) or when the check itself breaks
 (exit code 2), for example on a line it does not know. Wrong cells are results.
+
+## Tracks and vias
+
+A route of the document is one object for each of its lines and arcs in KiCad, and an arc of more than
+180 degrees is two. We pair each one with the KiCad object that has the same middle, and compare
+the rest. The two ends may be in either order. The middle also tells an arc from a line: KiCad
+saves an arc that leaves its chord by less than a step of its grid as a line.
+
+A via has a ring on each layer that KiCad's copy gives it one. The size of a ring is compared as an
+outline, like the copper of a pad. KiCad drops the name of a layer from its list of kept rings
+when no track or zone joins the ring there, so such a ring is `noted`
+([why](kicad-writer.md#rings-on-some-layers-only)).
+
+The layers a hole joins come from the header of each drill file, not from the via.
+
+## Pads
+
+For each copper layer we work out the outline of the pad twice: from the shape, offset, and turn in
+the document, and from the tokens in KiCad's copy. The two must agree in area, in place and size,
+and in every corner, as copper regions do. That covers the shape, the turn, and the offset from the
+hole. We do not compare the angle itself, so a square turned by 90 degrees is the same square.
+
+- **Layers.** A part on the bottom is described as if it were on top, so its layers change places.
+- **Center.** The position of the KiCad pad must be the pad center of the document. Where it is not,
+  the copper can still be right; the writer says so at `position`.
+- **Two pads for one.** A pad with copper on both faces and no hole becomes two KiCad pads. That is
+  `noted`, and each of the two is compared.
+- **Holes without copper.** An unplated pad as large as its hole is a hole alone, also when it
+  belongs to no part.
+- **Mask and paste.** We compare an opening only when the document says something about it, and only on
+  a side where the pad has copper, a hole, or an opening of its own shape. The layer must be open or
+  closed as stated, and the margin must agree. An opening of its own shape must be drawn in the same
+  part.
+
+The numbers of a KiCad pad have this meaning. Each was measured on a CC0 board of ours, and a test
+compares it with the numbers written down for that board or with KiCad's own plot of it:
+
+| Tokens | Meaning | Measured on |
+|---|---|---|
+| `at` of a pad | Place in the frame of the part; the angle includes that of the part | `pad-shapes-turned` and its Gerber export |
+| `rect_delta X Y` | The left side is longer than the right one by twice X, and the bottom one longer than the top one by twice Y, on an unturned pad | Pads 2 to 4 of `pad-shapes` and its Gerber export |
+| `chamfer_ratio`, `chamfer`, and `roundrect_rratio` | Parts of the shorter side; corners that are not cut stay round | Pad 5 of `pad-shapes` and its Gerber export |
+| `primitives`, `options`, and `anchor` | Filled polygons in the frame of the pad, and the anchor as more copper | Pads 6 and 8 of `pad-shapes` and its Gerber export |
+| `drill` with `offset` | The hole stays at the place of the pad, and the copper moves in the frame of the pad | `k10-oval-drills` |
+| `padstack` in the mode `front_inner_back` | The pad's own shape is that of `F.Cu` | `k10-padstack` |
+| `remove_unused_layers`, `keep_end_layers`, and `zone_layer_connections` | Which layers have a ring | `k10-unused-layers` |
+| `blind`, `buried`, `micro`, and `layers` of a via | Its type, and its first and last layer | `k10-buried-via` |
+| The two numbers after the plating in `TF.FileFunction` of a drill file | The first and last copper layer, counted from 1 at the top | KiCad 10.0.9's drill export of `k10-buried-via` |
+
+A token or shape outside this table stops the check instead of being guessed.
+
+## Texts and drawings
+
+These are the board's own texts and drawings, not those of its parts. A drawing is compared line by
+line as a track is, and a filled one by its outline as a copper region is. KiCad saves two equal
+drawings, or two equal filled shapes on copper, as one, and we count that as right. It keeps both
+of two equal tracks.
 
 ## Copper regions
 
@@ -77,7 +143,24 @@ KiCad's grid, 0.000001 mm. On our test boards no area differs by more than 0.000
 
 Thirteen of our Altium boards have copper regions, 62 in all with 741 holes. KiCad 10.0.9 saved
 each of them with the right layer, net, and outline. Filled drawings on copper are written in the same
-form. We do not compare drawings, so on a layer that has one we report no extra shape.
+form. We do not compare drawings on copper, so on a layer that has one we report no extra shape.
+
+## What the first run found
+
+| Column | Our 112 Altium boards |
+|---|---|
+| tracks | Right on all: 410 lines and arcs |
+| vias | Right on all: 117 vias, 4 of them blind or buried |
+| pads | Right on 108 boards and `noted` on 4, with 393 pads |
+| texts | Right on all: 275 texts |
+| drawings | Right on all: 152 lines, arcs, and filled shapes |
+
+One difference had no note, and the writer was at fault: KiCad saves an unplated pad without its
+number. The writer now says so at the pad's `number`. The other pads are `noted` for a square
+hole and for mask margins that differ between the two sides of one pad.
+
+We ran the same comparison on openly licensed boards, with the same result: the number of unplated
+pads was the only difference without a note.
 
 ## The netlist fields we read
 
@@ -103,8 +186,9 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 
 ## What this does not check
 
-- Track, graphic, text, and pad shapes, the saved fill of a zone, and the layers a via or drill
-  connects.
+- The saved fill of a zone, and the thermal settings of pads and zones.
+- The texts and drawings of parts, drawings on copper and on other layers, the pen width and font of
+  a text, and the solder mask over vias.
 - Copper layers of a board whose stackup is not written: the cell is `not written`.
 - KiCad's own edit and save of our boards. The Circuit JSON output has
   [its own comparison](circuit-json-acceptance.md).

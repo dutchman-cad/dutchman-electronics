@@ -404,6 +404,28 @@ fn unplated_holes_are_pads_the_size_of_the_hole() {
     );
 }
 
+/// KiCad 10.0.9 saved every numbered unplated pad of our Altium board `outline-with-hole` (hole
+/// of 3 mm at (10, 15)) without its number.
+#[test]
+fn the_number_of_an_unplated_pad_gets_a_note() {
+    let number = format!("{PAD}/number");
+    let hole = |plating: &str, number: &str| {
+        let mut pad = drilled(
+            shape(json!({"type": "circle", "diameter": 3})),
+            json!({"profile": {"type": "round", "diameter": 3}, "plating": plating}),
+        );
+        pad["number"] = json!(number);
+        write(&document(pad, "top", 0.0))
+    };
+    let (text, result) = hole("unplated", "1");
+    assert_has(&text, "(pad \"1\" np_thru_hole circle (size 3 3)");
+    assert_eq!(codes(&result, &number), ["target.feature_dropped"]);
+    for (plating, name) in [("plated", "1"), ("unplated", "")] {
+        let (_, result) = hole(plating, name);
+        assert!(codes(&result, &number).is_empty(), "{plating} {name:?}");
+    }
+}
+
 #[test]
 fn standalone_holes_are_drilled_and_their_footprint_is_declared() {
     let mut doc: Value =

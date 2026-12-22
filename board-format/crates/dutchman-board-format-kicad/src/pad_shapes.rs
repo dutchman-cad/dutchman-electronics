@@ -183,8 +183,16 @@ pub(super) fn write_pads(
             output.push_str(&built.stack);
             output.push_str(")\n");
         }
+        let numbered = pad.number.as_ref().is_some_and(|n| !n.is_empty());
         if pad.number.is_none() {
             dropped(notes, &format!("{path}/number"));
+        } else if numbered && parts.iter().any(|built| built.kind == "np_thru_hole") {
+            note(
+                notes,
+                "target.feature_dropped",
+                &format!("{path}/number"),
+                "KiCad has no number on an unplated pad: it reads this one and saves the pad without it",
+            );
         }
         if parts.iter().any(|built| length(built.origin) > SAME) {
             note(

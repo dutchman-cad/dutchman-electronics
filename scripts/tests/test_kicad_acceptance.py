@@ -16,6 +16,10 @@ SPEC = importlib.util.spec_from_file_location('kicad_acceptance', SCRIPT)
 check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check)
 
+BOARDS = SCRIPT.parents[1] / 'crates/kicad-pcb/tests/boards'
+UNUSED = (SCRIPT.parents[1] / 'board-format/crates/dutchman-board-format-kicad/tests/data'
+          / 'k10-unused-layers.kicad_pcb')
+
 NETLIST = '''\
 P  JOB   sample
 P  UNITS CUST 0
@@ -63,11 +67,29 @@ STACK = '''(setup (stackup (layer "F.Cu" (type "copper") (thickness 0.035))
   (layer "dielectric 1" (thickness 1.53)) (layer "B.Cu" (type "copper") (thickness 0.035))))'''
 
 
+# KiCad's copy of `board()`: Y down, and the turn of a pad holds that of its part.
+LAYERS = '(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user))'
+VIA = '(via (at 10 -20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net "sig"))'
+PART = '''(footprint "f" (layer "F.Cu") (at 30 -20 90) (property "Reference" "R1")
+  (pad "2" thru_hole oval (at 1 0 90) (size 4 2) (drill oval 3 1) (layers "*.Cu" "*.Mask")
+    (net "GND") (solder_mask_margin 0.1)))'''
+
+
+def shape(kind, **numbers):
+    return {'state': 'shape', 'shape': {'type': kind, **numbers}}
+
+
 def board():
     """A via at (10, 20) on SIG, and R1 at (30, 20) turned 90 degrees with a slotted pad."""
+    through = {'type': 'through'}
+    ring, oval = shape('circle', diameter=0.8), shape('oval', width=4.0, height=2.0)
     return {
         'layers': {'top': {'kind': 'copper', 'side': 'top'},
-                   'bottom': {'kind': 'copper', 'side': 'bottom'}},
+                   'bottom': {'kind': 'copper', 'side': 'bottom'},
+                   'mask': {'kind': 'solder_mask', 'side': 'top'},
+                   'low_mask': {'kind': 'solder_mask', 'side': 'bottom'},
+                   'paste': {'kind': 'paste', 'side': 'top'},
+                   'silk': {'kind': 'silkscreen', 'side': 'top'}},
         'stackup': {'nominal_thickness': 1.6, 'strata': [
             {'id': 'a', 'layer': 'top', 'thickness': 0.035},
             {'id': 'b', 'thickness': 1.53},
@@ -76,14 +98,18 @@ def board():
         'footprints': {'f': {'pads': {'p': {
             'number': '2', 'position': {'x': 1.0, 'y': 0.0}, 'rotation': 0.0,
             'drills': [{'profile': {'type': 'slot', 'width': 1.0, 'length': 3.0},
-                        'plating': 'plated'}]}}}},
+                        'plating': 'plated', 'span': through}],
+            'padstack': {'layers': {'top': oval, 'bottom': oval},
+                         'margins': {'mask': {'absolute': 0.1}, 'low_mask': {'absolute': 0.1}}}}}}},
         'components': {'c': {'footprint': 'f', 'designator': 'R1',
                              'placement': {'position': {'x': 30.0, 'y': 20.0}, 'rotation': 90.0,
                                            'side': 'top'},
                              'pad_nets': {'p': {'state': 'net', 'id': 'n2'}}}},
         'vias': {'v': {'net': {'state': 'net', 'id': 'n1'}, 'position': {'x': 10.0, 'y': 20.0},
+                       'via_type': 'through', 'span': {'start': 'top', 'end': 'bottom'},
+                       'padstack': {'layers': {'top': ring, 'bottom': ring}},
                        'drills': [{'profile': {'type': 'round', 'diameter': 0.4},
-                                   'plating': 'plated'}]}},
+                                   'plating': 'plated', 'span': through}]}},
     }
 
 
@@ -95,8 +121,17 @@ def record(net, ref, pin, x, y):
     return {'net': net, 'ref': ref, 'pin': pin, 'x': x, 'y': y}
 
 
-def hole(diameter, start, end=None, plated=True):
-    return {'plated': plated, 'diameter': diameter, 'start': start, 'end': end or start}
+def hole(diameter, start, end=None, plated=True, layers=('F.Cu', 'B.Cu')):
+    return {'plated': plated, 'diameter': diameter, 'start': start, 'end': end or start,
+            'layers': layers}
+
+
+def parsed(*items):
+    return check.parse_board(f'(kicad_pcb {LAYERS} {" ".join(items)})')
+
+
+def read(name):
+    return check.parse_board((BOARDS / f'{name}.kicad_pcb').read_text(encoding='utf-8'))
 
 
 class NetlistTests(unittest.TestCase):
@@ -123,8 +158,16 @@ class NetlistTests(unittest.TestCase):
 class DrillTests(unittest.TestCase):
     def test_reads_tools_hits_slots_and_plating(self):
         self.assertEqual(check.parse_excellon(DRILLS), [
-            hole(0.4, (10.0, 20.0)), hole(0.4, (12.5, 20.0)),
-            hole(1.0, (20.0, 5.0), (21.0, 5.0), plated=False)])
+            hole(0.4, (10.0, 20.0), layers=(1, 2)), hole(0.4, (12.5, 20.0), layers=(1, 2)),
+            hole(1.0, (20.0, 5.0), (21.0, 5.0), plated=False, layers=(1, 2))])
+
+    def test_the_layers_of_a_file_get_names(self):
+        stack = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']
+        holes = [hole(0.4, (1, 1), layers=numbers) for numbers in [(1, 4), (2, 3)]]
+        self.assertEqual([h['layers'] for h in check.numbered(holes, stack)],
+                         [('F.Cu', 'B.Cu'), ('In1.Cu', 'In2.Cu')])
+        with self.assertRaises(check.ParseError):
+            list(check.numbered([hole(0.4, (1, 1), layers=(1, 5))], stack))
 
     def test_a_tool_without_its_own_plating_uses_the_files(self):
         text = DRILLS.replace('; #@! TA.AperFunction,Plated,PTH,ViaDrill\n', '')
@@ -135,7 +178,7 @@ class DrillTests(unittest.TestCase):
     def test_refuses_what_it_does_not_know(self):
         for old, new in [('METRIC', 'INCH'), ('METRIC\n', ''), ('M30\n', ''), ('T2\n', 'T3\n'),
                          ('X12.5', 'G00X12.5'), ('X10.0Y20.0', 'X10.0'),
-                         ('MixedPlating', 'Other')]:
+                         ('MixedPlating', 'Other'), (',1,2', '')]:
             with self.subTest(new=new), self.assertRaises(check.ParseError):
                 check.parse_excellon(DRILLS.replace(old, new, 1))
 
@@ -154,6 +197,7 @@ class JobAndBoardTests(unittest.TestCase):
         text = r'''(kicad_pcb (zone (net "A \"(1)\"")) (zone (keepout)) (zone (layer "F.Cu"))
             (footprint "f" (zone (net "B"))))'''
         self.assertEqual(check.zone_nets(check.parse_board(text)), ['A "(1)"', ''])
+        self.assertEqual(check.parse_board(r'(kicad_pcb "a\r\nb\\n")')[1], 'a\r\nb\\n')
         for bad in ['', '(kicad_pcb', '(kicad_pcb))', '(other)', '(kicad_pcb "x)']:
             with self.subTest(bad=bad), self.assertRaises(check.ParseError):
                 check.parse_board(bad)
@@ -240,6 +284,25 @@ class CompareTests(unittest.TestCase):
             self.drills([hole(1.0, (30, 20.5), (30, 21.5)), via])['text'],
             'wrong: plated 1 x 2 mm slot at (30, 21), expected plated 1 x 3 mm slot')
         self.assertEqual(self.drills([slot], self.VIA)['result'], 'noted')
+
+    def test_a_hole_joins_the_layers_the_document_names(self):
+        slot, short = hole(1.0, (30, 20), (30, 22)), hole(0.4, (10, 20), layers=('F.Cu', 'In1.Cu'))
+        self.assertEqual(self.drills([slot, short])['text'],
+                         'wrong: hole at (10, 20) from F.Cu to In1.Cu, expected F.Cu to B.Cu')
+        data = board()
+        drill = data['vias']['v']['drills'][0]
+        drill['span'] = {'type': 'layers', 'start': 'top', 'end': 'bottom'}
+        self.assertEqual(check.neutral_holes('b', data)[1]['layers'], ('F.Cu', 'B.Cu'))
+        drill['span'] = {'type': 'unknown'}
+        holes = check.neutral_holes('b', data)
+        self.assertIn('expected an unknown layer', check.compare_drills(
+            holes, [slot, hole(0.4, (10, 20))], losses()).result()['text'])
+
+    def test_the_note_on_every_via_explains_nothing(self):
+        slot, wide = hole(1.0, (30, 20), (30, 22)), hole(0.5, (10, 20))
+        for field in ('drills', 'padstack'):
+            self.assertEqual(self.drills([slot, wide], f'{self.VIA}/{field}')['result'], 'wrong')
+        self.assertEqual(self.drills([slot, wide], f'{self.VIA}/drills/0')['result'], 'noted')
 
     def test_stackup(self):
         self.assertEqual(self.stackup(board())['text'], 'right')
@@ -339,6 +402,387 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(len(cell.result()['wrong']), 5)
 
 
+class SavedBoardTests(unittest.TestCase):
+    """What we read from boards that KiCad saved, against the numbers in their README.txt. Page
+    positions have Y down."""
+
+    def near(self, got, wanted):
+        for a, b in zip(got, wanted, strict=True):
+            self.assertAlmostEqual(a, b, delta=0.001)
+
+    def test_tracks_and_arcs(self):
+        tracks = check.file_tracks(read('k10-one-track-arc-via'))
+        expected = [('F.Cu', 'SIG', 0.5, (110, 110), (115, 110), (120, 110)),
+                    ('B.Cu', 'GND', 0.4, (110, 120), (120, 120), (130, 120)),
+                    ('F.Cu', 'SIG', 0.3, (130, 110), (133.535534, 111.464466), (135, 115))]
+        self.assertEqual(len(tracks), 3)
+        for layer, net, width, *points in expected:
+            track = next(t for t in tracks if t['width'] == width)
+            self.assertEqual((track['layer'], track['net']), (layer, net))
+            start, end = sorted(track['ends'])
+            for got, (x, y) in zip((start, track['middle'], end), points):
+                self.near(got, (x, -y))
+
+    def test_the_span_of_each_kind_of_via(self):
+        vias = {v['type']: v for v in check.file_vias(read('k10-buried-via'))}
+        for kind, x, y, size, *layers in [('through', 108, 106, 1.0, 'F.Cu', 'B.Cu'),
+                                          ('blind', 116, 111, 0.8, 'F.Cu', 'In2.Cu'),
+                                          ('buried', 124, 117, 0.7, 'In1.Cu', 'In4.Cu'),
+                                          ('micro', 132, 123, 0.45, 'In4.Cu', 'B.Cu')]:
+            self.assertEqual(vias[kind]['layers'], tuple(layers))
+            self.near(vias[kind]['at'], (x, -y))
+            left, _, right, _ = vias[kind]['copper'][layers[0]][0].bounds()
+            self.near([right - left], [size])
+
+    def test_rings_that_kicad_leaves_out(self):
+        found = check.parse_board(UNUSED.read_text(encoding='utf-8'))
+        rings = {round(v['at'][0]): sorted(v['copper']) for v in check.file_vias(found)}
+        ends, four = ['B.Cu', 'F.Cu'], ['B.Cu', 'F.Cu', 'In2.Cu', 'In3.Cu']
+        self.assertEqual(rings, {105: ends, 110: four, 115: ['F.Cu'], 120: []})
+        self.assertEqual({p['number']: sorted(p['copper']) for p in check.file_pads(found)},
+                         {'1': ends, '2': four})
+
+    def test_pad_corners_are_those_kicad_plots(self):
+        """KiCad's own Gerber export has the corners of these pads: trapezoids, cut corners, and
+        polygons with a square or round anchor, turned and on both sides."""
+        seen = 0
+        for name in ('pad-shapes', 'pad-shapes-turned'):
+            pads = check.file_pads(read(name)) + check.file_pads(read(f'k10-{name}'))
+            for side in 'FB':
+                plot = BOARDS.parent / 'gerber' / f'{name}-{side}_Cu.corners.txt'
+                for row in plot.read_text(encoding='utf-8').splitlines():
+                    label, _, corners = row.split('|')
+                    corners = [tuple(map(float, c.split(','))) for c in corners.split()]
+                    found = [p for p in pads if f'{p["ref"]} {p["number"]}' == label.strip()]
+                    self.assertEqual(len(found), 2)
+                    for outlines in (p['copper'][f'{side}.Cu'] for p in found if corners):
+                        for i, outline in enumerate(outlines):
+                            others = outlines[:i] + outlines[i + 1:]
+                            for corner in outline.corners:
+                                # A corner inside another piece of the pad is no corner of it.
+                                if not any(check.inside(o, corner) for o in others):
+                                    self.assertTrue(any(
+                                        abs(corner[0] - x) <= 0.001 and abs(corner[1] - y) <= 0.001
+                                        for x, y in corners), (name, label, corner))
+                                    seen += 1
+                        if len(outlines) == 1:
+                            area = sum(a[0] * b[1] - b[0] * a[1] for a, b in
+                                       zip(corners, corners[1:] + corners[:1])) / 2
+                            self.assertAlmostEqual(abs(area), abs(outlines[0].area), delta=0.005)
+        self.assertGreater(seen, 100)
+
+    def test_the_copper_of_a_pad_whose_hole_is_off_its_middle(self):
+        pads = {p['ref'] + p['number']: p for p in check.file_pads(read('k10-oval-drills'))}
+        for name, x, y, u, v in [('U14', 32.9, 9, 35.9, 11), ('U16', 9, 16.1, 11, 19.1),
+                                 ('U23', 20.3546, 24.5141, 23.9526, 27.7462)]:
+            self.near(pads[name]['copper']['F.Cu'][0].bounds(),
+                      (100 + x, -100 - v, 100 + u, -100 - y))
+        # The unplated slot is as large as its pad: a hole alone.
+        self.assertEqual([name for name, pad in pads.items() if pad['hole_alone']], ['U1'])
+
+    def test_a_pad_with_a_shape_for_each_layer(self):
+        pads = {p['ref'] + p['number']: p for p in check.file_pads(read('k10-padstack'))}
+        for name, layer, width, height in [
+                ('U11', 'F.Cu', 2, 2), ('U11', 'In2.Cu', 1.2, 1.2), ('U11', 'B.Cu', 3, 1.5),
+                ('U12', 'B.Cu', 3, 1.6), ('U21', 'F.Cu', 3, 1.5), ('U21', 'In1.Cu', 2, 2)]:
+            box = pads[name]['copper'][layer][0].bounds()
+            self.near((box[2] - box[0], box[3] - box[1]), (width, height))
+        self.near([abs(pads['U14']['copper'][layer][0].area) for layer in ('F.Cu', 'B.Cu')],
+                  [3.2 - (4 - 3.14159265) * 0.16, 3.2])
+
+    def test_refuses_what_it_does_not_know(self):
+        for old, new in [('oval', 'star'), ('"*.Mask"', '"F.Adhes"'),
+                         ('(net "GND")', '(padstack (mode custom))')]:
+            with self.subTest(new=new), self.assertRaises(check.ParseError):
+                check.file_pads(parsed(PART.replace(f' {old}', f' {new}', 1)))
+        with self.assertRaises(check.ParseError):
+            check.file_vias(parsed(VIA.replace('(via', '(via other')))
+
+
+class ObjectTests(unittest.TestCase):
+    """Tracks, vias, pads, texts, and drawings, one change at a time."""
+
+    PAD = '/boards/b/components/c/pads/p'
+    ARC = {'curve': {'type': 'arc', 'center': {'x': 10, 'y': 10}, 'radius': 2, 'start_angle': 0,
+                     'sweep': 270}}
+    # The arc of 270 degrees is two of 135.
+    TRACKS = '''(segment (start 5 -1) (end 1 -1) (width 0.2) (layer "F.Cu") (net "sig"))
+      (arc (start 12 -10) (mid 10.765367 -11.847759) (end 8.585786 -11.414214) (width 0.3)
+        (layer "B.Cu") (net ""))
+      (arc (start 8.585786 -11.414214) (mid 8.152241 -9.234633) (end 10 -8) (width 0.3)
+        (layer "B.Cu") (net ""))'''
+
+    def tracks(self, text, *paths, **changes):
+        routes = {'r': {'layer': 'top', 'net': {'state': 'net', 'id': 'n1'},
+                        'width': {'type': 'fixed', 'width': 0.2}, 'path': [line((1, 1), (5, 1))]},
+                  'a': {'layer': 'bottom', 'net': {'state': 'unconnected'}, 'path': [self.ARC],
+                        'width': {'type': 'fixed', 'width': 0.3}}}
+        routes['r'].update(changes)
+        return check.compare_tracks(check.neutral_tracks('b', {**board(), 'routes': routes}),
+                                    check.file_tracks(parsed(text)), losses(*paths)).result()
+
+    def test_tracks(self):
+        self.assertEqual(self.tracks(self.TRACKS)['text'], 'right')
+        self.assertEqual(self.tracks(self.TRACKS)['compared'], 3)
+        for old, new, expected in [
+                ('"F.Cu"', '"B.Cu"', 'track r at (3, 1): on B.Cu, expected F.Cu'),
+                ('"sig"', '"GND"', 'track r at (3, 1): net GND, expected sig'),
+                ('0.2', '0.202', 'track r at (3, 1): 0.202 mm wide, expected 0.2 mm'),
+                ('(start 5 -1) (end 1 -1)', '(start 5.002 -1) (end 0.998 -1)',
+                 'track r at (3, 1): from (5.002, 1) to (0.998, 1), expected (1, 1) to (5, 1)'),
+                ('mid 8.152241', 'mid 8.155', 'track a at (8.152, 9.235) is missing; '
+                                              'arc on B.Cu at (8.155, 9.235) is extra')]:
+            with self.subTest(new=new):
+                self.assertEqual(self.tracks(self.TRACKS.replace(old, new, 1))['text'],
+                                 f'wrong: {expected}')
+        # Less than the tolerance is no difference.
+        self.assertEqual(self.tracks(self.TRACKS.replace('0.2', '0.2009', 1))['text'], 'right')
+
+    def test_a_track_that_a_note_explains(self):
+        path = '/boards/b/routes/r'
+        arcs = self.TRACKS[self.TRACKS.index('(arc'):]
+        self.assertEqual(self.tracks(arcs)['result'], 'wrong')
+        self.assertEqual(self.tracks(arcs, path)['text'],
+                         'noted: track r at (3, 1) is missing')
+        self.assertEqual(self.tracks(arcs, '/boards/b/routes')['result'], 'wrong')
+        profile = {'width': {'type': 'profile', 'stations': []}}
+        self.assertEqual(self.tracks(arcs, path, **profile)['result'], 'noted')
+        bare = self.TRACKS.replace('"sig"', '""')
+        unknown = {'net': {'state': 'unknown'}}
+        self.assertEqual(self.tracks(bare, **unknown)['result'], 'wrong')
+        self.assertEqual(self.tracks(bare, f'{path}/net', **unknown)['result'], 'noted')
+
+    def vias(self, text, *paths, **changes):
+        data = board()
+        data['vias']['v'].update(changes)
+        return check.compare_vias(check.neutral_vias('b', data), check.file_vias(parsed(text)),
+                                  losses(*paths)).result()['text']
+
+    def test_vias(self):
+        self.assertEqual(self.vias(VIA), 'right')
+        spot = 'wrong: via v at (10, 20)'
+        for old, new, expected in [
+                ('(via', '(via micro', ': micro, expected through'),
+                ('"F.Cu" "B.Cu"', '"F.Cu" "F.Cu"', ': from F.Cu to F.Cu, expected F.Cu to B.Cu'),
+                ('0.8', '0.82', ': B.Cu: 0.528 mm2, expected 0.503 mm2'),
+                ('(net', '(remove_unused_layers yes) (keep_end_layers no) '
+                         '(zone_layer_connections "F.Cu") (net', ': no copper on B.Cu'),
+                ('(at 10', '(at 10.002', ' is missing; via at (10.002, 20) is extra')]:
+            with self.subTest(new=new):
+                text = self.vias(VIA.replace(old, new))
+                self.assertTrue(text.startswith(spot + expected), text)
+        self.assertIn('expected an unknown span', self.vias(VIA, span=None))
+        # The note on every via does not explain a ring of another size.
+        self.assertIn('wrong', self.vias(VIA.replace('0.8', '0.9'), '/boards/b/vias/v/padstack'))
+        self.assertIn('noted', self.vias(VIA.replace('0.8', '0.9'),
+                                         '/boards/b/vias/v/padstack/layers'))
+
+    def pads(self, text, *paths, change=lambda pad, data: None):
+        data = board()
+        change(data['footprints']['f']['pads']['p'], data)
+        return check.compare_pads(check.neutral_pads('b', data), check.file_pads(parsed(text)),
+                                  losses(*paths)).result()['text']
+
+    def test_pads(self):
+        self.assertEqual(self.pads(PART), 'right')
+        spot = 'wrong: R1 p at (30, 21)'
+        for old, new, expected in [
+                ('"R1"', '"R2"', ': part R2'),
+                ('(pad "2"', '(pad "3"', ': number 3, expected 2'),
+                ('"*.Cu"', '"F.Cu"', ': no copper on B.Cu'),
+                ('(size 4 2)', '(size 4 2.01)', ': B.Cu: 7.173 mm2, expected 7.142 mm2'),
+                ('oval (at', 'rect (at', ': B.Cu: 8.000 mm2, expected 7.142 mm2'),
+                ('(at 1 0 90)', '(at 1 0 91)', ': B.Cu: another place or size'),
+                ('(at 1 0 90)', '(at 1.002 0 90)',
+                 ' is missing; pad R1 2 at (30, 21.002) is extra'),
+                ('margin 0.1', 'margin 0.11', ': F.Mask: margin 0.11 mm, expected 0.1 mm'),
+                ('"*.Mask"', '"F.Mask"', ': B.Mask is closed')]:
+            with self.subTest(new=new):
+                self.assertTrue(PART.count(old))
+                text = self.pads(PART.replace(old, new))
+                self.assertTrue(text.startswith(spot + expected), text)
+
+    def test_a_note_explains_only_its_own_part_of_a_pad(self):
+        square = PART.replace('oval (at', 'rect (at')
+        self.assertTrue(self.pads(square, f'{self.PAD}/padstack/layers').startswith('noted'))
+        for path in [f'{self.PAD}/number', f'{self.PAD}/padstack/margins/mask', f'{self.PAD}2']:
+            self.assertTrue(self.pads(square, path).startswith('wrong'))
+
+        def nameless(pad, data):
+            del pad['number']
+        bare = PART.replace('(pad "2"', '(pad ""')
+        self.assertIn('wrong: R1 p at (30, 21): number empty, expected an unknown one',
+                      self.pads(bare, change=nameless))
+        self.assertIn('noted', self.pads(bare, f'{self.PAD}/number', change=nameless))
+
+    def test_every_shape_of_the_document(self):
+        """Each shape 4 wide and 2 high, on a part turned by 90 degrees."""
+        arc = {'curve': {'type': 'arc', 'center': {'x': 0, 'y': -0.5}, 'radius': 1,
+                         'start_angle': 0, 'sweep': 180}}
+        half_disc = {'operations': [{'op': 'union', 'region': {
+            'outer': [arc, line((-1, -0.5), (1, -0.5))]}}]}
+        size = {'width': 4.0, 'height': 2.0}
+        smd = PART.replace('thru_hole', 'smd').replace('(drill oval 3 1)', '')
+        custom = '(options (anchor circle)) (primitives (gr_poly (pts {}) (width 0) (fill yes)))'
+        for wanted, word, more in [
+                (shape('circle', diameter=2.0), 'circle', None),
+                (shape('rectangle', **size), 'rect', ''),
+                (shape('rounded_rectangle', corner_radius=0.5, **size), 'roundrect',
+                 '(roundrect_rratio 0.25)'),
+                (shape('rounded_rectangle', corner_radius_ratio=0.25, **size), 'roundrect',
+                 '(roundrect_rratio 0.25)'),
+                (shape('chamfered_rectangle', chamfer=0.5, corners=['top_left'], **size),
+                 'roundrect', '(roundrect_rratio 0) (chamfer_ratio 0.25) (chamfer top_left)'),
+                (shape('trapezoid', width=5.0, top_width=3.0, height=2.0), 'trapezoid',
+                 '(rect_delta 0 1)'),
+                (shape('polygon', points=[{'x': -2, 'y': -1}, {'x': 2, 'y': -1}, {'x': 0, 'y': 1}]),
+                 'custom', custom.format('(xy -2 1) (xy 2 1) (xy 0 -1)')),
+                (shape('custom', **half_disc), 'custom',
+                 custom.format('(arc (start 1 0.5) (mid 0 -0.5) (end -1 0.5)) (xy -1 0.5)'))]:
+            def change(pad, data, wanted=wanted):
+                pad.update(drills=[])
+                pad['padstack']['layers'] = {'top': wanted}
+            text = smd.replace(' oval', f' {word}').replace('"*.Cu"', '"F.Cu"')
+            text = text.replace('"*.Mask"', '"F.Mask"')
+            if more is None:
+                text = text.replace('(size 4 2)', '(size 2 2)')
+            elif word == 'custom':
+                text = text.replace('(size 4 2)', '(size 0.1 0.1)')
+            with self.subTest(wanted=wanted):
+                text = text.replace('(net "GND")', more or '')
+                self.assertEqual(self.pads(text, change=change), 'right')
+        # An anchor that reaches out of the shape adds copper.
+        self.assertIn('2 outlines, expected 1',
+                      self.pads(text.replace('(size 0.1 0.1)', '(size 3 3)'), change=change))
+
+    def test_a_part_on_the_bottom(self):
+        """A flipped part keeps its description from the top, so its layers change places."""
+        def change(pad, data):
+            data['components']['c']['placement'].update(side='bottom', rotation=0.0)
+            pad.update(drills=[], position={'x': 1.0, 'y': 3.0})
+            pad['padstack']['layers'] = {'top': shape('trapezoid', width=5.0, top_width=3.0,
+                                                      height=2.0)}
+        text = '''(footprint "f" (layer "B.Cu") (at 30 -20) (property "Reference" "R1")
+            (pad "2" smd trapezoid (at 1 3) (size 4 2) (rect_delta 0 -1) (layers "B.Cu" "B.Mask")
+              (solder_mask_margin 0.1)))'''
+        self.assertEqual(self.pads(text, change=change), 'right')
+        self.assertIn('no copper on B.Cu', self.pads(text.replace('B.', 'F.'), change=change))
+        self.assertIn('no corner', self.pads(text.replace('0 -1', '0 1'), change=change))
+
+    def test_a_pad_on_both_faces_without_a_hole(self):
+        def change(pad, data):
+            pad.update(drills=[])
+        text = PART.replace('thru_hole', 'smd').replace('(drill oval 3 1)', '')
+        front = text.replace('"*.Cu" "*.Mask"', '"F.Cu" "F.Mask"')
+        both = front + front.replace('F.', 'B.')
+        self.assertEqual(self.pads(both, change=change),
+                         'wrong: R1 p at (30, 21): one pad became two')
+        self.assertIn('noted', self.pads(both, f'{self.PAD}/padstack/layers', change=change))
+        self.assertIn('R1 p at (30, 21) is missing', self.pads(front, change=change))
+
+    def test_openings(self):
+        def tented(pad, data):
+            pad['padstack']['tenting'] = {'mask': True, 'low_mask': False}
+        self.assertIn('F.Mask is open', self.pads(PART, change=tented))
+        self.assertEqual(self.pads(PART.replace('*.Mask', 'B.Mask'), change=tented), 'right')
+
+        def drawn(pad, data):
+            pad['padstack']['layers']['mask'] = shape('rectangle', width=3.0, height=1.0)
+        # 3 by 1 mm in the frame of the pad, which lies 1 mm to the right in the part.
+        opening = '''(fp_poly (pts (xy -0.5 0.5) (xy 2.5 0.5) (xy 2.5 -0.5) (xy -0.5 -0.5))
+            (fill yes) (layer "F.Mask"))'''
+        text = PART.replace('*.Mask', 'B.Mask')
+        self.assertIn('F.Mask: not the opening', self.pads(text, change=drawn))
+        self.assertEqual(self.pads(f'{text[:-1]} {opening})', change=drawn), 'right')
+        self.assertIn('F.Mask: not the opening', self.pads(
+            f'{text[:-1]} {opening.replace("2.5", "2.6")})', change=drawn))
+
+        def unsaid(pad, data):
+            pad['padstack']['margins'] = {}
+        self.assertEqual(self.pads(PART, change=unsaid), 'right')
+
+        def unknown(pad, data):
+            pad['padstack'].update(margins={}, tenting={'mask': False})
+        self.assertIn('F.Mask: unknown margin became 0.1 mm', self.pads(PART, change=unknown))
+
+        def pasted(pad, data):
+            pad['padstack']['margins']['paste'] = {'absolute': -0.05}
+        self.assertIn('F.Paste is closed', self.pads(PART, change=pasted))
+        text = PART.replace('"*.Mask"', '"*.Mask" "F.Paste"')
+        self.assertIn('F.Paste: margin 0 mm, expected -0.05 mm', self.pads(text, change=pasted))
+        text = text.replace('(net "GND")', '(solder_paste_margin -0.05)')
+        self.assertEqual(self.pads(text, change=pasted), 'right')
+
+    def test_a_hole_of_the_board_itself(self):
+        def change(pad, data):
+            data['drills'] = [{'profile': {'type': 'round', 'diameter': 3.0}, 'plating': 'unplated',
+                               'offset': {'x': 4.0, 'y': 26.0}, 'span': {'type': 'through'}}]
+        hole = '''(footprint "h" (layer "F.Cu") (at 4 -26) (property "Reference" "")
+            (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Cu")))'''
+        self.assertEqual(self.pads(PART + hole, change=change), 'right')
+        self.assertIn('hole 0 at (4, 26) is missing', self.pads(PART, change=change))
+        # A larger pad has copper that the document does not have.
+        self.assertIn('copper on B.Cu', self.pads(PART + hole.replace('3 3', '4 4'),
+                                                  change=change))
+
+    def test_texts(self):
+        data = {**board(), 'texts': {'t': {'text': 'A "1"\r\nB', 'layer': 'silk', 'size': 1.2,
+                                           'anchor': 'bottom_left', 'rotation': -90.0,
+                                           'position': {'x': 3, 'y': 4}}}}
+        text = r'''(gr_text "A \"1\"\r\nB" (at 3 -4 270) (layer "F.SilkS")
+            (effects (font (size 1.2 1.2)) (justify left bottom)))'''
+
+        def texts(written, *paths):
+            return check.compare_texts(check.neutral_texts('b', data), check.file_texts(
+                parsed(written)), losses(*paths)).result()['text']
+        self.assertEqual(texts(text), 'right')
+        for old, new, expected in [
+                ('nB', 'nC', "'A \"1\"\\r\\nC', expected 'A \"1\"\\r\\nB'"),
+                ('270', '271', 'turned 271, expected -90 degrees'),
+                ('1.2 1.2', '1.3 1.3', '1.3 mm high, expected 1.2 mm'),
+                ('F.SilkS', 'B.SilkS', 'on B.SilkS, expected F.SilkS'),
+                ('left bottom', 'left', 'left, expected bottom left'),
+                ('left bottom', 'left bottom mirror', 'bottom left mirror, expected bottom left'),
+                ('"F.SilkS"', '"F.SilkS" knockout', 'another knockout')]:
+            with self.subTest(new=new):
+                self.assertEqual(texts(text.replace(old, new)),
+                                 f'wrong: text t at (3, 4): {expected}')
+        self.assertEqual(texts('', '/boards/b/texts/t'), 'noted: text t at (3, 4) is missing')
+
+    def test_drawings(self):
+        square = [line((0, 0), (2, 0)), line((2, 0), (2, 2)), line((2, 2), (0, 2)),
+                  line((0, 2), (0, 0))]
+        circle = {'curve': {'type': 'circle', 'center': {'x': 9, 'y': 9}, 'radius': 1}}
+        graphics = {
+            'l': {'layer': 'silk', 'stroke': {'width': 0.15},
+                  'geometry': {'type': 'path', 'path': [line((1, 5), (3, 5)), circle]}},
+            'a': {'layer': 'mask', 'filled': True,
+                  'geometry': {'type': 'area', 'region': {'outer': square}}}}
+        # KiCad keeps one of two equal drawings.
+        graphics.update(l2=graphics['l'], a2=graphics['a'])
+        text = '''(gr_line (start 3 -5) (end 1 -5) (stroke (width 0.15)) (layer "F.SilkS"))
+            (gr_circle (center 9 -9) (end 9 -10) (stroke (width 0.15)) (fill no) (layer "F.SilkS"))
+            (gr_poly (pts (xy 0 0) (xy 2 0) (xy 2 -2) (xy 0 -2)) (stroke (width 0)) (fill yes)
+              (layer "F.Mask")) (gr_line (start 0 0) (end 9 0) (layer "Edge.Cuts"))'''
+
+        def drawings(written, *paths):
+            data = {**board(), 'graphics': graphics}
+            return check.compare_drawings(
+                check.neutral_drawings('b', data), check.file_drawings(parsed(written)),
+                losses(*paths)).result()['text']
+        self.assertEqual(drawings(text), 'right')
+        for old, new, expected in [
+                ('0.15', '0.16', '0.16 mm wide, expected 0.15 mm'),
+                ('(end 9 -10)', '(end 9 -10.01)', 'drawing l at (9, 10) is missing'),
+                ('(xy 2 0)', '(xy 2.01 0)', 'drawing a on F.Mask at (0, 0) is missing'),
+                ('(width 0)', '(width 0.1)', 'stroke 0.1 mm, expected 0 mm')]:
+            with self.subTest(new=new):
+                self.assertIn(expected, drawings(text.replace(old, new, 1)))
+        self.assertTrue(drawings(text[:text.index('(gr_circle')], '/boards/b/graphics/a',
+                                 '/boards/b/graphics/a2', '/boards/b/graphics/l',
+                                 '/boards/b/graphics/l2').startswith('noted'))
+
+
 # Stands in for kicad-cli: it refuses the board whose name says so and prints the samples.
 FAKE = '''#!{python}
 import json, pathlib, sys
@@ -395,7 +839,8 @@ M30
             boards = folder / 'boards'
             boards.mkdir()
             for name in names:
-                (boards / f'{name}.kicad_pcb').write_text(f'(kicad_pcb {STACK})')
+                (boards / f'{name}.kicad_pcb').write_text(
+                    f'(kicad_pcb {LAYERS} {STACK} {VIA} {PART})')
                 (boards / f'{name}.neutral.json').write_text(
                     json.dumps({'boards': {'b': board()}}))
                 (boards / f'{name}.notes.json').write_text(
@@ -416,7 +861,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good | right | right | right | right | right | 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 10 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):
