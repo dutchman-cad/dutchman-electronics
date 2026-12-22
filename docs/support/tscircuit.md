@@ -21,7 +21,7 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Vias and route drills | Read exactly | We retain explicit drills even when the STEP or viewer reference omits them. We keep all 17 explicit internal multiport drills; the [reader tests][tests] cover the 0.3 mm drill fixture. A via whose `topmost_drill_layer` and `bottommost_drill_layer` stop short of an outer layer is read as blind or buried. We checked this on elements we wrote ourselves from the published definition; no export among our test boards has such a via. A pair that names no span gets a note, and the via is read as through. |
 | Curved copper overlays | Approximated | Sampled rings and recovered arcs follow the [package geometry contract](../../README.md#module-interface). No measured bound now. |
 | Solder mask and tenting | Approximated | We follow the viewer's pad margins, per-side rectangular margins, covered holes, and via tenting. See [mask rules][look]. There is no published worst geometric difference across these mask cases; we do not infer it from board-body accuracy. |
-| Silkscreen graphics and text | Approximated | We draw the viewer's stroke alphabet, anchor alignment, bottom mirroring, and pen width. The [reader tests][tests] check fixture ink placement within 0.001 mm; no measured worst rendered difference is published. See [text rules][look]. |
+| Silkscreen graphics and text | Approximated | We draw the viewer's stroke alphabet, anchor alignment, bottom mirroring, and pen width. See [fill and stroke](#silkscreen-fill-and-stroke) for the other elements. The [reader tests][tests] check fixture ink placement within 0.001 mm; no measured worst rendered difference is published. See [text rules][look]. |
 | Characters outside the stroke alphabet | Noted and left out | We leave the character blank and count it in a note. We do not claim arbitrary named-font reproduction. See [alphabet behavior][look]. |
 | Linked STEP and mesh models | Read exactly | We retain the supported model placement, origin, scale, and side transforms. [Mesh-only tests][mesh] cover OBJ/MTL and GLB fixtures. No measured bound now. |
 | Mesh conversion and textures | Approximated | We convert triangles to faceted STEP; open pieces remain shells with a note. Textures become averaged face colors with a limited palette. No measured worst surface/color difference is published for arbitrary meshes or textures. See [model rules][modelrules] and [texture approximation][textures]. |
@@ -83,6 +83,7 @@ Our boards have no `pcb_keepout`, `pcb_silkscreen_oval`, or
 `pcb_silkscreen_pill` elements, so this table makes no claim from a board about
 them.
 
+[strokes]: ../../crates/tscircuit-json/tests/silk_strokes.rs
 [audit]: ../../crates/tscircuit-json/tests/token_audit.rs
 [linking]: ../tscircuit.md
 [testboards]: ../../crates/tscircuit-json/tests/boards
@@ -103,6 +104,36 @@ them.
 [textures]: ../tscircuit.md#texture-colors
 [pits]: ../tscircuit.md#reference-geometry-and-remaining-differences
 [native]: ../../crates/dutchman-electronics/tests/fixtures/tsc-pits/README.txt
+
+## Silkscreen fill and stroke
+
+The field names and defaults come from the definitions we keep in `third_party/circuit-json`
+(`src/pcb/pcb_silkscreen_rect.ts`, `pcb_silkscreen_circle.ts`, `pcb_silkscreen_line.ts`, and
+`pcb_silkscreen_path.ts`). A filled rectangle or circle is an area. Its stroke is lines and arcs on
+the edge of that area, on the same layer and with the same owner, the part that `pcb_component_id`
+names.
+
+The definitions do not say whether a stroke lies centered on the edge or inside it, and our boards do
+not show it. We center it, as we do for a shape that is not filled, and say so in a note.
+
+| Source | What we draw | The note |
+|---|---|---|
+| Rectangle without `is_filled` | Filled: the definition gives true | None |
+| Filled rectangle with `has_stroke` true | The area and its stroke | Where we put the stroke |
+| Filled rectangle without `has_stroke` | The area. Our compiled board `feature-sweep` asks for no stroke and still has a `stroke_width` | The width is not drawn |
+| Rectangle with `has_stroke` false | No stroke | None, unless nothing at all is drawn |
+| Filled circle with a `stroke_width` above zero, or without one (1 mm) | The area and its stroke | Where we put the stroke |
+| Rectangle or circle without `stroke_width` | A stroke 1 mm wide, where there is a stroke | None |
+| Line without `stroke_width` | 0.1 mm | None |
+| Path, pill, or oval without `stroke_width` | 0.1 mm | That there is no default we know of |
+| Pill, oval, line, or path with `is_filled` true | Its stroke | The fill is not drawn |
+| `is_stroke_dashed` true | A solid stroke | It is drawn solid |
+| `stroke_width` below zero or not a length | The area of a filled shape; otherwise nothing | The stroke, or the element, is left out |
+
+The definitions we keep have no pill or oval element. For a pill, our reader takes `center`,
+`width`, `height`, and `stroke_width`; for an oval, `center`, `radius_x`, `radius_y`, and
+`stroke_width`. No board of ours has either one.
+`pcb_silkscreen_triangle` is not read and is counted. The [stroke tests][strokes] give exact numbers.
 
 ## Neutral-model coverage
 

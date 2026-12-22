@@ -37,7 +37,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
     };
     for e in elements.iter() {
         let kind = text(e, "type").unwrap_or("");
-        let name = text(e, "layer").unwrap_or("top");
+        let name = layer_name(e).unwrap_or("top");
         let side = match name {
             "top" => Some(Side::Top),
             "bottom" => Some(Side::Bottom),
@@ -114,8 +114,8 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
                 );
             }
             k if k.starts_with("pcb_silkscreen_") => {
-                if let Some(graphics) = silk_graphics(e, k, 0) {
-                    for g in graphics {
+                if let Some(silk) = silk_graphics(e, k, 0).filter(|s| !s.graphics.is_empty()) {
+                    for g in silk.graphics {
                         match g {
                             Graphic::Path { contour, .. } => {
                                 for segment in contour.segments {

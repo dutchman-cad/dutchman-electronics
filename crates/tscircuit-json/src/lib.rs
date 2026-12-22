@@ -510,11 +510,18 @@ struct Reader {
     skipped: BTreeMap<String, usize>,
     /// Elements with a missing or unusable field, by type.
     unusable: BTreeMap<String, usize>,
+    /// Counted things read that may not be as the source means them, by description.
+    assumed: BTreeMap<String, usize>,
 }
 
 impl Reader {
     fn skip(&mut self, what: &str) {
         let n = self.skipped.entry(what.to_string()).or_default();
+        *n = n.saturating_add(1);
+    }
+
+    fn assume(&mut self, what: &str) {
+        let n = self.assumed.entry(what.to_string()).or_default();
         *n = n.saturating_add(1);
     }
 
@@ -829,7 +836,7 @@ impl Reader {
                     }
                 }
                 "pcb_silkscreen_text" => {
-                    let bottom = text(e, "layer") == Some("bottom");
+                    let bottom = layer_name(e) == Some("bottom");
                     let layer = if bottom { silk_bottom } else { silk_top };
                     match silk_text(e, layer, bottom) {
                         Some((strokes, missing)) => {
@@ -855,14 +862,37 @@ impl Reader {
                 | "pcb_silkscreen_circle"
                 | "pcb_silkscreen_oval"
                 | "pcb_silkscreen_pill" => {
-                    let layer = if text(e, "layer") == Some("bottom") {
+                    let name = layer_name(e);
+                    let layer = if name == Some("bottom") {
                         silk_bottom
                     } else {
                         silk_top
                     };
                     match silk_graphics(e, kind, layer) {
-                        Some(g) => {
-                            graphics.extend(g);
+                        Some(mut silk) => {
+                            if !matches!(name, Some("top" | "bottom")) {
+                                self.assume("silkscreen element(s) that name neither the top nor the bottom layer: drawn on the top");
+                            }
+                            let part = owner_of(e);
+                            if part.is_none()
+                                && text(e, "pcb_component_id").is_some_and(|id| !id.is_empty())
+                            {
+                                self.assume("silkscreen element(s) of a pcb_component without a named source component: drawn without an owner");
+                            }
+                            for graphic in &mut silk.graphics {
+                                let (Graphic::Area { owner, .. }
+                                | Graphic::Line { owner, .. }
+                                | Graphic::Arc { owner, .. }
+                                | Graphic::Path { owner, .. }) = graphic;
+                                *owner = part.map(str::to_owned);
+                            }
+                            for what in silk.dropped {
+                                self.skip(what);
+                            }
+                            for what in silk.assumed {
+                                self.assume(what);
+                            }
+                            graphics.extend(silk.graphics);
                         }
                         None => self.bad(kind),
                     }
@@ -1157,6 +1187,12 @@ impl Reader {
         for (what, count) in std::mem::take(&mut self.skipped) {
             self.notes.push(Note {
                 severity: Severity::Dropped,
+                message: format!("{count} {what}"),
+            });
+        }
+        for (what, count) in std::mem::take(&mut self.assumed) {
+            self.notes.push(Note {
+                severity: Severity::Warning,
                 message: format!("{count} {what}"),
             });
         }
@@ -1468,114 +1504,208 @@ fn contour_graphics(c: &Contour, layer: usize, width: f64) -> Vec<Graphic> {
         .collect()
 }
 
-/// The silkscreen lines and arcs one Circuit JSON silkscreen element draws.
-fn silk_graphics(e: &Value, kind: &str, layer: usize) -> Option<Vec<Graphic>> {
-    let turn = angle(e, "ccw_rotation")
-        .or_else(|| angle(e, "rotation"))
-        .unwrap_or(0.0);
-    if e.get("is_filled").and_then(Value::as_bool) == Some(true) {
-        let center = point(e, "center")?;
-        let contour = match kind {
-            "pcb_silkscreen_rect" => {
-                let (w, h) = (length(e, "width")?, length(e, "height")?);
-                if w <= 0.0 || h <= 0.0 {
-                    return None;
-                }
-                rect(
-                    center,
-                    w,
-                    h,
-                    turn,
-                    length(e, "corner_radius").unwrap_or(0.0),
-                )
-            }
-            "pcb_silkscreen_circle" => {
-                let radius = length(e, "radius")?;
-                if radius <= 0.0 {
-                    return None;
-                }
-                circle(center, radius)
-            }
-            _ => return None,
-        };
-        return Some(vec![Graphic::Area {
-            layer,
-            contour,
-            holes: Vec::new(),
-            owner: None,
-        }]);
+/// What one Circuit JSON silkscreen element draws, and what it says that we do not draw as given.
+#[derive(Default)]
+struct Silk {
+    graphics: Vec<Graphic>,
+    /// Ink the element asks for and we leave out, by description.
+    dropped: Vec<&'static str>,
+    /// What we draw but may not be as the source means it, by description.
+    assumed: Vec<&'static str>,
+}
+
+/// The layer an element names: a string, or an object with a `name` (`layer_ref` of the
+/// definitions).
+fn layer_name(e: &Value) -> Option<&str> {
+    let layer = e.get("layer")?;
+    layer
+        .as_str()
+        .or_else(|| layer.get("name").and_then(Value::as_str))
+}
+
+/// A field that is given: present and not `null`.
+fn given<'a>(e: &'a Value, key: &str) -> Option<&'a Value> {
+    e.get(key).filter(|v| !v.is_null())
+}
+
+/// A field that is true, false, or absent; anything else is noted and read as absent.
+fn flag(e: &Value, key: &str, silk: &mut Silk) -> Option<bool> {
+    let value = given(e, key)?;
+    let flag = value.as_bool();
+    if flag.is_none() {
+        silk.assumed.push("silkscreen field(s) is_filled, has_stroke, or is_stroke_dashed that are not true or false: read as absent");
     }
-    let width = length(e, "stroke_width").unwrap_or(0.1);
-    if width <= 0.0 {
-        return None;
+    flag
+}
+
+/// The turn of a silkscreen shape, `ccw_rotation` or `rotation`, in degrees.
+fn silk_turn(e: &Value, silk: &mut Silk) -> f64 {
+    let turn = angle(e, "ccw_rotation").or_else(|| angle(e, "rotation"));
+    if turn.is_none() && (given(e, "ccw_rotation").is_some() || given(e, "rotation").is_some()) {
+        silk.assumed.push(
+            "silkscreen element(s) with a rotation that is not a usable angle: drawn upright",
+        );
     }
-    let line = |from: Point, to: Point| Graphic::Line {
+    turn.unwrap_or(0.0)
+}
+
+/// The corner radius of a silkscreen rectangle of this size.
+fn silk_corner(e: &Value, width: f64, height: f64, silk: &mut Silk) -> f64 {
+    let Some(value) = given(e, "corner_radius") else {
+        return 0.0;
+    };
+    match length_of(value) {
+        Some(r) if r >= 0.0 => {
+            if r > width.min(height) / 2.0 {
+                silk.assumed.push("silkscreen rectangle(s) with a corner_radius above half the short side: capped there");
+            }
+            r
+        }
+        _ => {
+            silk.assumed.push("silkscreen rectangle(s) with a corner_radius below zero or not a length: drawn with square corners");
+            0.0
+        }
+    }
+}
+
+/// Two sizes of a silkscreen shape, each times `by`; both must be above zero.
+fn silk_size(e: &Value, width: &str, height: &str, by: f64) -> Option<(f64, f64)> {
+    let (w, h) = (length(e, width)? * by, length(e, height)? * by);
+    (w > 0.0 && h > 0.0).then_some((w, h))
+}
+
+/// The silkscreen one Circuit JSON element draws: the area of a filled rectangle or circle, and
+/// the lines and arcs of its stroke, centered on the edge. `None` when the element cannot be
+/// drawn.
+///
+/// The definitions in `third_party/circuit-json` give `is_filled` of a rectangle the default
+/// true, and `stroke_width` the default 1 mm for a rectangle and a circle and 0.1 mm for a line.
+/// Only a rectangle has `has_stroke` and `is_stroke_dashed`.
+fn silk_graphics(e: &Value, kind: &str, layer: usize) -> Option<Silk> {
+    let mut silk = Silk::default();
+    let is_filled = flag(e, "is_filled", &mut silk);
+    let has_stroke = flag(e, "has_stroke", &mut silk);
+    let dashed = flag(e, "is_stroke_dashed", &mut silk) == Some(true);
+    let rectangle = kind == "pcb_silkscreen_rect";
+    let fills = rectangle || kind == "pcb_silkscreen_circle";
+    let filled = fills && is_filled.unwrap_or(rectangle);
+    let contour = match kind {
+        "pcb_silkscreen_rect" => {
+            let center = point(e, "center")?;
+            let (w, h) = silk_size(e, "width", "height", 1.0)?;
+            let turn = silk_turn(e, &mut silk);
+            let corner = silk_corner(e, w, h, &mut silk);
+            Some(rect(center, w, h, turn, corner))
+        }
+        "pcb_silkscreen_circle" => {
+            let center = point(e, "center")?;
+            let radius = length(e, "radius").filter(|r| *r > 0.0)?;
+            Some(circle(center, radius))
+        }
+        // An oval gives its two radii; a pill its width and height.
+        "pcb_silkscreen_oval" => {
+            let center = point(e, "center")?;
+            let (w, h) = silk_size(e, "radius_x", "radius_y", 2.0)?;
+            Some(pill(center, w, h, silk_turn(e, &mut silk)))
+        }
+        "pcb_silkscreen_pill" => {
+            let center = point(e, "center")?;
+            let (w, h) = silk_size(e, "width", "height", 1.0)?;
+            Some(pill(center, w, h, silk_turn(e, &mut silk)))
+        }
+        "pcb_silkscreen_line" | "pcb_silkscreen_path" => None,
+        _ => return None,
+    };
+    let stated = given(e, "stroke_width");
+    // `None` for a width that is below zero or not a length.
+    let width = match stated {
+        Some(value) => length_of(value).filter(|w| *w >= 0.0),
+        None if fills => Some(1.0),
+        None => Some(0.1),
+    };
+    // A filled rectangle that does not say `has_stroke` gets none: tscircuit writes a
+    // `stroke_width` for a rectangle asked for without a stroke (our `feature-sweep` board).
+    let stroked = !rectangle || has_stroke.unwrap_or(!filled);
+    if filled && rectangle && has_stroke.is_none() && stated.is_some() && width != Some(0.0) {
+        silk.dropped.push(
+            "filled silkscreen rectangle(s) that do not say has_stroke: their stroke_width is not drawn",
+        );
+    }
+    let pen = match width {
+        _ if !stroked => None,
+        Some(w) if w > 0.0 => Some(w),
+        // Nothing is left of an element that is only its stroke.
+        _ if !filled => return None,
+        // A width of zero draws nothing beside the fill.
+        Some(_) => None,
+        None => {
+            silk.dropped.push("silkscreen stroke(s) of a filled shape whose stroke_width is below zero or not a length");
+            None
+        }
+    };
+    if !fills && is_filled == Some(true) {
+        silk.dropped.push(
+            "silkscreen element(s) that say is_filled where we read no fill: only the stroke is drawn",
+        );
+    }
+    if !filled && !stroked {
+        silk.assumed
+            .push("silkscreen element(s) with neither a fill nor a stroke: nothing is drawn");
+    }
+    if pen.is_some() {
+        if filled {
+            silk.assumed.push("filled silkscreen element(s) with a stroke: we center it on the edge of the fill, and the definitions do not say where it lies");
+        }
+        if dashed {
+            silk.assumed
+                .push("dashed silkscreen stroke(s): drawn solid");
+        }
+        if stated.is_none() && !fills && kind != "pcb_silkscreen_line" {
+            silk.assumed.push("silkscreen element(s) without a stroke_width and with no default we know of: drawn 0.1 mm wide");
+        }
+    }
+    let line = |from: Point, to: Point, width: f64| Graphic::Line {
         layer,
         from,
         to,
         width,
         owner: None,
     };
-    match kind {
-        "pcb_silkscreen_line" => Some(vec![line(
-            Point {
-                x: length(e, "x1")?,
-                y: length(e, "y1")?,
-            },
-            Point {
-                x: length(e, "x2")?,
-                y: length(e, "y2")?,
-            },
-        )]),
-        "pcb_silkscreen_path" => {
-            let route = points(e, "route")?;
-            (route.len() >= 2).then(|| {
+    if let Some(contour) = contour {
+        let stroke = pen.map(|width| contour_graphics(&contour, layer, width));
+        if filled {
+            silk.graphics.push(Graphic::Area {
+                layer,
+                contour,
+                holes: Vec::new(),
+                owner: None,
+            });
+        }
+        silk.graphics.extend(stroke.into_iter().flatten());
+    } else if let Some(width) = pen {
+        if kind == "pcb_silkscreen_line" {
+            silk.graphics.push(line(
+                Point {
+                    x: length(e, "x1")?,
+                    y: length(e, "y1")?,
+                },
+                Point {
+                    x: length(e, "x2")?,
+                    y: length(e, "y2")?,
+                },
+                width,
+            ));
+        } else {
+            let route = points(e, "route").filter(|r| r.len() >= 2)?;
+            silk.graphics.extend(
                 route
                     .iter()
                     .zip(route.iter().skip(1))
-                    .map(|(a, b)| line(*a, *b))
-                    .collect()
-            })
+                    .map(|(a, b)| line(*a, *b, width)),
+            );
         }
-        "pcb_silkscreen_circle" => Some(contour_graphics(
-            &circle(point(e, "center")?, length(e, "radius")?),
-            layer,
-            width,
-        )),
-        "pcb_silkscreen_rect" => Some(contour_graphics(
-            &rect(
-                point(e, "center")?,
-                length(e, "width")?,
-                length(e, "height")?,
-                turn,
-                length(e, "corner_radius").unwrap_or(0.0),
-            ),
-            layer,
-            width,
-        )),
-        // An oval gives its two radii; a pill its width and height.
-        "pcb_silkscreen_oval" => Some(contour_graphics(
-            &pill(
-                point(e, "center")?,
-                length(e, "radius_x")? * 2.0,
-                length(e, "radius_y")? * 2.0,
-                turn,
-            ),
-            layer,
-            width,
-        )),
-        "pcb_silkscreen_pill" => Some(contour_graphics(
-            &pill(
-                point(e, "center")?,
-                length(e, "width")?,
-                length(e, "height")?,
-                turn,
-            ),
-            layer,
-            width,
-        )),
-        _ => None,
     }
+    Some(silk)
 }
 
 /// A copper pour's outline and the holes cut from it: a rectangle, a polygon, or a boundary
