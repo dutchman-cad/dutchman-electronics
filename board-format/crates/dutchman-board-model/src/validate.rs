@@ -20,6 +20,8 @@ use crate::layers::*;
 use crate::pads::*;
 use crate::routing::*;
 
+mod schematics;
+
 /// Findings plus the notes validation derives (unresolved fonts, stale fills, opaque rules).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckReport {
@@ -278,6 +280,7 @@ impl V<'_> {
                 return;
             }
         }
+        self.schematics(doc);
     }
 
     fn resource(&mut self, id: &str, res: &Resource) {

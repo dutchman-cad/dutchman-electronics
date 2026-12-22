@@ -165,6 +165,18 @@ pub const FINDING_CODES: &[FindingInfo] = &[
         "coordinate.range",
         "A coordinate exceeds the 100,000 mm limit",
     ),
+    f(
+        "schematic.pin_net",
+        "A schematic pin is on more than one net",
+    ),
+    f(
+        "schematic.link",
+        "A link between a schematic and its board is not one to one or contradicts its other end",
+    ),
+    f(
+        "schematic.net_mismatch",
+        "A schematic net and its linked board net have different pins",
+    ),
 ];
 
 /// Looks a finding code up.

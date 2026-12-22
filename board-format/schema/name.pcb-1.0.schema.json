@@ -2332,6 +2332,56 @@
       ],
       "type": "string"
     },
+    "Junction": {
+      "additionalProperties": false,
+      "description": "A drawn dot where wires join.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "description": "Schematic net ID. Absent means unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point",
+          "description": "Sheet position, millimeters."
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
+    },
     "Keepout": {
       "additionalProperties": false,
       "description": "A spatial rule area. It holds no copper.",
@@ -2405,6 +2455,67 @@
         "regions",
         "affects",
         "restriction"
+      ],
+      "type": "object"
+    },
+    "Label": {
+      "additionalProperties": false,
+      "description": "A net label drawn on a sheet.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "description": "Schematic net ID. Absent means unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point",
+          "description": "Sheet position of the attachment point, millimeters."
+        },
+        "rotation": {
+          "default": 0,
+          "description": "Degrees, counterclockwise.",
+          "format": "double",
+          "type": "number"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The literal text as authored. It may differ from the net's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "position"
       ],
       "type": "object"
     },
@@ -3699,6 +3810,72 @@
       ],
       "type": "object"
     },
+    "Schematic": {
+      "additionalProperties": false,
+      "description": "A schematic.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "board": {
+          "description": "The board this schematic describes. Links to components, pads, and nets need it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SchematicNet"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "sheets": {
+          "default": [],
+          "description": "The sheets, in reading order.",
+          "items": {
+            "$ref": "#/$defs/Sheet"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "symbols": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Symbol"
+          },
+          "default": {},
+          "description": "Symbol definitions.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "SchematicIdentity": {
       "additionalProperties": false,
       "description": "A link to the schematic.",
@@ -3716,6 +3893,65 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "SchematicNet": {
+      "additionalProperties": false,
+      "description": "An electrical net of the schematic. It spans all sheets.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "board_net": {
+          "description": "The net of the linked board that realizes this net. Absent means unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_name": {
+          "description": "The net's name; names may change and are not identity.",
+          "type": "string"
+        },
+        "pins": {
+          "default": [],
+          "description": "The connected pins, a sorted unique set. A pin is on at most one net.",
+          "items": {
+            "$ref": "#/$defs/SymbolPinRef"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "net_name"
       ],
       "type": "object"
     },
@@ -4062,6 +4298,77 @@
       ],
       "type": "string"
     },
+    "Sheet": {
+      "additionalProperties": false,
+      "description": "One sheet. Each kind of object has IDs that are unique across all sheets of the schematic.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "id": {
+          "description": "Unique within the schematic.",
+          "type": "string"
+        },
+        "junctions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Junction"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "labels": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Label"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrences": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SymbolOccurrence"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wires": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Wire"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "Side": {
       "description": "The side of the board an object is on.",
       "enum": [
@@ -4342,6 +4649,222 @@
         "dotted"
       ],
       "type": "string"
+    },
+    "Symbol": {
+      "additionalProperties": false,
+      "description": "A symbol definition. All geometry is local: origin at (0, 0), +X reference direction.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pins": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SymbolPin"
+          },
+          "type": "object"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pins"
+      ],
+      "type": "object"
+    },
+    "SymbolOccurrence": {
+      "additionalProperties": false,
+      "description": "A symbol placed on a sheet: one part of the schematic.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "component": {
+          "description": "The component of the linked board this symbol stands for. Absent means unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pads": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "default": {},
+          "description": "The component's footprint pads behind each pin, by symbol pin ID. A missing pin is\nunknown.",
+          "type": "object"
+        },
+        "placement": {
+          "$ref": "#/$defs/SymbolPlacement"
+        },
+        "reference": {
+          "description": "The reference designator: a human label, never identity.",
+          "type": "string"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "symbol": {
+          "description": "Symbol definition ID.",
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "symbol",
+        "reference",
+        "placement"
+      ],
+      "type": "object"
+    },
+    "SymbolPin": {
+      "additionalProperties": false,
+      "description": "A pin of a symbol definition. Its `name` is the pin name.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "description": "The pin number; absent when the source does not supply it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point",
+          "description": "Where a wire attaches, in the symbol's local frame, millimeters."
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
+    },
+    "SymbolPinRef": {
+      "additionalProperties": false,
+      "description": "A pin of a placed symbol, named by occurrence and symbol pin ID.",
+      "properties": {
+        "occurrence": {
+          "type": "string"
+        },
+        "pin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "occurrence",
+        "pin"
+      ],
+      "type": "object"
+    },
+    "SymbolPlacement": {
+      "additionalProperties": false,
+      "description": "How a symbol sits on its sheet. For a local point `(x, y)`: `mirror` applies `(-x, y)`, then\n`rotation` applies, then `position` translates.",
+      "properties": {
+        "mirror": {
+          "description": "Local mirror (`x -> -x`). Absent means unknown, which is drawn as none.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point",
+          "description": "Sheet position of the local origin, millimeters."
+        },
+        "rotation": {
+          "default": 0,
+          "description": "Degrees, counterclockwise.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
     },
     "Table": {
       "additionalProperties": false,
@@ -4990,6 +5513,59 @@
       ],
       "type": "object"
     },
+    "Wire": {
+      "additionalProperties": false,
+      "description": "A drawn wire: straight segments through its points, in order.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "description": "Schematic net ID. Absent means unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "points": {
+          "description": "At least two sheet points, millimeters.",
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "points"
+      ],
+      "type": "object"
+    },
     "Zone": {
       "additionalProperties": false,
       "description": "A copper pour: the as-designed boundary and rules, plus an optional saved fill.",
@@ -5139,7 +5715,7 @@
   "$id": "https://schemas.dutchman.invalid/name.pcb/1.0/schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The document: a project, boards, shared resources, and notes.",
+  "description": "The document: a project, boards, optional schematics, shared resources, and notes.",
   "properties": {
     "boards": {
       "additionalProperties": {
@@ -5179,6 +5755,13 @@
         "$ref": "#/$defs/Resource"
       },
       "default": {},
+      "type": "object"
+    },
+    "schematics": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Schematic"
+      },
+      "description": "Schematics. Left out when there are none.",
       "type": "object"
     },
     "source_fidelity": {

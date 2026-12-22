@@ -1,0 +1,491 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "schematic-two-resistors"
+  },
+  "boards": {
+    "b1": {
+      "boundary": [
+        {
+          "outer": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 0
+                },
+                "end": {
+                  "x": 20,
+                  "y": 0
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 20,
+                  "y": 0
+                },
+                "end": {
+                  "x": 20,
+                  "y": 10
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 20,
+                  "y": 10
+                },
+                "end": {
+                  "x": 0,
+                  "y": 10
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 10
+                },
+                "end": {
+                  "x": 0,
+                  "y": 0
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "layers": {
+        "top": {
+          "kind": "copper",
+          "side": "top"
+        },
+        "bottom": {
+          "kind": "copper",
+          "side": "bottom"
+        }
+      },
+      "stackup": {
+        "nominal_thickness": 1.6
+      },
+      "nets": {
+        "b_in": {
+          "net_name": "IN",
+          "pins": [
+            {
+              "component": "c_r1",
+              "pad": "p1"
+            }
+          ]
+        },
+        "b_mid": {
+          "net_name": "MID",
+          "pins": [
+            {
+              "component": "c_r1",
+              "pad": "p2"
+            },
+            {
+              "component": "c_r2",
+              "pad": "p1"
+            }
+          ]
+        },
+        "b_out": {
+          "net_name": "OUT",
+          "pins": [
+            {
+              "component": "c_r2",
+              "pad": "p2"
+            }
+          ]
+        }
+      },
+      "footprints": {
+        "fp_0603": {
+          "pads": {
+            "p1": {
+              "number": "1",
+              "position": {
+                "x": -0.8,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 0.8,
+                      "height": 0.9
+                    }
+                  }
+                }
+              }
+            },
+            "p2": {
+              "number": "2",
+              "position": {
+                "x": 0.8,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 0.8,
+                      "height": 0.9
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "fp_0402": {
+          "pads": {
+            "p1": {
+              "number": "1",
+              "position": {
+                "x": -0.5,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 0.5,
+                      "height": 0.6
+                    }
+                  }
+                }
+              }
+            },
+            "p2": {
+              "number": "2",
+              "position": {
+                "x": 0.5,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 0.5,
+                      "height": 0.6
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "c_r1": {
+          "footprint": "fp_0603",
+          "designator": "R1",
+          "value": "10k",
+          "placement": {
+            "position": {
+              "x": 6,
+              "y": 5
+            },
+            "side": "top"
+          },
+          "schematic": {
+            "id": "sym_r1",
+            "sheet": "sheet1"
+          },
+          "pad_nets": {
+            "p1": {
+              "state": "net",
+              "id": "b_in"
+            },
+            "p2": {
+              "state": "net",
+              "id": "b_mid"
+            }
+          },
+          "body_mode": "unknown"
+        },
+        "c_r2": {
+          "footprint": "fp_0402",
+          "designator": "R2",
+          "value": "4k7",
+          "placement": {
+            "position": {
+              "x": 14,
+              "y": 5
+            },
+            "side": "top"
+          },
+          "schematic": {
+            "id": "sym_r2",
+            "sheet": "sheet1"
+          },
+          "pad_nets": {
+            "p1": {
+              "state": "net",
+              "id": "b_mid"
+            },
+            "p2": {
+              "state": "net",
+              "id": "b_out"
+            }
+          },
+          "body_mode": "unknown"
+        }
+      },
+      "routes": {
+        "r_mid": {
+          "net": {
+            "state": "net",
+            "id": "b_mid"
+          },
+          "layer": "top",
+          "path": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 6.8,
+                  "y": 5
+                },
+                "end": {
+                  "x": 13.5,
+                  "y": 5
+                }
+              }
+            }
+          ],
+          "width": {
+            "type": "fixed",
+            "width": 0.25
+          }
+        }
+      }
+    }
+  },
+  "schematics": {
+    "s1": {
+      "board": "b1",
+      "symbols": {
+        "resistor": {
+          "name": "Resistor",
+          "pins": {
+            "1": {
+              "number": "1",
+              "position": {
+                "x": -5,
+                "y": 0
+              }
+            },
+            "2": {
+              "number": "2",
+              "position": {
+                "x": 5,
+                "y": 0
+              }
+            }
+          }
+        }
+      },
+      "sheets": [
+        {
+          "id": "sheet1",
+          "name": "Divider",
+          "occurrences": {
+            "sym_r1": {
+              "symbol": "resistor",
+              "reference": "R1",
+              "value": "10k",
+              "placement": {
+                "position": {
+                  "x": 50,
+                  "y": 100
+                },
+                "rotation": 0
+              },
+              "component": "c_r1",
+              "pads": {
+                "1": [
+                  "p1"
+                ],
+                "2": [
+                  "p2"
+                ]
+              }
+            },
+            "sym_r2": {
+              "symbol": "resistor",
+              "reference": "R2",
+              "value": "4k7",
+              "placement": {
+                "position": {
+                  "x": 70,
+                  "y": 95
+                },
+                "rotation": 270
+              },
+              "component": "c_r2",
+              "pads": {
+                "1": [
+                  "p1"
+                ],
+                "2": [
+                  "p2"
+                ]
+              }
+            }
+          },
+          "wires": {
+            "w_in": {
+              "points": [
+                {
+                  "x": 35,
+                  "y": 100
+                },
+                {
+                  "x": 45,
+                  "y": 100
+                }
+              ],
+              "net": "n_in"
+            },
+            "w_mid": {
+              "points": [
+                {
+                  "x": 55,
+                  "y": 100
+                },
+                {
+                  "x": 70,
+                  "y": 100
+                }
+              ],
+              "net": "n_mid"
+            },
+            "w_mid_stub": {
+              "points": [
+                {
+                  "x": 62,
+                  "y": 100
+                },
+                {
+                  "x": 62,
+                  "y": 108
+                }
+              ],
+              "net": "n_mid"
+            },
+            "w_out": {
+              "points": [
+                {
+                  "x": 70,
+                  "y": 90
+                },
+                {
+                  "x": 70,
+                  "y": 80
+                },
+                {
+                  "x": 85,
+                  "y": 80
+                }
+              ],
+              "net": "n_out"
+            }
+          },
+          "junctions": {
+            "j_mid": {
+              "position": {
+                "x": 62,
+                "y": 100
+              },
+              "net": "n_mid"
+            }
+          },
+          "labels": {
+            "l_in": {
+              "text": "IN",
+              "position": {
+                "x": 35,
+                "y": 100
+              },
+              "net": "n_in"
+            },
+            "l_mid": {
+              "text": "MID",
+              "position": {
+                "x": 62,
+                "y": 108
+              },
+              "rotation": 90,
+              "net": "n_mid"
+            },
+            "l_out": {
+              "text": "OUT",
+              "position": {
+                "x": 85,
+                "y": 80
+              },
+              "net": "n_out"
+            }
+          }
+        }
+      ],
+      "nets": {
+        "n_in": {
+          "net_name": "IN",
+          "pins": [
+            {
+              "occurrence": "sym_r1",
+              "pin": "1"
+            }
+          ],
+          "board_net": "b_in"
+        },
+        "n_mid": {
+          "net_name": "MID",
+          "pins": [
+            {
+              "occurrence": "sym_r1",
+              "pin": "2"
+            },
+            {
+              "occurrence": "sym_r2",
+              "pin": "1"
+            }
+          ],
+          "board_net": "b_mid"
+        },
+        "n_out": {
+          "net_name": "OUT",
+          "pins": [
+            {
+              "occurrence": "sym_r2",
+              "pin": "2"
+            }
+          ],
+          "board_net": "b_out"
+        }
+      }
+    }
+  }
+}

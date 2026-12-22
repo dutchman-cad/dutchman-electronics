@@ -214,3 +214,4 @@ wires, buses, junctions, labels, power symbols, electrical rules, simulation dat
 and cross-probing. Stable component IDs, pin numbers, and net IDs link schematic
 to PCB; reference designators remain human labels that can change. Preserve source
 cross-links now when available. Missing schematics never prevent PCB conversion.
+[Schematics](schematic.md) describes the first small part of this that we have built.

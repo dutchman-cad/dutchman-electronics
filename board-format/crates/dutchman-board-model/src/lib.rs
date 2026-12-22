@@ -12,6 +12,7 @@ mod geometry;
 mod layers;
 mod pads;
 mod routing;
+mod schematic;
 mod validate;
 
 pub use annotations::*;
@@ -23,4 +24,5 @@ pub use geometry::*;
 pub use layers::*;
 pub use pads::*;
 pub use routing::*;
+pub use schematic::*;
 pub use validate::{check, validate, CheckReport};

@@ -14,6 +14,7 @@ use crate::geometry::{Point, Region};
 use crate::layers::{Appearance, Layer, Stackup};
 use crate::pads::{Drill, Via};
 use crate::routing::{CopperRegion, Keepout, Route, Zone};
+use crate::schematic::Schematic;
 
 /// The format name every document carries.
 pub const FORMAT: &str = "name.pcb";
@@ -212,7 +213,7 @@ pub struct Extension {
     pub value: serde_json::Value,
 }
 
-/// The document: a project, boards, shared resources, and notes.
+/// The document: a project, boards, optional schematics, shared resources, and notes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Document {
@@ -227,6 +228,9 @@ pub struct Document {
     pub project: Project,
     #[serde(default)]
     pub boards: BTreeMap<Id, Board>,
+    /// Schematics. Left out when there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub schematics: BTreeMap<Id, Schematic>,
     #[serde(default)]
     pub resources: BTreeMap<Id, Resource>,
     #[serde(default)]
@@ -252,6 +256,7 @@ impl Document {
                 attributes: BTreeMap::new(),
             },
             boards: BTreeMap::new(),
+            schematics: BTreeMap::new(),
             resources: BTreeMap::new(),
             source_fidelity: Vec::new(),
             extensions: BTreeMap::new(),

@@ -14,6 +14,7 @@ own tests.
 | `valid/outline-arcs.json` | A board edge of exact lines and arcs, a full-circle cutout traversed clockwise, and a second material island |
 | `valid/curves.json` | Every curve family kept exact: line; circle; arc; ellipse; elliptical arc; quadratic Bézier; cubic Bézier; a rational spline; a trimmed and reversed use; and a joined path |
 | `valid/tscircuit-envelope.json` | The objects the tscircuit writer supports, at hand-picked positions: a 50 by 30 mm board, R1 with a rectangular SMT pad and a circular plated pad, a through via, a straight top route, a circular cutout, an unplated hole, a silkscreen line, and a copper polygon |
+| `valid/schematic-two-resistors.json` | A schematic linked to its board: one sheet, one symbol definition, two resistors, three nets, wires, a junction, and labels; the board has two footprints with matching pads and nets; exact numbers below |
 | `valid/unknown-values.json` | What a source did not say stays unknown: no stack; an unknown body mode; an unknown via type and span; an unknown drill span and plating; an unknown fill validity; an unresolved text expression; a linked resource; and an unmapped layer |
 | `valid/two-layer-board.json` | One small board that uses every object family: layers; stack; appearance; nets; rules; footprints with every pad shape; drills and a back-drill; components with placement transforms and 3D models; variants; groups; routes; vias; a zone with a saved fill; a copper region; keepouts; text; graphics; a frame; a table; a barcode; a dimension; free bodies; resources; a source-fidelity record; an extension; and a note |
 
@@ -62,3 +63,31 @@ Nine labels have anchors in reading order, at (0 through 8, 4) mm, height
 with radius 2 mm. The unfilled silk rectangle follows the 50 by 30 mm
 boundary, centered at (0, 0); the additional path follows its first two edges.
 All strokes are 0.1 mm. The explicit original font and bold style test loss.
+
+## The schematic example
+
+`valid/schematic-two-resistors.json` is CC0 1.0 like the other examples. It connects
+IN - R1 - MID - R2 - OUT. All lengths are millimeters.
+
+The one symbol, `resistor`, has pin 1 at local (-5, 0) and pin 2 at local (5, 0).
+
+| Symbol | Value | Sheet position | Rotation | Pin 1 | Pin 2 |
+|---|---|---|---|---|---|
+| R1 | 10k | (50, 100) | 0 degrees | (45, 100), IN | (55, 100), MID |
+| R2 | 4k7 | (70, 95) | 270 degrees | (70, 100), MID | (70, 90), OUT |
+
+| Net | Wires | Label |
+|---|---|---|
+| IN | (35, 100) to (45, 100) | "IN" at (35, 100) |
+| MID | (55, 100) to (70, 100), and (62, 100) to (62, 108), with a junction at (62, 100) | "MID" at (62, 108), 90 degrees |
+| OUT | (70, 90) to (70, 80) to (85, 80) | "OUT" at (85, 80) |
+
+The board is 20 by 10 mm with its lower left corner at (0, 0), thickness 1.6 mm. Both parts are
+on the top side, not rotated.
+
+| Component | Position | Pads (width by height) | Pad 1 | Pad 2 |
+|---|---|---|---|---|
+| R1 | (6, 5) | 0.8 by 0.9 | (5.2, 5), IN | (6.8, 5), MID |
+| R2 | (14, 5) | 0.5 by 0.6 | (13.5, 5), MID | (14.5, 5), OUT |
+
+A top track of width 0.25 mm joins the MID pads, from (6.8, 5) to (13.5, 5).

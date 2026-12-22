@@ -31,6 +31,7 @@ fn the_valid_examples_are_the_expected_set() {
             "four-layer-vias",
             "minimal",
             "outline-arcs",
+            "schematic-two-resistors",
             "tscircuit-connectivity",
             "tscircuit-envelope",
             "tscircuit-shapes",
@@ -385,6 +386,20 @@ fn the_full_example_reports_the_notes_validation_derives() {
 }
 
 #[test]
+fn a_document_without_a_schematic_is_written_without_the_field() {
+    let budget = Budget::default();
+    for name in valid_names() {
+        let doc = decode_valid(&name);
+        let value: Value = serde_json::from_slice(&encode(&doc, &budget).unwrap().bytes).unwrap();
+        assert_eq!(
+            value.get("schematics").is_some(),
+            name == "schematic-two-resistors",
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn every_invalid_case_decodes_and_is_flagged_with_its_stable_code() {
     let budget = Budget::default();
     let cases = invalid_cases();
@@ -490,6 +505,7 @@ fn the_invalid_cases_cover_every_object_family() {
         "fidelity",
         "extensions",
         "notes",
+        "schematics",
     ] {
         assert!(families.contains(family), "no invalid example for {family}");
     }
