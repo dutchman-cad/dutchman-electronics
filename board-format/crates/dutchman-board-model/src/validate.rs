@@ -43,6 +43,7 @@ pub fn check(doc: &Document, budget: &Budget) -> Result<CheckReport, BudgetExcee
         tol: doc.tolerances.linear,
         budget,
         total_bytes: 0,
+        report_bytes: 0,
         drill_ids: BTreeSet::new(),
         backdrill_refs: Vec::new(),
     };
@@ -70,12 +71,28 @@ struct V<'a> {
     tol: f64,
     budget: &'a Budget,
     total_bytes: u64,
+    /// Bytes of the findings and notes kept so far.
+    report_bytes: u64,
     drill_ids: BTreeSet<String>,
     backdrill_refs: Vec<(String, String, String)>,
 }
 
+/// Most characters of one ID that a path repeats. Every path below an object repeats its ID, so
+/// a longer ID is shortened: the report then grows with the document, not with its square.
+const MAX_SEGMENT_CHARS: usize = 256;
+
+/// Points evaluated per curve: two endpoints and the 25 samples of a contour.
+const CURVE_EVALUATIONS: u64 = 27;
+
 fn j(base: &str, seg: &str) -> String {
-    format!("{base}/{}", seg.replace('~', "~0").replace('/', "~1"))
+    let escape = |s: &str| s.replace('~', "~0").replace('/', "~1");
+    match seg.char_indices().nth(MAX_SEGMENT_CHARS) {
+        Some((end, _)) => {
+            let kept = escape(seg.get(..end).unwrap_or_default());
+            format!("{base}/{kept}...({} bytes)", seg.len())
+        }
+        None => format!("{base}/{}", escape(seg)),
+    }
 }
 
 fn ji(base: &str, index: usize) -> String {
@@ -96,7 +113,37 @@ enum Closure {
 
 impl V<'_> {
     fn err(&mut self, code: &str, path: &str, msg: impl Into<String>) {
-        self.findings.push(Finding::new(code, path, msg));
+        let finding = Finding::new(code, path, msg);
+        let text = finding.code.len() + finding.path.len() + finding.message.len();
+        if self.keep(text + std::mem::size_of::<Finding>()) {
+            self.findings.push(finding);
+        }
+    }
+
+    fn note(&mut self, note: Note) {
+        let lists = note.objects.iter().chain(&note.field_paths);
+        let text = note.code.len() + note.message.len() + lists.map(String::len).sum::<usize>();
+        if self.keep(text + std::mem::size_of::<Note>()) {
+            self.notes.push(note);
+        }
+    }
+
+    /// Counts one report entry against the output limit; false once the report is too large.
+    fn keep(&mut self, bytes: usize) -> bool {
+        if self.exceeded.is_some() {
+            return false;
+        }
+        self.report_bytes = self.report_bytes.saturating_add(bytes as u64);
+        let allowed = self.budget.max_output_bytes;
+        if self.report_bytes > allowed {
+            self.exceeded = Some(BudgetExceeded {
+                limit: "max_output_bytes".into(),
+                allowed,
+                requested: self.report_bytes,
+            });
+            return false;
+        }
+        true
     }
 
     fn spend(&mut self, n: u64) -> bool {
@@ -319,7 +366,7 @@ impl V<'_> {
                         "link must not be empty",
                     );
                 }
-                self.notes.push(
+                self.note(
                     Note::new(
                         "resource.unresolved",
                         Stage::Check,
@@ -403,7 +450,7 @@ impl V<'_> {
                     );
                 }
             }
-            self.notes.push(
+            self.note(
                 Note::new(
                     "source.opaque_retained",
                     Stage::Check,
@@ -604,7 +651,7 @@ impl V<'_> {
             if l.kind == LayerKind::Unclassified
                 || l.mapping_origin == Some(MappingOrigin::Unmapped)
             {
-                self.notes.push(
+                self.note(
                     Note::new(
                         "layer.unmapped",
                         Stage::Check,
@@ -836,7 +883,10 @@ impl V<'_> {
     ) {
         let n = pts.len();
         let p = degree as usize;
-        if !self.spend((n + knots.len()) as u64) {
+        // One evaluation walks the knots and blends the square of the degree.
+        let blends = (p.min(MAX_SPLINE_DEGREE) as u64).pow(2);
+        let evaluations = CURVE_EVALUATIONS.saturating_mul((n as u64).saturating_add(blends));
+        if !self.spend(evaluations.saturating_add(knots.len() as u64)) {
             return;
         }
         let mut ok = true;
@@ -954,6 +1004,9 @@ impl V<'_> {
         for (i, u) in uses.iter().enumerate() {
             self.curve_use(&ji(path, i), u);
         }
+        if self.exceeded.is_some() {
+            return;
+        }
         let ends: Vec<Option<(Point, Point)>> = uses.iter().map(CurveUse::endpoints).collect();
         let check =
             |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: String, v: &mut V<'_>| {
@@ -980,7 +1033,9 @@ impl V<'_> {
     }
 
     fn contour_points(&mut self, uses: &[CurveUse]) -> Vec<Point> {
-        self.spend(uses.len() as u64 * 24);
+        if !self.spend((uses.len() as u64).saturating_mul(24)) {
+            return Vec::new();
+        }
         sample_path(uses, 24)
     }
 
@@ -998,7 +1053,8 @@ impl V<'_> {
         }
         if r.fill_rule.is_none() {
             let area = signed_area(&outer);
-            if !outer.is_empty() && area <= 0.0 {
+            // Huge radii overflow to an area that is not a number; that is no winding either.
+            if !outer.is_empty() && (area.is_nan() || area <= 0.0) {
                 self.err(
                     "region.winding",
                     &j(path, "outer"),
@@ -1006,7 +1062,8 @@ impl V<'_> {
                 );
             }
             for (hp, pts) in &hole_points {
-                if !pts.is_empty() && signed_area(pts) >= 0.0 {
+                let area = signed_area(pts);
+                if !pts.is_empty() && (area.is_nan() || area >= 0.0) {
                     self.err(
                         "region.winding",
                         hp,
@@ -1431,7 +1488,7 @@ impl V<'_> {
                     self.opt_nonneg(&j(&cp, "max_skew"), *max_skew);
                 }
                 Constraint::Length { min, max } => range(self, "min", *min, *max),
-                Constraint::Opaque { .. } => self.notes.push(
+                Constraint::Opaque { .. } => self.note(
                     Note::new(
                         "rule.opaque_retained",
                         Stage::Check,
@@ -1760,7 +1817,7 @@ impl V<'_> {
                 }
             }
             if f.validity != FillValidity::Current {
-                self.notes.push(
+                self.note(
                     Note::new(
                         "zone.fill_stale",
                         Stage::Check,
@@ -1821,7 +1878,7 @@ impl V<'_> {
         self.fin(&j(path, "rotation"), t.rotation);
         if let Some(e) = &t.expression {
             if e.resolved.is_none() {
-                self.notes.push(
+                self.note(
                     Note::new(
                         "text.variable_unresolved",
                         Stage::Check,

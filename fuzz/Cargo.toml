@@ -17,6 +17,12 @@ gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
 eagle-brd = { path = "../crates/eagle-brd" }
 tscircuit-json = { path = "../crates/tscircuit-json" }
+board-neutral = { path = "../crates/board-neutral" }
+dutchman-board-core = { path = "../board-format/crates/dutchman-board-core" }
+dutchman-board-model = { path = "../board-format/crates/dutchman-board-model" }
+dutchman-board-format-neutral = { path = "../board-format/crates/dutchman-board-format-neutral" }
+dutchman-board-format-kicad = { path = "../board-format/crates/dutchman-board-format-kicad" }
+dutchman-board-format-tscircuit = { path = "../board-format/crates/dutchman-board-format-tscircuit" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
 # Not part of the main workspace: it needs a nightly toolchain and cargo-fuzz.
@@ -91,6 +97,20 @@ bench = false
 [[bin]]
 name = "odbpp"
 path = "fuzz_targets/odbpp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "neutral_document"
+path = "fuzz_targets/neutral_document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "neutral_convert"
+path = "fuzz_targets/neutral_convert.rs"
 test = false
 doc = false
 bench = false

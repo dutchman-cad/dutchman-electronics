@@ -2,7 +2,9 @@
 import gzip
 import importlib.util
 import io
+import json
 from pathlib import Path
+import re
 import struct
 import tempfile
 import unittest
@@ -64,6 +66,48 @@ class FuzzSeeds(unittest.TestCase):
             exact = root / "exact"
             SEEDS.seed(root, exact, len(frame))
             self.assertEqual((exact / "odbpp/boards_job.files").read_bytes(), frame)
+
+    def test_neutral_seeds(self):
+        seeded = {}
+        SEEDS.seed_neutral(ROOT, lambda *seed: seeded.update({seed[:2]: seed[2]}), 200000)
+        examples = ROOT / "board-format/examples"
+        cases = json.loads((examples / "invalid-cases.json").read_text(encoding="utf-8"))
+        valid = sorted((examples / "valid").glob("*.json"))
+        documents = {key: data for (target, key), data in seeded.items() if target == "neutral_document"}
+        self.assertEqual(len(documents), len(cases) + len(valid))
+        for path in valid:
+            self.assertEqual(documents[path.name], path.read_bytes())
+        empty_id = json.loads(documents["invalid-project-id-empty.json"])
+        self.assertEqual(empty_id["project"]["id"], "")
+        # The target decodes at most 32 KiB, so a larger seed would never get past that.
+        self.assertTrue(all(len(data) <= 32 * 1024 for data in documents.values()))
+        for selector, name in (
+            (b"\0", "kicad-pcb/tests/boards/one-resistor.kicad_pcb"),
+            (b"\1", "tscircuit-json/tests/boards/traces-vias.circuit.json"),
+        ):
+            path = ROOT / "crates" / name
+            self.assertEqual(seeded["neutral_convert", path.name], selector + path.read_bytes())
+
+    def test_edits_of_invalid_cases(self):
+        document = {"a/b": [1, 2], "c": {"d": 3}}
+        SEEDS.edit(document["c"], [{"op": "replace", "path": "/d", "value": 4}])
+        SEEDS.edit(document, [
+            {"op": "add", "path": "/c/e", "value": [5]},
+            {"op": "add", "path": "/c/e/-", "value": 7},
+            {"op": "add", "path": "/c/e/1", "value": 6},
+            {"op": "remove", "path": "/c/d"},
+            {"op": "remove", "path": "/c/e/0"},
+        ])
+        self.assertEqual(document, {"a/b": [1, 2], "c": {"e": [6, 7]}})
+
+    def test_every_target_is_built_and_run(self):
+        sources = {p.stem for p in (ROOT / "fuzz/fuzz_targets").glob("*.rs")}
+        manifest = (ROOT / "fuzz/Cargo.toml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/fuzz.yml").read_text(encoding="utf-8")
+        built = set(re.findall(r'^path = "fuzz_targets/(\w+)\.rs"$', manifest, re.M))
+        run = set(re.search(r"target: \[([^\]]+)\]", workflow).group(1).split(", "))
+        self.assertEqual(built, sources)
+        self.assertEqual(run, sources)
 
 
 if __name__ == "__main__":

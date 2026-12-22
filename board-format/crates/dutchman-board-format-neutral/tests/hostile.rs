@@ -379,3 +379,16 @@ fn arbitrary_garbage_never_panics() {
         let _ = decode(&bytes, &budget).map(|d| check(&d.document, &budget));
     }
 }
+
+#[test]
+fn an_invalid_document_still_has_one_canonical_form() {
+    let budget = Budget::default();
+    for case in invalid_cases() {
+        let bytes = serde_json::to_vec(&invalid_value(&case)).unwrap();
+        let first = dump(&decode(&bytes, &budget).unwrap().document, &budget).unwrap();
+        let again = decode(&first.bytes, &budget).unwrap().document;
+        let second = dump(&again, &budget).unwrap();
+        assert_eq!(first.bytes, second.bytes, "{}", case["name"]);
+        assert!(encode(&again, &budget).is_err(), "{}", case["name"]);
+    }
+}

@@ -221,3 +221,101 @@ fn unknown_pad_number_is_distinct_from_an_empty_number() {
         .number = Some(String::new());
     assert!(codes(&doc).contains(&"id.empty".to_string()));
 }
+
+/// A document whose table has `n` zero column widths, each a finding, on the board `id`.
+fn zero_widths(id: &str, n: usize) -> Document {
+    let mut doc = Document::new("p");
+    let board: Board = serde_json::from_value(json!({
+        "layers": {"top": {"kind": "copper", "side": "top"}},
+        "tables": {"t": {
+            "layer": "top", "position": {"x": 0, "y": 0},
+            "column_widths": vec![0; n], "row_heights": [], "rows": []
+        }}
+    }))
+    .unwrap();
+    doc.boards.insert(id.into(), board);
+    doc
+}
+
+#[test]
+fn a_long_id_is_not_repeated_whole_in_every_finding() {
+    // 30,000 bytes of ID and 2,000 findings below it: 60 million bytes of paths when repeated.
+    let findings = validate(
+        &zero_widths(&"é/".repeat(10_000), 2_000),
+        &Budget::default(),
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 2_000);
+    let start = format!("/boards/{}...(30000 bytes)/tables/t/", "é~1".repeat(128));
+    for finding in &findings {
+        assert_eq!(finding.code, "dimension.not_positive");
+        assert!(finding.path.starts_with(&start), "{}", finding.path);
+    }
+    // An ID of 256 characters is still written whole.
+    let id = "x".repeat(256);
+    let findings = validate(&zero_widths(&id, 1), &Budget::default()).unwrap();
+    assert_eq!(
+        findings[0].path,
+        format!("/boards/{id}/tables/t/column_widths/0")
+    );
+}
+
+#[test]
+fn a_report_larger_than_the_output_limit_refuses() {
+    let doc = zero_widths("b", 2_000);
+    let budget = Budget {
+        max_output_bytes: 50_000,
+        ..Budget::default()
+    };
+    let err = check(&doc, &budget).unwrap_err();
+    assert_eq!(
+        (err.limit.as_str(), err.allowed),
+        ("max_output_bytes", 50_000)
+    );
+    assert_eq!(codes(&doc).len(), 2_000);
+}
+
+#[test]
+fn spline_work_counts_the_square_of_the_degree() {
+    // The highest degree, 32, from 33 control points: each evaluation blends about 1,000 points.
+    let knots = [vec![0; 33], vec![1; 33]].concat();
+    let spline = json!({"curve": {
+        "type": "spline", "degree": 32,
+        "control_points": (0..33).map(|i| json!({"x": i, "y": 0})).collect::<Vec<_>>(),
+        "knots": knots
+    }});
+    let route = |uses: usize| {
+        with_board(|b| {
+            let route = json!({
+                "layer": "top", "path": vec![spline.clone(); uses],
+                "width": {"type": "fixed", "width": 0.2}
+            });
+            b.routes
+                .insert("r".into(), serde_json::from_value(route).unwrap());
+        })
+    };
+    let budget = Budget {
+        max_work_units: 1_000_000,
+        ..Budget::default()
+    };
+    assert!(validate(&route(1), &budget).unwrap().is_empty());
+    let err = validate(&route(200), &budget).unwrap_err();
+    assert_eq!(err.limit, "max_work_units");
+}
+
+#[test]
+fn a_contour_whose_area_overflows_has_no_winding() {
+    // The ends meet within the tolerance, but the products of the area are infinite and their sum
+    // is not a number.
+    for reversed in [false, true] {
+        let doc = with_board(|b| {
+            let ellipse = json!({
+                "curve": {"type": "ellipse", "center": {"x": 0, "y": 0}, "rx": 1e300, "ry": 1e9},
+                "reversed": reversed
+            });
+            b.boundary
+                .push(serde_json::from_value(json!({ "outer": [ellipse] })).unwrap());
+        });
+        assert_eq!(codes(&doc), ["region.winding"], "reversed: {reversed}");
+    }
+}

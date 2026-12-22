@@ -1,5 +1,5 @@
 name: Fuzz
-# Coverage-guided fuzzing of the readers and the overlay code (see CONTRIBUTING.md). Not run on
+# Coverage-guided fuzzing of the readers, the neutral board format, and the overlay code (see CONTRIBUTING.md). Not run on
 # pull requests: each target runs for a while, so it runs nightly and on request.
 on:
   schedule:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [altium_pcbdoc, altium_project, kicad_pcb, package_build, truetype_text, gerber_set, eagle_brd, tscircuit_json, ipc2581, odbpp]
+        target: [altium_pcbdoc, altium_project, kicad_pcb, package_build, truetype_text, gerber_set, eagle_brd, tscircuit_json, ipc2581, odbpp, neutral_document, neutral_convert]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

@@ -65,5 +65,6 @@ for f in "$root"/crates/gerber/tests/boards/* \
     seed_gerber "$f"
 done
 
-# Recursive Eagle and IPC-2581 files, and complete ODB++ jobs and archives.
+# Recursive Eagle and IPC-2581 files, complete ODB++ jobs and archives, the neutral format
+# examples, and our boards for the neutral conversion.
 python3 "$here/seed_readers.py" "$root" "$corpus" "$max"
