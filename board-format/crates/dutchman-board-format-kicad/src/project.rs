@@ -5,8 +5,9 @@
 //! `board.design_settings.rules`. Everything else gets an encode note.
 //!
 //! KiCad checks a board against minimums of its own where the project file states none. When the
-//! board has something smaller, the file states the smallest size we wrote, with a note that says
-//! that it was measured. No minimum is ever larger than what is on the board.
+//! board has something smaller, the file states the smallest size or distance we wrote, with a note
+//! that says that it was measured. No minimum is ever larger than what is on the board.
+use crate::distances;
 use crate::sizes::{self, millimeters, steps, Sizes};
 use crate::{meaningful, refuse, write_board, Encoded, Growth};
 use dutchman_board_core::{
@@ -279,6 +280,12 @@ fn assignments(
     Ok(assigned.collect())
 }
 
+/// The board file the project belongs to.
+struct Written<'a> {
+    text: &'a str,
+    sizes: Sizes,
+}
+
 /// A value of a board-wide rule, on its way to one of KiCad's board minimums.
 struct Minimum<'a> {
     rule: &'a str,
@@ -288,9 +295,10 @@ struct Minimum<'a> {
 
 /// The board minimums. Only a rule for the whole board is one; the others are noted. A minimum that
 /// no rule states, or that a rule states larger than the smallest object, comes from that object.
+/// The neutral format has no rule for the distances from copper to a hole and to the board's edge.
 fn minimums(
     board: &Board,
-    sizes: &Sizes,
+    written: &Written,
     base: &str,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
@@ -377,7 +385,11 @@ fn minimums(
             notes,
         )?;
     }
-    let smallest = sizes.smallest(&mut WorkMeter::new(growth.budget))?;
+    let mut meter = WorkMeter::new(growth.budget);
+    let mut smallest = written.sizes.smallest(&mut meter)?.to_vec();
+    let distances = distances::measure(written.text, &mut meter)?;
+    smallest.push((&sizes::HOLE_CLEARANCE, distances.hole_to_copper));
+    smallest.push((&sizes::EDGE_CLEARANCE, distances.copper_to_edge));
     let mut rules = Map::new();
     for (key, minimums) in stated {
         let Some(value) = minimums.first().map(|m| m.value) else {
@@ -453,13 +465,13 @@ fn minimums(
 fn electrical(
     id: &str,
     board: &Board,
-    sizes: &Sizes,
+    written: &Written,
     root: &mut Map<String, Value>,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
     let base = format!("/boards/{}", escaped(id));
-    let rules = minimums(board, sizes, &base, growth, notes)?;
+    let rules = minimums(board, written, &base, growth, notes)?;
     let clearance = rules.get("min_clearance").and_then(Value::as_f64);
     let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
@@ -503,8 +515,8 @@ pub fn encode_project(
     strict: bool,
 ) -> Result<Encoded, Refusal> {
     check_request(document, file_name, budget)?;
-    let (_, sizes) = write_board(document, budget, false)?;
-    project(document, file_name, budget, strict, &sizes)
+    let (board, sizes) = write_board(document, budget, false)?;
+    project(document, file_name, budget, strict, &board, sizes)
 }
 
 /// The board of [`crate::encode`] and the project file of [`encode_project`], in this order.
@@ -516,7 +528,7 @@ pub fn encode_with_project(
 ) -> Result<(Encoded, Encoded), Refusal> {
     let (board, sizes) = write_board(document, budget, strict)?;
     check_request(document, file_name, budget)?;
-    let project = project(document, file_name, budget, strict, &sizes)?;
+    let project = project(document, file_name, budget, strict, &board, sizes)?;
     Ok((board, project))
 }
 
@@ -541,14 +553,25 @@ fn check_request(document: &Document, file_name: &str, budget: &Budget) -> Resul
     Ok(())
 }
 
-/// The project file of a board whose smallest objects are `sizes`.
+/// The project file of the written `board`, whose smallest objects are `sizes`.
 fn project(
     document: &Document,
     file_name: &str,
     budget: &Budget,
     strict: bool,
-    sizes: &Sizes,
+    board: &Encoded,
+    sizes: Sizes,
 ) -> Result<Encoded, Refusal> {
+    let written = Written {
+        text: std::str::from_utf8(&board.bytes).map_err(|_| {
+            Refusal::new(
+                RefusalKind::Internal,
+                "kicad.board_text",
+                "The written board is not text",
+            )
+        })?,
+        sizes,
+    };
     let mut notes = Vec::new();
     let mut growth = Growth {
         budget,
@@ -558,7 +581,7 @@ fn project(
     let variables = text_variables(document, &mut growth, &mut notes)?;
     let mut root = Map::new();
     for (id, board) in &document.boards {
-        electrical(id, board, sizes, &mut root, &mut growth, &mut notes)?;
+        electrical(id, board, &written, &mut root, &mut growth, &mut notes)?;
     }
     growth.report(&notes)?;
     if strict

@@ -5,6 +5,7 @@ use serde_json::Value;
 
 mod annotations;
 mod copper_areas;
+mod distances;
 mod fit;
 mod mask_settings;
 mod pad_shapes;
@@ -768,9 +769,15 @@ fn write_board(
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();
         let mut supported = region.fill_rule.is_none();
-        for contour in contours {
+        for (place, contour) in contours.enumerate() {
             for c in contour {
-                match curve(c) {
+                let mut c = c.clone();
+                // KiCad 10.0.9 reports copper that is near a circle on the edge layer, and inside it,
+                // as touching it. So a round board gets two half circles. A cut-out stays a circle.
+                if place == 0 && matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
+                    c.interval = Some([0.0, 1.0]);
+                }
+                match curve(&c) {
                     Some(parts) => geometry.extend(parts),
                     None => supported = false,
                 }

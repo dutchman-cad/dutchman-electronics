@@ -3,7 +3,8 @@
 We target KiCad 10, file version `20260206`. This first, deliberately small
 editable envelope contains board boundaries and cutouts made of lines, circular
 arcs, and circles. Trimmed circular carriers remain circular; sweeps above 180
-degrees become two exact arcs. We reflect Y into KiCad coordinates. We omit an
+degrees become two exact arcs, and so does the edge of a round board
+([why](#distances-to-holes-and-to-the-board-edge)). We reflect Y into KiCad coordinates. We omit an
 entire material region if any of its contours has unsupported geometry or a fill
 rule, rather than publishing an open outline. Multiple material islands are
 written, although the existing reader selects only the largest as its outline.
@@ -497,7 +498,7 @@ number in every net class value and board minimum. We write these keys and no ot
 | `text_variables` | The project's attributes, by name; left out when there are none |
 | `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it. Also a `Default` class when the clearance rule needs one; see [Net classes](#net-classes) |
 | `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
-| `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object; see [Board minimums](#board-minimums) |
+| `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object. `min_hole_clearance` and `min_copper_edge_clearance`, from the board's smallest distance. See [Board minimums](#board-minimums) |
 
 All of these keys are in `k10-net-rules.kicad_pro`.
 
@@ -541,8 +542,8 @@ the source allows, so we leave it out with a note. A hole size rule gives
 `min_through_hole_diameter`; its largest size gets a note.
 
 Where the project file states no minimum, KiCad 10.0.9 uses its own. A correct board with smaller
-objects then gets an error for each of them. So for five minimums we compare the objects we wrote
-with KiCad's value, and write the smallest size when it is below that:
+objects then gets an error for each of them. So for seven minimums we compare the objects we wrote
+with KiCad's value, and write the smallest size or distance when it is below that:
 
 | Key | KiCad's own, in mm | What we compare |
 |---|---|---|
@@ -551,6 +552,8 @@ with KiCad's value, and write the smallest size when it is below that:
 | `min_through_hole_diameter` | 0.3 | The hole of every via except microvias, of every pad, and of the board itself; a slot counts by its width |
 | `min_via_annular_width` | 0.1 | Half of what the hole leaves of the copper, for every via and for plated pads with round, oval, rectangular, or rounded copper and the hole in the middle |
 | `min_hole_to_hole` | 0.25 | The distance between the edges of two round holes that share a copper layer, except two microvias |
+| `min_hole_clearance` | 0.25 | The distance from the edge of a hole or slot to copper it is not joined with |
+| `min_copper_edge_clearance` | 0.5 | The distance from copper to the middle of the edge line, and to the edge of an unplated slot |
 
 - A measured size is not a rule of the board's designer. The neutral document does not get it, and
   a `target.setting_derived` note at `/boards/ID/rules` gives KiCad's value and ours.
@@ -561,11 +564,12 @@ with KiCad's value, and write the smallest size when it is below that:
   `target.intent_flattened` note at the rule. A rule that every object keeps is written as stated.
 - Copper without a ring, and holes that touch, set no minimum. KiCad reports them, or not, whatever
   the minimum is.
+- The two distances to copper are measured in the finished board file, on true curves. See
+  [Distances to holes and to the board edge](#distances-to-holes-and-to-the-board-edge).
 - We measure no clearance between copper objects. Without a clearance rule we can read, KiCad uses
   0.2 mm for the `Default` class, and we write no smaller number of our own.
 
-The neutral format has no rule for the other minimums in the saved file, such as hole clearance
-(0.25 mm) and copper to board edge (0.5 mm), and we do not measure them.
+The neutral format has no rule for the other minimums in the saved file, and we do not measure them.
 
 KiCad 10.0.9 kept a minimum of 25 mm and replaced 25.1 mm with its own default. It kept a class
 value of 2000 mm and turned 3000 mm into a negative one. Larger values than 25 and 2000 mm are
@@ -585,6 +589,63 @@ the published KiCad 10.0.9 container on them:
   two microvias, or two vias that share no layer.
 - A `Default` class with only a name and a clearance of 0.1 let copper 0.1 mm apart pass.
   `min_clearance` of 0.1 without that class did not.
+
+### Distances to holes and to the board edge
+
+We measured these with small boards made by hand and the design rule check of KiCad 10.0.9. Each
+had pairs of objects at known distances, and we ran them with several values of the two keys.
+
+- The keys are `min_hole_clearance` and `min_copper_edge_clearance`, both saved in
+  `k10-net-rules.kicad_pro` with numbers of their own (0.26 and 0.52).
+- KiCad reports a distance only when it is more than 0.0005 mm below the minimum: with 0.25 it
+  reports 0.24949 and not 0.24951. So we write nothing for a distance of 0.2495 mm or more from a
+  hole, or of 0.4995 mm or more from the edge.
+- Copper that touches or covers a hole or the edge is at distance 0. KiCad reports it with every
+  minimum above 0.0005 mm. It sets no minimum here, and neither does a distance of up to 0.0005 mm.
+
+| Objects | Compared for hole clearance |
+|---|---|
+| A plated or unplated hole or slot, and a track, via, pad, copper drawing, or zone fill of another net | Yes, on every layer the hole goes through, also where the via or pad has no ring |
+| The same with one net | No |
+| Two objects without a net | Pads and zone fills with every hole, and copper drawings with the hole of a pad. Not tracks or vias, and not a drawing with the hole of a via |
+| Pads of one part | Yes, unless they have the same number. Two pads without a number are compared |
+| Two unplated holes without copper | No |
+
+| Objects | Compared for the edge clearance |
+|---|---|
+| A line, arc, or circle on `Edge.Cuts`, and all copper of any net or none, on every copper layer | Yes, from the middle of the line, whatever its width |
+| An unplated slot and all copper except its own | Yes, as an edge |
+| A round unplated hole, or a plated slot, as an edge | No |
+| A hole without copper and the board edge | No |
+
+KiCad does not tell copper outside the board from copper inside: a track 0.3 mm outside the edge
+is reported like one 0.3 mm inside. A smaller minimum would hide it. So when copper outside the
+board is as far from the edge as the closest copper inside, or farther, but still within 0.5 mm, we
+write no `min_copper_edge_clearance`, and KiCad goes on reporting all of it.
+
+Copper inside a circle on `Edge.Cuts` that is closer to it than the minimum is reported at distance
+0, not at its true distance. Inside a cut-out that is a fault anyway. On a round board it is not, and
+no minimum would help, so we write the edge of a round board as two half circles. With them, KiCad
+reported the true 0.2936 mm for a track at that distance.
+
+We compared our numbers with KiCad's on turned pads of every shape, slots, copper drawings, and
+curved tracks, on both sides. They agree within 0.0001 mm, with two exceptions, and there KiCad's
+number is the larger one. It cuts long arcs of a cut-out into straight pieces, and it does not see the
+arcs in the outline of a custom pad where they are. Our minimum is then a little smaller than KiCad needs.
+
+Text on a copper layer is not measured, because only KiCad has the shapes of its letters. Text that
+is closer to a hole or to the edge than everything else is still reported.
+
+### Ring width and solder mask
+
+- Some boards have plated pads or vias whose copper is exactly as large as the hole. They have no
+  ring, so KiCad reports `annular_width` with an actual width of 0. That is what the source says, and
+  no minimum is written for it. The unplated holes of the same boards are read as unplated.
+- KiCad reports `solder_mask_bridge` when one opening uncovers copper of another net, and when the
+  openings of two pads of different nets overlap: with 0.2 mm between two pads, it reports a margin of
+  0.1005 mm on each and not one of 0.1 mm. On the openly licensed boards we checked, the margins are
+  those of the source's own mask rule or pads, and the drawn openings are the source's own. We
+  change nothing there.
 
 ### What is left out
 
