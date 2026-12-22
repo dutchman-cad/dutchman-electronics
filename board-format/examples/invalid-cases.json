@@ -31,6 +31,8 @@
   {"name": "route-net-missing", "family": "nets", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/routes/r1/net", "value": {"state": "net", "id": "nope"}}]},
   {"name": "net-tied-to-itself", "family": "nets", "expect": "ref.cycle", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/nets/n_gnd/ties", "value": ["n_gnd"]}]},
   {"name": "net-class-missing", "family": "nets", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/nets/n_vcc/classes", "value": ["nope"]}]},
+  {"name": "pair-net-missing", "family": "differential_pairs", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/differential_pairs/dp1/negative", "value": "nope"}]},
+  {"name": "pair-of-one-net", "family": "differential_pairs", "expect": "id.duplicate", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/differential_pairs/dp1/negative", "value": "n_vcc"}]},
   {"name": "rule-without-selector", "family": "rules", "expect": "rule.selector", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/rules/r_clear/scope", "value": []}]},
   {"name": "rule-selector-names-no-net", "family": "rules", "expect": "rule.selector", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/rules/r_width/scope", "value": [{"type": "net", "id": "nope"}]}]},
   {"name": "rule-minimum-over-maximum", "family": "rules", "expect": "number.out_of_range", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/rules/r_width/constraint", "value": {"type": "track_width", "min": 2, "max": 1}}]},

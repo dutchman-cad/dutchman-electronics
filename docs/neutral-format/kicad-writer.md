@@ -40,7 +40,7 @@ Missing pad numbers become empty strings with an encode loss note. Pad shapes, h
 mask, and paste have [their own section](#pads-mask-and-holes). Process settings and other
 metadata remain covered by aggregate footprint and component loss notes. We reflect local
 coordinates for bottom placement and explicit mirrors; pad angles are absolute.
-We write no `.kicad_pro`. Unknown values receive no invented
+The project file has [its own section](#project-file). Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
 Without a supported stack, the two copper layer table entries are structural declarations only.
@@ -251,6 +251,8 @@ board itself are written with the [text and graphics](#text-and-graphics).
 | Neutral value | Written form | Board that shows it |
 |---|---|---|
 | A part that is not fitted | `(attr smd dnp)` | R2 of `k10-dnp`, and R3 of `k10-all-features` |
+| The same, with a hole in a pad | `(attr through_hole dnp)` | A part marked and saved by KiCad 10.0.9, run as a program |
+| The same, without pads | `(attr dnp)` | The same run: a part without a mounting kind |
 | A property | A `property` of that name with `hide yes` | The field `SECRET` of `k10-text-vars`, on both sides |
 | The variants of the board | `(variants (variant (name "LITE")))` after `setup` | `k10-dnp` and `k10-all-features` |
 | A variant that does not fit a part, or fits one that the board leaves out | `dnp yes` or `dnp no` in the footprint's `variant` | R1 and R2 of `k10-dnp` |
@@ -265,9 +267,6 @@ our boards: at the footprint's origin, on the Fab layer of its side, and 1.27 mm
 
 These stay outside the envelope, each with a note at its own path:
 
-- The do-not-populate mark on a part with a hole in a pad, or without pads. All our boards with
-  the mark show it beside `smd`, which would be wrong for such a part, so KiCad shows it as
-  fitted. Its variants are still written.
 - Properties named `Reference` or `Value`, because KiCad keeps the designator and the value
   there, and properties without a name.
 - A second variant of the same name, or one named `< Default >`, which is what KiCad calls the
@@ -337,3 +336,96 @@ sides and at 0, 90, and 30 degrees. Our reader draws no fabrication, courtyard, 
 layer by itself, so that test maps those layers to silkscreen while reading. We opened
 hand-made samples of the text, shape, and pad forms in KiCad 10.0.9: it read the positions, layers,
 holes, and copper areas we wrote. CI checks that it opens the converted boards.
+
+## Project file
+
+We write a `.kicad_pro` beside the board on request: `encode_project` returns its bytes
+and notes apart from the board's, and `dutchman-board write-kicad` takes
+`--project FILE`. KiCad takes a board's project from the file with the same stem.
+Budget and strict mode work as they do for the board. The command writes both files or neither.
+
+Our evidence is three CC0 files, each with a README. `fixtures/kicad/add_text_vars.py` wrote
+`k10-all-features.kicad_pro` and `k10-text-vars.kicad_pro`, and KiCad 10.0.8 showed the variables
+of the second one. KiCad 10.0.9 itself saved `k10-net-rules.kicad_pro`, with a different known
+number in every net class value and board minimum. We write these keys and no others:
+
+| Written key | From |
+|---|---|
+| `meta.filename` | The name of the project file |
+| `meta.version` | Always 3, as in all three files |
+| `text_variables` | The project's attributes, by name; left out when there are none |
+| `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it |
+| `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
+| `board.design_settings.rules` | `min_clearance` and `min_track_width`, each only when a rule for the whole board states it |
+
+KiCad resolves a `${NAME}` inside a value, so we keep it as it is. An attribute whose
+name is empty or holds `$`, `{`, `}`, `:`, or a control character gets a note,
+because no text could name it.
+
+### Net classes
+
+KiCad knows a class by its name, so the name takes the place of our ID. A class without a name
+goes by its ID. A class with an empty name, or with a name another class already has, is left
+out with a note, and so is the membership of its nets.
+
+KiCad gives every net the class `Default`. When the board has no class of that name we write
+none, and a note gives the values KiCad 10.0.9 then fills in: clearance 0.2, track width 0.2, via
+diameter 0.6, via drill 0.3, pair width 0.2, and pair gap 0.25 mm. When the board has a `Default`
+class that leaves a value out, KiCad leaves that value unset.
+
+We never write `netclass_patterns`. A pattern is a wildcard: `A?` would also catch the net `AB`.
+
+A net's classes are a set in the neutral document, without an order. We write a net in two
+classes with both names, sorted, and with a note, because KiCad chooses which class wins: with
+`Fast` and `USB` it took each value `Fast` states, whichever we wrote first. We leave `Default` out
+beside another class. KiCad adds it to every net anyway, but when we named it there, its values
+won over the other class. Nets with the same name are one net in KiCad and get the classes of
+all of them, with a note when these differ.
+
+### Board minimums
+
+A rule is a board minimum only when its scope is the whole board. A rule with another scope, an
+expression of another program, a length, or a differential pair keeps its note. So do the
+preferred and largest track width, a rule's priority, and rules that state different values for
+one minimum.
+
+A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
+the source allows, so we leave it out with a note.
+
+A minimum the board does not state is left out, and KiCad 10.0.9 then uses clearance 0, track
+width 0.2, via diameter 0.5, and through-hole drill 0.3 mm. The neutral format has no rule for the
+other minimums in the saved file, such as hole clearance and copper to board edge.
+
+KiCad 10.0.9 kept a minimum of 25 mm and replaced 25.1 mm with its own default. It kept a class
+value of 2000 mm and turned 3000 mm into a negative one. Larger values than 25 and 2000 mm are
+therefore left out with a note.
+
+### What is left out
+
+Each of these gets a `target.feature_dropped` note at its own path:
+
+- Every differential pair. The project file has no place for one: KiCad pairs nets by their names.
+- The attributes, source reference, and lock of a net class, and of a rule we write, and a rule's
+  name.
+- The project's ID and name. The note on the ID also covers the IDs of classes and rules.
+
+These notes replace the board's general notes on the project, net classes, rules, and
+differential pairs when both files are written.
+
+### What KiCad reports
+
+We made a pair of files by hand in the exact form we write, with the numbers of
+`project-rules.json` and one track of 0.14 mm for each net, and opened it in the published KiCad
+10.0.9 container. Lengths are in millimeters.
+
+| Net | Classes in the file | Classes KiCad reports | Clearance |
+|---|---|---|---|
+| `GND` | `Default` | `Default` | 0.2 |
+| `USB_P` and `USB_N` | `USB` | `USB`, then `Default` | 0.15 |
+| `/A*`, `D[0]`, and `A?` | `USB` | `USB`, then `Default` | 0.15 |
+| `SPARE`, `/AB`, `D0`, and `AB` | None | `Default` | 0.2 |
+| `BOTH` | `Fast` (clearance 0.31) and `USB` | `Fast`, `USB`, then `Default` | 0.31 |
+
+KiCad's design rule check reported every track against our minimum width of 0.15 mm.
+This was a check by hand. In CI, tests compare our keys and values with the saved file within
+0.001 mm, read the variables back with our reader, and require a note for each value left out.

@@ -163,18 +163,15 @@ pub(super) fn part(
         check(budget, output)?;
     }
     if component.fitted == Some(false) {
-        // Every part of our boards with the mark is a surface-mount part.
-        let surface =
-            !footprint.pads.is_empty() && footprint.pads.values().all(|p| p.drills.is_empty());
-        if surface {
-            output.push_str("(attr smd dnp)\n");
+        // The words KiCad 10.0.9 itself saves for a part of each kind.
+        let kind = if footprint.pads.is_empty() {
+            ""
+        } else if footprint.pads.values().all(|p| p.drills.is_empty()) {
+            "smd "
         } else {
-            dropped(
-                notes,
-                &format!("{path}/fitted"),
-                "The do-not-populate mark is written only on a part with surface pads alone",
-            );
-        }
+            "through_hole "
+        };
+        output.push_str(&format!("(attr {kind}dnp)\n"));
     }
     Ok(())
 }

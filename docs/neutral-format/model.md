@@ -190,7 +190,8 @@ types. Flattening any of them to artwork is a named degradation.
 
 Nets are ID-bearing records with names, aliases, optional pin membership, net ties,
 and class memberships. Unconnected and unknown are distinct. Pad and via nets are
-first-class, not inferred from touching copper. Netclasses carry defaults; rules
+first-class, not inferred from touching copper. A differential pair has its own record that
+names its positive and negative net by ID; we never infer a pair from net names. Netclasses carry defaults; rules
 carry selectors, scope, priority, and typed constraints for clearance, track width,
 via size/drill/span, differential pair membership/gap/width/length/skew, and length
 constraints. Preserve unsupported rule expressions as named source data with a note.

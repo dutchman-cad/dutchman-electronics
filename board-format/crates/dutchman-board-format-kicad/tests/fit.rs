@@ -56,16 +56,23 @@ fn noted(encoded: &Encoded, path: &str) -> bool {
 }
 
 #[test]
-fn the_mark_is_written_only_on_surface_mount_parts() {
+fn the_mark_is_written_on_every_kind_of_part() {
     let (text, encoded) = written(&document(json!({"fitted": false}), json!([]), json!({})));
     assert_eq!(text.matches("(attr smd dnp)").count(), 1);
     assert!(!noted(&encoded, "/boards/b/components/c/fitted"));
 
     let drills = json!([{"id": "d", "profile": {"type": "round", "diameter": 0.4},
         "plating": "plated", "span": {"type": "through"}}]);
-    let (text, encoded) = written(&document(json!({"fitted": false}), drills, json!({})));
-    assert!(!text.contains("(attr"));
-    assert!(noted(&encoded, "/boards/b/components/c/fitted"));
+    let mut drilled = document(json!({"fitted": false}), drills, json!({}));
+    let (text, encoded) = written(&drilled);
+    assert_eq!(text.matches("(attr through_hole dnp)").count(), 1);
+    assert!(!noted(&encoded, "/boards/b/components/c/fitted"));
+
+    let board = drilled.boards.get_mut("b").unwrap();
+    board.footprints.get_mut("f").unwrap().pads.clear();
+    let (text, encoded) = written(&drilled);
+    assert_eq!(text.matches("(attr dnp)").count(), 1);
+    assert!(!noted(&encoded, "/boards/b/components/c/fitted"));
 
     for component in [json!({"fitted": true}), json!({})] {
         let (text, _) = written(&document(component, json!([]), json!({})));

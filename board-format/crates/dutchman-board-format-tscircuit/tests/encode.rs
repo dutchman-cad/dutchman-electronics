@@ -143,7 +143,7 @@ fn unwritten_net_and_text_fields_have_loss_notes() {
     }
 }
 #[test]
-fn absent_pad_number_makes_no_port() {
+fn absent_pad_number_still_makes_a_port() {
     let budget = Budget::default();
     let mut document = dutchman_board_format_neutral::decode(
         include_bytes!("../../../examples/valid/tscircuit-connectivity.json"),
@@ -176,8 +176,8 @@ fn absent_pad_number_makes_no_port() {
         .get_mut("p")
         .unwrap()
         .number = None;
-    // The pad stays, but no port name is made up for it.
-    assert_eq!(ports(&document), (1, true));
+    // The port keeps the pad's net; a note says that its name is generated.
+    assert_eq!(ports(&document), (2, true));
 }
 
 #[test]
