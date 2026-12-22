@@ -182,7 +182,7 @@ fn absent_pad_number_makes_no_port() {
 
 #[test]
 fn a_schematic_is_reported_as_left_out() {
-    let doc: Document = serde_json::from_str(include_str!(
+    let doc: dutchman_board_model::Document = serde_json::from_str(include_str!(
         "../../../examples/valid/schematic-two-resistors.json"
     ))
     .unwrap();
