@@ -315,6 +315,68 @@ class ComparisonTests(unittest.TestCase):
         found = self.results(board, elements)
         self.assertEqual((found['drills'], found['pads']), ('wrong', 'wrong'))
 
+    def test_a_pad_of_separate_pieces(self):
+        # A square of 1 mm and, 1 mm to its right, a square of 2 mm.
+        board = source()
+        shapes = [corners(4.5, 9.5, 5.5, 10.5), corners(6.5, 9, 8.5, 11)]
+        board['board']['copper'][1] = {'PolygonPad': {
+            'number': '1', 'net': 'GND', 'inner': [], 'layer': 1, 'at': {'x': 5.0, 'y': 10.0},
+            'shapes': [lines(s) for s in shapes], 'bottom': None, 'plated': False,
+            'owner': 'R1', 'hole': None}}
+
+        def pieces(*outlines):
+            elements = written()
+            first = by_type(elements, 'pcb_smtpad')
+            elements.remove(first)
+            for i, outline in enumerate(outlines):
+                elements.append({
+                    'type': 'pcb_smtpad', 'pcb_smtpad_id': f'1/{i}', 'shape': 'polygon',
+                    'points': points(outline), 'layer': 'top',
+                    **{k: first[k] for k in ('pcb_component_id', 'pcb_port_id', 'port_hints')}})
+            return elements
+        layers = PAD + '/padstack/layers'
+        self.assertEqual(self.results(board, pieces(*shapes), layers)['pads'], 'noted')
+        self.assertEqual(self.results(board, pieces(*shapes), layers)['nets'], 'right')
+        for paths in ((), (PAD,), (layers + '/layer-1',)):
+            self.assertEqual(self.results(board, pieces(*shapes), *paths)['pads'], 'wrong')
+        # A piece is missing, or is not on the net, or is larger.
+        self.assertEqual(self.results(board, pieces(shapes[0]), layers)['pads'], 'wrong')
+        self.assertEqual(self.results(board, pieces(shapes[1]), layers)['pads'], 'wrong')
+        elements = pieces(*shapes)
+        del elements[-1]['pcb_port_id']
+        found = self.results(board, elements, layers)
+        self.assertEqual((found['pads'], found['nets']), ('wrong', 'wrong'))
+        larger = corners(6.5, 9, 8.51, 11)
+        self.assertEqual(self.results(board, pieces(shapes[0], larger), layers)['pads'], 'wrong')
+
+    def test_a_gap_in_a_pad(self):
+        # Two U shapes around a gap of 1 x 2 mm, 3 x 4 mm outside.
+        left = [(4, 8), (5.5, 8), (5.5, 9), (5, 9), (5, 11), (5.5, 11), (5.5, 12), (4, 12)]
+        right = [(11 - x, y) for x, y in left]
+        whole = corners(4, 8, 7, 12)
+        # From the right side straight to the gap, around it clockwise, and back.
+        cut = [whole[0], whole[1], (7, 11), (6, 11), (6, 9), (5, 9), (5, 11), (6, 11), (7, 11),
+               whole[2], whole[3]]
+        self.assertTrue(check.same_shape([left, right], [cut]))
+        self.assertAlmostEqual(check.area_of([cut]), 10, delta=0.001)
+        self.assertFalse(check.same_shape([left, right], [whole]))
+        self.assertFalse(check.same_shape([left], [cut]))
+
+    def test_the_wall_of_a_plated_hole_without_copper(self):
+        board, elements = source(), written()
+        board['board']['copper'][2] = {'PolygonPad': {
+            'number': '2', 'net': 'GND', 'inner': [], 'layer': 3, 'at': {'x': 8.0, 'y': 10.0},
+            'shapes': [], 'bottom': None, 'plated': True, 'owner': 'R1',
+            'hole': {'Round': {'diameter': 0.8}}}}
+        by_type(elements, 'pcb_plated_hole').update(
+            shape='circle', outer_diameter=0.8, hole_diameter=0.8)
+        path = '/boards/board/components/component-0/pads/pad-2'
+        self.assertEqual(self.results(board, elements, path + '/padstack/layers')['pads'], 'noted')
+        for paths in ((), (path,)):
+            self.assertEqual(self.results(board, elements, *paths)['pads'], 'wrong')
+        by_type(elements, 'pcb_plated_hole')['outer_diameter'] = 1.2
+        self.assertEqual(self.results(board, elements, path + '/padstack/layers')['pads'], 'wrong')
+
     def test_what_we_do_not_know_breaks_the_check(self):
         for kind, fields in [('pcb_smtpad', {'shape': 'star'}),
                              ('pcb_hole', {'hole_shape': 'oval'}),

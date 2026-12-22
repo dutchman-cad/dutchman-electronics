@@ -33,8 +33,8 @@ so much of what a design file holds is not there to be kept.
 | Copper shapes | Kept on every layer. Holes join the edge through zero-width bridges. Our KiCad reader does not read the net back | Kept on every layer, with exact holes and the net |
 | Vias | Through, blind, and buried | The same |
 | Unplated round holes and slots | Each is a pad of the hole's own size, without copper | Each is a `pcb_hole`, which our reader gives back as a cutout |
-| Plated holes that no via and no pad takes | **Left out, with a note at each.** The copper around them is kept | **The same** |
-| Surface pads of parts | Kept with number, net, and outline | One contour of straight edges is kept. A pad with rounded corners gets a note |
+| Plated holes that no via and no pad takes | **Left out, with a note at each.** The copper around them is kept | Each is a plated hole with a pad of the hole's own size, with a note. The copper around them is kept. **A square one is left out, with a note** |
+| Surface pads of parts | Kept with number, net, and outline | Kept with number, net, and outline. The arcs of a drawn pad become chords, with a note |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
 | Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
 | Silkscreen | Kept as filled shapes | Upright filled rectangles and whole circles can be kept. Every drawing gets a note |
@@ -44,11 +44,17 @@ so much of what a design file holds is not there to be kept.
 
 A drill file gives a hole and its plating, not the pad around it. That pad is only a shape on a
 copper layer, and we do not guess which shape belongs to which hole. So the neutral document says
-that the hole has no copper of its own. Neither writer has a form for that: none of our KiCad
-boards has a plated hole without copper, and Circuit JSON gives a plated hole a pad. The hole is
-left out, and a note names it.
+that the hole has no copper of its own.
 
-| Set | Plated holes left out |
+In Circuit JSON a plated hole has a pad. We write one that is exactly as wide as the hole, so it is
+only the wall. That needs no guess about the shapes around it, and the hole is not missing from the
+board. A note at the pad's `padstack/layers` says so. A square hole has no form there and is left
+out.
+
+None of our KiCad boards has a plated hole without copper, so there the hole is left out, and a note
+names it.
+
+| Set | Plated holes without a pad |
 |---|---|
 | `altium-all-features` | All 62: 59 round, two slots, and one square. Altium's drill files do not say which holes are vias |
 | `kicad-all-features` and `kicad-all-features-plain` | The three 0.8 mm component holes |

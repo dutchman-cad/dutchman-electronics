@@ -175,16 +175,17 @@ fn one_straight_contour_is_a_polygon_pad() {
     near(&pad["hole_diameter"], 0.3);
     corners(&pad["pad_outline"], &[(-1.0, 0.0), (1.0, 0.0), (0.0, 2.0)]);
 
-    // Two contours have no such element.
+    // The same contour twice is the same copper.
     let (elements, notes) = written(|board| {
         let mut shape = triangle();
         let one = shape["operations"][0].clone();
         shape["operations"].as_array_mut().unwrap().push(one);
         board["footprints"]["fp"]["pads"]["p"]["padstack"]["layers"]["top"]["shape"] = shape;
     });
-    assert!(element(&elements, "pcb_smtpad_id", SURFACE).is_none());
+    let pad = element(&elements, "pcb_smtpad_id", SURFACE).unwrap();
+    corners(&pad["points"], &[(-12.0, 0.0), (-10.0, 0.0), (-11.0, 2.0)]);
     let path = "/boards/b/components/c/pads/p";
-    assert!(noted(&notes, "target.feature_dropped", path));
+    assert!(!noted(&notes, "target.feature_dropped", path));
 }
 
 /// Two arcs of 180 degrees around (3, 6) with radius 2, or only the first.

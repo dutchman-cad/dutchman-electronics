@@ -10,6 +10,7 @@ mod fit;
 mod growth;
 mod joined;
 mod mask;
+mod pieces;
 mod plated;
 mod ports;
 mod reach;
@@ -291,7 +292,9 @@ fn pads(
                 _ => None,
             })
             .collect();
-        if ls.is_empty() {
+        // A plated hole without copper still has its wall.
+        let walled = ls.is_empty() && plated::without_copper(copper, &p.padstack);
+        if ls.is_empty() && !(walled && drill(&p.drills).is_some()) {
             loss(notes, &path);
             continue;
         }
@@ -344,33 +347,47 @@ fn pads(
             }
             surface::sort(&mut faces);
             let masks = mask::surface(copper.board, &p.padstack, &path, notes);
-            let mut count = 0usize;
+            let (mut count, mut layers, mut chords) = (0usize, 0usize, None);
             for face in &faces {
-                let Some(mut e) = surface::copper(face, on_board) else {
+                let limits = (&mut *growth, &mut *work);
+                let told = (path.as_str(), &mut *notes);
+                let Some(written) = surface::copper(face, on_board, told, limits)? else {
                     loss(notes, &format!("{path}/padstack/layers/{}", face.id));
                     continue;
                 };
-                mask::on_face(&masks, face.local, &mut e, &path, notes);
-                let id = surface::id(&element, face.layer, count == 0);
-                count += 1;
-                if let Some(m) = e.as_object_mut() {
-                    m.insert("pcb_smtpad_id".into(), json!(id));
-                    m.insert("layer".into(), json!(face.layer));
-                    m.insert("pcb_component_id".into(), json!(owner));
-                    if let Some(number) = &p.number {
-                        m.insert("port_hints".into(), json!([number]));
+                // One note says that the pad has chords, on however many layers.
+                chords = chords.or(written.chords);
+                for (piece, mut e) in written.elements.into_iter().enumerate() {
+                    // Every piece has the mask and paste of its face. The first one says what of
+                    // them is lost.
+                    let mut again = Vec::new();
+                    let told = if piece == 0 { &mut *notes } else { &mut again };
+                    mask::on_face(&masks, face.local, &mut e, &path, told);
+                    let id = surface::id(&element, face.layer, layers == 0, piece);
+                    count += 1;
+                    let drawn = e.get("shape") == Some(&json!("polygon"));
+                    if let Some(m) = e.as_object_mut() {
+                        m.insert("pcb_smtpad_id".into(), json!(id));
+                        m.insert("layer".into(), json!(face.layer));
+                        m.insert("pcb_component_id".into(), json!(owner));
+                        if let Some(number) = &p.number {
+                            m.insert("port_hints".into(), json!([number]));
+                        }
+                        // A polygon has absolute coordinates; the schema has no center fields.
+                        if !drawn {
+                            m.insert("x".into(), json!(pos.x));
+                            m.insert("y".into(), json!(pos.y));
+                        }
                     }
-                    // A polygon has absolute coordinates; the schema has no center fields.
-                    if corners(face.shape).is_none() {
-                        m.insert("x".into(), json!(pos.x));
-                        m.insert("y".into(), json!(pos.y));
-                    }
+                    let paste = surface::paste(copper.board, &p.padstack, face, &e, &path, told);
+                    out.push(e);
+                    out.extend(paste);
                 }
-                let paste = surface::paste(copper.board, &p.padstack, face, &e, &path, notes);
-                out.push(e);
-                out.extend(paste);
+                layers += 1;
+                growth.elements(out)?;
             }
-            surface::split(count, bare, &path, notes);
+            notes.extend(chords);
+            surface::split((count, layers), bare, &path, notes);
             if count == 0 {
                 // The hole is there, but a hole has no number.
                 if !bare {
@@ -422,11 +439,17 @@ fn pads(
         let stack = (&p.padstack, net);
         let joined = planes.layers(copper, stack, (pos, bottom), work)?;
         joined::note(&joined, &path, notes);
-        let layers = copper.through(&p.padstack, bottom, &joined);
+        let layers = if walled {
+            plated::wall_layers(copper, bottom, &joined, &path, notes)
+        } else {
+            copper.through(&p.padstack, bottom, &joined)
+        };
         let before = notes.len();
         copper.unheld(&p.padstack, &written.shape, &layers, bottom, &path, notes);
         plated::explain(&written.why, &path, notes, before);
-        copper.assumed(&p.padstack, &path, notes);
+        if !walled {
+            copper.assumed(&p.padstack, &path, notes);
+        }
         mask::through_pad(copper.board, &p.padstack, &mut e, &path, notes);
         if let Some(m) = e.as_object_mut() {
             m.insert("pcb_plated_hole_id".into(), json!(element));
@@ -545,14 +568,23 @@ fn connectivity(
                 .get("layers")
                 .cloned()
                 .unwrap_or_else(|| json!([element.get("layer")]));
-            // A surface pad has one more element for each further copper layer.
+            // A surface pad has one element for each piece of its copper on each layer.
+            let own = element.get("layer").cloned();
             let surface = element.get("type") == Some(&json!("pcb_smtpad"));
-            if surface && pad.padstack.layers.len() > 1 {
-                for layer in ["top", "bottom"].into_iter().chain(areas::INNER) {
-                    let id = surface::id(&pad_id, layer, false);
-                    let more = pads.get(&id).and_then(|i| out.get_mut(*i));
-                    if let (Some(more), Some(layers)) = (more, layers.as_array_mut()) {
-                        more["pcb_port_id"] = json!(port_id);
+            for layer in ["top", "bottom"].into_iter().chain(areas::INNER) {
+                let first = own == Some(json!(layer));
+                if !surface || !(first || pad.padstack.layers.len() > 1) {
+                    continue;
+                }
+                for piece in 0usize.. {
+                    let id = surface::id(&pad_id, layer, first, piece);
+                    let Some(more) = pads.get(&id).and_then(|i| out.get_mut(*i)) else {
+                        break;
+                    };
+                    more["pcb_port_id"] = json!(port_id);
+                    if piece > 0 {
+                        growth.add(&port_id)?;
+                    } else if let (false, Some(layers)) = (first, layers.as_array_mut()) {
                         layers.push(json!(layer));
                     }
                 }

@@ -1,5 +1,5 @@
 //! Pads that are only a hole, as a Gerber set's drill files give them: the neutral document says
-//! that they have no copper, and each writer keeps an unplated one.
+//! that they have no copper. Each writer keeps an unplated one, and Circuit JSON a plated one too.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -101,7 +101,7 @@ fn a_hole_without_copper_has_none_on_any_layer() {
 }
 
 #[test]
-fn both_writers_keep_an_unplated_hole_and_name_a_plated_one() {
+fn both_writers_keep_an_unplated_hole_and_circuit_json_a_plated_one() {
     let budget = Budget::default();
     for plated in [false, true] {
         let doc = board_neutral::convert(&board(plated), &[]).unwrap();
@@ -121,6 +121,23 @@ fn both_writers_keep_an_unplated_hole_and_name_a_plated_one() {
                 assert!((hole[key].as_f64().unwrap() - value).abs() < 0.001, "{key}");
             }
         }
-        assert_eq!(left_out(&circuit.notes), plated);
+        // A plated hole is a pad as wide as the hole: its wall, without a ring.
+        let walls: Vec<_> = elements
+            .iter()
+            .filter(|e| e["type"] == "pcb_plated_hole")
+            .collect();
+        assert_eq!(walls.len(), usize::from(plated));
+        for wall in walls {
+            for (key, value) in [
+                ("x", 4.0),
+                ("y", 6.0),
+                ("hole_diameter", 1.0),
+                ("outer_diameter", 1.0),
+            ] {
+                assert!((wall[key].as_f64().unwrap() - value).abs() < 0.001, "{key}");
+            }
+            assert_eq!(wall["layers"], serde_json::json!(["top", "bottom"]));
+        }
+        assert!(!left_out(&circuit.notes));
     }
 }

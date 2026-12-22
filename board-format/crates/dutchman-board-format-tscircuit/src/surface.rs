@@ -1,8 +1,9 @@
 //! Pads without a hole and their solder paste. A `pcb_smtpad` lies on one layer, so a pad with
 //! copper on several layers is several of them. The paste is a `pcb_solder_paste` with the fields
 //! that tscircuit gives it in our board `feature-sweep`.
-use super::{areas::Copper, corners, loss};
-use dutchman_board_core::{Note, Stage};
+use super::growth::Growth;
+use super::{areas::Copper, loss, pieces};
+use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
@@ -30,17 +31,60 @@ pub(super) fn sort(faces: &mut [Face]) {
     faces.sort_by_key(|face| rank(face.layer));
 }
 
-/// The ID of the pad's element on a layer. The first element has the pad's own ID.
-pub(super) fn id(pad: &str, layer: &str, first: bool) -> String {
-    if first {
-        pad.to_string()
-    } else {
-        format!("{pad}/{layer}")
+/// The ID of the pad's element for one piece of its copper on a layer. On the first layer the first
+/// piece has the pad's own ID.
+pub(super) fn id(pad: &str, layer: &str, first: bool, piece: usize) -> String {
+    match (first, piece) {
+        (true, 0) => pad.to_string(),
+        (false, 0) => format!("{pad}/{layer}"),
+        _ => format!("{pad}/{layer}/{piece}"),
     }
 }
 
-/// The copper of one face. `None` for a shape outside the envelope.
-pub(super) fn copper(face: &Face, on_board: impl Fn(&Point) -> Point) -> Option<Value> {
+/// The elements for the copper of one face, one for each piece.
+pub(super) struct Written {
+    pub(super) elements: Vec<Value>,
+    /// Says that arcs became chords.
+    pub(super) chords: Option<Note>,
+}
+
+/// The copper of one face. `None` for a shape outside the envelope. A gap that is joined to the
+/// edge gets its note here.
+pub(super) fn copper(
+    face: &Face,
+    on_board: impl Fn(&Point) -> Point,
+    (path, notes): (&str, &mut Vec<Note>),
+    limits: (&mut Growth, &mut WorkMeter),
+) -> Result<Option<Written>, Refusal> {
+    if let Some(element) = plain(face) {
+        return Ok(Some(Written {
+            elements: vec![element],
+            chords: None,
+        }));
+    }
+    let Some(drawing) = pieces::drawing(face.shape, path, notes, limits)? else {
+        return Ok(None);
+    };
+    if drawing.cut {
+        let message = "A polygon pad of Circuit JSON has no holes, so a cut without width joins \
+                       the gap in this copper to its edge; the copper is the same";
+        notes.push(
+            Note::new("target.intent_flattened", Stage::Encode, message)
+                .with_path(format!("{path}/padstack/layers/{}", face.id)),
+        );
+    }
+    let polygon = |points: &Vec<Point>| {
+        let points: Vec<_> = points.iter().map(&on_board).collect();
+        json!({"type":"pcb_smtpad","shape":"polygon","points":points})
+    };
+    Ok(Some(Written {
+        elements: drawing.pieces.iter().map(polygon).collect(),
+        chords: drawing.chords,
+    }))
+}
+
+/// The element for a shape that has fields of its own.
+fn plain(face: &Face) -> Option<Value> {
     let angle = face.angle;
     Some(match face.shape {
         Shape::Circle { diameter } => {
@@ -63,10 +107,7 @@ pub(super) fn copper(face: &Face, on_board: impl Fn(&Point) -> Point) -> Option<
         Shape::Oval { width, height } => {
             json!({"type":"pcb_smtpad","shape":"rotated_pill","width":width,"height":height,"radius":width.min(*height)/2.0,"ccw_rotation":angle})
         }
-        other => {
-            let points: Vec<_> = corners(other)?.iter().map(on_board).collect();
-            json!({"type":"pcb_smtpad","shape":"polygon","points":points})
-        }
+        _ => return None,
     })
 }
 
@@ -190,19 +231,33 @@ pub(super) fn unheld(
     }
 }
 
-/// Says that one pad became several elements. `drilled` is for a pad with an unplated hole.
-pub(super) fn split(count: usize, drilled: bool, path: &str, notes: &mut Vec<Note>) {
+/// Says that one pad became several elements, `count` on so many layers. `drilled` is for a pad
+/// with an unplated hole.
+pub(super) fn split(
+    (count, layers): (usize, usize),
+    drilled: bool,
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
     if count > 1 {
         let hole = if drilled {
             "an unplated hole"
         } else {
             "no hole"
         };
+        let copper = if count == layers {
+            format!("copper on {count} layers")
+        } else {
+            let plural = if layers == 1 { "" } else { "s" };
+            format!("{count} separate pieces of copper on {layers} layer{plural}")
+        };
         notes.push(
             Note::new(
                 "target.intent_flattened",
                 Stage::Encode,
-                format!("The pad has copper on {count} layers and {hole}, so it becomes {count} pads that share a port"),
+                format!(
+                    "The pad has {copper} and {hole}, so it becomes {count} pads that share a port"
+                ),
             )
             .with_path(format!("{path}/padstack/layers")),
         );

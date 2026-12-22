@@ -60,6 +60,7 @@ read a note narrowly:
 | One copper layer of a pad is missing | The same, or one at that layer of its padstack |
 | One layer of a plated pad has another shape or size: such a pad has one for all layers | One at that same layer of its padstack. It explains no other layer |
 | A net is unknown in the source and absent in the file | One at the net of that pad, via, or area |
+| A surface pad became several pads, one for each piece of its copper. Together they must be exactly that copper, each with the part, the number, and the net of the pad | One at its `padstack/layers` |
 | A pad or via lists a layer where it has no ring | One at its `padstack/layers`. It never explains a layer that is left out |
 | The part or the number of a pad | One at its `owner` or `number` |
 | Text on copper became plain areas | One at the text |

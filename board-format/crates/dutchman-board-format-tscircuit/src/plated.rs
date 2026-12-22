@@ -1,18 +1,17 @@
 //! Plated pads, from the vendored `pcb_plated_hole.ts`. An element has one shape for all layers. A
 //! pad that no element holds still keeps its hole: we write the copper that is right on the most
 //! layers, or only the wall of the hole, and a note at each layer that differs.
-use super::areas::odd_quarter;
+use super::areas::{odd_quarter, Copper};
 use super::growth::Growth;
+use super::pieces::{self, NO_AREA};
 use super::reach::from_line;
 use super::shapes::{paths, sampled, ROUGH};
-use super::{contour_points, corners, full_circle, one_turn, rounded, union, SAME_POINT};
-use dutchman_board_core::{BudgetExceeded, Note, Refusal, RefusalKind, WorkMeter};
+use super::union::{self, Step};
+use super::{corners, full_circle, one_turn, rounded, SAME_POINT};
+use dutchman_board_core::{BudgetExceeded, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-
-/// Square millimeters: a contour around less than this holds no copper.
-const NO_AREA: f64 = 1e-9;
 
 /// How a pad lies on the board.
 pub(super) struct Spot<'f> {
@@ -222,27 +221,23 @@ fn outline(
         whole = operations.iter().all(|o| o.region.holes.is_empty());
     }
     let mut contours = Vec::new();
-    for mut contour in paths(shape) {
-        if let Some((center, radius)) = full_circle(&contour) {
-            contour = vec![CurveUse::new(Curve::Arc {
-                center,
-                radius,
-                start_angle: 0.0,
-                sweep: 360.0,
-            })];
-        }
-        match contour_points(&contour, path, notes, work, growth) {
-            Ok(Some(points)) => contours.push(points),
-            Ok(None) => return Ok(None),
-            // Too many chords for one pad: the hole is written without this copper.
-            Err(e) if e.kind == RefusalKind::Unsupported => return Ok(None),
-            Err(e) => return Err(e),
-        }
+    for contour in paths(shape) {
+        let limits = (&mut *growth, &mut *work);
+        // Without this copper the hole is still written.
+        let Some(points) = pieces::contour(&contour, path, notes, limits)? else {
+            return Ok(None);
+        };
+        contours.push(points);
     }
     if contours.len() < 2 {
         return Ok(contours.pop().map(|points| (points, whole)));
     }
-    let Some(loops) = union::loops(&contours, work)? else {
+    let step = |points| Step {
+        adds: true,
+        contours: vec![points],
+    };
+    let steps: Vec<Step> = contours.into_iter().map(step).collect();
+    let Some(loops) = union::loops(&steps, work)? else {
         return Ok(None);
     };
     let real: Vec<Vec<Point>> = loops
@@ -266,7 +261,7 @@ fn hold<'s>(
     (source, count): (&'s Shape, usize),
     profile: &DrillProfile,
     spot: &Spot,
-    path: &str,
+    (path, notes): (&str, &mut Vec<Note>),
     (growth, work): (&mut Growth, &mut WorkMeter),
 ) -> Result<Option<Held<'s>>, Refusal> {
     if let Some(element) = plain(source, profile, spot) {
@@ -280,8 +275,11 @@ fn hold<'s>(
             notes: Vec::new(),
         }));
     }
-    let mut notes = Vec::new();
-    let Some((points, exact)) = outline(source, path, &mut notes, (growth, work))? else {
+    // The notes of the arcs go on the list only to be counted.
+    let before = notes.len();
+    let found = outline(source, path, notes, (growth, work))?;
+    let mut notes = notes.split_off(before);
+    let Some((points, exact)) = found else {
         return Ok(None);
     };
     // One note says that the pad has chords, however many arcs it has.
@@ -378,7 +376,8 @@ pub(super) fn pad(
     let mut held = Vec::new();
     for (shape, ids) in &groups {
         let limits = (&mut *growth, &mut *work);
-        held.extend(hold((*shape, ids.len()), profile, spot, path, limits)?);
+        let told = (path, &mut *notes);
+        held.extend(hold((*shape, ids.len()), profile, spot, told, limits)?);
     }
     // Copper that is right somewhere comes first, then what is right on more layers, then the
     // smaller one.
@@ -422,6 +421,31 @@ pub(super) fn pad(
         shape,
         why: ids.collect(),
     }))
+}
+
+/// Whether the pad says of every copper layer it names that it has no copper there.
+pub(super) fn without_copper(copper: &Copper, stack: &Padstack) -> bool {
+    let stated = stack.layers.iter().filter(|(id, _)| copper.is_copper(id));
+    let mut shapes = stated.map(|(_, drawn)| drawn).peekable();
+    shapes.peek().is_some() && shapes.all(|drawn| *drawn == LayerShape::NoCopper)
+}
+
+/// The layers of a pad that is only the wall of its hole: both outer ones, where the hole opens,
+/// and the inner ones where copper of its net joins it.
+pub(super) fn wall_layers(
+    copper: &Copper,
+    bottom: bool,
+    joined: &[&str],
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Vec<&'static str> {
+    let message = "The source gives this plated hole no copper of its own, so it is written with \
+                   its wall only: a pad as wide as the hole";
+    notes.push(
+        Note::new("target.intent_flattened", Stage::Encode, message)
+            .with_path(format!("{path}/padstack/layers")),
+    );
+    copper.through(&Padstack::default(), bottom, joined)
 }
 
 /// Gives the notes about single layers, from `before` on, their own words.

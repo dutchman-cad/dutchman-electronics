@@ -1387,7 +1387,8 @@ impl Trip {
 
     /// A hole without copper, as a Gerber set's drill files or an IPC-2581 file give it. An
     /// unplated one comes back from KiCad as a pad of the hole's own size, and from Circuit JSON
-    /// as a cutout, which `check_board` compares. Neither writer has a place for a plated one.
+    /// as a cutout, which `check_board` compares. A plated one comes back from Circuit JSON as a
+    /// pad of the hole's own size, unless it is square. KiCad has no place for it.
     fn bare_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let (CopperItem::PolygonPad {
             net,
@@ -1409,30 +1410,151 @@ impl Trip {
         let unplated = self.unplated_opening(item).is_some();
         let owner = self.owner_name(i, item);
         let size = Self::hole_size(*hole);
-        let found = match self.target {
-            Target::Circuit => unplated,
-            Target::Kicad => take(left, |b| {
+        let circuit = self.target == Target::Circuit;
+        let walled = circuit && *plated && size.is_some();
+        let path = self.pad_path(i, item);
+        let number = item.pad_number().filter(|_| circuit);
+        let written = *plated == circuit && {
+            take(left, |b| {
                 matches!(b, CopperItem::Pad {
-                    number: None, net: n, layer: l, at: p, shape: PadShape::Round | PadShape::Oval,
-                    size_x, size_y, rotation_deg, hole: h, plated: false, owner: o, ..
-                } if !*plated
+                    net: n, layer: l, at: p, shape: PadShape::Round | PadShape::Oval,
+                    size_x, size_y, rotation_deg, hole: h, plated: metal, owner: o, ..
+                } if metal == plated
+                    && (b.pad_number() == number || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && self.on_all_copper(*l)
                     && close(*p, *at)
                     && size.is_some_and(|(x, y, _)| near(*size_x, x) && near(*size_y, y))
                     && same_hole(Some(*hole), 0.0, *h, *rotation_deg)
                     && o.as_deref() == Some(owner.as_str()))
-            }),
+            })
         };
-        self.settle(found, unplated, &self.pad_path(i, item), item);
+        let found = written || (circuit && unplated);
+        self.settle(found, unplated || walled, &path, item);
+        assert!(
+            !walled || self.flattened(&format!("{path}/padstack/layers")),
+            "{}: nothing says that {path} is only a wall",
+            self.label
+        );
         if found {
             self.check_number(i, item);
         }
     }
 
+    /// Whether the writer says that it wrote something at this path in a simpler form.
+    fn flattened(&self, path: &str) -> bool {
+        let mut notes = self.notes.iter();
+        notes
+            .any(|n| n.code == "target.intent_flattened" && n.field_paths.iter().any(|p| p == path))
+    }
+
+    /// Whether the copper of a drawn surface pad came back as polygons, one for each piece of it.
+    /// Then notes say that arcs became chords, and that there are several pieces.
+    fn kept_pieces(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) -> bool {
+        const STEPS: u32 = 48;
+        let CopperItem::PolygonPad {
+            number,
+            net,
+            layer,
+            shapes,
+            hole: None,
+            ..
+        } = item
+        else {
+            return false;
+        };
+        let owner = self.owner_name(i, item);
+        let corners = |c: &Contour| -> Option<Vec<Point>> {
+            let start = |s: &Segment| match s {
+                Segment::Line { from, .. } => Some(*from),
+                Segment::Arc { .. } => None,
+            };
+            c.segments.iter().map(start).collect()
+        };
+        let mut pieces: Vec<Vec<Point>> = Vec::new();
+        left.retain(|b| {
+            let CopperItem::PolygonPad {
+                number: name,
+                net: n,
+                layer: l,
+                shapes: drawn,
+                hole: None,
+                owner: o,
+                ..
+            } = b
+            else {
+                return true;
+            };
+            let own = (name == number || (number.is_none() && net.is_some()))
+                && n == net
+                && self.on_layer(*layer, *l)
+                && o.as_deref() == Some(owner.as_str());
+            let points = match drawn.as_slice() {
+                [only] if own => corners(only),
+                _ => None,
+            };
+            // A cut to a gap crosses the copper, so only its ends lie on the edge.
+            match points.filter(|points| points.iter().all(|p| on_edge(*p, shapes))) {
+                Some(points) => pieces.push(points),
+                None => return true,
+            }
+            false
+        });
+        if pieces.is_empty() {
+            return false;
+        }
+        let holds = |p: Point, points: &[Point]| {
+            let next = points.iter().cycle().skip(1);
+            let crossed = points.iter().zip(next).filter(|(a, b)| {
+                (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+            });
+            crossed.count() % 2 == 1
+        };
+        let source: Vec<Vec<Point>> = shapes.iter().map(samples).collect();
+        let all = || source.iter().flatten();
+        let low = |v: fn(&Point) -> f64| all().map(v).fold(f64::MAX, f64::min);
+        let high = |v: fn(&Point) -> f64| all().map(v).fold(f64::MIN, f64::max);
+        let (x0, x1) = (low(|p| p.x), high(|p| p.x));
+        let (y0, y1) = (low(|p| p.y), high(|p| p.y));
+        let path = self.pad_path(i, item);
+        for step in 0..STEPS * STEPS {
+            let part = |k: u32| (f64::from(k) + 0.5) / f64::from(STEPS);
+            let p = Point {
+                x: x0 + (x1 - x0) * part(step % STEPS),
+                y: y0 + (y1 - y0) * part(step / STEPS),
+            };
+            // The samples of a whole circle lie up to 0.02 of its radius beside it.
+            let near_edge = |c: &Contour| c.segments.iter().any(|s| to_segment(p, s) < 0.05);
+            if shapes.iter().any(near_edge) {
+                continue;
+            }
+            assert_eq!(
+                source.iter().any(|c| holds(p, c)),
+                pieces.iter().any(|c| holds(p, c)),
+                "{}: {path}: copper at {p:?}",
+                self.label
+            );
+        }
+        let arc = |s: &Segment| matches!(s, Segment::Arc { .. });
+        let arcs = shapes.iter().any(|c| c.segments.iter().any(arc));
+        assert!(
+            !arcs || self.approximated.contains(&path),
+            "{}: chords of {path} have no note",
+            self.label
+        );
+        assert!(
+            pieces.len() == 1 || self.flattened(&format!("{path}/padstack/layers")),
+            "{}: {} pieces of {path} have no note",
+            self.label,
+            pieces.len()
+        );
+        assert!(!self.is_lost(&path), "{}: {path} is there", self.label);
+        true
+    }
+
     /// A drawn pad: KiCad holds it as a custom pad with the same contours on each layer, and
-    /// Circuit JSON as a polygon when it is one contour of straight edges. No test board draws
-    /// the back or an inner layer differently.
+    /// Circuit JSON as a polygon for each piece of its copper. No test board draws the back or an
+    /// inner layer differently.
     fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::PolygonPad {
             number,
@@ -1479,12 +1601,14 @@ impl Trip {
         let in_envelope = match (self.target, hole) {
             _ if !inner.is_empty() || bottom.is_some() => false,
             (Target::Kicad, _) => Self::kicad_drills(*hole),
-            (Target::Circuit, None) => straight && on.side.is_some(),
+            (Target::Circuit, None) => on.side.is_some(),
             (Target::Circuit, Some(Hole::Square { .. })) => false,
             (Target::Circuit, Some(_)) => straight && all && *plated,
         };
-        // Arcs of a drawn pad become chords, and gaps inside it are filled.
-        let found = found || (!in_envelope && self.kept_hole(i, item, left));
+        // Arcs of a drawn pad become chords, and gaps around a hole are filled.
+        let found = found
+            || (circuit && in_envelope && hole.is_none() && self.kept_pieces(i, item, left))
+            || (!in_envelope && self.kept_hole(i, item, left));
         self.settle(found, in_envelope, &self.pad_path(i, item), item);
         if found {
             self.check_number(i, item);

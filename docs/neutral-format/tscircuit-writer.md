@@ -83,9 +83,9 @@ We additionally write rectangular plated pads with centered round holes and
 oval plated pads with centered slots along either axis of the pad. A pad whose
 layers differ [keeps its hole](#plated-pads-that-no-element-holds). The [last section](#more-pad-shapes-and-curved-silkscreen) adds more. Rounded rectangular SMT pads support all four corners,
 with an explicit radius or a radius ratio; polygons become board-coordinate
-point arrays, including placement and pad rotation. Selectively rounded corners of SMT pads,
-nonzero padstack layer offsets, nonzero padstack layer rotations, other bore profiles, and custom
-pad operations remain outside this envelope and receive encode loss notes.
+point arrays, including placement and pad rotation. [Surface pads of any other shape](#surface-pads-that-no-plain-shape-holds)
+become polygons. Nonzero padstack layer offsets, nonzero padstack layer rotations, and other bore
+profiles remain outside this envelope and receive encode loss notes.
 A plating thickness, the meaning of a drill size, and padstack settings without a field here
 receive loss notes.
 
@@ -243,6 +243,7 @@ has each of these pad shapes.
 |---|---|
 | Oval surface pad | `rotated_pill`, with half the shorter side as its radius |
 | Surface pad of one contour with straight edges | `polygon`, in board coordinates |
+| Surface pad of any other shape | One `polygon` for each piece of its copper: see [below](#surface-pads-that-no-plain-shape-holds) |
 | Oval plated pad with a slot along or across it | `pill`. A slot across the pad exchanges the width and height of the hole |
 | Round plated pad with a slot at any angle | `pill`, as wide as it is high. A circle looks the same at any angle, so the pad takes the turn of its slot |
 | Oval plated pad with a round hole, or with a slot at another angle | As a rectangular one, with half its shorter side in `rect_border_radius`. That is the same shape |
@@ -276,16 +277,40 @@ whether a pad gets paste, we write no paste element, and there is no note, becau
 When only some of the copper layers of such a pad can be written, each of the others has a note at
 `padstack/layers` and its own name.
 
-A surface pad whose contour has arcs, and one of several contours, stay outside the envelope, each
-with a note at the pad.
-
 Our reader finds the part of a pad through the `pcb_component_id` of the pad itself. A polygon surface
 pad has no position to look it up by, and two pads may share one.
+
+## Surface pads that no plain shape holds
+
+A pad that is missing cannot be soldered. So a surface pad with arcs, with only some of its corners
+rounded or cut, or with several contours becomes `polygon` pads. The fields come from the vendored
+`src/pcb/pcb_smtpad.ts`, where a polygon is one list of points, `points: z.array(point),`, without
+holes.
+
+| Pad | What we write | The note |
+|---|---|---|
+| It has arcs | Chords, sagitta at most 0.0001 mm | `geometry.approximated`, one at the pad |
+| Its contours touch or overlap | One outline around all of them | None |
+| Its copper lies in pieces that do not touch | One element for each piece, with the same number, port, mask, and paste | `target.intent_flattened`, one at `padstack/layers` |
+| Its copper has a gap | An outline that goes straight to the gap, around it, and back the same way. The cut has no width, so the copper is the same | `target.intent_flattened`, at `padstack/layers` and the layer |
+| A step of its shape takes copper away | The outline of what is left after all steps, in their order | None |
+| A contour with a fill rule or with a curve that is not an arc or a circle, or cut corners larger than half the shorter side | Nothing: no test board shows this copper | At the pad |
+
+We never join two pieces with copper of our own, and never fill a gap. A piece may lie in a gap of
+another one, such as a dot inside a ring. The first piece has the ID of its element, and each other
+one adds the layer and its number, such as `b/c/pads/p/top/1`. The port lists the layer once.
+
+Where chords stand for arcs, two contours that share an arc may leave slivers thinner than the
+chords are exact. We leave out such slivers and such gaps.
+
+Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/surface_pads.rs` draw each row.
+`crates/dutchman-electronics/tests/neutral_tscircuit_surface_pads.rs` writes our own KiCad boards
+`pad-shapes`, `pad-arcs`, and `copper-rule-ring-w0.2-d0`, and reads their pads back.
 
 ## Plated pads that no element holds
 
 A missing hole is worse than a wrong ring of copper, so we always write a plated pad that has
-copper and a round hole or a slot at its own position. The fields come from the vendored
+a round hole or a slot at its own position. The fields come from the vendored
 `src/pcb/pcb_plated_hole.ts`. Each element there has one shape for all layers.
 
 | Pad | What we write | The note |
@@ -293,6 +318,7 @@ copper and a round hole or a slot at its own position. The fields come from the 
 | Its copper differs between layers | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
 | Its copper has a gap or lies in pieces | The outline of the piece around the hole, with its gaps filled | At each layer |
 | None of these stays clear of other nets, or an element holds none of them | The wall of the hole: a pad exactly as wide as the hole | At each layer |
+| It states no copper on any layer | The wall of the hole, on both outer layers and on the inner ones where copper of its net joins it | `target.intent_flattened`, at `padstack/layers` |
 | The hole is square or has a contour of its own | Nothing. No element has such a hole, and a round one would be wrong | At the pad |
 
 **Copper that reaches too far.** On a layer that differs, the written copper may be larger than its
@@ -309,8 +335,10 @@ reader does: we turn the element with its slot and give the outline turned back.
 across the board needs no turn: it is a `pill`. The one polygon pad among our exports has a round hole
 and a turn of zero, so this meaning is checked only against our own reader.
 
-A plated pad that states no copper on any layer is still left out with a note, and its hole with it.
-[The Gerber notes](gerber-end-to-end.md) list those of our boards.
+**A plated hole without copper.** The drill files of a Gerber set give such holes, and
+[the Gerber notes](gerber-end-to-end.md#the-plated-holes) list those of our boards. The pad we write
+is as wide as the hole, so it claims no copper that the source does not state. A pad that says
+nothing at all about its copper is left out with a note, because it may have some.
 
 Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/lost_holes.rs` place copper of
 another net near a pad. `crates/dutchman-electronics/tests/neutral_tscircuit_holes.rs` writes our own
