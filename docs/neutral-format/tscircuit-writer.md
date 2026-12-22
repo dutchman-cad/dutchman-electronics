@@ -39,7 +39,7 @@ drills become holes. Circular plated through pads, circular through vias,
 SMT pads with circular or rectangular shapes, fixed-width straight traces, polygon copper
 regions without holes, board silkscreen line paths, and named component
 placements are the initial geometry envelope. Silk uses top or bottom
-layers; the last section adds inner copper. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
+layers; the copper areas section adds inner copper. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
 definitions. Names use the `source_component` link demonstrated by our CC0
 component fixtures. Component width and height are zero because neutral
 placements do not supply bounding boxes; we do not infer a package body.
@@ -55,7 +55,7 @@ Unknown drill spans and plating never become through holes. Missing nominal
 thickness refuses a polygon board. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express
 the omitted semantics. Designed zones and stale saved fills are not exported;
-the last section covers current fills.
+the copper areas section covers current fills.
 
 Canonical JSON serialization and ordered neutral maps provide identical bytes
 on repeated encoding. The format crate depends only on other format crates.
@@ -94,7 +94,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 
 | Neutral content | Circuit JSON output | Remaining loss |
 | --- | --- | --- |
-| Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, classes, unnamed pad ports, and nonconnected assignment intent |
+| Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, classes, and nonconnected assignment intent |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, ownership, and visibility |
 | Silk graphics | Straight path runs, axis-aligned rectangular areas, and complete circles | Other curves, area holes, styling, ownership, and process intent |
 
@@ -104,7 +104,7 @@ invented joins. Rectangles are recognized only as four axis-aligned corners;
 other areas remain outside the envelope. Footprint-local annotations remain
 outside the envelope and receive encode notes. Graphic notes conservatively
 retain the source object's loss accounting even when its geometry survives.
-We never invent a port name for an absent pad number. The connectivity example
+The last section says what a pad without a number gets. The connectivity example
 records known coordinates in the examples README and exercises reader recovery.
 
 The existing reader renders silk text as strokes and does not recover editable
@@ -149,8 +149,7 @@ layer once. Traces, surface pads, and pours name their layer. Through vias and p
 the layers where their padstack has copper. For a part on the bottom side the model does not
 say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
 pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
-polarity are gaps, not copper, and are left out. Blind and buried vias stay outside the
-envelope: our reader does not read a partial span, so we could not check one.
+polarity are gaps, not copper, and are left out. The next section covers blind and buried vias.
 
 **Holes.** A footprint pad that is only unplated holes, with every copper layer it names marked
 as having no copper, becomes holes that belong to the component. We do not write the `square`
@@ -160,3 +159,42 @@ an oval differs from a pill.
 Tests write one six-layer board with known numbers
 (`board-format/crates/dutchman-board-format-tscircuit/tests/support/areas_board.rs`) and read
 it back with our reader, comparing position, area, layer, and net within 0.001 mm.
+
+## Via spans and pad nets
+
+The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, and
+`src/pcb/pcb_port.ts`.
+
+| Neutral content | Circuit JSON output | Left out with a note |
+| --- | --- | --- |
+| Blind or buried via | `pcb_via` with `topmost_drill_layer`, `bottommost_drill_layer`, and `through_hole` set to false | Fill, tenting, and other process fields |
+| Microvia with a partial span | The same | That it is a microvia, at `via_type` |
+| Via with an unknown span | Nothing | The whole via |
+| Net of a pad with a number | A port named by that number | |
+| Net of a pad without a number | A port with a generated name | A `source.recovery_applied` note at the pad's `number` |
+
+**Vias.** We write a partial span only when the source states it and nothing contradicts it: the
+via's span and its one round plated drill name the same layers, the type fits them, every ring
+has one diameter, and no copper lies outside the span. The strata must give the order of the
+copper, and every layer of the span needs a name. `layers` lists the layers in the span where
+the padstack has copper. We also write `from_layer` and `to_layer`: the definitions mark them
+as deprecated, but the exports among our test boards still carry them.
+
+**Reading back.** Our reader takes a span from the two drill layer fields and from nothing else.
+No export among our test boards has a blind or buried via, so their meaning rests on the
+definitions and is checked only against our own writer. A pair that names no span on the board
+is noted, and that via is read as a through via.
+
+**Traces.** We write one trace for each route. The definitions let one trace change layers at a
+`via` route point, and our feature-sweep export has such a trace. A neutral route has one
+layer, though, and names no via, so the document never says that two routes join. We do not
+infer it from ends that meet, and no note is needed: nothing the document says is lost. The
+traces and the via still share their net.
+
+**Ports.** Circuit JSON ties a pad to a net only through a port, and a port must have a name. A
+pad on a net that has no number, or a blank one, gets `unnumbered-` and its ID, such as
+`unnumbered-pad-3`. If a pad of the same footprint has that name as its number, we add hyphens
+until none does. A known number is always used. A pad without a net gets no port.
+
+Tests write `examples/valid/four-layer-vias.json` and read it back with our reader, comparing
+position, diameters, span, and net within 0.001 mm.

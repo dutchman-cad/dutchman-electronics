@@ -36,6 +36,8 @@ pub struct Trip {
     /// Paths of the notes that report a loss, and of those that report an approximation.
     lost: BTreeSet<String>,
     approximated: BTreeSet<String>,
+    /// Paths of values the writer had to generate.
+    generated: BTreeSet<String>,
 }
 
 /// Every committed Altium test board, by path.
@@ -123,6 +125,7 @@ pub fn trip(path: &Path, target: Target) -> Trip {
         nets,
         lost: paths("target.feature_dropped"),
         approximated: paths("geometry.approximated"),
+        generated: paths("source.recovery_applied"),
         source: read.board,
         back,
         label,
@@ -644,7 +647,12 @@ impl Trip {
         });
         let in_envelope = match self.target {
             Target::Kicad => net.is_some() && !self.kicad_stack().is_empty(),
-            Target::Circuit => through,
+            Target::Circuit => {
+                through
+                    || layers.is_some_and(|(a, z)| {
+                        self.target_layer(a).is_some() && self.target_layer(z).is_some()
+                    })
+            }
         };
         let path = format!("/boards/board/vias/copper-{i}");
         self.settle(found, in_envelope, &path, item);
@@ -686,7 +694,7 @@ impl Trip {
             None => format!("loose-pad-{i}"),
         };
         // The Circuit JSON reader looks an owner up by position, so pads that share one are
-        // compared without it. It takes a net from a port, and a pad without a number has none.
+        // compared without it.
         let shares_place = self
             .source
             .copper
@@ -700,7 +708,6 @@ impl Trip {
             .count()
             > 1;
         let circuit = self.target == Target::Circuit;
-        let expected_net = net.as_ref().filter(|_| !circuit);
         let same_layer = |back: usize| {
             if all {
                 self.back.layers[back].side.is_none()
@@ -730,7 +737,7 @@ impl Trip {
                     return false;
                 };
                 let got = outline_of(*s, *x, *y);
-                n.as_ref() == expected_net
+                n == net
                     && more.is_empty()
                     && other.is_none()
                     && same_layer(*l)
@@ -769,13 +776,14 @@ impl Trip {
             };
         self.settle(found, in_envelope, &path, item);
         if found {
-            // Neither target gets a made-up pad number; without one, Circuit JSON has no port
-            // to hang the pad's net on.
-            assert!(
-                self.is_lost(&format!("{path}/number")),
-                "{}: {path}/number",
-                self.label
-            );
+            // The source has no pad numbers. KiCad gets an empty one. Circuit JSON needs a named
+            // port to hold a net, so a pad on a net gets a generated name.
+            let number = format!("{path}/number");
+            let noted = match self.target {
+                Target::Kicad => self.is_lost(&number),
+                Target::Circuit => self.generated.contains(&number) == net.is_some(),
+            };
+            assert!(noted, "{}: {number}", self.label);
         }
     }
 

@@ -172,6 +172,27 @@ fn resistors_keep_their_recorded_numbers() {
 }
 
 #[test]
+fn pads_keep_their_recorded_nets() {
+    for target in BOTH {
+        let back = named("small-board.PcbDoc", target).back;
+        for (owner, place, net) in [
+            ("R1", at(24.2, 15.0), "N2"),
+            ("R1", at(25.8, 15.0), "SIG"),
+            ("R2", at(12.2, 22.0), "GND"),
+            ("R2", at(13.8, 22.0), "N2"),
+        ] {
+            assert!(
+                back.copper.iter().any(|c| matches!(c,
+                    CopperItem::Pad { at, net: n, owner: o, .. }
+                    if close(*at, place) && n.as_deref() == Some(net)
+                        && o.as_deref() == Some(owner))),
+                "{target:?}: {owner} {net} {place:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn free_pads_keep_their_recorded_numbers() {
     for target in BOTH {
         let back = named("one-plated-pad.PcbDoc", target).back;

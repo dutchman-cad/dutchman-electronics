@@ -5,6 +5,8 @@ use dutchman_board_model::*;
 use serde_json::{json, Value};
 
 mod areas;
+mod ports;
+mod spans;
 
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
@@ -354,11 +356,10 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                 }
                 let pad_id = format!("{bid}/{cid}/pads/{pid}");
                 let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
-                let Some(pad) = b.footprints.get(&c.footprint).and_then(|f| f.pads.get(pid)) else {
+                let Some(footprint) = b.footprints.get(&c.footprint) else {
                     continue;
                 };
-                let Some(number) = &pad.number else {
-                    loss(notes, &format!("{source}/number"));
+                let Some(pad) = footprint.pads.get(pid) else {
                     continue;
                 };
                 let Some(element) = out.iter_mut().find(|e| {
@@ -370,6 +371,7 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                     loss(notes, &source);
                     continue;
                 };
+                let name = ports::name(footprint, pid, pad, &source, notes);
                 let port_id = format!("{pad_id}/port");
                 element["pcb_port_id"] = json!(port_id);
                 let layers = element
@@ -377,7 +379,7 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                     .cloned()
                     .unwrap_or_else(|| json!([element.get("layer")]));
                 let pos = transform(pad.position, &c.placement);
-                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":number}));
+                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
                 out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
                 ports.push(port_id);
             }
@@ -614,6 +616,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         }
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
+            if spans::via(&copper, v, &path, &mut out, &mut notes) {
+                continue;
+            }
             let shapes: Vec<_> = v
                 .padstack
                 .layers
