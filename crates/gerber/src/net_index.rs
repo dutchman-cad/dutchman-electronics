@@ -109,7 +109,7 @@ impl NetIndex {
 
     fn count(length: f64, cell: f64) -> usize {
         let n = (length / cell).ceil();
-        if n.is_finite() && n >= 0.0 && n < CELLS * 2.0 {
+        if (0.0..CELLS * 2.0).contains(&n) {
             (n as usize).saturating_add(1)
         } else {
             1
