@@ -600,7 +600,7 @@ fn vias(
             &places,
             joins,
             Some(&via.net),
-            (&mut growth.held, notes),
+            (&mut growth.held, &mut *notes),
             &rings,
         );
         growth.sizes.via(&sizes::WrittenVia {
