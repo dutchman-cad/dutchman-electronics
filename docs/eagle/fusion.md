@@ -208,61 +208,6 @@ one product per package (R0603, TH2) under Packages. Lengths are in
 centimeters. The `.brd` itself has no link to it. We do not read these STEP files with `eagle-brd`; they are kept as
 the reference for later comparison with our 3D output.
 
-## Through the neutral format to KiCad and Circuit JSON
-
-`crates/dutchman-electronics/tests/fusion_neutral_round_trip.rs` converts all
-twelve boards with `board_neutral::convert`, writes each with the
-[KiCad writer](../neutral-format/kicad-writer.md) and the
-[Circuit JSON writer](../neutral-format/tscircuit-writer.md), and reads the files
-back with our own readers. It compares positions and sizes with `expected.json`
-within 0.001 mm, and pads and their drills with the scripted sizes times 0.0254
-within 0.00001 mm. "Noted" means left out, with an encode note at that object's
-path. We have not opened these files in KiCad or in tscircuit's own tools.
-
-| Content | KiCad: read back | KiCad: noted | Circuit JSON: read back | Circuit JSON: noted |
-|---|---|---|---|---|
-| Outline with its arc and cut-out | 12 | 0 | 0 | 12 |
-| Thickness | 12 | 0 | 0 | 0 (see below) |
-| Placements (position, rotation, and side) | 48 | 0 | 48 | 0 |
-| Part values | 48 | 0 | 0 | 48 |
-| Package names | 0 | 48 | 0 | 48 |
-| Pads | 65 | 34 | 63 | 36 |
-| Plated pad drills | 10 | 6 | 8 | 8 |
-| Unplated board holes | 5 | 3 | 0 | 8 |
-| Tracks with their widths and net | 30 | 0 | 30 | 0 |
-| Vias | 0 | 20 | 0 | 20 |
-| Pours | 0 | 6 | 6 | 0 |
-| Net names on copper | 10 | 11 | 10 | 11 |
-
-- **No Fusion test board reaches Circuit JSON as a readable file yet.** Every
-  one has a rounded corner, and the writer writes only straight outlines. It
-  leaves out the whole `pcb_board` element, with a note at the boundary, and our
-  reader refuses a file without one. The test checks that refusal, then adds a
-  plain board element of its own to measure the other rows.
-- **The thickness is lost without a note in Circuit JSON.** It belongs to the
-  omitted `pcb_board` element, and the note names only the boundary. The test
-  records this gap in the writer.
-- **Vias.** The converter gives every via an unknown type, because the reader
-  model has none, and both writers require a known type. A through via's span
-  also ends on the last copper entry in the layer list, which can be an unstacked
-  layer or the reader's "all copper layers" entry, so the type alone is not enough.
-- **Pads.** The pads of the bottom-side parts R4 and R5 have a half-turn of their
-  own in the neutral document, and both writers leave out turned pads. Circuit
-  JSON also leaves out the long pad of J1, an oval with a round hole.
-- **Drills on two-layer boards.** f04, f05, and f06 declare the inner layers
-  Route2 and Route15 but do not stack them. The neutral document lists both as
-  copper, and the KiCad writer keeps a drilled pad only when it has copper on
-  every copper layer, so it leaves out both pads of J1 and the 2 mm hole on each
-  of the three boards. The five four-layer boards keep theirs.
-- **Unplated holes.** Circuit JSON leaves them out because the converter carries
-  a board hole as a pad, not as a stand-alone drill.
-- **Nets.** SIG comes back on the tracks. B1 and f13's SIG are only on vias. GND
-  is only on the pour, which Circuit JSON writes without its net.
-- **Thickness of the four-layer boards** is compared with the 1.5225 mm the files
-  hold, not the designed 1.505 mm (see the stack mismatch above).
-- Curved tracks come back from Circuit JSON as chords within 0.0001 mm, with a
-  `geometry.approximated` note.
-
 ## Still not read
 
 Cloud library links and manufacturing settings, which the contributor expects

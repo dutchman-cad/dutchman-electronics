@@ -29,8 +29,6 @@ Vias: 2
   SIG at (24, 12) drill 0.3 diameter 0.6 through
   B1 at (45, 14) drill 0.2 diameter 0.45 blind span [1, 2] (Eagle layers [1, 2])
 Holes: unplated 1 [2.0]; plated pad drills 2 [0.9, 0.9]
-  In Fusion's STEP export both plated drills measure 0.02285625 (cylinder radius 0.0011428125 cm):
-  the saved library holds the scripted sizes times 0.0254.
 Polygons: {'Top': 1}
   GND on Top isolate 0.5 width 0.2
 Texts: 0
