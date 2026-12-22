@@ -107,6 +107,16 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:638` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance |
 | `crates/tscircuit-json/src/lib.rs:1112` | {ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view |
 | `crates/tscircuit-json/src/lib.rs:1122` | {open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) that name neither the top nor the bottom layer: drawn on the top |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) of a pcb_component without a named source component: drawn without an owner |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen field(s) is_filled, has_stroke, or is_stroke_dashed that are not true or false: read as absent |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) with a rotation that is not a usable angle: drawn upright |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen rectangle(s) with a corner_radius above half the short side: capped there |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen rectangle(s) with a corner_radius below zero or not a length: drawn with square corners |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) with neither a fill nor a stroke: nothing is drawn |
+| `crates/tscircuit-json/src/lib.rs` | filled silkscreen element(s) with a stroke: we center it on the edge of the fill, and the definitions do not say where it lies |
+| `crates/tscircuit-json/src/lib.rs` | dashed silkscreen stroke(s): drawn solid |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) without a stroke_width and with no default we know of: drawn 0.1 mm wide |
 | `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
 | `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |

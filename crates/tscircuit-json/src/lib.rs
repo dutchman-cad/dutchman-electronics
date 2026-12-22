@@ -1628,7 +1628,7 @@ fn silk_graphics(e: &Value, kind: &str, layer: usize) -> Option<Silk> {
     let stroked = !rectangle || has_stroke.unwrap_or(!filled);
     if filled && rectangle && has_stroke.is_none() && stated.is_some() && width != Some(0.0) {
         silk.dropped.push(
-            "filled silkscreen rectangle(s) that do not say has_stroke: their stroke_width is not drawn",
+            "filled silkscreen rectangle(s) that do not say has_stroke: their stroke_width is omitted",
         );
     }
     let pen = match width {
@@ -1639,13 +1639,13 @@ fn silk_graphics(e: &Value, kind: &str, layer: usize) -> Option<Silk> {
         // A width of zero draws nothing beside the fill.
         Some(_) => None,
         None => {
-            silk.dropped.push("silkscreen stroke(s) of a filled shape whose stroke_width is below zero or not a length");
+            silk.dropped.push("omitted silkscreen stroke(s) of a filled shape whose stroke_width is below zero or not a length");
             None
         }
     };
     if !fills && is_filled == Some(true) {
         silk.dropped.push(
-            "silkscreen element(s) that say is_filled where we read no fill: only the stroke is drawn",
+            "silkscreen element(s) that say is_filled where we read no fill: the fill is omitted",
         );
     }
     if !filled && !stroked {
