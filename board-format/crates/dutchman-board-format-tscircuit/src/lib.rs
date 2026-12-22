@@ -10,10 +10,14 @@ mod fit;
 mod growth;
 mod joined;
 mod mask;
+mod plated;
 mod ports;
+mod reach;
+mod shapes;
 mod silk;
 mod spans;
 mod surface;
+mod union;
 use growth::{least_bytes, Growth, POINT_BYTES};
 
 /// Completed artifact and inherited and additional loss accounting.
@@ -256,7 +260,7 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
     )
 }
 fn pads(
-    (copper, planes): (&areas::Copper, &joined::Joined),
+    (copper, planes, others): (&areas::Copper, &joined::Joined, &mut reach::Others),
     fp: &Footprint,
     component: &Component,
     (owner, source): (&str, &str),
@@ -287,10 +291,10 @@ fn pads(
                 _ => None,
             })
             .collect();
-        let Some((_, s)) = ls.first() else {
+        if ls.is_empty() {
             loss(notes, &path);
             continue;
-        };
+        }
         let bottom = place.side == Side::Bottom;
         let sign = if bottom { -1.0 } else { 1.0 };
         let angle = one_turn(place.rotation, sign * p.rotation);
@@ -306,10 +310,16 @@ fn pads(
             )
         };
         // The number is the pad's port hint; a pad on a net also gets a port named by it.
-        let written = ["number", "position", "rotation", "padstack", "drills"];
-        if p.drills.is_empty() {
+        let kept = ["number", "position", "rotation", "padstack", "drills"];
+        // A hole without a wall is a hole of its own, and the copper around it is surface pads.
+        let bare = areas::drill_holes(p, place, (owner, path.as_str()), out, notes);
+        if p.drills.is_empty() || bare {
             let mut faces = Vec::new();
             for (lid, shape) in &ls {
+                let drawn = p.padstack.layers.get(*lid);
+                if bare && drawn.is_some_and(|l| areas::no_copper_left(l, &p.drills)) {
+                    continue;
+                }
                 let (layer, local) = match copper.name(lid) {
                     Some("top") => (Some(if bottom { "bottom" } else { "top" }), Some(Side::Top)),
                     Some("bottom") => {
@@ -360,14 +370,19 @@ fn pads(
                 out.push(e);
                 out.extend(paste);
             }
-            surface::split(count, &path, notes);
+            surface::split(count, bare, &path, notes);
             if count == 0 {
-                loss(notes, &path);
+                // The hole is there, but a hole has no number.
+                if !bare {
+                    loss(notes, &path);
+                } else if p.number.is_some() {
+                    loss(notes, &format!("{path}/number"));
+                }
                 continue;
             }
             mask::off_face(&masks, &faces, &path, notes);
             surface::unheld(copper, &p.padstack, &faces, &path, notes);
-            extras(&serialized(p), &written, &path, notes);
+            extras(&serialized(p), &kept, &path, notes);
             extras(
                 &serialized(&p.padstack),
                 &["layers", "margins", "tenting"],
@@ -376,104 +391,41 @@ fn pads(
             );
             continue;
         }
-        let mut e = {
-            if ls.iter().any(|(_, other)| other != s) {
-                loss(notes, &path);
-                continue;
-            }
-            let Some(d) = drill(&p.drills) else {
-                loss(notes, &path);
-                continue;
-            };
-            match (s, &d.profile) {
-                (Shape::Circle { diameter }, DrillProfile::Round { diameter: hole }) => {
-                    json!({"type":"pcb_plated_hole","shape":"circle","outer_diameter":diameter,"hole_diameter":hole})
-                }
-                (Shape::Rectangle { width, height }, DrillProfile::Round { diameter }) => {
-                    json!({"type":"pcb_plated_hole","shape":"circular_hole_with_rect_pad","hole_shape":"circle","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"hole_diameter":diameter,"hole_offset_x":0,"hole_offset_y":0,"rect_ccw_rotation":angle})
-                }
-                (
-                    Shape::Oval { width, height },
-                    DrillProfile::Slot {
-                        width: hw,
-                        length,
-                        rotation,
-                    },
-                ) if areas::odd_quarter(*rotation).is_some() => {
-                    // The slot has no turn of its own here, only a width and a height.
-                    let (w, h) = if areas::odd_quarter(*rotation) == Some(true) {
-                        (hw, length)
-                    } else {
-                        (length, hw)
-                    };
-                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":w,"hole_height":h,"ccw_rotation":angle})
-                }
-                (
-                    Shape::Rectangle { width, height },
-                    DrillProfile::Slot {
-                        width: hw,
-                        length,
-                        rotation,
-                    },
-                ) => {
-                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":one_turn(angle, sign * rotation),"hole_offset_x":0,"hole_offset_y":0})
-                }
-                (Shape::RoundedRectangle { .. }, DrillProfile::Round { diameter }) => {
-                    let Some((width, height, radius)) = rounded(s) else {
-                        loss(notes, &path);
-                        continue;
-                    };
-                    json!({"type":"pcb_plated_hole","shape":"circular_hole_with_rect_pad","hole_shape":"circle","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_border_radius":radius,"hole_diameter":diameter,"hole_offset_x":0,"hole_offset_y":0,"rect_ccw_rotation":angle})
-                }
-                (
-                    Shape::RoundedRectangle { .. },
-                    DrillProfile::Slot {
-                        width: hw,
-                        length,
-                        rotation,
-                    },
-                ) => {
-                    let Some((width, height, radius)) = rounded(s) else {
-                        loss(notes, &path);
-                        continue;
-                    };
-                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_border_radius":radius,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":one_turn(angle, sign * rotation),"hole_offset_x":0,"hole_offset_y":0})
-                }
-                (
-                    Shape::Circle { diameter },
-                    DrillProfile::Slot {
-                        width: hw,
-                        length,
-                        rotation,
-                    },
-                ) => {
-                    // A circle looks the same at any angle, so the pad takes the turn of its slot.
-                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":diameter,"outer_height":diameter,"hole_width":length,"hole_height":hw,"ccw_rotation":one_turn(angle, sign * rotation)})
-                }
-                (shape, DrillProfile::Round { diameter }) => {
-                    let Some(points) = corners(shape) else {
-                        loss(notes, &path);
-                        continue;
-                    };
-                    // The outline is given from the pad's own position, along the board's axes.
-                    let outline: Vec<_> = points
-                        .iter()
-                        .map(on_board)
-                        .map(|c| Point::new(c.x - pos.x, c.y - pos.y))
-                        .collect();
-                    json!({"type":"pcb_plated_hole","shape":"hole_with_polygon_pad","hole_shape":"circle","hole_diameter":diameter,"pad_outline":outline,"hole_offset_x":0,"hole_offset_y":0,"ccw_rotation":0})
-                }
-                _ => {
-                    loss(notes, &path);
-                    continue;
-                }
-            }
+        let Some(d) = drill(&p.drills) else {
+            loss(notes, &path);
+            continue;
         };
-        let stack = (&p.padstack, component.pad_nets.get(id));
+        let net = component.pad_nets.get(id);
+        let spot = plated::Spot {
+            at: pos,
+            angle,
+            sign,
+            on_board: &on_board,
+        };
+        let clear = |layer: &str, edge: &[Point], work: &mut dutchman_board_core::WorkMeter| {
+            others.clear((layer, bottom), edge, ((component, p), net), work)
+        };
+        let limits = (&mut *growth, &mut *work);
+        let Some(written) = plated::pad(
+            &ls,
+            &d.profile,
+            &spot,
+            clear,
+            (path.as_str(), &mut *notes),
+            limits,
+        )?
+        else {
+            loss(notes, &path);
+            continue;
+        };
+        let mut e = written.element;
+        let stack = (&p.padstack, net);
         let joined = planes.layers(copper, stack, (pos, bottom), work)?;
         joined::note(&joined, &path, notes);
         let layers = copper.through(&p.padstack, bottom, &joined);
-        copper.unheld(&p.padstack, s, &layers, bottom, &path, notes);
+        let before = notes.len();
+        copper.unheld(&p.padstack, &written.shape, &layers, bottom, &path, notes);
+        plated::explain(&written.why, &path, notes, before);
         copper.assumed(&p.padstack, &path, notes);
         mask::through_pad(copper.board, &p.padstack, &mut e, &path, notes);
         if let Some(m) = e.as_object_mut() {
@@ -487,7 +439,7 @@ fn pads(
             m.insert("y".into(), json!(pos.y));
         }
         out.push(e);
-        extras(&serialized(p), &written, &path, notes);
+        extras(&serialized(p), &kept, &path, notes);
         extras(
             &serialized(&p.padstack),
             &["layers", "margins", "tenting"],
@@ -593,9 +545,9 @@ fn connectivity(
                 .get("layers")
                 .cloned()
                 .unwrap_or_else(|| json!([element.get("layer")]));
-            // A pad without a hole has one more element for each further copper layer.
-            let shapes = pad.padstack.layers.len();
-            if pad.drills.is_empty() && shapes > 1 {
+            // A surface pad has one more element for each further copper layer.
+            let surface = element.get("type") == Some(&json!("pcb_smtpad"));
+            if surface && pad.padstack.layers.len() > 1 {
                 for layer in ["top", "bottom"].into_iter().chain(areas::INNER) {
                     let id = surface::id(&pad_id, layer, false);
                     let more = pads.get(&id).and_then(|i| out.get_mut(*i));
@@ -758,6 +710,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let bp = format!("/boards/{bid}");
         let copper = areas::Copper::new(b);
         let planes = joined::Joined::new(b, &mut work)?;
+        let mut others = reach::Others::new(b);
         extras(
             &serialized(b),
             &[
@@ -865,7 +818,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
                 work.spend(looked_at.saturating_add(*copied))?;
                 let paths = (owner.as_str(), source.as_str());
-                let stack = (&copper, &planes);
+                let stack = (&copper, &planes, &mut others);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter() {

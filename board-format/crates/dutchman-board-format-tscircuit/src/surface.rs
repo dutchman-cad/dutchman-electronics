@@ -190,14 +190,19 @@ pub(super) fn unheld(
     }
 }
 
-/// Says that one pad became several elements.
-pub(super) fn split(count: usize, path: &str, notes: &mut Vec<Note>) {
+/// Says that one pad became several elements. `drilled` is for a pad with an unplated hole.
+pub(super) fn split(count: usize, drilled: bool, path: &str, notes: &mut Vec<Note>) {
     if count > 1 {
+        let hole = if drilled {
+            "an unplated hole"
+        } else {
+            "no hole"
+        };
         notes.push(
             Note::new(
                 "target.intent_flattened",
                 Stage::Encode,
-                format!("The pad has copper on {count} layers and no hole, so it becomes {count} pads that share a port"),
+                format!("The pad has copper on {count} layers and {hole}, so it becomes {count} pads that share a port"),
             )
             .with_path(format!("{path}/padstack/layers")),
         );

@@ -36,7 +36,7 @@ so this page says nothing about jobs that other programs write.
 | Vias | Through, blind, and buried, with ring, drill, and net. Tenting is kept on through and blind vias, and gets a note on buried ones | The same, but tenting gets a note |
 | Filling, capping, and plugging of vias | **Left out, with a note at each via** | **The same** |
 | Pads without a hole | Kept with number, size, and turn | The same |
-| Drilled pads | One pad through all copper, with number, copper, hole, and plating | A round pad with a round hole is kept. **The oval pad with a round hole is left out, with a note** |
+| Drilled pads | One pad through all copper, with number, copper, hole, and plating | The same. The oval is written as a rectangle with corners of half its shorter side |
 | Unplated holes without copper | Each is a pad of the hole's own size, without copper | Each is a `pcb_hole`, which our reader gives back as a cutout |
 | Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |

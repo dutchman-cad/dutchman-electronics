@@ -374,7 +374,7 @@ fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal
     Ok(found)
 }
 
-fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
+pub(super) fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
     let side = |o: Point, p: Point, q: Point| (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
     let opposite = |s: f64, t: f64| (s > 0.0 && t < 0.0) || (s < 0.0 && t > 0.0);
     opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b))
@@ -615,44 +615,54 @@ pub(super) fn holes(
     Ok(())
 }
 
-/// Whether a pad has no copper left on this layer: it says so, or its one unplated round hole
-/// takes away the whole of a round shape.
-fn no_copper_left(shape: &LayerShape, drills: &[Drill]) -> bool {
+/// Whether a pad has no copper left on this layer: it says so, or its one unplated hole takes away
+/// the whole shape. That is a circle in a round hole, or a circle or an oval in a slot.
+pub(super) fn no_copper_left(drawn: &LayerShape, drills: &[Drill]) -> bool {
     let LayerShape::Shape {
-        shape: Shape::Circle { diameter },
+        shape,
         offset,
-        ..
-    } = shape
+        rotation: turn,
+    } = drawn
     else {
-        return *shape == LayerShape::NoCopper;
+        return *drawn == LayerShape::NoCopper;
     };
-    matches!(drills, [Drill {
-        profile: DrillProfile::Round { diameter: hole },
-        offset: at,
-        ..
-    }] if at == offset && *diameter - *hole <= SAME_POINT)
+    let [drill] = drills else {
+        return false;
+    };
+    let fits = |copper: f64, hole: f64| copper - hole <= SAME_POINT;
+    let inside = match (&drill.profile, shape) {
+        (DrillProfile::Round { diameter: hole }, Shape::Circle { diameter }) => {
+            fits(*diameter, *hole)
+        }
+        (DrillProfile::Slot { width: hole, .. }, Shape::Circle { diameter }) => {
+            fits(*diameter, *hole)
+        }
+        (
+            DrillProfile::Slot {
+                width: hole,
+                length,
+                rotation,
+            },
+            Shape::Oval { width, height },
+        ) => match odd_quarter(one_turn(*rotation, -*turn)) {
+            Some(false) => fits(*width, *length) && fits(*height, *hole),
+            Some(true) => fits(*height, *length) && fits(*width, *hole),
+            None => false,
+        },
+        _ => false,
+    };
+    inside && drill.offset == *offset
 }
 
-/// Writes a pad that is only unplated through holes, with no copper left on any layer it names.
-/// Returns false, and writes nothing, for any other pad.
-pub(super) fn copperless_pad(
-    copper: &Copper,
+/// Writes the holes of a pad when all of them are unplated through holes of a shape we can write.
+/// Returns false, and writes nothing, otherwise.
+pub(super) fn drill_holes(
     pad: &Pad,
     place: &Placement,
     (owner, path): (&str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
-    let mut stated = pad
-        .padstack
-        .layers
-        .iter()
-        .filter(|(id, _)| copper.is_copper(id))
-        .map(|(_, shape)| shape)
-        .peekable();
-    if stated.peek().is_none() || !stated.all(|s| no_copper_left(s, &pad.drills)) {
-        return false;
-    }
     let flip = place.side == Side::Bottom;
     let turn = one_turn(
         place.rotation,
@@ -679,6 +689,32 @@ pub(super) fn copperless_pad(
             out,
             notes,
         );
+    }
+    true
+}
+
+/// Writes a pad that is only unplated through holes, with no copper left on any layer it names.
+/// Returns false, and writes nothing, for any other pad.
+pub(super) fn copperless_pad(
+    copper: &Copper,
+    pad: &Pad,
+    place: &Placement,
+    (owner, path): (&str, &str),
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+) -> bool {
+    let mut stated = pad
+        .padstack
+        .layers
+        .iter()
+        .filter(|(id, _)| copper.is_copper(id))
+        .map(|(_, shape)| shape)
+        .peekable();
+    if stated.peek().is_none()
+        || !stated.all(|s| no_copper_left(s, &pad.drills))
+        || !drill_holes(pad, place, (owner, path), out, notes)
+    {
+        return false;
     }
     // The copper is gone, but a shape on a mask or paste layer is not.
     for (id, shape) in &pad.padstack.layers {

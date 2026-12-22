@@ -34,7 +34,7 @@ texts, pours, and mask settings are only drawn.
 | Vias | Through, blind, and buried | The same |
 | Surface pads | Kept with number, net, shape, and turn | The same |
 | Round plated pads with a round hole | One pad with one hole | The same |
-| Oval plated pads with a round hole | One pad with one hole | **Left out, with a note at each** |
+| Oval plated pads with a round hole | One pad with one hole | The same. The oval is written as a rectangle with corners of half its shorter side |
 | Holes without copper | A pad of the hole's own size, without copper | A `pcb_hole`, which our reader gives back as a cutout |
 | Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
 | Pours and planes | Filled shapes on every layer. Our KiCad reader does not read the net back | Kept with their net |

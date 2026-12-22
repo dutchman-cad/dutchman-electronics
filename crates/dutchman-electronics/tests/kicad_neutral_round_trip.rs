@@ -289,14 +289,14 @@ fn drilled_pads_keep_their_recorded_numbers() {
     };
     let (width, height) = extent(cutout);
     assert!(near(width, 2.0) && near(height, 2.0), "{width} {height}");
-    // The oval pad with a round hole has no exact form there.
-    let pads = trip.source.copper.iter().enumerate();
-    let lost = pads.filter(|(i, _)| {
-        trip.is_lost(&format!(
-            "/boards/board/components/component-0/pads/pad-{i}"
-        ))
-    });
-    assert_eq!(lost.count(), 1);
+    // An oval pad with a round hole is a rectangle with corners of half its shorter side.
+    let (number, shape, sizes, plated) = drilled(&trip.back, at(25.0, 15.0));
+    assert_eq!((number, plated), (Some("2"), true));
+    assert!(
+        matches!(shape, PadShape::RoundedRectangle { radius_ratio } if near(radius_ratio, 0.5)),
+        "{shape:?}"
+    );
+    assert!(same(sizes, [2.0, 1.4, 0.8]), "{sizes:?}");
 }
 
 /// The front, inner, and back sizes that k10-padstack.README.txt gives its plain pads.

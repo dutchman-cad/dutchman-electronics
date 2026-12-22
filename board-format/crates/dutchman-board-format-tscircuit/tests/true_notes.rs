@@ -450,12 +450,17 @@ fn a_plated_pad_keeps_its_rounded_corners() {
         }
         assert_eq!(noted(&notes, PLATED), [""; 0]);
     }
-    // Two rounded corners have no field.
+    // Two rounded corners have no field, so the pad gets an outline of its own.
     let shape = json!({"type":"rounded_rectangle","width":2,"height":1.6,"corner_radius":0.24,
         "corners":["top_left","top_right"]});
     let (elements, notes) = written(|board| plated(board, &shape, &round));
-    assert!(elements.iter().all(|e| e["type"] != "pcb_plated_hole"));
-    assert!(noted(&notes, PLATED).contains(&String::new()));
+    let element = only(&elements, "pcb_plated_hole");
+    assert_eq!(element["shape"], "hole_with_polygon_pad");
+    near(&element["hole_diameter"], 0.8);
+    // One note says that the arcs became chords.
+    assert_eq!(noted(&notes, PLATED), [""]);
+    let chords = notes.iter().filter(|n| n.code == "geometry.approximated");
+    assert!(chords.flat_map(|n| &n.field_paths).any(|p| p == PLATED));
 }
 
 #[test]
@@ -494,17 +499,29 @@ fn a_ring_that_its_unplated_hole_takes_away_is_a_hole() {
             board["components"]["c"]["pad_nets"] = json!({});
         });
         assert!(elements.iter().all(|e| e["type"] != "pcb_plated_hole"));
+        // The board has a mounting hole of its own, with another ID.
+        let own = format!("{PLATED}/drills/0");
+        let hole = elements.iter().find(|e| e["pcb_hole_id"] == own.as_str());
+        let hole = hole.unwrap_or_else(|| panic!("no hole for {diameter}"));
         if bare {
-            let hole = only(&elements, "pcb_hole");
             for (key, expected) in [("x", -9.0), ("y", 0.0), ("hole_diameter", 1.0)] {
                 near(&hole[key], expected);
             }
             // A hole has no number.
             assert_eq!(noted(&notes, PLATED), ["/number"]);
         } else {
-            // This one leaves 0.1 of copper around the hole, which no element holds.
-            assert!(elements.iter().all(|e| e["type"] != "pcb_hole"));
-            assert_eq!(noted(&notes, PLATED), [""]);
+            // This one leaves 0.1 of copper around the hole, on both faces.
+            near(&hole["hole_diameter"], 1.0);
+            let ring = |e: &&Value| e["pcb_smtpad_id"].as_str().unwrap().contains("plated");
+            let pads = elements.iter().filter(|e| e["type"] == "pcb_smtpad");
+            let rings: Vec<_> = pads.filter(ring).collect();
+            assert_eq!(rings.len(), 2, "{rings:?}");
+            for pad in rings {
+                near(&pad["radius"], 0.6);
+                near(&pad["x"], -9.0);
+            }
+            // The one pad became two.
+            assert_eq!(noted(&notes, PLATED), ["/padstack/layers"]);
         }
     }
 }

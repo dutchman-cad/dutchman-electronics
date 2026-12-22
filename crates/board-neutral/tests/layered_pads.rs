@@ -179,7 +179,11 @@ fn an_unplated_pad_no_wider_than_its_hole_has_no_copper() {
             .iter()
             .filter(|e| e["type"] == "pcb_hole")
             .collect();
-        assert_eq!(holes.len(), usize::from(bare), "{diameter} {plated}");
+        // An unplated hole stays a hole when its pad leaves copper around it.
+        assert_eq!(holes.len(), usize::from(!plated), "{diameter} {plated}");
+        let rings = elements.iter().filter(|e| e["type"] == "pcb_smtpad");
+        let around = usize::from(!plated && !bare);
+        assert_eq!(rings.count(), around, "{diameter} {plated}");
         for hole in holes {
             for (key, value) in [("x", 4.0), ("y", 6.0), ("hole_diameter", 1.0)] {
                 assert!((hole[key].as_f64().unwrap() - value).abs() < 0.001, "{key}");

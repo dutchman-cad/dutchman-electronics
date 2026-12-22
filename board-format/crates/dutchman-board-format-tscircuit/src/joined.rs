@@ -9,14 +9,14 @@ use std::collections::BTreeMap;
 const SAMPLES: usize = 32;
 
 /// A contour as straight pieces, with the box around it.
-struct Contour {
-    points: Vec<Point>,
+pub(super) struct Contour {
+    pub(super) points: Vec<Point>,
     low: Point,
     high: Point,
 }
 
 impl Contour {
-    fn new(path: &[CurveUse], work: &mut WorkMeter) -> Result<Contour, BudgetExceeded> {
+    pub(super) fn new(path: &[CurveUse], work: &mut WorkMeter) -> Result<Contour, BudgetExceeded> {
         work.spend((path.len() as u64).saturating_mul(SAMPLES as u64))?;
         let points = sample_path(path, SAMPLES);
         let (mut low, mut high) = (
@@ -30,7 +30,7 @@ impl Contour {
         Ok(Contour { points, low, high })
     }
 
-    fn contains(&self, p: Point, work: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
+    pub(super) fn contains(&self, p: Point, work: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
         work.spend(1)?;
         if p.x < self.low.x || p.x > self.high.x || p.y < self.low.y || p.y > self.high.y {
             return Ok(false);

@@ -617,13 +617,14 @@ fn drilled_pads_and_holes_keep_their_recorded_numbers() {
             "{segment:?}"
         );
     }
-    // An oval pad with a round hole has no exact form there.
-    let oval = trip.source.copper.iter().position(
-        |c| matches!(c, CopperItem::Pad { at: place, .. } if close(*place, at(25.0, 15.0))),
+    // An oval pad with a round hole is a rectangle with corners of half its shorter side.
+    let (number, shape, sizes, plated) = drilled(&trip.back, at(25.0, 15.0));
+    assert_eq!((number, plated), (Some("2"), true));
+    assert!(
+        matches!(shape, PadShape::RoundedRectangle { radius_ratio } if near(radius_ratio, 0.5)),
+        "{shape:?}"
     );
-    let oval = oval.unwrap();
-    let path = trip.pad_path(oval, &trip.source.copper[oval]);
-    assert!(trip.is_lost(&path), "{path}");
+    assert!(same(sizes, [2.0, 1.4, 0.8]), "{sizes:?}");
 }
 
 /// The filled copper of a board, with its layer.

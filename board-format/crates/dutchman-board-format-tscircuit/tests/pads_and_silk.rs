@@ -109,12 +109,25 @@ fn a_slot_across_an_oval_pad_exchanges_its_width_and_height() {
         near(&pad["hole_width"], width);
         near(&pad["hole_height"], height);
     }
-    // The shape has one turn, for the pad and its slot together.
-    let oval = json!({"type":"oval","width":4,"height":4});
+    // The shape `pill` has one turn, for the pad and its slot together. At another angle the pad
+    // is a rectangle with corners of half its shorter side.
+    let oval = json!({"type":"oval","width":4,"height":3.5});
     let (elements, notes) = written(|board| plated(board, &oval, &slot(30.0)));
-    assert!(element(&elements, "pcb_plated_hole_id", PLATED).is_none());
+    let pad = element(&elements, "pcb_plated_hole_id", PLATED).unwrap();
+    assert_eq!(pad["shape"], "rotated_pill_hole_with_rect_pad");
+    for (key, expected) in [
+        ("rect_pad_width", 4.0),
+        ("rect_pad_height", 3.5),
+        ("rect_border_radius", 1.75),
+        ("rect_ccw_rotation", 0.0),
+        ("hole_width", 3.0),
+        ("hole_height", 1.0),
+        ("hole_ccw_rotation", 30.0),
+    ] {
+        near(&pad[key], expected);
+    }
     let path = "/boards/b/components/c/pads/plated";
-    assert!(noted(&notes, "target.feature_dropped", path));
+    assert!(!noted(&notes, "target.feature_dropped", path));
 }
 
 #[test]

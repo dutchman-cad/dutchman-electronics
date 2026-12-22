@@ -445,16 +445,18 @@ fn drilled_pads_keep_their_recorded_numbers() {
     assert!(same(sizes, [2.0, 2.0, 2.0]), "{sizes:?}");
 
     let trip = named("k10-one-thru-hole-pads", Target::Circuit);
-    assert_eq!(trip.back.copper.len(), 1, "{:?}", trip.back.copper);
+    assert_eq!(trip.back.copper.len(), 2, "{:?}", trip.back.copper);
     let (number, _, sizes, plated) = drilled(&trip.back, at(20.0, 15.0));
     assert_eq!((number, plated), (Some("1"), true));
     assert!(same(sizes, [1.8, 1.8, 1.0]), "{sizes:?}");
-    // An oval pad with a round hole has no exact form there, so a note names it.
-    let mut pads = trip.source.copper.iter().enumerate();
-    let (i, oval) = pads
-        .find(|(_, c)| c.pad_number() == Some("2"))
-        .expect("pad 2");
-    assert!(trip.is_lost(&trip.pad_path(i, oval)));
+    // An oval pad with a round hole is a rectangle with corners of half its shorter side.
+    let (number, shape, sizes, plated) = drilled(&trip.back, at(25.0, 15.0));
+    assert_eq!((number, plated), (Some("2"), true));
+    assert!(
+        matches!(shape, PadShape::RoundedRectangle { radius_ratio } if near(radius_ratio, 0.5)),
+        "{shape:?}"
+    );
+    assert!(same(sizes, [2.0, 1.4, 0.8]), "{sizes:?}");
     // Our reader gives a hole without copper as a cutout.
     let [hole] = trip.back.outline.cutouts.as_slice() else {
         panic!("{:?}", trip.back.outline.cutouts)
