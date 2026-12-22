@@ -1,16 +1,16 @@
 //! Deterministic Circuit JSON geometry projection, derived from the vendored ISC definitions.
 use dutchman_board_core::{Budget, Disposition, Note, Refusal, RefusalKind, Stage};
-use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
+use dutchman_board_format_neutral::sha256_hex;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 mod areas;
 mod fit;
 mod growth;
 mod ports;
 mod spans;
-use growth::{Growth, POINT_BYTES, WIRE_BYTES};
+use growth::{least_bytes, Growth, POINT_BYTES};
 
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
@@ -21,6 +21,13 @@ pub struct Encoded {
 }
 /// Millimeters or degrees: values this close are one value written twice.
 const SAME_POINT: f64 = 1e-6;
+/// Copying this many bytes of a pad to look for losses costs one work unit: about one corner.
+const COPIED_BYTES: u64 = 16;
+/// The sum of two angles within one turn. It keeps its sign, so -90 stays -90, and 450 becomes 90.
+/// We bring each angle into one turn first, which is exact, so finite angles have a finite sum.
+fn one_turn(a: f64, b: f64) -> f64 {
+    (a % 360.0 + b % 360.0) % 360.0
+}
 fn entries(v: &Value) -> impl Iterator<Item = (&String, &Value)> {
     v.as_object().into_iter().flat_map(|m| m.iter())
 }
@@ -141,6 +148,7 @@ fn contour_points(
     note_path: &str,
     notes: &mut Vec<Note>,
     work: &mut dutchman_board_core::WorkMeter,
+    growth: &mut Growth,
 ) -> Result<Option<Vec<Point>>, Refusal> {
     if let Some(points) = polygon(path) {
         return Ok(Some(points));
@@ -162,6 +170,8 @@ fn contour_points(
         // The next piece starts where this one ends.
         part.pop();
         points.extend(part);
+        growth.report(notes)?;
+        growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
     }
     Ok((points.len() >= 3).then_some(points))
 }
@@ -202,7 +212,7 @@ fn serialized<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 fn transform(p: Point, place: &Placement) -> Point {
-    let (sn, cs) = place.rotation.to_radians().sin_cos();
+    let (sn, cs) = (place.rotation % 360.0).to_radians().sin_cos();
     // Bottom-side placement flips local Y (docs/neutral-format/model.md, "Frames and sides").
     let y = if place.side == Side::Bottom {
         -p.y
@@ -214,17 +224,30 @@ fn transform(p: Point, place: &Placement) -> Point {
         place.position.y + p.x * sn + y * cs,
     )
 }
+/// What every part that uses a footprint repeats: the paths of its fields that are not written,
+/// and the work of copying its pads. We find both once.
+fn shared(fp: &Footprint) -> (Vec<String>, u64) {
+    let value = serialized(fp);
+    let mut lost = Vec::new();
+    extras(&value, &["pads"], "/footprint", &mut lost);
+    let paths = lost.into_iter().flat_map(|note| note.field_paths).collect();
+    (
+        paths,
+        value.get("pads").map_or(0, least_bytes) / COPIED_BYTES,
+    )
+}
 fn pads(
     copper: &areas::Copper,
     fp: &Footprint,
     component: &Component,
-    owner: &str,
-    source: &str,
+    (owner, source): (&str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
-) {
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
     let place = &component.placement;
     for (id, p) in &fp.pads {
+        growth.check(out, notes)?;
         let element = format!("{owner}/pads/{id}");
         let path = format!("{source}/pads/{id}");
         if areas::copperless_pad(copper, p, place, (owner, path.as_str()), out, notes) {
@@ -263,10 +286,10 @@ fn pads(
             loss(notes, &path);
             continue;
         }
-        let angle = place.rotation + sign * p.rotation;
+        let angle = one_turn(place.rotation, sign * p.rotation);
         let pos = transform(p.position, place);
         let on_board = |pt: &Point| {
-            let (sn, cs) = p.rotation.to_radians().sin_cos();
+            let (sn, cs) = (p.rotation % 360.0).to_radians().sin_cos();
             transform(
                 Point::new(
                     p.position.x + pt.x * cs - pt.y * sn,
@@ -315,7 +338,7 @@ fn pads(
                         rotation,
                     },
                 ) => {
-                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":angle + sign * rotation,"hole_offset_x":0,"hole_offset_y":0})
+                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":one_turn(angle, sign * rotation),"hole_offset_x":0,"hole_offset_y":0})
                 }
                 (shape, DrillProfile::Round { diameter }) => {
                     let Some(points) = corners(shape) else {
@@ -400,6 +423,7 @@ fn pads(
         extras(&serialized(&p.padstack), &["layers"], &path, notes);
         loss(notes, &format!("{path}/drills"));
     }
+    Ok(())
 }
 /// What belongs to one net, each list in ID order.
 #[derive(Default)]
@@ -446,9 +470,11 @@ fn connectivity(
     bid: &str,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
+    work: &mut dutchman_board_core::WorkMeter,
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
     let members = members(b);
+    let mut names: BTreeMap<&str, BTreeMap<&str, String>> = BTreeMap::new();
     let none = Members::default();
     let pads = places(out, |e| {
         e.get("pcb_smtpad_id")
@@ -472,9 +498,14 @@ fn connectivity(
             };
             let Some(element) = pads.get(&pad_id).and_then(|i| out.get_mut(*i)) else {
                 loss(notes, &source);
+                growth.report(notes)?;
                 continue;
             };
-            let name = ports::name(footprint, pid, pad, &source, notes);
+            let generated = match names.entry(c.footprint.as_str()) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(ports::generated(footprint, work)?),
+            };
+            let name = ports::name(generated, pid, pad, &source, notes);
             let port_id = format!("{pad_id}/port");
             element["pcb_port_id"] = json!(port_id);
             let layers = element
@@ -515,8 +546,15 @@ fn connectivity(
     }
     Ok(())
 }
-fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+fn text_elements(
+    b: &Board,
+    bp: &str,
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
     for (id, t) in &b.texts {
+        growth.check(out, notes)?;
         let path = format!("{bp}/texts/{id}");
         let kind = match b.layers.get(&t.layer).map(|l| l.kind) {
             Some(LayerKind::Silkscreen) => "pcb_silkscreen_text",
@@ -557,6 +595,7 @@ fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
         // The target font is fixed, even when the source leaves its font unknown.
         loss(notes, &format!("{path}/font"));
     }
+    Ok(())
 }
 /// The thickness the board states. A board that states none may still place its outer copper: the
 /// distance between those faces then stands in for it, with a note.
@@ -646,14 +685,15 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             &bp,
             &mut notes,
         );
-        fit::variants(b, &bp, &mut notes);
+        fit::variants(b, &bp, &mut notes, &mut growth)?;
         if let Some(region) = b.boundary.first() {
             if b.boundary.len() != 1 {
                 loss(&mut notes, &format!("{bp}/boundary"));
             }
             let outer = format!("{bp}/boundary");
-            if let Some(points) = contour_points(&region.outer, &outer, &mut notes, &mut work)? {
-                growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
+            if let Some(points) =
+                contour_points(&region.outer, &outer, &mut notes, &mut work, &mut growth)?
+            {
                 let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
                 let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
                 let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
@@ -671,15 +711,18 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     .values()
                     .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
                     .count();
-                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers}));
+                growth.points(out.len(), "outline", &points)?;
+                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers}));
                 for (i, h) in region.holes.iter().enumerate() {
                     let cutout = format!("{bid}/cutout/{i}");
                     let path = format!("{bp}/boundary/holes/{i}");
                     if let Some((center, radius)) = full_circle(h) {
                         out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"circle","center":center,"radius":radius}));
-                    } else if let Some(points) = contour_points(h, &path, &mut notes, &mut work)? {
-                        growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
-                        out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"polygon","points":points}));
+                    } else if let Some(points) =
+                        contour_points(h, &path, &mut notes, &mut work, &mut growth)?
+                    {
+                        growth.points(out.len(), "points", &points)?;
+                        out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"polygon","points":[]}));
                     } else {
                         loss(&mut notes, &path);
                     }
@@ -701,7 +744,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         if !b.footprints.is_empty() {
             loss(&mut notes, &format!("{bp}/footprints"));
         }
+        let mut footprints: BTreeMap<&str, (Vec<String>, u64)> = BTreeMap::new();
         for (id, c) in &b.components {
+            growth.report(&notes)?;
             let owner = format!("{bid}/{id}");
             let source = format!("{bp}/components/{id}");
             let p = &c.placement;
@@ -719,15 +764,17 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             fit::mark(c, &mut element);
             out.push(element);
             if let Some(fp) = b.footprints.get(&c.footprint) {
-                // Each pad looks at the named copper layers.
-                work.spend((fp.pads.len() as u64).saturating_mul(copper.named()))?;
-                pads(&copper, fp, c, &owner, &source, &mut out, &mut notes);
-                extras(
-                    &serialized(fp),
-                    &["pads"],
-                    &format!("{source}/footprint"),
-                    &mut notes,
-                );
+                let (lost, copied) = footprints
+                    .entry(c.footprint.as_str())
+                    .or_insert_with(|| shared(fp));
+                // Each pad looks at the named copper layers, and is copied to find its losses.
+                let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
+                work.spend(looked_at.saturating_add(*copied))?;
+                let paths = (owner.as_str(), source.as_str());
+                pads(&copper, fp, c, paths, &mut out, &mut notes, &mut growth)?;
+                for field in lost.iter() {
+                    loss(&mut notes, &format!("{source}{field}"));
+                }
             }
             extras(
                 &serialized(p),
@@ -738,6 +785,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             for (pad, reference) in &c.pad_nets {
                 if matches!(reference, NetRef::Unknown) {
                     loss(&mut notes, &format!("{source}/pad_nets/{pad}"));
+                    growth.report(&notes)?;
                 }
             }
             extras(
@@ -753,7 +801,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &source,
                 &mut notes,
             );
-            fit::properties(c, &source, &mut notes);
+            fit::properties(c, &source, &mut notes, &mut growth)?;
             growth.check(&out, &notes)?;
         }
         for (id, v) in &b.vias {
@@ -790,6 +838,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             growth.check(&out, &notes)?;
         }
         for (id, r) in &b.routes {
+            growth.report(&notes)?;
             let path = format!("{bp}/routes/{id}");
             let (Some(l), Width::Fixed { width }) = (copper.name(&r.layer), &r.width) else {
                 loss(&mut notes, &path);
@@ -817,12 +866,13 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     .is_some_and(|(p, end)| p.distance(end) <= SAME_POINT);
                 end = points.last().copied();
                 for p in points.into_iter().skip(usize::from(joined)) {
-                    route
-                        .push(json!({"route_type":"wire","x":p.x,"y":p.y,"width":width,"layer":l}));
+                    let wire = json!({"route_type":"wire","x":p.x,"y":p.y,"width":width,"layer":l});
+                    growth.entry(&mut route, &wire)?;
                 }
-                growth.room((route.len() as u64).saturating_mul(WIRE_BYTES))?;
+                growth.report(&notes)?;
             }
-            out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":route}));
+            growth.keep(out.len(), "route", route);
+            out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":[]}));
             if matches!(r.net, NetRef::Unknown) {
                 loss(&mut notes, &format!("{path}/net"));
             }
@@ -834,9 +884,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             );
             growth.check(&out, &notes)?;
         }
-        areas::holes(b, &bp, &mut out, &mut notes);
+        areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
         areas::pours(&copper, bid, &mut out, &mut notes, &mut work, &mut growth)?;
         for (id, g) in &b.graphics {
+            growth.check(&out, &notes)?;
             let path = format!("{bp}/graphics/{id}");
             if b.layers
                 .get(&g.layer)
@@ -880,6 +931,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         for (i, s) in segments.iter().enumerate() {
                             if let Some((a, b)) = s.endpoints() {
                                 out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":[a,b],"stroke_width":width}));
+                                growth.elements(&out)?;
                             }
                         }
                         loss(&mut notes, &path);
@@ -896,20 +948,24 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                             }
                         } else if let Curve::Arc { radius, sweep, .. } = s.curve {
                             match arc_points(s, radius, sweep, &path, &mut notes, &mut work) {
-                                Ok(route) => out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":route,"stroke_width":stroke.width})),
+                                Ok(route) => {
+                                    growth.points(out.len(), "route", &route)?;
+                                    out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":[],"stroke_width":stroke.width}));
+                                }
                                 // Too many chords for one drawing: only this arc is left out.
                                 Err(e) if e.kind == RefusalKind::Unsupported => {}
                                 Err(e) => return Err(e),
                             }
                         }
+                        growth.check(&out, &notes)?;
                     }
                 }
             }
             loss(&mut notes, &path);
         }
         growth.check(&out, &notes)?;
-        connectivity(b, bid, &mut out, &mut notes, &mut growth)?;
-        text_elements(b, &bp, &mut out, &mut notes);
+        connectivity(b, bid, &mut out, &mut notes, &mut work, &mut growth)?;
+        text_elements(b, &bp, &mut out, &mut notes, &mut growth)?;
         growth.check(&out, &notes)?;
     }
     if strict
@@ -923,7 +979,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "strict mode refuses encode or inherited loss",
         ));
     }
-    let bytes = canonical_bytes(&Value::Array(out), budget.max_output_bytes)?;
+    let bytes = growth.finish(out)?;
     Ok(Encoded {
         sha256: sha256_hex(&bytes),
         bytes,

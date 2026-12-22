@@ -1,8 +1,9 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, points, ring, Arcs};
+use super::pad_shapes::one_turn;
 use super::{curve, point, quoted};
-use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
+use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id, LayerKind,
     ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
@@ -87,7 +88,7 @@ impl Local {
     fn curve(self, used: &CurveUse) -> Option<CurveUse> {
         let odd = self.mirror != self.bottom;
         let angle = |a: f64| {
-            let a = if self.mirror { 180.0 - a } else { a };
+            let a = if self.mirror { 180.0 - a % 360.0 } else { a };
             if self.bottom {
                 -a
             } else {
@@ -168,6 +169,7 @@ pub(super) struct Writer<'a> {
     users: BTreeMap<&'a Id, &'static str>,
     budget: &'a Budget,
     meter: WorkMeter,
+    report: NoteMeter,
 }
 
 impl<'a> Writer<'a> {
@@ -195,6 +197,7 @@ impl<'a> Writer<'a> {
             users: mechanical.zip(USER_LAYERS).collect(),
             budget,
             meter: WorkMeter::new(budget),
+            report: NoteMeter::default(),
         }
     }
 
@@ -245,12 +248,13 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    fn check(&self, output: &str) -> Result<(), Refusal> {
+    fn check(&mut self, output: &str, notes: &[Note]) -> Result<(), Refusal> {
         self.budget.check(
             "max_output_bytes",
             self.budget.max_output_bytes,
             output.len() as u64,
         )?;
+        self.report.check(self.budget, notes)?;
         Ok(())
     }
 
@@ -291,6 +295,7 @@ impl<'a> Writer<'a> {
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
         self.meter.spend(1)?;
+        self.check(output, notes)?;
         let Some(layer) = self.layer(&graphic.layer, local) else {
             dropped(notes, path, NO_LAYER);
             return Ok(());
@@ -353,7 +358,7 @@ impl<'a> Writer<'a> {
                 "{shape} (stroke (width {width}) (type default)){fill} (layer \"{layer}\"))\n"
             ));
         }
-        self.check(output)?;
+        self.check(output, notes)?;
         if bridged {
             flattened(
                 notes,
@@ -403,6 +408,7 @@ impl<'a> Writer<'a> {
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
         self.meter.spend(1)?;
+        self.check(output, notes)?;
         let Some(layer) = self.layer(&text.layer, local) else {
             dropped(notes, path, NO_LAYER);
             return Ok(());
@@ -455,7 +461,7 @@ impl<'a> Writer<'a> {
         output.push(')');
         output.push_str(&placed.justify());
         output.push_str("))\n");
-        self.check(output)?;
+        self.check(output, notes)?;
         match &text.font {
             Some(FontRef::Stroke { .. }) => dropped(
                 notes,
@@ -576,6 +582,7 @@ impl Placed {
             return placed;
         };
         placed.position = local.point(text.position);
+        placed.angle %= 360.0;
         // A reflection in front of a turn is the opposite turn of a mirrored text.
         if local.mirror {
             placed.angle = -placed.angle;
@@ -586,7 +593,7 @@ impl Placed {
             placed.mirrored = !placed.mirrored;
         }
         // The stored angle of a footprint text includes the footprint's own.
-        placed.angle = (placed.angle + local.rotation).rem_euclid(360.0);
+        placed.angle = one_turn(placed.angle, local.rotation).rem_euclid(360.0);
         if placed.angle > 90.0 && placed.angle <= 270.0 {
             placed.angle = (placed.angle + 180.0).rem_euclid(360.0);
             placed.anchor = opposite(placed.anchor);

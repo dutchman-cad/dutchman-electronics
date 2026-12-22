@@ -1,6 +1,7 @@
 //! Fitted state and assembly variants, as far as the vendored `pcb_component.ts` has fields.
+use super::growth::Growth;
 use super::loss;
-use dutchman_board_core::Note;
+use dutchman_board_core::{Note, Refusal};
 use dutchman_board_model::{Board, Component};
 use serde_json::{json, Value};
 
@@ -12,17 +13,31 @@ pub(super) fn mark(component: &Component, element: &mut Value) {
 }
 
 /// Notes each variant: no element of the definitions holds one.
-pub(super) fn variants(board: &Board, path: &str, notes: &mut Vec<Note>) {
+pub(super) fn variants(
+    board: &Board,
+    path: &str,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
     for id in board.variants.keys() {
         loss(notes, &format!("{path}/variants/{id}"));
+        growth.report(notes)?;
     }
+    Ok(())
 }
 
 /// Notes each property: the component element has no field for a free name and text.
-pub(super) fn properties(component: &Component, path: &str, notes: &mut Vec<Note>) {
+pub(super) fn properties(
+    component: &Component,
+    path: &str,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
     for name in component.properties.keys() {
         // A JSON pointer escapes these two characters.
         let key = name.replace('~', "~0").replace('/', "~1");
         loss(notes, &format!("{path}/properties/{key}"));
+        growth.report(notes)?;
     }
+    Ok(())
 }

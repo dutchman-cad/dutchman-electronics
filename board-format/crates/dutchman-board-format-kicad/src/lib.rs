@@ -35,6 +35,12 @@ impl Growth<'_> {
             self.budget.max_output_bytes,
             output.len() as u64,
         )?;
+        self.report(notes)
+    }
+
+    /// Checks the loss report alone. A path repeats the ID of the board for every object that is
+    /// left out, and those add nothing to the output.
+    fn report(&mut self, notes: &[Note]) -> Result<(), Refusal> {
         self.notes.check(self.budget, notes)?;
         Ok(())
     }
@@ -158,19 +164,20 @@ fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
 fn stack(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
+    growth: &mut Growth,
     notes: &mut Vec<Note>,
     path: &str,
-) -> String {
+) -> Result<String, Refusal> {
     use dutchman_board_model::{LayerKind, Side};
     let mut out = String::new();
     let Some(stack) = &board.stackup else {
-        return out;
+        return Ok(out);
     };
     if let Some(thickness) = stack.nominal_thickness {
         out.push_str(&format!("(general (thickness {thickness}))\n"));
     }
     if copper.is_empty() {
-        return out;
+        return Ok(out);
     }
     let mut names = std::collections::BTreeMap::new();
     out.push_str("(layers ");
@@ -200,7 +207,7 @@ fn stack(
     out.push_str("(25 \"Edge.Cuts\" user))\n");
     // The layer table stands without a physical stack: an unknown thickness is not made up.
     if stack.strata.iter().any(|s| s.thickness.is_none()) {
-        return out;
+        return Ok(out);
     }
     out.push_str("(setup (stackup\n");
     let mut dielectric = 0;
@@ -220,6 +227,7 @@ fn stack(
             }
             None => {
                 dropped(notes, &format!("{path}/strata/{i}"));
+                growth.report(notes)?;
                 continue;
             }
         };
@@ -234,7 +242,7 @@ fn stack(
         out.push_str(")\n");
     }
     out.push_str("))\n");
-    out
+    Ok(out)
 }
 
 // Quoting follows the existing KiCad reader's string escape vocabulary.
@@ -282,6 +290,7 @@ fn routes(
     // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
     // refuses a file with a `net` line of its own.
     for (id, route) in &board.routes {
+        growth.report(notes)?;
         let field = format!("{path}/routes/{id}");
         let layer = board
             .layers
@@ -358,6 +367,7 @@ fn vias(
 ) -> Result<(), Refusal> {
     use dutchman_board_model::{DrillProfile, DrillSpan, LayerShape, Plating, Shape, ViaType};
     for (id, via) in &board.vias {
+        growth.report(notes)?;
         let field = format!("{path}/vias/{id}");
         let geometry = (|| {
             let span = via.span.as_ref()?;
@@ -456,6 +466,7 @@ fn footprints(
     let budget = growth.budget;
     let mut meter = WorkMeter::new(budget);
     for (id, component) in &board.components {
+        growth.report(notes)?;
         let field = format!("{path}/components/{id}");
         let placement = &component.placement;
         let layer = match placement.side {
@@ -483,12 +494,12 @@ fn footprints(
         if let Some(value) = &component.value {
             output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
         }
-        fit::part(component, footprint, budget, output, notes, &field)?;
+        fit::part(component, footprint, growth, output, notes, &field)?;
         pad_shapes::write_pads(
             layers,
             component,
             &footprint.pads,
-            (budget, &mut meter),
+            (&mut *growth, &mut meter),
             output,
             notes,
             &field,
@@ -521,6 +532,10 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         .next()
         .ok_or_else(|| refuse("Missing board"))?;
     let mut notes = Vec::new();
+    let mut growth = Growth {
+        budget,
+        notes: NoteMeter::default(),
+    };
     // Report every excluded field, including metadata; no native opaque data is replayed.
     let value = serde_json::to_value(document).map_err(|_| refuse("Cannot inspect document"))?;
     if let Some(fields) = value.as_object() {
@@ -558,11 +573,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
                     Value::Object(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
                         for object in objects.keys() {
                             dropped(&mut notes, &format!("{path}/{object}"));
+                            growth.report(&notes)?;
                         }
                     }
                     Value::Array(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
                         for i in 0..objects.len() {
                             dropped(&mut notes, &format!("{path}/{i}"));
+                            growth.report(&notes)?;
                         }
                     }
                     _ => {}
@@ -571,7 +588,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         }
     }
     let copper = copper_names(board);
-    let stack_output = stack(board, &copper, &mut notes, &format!("/boards/{id}/stackup"));
+    let stack_output = stack(
+        board,
+        &copper,
+        &mut growth,
+        &mut notes,
+        &format!("/boards/{id}/stackup"),
+    )?;
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
     if !stack_output.contains("(layers") {
         output.push_str(&format!(
@@ -580,11 +603,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         ));
     }
     output.push_str(&stack_output);
-    let variants = fit::Variants::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
-    let mut growth = Growth {
-        budget,
-        notes: NoteMeter::default(),
-    };
+    let variants = fit::Variants::write(
+        board,
+        &mut growth,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     let layers = pad_shapes::Layers::new(board);
     routes(
         board,
@@ -604,7 +629,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    pad_shapes::write_board_drills(&layers, &mut output, &mut notes, &format!("/boards/{id}"));
+    pad_shapes::write_board_drills(
+        &layers,
+        &mut growth,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     vias(
         board,
         &copper,

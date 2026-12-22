@@ -1,7 +1,9 @@
 //! Copper layer names, copper pours, and unplated holes, from the vendored `layer_ref.ts`,
 //! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
 use super::growth::Growth;
-use super::{extras, full_circle, loss, polygon, serialized, side, transform, SAME_POINT};
+use super::{
+    extras, full_circle, loss, one_turn, polygon, serialized, side, transform, SAME_POINT,
+};
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -75,9 +77,9 @@ impl<'a> Copper<'a> {
         }
     }
 
-    /// How many copper layers have a name.
+    /// How many copper layers one pad or via may look at.
     pub(super) fn named(&self) -> u64 {
-        self.names.len() as u64
+        self.names.len().max(self.order.len()) as u64
     }
 
     /// The copper layers from `start` down to `end` with their names, and whether they are the
@@ -301,40 +303,47 @@ pub(super) fn pours(
     work: &mut WorkMeter,
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
-    let mut write =
-        |region: &Region, id: String, layer: &str, net: &NetRef| -> Result<bool, Refusal> {
-            let Some(name) = copper.name(layer) else {
-                return Ok(false);
-            };
-            let Some(mut element) = pour(region, work)? else {
-                return Ok(false);
-            };
-            set(&mut element, "pcb_copper_pour_id", json!(id));
-            set(&mut element, "layer", json!(name));
-            if let NetRef::Net { id } = net {
-                set(
-                    &mut element,
-                    "source_net_id",
-                    json!(format!("{bid}/nets/{id}")),
-                );
-            }
-            out.push(element);
-            growth.elements(out)?;
-            Ok(true)
+    let mut write = |region: &Region,
+                     id: String,
+                     layer: &str,
+                     net: &NetRef,
+                     growth: &mut Growth|
+     -> Result<bool, Refusal> {
+        let Some(name) = copper.name(layer) else {
+            return Ok(false);
         };
+        let Some(mut element) = pour(region, work)? else {
+            return Ok(false);
+        };
+        set(&mut element, "pcb_copper_pour_id", json!(id));
+        set(&mut element, "layer", json!(name));
+        if let NetRef::Net { id } = net {
+            set(
+                &mut element,
+                "source_net_id",
+                json!(format!("{bid}/nets/{id}")),
+            );
+        }
+        out.push(element);
+        growth.elements(out)?;
+        Ok(true)
+    };
     for (id, c) in &copper.board.copper_regions {
         let path = format!("/boards/{bid}/copper_regions/{id}");
         for (i, region) in c.regions.iter().enumerate() {
-            if !write(region, format!("{path}/{i}"), &c.layer, &c.net)? {
+            if !write(region, format!("{path}/{i}"), &c.layer, &c.net, growth)? {
                 loss(notes, &path);
+                growth.report(notes)?;
             }
         }
         if matches!(c.net, NetRef::Unknown) {
             loss(notes, &format!("{path}/net"));
         }
         extras(&serialized(c), &["layer", "regions", "net"], &path, notes);
+        growth.report(notes)?;
     }
     for (id, zone) in &copper.board.zones {
+        growth.report(notes)?;
         let path = format!("/boards/{bid}/zones/{id}");
         let current = zone
             .fill
@@ -343,6 +352,7 @@ pub(super) fn pours(
         let mut written = false;
         if let Some(fill) = current {
             for layer in &zone.layers {
+                growth.report(notes)?;
                 let place = format!("{path}/fill/regions/{layer}");
                 let Some(regions) = fill.regions.get(layer) else {
                     loss(notes, &place);
@@ -350,10 +360,11 @@ pub(super) fn pours(
                 };
                 for (i, region) in regions.iter().enumerate() {
                     let part = format!("{place}/{i}");
-                    if write(region, part.clone(), layer, &zone.net)? {
+                    if write(region, part.clone(), layer, &zone.net, growth)? {
                         written = true;
                     } else {
                         loss(notes, &part);
+                        growth.report(notes)?;
                     }
                 }
             }
@@ -391,6 +402,7 @@ pub(super) fn pours(
 
 /// Whether an angle is an odd number of quarter turns; `None` when it is no quarter turn.
 pub(super) fn odd_quarter(angle: f64) -> Option<bool> {
+    let angle = angle % 360.0;
     let quarters = (angle / 90.0).round();
     ((angle - quarters * 90.0).abs() <= SAME_POINT).then_some(quarters.rem_euclid(2.0) == 1.0)
 }
@@ -423,7 +435,7 @@ fn hole(drill: &Drill, turn: f64, flip: bool) -> Option<(Point, Value)> {
     {
         return None;
     }
-    let turned = |own: f64| turn + if flip { -own } else { own };
+    let turned = |own: f64| one_turn(turn, if flip { -own } else { own });
     let circle = |diameter: f64| json!({"hole_shape":"circle","hole_diameter":diameter});
     // The rectangle has no rotation field.
     let rectangle = |width: f64, height: f64, angle: f64| {
@@ -457,7 +469,8 @@ fn hole(drill: &Drill, turn: f64, flip: bool) -> Option<(Point, Value)> {
         }
         DrillProfile::Custom { region } if region.holes.is_empty() => {
             if let Some((center, radius)) = full_circle(&region.outer) {
-                return Some((center, circle(2.0 * radius)));
+                let diameter = 2.0 * radius;
+                return diameter.is_finite().then(|| (center, circle(diameter)));
             }
             let (center, width, height) = upright_rectangle(&region.outer)?;
             Some((center, rectangle(width, height, turn)?))
@@ -496,8 +509,15 @@ fn push_hole(
 }
 
 /// Writes the board's stand-alone unplated through holes.
-pub(super) fn holes(board: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+pub(super) fn holes(
+    board: &Board,
+    bp: &str,
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
     for (i, drill) in board.drills.iter().enumerate() {
+        growth.check(out, notes)?;
         let path = format!("{bp}/drills/{i}");
         let Some((center, element)) = hole(drill, 0.0, false) else {
             loss(notes, &path);
@@ -506,6 +526,7 @@ pub(super) fn holes(board: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut V
         let at = Point::new(drill.offset.x + center.x, drill.offset.y + center.y);
         push_hole(element, drill, at, &path, out, notes);
     }
+    Ok(())
 }
 
 /// Writes a pad that is only unplated through holes, with no copper on any layer it names.
@@ -529,12 +550,15 @@ pub(super) fn copperless_pad(
         return false;
     }
     let flip = place.side == Side::Bottom;
-    let turn = place.rotation + if flip { -pad.rotation } else { pad.rotation };
+    let turn = one_turn(
+        place.rotation,
+        if flip { -pad.rotation } else { pad.rotation },
+    );
     let shapes: Option<Vec<_>> = pad.drills.iter().map(|d| hole(d, turn, flip)).collect();
     let Some(shapes) = shapes.filter(|s| !s.is_empty()) else {
         return false;
     };
-    let (sn, cs) = pad.rotation.to_radians().sin_cos();
+    let (sn, cs) = (pad.rotation % 360.0).to_radians().sin_cos();
     for (i, (drill, (center, mut element))) in pad.drills.iter().zip(shapes).enumerate() {
         let (x, y) = (drill.offset.x + center.x, drill.offset.y + center.y);
         let local = Point::new(

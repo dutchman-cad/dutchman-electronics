@@ -66,7 +66,7 @@ mapped, so even an outline-only document has a project loss. Strict mode refuses
 these losses and inherited losses before returning bytes. No sidecar is implied.
 We validate first, and we check the output and the notes against the budget while they grow and
 before we return the artifact. [The limits](interfaces.md#work-and-size-limits) are the same for
-both writers.
+both writers, and so are [sums of angles](interfaces.md#angles).
 
 ## Token evidence
 
