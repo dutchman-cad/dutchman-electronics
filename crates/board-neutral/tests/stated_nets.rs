@@ -133,9 +133,7 @@ fn copper_whose_net_is_not_stated_stays_unknown() {
         board.nets_stated = false;
         let doc = convert(&board);
         assert_eq!(nets(&doc), vec![&NetRef::Unknown; pieces], "{name}");
-        // Circuit JSON names a through via as a whole, not its net.
-        let circuit = if name == "one-via" { 0 } else { pieces };
-        assert_eq!(lost_by_writers(&doc), [pieces, circuit], "{name}");
+        assert_eq!(lost_by_writers(&doc), [pieces, pieces], "{name}");
     }
 }
 

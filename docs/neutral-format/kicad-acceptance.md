@@ -14,10 +14,10 @@ every Altium test board, shows the table in the job summary, and keeps the table
 the converted boards as the `written-boards` artifact. By hand, with Podman:
 
 ```sh
-cargo build -p board-neutral --example altium_to_targets
+cargo build -p board-neutral --example board_to_targets
 mkdir -p output/converted
 find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' \
-  -exec target/debug/examples/altium_to_targets {} output/converted \;
+  -exec target/debug/examples/board_to_targets {} output/converted \;
 podman run --rm --network none --user 0 -v "$PWD/scripts:/scripts:ro,z" -v "$PWD/output:/output:Z" \
   docker.io/kicad/kicad@sha256:95b9db852c7025111dcbe2cd774e2a102522fad71d74c0257807368513180793 \
   python3 /scripts/kicad_acceptance.py /output/converted /output
@@ -25,7 +25,7 @@ podman run --rm --network none --user 0 -v "$PWD/scripts:/scripts:ro,z" -v "$PWD
 
 A board that a project file (`.PrjPcb`) in its folder lists is converted with that project's
 assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.circuit.json`, `NAME.neutral.json`,
-and `NAME.notes.json`. The notes file lists the notes of reading and adapting the source
+`NAME.source.json`, and `NAME.notes.json`. The notes file lists the notes of reading and adapting the source
 (`document`), of the KiCad writer (`kicad`), and of the Circuit JSON writer (`circuit_json`).
 
 ## What each column compares
@@ -88,9 +88,13 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 
 - Track, graphic, text, and pad shapes, and the layers a via or drill connects.
 - Copper layers of a board whose stackup is not written: the cell is `not written`.
-- KiCad's own edit and save of our boards, and the Circuit JSON output.
+- KiCad's own edit and save of our boards. The Circuit JSON output has
+  [its own comparison](circuit-json-acceptance.md).
 
 ## The same for Circuit JSON
+
+[Comparing our Circuit JSON with its source](circuit-json-acceptance.md) says whether the written
+files are the right boards.
 
 The job also reads every written Circuit JSON file with `circuit-json`, the parser tscircuit
 publishes (ISC license), pinned in `scripts/circuit-json-check`. CI alone uses it; nothing we ship

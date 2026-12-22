@@ -71,35 +71,54 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \
+            crates/kicad-pcb crates/eagle-brd \
             scripts/kicad_acceptance.py scripts/tests/test_kicad_acceptance.py \
+            scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \
+            scripts/tests/test_circuit_json_acceptance.py \
             scripts/circuit-json-check .github/workflows/ci.yml; then
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Convert every Altium test board
+      - name: Convert every Altium, KiCad, and Fusion test board
         id: convert
         if: ${{ !cancelled() && steps.writers.outputs.run == 'true' }}
         run: |
           python3 -m unittest discover -s scripts/tests -p test_kicad_acceptance.py
-          cargo build --locked -p board-neutral --example altium_to_targets
+          python3 -m unittest discover -s scripts/tests -p test_circuit_json_acceptance.py
+          cargo build --locked -p board-neutral --example board_to_targets
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/written/converted"
           find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' -print0 | sort -z |
             while IFS= read -r -d '' board; do
-              target/debug/examples/altium_to_targets "$board" "$RUNNER_TEMP/written/converted"
+              target/debug/examples/board_to_targets "$board" "$RUNNER_TEMP/written/converted"
             done
           # Two boards with one name would overwrite each other.
           boards=$(find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' | wc -l)
           converted=$(find "$RUNNER_TEMP/written/converted" -name '*.kicad_pcb' | wc -l)
           echo "$converted of $boards boards converted"
           test "$converted" -eq "$boards"
+          # The boards of the other readers become Circuit JSON only.
+          other() {
+            mkdir -p "$RUNNER_TEMP/written/$1"
+            find "$2" -name "$3" -print0 | xargs -0 -P 4 -I '{}' \
+              target/debug/examples/board_to_targets '{}' "$RUNNER_TEMP/written/$1"
+            boards=$(find "$2" -name "$3" | wc -l)
+            converted=$(find "$RUNNER_TEMP/written/$1" -name '*.circuit.json' | wc -l)
+            echo "$1: $converted of $boards boards converted"
+            test "$converted" -eq "$boards"
+          }
+          other kicad crates/kicad-pcb/tests '*.kicad_pcb'
+          other fusion crates/eagle-brd/tests/boards '*.brd'
           # Hand-made boards with features that no Altium test board has, such as blind vias.
           mkdir -p "$RUNNER_TEMP/written/examples"
           for name in copper-areas four-layer-vias tscircuit-connectivity tscircuit-shapes; do
             cargo run --locked -q -p dutchman-board-cli -- write-tscircuit \
               "board-format/examples/valid/$name.json" \
-              --out "$RUNNER_TEMP/written/examples/$name.circuit.json"
+              --out "$RUNNER_TEMP/written/examples/$name.circuit.json" \
+              --report "$RUNNER_TEMP/written/examples/$name.report.json"
+            cp "board-format/examples/valid/$name.json" \
+              "$RUNNER_TEMP/written/examples/$name.neutral.json"
           done
       - name: Open the KiCad boards in KiCad
         if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
@@ -113,6 +132,16 @@ jobs:
             python3 /scripts/kicad_acceptance.py /written/converted /written || status=$?
           if [ -f "$RUNNER_TEMP/written/kicad-acceptance.md" ]; then
             cat "$RUNNER_TEMP/written/kicad-acceptance.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - name: Compare the Circuit JSON with the source boards
+        if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+        run: |
+          status=0
+          python3 scripts/circuit_json_acceptance.py "$RUNNER_TEMP/written" \
+            "$RUNNER_TEMP"/written/{converted,kicad,fusion,examples} || status=$?
+          if [ -f "$RUNNER_TEMP/written/circuit-json-acceptance.md" ]; then
+            cat "$RUNNER_TEMP/written/circuit-json-acceptance.md" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
       - name: Read the Circuit JSON with tscircuit's parser

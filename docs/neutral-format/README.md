@@ -14,7 +14,8 @@ Review approval does not claim that any existing reader meets these requirements
 The first implementation follows only after review, one milestone at a time.
 
 We document the initial reader conversion envelope in [Adapters](adapters.md), and what becomes
-of Altium planes in [Internal planes](planes.md).
+of Altium planes in [Internal planes](planes.md). [One page](kicad-acceptance.md) says how we check our
+KiCad boards, and [another](circuit-json-acceptance.md) how we check our Circuit JSON.
 
 ## Specification map
 

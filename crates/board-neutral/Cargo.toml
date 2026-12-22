@@ -18,6 +18,8 @@ serde_json = "1"
 geo = { version = "0.33", default-features = false }
 
 [dev-dependencies]
+# The example that converts test boards writes the board as our reader read it.
+board-model = { path = "../board-model", features = ["serde"] }
 eagle-brd = { path = "../eagle-brd" }
 kicad-pcb = { path = "../kicad-pcb" }
 altium-pcbdoc = { path = "../altium-pcbdoc" }
