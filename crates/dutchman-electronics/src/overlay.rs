@@ -221,7 +221,6 @@ fn finite(p: Point) -> bool {
     p.x.is_finite() && p.y.is_finite()
 }
 
-/// Steps needed for the chord tolerance and minimum circle resolution.
 /// What an inner copper overlay is called: by its layer's name, and also by its number from the
 /// top when another copper layer of the stack has that name.
 fn inner_copper_name(layers: &[board_model::Layer], index: usize, name: &str) -> String {
@@ -235,6 +234,7 @@ fn inner_copper_name(layers: &[board_model::Layer], index: usize, name: &str) ->
     }
 }
 
+/// Steps needed for the chord tolerance and minimum circle resolution.
 #[cfg(test)]
 fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
     Geometry {

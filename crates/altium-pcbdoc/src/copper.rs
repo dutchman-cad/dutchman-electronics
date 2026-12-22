@@ -2541,7 +2541,8 @@ mod tests {
         assert_eq!(notes.last().map(|n| n.severity), Some(Severity::Dropped));
     }
 
-    /// We reuse the saved CC0 primitives and change only the layer byte of each in memory. This tests routing, without claiming an Altium-drawn solder track fixture.
+    /// We reuse the saved CC0 primitives and change only the layer byte of each in memory. This tests
+    /// routing, without claiming an Altium-drawn solder track fixture.
     #[test]
     fn solder_primitives_become_openings_on_their_side() -> Result<(), Box<dyn std::error::Error>> {
         use std::io::Read;
