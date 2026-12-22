@@ -133,11 +133,12 @@ class ComparisonTests(unittest.TestCase):
         found = cells(source(), written())
         self.assertEqual({name: c['result'] for name, c in found.items()},
                          {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
-                             ('tracks', 'silkscreen', 'paste', 'parts'), 'nothing to compare')},
+                             ('tracks', 'silkscreen', 'drawings', 'paste', 'parts'),
+                             'nothing to compare')},
                          found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
-                          'silkscreen': 0, 'paste': 0, 'parts': 0})
+                          'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -146,7 +147,7 @@ class ComparisonTests(unittest.TestCase):
             'nets': 'nothing to compare', 'drills': 'nothing to compare',
             'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right',
             'tracks': 'nothing to compare', 'silkscreen': 'nothing to compare',
-            'paste': 'nothing to compare', 'parts': 'nothing to compare'})
+            'drawings': 'nothing to compare', 'paste': 'nothing to compare', 'parts': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -1144,6 +1145,63 @@ class SilkPartTests(unittest.TestCase):
         for owner, expected in ((None, ''), ({'kind': 'component', 'id': 'c'}, 'R2'),
                                 ({'kind': 'graphic', 'id': 'c'}, '')):
             self.assertEqual(check.part_of(document, {'owner': owner}), expected)
+
+
+class DrawingTests(unittest.TestCase):
+    """A courtyard rectangle of R1, a fabrication line, a mechanical line, and a text."""
+    DRAWN = '/boards/board/graphics/graphic-'
+
+    def fixture(self):
+        board, elements = source(), written()
+        layers = board['board']['layers']
+        layers += [{**layer('Other', 'Top'), 'purpose': 'Courtyard'},
+                   {**layer('Other', 'Bottom'), 'purpose': 'Assembly'}, layer('Other', 'Top')]
+
+        def line(on, y):
+            return {'Line': {'layer': on, 'from': {'x': 1, 'y': y}, 'to': {'x': 4, 'y': y},
+                             'width': 0.1, 'owner': None}}
+        board['board']['graphics'] = [
+            {'Area': {'layer': 4, 'contour': lines(corners(4, 9, 6, 11)), 'holes': [],
+                      'owner': 'R1'}},
+            line(5, 2), line(6, 3)]
+        board['board']['texts'] = [{'layer': 5, 'content': 'A1', 'height': 1.5,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        elements += [
+            {'type': 'pcb_courtyard_polygon', 'layer': 'top', 'pcb_component_id': 'p',
+             'points': points(corners(4, 9, 6, 11))},
+            {'type': 'pcb_fabrication_note_path', 'layer': 'bottom', 'stroke_width': 0.1,
+             'route': points([(1, 2), (4, 2)])},
+            {'type': 'pcb_note_line', 'layer': 'top', 'x1': 1, 'y1': 3, 'x2': 4, 'y2': 3,
+             'stroke_width': 0.1},
+            {'type': 'pcb_fabrication_note_text', 'layer': 'bottom', 'text': 'A1',
+             'font_size': 1.5, 'anchor_position': {'x': 25, 'y': 10}}]
+        return board, elements
+
+    def test_every_drawing_is_there(self):
+        found = cells(*self.fixture())['drawings']
+        self.assertEqual((found['result'], found['compared']), ('right', 4), found)
+
+    def test_a_missing_or_moved_drawing_needs_a_note(self):
+        board, elements = self.fixture()
+        elements.remove(by_type(elements, 'pcb_note_line'))
+        self.assertEqual(cells(board, elements)['drawings']['result'], 'wrong')
+        found = cells(board, elements, self.DRAWN + '2')['drawings']
+        self.assertEqual(found['result'], 'noted', found)
+        board, elements = self.fixture()
+        by_type(elements, 'pcb_fabrication_note_path')['layer'] = 'top'
+        self.assertEqual(cells(board, elements)['drawings']['result'], 'wrong')
+
+    def test_a_counted_note_excuses_no_more_than_its_count(self):
+        board, elements = self.fixture()
+        board['board']['graphics'] += [
+            {'Line': {'layer': 6, 'from': {'x': 1, 'y': y}, 'to': {'x': 4, 'y': y},
+                      'width': 0.1, 'owner': None}} for y in (5, 6, 7)]
+        for count, result in ((4, 'noted'), (3, 'wrong')):
+            without = [e for e in elements if e['type'] != 'pcb_note_line']
+            notes = {'document': [], 'circuit_json': [
+                {'code': 'target.feature_dropped', 'paths': [self.DRAWN + '2'], 'count': count}]}
+            found = check.compare(check.source_board(board), without, check.adapted_notes(notes))
+            self.assertEqual(found['drawings']['result'], result, found)
 
 
 if __name__ == '__main__':

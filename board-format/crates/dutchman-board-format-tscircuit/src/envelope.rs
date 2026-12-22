@@ -448,6 +448,9 @@ fn layers(
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
     let board = copper.board;
+    let drawn = board.graphics.values().map(|g| g.layer.as_str());
+    let written = board.texts.values().map(|t| t.layer.as_str());
+    let used: BTreeSet<&str> = drawn.chain(written).collect();
     for (id, layer) in &board.layers {
         // A copper layer that the stack does not have is not part of the board. When it has
         // copper, its own note says so.
@@ -462,16 +465,24 @@ fn layers(
             LayerKind::Copper => {
                 copper.is_listed(id) || !copper.has_order() && layer.side == Side::Internal
             }
-            LayerKind::Silkscreen | LayerKind::SolderMask | LayerKind::Paste => faced,
+            LayerKind::Silkscreen
+            | LayerKind::SolderMask
+            | LayerKind::Paste
+            | LayerKind::Courtyard
+            | LayerKind::Fabrication
+            | LayerKind::Mechanical => faced,
             _ => false,
         };
         if !held {
             let why = match layer.kind {
                 // Every other copper layer with a side is held, or has its note elsewhere.
                 LayerKind::Copper => "which side of the board it is on is not known",
-                LayerKind::Silkscreen | LayerKind::SolderMask | LayerKind::Paste => {
-                    "it is on neither the top nor the bottom"
-                }
+                LayerKind::Silkscreen
+                | LayerKind::SolderMask
+                | LayerKind::Paste
+                | LayerKind::Courtyard
+                | LayerKind::Fabrication
+                | LayerKind::Mechanical => "it is on neither the top nor the bottom",
                 _ => "Circuit JSON has no layer of its kind",
             };
             let called = named(&layer.name).unwrap_or(id);
@@ -488,8 +499,10 @@ fn layers(
             })
         };
         let origin = layer.mapping_origin.as_ref();
+        // A `pcb_note_*` element holds the name of its mechanical layer.
+        let in_notes = layer.kind == LayerKind::Mechanical && used.contains(id.as_str());
         let fields = [
-            (named(&layer.name).is_some(), "name", "name"),
+            (named(&layer.name).is_some() && !in_notes, "name", "name"),
             (layer.source_id.is_some(), "source_id", "source ID"),
             (!layer.roles.is_empty(), "roles", "roles"),
             (layer.copper_type.is_some(), "copper_type", "copper type"),

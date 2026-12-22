@@ -61,6 +61,11 @@ fn contour(e: &Value) -> Option<Contour> {
             if p.len() > 1 && p.first() == p.last() {
                 p.pop();
             }
+            // Two points are one straight edge, which there and back would draw twice.
+            if let [from, to] = *p.as_slice() {
+                let segments = vec![Segment::Line { from, to }];
+                return Some(Contour { segments });
+            }
             (p.len() >= 3).then(|| polygon(&p))
         }
         _ => None,
