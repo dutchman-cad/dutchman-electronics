@@ -219,7 +219,7 @@ degrees about Y.
 
 We never guess a kind from a designator, and we write a part number only where the document
 states one under that name. A typed value must be a quantity from end to end: digits with at most
-one decimal point, then an SI prefix. A resistance may end in `\u03a9` or `ohm`, and a capacitance
+one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, and a capacitance
 must end in `F`. A value over 32 bytes is not read as a quantity. Every other part stays a
 `simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.
 
