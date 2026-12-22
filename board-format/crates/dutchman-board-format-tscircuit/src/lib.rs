@@ -9,7 +9,9 @@ mod areas;
 mod fit;
 mod growth;
 mod joined;
+mod mask;
 mod ports;
+mod silk;
 mod spans;
 use growth::{least_bytes, Growth, POINT_BYTES};
 
@@ -193,6 +195,21 @@ fn corners(shape: &Shape) -> Option<Vec<Point>> {
         _ => None,
     }
 }
+/// The width, height, and corner radius of a rectangle whose four corners are rounded alike.
+fn rounded(shape: &Shape) -> Option<(f64, f64, f64)> {
+    let Shape::RoundedRectangle {
+        width,
+        height,
+        corner_radius,
+        corner_radius_ratio,
+        corners: None,
+    } = shape
+    else {
+        return None;
+    };
+    let radius = corner_radius.or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)))?;
+    Some((*width, *height, radius))
+}
 fn drill(ds: &[Drill]) -> Option<&Drill> {
     let d = ds.first()?;
     (ds.len() == 1
@@ -341,6 +358,38 @@ fn pads(
                 ) => {
                     json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":one_turn(angle, sign * rotation),"hole_offset_x":0,"hole_offset_y":0})
                 }
+                (Shape::RoundedRectangle { .. }, DrillProfile::Round { diameter }) => {
+                    let Some((width, height, radius)) = rounded(s) else {
+                        loss(notes, &path);
+                        continue;
+                    };
+                    json!({"type":"pcb_plated_hole","shape":"circular_hole_with_rect_pad","hole_shape":"circle","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_border_radius":radius,"hole_diameter":diameter,"hole_offset_x":0,"hole_offset_y":0,"rect_ccw_rotation":angle})
+                }
+                (
+                    Shape::RoundedRectangle { .. },
+                    DrillProfile::Slot {
+                        width: hw,
+                        length,
+                        rotation,
+                    },
+                ) => {
+                    let Some((width, height, radius)) = rounded(s) else {
+                        loss(notes, &path);
+                        continue;
+                    };
+                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_border_radius":radius,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":one_turn(angle, sign * rotation),"hole_offset_x":0,"hole_offset_y":0})
+                }
+                (
+                    Shape::Circle { diameter },
+                    DrillProfile::Slot {
+                        width: hw,
+                        length,
+                        rotation,
+                    },
+                ) => {
+                    // A circle looks the same at any angle, so the pad takes the turn of its slot.
+                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":diameter,"outer_height":diameter,"hole_width":length,"hole_height":hw,"ccw_rotation":one_turn(angle, sign * rotation)})
+                }
                 (shape, DrillProfile::Round { diameter }) => {
                     let Some(points) = corners(shape) else {
                         loss(notes, &path);
@@ -371,17 +420,11 @@ fn pads(
                 Shape::Rectangle { width, height } => {
                     json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle})
                 }
-                Shape::RoundedRectangle {
-                    width,
-                    height,
-                    corner_radius,
-                    corner_radius_ratio,
-                    corners,
-                } if corners.is_none()
-                    && (corner_radius.is_some() || corner_radius_ratio.is_some()) =>
-                {
-                    let radius = corner_radius
-                        .or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
+                Shape::RoundedRectangle { .. } => {
+                    let Some((width, height, radius)) = rounded(s) else {
+                        loss(notes, &path);
+                        continue;
+                    };
                     json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"corner_radius":radius})
                 }
                 Shape::Oval { width, height } => {
@@ -397,18 +440,25 @@ fn pads(
                 }
             }
         };
+        if p.drills.is_empty() {
+            let layers: Vec<_> = l.into_iter().collect();
+            copper.unheld(&p.padstack, s, &layers, bottom, &path, notes);
+            let under = copper.name(lid) == Some("bottom");
+            mask::surface_pad(copper.board, &p.padstack, under, &mut e, &path, notes);
+            areas::set(&mut e, "pcb_smtpad_id", json!(element));
+            areas::set(&mut e, "layer", json!(l));
+        } else {
+            let stack = (&p.padstack, component.pad_nets.get(id));
+            let joined = planes.layers(copper, stack, (pos, bottom), work)?;
+            joined::note(&joined, &path, notes);
+            let layers = copper.through(&p.padstack, bottom, &joined);
+            copper.unheld(&p.padstack, s, &layers, bottom, &path, notes);
+            copper.assumed(&p.padstack, &path, notes);
+            mask::through_pad(copper.board, &p.padstack, &mut e, &path, notes);
+            areas::set(&mut e, "pcb_plated_hole_id", json!(element));
+            areas::set(&mut e, "layers", json!(layers));
+        }
         if let Some(m) = e.as_object_mut() {
-            if p.drills.is_empty() {
-                m.insert("pcb_smtpad_id".into(), json!(element));
-                m.insert("layer".into(), json!(l));
-            } else {
-                m.insert("pcb_plated_hole_id".into(), json!(element));
-                let stack = (&p.padstack, component.pad_nets.get(id));
-                let joined = planes.layers(copper, stack, (pos, bottom), work)?;
-                joined::note(&joined, &path, notes);
-                let layers = copper.through(&p.padstack, bottom, &joined);
-                m.insert("layers".into(), json!(layers));
-            }
             m.insert("pcb_component_id".into(), json!(owner));
             if let Some(number) = &p.number {
                 m.insert("port_hints".into(), json!([number]));
@@ -420,12 +470,23 @@ fn pads(
             }
         }
         out.push(e);
-        loss(notes, &format!("{path}/padstack"));
         // The number is the pad's port hint; a pad on a net also gets a port named by it.
         let written = ["number", "position", "rotation", "padstack", "drills"];
         extras(&serialized(p), &written, &path, notes);
-        extras(&serialized(&p.padstack), &["layers"], &path, notes);
-        loss(notes, &format!("{path}/drills"));
+        extras(
+            &serialized(&p.padstack),
+            &["layers", "margins", "tenting"],
+            &format!("{path}/padstack"),
+            notes,
+        );
+        for (i, d) in p.drills.iter().enumerate() {
+            extras(
+                &serialized(d),
+                &["id", "profile", "offset", "plating", "span"],
+                &format!("{path}/drills/{i}"),
+                notes,
+            );
+        }
     }
     Ok(())
 }
@@ -784,9 +845,15 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     loss(&mut notes, &format!("{source}{field}"));
                 }
             }
+            // At height 0 the part sits on the board, where every part of the target does.
+            let placed: &[&str] = if p.z == 0.0 {
+                &["position", "rotation", "side", "z"]
+            } else {
+                &["position", "rotation", "side"]
+            };
             extras(
                 &serialized(p),
-                &["position", "rotation", "side"],
+                placed,
                 &format!("{source}/placement"),
                 &mut notes,
             );
@@ -796,19 +863,19 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     growth.report(&notes)?;
                 }
             }
-            extras(
-                &serialized(c),
-                &[
-                    "placement",
-                    "designator",
-                    "footprint",
-                    "pad_nets",
-                    "fitted",
-                    "properties",
-                ],
-                &source,
-                &mut notes,
-            );
+            let mut kept = vec![
+                "placement",
+                "designator",
+                "footprint",
+                "pad_nets",
+                "fitted",
+                "properties",
+            ];
+            // A body that nothing is known about is not lost.
+            if c.body_mode == BodyMode::Unknown {
+                kept.push("body_mode");
+            }
+            extras(&serialized(c), &kept, &source, &mut notes);
             fit::properties(c, &source, &mut notes, &mut growth)?;
             growth.check(&out, &notes)?;
         }
@@ -841,8 +908,17 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 if v.via_type == ViaType::Through
                     && shapes.iter().all(|s| Some(*s) == shapes.first().copied())
                 {
-                    out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":copper.through(&v.padstack, false, &joined),"through_hole":true}));
-                    joined::note(&joined, &path, &mut notes);
+                    let layers = copper.through(&v.padstack, false, &joined);
+                    let mut e = json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":layers,"through_hole":true});
+                    let ring = Shape::Circle {
+                        diameter: *diameter,
+                    };
+                    copper.unheld(&v.padstack, &ring, &layers, false, &path, &mut notes);
+                    copper.assumed(&v.padstack, &path, &mut notes);
+                    spans::details(&copper, (v, joined.as_slice()), &mut e, &path, &mut notes);
+                    out.push(e);
+                    growth.check(&out, &notes)?;
+                    continue;
                 }
             }
             loss(&mut notes, &path);
@@ -897,83 +973,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         }
         areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
         areas::pours(&copper, bid, &mut out, &mut notes, &mut work, &mut growth)?;
-        for (id, g) in &b.graphics {
-            growth.check(&out, &notes)?;
-            let path = format!("{bp}/graphics/{id}");
-            if b.layers
-                .get(&g.layer)
-                .is_some_and(|l| l.kind == LayerKind::Silkscreen)
-            {
-                if let Some(l) = layer(b, &g.layer) {
-                    let segments = match &g.geometry {
-                        GraphicGeometry::Path { path } => path,
-                        GraphicGeometry::Area { region } if region.holes.is_empty() => {
-                            &region.outer
-                        }
-                        _ => {
-                            loss(&mut notes, &path);
-                            continue;
-                        }
-                    };
-                    let width = g.stroke.as_ref().map_or(0.0, |s| s.width);
-                    if let Some((center, radius)) = full_circle(segments) {
-                        out.push(json!({"type":"pcb_silkscreen_circle","pcb_silkscreen_circle_id":path,"pcb_component_id":"","layer":l,"center":center,"radius":radius,"stroke_width":width,"is_filled":g.filled.unwrap_or(false)}));
-                        loss(&mut notes, &path);
-                        continue;
-                    } else if let Some(points) = polygon(segments).filter(|p| {
-                        p.len() == 4 && matches!(g.geometry, GraphicGeometry::Area { .. })
-                    }) {
-                        let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-                        let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
-                        let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
-                        let maxy = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-                        if points
-                            .iter()
-                            .all(|p| (p.x == minx || p.x == maxx) && (p.y == miny || p.y == maxy))
-                        {
-                            out.push(json!({"type":"pcb_silkscreen_rect","pcb_silkscreen_rect_id":path,"pcb_component_id":"","layer":l,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"stroke_width":width,"has_stroke":g.stroke.is_some(),"is_filled":g.filled.unwrap_or(false)}));
-                        }
-                    } else if segments.len() > 1
-                        && segments
-                            .iter()
-                            .all(|s| matches!(s.curve, Curve::Line { .. }))
-                    {
-                        // Separate runs preserve disconnected paths without inventing joins.
-                        for (i, s) in segments.iter().enumerate() {
-                            if let Some((a, b)) = s.endpoints() {
-                                out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":[a,b],"stroke_width":width}));
-                                growth.elements(&out)?;
-                            }
-                        }
-                        loss(&mut notes, &path);
-                        continue;
-                    }
-                }
-                if let (Some(l), GraphicGeometry::Path { path: segments }, Some(stroke)) =
-                    (layer(b, &g.layer), &g.geometry, &g.stroke)
-                {
-                    for (i, s) in segments.iter().enumerate() {
-                        if matches!(s.curve, Curve::Line { .. }) {
-                            if let Some((a, b)) = s.endpoints() {
-                                out.push(json!({"type":"pcb_silkscreen_line","pcb_silkscreen_line_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"stroke_width":stroke.width,"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y}));
-                            }
-                        } else if let Curve::Arc { radius, sweep, .. } = s.curve {
-                            match arc_points(s, radius, sweep, &path, &mut notes, &mut work) {
-                                Ok(route) => {
-                                    growth.points(out.len(), "route", &route)?;
-                                    out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":[],"stroke_width":stroke.width}));
-                                }
-                                // Too many chords for one drawing: only this arc is left out.
-                                Err(e) if e.kind == RefusalKind::Unsupported => {}
-                                Err(e) => return Err(e),
-                            }
-                        }
-                        growth.check(&out, &notes)?;
-                    }
-                }
-            }
-            loss(&mut notes, &path);
-        }
+        silk::graphics(b, &bp, &mut out, &mut notes, &mut work, &mut growth)?;
         growth.check(&out, &notes)?;
         connectivity(b, bid, &mut out, &mut notes, &mut work, &mut growth)?;
         text_elements(b, &bp, &mut out, &mut notes, &mut growth)?;

@@ -283,14 +283,20 @@ fn drilled_pads_keep_their_recorded_numbers() {
     let (number, _, sizes, plated) = drilled(&trip.back, at(20.0, 15.0));
     assert_eq!((number, plated), (Some("1"), true));
     assert!(same(sizes, [1.8, 1.8, 1.0]), "{sizes:?}");
-    // The oval pad with a round hole and the bare hole have no exact form there.
+    // The bare hole comes back as a cutout, 2 across.
+    let [cutout] = trip.back.outline.cutouts.as_slice() else {
+        panic!("{:?}", trip.back.outline.cutouts)
+    };
+    let (width, height) = extent(cutout);
+    assert!(near(width, 2.0) && near(height, 2.0), "{width} {height}");
+    // The oval pad with a round hole has no exact form there.
     let pads = trip.source.copper.iter().enumerate();
     let lost = pads.filter(|(i, _)| {
         trip.is_lost(&format!(
             "/boards/board/components/component-0/pads/pad-{i}"
         ))
     });
-    assert_eq!(lost.count(), 2);
+    assert_eq!(lost.count(), 1);
 }
 
 /// The front, inner, and back sizes that k10-padstack.README.txt gives its plain pads.
