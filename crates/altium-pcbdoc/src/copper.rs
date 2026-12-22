@@ -26,9 +26,13 @@
 //! - Copper on no net has the net index `ff ff` and no polygon: bytes 5..7 are `ff ff` too on
 //!   `one-track`, `one-arc`, `one-via`, `one-fill`, and `one-resistor`, whose README.txt gives them
 //!   no net. The tracks of the hatched and outline-only pours of `pour-modes` also have the net
-//!   index `ff ff`, but bytes 5..7 hold their polygon's record index, and that polygon is on GND.
-//!   So a net index of `ff ff` beside a polygon index does not say "no net". When every piece of
-//!   copper names its net or is on no net, the board says so (`Board::nets_stated`).
+//!   index `ff ff`, but bytes 5..7 hold their polygon's record index in `/Polygons6/Data` (0 for
+//!   None, 1 for 45 degrees, 2 for 90 degrees), and that record has `NET=0`, GND. Such a track is
+//!   on its polygon's net, like the regions of a solid pour; a polygon without `NET` is no net. No
+//!   board of ours has an arc, via, pad, or fill that names a polygon, so its net stays unknown.
+//!   The tracks Altium draws on a plane layer hold `fe ff` in bytes 5..7 (`four-layer-planes`),
+//!   which is no record; they are not copper. When every piece of copper names its net or is on
+//!   no net, the board says so (`Board::nets_stated`).
 //! - Lines and arcs on the overlay layers (`one-overlay-line`, `one-overlay-arc`,
 //!   `one-bottom-overlay-line`) are the same track and arc records on layer 33 (Top Overlay) or
 //!   34 (Bottom Overlay). They become [`Graphic`]s on a silkscreen layer. Bytes 7..9 are the index
@@ -267,6 +271,8 @@ pub(crate) struct CopperLayers {
     names: Vec<Option<String>>,
     /// The net names of `/Nets6/Data`, by net index.
     pub nets: Vec<String>,
+    /// The net of each record of `/Polygons6/Data`, by record index (see [`polygon_net`]).
+    polygon_nets: Vec<Result<Option<String>, ()>>,
     mapped: std::collections::BTreeMap<u8, usize>,
     pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
@@ -481,6 +487,7 @@ impl CopperLayers {
             by_number,
             names,
             nets: Vec::new(),
+            polygon_nets: Vec::new(),
             mapped: Default::default(),
             original_layers: Vec::new(),
             pull_backs,
@@ -650,6 +657,20 @@ impl CopperLayers {
         }
     }
 
+    /// Keeps the net of each record of `/Polygons6/Data`; `nets` must be read already.
+    pub(crate) fn set_polygons(&mut self, polygons: &[Properties]) {
+        self.polygon_nets = polygons.iter().map(|p| polygon_net(p, self)).collect();
+    }
+
+    /// The net of the polygon with this record index: `Ok(None)` for a polygon on no net,
+    /// `Err(())` for an index or a net the file does not have.
+    fn net_of_polygon(&self, index: u16) -> Result<Option<String>, ()> {
+        self.polygon_nets
+            .get(usize::from(index))
+            .cloned()
+            .unwrap_or(Err(()))
+    }
+
     /// Whether the file says of every piece of copper read so far which net it is on.
     pub(crate) fn nets_stated(&self) -> bool {
         !self.net_unknown.get()
@@ -719,6 +740,10 @@ struct Skipped {
     with_net: usize,
     /// Items whose net index has no name in `/Nets6/Data`.
     unnamed_net: usize,
+    /// Items without a net index whose polygon, or that polygon's net, is not in the file.
+    broken_polygon: usize,
+    /// Items without a net index that name a polygon, of a kind whose polygon is not looked up.
+    unread_polygon: usize,
     /// Items left out because an angle in them is not a real angle.
     bad_angle: usize,
     /// Items on an internal plane layer, by layer name.
@@ -809,6 +834,26 @@ impl Skipped {
                 ),
             });
         }
+        if self.broken_polygon > 0 {
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: format!(
+                    "{} {what} have a polygon reference that could not be resolved; read without \
+                     a net",
+                    self.broken_polygon
+                ),
+            });
+        }
+        if self.unread_polygon > 0 {
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: format!(
+                    "{} {what} belong to a polygon, whose net is not read for them yet; read \
+                     without a net",
+                    self.unread_polygon
+                ),
+            });
+        }
     }
 }
 
@@ -868,7 +913,17 @@ pub(crate) fn tracks(
             continue;
         }
         if let Some(layer) = layers.copper_index(layer_number) {
-            layers.check_record_net(body);
+            let net = if let Some(index) = polygon_of(body) {
+                let net = layers.net_of_polygon(index);
+                layers.check_net(&net);
+                net.unwrap_or_else(|()| {
+                    skipped.broken_polygon += 1;
+                    None
+                })
+            } else {
+                layers.check_record_net(body);
+                net
+            };
             items.push(CopperItem::Track {
                 layer,
                 from,
@@ -1430,6 +1485,8 @@ pub(crate) fn arcs(
             continue;
         };
         layers.check_record_net(body);
+        // No board of ours has an arc of a pour, so its polygon is not looked up.
+        skipped.unread_polygon += usize::from(polygon_of(body).is_some());
         items.push(CopperItem::TrackArc {
             layer,
             center,
@@ -1618,7 +1675,6 @@ pub(crate) fn fills(
 pub(crate) fn regions(
     others: &[OtherRegion],
     used_by_pads: &std::collections::BTreeSet<usize>,
-    polygons: &[crate::board::Properties],
     layers: &mut CopperLayers,
     graphics: &mut Vec<Graphic>,
     mask_openings: &mut Vec<board_model::MaskOpening>,
@@ -1652,10 +1708,7 @@ pub(crate) fn regions(
                 let net = if region.net_index.is_some() {
                     layers.net_index(region.net_index)
                 } else if let Some(index) = region.polygon_index {
-                    polygons
-                        .get(usize::from(index))
-                        .ok_or(())
-                        .and_then(|record| polygon_net(record, layers))
+                    layers.net_of_polygon(index)
                 } else {
                     Ok(None)
                 };
@@ -1759,6 +1812,14 @@ pub(crate) fn polygon_net(
             .map(|name| Some(name.to_string()))
             .ok_or(()),
     }
+}
+
+/// The record index of the polygon a record with no net index belongs to.
+fn polygon_of(body: &[u8]) -> Option<u16> {
+    if read_u16(body, 3) != Some(NO_NET) {
+        return None;
+    }
+    read_u16(body, POLYGON_INDEX_AT).filter(|&index| index != NO_NET)
 }
 
 /// Whether a layer is one of the paste layers, by its name (`Top Paste`, `Bottom Paste`).
