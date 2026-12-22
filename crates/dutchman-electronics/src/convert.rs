@@ -611,6 +611,7 @@ const FAMILIES: &[(&str, &str, &str)] = &[
     ("routes", "track", "tracks"),
     ("rules", "design rule", "design rules"),
     ("texts", "text", "texts"),
+    ("variants", "assembly variant", "assembly variants"),
     ("vias", "via", "vias"),
     ("zones", "zone", "zones"),
 ];
@@ -666,6 +667,7 @@ impl<'a> Finder<'a> {
             "routes" => keys(&b.routes),
             "rules" => keys(&b.rules),
             "texts" => keys(&b.texts),
+            "variants" => keys(&b.variants),
             "vias" => keys(&b.vias),
             "zones" => keys(&b.zones),
             _ => Vec::new(),
@@ -713,6 +715,7 @@ impl<'a> Finder<'a> {
             }
             "rules" => b.rules.get(id)?.name.clone(),
             "texts" => Some(format!("\"{}\"", b.texts.get(id)?.text)),
+            "variants" => b.variants.get(id)?.name.clone(),
             "vias" => self.net(&b.vias.get(id)?.net),
             "zones" => b.zones.get(id)?.name.clone(),
             _ => return None,
@@ -978,6 +981,10 @@ mod tests {
     fn project_losses_are_named_in_plain_words() {
         let source = board_model::Board {
             thickness: Some(1.6),
+            variants: vec![board_model::Variant {
+                name: "Lite".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let mut document = board_neutral::convert(&source, &[]).unwrap();
@@ -1006,6 +1013,10 @@ mod tests {
                 "Default net class".into(),
                 "KiCad uses its own values".into()
             )
+        );
+        assert_eq!(
+            named("/boards/board/variants/variant-0"),
+            ("assembly variant".into(), "Lite".into())
         );
         assert_eq!(named("/project/id").0, "project id");
     }
