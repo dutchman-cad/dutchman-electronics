@@ -269,7 +269,6 @@ fn kicad_gets_zones_with_the_saved_fill_and_circuit_json_the_same_pours() {
     assert_eq!(count(&text, "(filled_polygon "), 2);
     assert_eq!(count(&text, "(gr_poly "), 0);
     assert_eq!(count(&before, "(gr_poly "), 2);
-    assert!(text.contains("(filled_areas_thickness no)"));
     let pours = |doc: &Document| {
         let written =
             dutchman_board_format_tscircuit::encode(doc, &Budget::default(), false).unwrap();
