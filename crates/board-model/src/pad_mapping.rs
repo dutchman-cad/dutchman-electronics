@@ -66,6 +66,19 @@ pub fn map_pad_roles(
     layers: &[Layer],
     notes: &mut Vec<Note>,
 ) -> Result<(), ReadError> {
+    map_pad_roles_with_unplaced(items, graphics, original, layers, &[], notes)
+}
+
+/// [`map_pad_roles`] for a board with [`crate::Board::unplaced_copper`] layers, given as `unplaced`:
+/// a pad on one of them is on that layer only.
+pub fn map_pad_roles_with_unplaced(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    unplaced: &[usize],
+    notes: &mut Vec<Note>,
+) -> Result<(), ReadError> {
     if items
         .len()
         .checked_mul(original.len().max(1))
@@ -142,11 +155,12 @@ pub fn map_pad_roles(
                     continue;
                 }
             };
-        let source = original.get(layer).or_else(|| layers.get(layer));
+        // A layer the mapping added has no original; `layers` holds every unchanged one.
         let all = original
             .get(layer)
             .is_none_or(|l| Some(l) == layers.get(layer))
-            && source.is_some_and(|l| copper(l) && l.position.is_none() && l.side.is_none());
+            && layers.get(layer).is_some_and(copper)
+            && crate::all_copper(layers, unplaced, layer);
         let targets: Vec<_> = if all {
             original
                 .iter()
@@ -323,5 +337,54 @@ mod tests {
         assert!(
             matches!(graphics.as_slice(),[Graphic::Area { layer: 0, contour, .. }] if contour.segments.len() == 4)
         );
+    }
+
+    #[test]
+    fn a_pad_on_a_layer_with_no_known_place_stays_on_it() {
+        let layer = |name: &str, side| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side,
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        let original = vec![layer("top", Some(Side::Top)), layer("signal", None)];
+        let mut layers = original.clone();
+        layers[0].kind = LayerKind::Other;
+        layers[0].side = None;
+        let pad = CopperItem::Pad {
+            number: None,
+            net: None,
+            layer: 1,
+            at: Point::default(),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 1.0,
+            rotation_deg: 0.0,
+            bottom: None,
+            inner: vec![],
+            hole: Some(crate::Hole::Round { diameter: 0.8 }),
+            plated: true,
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        };
+        let mut items = vec![pad.clone()];
+        let mut graphics = vec![];
+        let mut notes = vec![];
+        map_pad_roles_with_unplaced(
+            &mut items,
+            &mut graphics,
+            &original,
+            &layers,
+            &[1],
+            &mut notes,
+        )
+        .unwrap();
+        // Not spread over the stack, so the mapping of the top layer does not touch it.
+        assert_eq!(items, [pad]);
+        assert!(graphics.is_empty() && notes.is_empty());
     }
 }

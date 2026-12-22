@@ -6816,3 +6816,192 @@ fn altium_plane_slot_via_intersection_keeps_the_copper_corner() {
         "slot/via intersection moved {distance} mm"
     );
 }
+
+/// Top (depth 0), In1 (0.5), and bottom (1.565) copper, the layer for all copper (3), and a copper
+/// layer "Signal" (4) whose place in the stack is not known. The board is 30 x 20 mm.
+fn stack_with_an_unplaced_layer(copper: Vec<CopperItem>, graphics: Vec<Graphic>) -> Board {
+    let layer = |name: &str, side, depth: Option<f64>| Layer {
+        name: name.into(),
+        kind: LayerKind::Copper,
+        side,
+        position: depth.map(|depth| board_model::StackPosition {
+            depth,
+            thickness: 0.035,
+        }),
+        purpose: None,
+        pair: None,
+        counts: None,
+    };
+    let mut b = board(copper, graphics);
+    b.layers = vec![
+        layer("F.Cu", Some(Side::Top), Some(0.0)),
+        layer("In1.Cu", None, Some(0.5)),
+        layer("B.Cu", Some(Side::Bottom), Some(1.565)),
+        layer("Multi-Layer", None, None),
+        layer("Signal", None, None),
+    ];
+    b.unplaced_copper = vec![4];
+    b.outline.outer = square(0.0, 0.0, 30.0, 20.0);
+    b
+}
+
+/// A 2 x 2 mm pad with a 1 x 1 mm square hole at (20, 10): 3 mm2 of copper.
+fn square_drilled_pad(layer: usize) -> CopperItem {
+    CopperItem::Pad {
+        number: None,
+        net: None,
+        layer,
+        at: p(20.0, 10.0),
+        shape: PadShape::Rectangle,
+        size_x: 2.0,
+        size_y: 2.0,
+        rotation_deg: 0.0,
+        bottom: None,
+        inner: Vec::new(),
+        hole: Some(board_model::Hole::Square {
+            side: 1.0,
+            rotation_deg: 0.0,
+        }),
+        plated: false,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    }
+}
+
+/// A 1 mm track from (2, 5) to (8, 5) and a 0.5 mm arc of radius 3 about (10, 10), 0 to 90 degrees.
+fn a_line_and_an_arc(layer: usize) -> Vec<CopperItem> {
+    vec![
+        track(layer, p(2.0, 5.0), p(8.0, 5.0), 1.0),
+        CopperItem::TrackArc {
+            layer,
+            center: p(10.0, 10.0),
+            radius: 3.0,
+            start_deg: 0.0,
+            end_deg: 90.0,
+            width: 0.5,
+            net: None,
+        },
+    ]
+}
+
+/// Whether the overlay, if there is one, has the middle of the track and of the arc.
+fn has_line_and_arc(list: &[Value], name: &str) -> [bool; 2] {
+    let at = 10.0 + 3.0 / 2f64.sqrt();
+    list.iter()
+        .find(|o| o["name"] == name)
+        .map_or([false; 2], |o| [covers(o, 5.0, 5.499), covers(o, at, at)])
+}
+
+const COPPER_OVERLAYS: [&str; 4] = [
+    "Copper top",
+    "Copper In1.Cu",
+    "Copper bottom",
+    "Copper Signal",
+];
+
+#[test]
+fn a_through_hole_pad_on_all_copper_is_on_every_placed_layer() {
+    let b = stack_with_an_unplaced_layer(vec![square_drilled_pad(3)], vec![]);
+    let (list, notes) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
+    assert!(notes.is_empty(), "{notes:?}");
+    for name in ["Copper top", "Copper In1.Cu", "Copper bottom"] {
+        let a = area_or_zero(&list, name);
+        assert!((a - 3.0).abs() < 0.001, "{name}: {a}");
+    }
+    assert_eq!(area_or_zero(&list, "Copper Signal"), 0.0);
+}
+
+#[test]
+fn a_line_and_an_arc_on_one_inner_layer_are_on_that_layer_only() {
+    let b = stack_with_an_unplaced_layer(a_line_and_an_arc(1), vec![]);
+    let (list, notes) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
+    assert!(notes.is_empty(), "{notes:?}");
+    for name in COPPER_OVERLAYS {
+        let expected = [name == "Copper In1.Cu"; 2];
+        assert_eq!(has_line_and_arc(&list, name), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_line_and_an_arc_with_no_known_place_are_on_no_layer_and_named() {
+    let graphics = vec![Graphic::Line {
+        layer: 4,
+        from: p(2.0, 15.0),
+        to: p(8.0, 15.0),
+        width: 1.0,
+        owner: None,
+    }];
+    let mut b = stack_with_an_unplaced_layer(a_line_and_an_arc(4), graphics);
+    b.texts.push(text_on(4, "HH", 2.0, p(2.0, 2.0)));
+    for copper in [Copper::Outer, Copper::All] {
+        let (list, notes) = super::overlays(&b, &[], 1.6, "Board", copper);
+        for name in COPPER_OVERLAYS {
+            assert_eq!(area_or_zero(&list, name), 0.0, "{copper:?} {name}");
+        }
+        assert_eq!(
+            messages(&notes),
+            [
+                "4 copper item(s) are drawn on no layer, as the layer stack does not say where \
+              their layers lie: \"Signal\""
+            ],
+            "{copper:?}"
+        );
+    }
+}
+
+#[test]
+fn a_drilled_pad_with_no_known_place_has_no_copper_and_keeps_its_hole() {
+    let b = stack_with_an_unplaced_layer(vec![square_drilled_pad(4)], vec![]);
+    let (list, notes) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
+    for name in COPPER_OVERLAYS {
+        assert_eq!(area_or_zero(&list, name), 0.0, "{name}");
+    }
+    assert!(!covers(&whole(&list, "Solder mask top"), 20.0, 10.0));
+    assert_eq!(
+        messages(&notes),
+        [
+            "1 copper item(s) are drawn on no layer, as the layer stack does not say where their \
+          layers lie: \"Signal\""
+        ]
+    );
+}
+
+#[test]
+fn a_via_that_ends_on_a_layer_with_no_known_place_has_no_inner_ring() {
+    // A 4 x 4 pour on In1 (16 mm2) around a via with a 0.5 mm drill: the drill is still cut,
+    // 16 - pi * 0.0625 = 15.8037.
+    let via = CopperItem::Via {
+        protection: Default::default(),
+        net: None,
+        at: p(5.0, 5.0),
+        diameter: 1.0,
+        drill: 0.5,
+        tented: [Some(true), Some(true)],
+        mask_expansion: [None; 2],
+        layers: Some((0, 4)),
+    };
+    let pour = CopperItem::Region {
+        layer: 1,
+        contour: square(3.0, 3.0, 7.0, 7.0),
+        holes: vec![],
+        net: None,
+    };
+    let b = stack_with_an_unplaced_layer(vec![via.clone(), pour], vec![]);
+    let (list, notes) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
+    let inner = area(named(&list, "Copper In1.Cu"));
+    assert!((inner - 15.8037).abs() < 0.01, "{inner}");
+    assert!(area(named(&list, "Copper top")) > 0.5);
+    assert_eq!(area_or_zero(&list, "Copper bottom"), 0.0);
+    assert_eq!(
+        messages(&notes),
+        [
+            "1 via(s) have no ring on any inner layer, as the layer stack does not say where the \
+          layers they end on lie: \"Signal\""
+        ]
+    );
+    // Alone, it leaves In1 empty.
+    let b = stack_with_an_unplaced_layer(vec![via], vec![]);
+    let (list, _) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
+    assert_eq!(area_or_zero(&list, "Copper In1.Cu"), 0.0);
+}

@@ -493,11 +493,12 @@ impl Altium {
             None => Vec::new(),
         };
         if !mapping.0.is_empty() {
-            board_model::map_pad_roles(
+            board_model::map_pad_roles_with_unplaced(
                 &mut copper,
                 &mut graphics,
                 &layers.original_layers,
                 &layers.layers,
+                &layers.unplaced,
                 &mut notes,
             )?;
         }
