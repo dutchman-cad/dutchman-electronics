@@ -1,5 +1,5 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
-use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage, WorkMeter};
+use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
 use serde_json::Value;
 
@@ -15,6 +15,26 @@ pub struct Encoded {
 
 /// Board collections whose objects are not written at all.
 const NOT_WRITTEN: &[&str] = &["barcodes", "bodies", "dimensions", "frames", "tables"];
+
+/// Checks the size of the output and of the loss report while they grow. A net name repeats on
+/// every track, and a shared footprint repeats for every part, so a small document can ask for
+/// far more output than it holds.
+struct Growth<'a> {
+    budget: &'a Budget,
+    notes: NoteMeter,
+}
+
+impl Growth<'_> {
+    fn check(&mut self, output: &str, notes: &[Note]) -> Result<(), Refusal> {
+        self.budget.check(
+            "max_output_bytes",
+            self.budget.max_output_bytes,
+            output.len() as u64,
+        )?;
+        self.notes.check(self.budget, notes)?;
+        Ok(())
+    }
+}
 
 fn refuse(message: &str) -> Refusal {
     Refusal::new(RefusalKind::Unsupported, "kicad.envelope", message)
@@ -220,6 +240,7 @@ fn quoted(text: &str) -> String {
 fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
+    growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -279,6 +300,7 @@ fn routes(
                 "{part} (width {width}) (layer {}){net})\n",
                 quoted(&name)
             ));
+            growth.check(output, notes)?;
         }
         // Report metadata and stroke semantics separately from preserved geometry.
         let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
@@ -300,6 +322,7 @@ fn routes(
 fn vias(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
+    growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -381,6 +404,7 @@ fn vias(
             point(via.position),
             quoted(net)
         ));
+        growth.check(output, notes)?;
         // Preserve geometry while explicitly accounting for all remaining semantics.
         let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
         if let Some(fields) = value.as_object_mut() {
@@ -400,13 +424,15 @@ fn vias(
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
     board: &dutchman_board_model::Board,
-    budget: &Budget,
+    layers: &pad_shapes::Layers,
+    growth: &mut Growth,
     annotations: &mut annotations::Writer,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
     use dutchman_board_model::Side;
+    let budget = growth.budget;
     let mut meter = WorkMeter::new(budget);
     for (id, component) in &board.components {
         let field = format!("{path}/components/{id}");
@@ -437,7 +463,7 @@ fn footprints(
             output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
         }
         pad_shapes::write_pads(
-            board,
+            layers,
             component,
             &footprint.pads,
             (budget, &mut meter),
@@ -447,6 +473,7 @@ fn footprints(
         )?;
         annotations.footprint(footprint, placement, output, notes, &field)?;
         output.push_str(")\n");
+        growth.check(output, notes)?;
     }
     Ok(())
 }
@@ -529,9 +556,15 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         ));
     }
     output.push_str(&stack_output);
+    let mut growth = Growth {
+        budget,
+        notes: NoteMeter::default(),
+    };
+    let layers = pad_shapes::Layers::new(board);
     routes(
         board,
         &copper,
+        &mut growth,
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -539,16 +572,18 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     let mut annotations = annotations::Writer::new(board, &copper, budget);
     footprints(
         board,
-        budget,
+        &layers,
+        &mut growth,
         &mut annotations,
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    pad_shapes::write_board_drills(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    pad_shapes::write_board_drills(&layers, &mut output, &mut notes, &format!("/boards/{id}"));
     vias(
         board,
         &copper,
+        &mut growth,
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -583,11 +618,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         } else {
             dropped(&mut notes, &format!("/boards/{id}/boundary/{i}"));
         }
-        budget.check(
-            "max_output_bytes",
-            budget.max_output_bytes,
-            output.len() as u64,
-        )?;
+        growth.check(&output, &notes)?;
     }
     if strict
         && (notes
@@ -598,11 +629,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         return Err(refuse("Strict mode refuses encode or inherited losses"));
     }
     output.push_str(")\n");
-    budget.check(
-        "max_output_bytes",
-        budget.max_output_bytes,
-        output.len() as u64,
-    )?;
+    growth.check(&output, &notes)?;
     Ok(Encoded {
         bytes: output.into_bytes(),
         notes,

@@ -1,10 +1,11 @@
 //! Copper layer names, copper pours, and unplated holes, from the vendored `layer_ref.ts`,
 //! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
+use super::growth::Growth;
 use super::{extras, full_circle, loss, polygon, serialized, side, transform, SAME_POINT};
-use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
+use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The inner layer names the definitions list, from the top down.
 const INNER: [&str; 8] = [
@@ -20,6 +21,8 @@ pub(super) struct Copper<'a> {
     pub(super) board: &'a Board,
     /// Layer ID and name: the top, the bottom, then the inner layers from the top down.
     names: Vec<(&'a str, &'static str)>,
+    /// The same names by layer ID.
+    by_id: BTreeMap<&'a str, &'static str>,
 }
 
 impl<'a> Copper<'a> {
@@ -56,7 +59,17 @@ impl<'a> Copper<'a> {
                 names.extend(inner.iter().map(|(id, _)| *id).zip(INNER));
             }
         }
-        Copper { board, names }
+        let by_id = names.iter().copied().collect();
+        Copper {
+            board,
+            names,
+            by_id,
+        }
+    }
+
+    /// How many copper layers have a name.
+    pub(super) fn named(&self) -> u64 {
+        self.names.len() as u64
     }
 
     pub(super) fn is_copper(&self, id: &str) -> bool {
@@ -71,7 +84,7 @@ impl<'a> Copper<'a> {
         if self.board.layers.get(id)?.polarity == Some(Polarity::Negative) {
             return None;
         }
-        self.names.iter().find(|(l, _)| *l == id).map(|(_, n)| *n)
+        self.by_id.get(id).copied()
     }
 
     /// The layers a through pad or via has copper on. The outer ends of the barrel count unless
@@ -167,8 +180,7 @@ fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>
     let Some(vertices) = vertices.filter(|v| v.len() >= 3) else {
         return Ok(None);
     };
-    work.spend(vertices.len() as u64)
-        .map_err(|e| Refusal::new(RefusalKind::Budget, "encode.ring_budget", e.to_string()))?;
+    work.spend(vertices.len() as u64)?;
     let vertices: Vec<Value> = vertices
         .into_iter()
         .map(|(p, bulge)| {
@@ -215,10 +227,11 @@ fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal>
     ))
 }
 
-/// Whether two different contours of one region cross, tested on fine chords. Edges are compared
-/// in order of their left ends, so only edges that share a range of X meet.
+/// Whether two different contours of one region cross, tested on fine chords. Only chords that
+/// lie close together are tested against each other.
 fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal> {
-    let mut edges: Vec<(usize, Point, Point)> = Vec::new();
+    let mut chords: Vec<(Point, Point)> = Vec::new();
+    let mut boxes: Vec<(usize, Bounds)> = Vec::new();
     for (i, path) in std::iter::once(&region.outer)
         .chain(&region.holes)
         .enumerate()
@@ -231,28 +244,18 @@ fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal
             };
             work.spend(parts as u64)?;
             let points = used.sample(parts);
-            edges.extend(
-                points
-                    .iter()
-                    .zip(points.iter().skip(1))
-                    .map(|(a, b)| (i, *a, *b)),
-            );
-        }
-    }
-    edges.sort_by(|a, b| a.1.x.min(a.2.x).total_cmp(&b.1.x.min(b.2.x)));
-    for (n, (i, a, b)) in edges.iter().enumerate() {
-        let right = a.x.max(b.x);
-        for (j, c, d) in edges.iter().skip(n + 1) {
-            if c.x.min(d.x) > right {
-                break;
-            }
-            work.spend(1)?;
-            if i != j && segments_cross(*a, *b, *c, *d) {
-                return Ok(true);
+            for (a, b) in points.iter().zip(points.iter().skip(1)) {
+                chords.push((*a, *b));
+                boxes.push((i, Bounds::around([*a, *b])));
             }
         }
     }
-    Ok(false)
+    let found = contours_meet(
+        &boxes,
+        work,
+        |i, j| matches!((chords.get(i), chords.get(j)), (Some((a, b)), Some((c, d))) if segments_cross(*a, *b, *c, *d)),
+    )?;
+    Ok(found)
 }
 
 fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
@@ -268,6 +271,7 @@ pub(super) fn pours(
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
     work: &mut WorkMeter,
+    growth: &mut Growth,
 ) -> Result<(), Refusal> {
     let mut write =
         |region: &Region, id: String, layer: &str, net: &NetRef| -> Result<bool, Refusal> {
@@ -283,6 +287,7 @@ pub(super) fn pours(
                 element["source_net_id"] = json!(format!("{bid}/nets/{id}"));
             }
             out.push(element);
+            growth.elements(out)?;
             Ok(true)
         };
     for (id, c) in &copper.board.copper_regions {

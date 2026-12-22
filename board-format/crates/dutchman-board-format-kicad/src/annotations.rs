@@ -290,10 +290,13 @@ impl<'a> Writer<'a> {
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
+        self.meter.spend(1)?;
         let Some(layer) = self.layer(&graphic.layer, local) else {
             dropped(notes, path, NO_LAYER);
             return Ok(());
         };
+        // A footprint's drawings are copied for each placement, so each one is paid for.
+        self.meter.spend(curves(&graphic.geometry))?;
         let width = graphic.stroke.as_ref().map(|s| s.width);
         // Each unfinished shape with its stroke width and whether it is filled.
         let mut shapes: Vec<(String, f64, bool)> = Vec::new();
@@ -399,6 +402,7 @@ impl<'a> Writer<'a> {
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
+        self.meter.spend(1)?;
         let Some(layer) = self.layer(&text.layer, local) else {
             dropped(notes, path, NO_LAYER);
             return Ok(());
@@ -624,6 +628,15 @@ fn opposite(anchor: Anchor) -> Anchor {
         Anchor::BottomCenter => Anchor::TopCenter,
         Anchor::BottomRight => Anchor::TopLeft,
     }
+}
+
+/// How many curves a drawing has.
+fn curves(geometry: &GraphicGeometry) -> u64 {
+    let count = match geometry {
+        GraphicGeometry::Path { path } => path.len(),
+        GraphicGeometry::Area { region } => contours(region).map(Vec::len).sum(),
+    };
+    count as u64
 }
 
 fn contours(region: &Region) -> impl Iterator<Item = &Vec<CurveUse>> {

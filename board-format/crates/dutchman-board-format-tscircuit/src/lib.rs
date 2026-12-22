@@ -3,8 +3,11 @@ use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 mod areas;
+mod growth;
+use growth::{Growth, POINT_BYTES, WIRE_BYTES};
 
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
@@ -118,8 +121,7 @@ fn arc_points(
     note.method = Some("Uniform angular chords".into());
     note.error_bound = Some(0.0001);
     notes.push(note);
-    work.spend(count as u64 + 1)
-        .map_err(|e| Refusal::new(RefusalKind::Budget, "encode.arc_budget", e.to_string()))?;
+    work.spend(count as u64 + 1)?;
     Ok(s.sample(count as usize))
 }
 /// The corners of a closed contour of lines and arcs; `None` for any other curve.
@@ -341,45 +343,95 @@ fn pads(
         loss(notes, &format!("{path}/drills"));
     }
 }
-fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+/// What belongs to one net, each list in ID order.
+#[derive(Default)]
+struct Members<'a> {
+    /// The component's ID, the component, and the pad's ID.
+    pads: Vec<(&'a str, &'a Component, &'a str)>,
+    routes: Vec<&'a str>,
+    vias: Vec<&'a str>,
+}
+/// The members of every net, collected in one pass over the board.
+fn members(b: &Board) -> BTreeMap<&str, Members<'_>> {
+    let mut nets: BTreeMap<&str, Members> = BTreeMap::new();
+    for (cid, c) in &b.components {
+        for (pid, reference) in &c.pad_nets {
+            if let NetRef::Net { id } = reference {
+                nets.entry(id).or_default().pads.push((cid, c, pid));
+            }
+        }
+    }
+    for (id, route) in &b.routes {
+        if let NetRef::Net { id: net } = &route.net {
+            nets.entry(net).or_default().routes.push(id);
+        }
+    }
+    for (id, via) in &b.vias {
+        if let NetRef::Net { id: net } = &via.net {
+            nets.entry(net).or_default().vias.push(id);
+        }
+    }
+    nets
+}
+/// Where the first element with each value of an ID field is.
+fn places(out: &[Value], id: impl Fn(&Value) -> Option<&Value>) -> BTreeMap<String, usize> {
+    let mut places = BTreeMap::new();
+    for (i, e) in out.iter().enumerate() {
+        if let Some(id) = id(e).and_then(Value::as_str) {
+            places.entry(id.to_string()).or_insert(i);
+        }
+    }
+    places
+}
+fn connectivity(
+    b: &Board,
+    bid: &str,
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    let members = members(b);
+    let none = Members::default();
+    let pads = places(out, |e| {
+        e.get("pcb_smtpad_id")
+            .or_else(|| e.get("pcb_plated_hole_id"))
+    });
+    let traces = places(out, |e| e.get("pcb_trace_id"));
+    let vias = places(out, |e| e.get("pcb_via_id"));
     for (nid, net) in &b.nets {
+        let members = members.get(nid.as_str()).unwrap_or(&none);
         let net_id = format!("{bid}/nets/{nid}");
         let trace_id = format!("{net_id}/trace");
         let mut ports = Vec::new();
-        for (cid, c) in &b.components {
-            for (pid, reference) in &c.pad_nets {
-                if !matches!(reference, NetRef::Net { id } if id == nid) {
-                    continue;
-                }
-                let pad_id = format!("{bid}/{cid}/pads/{pid}");
-                let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
-                let Some(pad) = b.footprints.get(&c.footprint).and_then(|f| f.pads.get(pid)) else {
-                    continue;
-                };
-                let Some(number) = &pad.number else {
-                    loss(notes, &format!("{source}/number"));
-                    continue;
-                };
-                let Some(element) = out.iter_mut().find(|e| {
-                    e.get("pcb_smtpad_id")
-                        .or_else(|| e.get("pcb_plated_hole_id"))
-                        .and_then(Value::as_str)
-                        == Some(pad_id.as_str())
-                }) else {
-                    loss(notes, &source);
-                    continue;
-                };
-                let port_id = format!("{pad_id}/port");
-                element["pcb_port_id"] = json!(port_id);
-                let layers = element
-                    .get("layers")
-                    .cloned()
-                    .unwrap_or_else(|| json!([element.get("layer")]));
-                let pos = transform(pad.position, &c.placement);
-                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":number}));
-                out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
-                ports.push(port_id);
-            }
+        for (cid, c, pid) in &members.pads {
+            let pad_id = format!("{bid}/{cid}/pads/{pid}");
+            let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
+            let Some(pad) = b
+                .footprints
+                .get(&c.footprint)
+                .and_then(|f| f.pads.get(*pid))
+            else {
+                continue;
+            };
+            let Some(number) = &pad.number else {
+                loss(notes, &format!("{source}/number"));
+                continue;
+            };
+            let Some(element) = pads.get(&pad_id).and_then(|i| out.get_mut(*i)) else {
+                loss(notes, &source);
+                continue;
+            };
+            let port_id = format!("{pad_id}/port");
+            element["pcb_port_id"] = json!(port_id);
+            let layers = element
+                .get("layers")
+                .cloned()
+                .unwrap_or_else(|| json!([element.get("layer")]));
+            let pos = transform(pad.position, &c.placement);
+            out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":number}));
+            out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
+            ports.push(port_id);
+            growth.check(out, notes)?;
         }
         out.push(json!({"type":"source_net","source_net_id":net_id,"name":net.net_name,"member_source_group_ids":[]}));
         out.push(json!({"type":"source_trace","source_trace_id":trace_id,"connected_source_net_ids":[net_id],"connected_source_port_ids":ports}));
@@ -389,30 +441,25 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
             &format!("/boards/{net_id}"),
             notes,
         );
-        for (id, route) in &b.routes {
-            if matches!(&route.net, NetRef::Net { id } if id == nid) {
-                let path = format!("/boards/{bid}/routes/{id}");
-                if let Some(e) = out
-                    .iter_mut()
-                    .find(|e| e.get("pcb_trace_id").and_then(Value::as_str) == Some(path.as_str()))
-                {
-                    e["source_trace_id"] = json!(trace_id);
-                }
+        growth.check(out, notes)?;
+        for id in &members.routes {
+            let path = format!("/boards/{bid}/routes/{id}");
+            if let Some(e) = traces.get(&path).and_then(|i| out.get_mut(*i)) {
+                e["source_trace_id"] = json!(trace_id);
+                growth.add(&trace_id)?;
             }
         }
-        for (id, via) in &b.vias {
-            if matches!(&via.net, NetRef::Net { id } if id == nid) {
-                let path = format!("/boards/{bid}/vias/{id}");
-                if let Some(e) = out
-                    .iter_mut()
-                    .find(|e| e.get("pcb_via_id").and_then(Value::as_str) == Some(path.as_str()))
-                {
-                    e["source_net_id"] = json!(net_id);
-                    e["source_trace_id"] = json!(trace_id);
-                }
+        for id in &members.vias {
+            let path = format!("/boards/{bid}/vias/{id}");
+            if let Some(e) = vias.get(&path).and_then(|i| out.get_mut(*i)) {
+                e["source_net_id"] = json!(net_id);
+                e["source_trace_id"] = json!(trace_id);
+                growth.add(&net_id)?;
+                growth.add(&trace_id)?;
             }
         }
     }
+    Ok(())
 }
 fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
     for (id, t) in &b.texts {
@@ -471,6 +518,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     notes.extend(checked.notes);
     let mut out = Vec::new();
     let mut work = dutchman_board_core::WorkMeter::new(budget);
+    let mut growth = Growth::new(budget);
     extras(
         &serialized(doc),
         &[
@@ -520,6 +568,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             let outer = format!("{bp}/boundary");
             if let Some(points) = contour_points(&region.outer, &outer, &mut notes, &mut work)? {
+                growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
                 let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
                 let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
                 let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
@@ -548,10 +597,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     if let Some((center, radius)) = full_circle(h) {
                         out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"circle","center":center,"radius":radius}));
                     } else if let Some(points) = contour_points(h, &path, &mut notes, &mut work)? {
+                        growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
                         out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"polygon","points":points}));
                     } else {
                         loss(&mut notes, &path);
                     }
+                    growth.check(&out, &notes)?;
                 }
             } else {
                 loss(&mut notes, &format!("{bp}/boundary"));
@@ -585,6 +636,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
             out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
             if let Some(fp) = b.footprints.get(&c.footprint) {
+                // Each pad looks at the named copper layers.
+                work.spend((fp.pads.len() as u64).saturating_mul(copper.named()))?;
                 pads(&copper, fp, c, &owner, &source, &mut out, &mut notes);
                 extras(
                     &serialized(fp),
@@ -610,9 +663,11 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &source,
                 &mut notes,
             );
+            growth.check(&out, &notes)?;
         }
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
+            work.spend(copper.named())?;
             let shapes: Vec<_> = v
                 .padstack
                 .layers
@@ -637,6 +692,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 }
             }
             loss(&mut notes, &path);
+            growth.check(&out, &notes)?;
         }
         for (id, r) in &b.routes {
             let path = format!("{bp}/routes/{id}");
@@ -669,6 +725,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     route
                         .push(json!({"route_type":"wire","x":p.x,"y":p.y,"width":width,"layer":l}));
                 }
+                growth.room((route.len() as u64).saturating_mul(WIRE_BYTES))?;
             }
             out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":route}));
             if !matches!(r.net, NetRef::Net { .. }) {
@@ -680,9 +737,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &path,
                 &mut notes,
             );
+            growth.check(&out, &notes)?;
         }
         areas::holes(b, &bp, &mut out, &mut notes);
-        areas::pours(&copper, bid, &mut out, &mut notes, &mut work)?;
+        areas::pours(&copper, bid, &mut out, &mut notes, &mut work, &mut growth)?;
         for (id, g) in &b.graphics {
             let path = format!("{bp}/graphics/{id}");
             if b.layers
@@ -750,8 +808,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             loss(&mut notes, &path);
         }
-        connectivity(b, bid, &mut out, &mut notes);
+        growth.check(&out, &notes)?;
+        connectivity(b, bid, &mut out, &mut notes, &mut growth)?;
         text_elements(b, &bp, &mut out, &mut notes);
+        growth.check(&out, &notes)?;
     }
     if strict
         && notes
@@ -764,7 +824,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "strict mode refuses encode or inherited loss",
         ));
     }
-    let bytes = canonical_bytes(&json!(out), budget.max_output_bytes)?;
+    let bytes = canonical_bytes(&Value::Array(out), budget.max_output_bytes)?;
     Ok(Encoded {
         sha256: sha256_hex(&bytes),
         bytes,

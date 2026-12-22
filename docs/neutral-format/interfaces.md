@@ -22,6 +22,23 @@ The registry describes format/release identities separately from implementation
 capabilities. Detection ambiguity is explicit; an extension is only a hint.
 Each adapter owns source-specific parsing and target-specific encoding decisions.
 
+### Work and size limits
+
+A caller sets a `Budget`. These rules hold for validation, both writers, and the reader adapter:
+
+- Work is counted in units of about one comparison or one curve sample. Each stage counts from
+  zero and refuses past `max_work_units` with the code `budget.max_work_units`.
+- Output is checked while it grows, because a shared footprint repeats for every part that uses
+  it. Past `max_output_bytes` we refuse with `budget.max_output_bytes`.
+- A loss report is output too. The notes of one operation have the same limit, counted on their
+  own, so a small file with an endless report also refuses.
+- A refusal is the whole result: there are no partial bytes and no partial document.
+
+Contours and holes are compared through an index of their bounds (`BoxIndex` in the model
+crate). Only those near each other are compared, and every box we look at costs a unit. A limit
+never changes what is written; the same document gives the same bytes under any budget that is
+large enough.
+
 ## Proposed crate layout and migration
 
 | Proposed crate | Responsibility and current starting point |

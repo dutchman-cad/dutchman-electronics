@@ -6,10 +6,13 @@
 use super::{point, quoted};
 use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    Board, CopperRegion, Curve, CurveUse, FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef,
-    ObjectClass, Point, Region, Restriction, Side, Thermal, ThermalMode, Zone,
+    contours_meet as edges_meet, Board, Bounds, CopperRegion, Curve, CurveUse, FillStyle,
+    FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region, Restriction, Side,
+    Thermal, ThermalMode, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+mod bridges;
 
 /// Points closer than this are one point, millimeters (KiCad's own grid is one nanometer).
 const SAME_POINT: f64 = 1e-6;
@@ -35,20 +38,18 @@ pub(super) fn write(
         board,
         layers: layer_names(board, copper),
         meter: WorkMeter::new(budget),
+        budget,
         output,
         notes,
     };
     for (id, region) in &board.copper_regions {
         writer.copper_region(&format!("{path}/copper_regions/{id}"), region)?;
-        writer.check(budget)?;
     }
     for (id, zone) in &board.zones {
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
-        writer.check(budget)?;
     }
     for (id, keepout) in &board.keepouts {
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
-        writer.check(budget)?;
     }
     Ok(())
 }
@@ -75,15 +76,18 @@ struct Writer<'a> {
     board: &'a Board,
     layers: BTreeMap<&'a Id, String>,
     meter: WorkMeter,
+    budget: &'a Budget,
     output: &'a mut String,
     notes: &'a mut Vec<Note>,
 }
 
 impl Writer<'_> {
-    fn check(&self, budget: &Budget) -> Result<(), Refusal> {
-        budget.check(
+    /// Checks the output so far. Every written shape repeats a net name and a layer name, so
+    /// one object with many shapes is checked after each of them.
+    fn check(&self) -> Result<(), Refusal> {
+        self.budget.check(
             "max_output_bytes",
-            budget.max_output_bytes,
+            self.budget.max_output_bytes,
             self.output.len() as u64,
         )?;
         Ok(())
@@ -167,6 +171,7 @@ impl Writer<'_> {
                         "{shape} (stroke (width 0) (type default)) (fill yes) (layer {}){net})\n",
                         quoted(&layer)
                     ));
+                    self.check()?;
                     written = true;
                 }
                 None => self.dropped(
@@ -253,6 +258,7 @@ impl Writer<'_> {
                 ));
             }
             self.output.push_str(")\n");
+            self.check()?;
         }
         self.metadata(
             path,
@@ -491,6 +497,7 @@ impl Writer<'_> {
                     quoted(name),
                     points(&boundary.corners)
                 ));
+                self.check()?;
             }
             written = true;
         }
@@ -943,9 +950,8 @@ pub(super) fn ring(
         let (a, b) = (key(a), key(b));
         a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))
     });
-    for hole in &holes {
-        meter.spend(ring.len() as u64)?;
-        match bridge(&ring, hole) {
+    if !holes.is_empty() {
+        match bridges::join(&ring, &holes, meter)? {
             Some(joined) => ring = joined,
             None => return Ok(None),
         }
@@ -988,74 +994,6 @@ fn ray_hit(a: &Corner, b: Point, from: Point) -> Option<(f64, Option<f64>)> {
     (x <= from.x).then_some((x, None))
 }
 
-/// Adds one hole to the ring. `None` when the hole touches the ring or lies outside the copper.
-fn bridge(ring: &[Corner], hole: &[Corner]) -> Option<Vec<Corner>> {
-    let from = hole.first()?.at;
-    let next = |i: usize| ring.get(i + 1).or_else(|| ring.first()).map(|c| c.at);
-    // The nearest point of the ring straight to the left.
-    let mut best: Option<(usize, f64, Option<f64>)> = None;
-    for (i, a) in ring.iter().enumerate() {
-        if let Some((x, along)) = ray_hit(a, next(i)?, from) {
-            if best.is_none_or(|(_, found, _)| x > found) {
-                best = Some((i, x, along));
-            }
-        }
-    }
-    let (mut at, x, along) = best?;
-    let mut to = Point::new(x, from.y);
-    if near(to, from, SAME_POINT) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(ring.len() + hole.len() + 3);
-    let after = if ring.iter().any(|c| near(c.at, to, SAME_POINT)) {
-        // Bridges pass a corner more than once; take the pass that opens toward the hole.
-        at = (0..ring.len()).find(|&i| {
-            let previous = i.checked_sub(1).map_or(ring.last(), |j| ring.get(j));
-            match (ring.get(i), previous, next(i)) {
-                (Some(v), Some(p), Some(n)) => {
-                    near(v.at, to, SAME_POINT) && opens_toward(p, v, n, from)
-                }
-                _ => false,
-            }
-        })?;
-        let corner = ring.get(at)?;
-        to = corner.at;
-        out.extend_from_slice(ring.get(..at)?);
-        corner.bend
-    } else {
-        // Copper is on the left of the ring's direction, so the edge must run down here. Where
-        // the ray only grazes an arc, the copper must be outside its circle.
-        let corner = ring.get(at)?;
-        let (before, after) = match (corner.bend, along) {
-            (Some(bend), Some(along)) => {
-                if (x >= bend.center.x) != (bend.sweep < 0.0) {
-                    return None;
-                }
-                let (before, after) = bend.split(along);
-                (Some(before), Some(after))
-            }
-            _ if next(at)?.y >= corner.at.y => return None,
-            _ => (None, None),
-        };
-        out.extend_from_slice(ring.get(..at)?);
-        out.push(Corner {
-            at: corner.at,
-            bend: before,
-        });
-        after
-    };
-    let straight = |at: Point| Corner { at, bend: None };
-    out.push(straight(to));
-    out.extend_from_slice(hole);
-    out.push(straight(from));
-    out.push(Corner {
-        at: to,
-        bend: after,
-    });
-    out.extend_from_slice(ring.get(at + 1..)?);
-    Some(out)
-}
-
 /// Whether the inside of a counterclockwise ring at corner `v` contains the direction to `target`.
 fn opens_toward(previous: &Corner, v: &Corner, next: Point, target: Point) -> bool {
     let angle = |p: Point| (p.y - v.at.y).atan2(p.x - v.at.x);
@@ -1078,20 +1016,36 @@ struct Edge {
     a: Point,
     b: Point,
     bend: Option<Bend>,
-    left: f64,
-    right: f64,
+    bounds: Bounds,
+}
+
+/// Every edge of the contours, in order.
+fn contour_edges<'c>(contours: impl Iterator<Item = &'c [Corner]>) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    for (i, contour) in contours.enumerate() {
+        let ends = contour.iter().cycle().skip(1);
+        edges.extend(contour.iter().zip(ends).map(|(a, b)| Edge::new(i, a, b.at)));
+    }
+    edges
 }
 
 impl Edge {
     fn new(contour: usize, corner: &Corner, b: Point) -> Edge {
         let a = corner.at;
-        let (mut left, mut right) = (a.x.min(b.x), a.x.max(b.x));
+        let mut bounds = Bounds::around([a, b]);
         if let Some(bend) = &corner.bend {
-            if bend.along(180.0, 0.0).is_some() {
-                left = left.min(bend.center.x - bend.radius);
-            }
-            if bend.along(0.0, 0.0).is_some() {
-                right = right.max(bend.center.x + bend.radius);
+            let Bend { center, radius, .. } = *bend;
+            // The outermost points of the circle that the arc reaches.
+            for (angle, x, y) in [
+                (180.0, -radius, 0.0),
+                (0.0, radius, 0.0),
+                (90.0, 0.0, radius),
+                (270.0, 0.0, -radius),
+            ] {
+                if bend.along(angle, 0.0).is_some() {
+                    let far = Point::new(center.x + x, center.y + y);
+                    bounds = bounds.with(&Bounds::around([far]));
+                }
             }
         }
         Edge {
@@ -1099,8 +1053,7 @@ impl Edge {
             a,
             b,
             bend: corner.bend,
-            left,
-            right,
+            bounds,
         }
     }
 
@@ -1129,39 +1082,36 @@ impl Edge {
 }
 
 /// Whether two different contours of one region cross, or with `touching` also whether they
-/// touch. Edges are compared in order of their left ends, so only edges that share a range of X
-/// are tested against each other. A region of lines only is tested for crossings; a hole that
-/// touches the ring where its bridge would start is found by [`bridge`].
+/// touch. Only edges that lie close together are tested against each other. A region of lines
+/// only is tested for crossings; a hole that touches the ring where its bridge would start is
+/// found by [`bridges::join`].
 fn contours_meet(
     outer: &[Corner],
     holes: &[Vec<Corner>],
     touching: bool,
     meter: &mut WorkMeter,
 ) -> Result<bool, Refusal> {
-    let mut edges: Vec<Edge> = Vec::new();
-    for (i, contour) in std::iter::once(outer)
-        .chain(holes.iter().map(Vec::as_slice))
-        .enumerate()
-    {
-        let ends = contour.iter().cycle().skip(1);
-        edges.extend(contour.iter().zip(ends).map(|(a, b)| Edge::new(i, a, b.at)));
-    }
+    let edges = contour_edges(std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)));
     let slack = if touching { SAME_POINT } else { 0.0 };
-    edges.sort_by(|a, b| a.left.total_cmp(&b.left));
-    for (n, one) in edges.iter().enumerate() {
-        for other in edges.iter().skip(n + 1) {
-            if other.left > one.right + slack {
-                break;
-            }
-            meter.spend(1)?;
-            if one.contour != other.contour
-                && (segments_cross(one, other) || (touching && edges_touch(one, other)))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
+    // A box a little too large only costs a comparison.
+    let boxes: Vec<(usize, Bounds)> = edges
+        .iter()
+        .map(|e| (e.contour, e.bounds.grown(SAME_POINT)))
+        .collect();
+    let found = edges_meet(&boxes, meter, |i, j| {
+        let (Some(one), Some(other)) = (edges.get(i.min(j)), edges.get(i.max(j))) else {
+            return false;
+        };
+        // The edge that starts farther left comes first, so rounding falls the same way always.
+        let (one, other) = if other.bounds.left < one.bounds.left {
+            (other, one)
+        } else {
+            (one, other)
+        };
+        other.bounds.left <= one.bounds.right + slack
+            && (segments_cross(one, other) || (touching && edges_touch(one, other)))
+    })?;
+    Ok(found)
 }
 
 /// Whether two lines cross between their ends. An arc never does; see [`edges_touch`].

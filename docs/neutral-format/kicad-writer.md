@@ -57,7 +57,9 @@ frame, project metadata, resources, extensions, and source fidelity. Unsupported
 boundary regions receive a separate path. Identity and project metadata are not
 mapped, so even an outline-only document has a project loss. Strict mode refuses
 these losses and inherited losses before returning bytes. No sidecar is implied.
-We validate first and check the output budget before returning the artifact.
+We validate first, and we check the output and the notes against the budget while they grow and
+before we return the artifact. [The limits](interfaces.md#work-and-size-limits) are the same for
+both writers.
 
 ## Token evidence
 
