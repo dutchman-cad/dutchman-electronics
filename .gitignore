@@ -7,3 +7,6 @@ History/
 /output/
 __pycache__/
 *.pyc
+
+# The parser that checks our written Circuit JSON
+node_modules/
