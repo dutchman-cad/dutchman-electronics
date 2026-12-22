@@ -279,3 +279,5 @@ A stroke or a trace that ends where it starts has no length, so it is left out w
 tscircuit's glyphs for `<` and `>` hold such strokes.
 
 A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`.
+
+Gerber sets have their own page: [Gerber sets end to end](gerber-end-to-end.md).

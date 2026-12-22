@@ -32,7 +32,7 @@ including the bottom-side flip, which negates local Y before the turn as
 ## Envelope and losses
 
 We accept at most one board. Straight closed outlines become polygon boards
-(rectangles are four-point polygons), with known nominal thickness. Arcs in an
+(rectangles are four-point polygons), with the thickness of the board. Arcs in an
 outline or cutout become chords with sagitta at most 0.0001 mm and a
 `geometry.approximated` note at the boundary path. Circular and polygon boundary
 holes become cutouts; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
@@ -52,8 +52,10 @@ appearance, and other semantics are outside this geometry projection even when
 geometry survives. Strict mode therefore commonly refuses populated designs.
 Unsupported curves remain omitted with notes; trace arc point runs are reported
 as approximations as described below.
-Unknown drill spans and plating never become through holes. Missing nominal
-thickness refuses a polygon board. Multiple boards refuse rather than becoming
+Unknown drill spans and plating never become through holes. When the nominal
+thickness is missing, we use the distance between the outer faces of the outer
+copper layers, with a `source.recovery_applied` note at `nominal_thickness`. When
+those faces are unknown too, we refuse a polygon board. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express
 the omitted semantics. Designed zones and stale saved fills are not exported;
 the copper areas section covers current fills.

@@ -1,5 +1,5 @@
 //! Deterministic Circuit JSON geometry projection, derived from the vendored ISC definitions.
-use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
+use dutchman_board_core::{Budget, Disposition, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -558,6 +558,35 @@ fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
         loss(notes, &format!("{path}/font"));
     }
 }
+/// The thickness the board states. A board that states none may still place its outer copper: the
+/// distance between those faces then stands in for it, with a note.
+fn thickness(board: &Board, path: &str, notes: &mut Vec<Note>) -> Option<f64> {
+    let stackup = board.stackup.as_ref()?;
+    if stackup.nominal_thickness.is_some() {
+        return stackup.nominal_thickness;
+    }
+    let outer = |wanted: Side| {
+        stackup.strata.iter().find(|s| {
+            let layer = s.layer.as_ref().and_then(|id| board.layers.get(id));
+            layer.is_some_and(|l| l.kind == LayerKind::Copper && l.side == wanted)
+        })
+    };
+    let between = outer(Side::Top)?.z_top? - outer(Side::Bottom)?.z_bottom?;
+    if !between.is_finite() || between <= 0.0 {
+        return None;
+    }
+    notes.push(
+        Note::new(
+            "source.recovery_applied",
+            Stage::Encode,
+            format!("The board states no thickness; the {between:.3} mm between its outer copper faces is used"),
+        )
+        .with_disposition(Disposition::Substituted)
+        .with_path(format!("{path}/stackup/nominal_thickness")),
+    );
+    Some(between)
+}
+
 /// Validates, plans losses, and encodes one array. Strict mode refuses any inherited or new loss.
 pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
     let checked = dutchman_board_model::check(doc, budget)?;
@@ -629,17 +658,13 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
                 let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
                 let maxy = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-                let thickness = b
-                    .stackup
-                    .as_ref()
-                    .and_then(|s| s.nominal_thickness)
-                    .ok_or_else(|| {
-                        Refusal::new(
-                            RefusalKind::Unsupported,
-                            "encode.thickness",
-                            "board thickness must be known",
-                        )
-                    })?;
+                let thickness = thickness(b, &bp, &mut notes).ok_or_else(|| {
+                    Refusal::new(
+                        RefusalKind::Unsupported,
+                        "encode.thickness",
+                        "board thickness must be known",
+                    )
+                })?;
                 // A layer without a side stands for all copper; it is not in the stack.
                 let copper_layers = b
                     .layers

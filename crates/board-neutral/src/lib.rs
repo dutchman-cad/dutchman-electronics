@@ -391,16 +391,19 @@ fn pad(
                     };
                     shape(s, x, y)
                 }
-                b::CopperItem::PolygonPad { shapes, bottom, .. } => custom(
-                    if all && l.side == Some(b::Side::Bottom) {
+                b::CopperItem::PolygonPad { shapes, bottom, .. } => {
+                    let contours = if all && l.side == Some(b::Side::Bottom) {
                         bottom.as_deref().unwrap_or(shapes)
                     } else {
                         shapes
-                    },
-                    at,
-                    frame,
-                    flip,
-                ),
+                    };
+                    // A pad that is only a hole draws nothing: a Gerber set's drill hits.
+                    if contours.is_empty() {
+                        ps.layers.insert(key, n::LayerShape::NoCopper);
+                        continue;
+                    }
+                    custom(contours, at, frame, flip)
+                }
                 _ => continue,
             }
         };

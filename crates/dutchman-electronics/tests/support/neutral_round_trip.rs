@@ -640,6 +640,14 @@ impl Trip {
         }
     }
 
+    /// From the top of the highest copper layer to the bottom of the lowest one.
+    fn copper_span(&self) -> f64 {
+        let places = || self.source.layers.iter().filter_map(|l| l.position);
+        let top = places().map(|p| p.depth).fold(f64::MAX, f64::min);
+        let bottom = places().map(|p| p.depth + p.thickness);
+        bottom.fold(f64::MIN, f64::max) - top
+    }
+
     fn on_layer(&self, layer: usize, back: usize) -> bool {
         self.target_layer(layer)
             .is_some_and(|name| self.back.layers[back].name == name)
@@ -655,8 +663,16 @@ impl Trip {
 
     fn check_board(&self) {
         let label = &self.label;
-        let thickness = self.source.thickness.unwrap();
+        // A source without a thickness still places its copper. Circuit JSON gets the distance
+        // between the outer faces, with a note, and our KiCad reader takes 1.6 mm by itself.
+        let thickness = self.source.thickness.unwrap_or_else(|| self.copper_span());
         assert!(near(self.back.thickness.unwrap(), thickness), "{label}");
+        assert_eq!(
+            self.generated
+                .contains("/boards/board/stackup/nominal_thickness"),
+            self.target == Target::Circuit && self.source.thickness.is_none(),
+            "{label}: thickness note"
+        );
         let (from, to) = (&self.source.outline, &self.back.outline);
         assert!(same_contour(&from.outer, &to.outer), "{label}: outline");
         let mut left = to.cutouts.clone();
@@ -665,6 +681,17 @@ impl Trip {
                 take(&mut left, |c| same_contour(cutout, c)),
                 "{label}: cutout {i}"
             );
+        }
+        // Our Circuit JSON reader gives an unplated hole as a cutout.
+        if self.target == Target::Circuit {
+            for (i, item) in self.source.copper.iter().enumerate() {
+                if let Some(opening) = Self::unplated_opening(item) {
+                    assert!(
+                        take(&mut left, |c| same_contour(&opening, c)),
+                        "{label}: hole {i}"
+                    );
+                }
+            }
         }
         assert!(left.is_empty(), "{label}: extra cutouts {left:?}");
         let arcs = from
@@ -1030,6 +1057,74 @@ impl Trip {
         }
     }
 
+    /// The length, width, and turn of a hole that is round or a slot.
+    fn hole_size(hole: Hole) -> Option<(f64, f64, f64)> {
+        match hole {
+            Hole::Round { diameter } => Some((diameter, diameter, 0.0)),
+            Hole::Slot {
+                width,
+                length,
+                rotation_deg,
+            } => Some((length, width, rotation_deg)),
+            Hole::Square { .. } => None,
+        }
+    }
+
+    /// The opening of an unplated hole without copper.
+    fn unplated_opening(item: &CopperItem) -> Option<Contour> {
+        let CopperItem::PolygonPad {
+            at,
+            shapes,
+            hole: Some(hole),
+            plated: false,
+            ..
+        } = item
+        else {
+            return None;
+        };
+        let (length, width, turn) = Self::hole_size(*hole).filter(|_| shapes.is_empty())?;
+        Some(plain_contour(PadShape::Round, length, width, *at, turn))
+    }
+
+    /// A hole without copper, as a Gerber set's drill files give it. An unplated one comes back
+    /// from KiCad as a pad of the hole's own size, and from Circuit JSON as a cutout, which
+    /// `check_board` compares. Neither writer has a place for a plated one.
+    fn bare_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
+        let CopperItem::PolygonPad {
+            net,
+            layer,
+            at,
+            hole: Some(hole),
+            plated,
+            ..
+        } = item
+        else {
+            panic!("{}: a pad without copper or a hole: {item:?}", self.label);
+        };
+        let unplated = Self::unplated_opening(item).is_some();
+        let owner = self.owner_name(i, item);
+        let size = Self::hole_size(*hole);
+        let found = match self.target {
+            Target::Circuit => unplated,
+            Target::Kicad => take(left, |b| {
+                matches!(b, CopperItem::Pad {
+                    number: None, net: n, layer: l, at: p, shape: PadShape::Round | PadShape::Oval,
+                    size_x, size_y, rotation_deg, hole: h, plated: false, owner: o, ..
+                } if !*plated
+                    && n == net
+                    && self.on_pad_layer(*layer, *l)
+                    && close(*p, *at)
+                    && size.is_some_and(|(x, y, _)| near(*size_x, x) && near(*size_y, y))
+                    && same_hole(Some(*hole), 0.0, *h, *rotation_deg)
+                    && o.as_deref() == Some(owner.as_str()))
+            }),
+        };
+        self.settle(found, unplated, &self.pad_path(i, item), item);
+        if found {
+            self.check_number(i, item);
+        }
+    }
+
     /// A drawn pad: KiCad holds it as a custom pad with the same contours on each layer, and
     /// Circuit JSON as a polygon when it is one contour of straight edges. No test board draws
     /// the back or an inner layer differently.
@@ -1049,6 +1144,9 @@ impl Trip {
         else {
             return;
         };
+        if shapes.is_empty() {
+            return self.bare_hole(i, item, left);
+        }
         let owner = self.owner_name(i, item);
         let circuit = self.target == Target::Circuit;
         let found = inner.is_empty()
