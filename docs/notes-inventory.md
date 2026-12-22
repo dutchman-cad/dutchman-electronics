@@ -117,6 +117,12 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs` | filled silkscreen element(s) with a stroke: we center it on the edge of the fill, and the definitions do not say where it lies |
 | `crates/tscircuit-json/src/lib.rs` | dashed silkscreen stroke(s): drawn solid |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) without a stroke_width and with no default we know of: drawn 0.1 mm wide |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) whose pcb_component_id names no pcb_component: drawn without an owner |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) that name a font other than tscircuit2024: drawn in tscircuit2024 |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with an is_knockout that is not true or false: drawn as plain ink |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with a font_size that is not a length: drawn 0.2 mm high |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with an anchor_alignment that is not one of the nine anchors: drawn centered on the anchor |
+| `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with an is_mirrored that is not true or false: mirrored on the bottom only |
 | `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
 | `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |

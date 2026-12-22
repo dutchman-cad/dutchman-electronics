@@ -715,6 +715,26 @@ impl Reader {
                 .or_else(|| text(e, "pcb_port_id").and_then(|id| ports.get(id).copied()))
                 .and_then(|id| owners.get(id).copied())
         };
+        let component_ids: std::collections::BTreeSet<_> = of("pcb_component")
+            .into_iter()
+            .filter_map(|e| text(e, "pcb_component_id"))
+            .collect();
+        // The part of a silkscreen drawing or text, or why it has none although it names one.
+        // An empty name means no part.
+        let silk_part = |e: &Value| {
+            let part = owner_of(e);
+            let why = match given(e, "pcb_component_id") {
+                Some(id) if part.is_none() && id.as_str() != Some("") => Some(
+                    if id.as_str().is_some_and(|id| component_ids.contains(id)) {
+                        "silkscreen element(s) of a pcb_component without a named source component: drawn without an owner"
+                    } else {
+                        "silkscreen element(s) whose pcb_component_id names no pcb_component: drawn without an owner"
+                    },
+                ),
+                _ => None,
+            };
+            (part, why)
+        };
         for e in elements {
             let Some(kind) = text(e, "type") else {
                 self.bad("element without a type");
@@ -836,21 +856,33 @@ impl Reader {
                     }
                 }
                 "pcb_silkscreen_text" => {
-                    let bottom = layer_name(e) == Some("bottom");
+                    let name = layer_name(e);
+                    let bottom = name == Some("bottom");
                     let layer = if bottom { silk_bottom } else { silk_top };
                     match silk_text(e, layer, bottom) {
-                        Some((strokes, missing)) => {
+                        Some((mut silk, missing)) => {
+                            if !matches!(name, Some("top" | "bottom")) {
+                                self.assume("silkscreen element(s) that name neither the top nor the bottom layer: drawn on the top");
+                            }
+                            let (part, why) = silk_part(e);
+                            if let Some(why) = why {
+                                self.assume(why);
+                            }
+                            set_owner(&mut silk.graphics, part);
                             if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
                                 self.skip("knockout silkscreen texts (drawn as plain ink)");
+                            }
+                            for what in silk.assumed {
+                                self.assume(what);
                             }
                             for _ in 0..missing {
                                 self.skip("text characters tscircuit's alphabet has no glyph for (left blank)");
                             }
-                            text_strokes = text_strokes.saturating_add(strokes.len());
+                            text_strokes = text_strokes.saturating_add(silk.graphics.len());
                             if text_strokes > MAX_TEXT_STROKES {
                                 self.skip("silkscreen texts past the stroke budget");
                             } else {
-                                graphics.extend(strokes);
+                                graphics.extend(silk.graphics);
                             }
                         }
                         None => self.bad(kind),
@@ -873,19 +905,11 @@ impl Reader {
                             if !matches!(name, Some("top" | "bottom")) {
                                 self.assume("silkscreen element(s) that name neither the top nor the bottom layer: drawn on the top");
                             }
-                            let part = owner_of(e);
-                            if part.is_none()
-                                && text(e, "pcb_component_id").is_some_and(|id| !id.is_empty())
-                            {
-                                self.assume("silkscreen element(s) of a pcb_component without a named source component: drawn without an owner");
+                            let (part, why) = silk_part(e);
+                            if let Some(why) = why {
+                                self.assume(why);
                             }
-                            for graphic in &mut silk.graphics {
-                                let (Graphic::Area { owner, .. }
-                                | Graphic::Line { owner, .. }
-                                | Graphic::Arc { owner, .. }
-                                | Graphic::Path { owner, .. }) = graphic;
-                                *owner = part.map(str::to_owned);
-                            }
+                            set_owner(&mut silk.graphics, part);
                             for what in silk.dropped {
                                 self.skip(what);
                             }
@@ -1357,13 +1381,40 @@ fn glyph(c: char) -> Option<Vec<Vec<Point>>> {
     )
 }
 
+/// Gives every drawing of one silkscreen element its part.
+fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
+    for graphic in graphics {
+        let (Graphic::Area { owner, .. }
+        | Graphic::Line { owner, .. }
+        | Graphic::Arc { owner, .. }
+        | Graphic::Path { owner, .. }) = graphic;
+        *owner = part.map(str::to_owned);
+    }
+}
+
+/// The anchors of `NinePointAnchor.ts` of the definitions.
+const ANCHORS: [&str; 9] = [
+    "top_left",
+    "top_center",
+    "top_right",
+    "center_left",
+    "center",
+    "center_right",
+    "bottom_left",
+    "bottom_center",
+    "bottom_right",
+];
+
 /// Silkscreen text as tscircuit's view draws it: the pen strokes of [`alphabet`], the pen
 /// [`alphabet::STROKE_WIDTH_RATIO`] of `font_size` wide, every character
 /// [`alphabet::ADVANCE_RATIO`] of it apart, lines [`alphabet::LINE_HEIGHT_RATIO`] of it apart
 /// (each line placed by `anchor_alignment` within the widest), the ink's bounds placed on the
-/// anchor by `anchor_alignment`, turned `ccw_rotation` about it and mirrored on the bottom.
-/// Also the number of characters with no glyph (left blank).
-fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usize)> {
+/// anchor by `anchor_alignment`, turned `ccw_rotation` about it and mirrored when `is_mirrored`
+/// says so, or else on the bottom. `font_size` is 0.2 mm when absent, as in
+/// `pcb_silkscreen_text.ts` of the definitions. Returns the strokes with what the element says
+/// that we do not draw as given, and the number of characters with no glyph (left blank).
+fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Silk, usize)> {
+    let mut silk = Silk::default();
     let at = point(e, "anchor_position")?;
     // A line break is a bare LF, a CR LF pair (a file written on Windows) or the two characters
     // backslash and n; none of them leaves a carriage return in a line.
@@ -1371,14 +1422,36 @@ fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usi
     if content.chars().count() > MAX_TEXT_CHARS {
         return None;
     }
-    let size = length(e, "font_size").unwrap_or(1.0);
+    if given(e, "font").is_some_and(|v| v.as_str() != Some("tscircuit2024")) {
+        silk.assumed.push(
+            "silkscreen text(s) that name a font other than tscircuit2024: drawn in tscircuit2024",
+        );
+    }
+    if given(e, "is_knockout").is_some_and(|v| !v.is_boolean()) {
+        silk.assumed.push(
+            "silkscreen text(s) with an is_knockout that is not true or false: drawn as plain ink",
+        );
+    }
+    let stated_size = given(e, "font_size");
+    let size = stated_size.and_then(length_of).unwrap_or(0.2);
+    if stated_size.is_some_and(|v| length_of(v).is_none()) {
+        silk.assumed
+            .push("silkscreen text(s) with a font_size that is not a length: drawn 0.2 mm high");
+    }
     if size <= 0.0 {
         return None;
     }
     let pen = size * alphabet::STROKE_WIDTH_RATIO;
     let advance = size * alphabet::ADVANCE_RATIO;
     let line_pitch = size * alphabet::LINE_HEIGHT_RATIO;
-    let align = text(e, "anchor_alignment").unwrap_or("center");
+    let stated_align = given(e, "anchor_alignment");
+    let known = stated_align
+        .and_then(Value::as_str)
+        .filter(|a| ANCHORS.contains(a));
+    if stated_align.is_some() && known.is_none() {
+        silk.assumed.push("silkscreen text(s) with an anchor_alignment that is not one of the nine anchors: drawn centered on the anchor");
+    }
+    let align = known.unwrap_or("center");
     let lines: Vec<Vec<char>> = content.split('\n').map(|l| l.chars().collect()).collect();
     let width = |l: &Vec<char>| l.len() as f64 * advance;
     let widest = lines.iter().map(width).fold(0.0, f64::max);
@@ -1448,19 +1521,31 @@ fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usi
     } else {
         -(y0 + y1) / 2.0
     };
-    let turn = angle(e, "ccw_rotation").unwrap_or(0.0);
+    let turn = angle(e, "ccw_rotation");
+    if turn.is_none() && given(e, "ccw_rotation").is_some() {
+        silk.assumed.push(
+            "silkscreen element(s) with a rotation that is not a usable angle: drawn upright",
+        );
+    }
+    let turn = turn.unwrap_or(0.0);
+    let stated_mirror = given(e, "is_mirrored");
+    let mirrored = stated_mirror.and_then(Value::as_bool);
+    if stated_mirror.is_some() && mirrored.is_none() {
+        silk.assumed.push("silkscreen text(s) with an is_mirrored that is not true or false: mirrored on the bottom only");
+    }
+    let mirrored = mirrored.unwrap_or(bottom);
     let place = |p: Point| {
         let x = p.x + dx;
         rotate(
             Point {
-                x: at.x + if bottom { -x } else { x },
+                x: at.x + if mirrored { -x } else { x },
                 y: at.y - (p.y + dy),
             },
             at,
             turn,
         )
     };
-    let lines = strokes
+    silk.graphics = strokes
         .into_iter()
         .map(|(a, b)| Graphic::Line {
             layer,
@@ -1470,7 +1555,7 @@ fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usi
             owner: None,
         })
         .collect();
-    Some((lines, missing))
+    Some((silk, missing))
 }
 
 /// A closed contour as silkscreen lines and arcs.

@@ -219,3 +219,71 @@ fn paste_has_the_size_of_its_pad_and_its_margin() {
         assert!(near(number(found, "ccw_rotation"), 0.0), "{name}: {found}");
     }
 }
+
+/// Our Altium board with its texts resolved, as `convert` reads it, after `change`.
+fn owned(name: &str, change: impl FnOnce(&mut ReadOutcome)) -> Trip {
+    let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards");
+    let bytes = std::fs::read(boards.join(name)).unwrap();
+    let mut read = altium_pcbdoc::Altium.read(&bytes).unwrap();
+    altium_pcbdoc::special_strings::resolve_texts(&mut read.board, &[]);
+    change(&mut read);
+    trip(&read)
+}
+
+/// The part of each drawing that was read back.
+fn parts(board: &Board) -> Vec<Option<&str>> {
+    board
+        .graphics
+        .iter()
+        .map(|g| match g {
+            Graphic::Line { owner, .. }
+            | Graphic::Arc { owner, .. }
+            | Graphic::Path { owner, .. }
+            | Graphic::Area { owner, .. } => owner.as_deref(),
+        })
+        .collect()
+}
+
+/// The part of the straight line between these two points.
+fn part_of_line(board: &Board, a: (f64, f64), b: (f64, f64)) -> Option<Option<&str>> {
+    board.graphics.iter().find_map(|g| match g {
+        Graphic::Line {
+            from, to, owner, ..
+        } if close(*from, a) && close(*to, b) || close(*from, b) && close(*to, a) => {
+            Some(owner.as_deref())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn drawings_keep_their_parts() {
+    // README.txt: R1 and R3 each have a silkscreen line; two other lines belong to no part.
+    let trip = owned("small-board.PcbDoc", |_| {});
+    for (part, a, b) in [
+        (Some("R1"), (24.0, 15.8), (26.0, 15.8)),
+        (Some("R3"), (36.0, 8.8), (38.0, 8.8)),
+        (None, (5.0, 27.0), (45.0, 27.0)),
+        (None, (10.0, 4.0), (40.0, 4.0)),
+    ] {
+        assert_eq!(part_of_line(&trip.back, a, b), Some(part), "{a:?}");
+    }
+}
+
+#[test]
+fn the_text_of_a_part_keeps_its_part() {
+    // README.txt: the board's text "R1" and its silkscreen line belong to R1.
+    let name = "one-resistor-silkscreen.PcbDoc";
+    let trip = owned(name, |_| {});
+    let found = parts(&trip.back);
+    assert!(found.len() > 1, "{found:?}");
+    assert!(found.iter().all(|p| *p == Some("R1")), "{found:?}");
+
+    // The same text as a free one: only the line is R1's.
+    let trip = owned(name, |read| read.board.texts[0].component = None);
+    let found = parts(&trip.back);
+    assert_eq!(found.iter().filter(|p| **p == Some("R1")).count(), 1);
+    assert!(found.contains(&None), "{found:?}");
+    let line = part_of_line(&trip.back, (24.0, 15.8), (26.0, 15.8));
+    assert_eq!(line, Some(Some("R1")));
+}
