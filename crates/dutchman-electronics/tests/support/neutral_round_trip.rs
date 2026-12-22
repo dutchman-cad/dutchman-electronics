@@ -34,6 +34,9 @@ pub struct Trip {
     pub back: Board,
     /// Net names as the written file lists them.
     nets: BTreeSet<String>,
+    /// The texts of the document that a Circuit JSON file has, by path. Our reader gives them back
+    /// as strokes. Empty for KiCad.
+    written_texts: BTreeSet<String>,
     /// Paths of the notes that report a loss, and of those that report an approximation.
     lost: BTreeSet<String>,
     approximated: BTreeSet<String>,
@@ -116,6 +119,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
         board_neutral::convert_read(&read).unwrap_or_else(|e| panic!("{label}: convert: {e}"));
     let budget = Budget::default();
     let mut notes = doc.notes.clone();
+    let mut written_texts = BTreeSet::new();
     let (back, nets) = match target {
         Target::Kicad => {
             let written = dutchman_board_format_kicad::encode(&doc, &budget, false)
@@ -140,6 +144,10 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
                 .filter_map(|e| e["name"].as_str())
                 .map(str::to_string)
                 .collect();
+            for e in &elements {
+                let id = e["pcb_silkscreen_text_id"].as_str();
+                written_texts.extend(id.or(e["pcb_copper_text_id"].as_str()).map(str::to_string));
+            }
             let back = tscircuit_json::CircuitJson
                 .read(&written.bytes)
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
@@ -156,6 +164,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     Trip {
         target,
         nets,
+        written_texts,
         lost: paths("target.feature_dropped"),
         approximated: paths("geometry.approximated"),
         generated: paths("source.recovery_applied"),
@@ -1977,8 +1986,7 @@ impl Trip {
                 continue;
             }
             let written = match self.target {
-                // A text that is written still loses its font.
-                Target::Circuit => self.is_lost(&format!("{path}/font")),
+                Target::Circuit => self.written_texts.contains(&path),
                 Target::Kicad => {
                     self.drawn_in_kicad(text.layer)
                         && (!self.reads_back(text.layer)
