@@ -345,7 +345,7 @@ fn a_gap_is_never_filled() {
     let island = add(&rectangle(-0.5, -0.5, 0.5, 0.5, false));
     let gap = format!("{PAD}/padstack/layers/top");
     let split = format!("{PAD}/padstack/layers");
-    let (elements, notes) = drawn(&custom(&[frame.clone()]));
+    let (elements, notes) = drawn(&custom(std::slice::from_ref(&frame)));
     let found = pads(&elements);
     assert_eq!(found.len(), 1);
     let outline = points(found[0]);
