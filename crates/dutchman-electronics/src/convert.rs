@@ -204,6 +204,12 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
             ..package::Open::default()
         },
     )?;
+    // A project's board is another file than the one named in the command.
+    let opened = || std::iter::once(input.path.as_path());
+    check_source(&request.out, opened())?;
+    if request.notes {
+        check_source(&beside, opened())?;
+    }
     let (format, outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
     let document = board_neutral::convert(&outcome.board, &outcome.notes).map_err(|e| {
@@ -295,15 +301,22 @@ fn check_free(request: &Request, path: &Path) -> Result<(), String> {
     if !request.force || !(found.is_file() || found.is_symlink()) {
         return Err(exists(path));
     }
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
+    let sources = std::iter::once(request.input.as_path()).chain(request.project.as_deref());
+    check_source(path, sources)
+}
+
+/// Refuses to write over a file the conversion reads.
+fn check_source<'a>(path: &Path, sources: impl Iterator<Item = &'a Path>) -> Result<(), String> {
+    let Ok(target) = path.canonicalize() else {
+        return Ok(());
     };
-    if same(path, &request.input) {
-        return Err(format!(
-            "{} is the board to convert; choose another --out file",
-            path.display()
-        ));
+    for source in sources {
+        if source.canonicalize().is_ok_and(|s| s == target) {
+            return Err(format!(
+                "{} is the board to convert or its project; choose another --out file",
+                path.display()
+            ));
+        }
     }
     Ok(())
 }

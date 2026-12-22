@@ -296,9 +296,25 @@ fn the_board_itself_is_never_replaced() {
     std::fs::write(&board, &bytes).unwrap();
     let done = convert(&board, "kicad", &board, &["--force"]);
     assert_eq!(done.status.code(), Some(1));
-    assert!(text(&done.stderr).contains("is the board to convert"));
+    assert!(text(&done.stderr).contains("is the board to convert or its project"));
     assert_eq!(std::fs::read(&board).unwrap(), bytes);
     assert_eq!(scratch.files(), ["r.kicad_pcb"]);
+}
+
+#[test]
+fn the_board_inside_a_project_is_never_replaced() {
+    let scratch = Scratch::new("project");
+    let names = ["variants-board.PcbDoc", "variants-project.PrjPcb"];
+    for name in names {
+        std::fs::copy(altium("variants-project").join(name), scratch.0.join(name)).unwrap();
+    }
+    let [board, project] = names.map(|name| scratch.0.join(name));
+    let bytes = std::fs::read(&board).unwrap();
+    let done = convert(&project, "kicad", &board, &["--force"]);
+    assert_eq!(done.status.code(), Some(1));
+    assert!(text(&done.stderr).contains("is the board to convert or its project"));
+    assert_eq!(std::fs::read(&board).unwrap(), bytes);
+    assert_eq!(scratch.files(), names);
 }
 
 #[test]
