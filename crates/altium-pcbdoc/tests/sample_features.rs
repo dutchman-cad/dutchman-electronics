@@ -489,7 +489,7 @@ fn a_component_body_keeps_its_half_circles() -> Result<(), Box<dyn std::error::E
 
 /// pad-stack-tmb: one plated pad at (25, 15), top round 2.000, middle round 1.400, bottom
 /// rectangle 2.400 x 1.600, hole 0.800. The top is the pad's shape and the bottom its bottom
-/// override; inner layers keep the top, and a note says the middle is not drawn.
+/// override. The board has no inner layer for the middle, so nothing is lost and no note says so.
 #[test]
 fn a_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::error::Error>> {
     let out = read("pad-stack-tmb.PcbDoc")?;
@@ -506,14 +506,16 @@ fn a_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::err
                 bottom,
                 hole: drill,
                 plated,
+                inner,
                 ..
-            } => Some((at, shape, size_x, size_y, bottom, drill, plated)),
+            } => Some((at, shape, size_x, size_y, bottom, drill, plated, inner)),
             _ => None,
         })
         .collect();
-    let [(at, shape, size_x, size_y, bottom, drill, plated)] = pads.as_slice() else {
+    let [(at, shape, size_x, size_y, bottom, drill, plated, inner)] = pads.as_slice() else {
         return Err(format!("{pads:?}").into());
     };
+    assert!(inner.is_empty(), "{inner:?}");
     assert!((at.x - 25.0).abs() <= TOLERANCE && (at.y - 15.0).abs() <= TOLERANCE);
     assert_eq!(**shape, PadShape::Round);
     assert!((**size_x - 2.0).abs() <= TOLERANCE && (**size_y - 2.0).abs() <= TOLERANCE);
@@ -534,11 +536,7 @@ fn a_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::err
         .filter(|n| n.message.contains("pad(s)"))
         .map(|n| n.message.as_str())
         .collect();
-    assert_eq!(
-        pad_notes,
-        ["1 pad(s) have a middle size or shape of their own; inner layers are drawn with the top \
-          size and shape"]
-    );
+    assert!(pad_notes.is_empty(), "{pad_notes:?}");
     Ok(())
 }
 

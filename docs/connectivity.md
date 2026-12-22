@@ -31,16 +31,17 @@ not connect copper. Separate contours of an unplated polygon pad remain separate
 unless their copper touches. The check uses the model's existing representation
 of all-layer pads and physical copper layers, without interpreting format names.
 
-On a `Plane` layer, a pad land without an `inner` entry for that layer, and
-every via land, is implied rather than stated, and it is not copper: the plane's
-own holes say how it meets each hole. A connected hole has plane copper up to its
-barrel (directly, or inside a relief's spokes); an isolated one has a clearance.
+On a `Plane` layer, a pad or via land is not copper, even when the pad states a
+shape for that layer in `inner`: the plane's own holes say how it meets each
+hole. A connected hole has plane copper up to its barrel (directly, or inside a
+relief's spokes); an isolated one has a clearance.
 So against copper of any net, the same net and copper without a net name
 included, only the plated barrel decides contact: its drill outline is treated
 as a filled area. This avoids a false short when a plane clears the barrel but
-its clearance is smaller than the reused outer land, and a false connection when
-a plane's own rules leave a pad of its net unconnected. Stated inner shapes and
-all `Copper` layers keep the usual land contact behavior.
+its clearance is smaller than the land, and a false connection when a plane's own
+rules leave a pad of its net unconnected. The copper overlays draw no land on a
+plane either. All `Copper` layers keep the usual land contact behavior, with a
+pad's stated inner shape where it has one.
 
 A pad with an empty shape list or zero dimensions contributes no land on that
 layer. A hole covering its entire land leaves no ring. Plated holes still connect
@@ -103,7 +104,7 @@ board (a GND thermal-relief connection and a cleared SIG via), and Fusion's CC0
 `f02-track-via` board (one SIG route through a via). Altium's `plane-polygon-connect` checks
 that its GND pads do not short the VCC plane, and that the one GND pad its rules leave
 unconnected is reported as a second island.
-Synthetic tests cover implied and stated plane lands, barrel contact, same-net
+Synthetic tests cover reused and stated plane lands, barrel contact, same-net
 relief spokes, empty pad layers, ringless holes, and specific refusal reasons.
 
 We also audit all CC0 Fusion boards and the configured public Eagle fixture set for shorts and incomplete checks, printing isolated-area counts for review.

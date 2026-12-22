@@ -452,9 +452,9 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 if root(&mut parents, id) == root(&mut parents, other.item) {
                     continue;
                 }
-                // An implied plane land is not copper: a plane's own holes say how it meets a
-                // hole (copper up to the barrel when connected, a clearance when not), so only the
-                // barrel counts, against copper of any net.
+                // A land on a plane is not copper, stated or not: a plane's own holes say how it
+                // meets a hole (copper up to the barrel when connected, a clearance when not), so
+                // only the barrel counts, against copper of any net.
                 let a = if piece.implied {
                     piece.barrel.as_ref()
                 } else {
@@ -723,8 +723,7 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
                 board
                     .layers
                     .get(target)
-                    .is_some_and(|l| l.kind == LayerKind::Plane)
-                    && !inner.iter().any(|(l, _)| *l == target),
+                    .is_some_and(|l| l.kind == LayerKind::Plane),
             ));
         }
     }
@@ -1055,7 +1054,7 @@ mod contact_tests {
     }
 
     #[test]
-    fn implied_plane_lands_touch_nothing_but_their_barrel() {
+    fn plane_lands_touch_nothing_but_their_barrel() {
         for use_pad in [false, true] {
             for reverse in [false, true] {
                 // A's islands: the plane of net A joins the hole only when it reaches the barrel;
@@ -1067,8 +1066,11 @@ mod contact_tests {
                     (LayerKind::Plane, false, Some("A"), 0.6, false, 1),
                     (LayerKind::Plane, false, None, 1.4, false, 1),
                     (LayerKind::Copper, false, Some("B"), 1.4, true, 1),
-                    (LayerKind::Plane, true, Some("B"), 1.4, true, 1),
+                    // A stated inner shape on a plane is no more copper than a reused one.
+                    (LayerKind::Plane, true, Some("B"), 1.4, false, 1),
+                    (LayerKind::Plane, true, Some("B"), 0.6, true, 1),
                     (LayerKind::Plane, true, Some("A"), 1.4, false, 1),
+                    (LayerKind::Copper, true, Some("B"), 1.4, true, 1),
                 ] {
                     if explicit && !use_pad {
                         continue;
@@ -1101,10 +1103,7 @@ mod contact_tests {
                     assert!(result.complete, "{notes:?}");
                     assert_eq!(!result.shorts.is_empty(), short, "{notes:?}");
                     assert_eq!(result.nets.get("A"), Some(&a_islands), "{notes:?}");
-                    let apart = kind == LayerKind::Plane
-                        && !explicit
-                        && net == Some("A")
-                        && clearance > 0.8;
+                    let apart = kind == LayerKind::Plane && net == Some("A") && clearance > 0.8;
                     assert_eq!(result.isolated.get("A"), apart.then_some(&1), "{notes:?}");
                 }
             }

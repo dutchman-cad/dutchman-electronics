@@ -58,6 +58,52 @@ fn known_outline_and_track_numbers_and_deterministic_bytes() {
     };
     near(width, 0.5);
 }
+/// all-features, pad TMB at (12, 21): top round 1.4, middle round 1.0 on both inner layers, bottom
+/// rectangle 2.0 x 1.2.
+#[test]
+fn a_pads_middle_is_its_shape_on_the_inner_layers() {
+    let source = read("all-features.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let pad = doc.boards["board"]
+        .footprints
+        .values()
+        .flat_map(|f| f.pads.values())
+        .find(|p| (p.position.x - 12.0).abs() <= 0.001 && (p.position.y - 21.0).abs() <= 0.001)
+        .unwrap();
+    assert_eq!(pad.padstack.layers.len(), 4);
+    let on = |name: &str| {
+        let i = source
+            .board
+            .layers
+            .iter()
+            .position(|l| l.name == name)
+            .unwrap();
+        let dutchman_board_model::LayerShape::Shape { shape, .. } =
+            &pad.padstack.layers[&format!("layer-{i}")]
+        else {
+            panic!("no copper on {name}")
+        };
+        shape
+    };
+    let dutchman_board_model::Shape::Circle { diameter } = on("Top Layer") else {
+        panic!("circle expected on top")
+    };
+    near(*diameter, 1.4);
+    for name in ["Layer 1", "Layer 2"] {
+        let dutchman_board_model::Shape::Custom { operations } = on(name) else {
+            panic!("custom shape expected on {name}")
+        };
+        assert_eq!(operations.len(), 1);
+        for p in dutchman_board_model::sample_path(&operations[0].region.outer, 32) {
+            near(p.x.hypot(p.y), 0.5);
+        }
+    }
+    let dutchman_board_model::Shape::Rectangle { width, height } = on("Bottom Layer") else {
+        panic!("rectangle expected on the bottom")
+    };
+    near(*width, 2.0);
+    near(*height, 1.2);
+}
 fn visit(dir: &Path) {
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()

@@ -56,8 +56,15 @@
 //!   `outline-with-hole` and on every SMD pad.
 //!   A pad of Altium's Top-Middle-Bottom stack (`pad-stack-tmb`: top round 2.000, middle round
 //!   1.400, bottom rectangle 2.400 x 1.600) keeps its top as its shape and gets its bottom size
-//!   and shape as the pad's bottom; inner layers keep the top (a note says so), and a bottom the
-//!   reader cannot shape (a rounded rectangle's, or another shape under an octagon) is noted.
+//!   and shape as the pad's bottom; a bottom the reader cannot shape (a rounded rectangle's, or
+//!   another shape under an octagon) is noted. The middle is the copper on the inner layers. TMB
+//!   on `all-features` (top round 1.400, middle round 1.000, bottom rectangle 2.000 x 1.200) has
+//!   two of them, and its middle outline goes in the pad's `inner`, once for each inner copper
+//!   layer, turned with the pad. `pad-stack-tmb` has no inner layer, so its middle has nowhere to
+//!   show and nothing is lost. A middle is read with the shape codes the top and bottom prove
+//!   (1 round or oval, 2 rectangle, 3 octagon) and only from a pad with an empty block 5, as both
+//!   of ours have. Any other middle that has an inner layer to show on is counted in a note, and
+//!   its inner layers keep the top size and shape.
 //!   Bytes 7..9 are the index of the component the pad belongs to (see `components.rs`);
 //!   its designator becomes the pad's owner.
 //! - A pad's own solder and paste mask (`pad-mask-overrides`, each pad compared with its
@@ -219,6 +226,11 @@ pub(crate) const KEEPOUT_AT: usize = 2;
 pub(crate) const KEEPOUT: u8 = 2;
 /// The name of Altium's Keep-Out layer (layer byte 56 on `keepouts`).
 const KEEPOUT_LAYER: &str = "Keep-Out Layer";
+/// The name of the layer that stands for all copper (layer byte 74).
+const MULTI_LAYER: &str = "Multi-Layer";
+/// The most inner-layer outlines read for the pads of one board. Pads past it are counted in the
+/// note, so many pads on many layers cannot use up the memory.
+const MAX_INNER_OUTLINES: usize = 200_000;
 /// The layer bytes of Altium's internal planes (Internal Plane 1 to 16).
 const INTERNAL_PLANES: std::ops::RangeInclusive<u8> = 39..=54;
 
@@ -404,7 +416,7 @@ impl CopperLayers {
             if let Some(slot) = names.get_mut(usize::from(n)) {
                 *slot = Some(name.to_string());
             }
-            let multi = name == "Multi-Layer";
+            let multi = name == MULTI_LAYER;
             if multi || copper_names.iter().any(|c| c == name) {
                 if let Some(slot) = by_number.get_mut(usize::from(n)) {
                     *slot = Some(layers.len());
@@ -651,6 +663,31 @@ impl CopperLayers {
         self.by_number.get(usize::from(number)).copied().flatten()
     }
 
+    /// Whether layer byte `number` stands for all copper, and still does after layer mapping.
+    fn is_all_copper(&self, number: u8) -> bool {
+        self.copper_index(number).is_some() && self.name(number) == MULTI_LAYER
+    }
+
+    /// The indexes in `layers` of the inner copper layers, planes included, as the file defines
+    /// them: a layer mapped to another role is still one, as the pad's artwork follows it there.
+    fn inner_copper(&self) -> Vec<usize> {
+        let layers = if self.original_layers.is_empty() {
+            &self.layers
+        } else {
+            &self.original_layers
+        };
+        layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| {
+                matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    && l.side.is_none()
+                    && l.name != MULTI_LAYER
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     /// The net named by index `index` of `/Nets6/Data`.
     pub(crate) fn net_name(&self, index: usize) -> Option<&str> {
         self.nets.get(index).map(String::as_str)
@@ -873,6 +910,8 @@ pub(crate) fn pads(
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
     let mut skipped = Skipped::default();
+    let inner_copper = layers.inner_copper();
+    let mut inner_outlines = 0usize;
     let mut middle_own = 0usize;
     let mut bottom_unread = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
@@ -994,15 +1033,40 @@ pub(crate) fn pads(
             None => [None, None],
         };
         let [top_code, middle_code, bottom_code] = [shapes.first(), shapes.get(1), shapes.get(2)];
-        if middle != top || middle_code != top_code {
-            middle_own += 1;
-        }
         // A chamfered or custom pad: its copper is the regions that name this pad.
         let own_regions: Vec<(usize, &OtherRegion)> = pad_regions
             .iter()
             .enumerate()
             .filter(|(_, r)| r.pad_index == Some(count) && r.layer == layer_number)
             .collect();
+        // `all-features`' TMB: a middle of its own is the pad's copper on the inner layers. A pad
+        // that is on none of them loses nothing.
+        let on_all = layers.is_all_copper(layer_number);
+        let on_inner = if on_all {
+            !inner_copper.is_empty()
+        } else {
+            inner_copper.contains(&layer)
+        };
+        let mut inner = Vec::new();
+        if on_inner && (middle != top || middle_code != top_code) {
+            let outlines = inner_outlines.saturating_add(inner_copper.len());
+            let readable = on_all
+                && own_regions.is_empty()
+                && layer_table.is_empty()
+                && outlines <= MAX_INNER_OUTLINES;
+            let outline = readable
+                .then(|| middle_outline(middle_code, middle, at_point, rotation))
+                .flatten();
+            if let Some(outline) = outline {
+                inner_outlines = outlines;
+                inner = inner_copper
+                    .iter()
+                    .map(|&i| (i, vec![outline.clone()]))
+                    .collect();
+            } else {
+                middle_own += 1;
+            }
+        }
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
             items.push(CopperItem::PolygonPad {
@@ -1052,7 +1116,7 @@ pub(crate) fn pads(
             Some(3) => {
                 items.push(CopperItem::PolygonPad {
                     net: net.clone(),
-                    inner: Vec::new(),
+                    inner,
                     bottom: match (bottom_differs, bottom_code) {
                         (false, _) => None,
                         (true, Some(3)) => {
@@ -1088,7 +1152,7 @@ pub(crate) fn pads(
         };
         items.push(CopperItem::Pad {
             net: net.clone(),
-            inner: Vec::new(),
+            inner,
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
             layer,
             at: at_point,
@@ -1722,6 +1786,35 @@ fn octagon(at: Point, size_x: f64, size_y: f64, rotation_deg: f64) -> Contour {
     closed(&corners)
 }
 
+/// The outline on the board of a pad's middle size and shape, turned `rotation_deg` with the pad:
+/// codes 1 (round, or oval when the sizes differ), 2 (rectangle) and 3 (octagon). `None` for any
+/// other code, and for a size that is not positive.
+fn middle_outline(
+    code: Option<&u8>,
+    (size_x, size_y): (f64, f64),
+    at: Point,
+    rotation_deg: f64,
+) -> Option<Contour> {
+    if !(size_x > 0.0 && size_y > 0.0) {
+        return None;
+    }
+    match code {
+        // A round shape is a circle, or the outline of a slot of the same size.
+        Some(1) => Some(Hole::slot(size_y, size_x, rotation_deg).0.outline(at, 0.0)),
+        Some(2) => {
+            let (a, b) = (size_x / 2.0, size_y / 2.0);
+            let (sin, cos) = rotation_deg.to_radians().sin_cos();
+            let corners = [(-a, -b), (a, -b), (a, b), (-a, b)].map(|(x, y)| Point {
+                x: at.x + x * cos - y * sin,
+                y: at.y + x * sin + y * cos,
+            });
+            Some(closed(&corners))
+        }
+        Some(3) => Some(octagon(at, size_x, size_y, rotation_deg)),
+        _ => None,
+    }
+}
+
 /// Joins the points with straight lines into a closed contour.
 fn closed(points: &[Point]) -> Contour {
     let next = points.iter().skip(1).chain(points.first());
@@ -1940,6 +2033,166 @@ mod tests {
         };
         assert!(matches!(hole, Some(Hole::Slot { width, length, .. })
             if (width - 0.8).abs() < 1e-6 && (length - 2.2).abs() < 1e-6));
+    }
+
+    /// A pad record as the module notes describe it: free, no net, at (12, 21), turned `turn`, on
+    /// layer byte `layer`, 4.000 x 4.000 round on top and bottom, with a `middle` of its own (code
+    /// and sizes) and a block 5 of `table` bytes.
+    fn middle_pad(layer: u8, turn: f64, middle: (u8, f64, f64), table: usize) -> Vec<u8> {
+        let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+        let (code, x, y) = middle;
+        let mut g = vec![0u8; 130];
+        g[0] = layer;
+        g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+        g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+        for (i, mm) in [12.0, 21.0, 4.0, 4.0, x, y, 4.0, 4.0]
+            .into_iter()
+            .enumerate()
+        {
+            g[13 + 4 * i..17 + 4 * i].copy_from_slice(&units(mm));
+        }
+        g[49..52].copy_from_slice(&[1, code, 1]);
+        g[52..60].copy_from_slice(&turn.to_le_bytes());
+        let table = vec![0u8; table];
+        let mut record = vec![PAD_RECORD];
+        for block in 0..PAD_BLOCKS {
+            let body: &[u8] = match block {
+                PAD_GEOMETRY_BLOCK => &g,
+                PAD_LAYER_TABLE_BLOCK => &table,
+                _ => &[],
+            };
+            record.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+            record.extend_from_slice(body);
+        }
+        record
+    }
+
+    /// Four copper layers: a signal layer (byte 2) and a plane (byte 39) between the outer two.
+    fn four_layers() -> CopperLayers {
+        CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER1_NAME=Signal 1|V9_STACK_LAYER1_COPTHICK=1.4mil\
+             |V9_STACK_LAYER2_NAME=Plane 1|V9_STACK_LAYER2_COPTHICK=1.4mil\
+             |V9_STACK_LAYER3_NAME=Bottom Layer|V9_STACK_LAYER3_COPTHICK=1.4mil\
+             |LAYER1NAME=Top Layer|LAYER2NAME=Signal 1|LAYER32NAME=Bottom Layer\
+             |LAYER39NAME=Plane 1|LAYER74NAME=Multi-Layer",
+        ))
+    }
+
+    type Inner = Vec<(usize, Vec<Contour>)>;
+
+    /// The inner copper of the one pad in `data`, and the notes.
+    fn read_pad(data: &[u8], layers: &CopperLayers) -> (Inner, Vec<Note>) {
+        let mut notes = Vec::new();
+        let items = pads(
+            data,
+            layers,
+            &Components::default(),
+            &[],
+            &mut Default::default(),
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
+        let [CopperItem::Pad { inner, .. }] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        (inner.clone(), notes)
+    }
+
+    /// Each middle shape goes on both inner layers, about the pad's center (12, 21) and turned
+    /// with it: at 90 degrees a middle 2.000 x 1.000 reaches 0.500 along x and 1.000 along y.
+    #[test]
+    fn a_middle_of_its_own_is_the_pads_inner_copper() {
+        let layers = four_layers();
+        let indexes: Vec<usize> = ["Signal 1", "Plane 1"]
+            .iter()
+            .map(|n| layers.layers.iter().position(|l| l.name == *n).unwrap())
+            .collect();
+        for (code, x, y, arcs) in [
+            (1, 1.0, 1.0, 2),
+            (1, 2.0, 1.0, 2),
+            (1, 1.0, 2.0, 2),
+            (2, 2.0, 1.0, 0),
+            (3, 2.0, 1.0, 0),
+        ] {
+            for turn in [0.0, 90.0] {
+                let (inner, notes) = read_pad(&middle_pad(74, turn, (code, x, y), 0), &layers);
+                assert!(notes.is_empty(), "{notes:?}");
+                assert_eq!(inner.iter().map(|(i, _)| *i).collect::<Vec<_>>(), indexes);
+                for (_, contours) in &inner {
+                    let [contour] = contours.as_slice() else {
+                        panic!("{contours:?}");
+                    };
+                    // The farthest reach from the center along x and y: a line's ends, or a half
+                    // circle's end on the side it bulges to.
+                    let mut reach = (0.0f64, 0.0f64);
+                    let mut found = 0;
+                    for segment in &contour.segments {
+                        let ends = match *segment {
+                            Segment::Line { from, to } => vec![from, to],
+                            Segment::Arc { center, radius, .. } => {
+                                found += 1;
+                                vec![
+                                    Point {
+                                        x: center.x + radius,
+                                        y: center.y + radius,
+                                    },
+                                    Point {
+                                        x: center.x - radius,
+                                        y: center.y - radius,
+                                    },
+                                ]
+                            }
+                        };
+                        for p in ends {
+                            reach.0 = reach.0.max((p.x - 12.0).abs());
+                            reach.1 = reach.1.max((p.y - 21.0).abs());
+                        }
+                    }
+                    let want = if turn == 0.0 {
+                        (x / 2.0, y / 2.0)
+                    } else {
+                        (y / 2.0, x / 2.0)
+                    };
+                    assert_eq!(found, arcs, "{contour:?}");
+                    assert!(
+                        (reach.0 - want.0).abs() <= 0.001 && (reach.1 - want.1).abs() <= 0.001,
+                        "code {code}, {x} x {y}, turned {turn}: {reach:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A middle that is not read is counted: an unknown code, no size, a pad with a block 5, and
+    /// a pad on one inner layer alone. A pad on the top alone, and a board with no inner layer,
+    /// have nowhere to show a middle, so they lose nothing.
+    #[test]
+    fn only_a_middle_that_is_lost_is_counted() {
+        let four = four_layers();
+        let two = with_bottom();
+        for (layers, layer, middle, table, lost) in [
+            (&four, 74, (9, 1.0, 1.0), 0, true),
+            (&four, 74, (1, 0.0, 0.0), 0, true),
+            (&four, 74, (1, 1.0, 1.0), 651, true),
+            (&four, 2, (1, 1.0, 1.0), 0, true),
+            (&four, 1, (1, 1.0, 1.0), 0, false),
+            (&two, 74, (1, 1.0, 1.0), 0, false),
+        ] {
+            let (inner, notes) = read_pad(&middle_pad(layer, 0.0, middle, table), layers);
+            assert!(inner.is_empty(), "{inner:?}");
+            let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+            let want: &[&str] = if lost {
+                &[
+                    "1 pad(s) have a middle size or shape of their own; inner layers are drawn \
+                     with the top size and shape",
+                ]
+            } else {
+                &[]
+            };
+            assert_eq!(messages, want, "layer {layer}, middle {middle:?}");
+        }
     }
 
     /// mech-layer-kinds: each typed mechanical layer's kind, side and pair, and the labels the

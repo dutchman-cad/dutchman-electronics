@@ -17,6 +17,10 @@
 //! rings, arc annotations, area lists and obsolete sliver notes change; STEP files stay identical.
 //! The serial comma in the standard-body notes ("R3, R2, and R1"; two names "R2 and R1")
 //! changes 15 manifests: only `/notes/<n>/message` strings differ; STEP files stay identical.
+//! Reading a pad's middle size and shape changes 6 manifests, all-features and pad-stack-tmb in
+//! all three modes: only the note "1 pad(s) have a middle size or shape of their own; ..." goes.
+//! STEP files and overlays stay identical: the inner layers of all-features are planes, on which
+//! no pad is drawn, and pad-stack-tmb has no inner layer.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh
@@ -57,9 +61,19 @@ fn every_altium_fixture_package_is_byte_identical() -> Result<(), Box<dyn std::e
     let changed: Vec<_> = actual
         .into_iter()
         .filter(|(board, files)| Some(files) != expected.get(board))
-        .map(|(board, _)| board)
+        .map(|(board, files)| {
+            let old = expected.get(&board);
+            let files: Vec<_> = files
+                .into_iter()
+                .filter(|(name, hash)| old.and_then(|o| o.get(name)) != Some(hash))
+                .collect();
+            (board, files)
+        })
         .collect();
-    assert!(changed.is_empty(), "package bytes changed: {changed:?}");
+    assert!(
+        changed.is_empty(),
+        "package bytes changed (new hashes): {changed:#?}"
+    );
     Ok(())
 }
 

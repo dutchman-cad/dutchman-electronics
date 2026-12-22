@@ -746,10 +746,11 @@ fn the_overlay_holds_a_region_and_a_turned_fill() -> Result<(), Box<dyn std::err
 }
 
 /// Step 13: pad TMB at (12, 21), plated hole 0.6, a Top-Middle-Bottom stack: top round 1.4,
-/// bottom a rectangle 2.0 x 1.2. The middle (round 1.0) is drawn with the top size, as an Info
-/// note says.
+/// middle round 1.0, bottom a rectangle 2.0 x 1.2. The middle is its copper on both inner layers,
+/// so no note says that it is lost.
 #[test]
-fn the_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::error::Error>> {
+fn the_top_middle_bottom_pad_has_its_middle_and_bottom_shapes(
+) -> Result<(), Box<dyn std::error::Error>> {
     let out = read()?;
     let tmb = out
         .board
@@ -764,14 +765,15 @@ fn the_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::e
                 bottom,
                 hole,
                 plated,
+                inner,
                 ..
             } if near(at.x, 12.0) && near(at.y, 21.0) => {
-                Some((*shape, *size_x, *size_y, *bottom, *hole, *plated))
+                Some((*shape, *size_x, *size_y, *bottom, *hole, *plated, inner))
             }
             _ => None,
         })
         .ok_or("no pad TMB")?;
-    let (shape, w, h, bottom, hole, plated) = tmb;
+    let (shape, w, h, bottom, hole, plated, inner) = tmb;
     assert!(
         shape == PadShape::Round && near(w, 1.4) && near(h, 1.4),
         "{tmb:?}"
@@ -788,9 +790,41 @@ fn the_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::e
                 .is_some_and(|d| near(d, 0.6)),
         "{tmb:?}"
     );
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Info
-        && n.message
-            .starts_with("1 pad(s) have a middle size or shape of their own")));
+    let on: Vec<usize> = inner.iter().map(|(layer, _)| *layer).collect();
+    assert_eq!(
+        on,
+        [layer_index(&out, "Layer 1")?, layer_index(&out, "Layer 2")?]
+    );
+    for (_, contours) in inner {
+        let [middle] = contours.as_slice() else {
+            return Err(format!("not one contour: {contours:?}").into());
+        };
+        // A circle 1.0 across, centered on the pad.
+        assert!(!middle.segments.is_empty());
+        for segment in &middle.segments {
+            assert!(
+                matches!(segment, Segment::Arc { center, radius, .. }
+                    if near(center.x, 12.0) && near(center.y, 21.0) && near(*radius, 0.5)),
+                "{segment:?}"
+            );
+        }
+    }
+    assert!(
+        !out.notes.iter().any(|n| n.message.contains("middle size")),
+        "{:?}",
+        out.notes
+    );
+    // It is the only pad on the board with a middle of its own.
+    let own = out
+        .board
+        .copper
+        .iter()
+        .filter(|c| {
+            matches!(c, CopperItem::Pad { inner, .. } | CopperItem::PolygonPad { inner, .. }
+                if !inner.is_empty())
+        })
+        .count();
+    assert_eq!(own, 1);
     Ok(())
 }
 
