@@ -367,7 +367,9 @@ pub(crate) fn read(
             unreadable += 1;
             continue;
         };
-        let net = crate::copper::polygon_net(&record, layers).unwrap_or_else(|()| {
+        let net = crate::copper::polygon_net(&record, layers);
+        layers.check_net(&net);
+        let net = net.unwrap_or_else(|()| {
             notes.push(Note {
                 severity: Severity::Dropped,
                 message: "a split-plane region names a net that /Nets6/Data does not have; read without a net"

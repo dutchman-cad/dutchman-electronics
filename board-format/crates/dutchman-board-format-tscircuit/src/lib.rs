@@ -736,7 +736,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &mut notes,
             );
             for (pad, reference) in &c.pad_nets {
-                if !matches!(reference, NetRef::Net { .. }) {
+                if matches!(reference, NetRef::Unknown) {
                     loss(&mut notes, &format!("{source}/pad_nets/{pad}"));
                 }
             }
@@ -823,7 +823,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 growth.room((route.len() as u64).saturating_mul(WIRE_BYTES))?;
             }
             out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":route}));
-            if !matches!(r.net, NetRef::Net { .. }) {
+            if matches!(r.net, NetRef::Unknown) {
                 loss(&mut notes, &format!("{path}/net"));
             }
             extras(

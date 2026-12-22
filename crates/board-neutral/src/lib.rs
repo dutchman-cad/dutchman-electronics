@@ -833,6 +833,8 @@ pub fn convert_within(
                     .map_err(invalid)?,
             );
             n::NetRef::Net { id: nid }
+        } else if board.nets_stated {
+            n::NetRef::Unconnected
         } else {
             n::NetRef::Unknown
         };

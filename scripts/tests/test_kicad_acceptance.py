@@ -204,6 +204,17 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.nets(records, data=data)['result'], 'wrong')
         self.assertEqual(self.nets(records, self.VIA + '/net', data=data)['result'], 'noted')
 
+    def test_a_pad_on_no_net_is_right_and_one_whose_net_is_unknown_is_noted(self):
+        data = board()
+        via = record('SIG', 'VIA', '', 10, 20)
+        bare, named = record(None, 'R1', '2', 30, 21), record('GND', 'R1', '2', 30, 21)
+        data['components']['c']['pad_nets']['p'] = {'state': 'unconnected'}
+        self.assertEqual(self.nets([bare, via], data=data)['text'], 'right')
+        self.assertEqual(self.nets([named, via], data=data)['result'], 'wrong')
+        data['components']['c']['pad_nets']['p'] = {'state': 'unknown'}
+        self.assertEqual(self.nets([bare, via], data=data)['result'], 'wrong')
+        self.assertEqual(self.nets([bare, via], self.PAD + '/net', data=data)['result'], 'noted')
+
     def test_bottom_parts_are_mirrored(self):
         placement = {'position': {'x': 5, 'y': 5}, 'rotation': 90, 'side': 'bottom'}
         x, y = check.placed(placement, 1, 2)

@@ -118,7 +118,7 @@ fn a_region_no_pour_can_hold_is_left_out_with_a_note() {
 }
 
 #[test]
-fn pours_name_their_net_and_a_missing_net_is_noted() {
+fn pours_name_their_net() {
     let (elements, notes) = written(|_| {});
     for (id, net) in [
         ("copper_regions/rounded/0", "b/nets/g"),
@@ -132,8 +132,38 @@ fn pours_name_their_net_and_a_missing_net_is_noted() {
     }
     let pie = pour(&elements, "copper_regions/pie/0").unwrap();
     assert!(pie.get("source_net_id").is_none());
-    assert!(lost(&notes, "copper_regions/pie/net"));
+    assert!(!lost(&notes, "copper_regions/pie/net"));
     assert!(!lost(&notes, "copper_regions/rounded/net"));
+}
+
+#[test]
+fn copper_on_no_net_is_written_and_only_an_unknown_net_is_noted() {
+    for (state, noted) in [("unconnected", false), ("unknown", true)] {
+        let net = json!({"state": state});
+        let (elements, notes) = written(|board| {
+            board["routes"]["r"]["net"] = net.clone();
+            board["copper_regions"]["disk"]["net"] = net.clone();
+            board["zones"]["filled"]["net"] = net.clone();
+            board["components"]["c"]["pad_nets"]["embedded"] = net.clone();
+        });
+        let trace = element(&elements, "pcb_trace_id", "/boards/b/routes/r").unwrap();
+        near(&trace["route"][0]["x"], -20.0);
+        near(&trace["route"][0]["y"], -18.0);
+        near(&trace["route"][0]["width"], 0.25);
+        for id in ["copper_regions/disk/0", "zones/filled/fill/regions/x/0"] {
+            let pour = pour(&elements, id).unwrap();
+            assert!(pour.get("source_net_id").is_none(), "{state}: {id}");
+        }
+        for path in [
+            "routes/r/net",
+            "copper_regions/disk/net",
+            "zones/filled/net",
+            "components/c/pad_nets/embedded",
+        ] {
+            assert_eq!(lost(&notes, path), noted, "{state}: {path}");
+        }
+        assert!(!lost(&notes, "components/c/pad_nets/all"), "{state}");
+    }
 }
 
 #[test]

@@ -90,22 +90,25 @@ fn partial_vias_name_their_drill_layers() {
 #[test]
 fn a_via_reaching_the_bottom_is_blind_and_skips_layers_without_copper() {
     let ring = json!({"state":"shape","shape":{"type":"circle","diameter":0.8}});
-    let (elements, notes) = written(VIAS, |board| {
-        let via = &mut board["vias"]["blind"];
-        via["span"] = json!({"start":"in1","end":"bot_cu"});
-        via["drills"][0]["span"] = json!({"type":"layers","start":"in1","end":"bot_cu"});
-        via["padstack"]["layers"] =
-            json!({"in1": ring, "in2": {"state":"no_copper"}, "bot_cu": ring});
-        via["net"] = json!({"state":"unconnected"});
-        via["fill"] = "plugged".into();
-    });
-    let via = via(&elements, "blind").unwrap();
-    assert_eq!(via["topmost_drill_layer"], "inner1");
-    assert_eq!(via["bottommost_drill_layer"], "bottom");
-    assert_eq!(via["layers"], json!(["inner1", "bottom"]));
-    assert!(via.get("source_net_id").is_none());
-    assert!(lost(&notes, "/vias/blind/net"));
-    assert!(lost(&notes, "/vias/blind/fill"));
+    // A via on no net loses nothing; one whose net is unknown gets a note.
+    for (state, noted) in [("unconnected", false), ("unknown", true)] {
+        let (elements, notes) = written(VIAS, |board| {
+            let via = &mut board["vias"]["blind"];
+            via["span"] = json!({"start":"in1","end":"bot_cu"});
+            via["drills"][0]["span"] = json!({"type":"layers","start":"in1","end":"bot_cu"});
+            via["padstack"]["layers"] =
+                json!({"in1": ring, "in2": {"state":"no_copper"}, "bot_cu": ring});
+            via["net"] = json!({"state": state});
+            via["fill"] = "plugged".into();
+        });
+        let via = via(&elements, "blind").unwrap();
+        assert_eq!(via["topmost_drill_layer"], "inner1");
+        assert_eq!(via["bottommost_drill_layer"], "bottom");
+        assert_eq!(via["layers"], json!(["inner1", "bottom"]));
+        assert!(via.get("source_net_id").is_none());
+        assert_eq!(lost(&notes, "/vias/blind/net"), noted, "{state}");
+        assert!(lost(&notes, "/vias/blind/fill"));
+    }
 }
 
 #[test]

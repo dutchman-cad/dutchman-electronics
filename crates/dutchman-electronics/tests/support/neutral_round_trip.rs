@@ -660,9 +660,24 @@ impl Trip {
     /// Whether every object of the source is accounted for, and nothing else came back.
     pub fn check(&self) {
         self.check_board();
+        self.check_nets_stated();
         self.check_components();
         self.check_copper();
         self.check_drawings();
+    }
+
+    /// When the source says which net all copper is on, no net is lost.
+    fn check_nets_stated(&self) {
+        if !self.source.nets_stated {
+            return;
+        }
+        for path in &self.lost {
+            assert!(
+                !path.ends_with("/net") && !path.contains("/pad_nets/"),
+                "{}: {path}",
+                self.label
+            );
+        }
     }
 
     fn check_board(&self) {
@@ -1476,7 +1491,7 @@ impl Trip {
         }
         assert_eq!(
             self.is_lost(&format!("{path}/net")),
-            net.is_none(),
+            net.is_none() && !self.source.nets_stated,
             "{label}: {path}/net"
         );
     }

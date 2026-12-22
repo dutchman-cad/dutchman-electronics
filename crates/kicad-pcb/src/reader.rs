@@ -276,8 +276,17 @@ fn upright_angle(angle: f64) -> f64 {
     }
 }
 
+/// The file version whose pads and zones say that they are on no net by having no `net` token.
+/// Measured on our own boards: KiCad's ODB++ export of `k10-one-resistor` lists its two pads, which
+/// have no token, under `NET $NONE$` (`crates/odbpp/tests/boards/k10-one-resistor`), and
+/// `k10-footprint-zone.README.txt` gives the zone without a token no net. No board of ours shows
+/// it for another version, or for a track, a via, or a shape drawn on copper.
+const STATED_NETS_VERSION: &str = "20260206";
+
 struct Reader {
     step: bool,
+    /// Whether the file says of every piece of copper read so far which net it is on.
+    nets_stated: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
     mapped_layers: std::collections::HashSet<usize>,
@@ -421,6 +430,16 @@ impl Reader {
                 .filter(|s| !s.is_empty()),
             None => arg.text().map(str::to_string).filter(|s| !s.is_empty()),
         }
+    }
+
+    /// The net of a piece of copper, noting whether the file states it. `absent_is_none`: for this
+    /// kind of item a missing `net` token says "no net" (see [`STATED_NETS_VERSION`]).
+    fn stated_net(&mut self, node: &Node, absent_is_none: bool) -> Option<String> {
+        let net = self.net_name(node);
+        if net.is_none() && (!absent_is_none || node.child("net").is_some()) {
+            self.nets_stated = false;
+        }
+        net
     }
 
     // -----------------------------------------------------------------------------------------
@@ -689,11 +708,13 @@ impl Reader {
         }
     }
 
-    /// A line or arc drawn on a copper layer is a track with no net.
+    /// A line or arc drawn on a copper layer is a track whose net we do not know.
     /// A shape drawn on copper. A filled circle or polygon (rectangles are polygons) is a copper
     /// region, with its stroke drawn round its edge when it has one (KiCad's copper is the fill
     /// and the stroke together); any other shape is its stroke alone.
     fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
+        // Every other shape becomes copper.
+        self.nets_stated &= matches!(shape, Shape::Open(_));
         match shape {
             Shape::Open(contour) => self.graphics.push(Graphic::Path {
                 layer,
@@ -1594,12 +1615,13 @@ impl Reader {
             return;
         };
         let f = Frame::IDENTITY;
+        let net = self.stated_net(n, false);
         self.copper.push(CopperItem::Track {
             layer,
             from: f.point(a.0, a.1),
             to: f.point(b.0, b.1),
             width,
-            net: self.net_name(n),
+            net,
         });
     }
 
@@ -1628,7 +1650,7 @@ impl Reader {
                 .add(Severity::Dropped, "track arc(s) with unreadable numbers");
             return;
         };
-        let net = self.net_name(n);
+        let net = self.stated_net(n, false);
         match arc_through(s, m, e) {
             Some(a) => {
                 let (start_deg, end_deg) = a.ccw_angles();
@@ -1717,9 +1739,10 @@ impl Reader {
             plugged,
             covered: [None, None],
         };
+        let net = self.stated_net(n, false);
         self.copper.push(CopperItem::Via {
             protection,
-            net: self.net_name(n),
+            net,
             at: Frame::IDENTITY.point(at.0, at.1),
             diameter: size,
             drill,
@@ -1735,7 +1758,7 @@ impl Reader {
                 .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
             return;
         }
-        let net = self.net_name(n);
+        let net = self.stated_net(n, true);
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
@@ -2586,6 +2609,7 @@ impl Reader {
             .collect();
         let all = self.layer_index(ALL_COPPER);
         let back_copper = self.layer_index("B.Cu");
+        let net = self.stated_net(pad, true);
         for layer in targets {
             // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
             // B.Cu alone is the back shape.
@@ -2609,7 +2633,7 @@ impl Reader {
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
                     number: number.clone(),
-                    net: self.net_name(pad),
+                    net: net.clone(),
                     inner: inner.clone(),
                     bottom: bottom.map(place),
                     layer,
@@ -2625,7 +2649,7 @@ impl Reader {
             }
             self.copper.push(CopperItem::Pad {
                 number: number.clone(),
-                net: self.net_name(pad),
+                net: net.clone(),
                 inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
@@ -3138,6 +3162,9 @@ pub fn read(
         .or(Some(0.0));
     let mut r = Reader {
         step,
+        // Copper mapped from another layer (artwork) has no net of its own.
+        nets_stated: mapping.0.is_empty()
+            && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
         layers,
         by_name,
         mapped_layers,
@@ -3384,6 +3411,7 @@ pub fn read(
             variants,
             solder_mask_expansion: mask_expansion,
             design_rules: Vec::new(),
+            nets_stated: r.nets_stated,
         },
         notes,
         models: r.models_used,

@@ -8,7 +8,7 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, and vias keep already resolved net names. Unknown indices remain unspecified and receive a note. See the [net regressions](../../crates/altium-pcbdoc/tests/copper.rs). |
+| Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, and vias keep already resolved net names. Unknown indices remain unspecified and receive a note. When every piece of copper names its net or is on no net, the board [says so](../neutral-format/adapters.md#copper-on-no-net). See the [net regressions](../../crates/altium-pcbdoc/tests/copper.rs). |
 | Board outline, arcs, thickness, and cutouts | Read exactly | We retain saved lines and arcs. [Outline tests][outline] check the known dimensions within 0.001 mm. No measured bound now: the [STEP comparison][comparison] was withdrawn. |
 | Drilled holes, slots, and square pad holes | Read exactly | We retain each hole's shape, rotation, and plating flag. [Hole tests][holes] check the known values within 0.001 mm. We keep the square pad hole on `all-features` even though Altium's export omits it; we do not erase an input hole to match that export. |
 | Tracks, arcs, pads, fills, and copper regions | Read exactly | We read the saved geometry checked in the [copper tests][copper]. This describes the neutral board values, not exact overlay rendering. The Altium STEP exports hold no copper. |

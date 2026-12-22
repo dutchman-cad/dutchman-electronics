@@ -661,6 +661,8 @@ fn net_names_follow_the_feature_position() {
         })
         .collect();
     assert_eq!(nets, [Some("SIG".to_string()), None]);
+    // Every feature is listed, the last one under `$NONE$`.
+    assert!(out.board.nets_stated);
     assert!(out
         .board
         .copper

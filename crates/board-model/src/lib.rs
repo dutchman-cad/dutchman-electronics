@@ -547,7 +547,8 @@ impl ViaProtection {
 }
 
 /// A piece of copper. `layer` is an index into [`Board::layers`].
-/// Every item keeps its net name when the file says; `None` means it does not.
+/// Every item keeps its net name when the file says. `None` means the file does not say, or, when
+/// [`Board::nets_stated`] is true, that the copper is on no net.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CopperItem {
@@ -668,7 +669,7 @@ pub enum CopperItem {
     /// A filled copper area (a pour or polygon). Each hole is a closed contour inside `contour`,
     /// in any winding (clearances around other copper, thermal-relief gaps); the copper is the
     /// outline minus the holes. `net` is the name of the net the copper belongs to, when the file
-    /// says; `None` means the file does not say.
+    /// says; `None` means what it means for every [`CopperItem`].
     Region {
         layer: usize,
         contour: Contour,
@@ -1123,6 +1124,11 @@ pub struct Board {
     pub solder_mask_expansion: Option<f64>,
     /// The design rules the file states, in its order; empty when the reader reads none.
     pub design_rules: Vec<DesignRule>,
+    /// True when the file says of every piece of copper which net it is on, so that a net of
+    /// `None` means no net. False (the default) when the net of at least one piece is not known;
+    /// `None` then means only that the file does not say. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub nets_stated: bool,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

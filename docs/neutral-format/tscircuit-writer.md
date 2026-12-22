@@ -97,7 +97,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 
 | Neutral content | Circuit JSON output | Remaining loss |
 | --- | --- | --- |
-| Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, classes, and nonconnected assignment intent |
+| Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, ownership, and visibility |
 | Silk graphics | Straight path runs, axis-aligned rectangular areas, complete circles, and circular arcs as chords | Other curves, area holes, styling, ownership, and process intent |
 
@@ -133,7 +133,7 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule or whose contours cross |
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
-| Net of a region or zone | `source_net_id` of the pour | A region or zone without a net gets a note at its `net` |
+| Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |
 | Inner copper | `inner1` to `inner8`, from the top down | Inner layers past the eighth, and inner layers whose order is unknown |
 | Unplated round hole or slot | `circle`, `pill`, or `rotated_pill` | |
 | Unplated square hole, or a custom upright rectangle | `rect` | Squares and rectangles not turned by a multiple of 90 degrees: `rect` has no rotation |

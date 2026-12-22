@@ -17,7 +17,7 @@ not see them. This is a limited milestone 2 envelope.
 | Thickness | Nominal stackup thickness; no inferred dielectric material |
 | Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper has the side `none` |
 | Layer position, purpose, pair, and counts | `target.feature_dropped` at the layer path |
-| Tracks and track arcs | Routes with fixed widths and explicit nets; absent nets stay unknown |
+| Tracks and track arcs | Routes with fixed widths and explicit nets; for a missing net see [Copper on no net](#copper-on-no-net) |
 | Vias | Position, circular copper on each layer of the span, plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note at `/copper/<index>/layers` |
 | Tenting and mask expansion of pads and vias | Tenting and margins on the mask layer of each side; see [Solder mask settings](#solder-mask-settings) |
 | Via filling, capping, plugging, and covering | `target.feature_dropped` at `/copper/<index>/protection` |
@@ -64,6 +64,40 @@ with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
+
+## Copper on no net
+
+The neutral document tells copper on no net (`unconnected`) from copper whose net we do not
+know (`unknown`). Our readers give both as a missing net name, with one field for the whole
+board: `Board::nets_stated` is true when the file says of every piece of copper which net it is
+on. The adapter then writes `unconnected` for each missing name, on routes, vias, pads, and
+regions alike, and neither writer has a loss to note. When the field is false, a missing name
+stays `unknown`, and the writers note it. One piece of copper whose net we cannot resolve makes
+the field false for the whole board. The field is not written to JSON. A board read with a layer
+mapping never has it, because mapped artwork has no net of its own.
+
+These readers set it, each only as far as our own test boards show:
+
+| Reader | What says "no net" | Source |
+|---|---|---|
+| Altium: tracks, arcs, vias, fills, and pads | The net index `ff ff` in bytes 3..5, and no polygon in bytes 5..7 | Measured: `one-track`, `one-arc`, `one-via`, `one-fill`, and `one-resistor`, which have no net by their README.txt |
+| Altium: regions, pours, and planes | The same, or a polygon record without `NET` | Measured: `one-region` and `one-pour` (no net by README.txt), and Layer 2 of `four-layer-planes`, right of x = 25 |
+| KiCad, file version 20260206: pads | No `net` token | Measured: KiCad's ODB++ export of `k10-one-resistor` lists the two pads, which have no token, under `NET $NONE$` (`crates/odbpp/tests/boards/k10-one-resistor`) |
+| KiCad, file version 20260206: zones | No `net` token | Measured: `k10-footprint-zone`, whose README.txt gives both zones no net |
+| ODB++ | A copper feature listed under `NET $NONE$` in `eda/data` | Measured: the two pads of `k10-one-resistor` in `crates/odbpp/tests/boards`, whose source board has no nets |
+
+These boards keep the field false:
+
+- **Altium** boards with hatched or outline-only pours, such as `pour-modes`. The tracks of those
+  pours hold the net index `ff ff`, but their polygon is on GND.
+- **KiCad** boards of any other file version, boards with shapes drawn on copper, and boards with
+  a track or via without a net name. None of our boards shows what a missing net means there.
+- **ODB++** jobs with a copper feature that `eda/data` does not list, or with a drill hit that has
+  no pad: the hit names no net.
+- **Eagle**, **IPC-2581**, **Circuit JSON**, and **Gerber** files. There a missing net is only a
+  missing statement: a pad in no signal, a `Set` without `net`, an element without a link to a
+  source net, or an object without the `.N` attribute. No board of ours shows that it means no
+  net. The **EasyEDA** reader reads no copper.
 
 ## Large boards
 
@@ -278,7 +312,8 @@ board of a panel is converted on its own and keeps its place.
 A stroke or a trace that ends where it starts has no length, so it is left out with a note.
 tscircuit's glyphs for `<` and `>` hold such strokes.
 
-A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`.
+A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`: Circuit
+JSON does not say whether such copper is on no net.
 
 Gerber sets have their own page: [Gerber sets end to end](gerber-end-to-end.md).
 

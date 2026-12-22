@@ -28,9 +28,10 @@ edges times 0.001 mm.
 ## In the neutral document
 
 Each plane, or each part of a split plane, is one copper region on its inner layer, with its
-net, its outline, and its clearances and thermal reliefs as holes. A part without a net has an
-unknown net. It is not a zone: the source gives us final copper, and we do not make up pour
-settings.
+net, its outline, and its clearances and thermal reliefs as holes. A part without a net is
+[on no net](adapters.md#copper-on-no-net) when the file says so of all its copper, as
+`four-layer-planes` does. It is not a zone: the source gives us final copper, and we do not make
+up pour settings.
 
 The reader cuts one hole for each via and pad, so holes that lie close together overlap, as
 around the vias at (10.9, 17) and (10.6, 18) on `all-features`. We join such holes into one
