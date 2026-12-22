@@ -1544,3 +1544,52 @@ fn tracks_arcs_pads_and_vias_keep_their_nets() {
         .iter()
         .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "GND")));
 }
+
+#[test]
+fn a_buried_via_joins_only_the_layers_it_names() {
+    let o = board("k10-buried-via");
+    let b = &o.board;
+    assert!(near(b.thickness.unwrap(), 1.6));
+    let (x0, y0, x1, y1) = bounds(&b.outline.outer);
+    assert!(near(x0, 100.0) && near(x1, 140.0) && near(y0, -130.0) && near(y1, -100.0));
+    let mut found = Vec::new();
+    for item in &b.copper {
+        let CopperItem::Via {
+            at,
+            diameter,
+            drill,
+            net,
+            layers,
+            tented,
+            ..
+        } = item
+        else {
+            panic!("only vias on this board: {item:?}");
+        };
+        let span = layers.map(|(a, z)| (b.layers[a].name.as_str(), b.layers[z].name.as_str()));
+        assert_eq!(*tented, [Some(true); 2]);
+        found.push((at, *diameter, *drill, net.as_deref().unwrap(), span));
+    }
+    // README.txt: net, page position, diameter, drill, and span. A through via has no span.
+    let wanted = [
+        ("THROUGH", 108.0, 106.0, 1.0, 0.5, None),
+        ("BLIND", 116.0, 111.0, 0.8, 0.4, Some(("F.Cu", "In2.Cu"))),
+        (
+            "BURIED",
+            124.0,
+            117.0,
+            0.7,
+            0.35,
+            Some(("In1.Cu", "In4.Cu")),
+        ),
+        ("MICRO", 132.0, 123.0, 0.45, 0.15, Some(("In4.Cu", "B.Cu"))),
+    ];
+    assert_eq!(found.len(), wanted.len());
+    for (net, x, y, diameter, drill, span) in wanted {
+        let via = found.iter().find(|v| v.3 == net).unwrap();
+        assert!(near(via.0.x, x) && near(via.0.y, -y), "{net}: {:?}", via.0);
+        assert!(near(via.1, diameter) && near(via.2, drill), "{net}");
+        assert_eq!(via.4, span, "{net}");
+    }
+    assert!(!notes_contain(&o, "read as through"));
+}

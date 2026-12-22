@@ -1662,7 +1662,7 @@ impl Reader {
                 .add(Severity::Dropped, "via(s) with unreadable numbers");
             return;
         };
-        // A blind, buried or micro via joins only the layers it names; any other via runs
+        // A blind, buried, or micro via joins only the layers it names; any other via runs
         // through the whole board whatever it lists.
         let layers = layer_list::via_span(n, &self.layers);
         if (n.has_flag("blind") || n.has_flag("micro")) && layers.is_none() {
@@ -1670,6 +1670,12 @@ impl Reader {
                 Severity::Warning,
                 "blind or micro via(s) whose layers are not two different copper layers of \
                  the board were read as through vias",
+            );
+        } else if n.has_flag("buried") && layers.is_none() {
+            self.tally.add(
+                Severity::Warning,
+                "buried via(s) whose layers are not two different copper layers of the board \
+                 were read as through vias",
             );
         }
         if n.child("tenting")

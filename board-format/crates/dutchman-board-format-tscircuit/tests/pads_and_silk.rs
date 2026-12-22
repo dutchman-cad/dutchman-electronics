@@ -223,3 +223,17 @@ fn a_silkscreen_arc_is_a_path_of_short_chords() {
     near(&route.last().unwrap()["x"], 1.0);
     assert!(noted(&notes, "geometry.approximated", path));
 }
+
+#[test]
+fn two_arcs_over_the_same_half_are_not_a_circle() {
+    let (elements, _) = written(|board| {
+        let half = arcs(1)[0].clone();
+        board["graphics"]["circle"]["geometry"]["path"] = json!([half, half]);
+    });
+    let path = "/boards/b/graphics/circle";
+    assert!(element(&elements, "pcb_silkscreen_circle_id", path).is_none());
+    for i in 0..2 {
+        let id = format!("{path}/{i}");
+        assert!(element(&elements, "pcb_silkscreen_path_id", &id).is_some());
+    }
+}

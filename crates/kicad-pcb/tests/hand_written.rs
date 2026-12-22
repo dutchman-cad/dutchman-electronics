@@ -534,6 +534,27 @@ fn a_blind_via_needs_two_different_copper_layers_or_it_reads_as_through() {
 }
 
 #[test]
+fn a_buried_via_without_a_usable_span_reads_as_through_with_a_note() {
+    let warning = "buried via(s) whose layers are not two different copper layers of the board \
+                   were read as through vias";
+    for (span, usable) in [("\"F.Cu\" \"In9.Cu\"", false), ("\"F.Cu\" \"B.Cu\"", true)] {
+        let o = read(&format!(
+            "{HEAD}(via buried (at 1 2) (size 0.8) (drill 0.4) (layers {span}) (net 0))\n)"
+        ))
+        .unwrap();
+        assert!(o.board.copper.iter().any(|c| matches!(
+            c,
+            board_model::CopperItem::Via { layers, .. } if layers.is_some() == usable
+        )));
+        let warned = o
+            .notes
+            .iter()
+            .any(|n| n.severity == Severity::Warning && n.message.contains(warning));
+        assert_eq!(warned, !usable, "{span}: {:?}", o.notes);
+    }
+}
+
+#[test]
 fn an_empty_tenting_side_reads_as_covered() {
     // `(front)` with no value is read as `(front yes)`, as elsewhere in the reader.
     let o = read(&format!(

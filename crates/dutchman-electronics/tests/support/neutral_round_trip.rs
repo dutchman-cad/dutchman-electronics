@@ -1,6 +1,6 @@
 //! Compares a board as its reader gives it with the same board after the neutral document, a
-//! writer, and that writer's reader. Every source object must come back within 0.001 mm, or a loss note must
-//! name it; an object inside the writer's documented envelope must come back.
+//! writer, and that writer's reader. Every source object must come back within 0.001 mm, or a loss
+//! note must name it; an object inside the writer's documented envelope must come back.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -12,7 +12,7 @@ use board_model::{
     Board, Contour, CopperItem, Graphic, Hole, InputFormat, Layer, LayerKind, PadShape, Placement,
     Point, ReadOutcome, Segment, Side,
 };
-use dutchman_board_core::Budget;
+use dutchman_board_core::{Budget, Note};
 use dutchman_board_model as n;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -39,6 +39,8 @@ pub struct Trip {
     approximated: BTreeSet<String>,
     /// Paths of values the writer had to generate.
     generated: BTreeSet<String>,
+    /// Every note of the reader, the adapter, and the writer.
+    pub notes: Vec<Note>,
     /// The copper regions of the neutral document, by object ID.
     regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
 }
@@ -154,6 +156,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
         lost: paths("target.feature_dropped"),
         approximated: paths("geometry.approximated"),
         generated: paths("source.recovery_applied"),
+        notes,
         regions: doc.boards["board"]
             .copper_regions
             .iter()
@@ -436,6 +439,18 @@ fn drawn_as(wanted: &[Contour], drawn: &[Contour]) -> bool {
 impl Trip {
     pub fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
+    }
+
+    /// The messages of the loss notes at exactly this path.
+    // Only the Altium test asks for them.
+    #[allow(dead_code)]
+    pub fn reasons(&self, path: &str) -> Vec<&str> {
+        self.notes
+            .iter()
+            .filter(|n| n.code == "target.feature_dropped")
+            .filter(|n| n.field_paths.iter().any(|p| p == path))
+            .map(|n| n.message.as_str())
+            .collect()
     }
 
     /// Fails unless the object came back, or its own path carries a loss note and the writer's
@@ -795,7 +810,49 @@ impl Trip {
         self.settle(found, in_envelope, &path, item);
     }
 
-    fn pad_path(&self, i: usize, item: &CopperItem) -> String {
+    /// Whether KiCad has a hole of this shape. KiCad 10.0.9, run as a program, knows only round
+    /// and oblong drills, so a square hole is the one pad of our boards that it cannot hold.
+    fn kicad_drills(hole: Option<Hole>) -> bool {
+        !matches!(hole, Some(Hole::Square { .. }))
+    }
+
+    /// A pad on all copper comes back on the layer that stands for all copper, and any other pad
+    /// on its own layer.
+    fn on_pad_layer(&self, layer: usize, back: usize) -> bool {
+        let on: &Layer = &self.source.layers[layer];
+        if on.side.is_none() && on.position.is_none() {
+            let back = &self.back.layers[back];
+            back.side.is_none() && back.position.is_none()
+        } else {
+            self.on_layer(layer, back)
+        }
+    }
+
+    /// Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit JSON
+    /// needs a named port to hold a net, so a pad on a net gets a generated name.
+    fn check_number(&self, i: usize, item: &CopperItem) {
+        let own = format!("{}/number", self.pad_path(i, item));
+        let number = item.pad_number();
+        assert_eq!(
+            self.is_lost(&format!("/copper/{i}/number")),
+            number.is_none(),
+            "{}: {own}",
+            self.label
+        );
+        assert!(
+            number.is_none() || !self.is_lost(&own),
+            "{}: {own}",
+            self.label
+        );
+        assert_eq!(
+            self.generated.contains(&own),
+            self.target == Target::Circuit && number.is_none() && item.net().is_some(),
+            "{}: {own}",
+            self.label
+        );
+    }
+
+    pub fn pad_path(&self, i: usize, item: &CopperItem) -> String {
         let owner = match self.owner(item) {
             Some(j) => format!("component-{j}"),
             None => format!("loose-component-{i}"),
@@ -811,16 +868,9 @@ impl Trip {
         }
     }
 
-    /// Whether a surface pad lies on the side its component is on.
-    fn on_own_side(&self, item: &CopperItem, side: Option<Side>) -> bool {
-        match self.owner(item) {
-            Some(j) => side == Some(self.source.components[j].side),
-            None => side.is_some(),
-        }
-    }
-
-    /// A drawn pad: KiCad holds it as a custom pad when each layer has the same contours, and
-    /// Circuit JSON as a polygon when that is one contour of straight edges.
+    /// A drawn pad: KiCad holds it as a custom pad with the same contours on each layer, and
+    /// Circuit JSON as a polygon when it is one contour of straight edges. No test board draws
+    /// the back or an inner layer differently.
     fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::PolygonPad {
             number,
@@ -837,39 +887,41 @@ impl Trip {
         else {
             return;
         };
-        let on: &Layer = &self.source.layers[*layer];
-        let all = on.side.is_none() && on.position.is_none();
         let owner = self.owner_name(i, item);
         let circuit = self.target == Target::Circuit;
-        let found = take(left, |b| {
-            matches!(b, CopperItem::PolygonPad {
+        let found = inner.is_empty()
+            && bottom.is_none()
+            && take(left, |b| {
+                matches!(b, CopperItem::PolygonPad {
                     number: name, net: n, inner: more, layer: l, at: p, shapes: s, bottom: other,
                     hole: h, plated: metal, owner: o, ..
                 } if (name == number || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && more.is_empty()
                     && other.is_none()
-                    && self.back.layers[*l].side == on.side
+                    && self.on_pad_layer(*layer, *l)
                     // Without a hole, the pad position is only where the anchor fits.
                     && (hole.is_none() || close(*p, *at))
                     && same_hole(*hole, 0.0, *h, 0.0)
                     && metal == plated
                     && o.as_deref() == Some(owner.as_str())
                     && drawn_as(shapes, s))
-        });
+            });
+        let on: &Layer = &self.source.layers[*layer];
+        let all = on.side.is_none() && on.position.is_none();
         let straight = matches!(shapes.as_slice(), [only]
             if only.segments.iter().all(|s| matches!(s, Segment::Line { .. })));
-        let in_envelope = inner.is_empty()
-            && bottom.is_none()
-            && match (self.target, hole) {
-                (Target::Kicad, None) => !all && self.on_own_side(item, on.side),
-                (Target::Kicad, Some(Hole::Square { .. })) => false,
-                (Target::Kicad, Some(_)) => all,
-                (Target::Circuit, None) => straight && on.side.is_some(),
-                (Target::Circuit, Some(Hole::Round { .. })) => straight && all && *plated,
-                (Target::Circuit, Some(_)) => false,
-            };
+        let in_envelope = match (self.target, hole) {
+            (Target::Kicad, _) => Self::kicad_drills(*hole),
+            _ if !inner.is_empty() || bottom.is_some() => false,
+            (Target::Circuit, None) => straight && on.side.is_some(),
+            (Target::Circuit, Some(Hole::Round { .. })) => straight && all && *plated,
+            (Target::Circuit, Some(_)) => false,
+        };
         self.settle(found, in_envelope, &self.pad_path(i, item), item);
+        if found {
+            self.check_number(i, item);
+        }
     }
 
     fn pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
@@ -899,13 +951,6 @@ impl Trip {
         let uniform = !all || (inner.is_empty() && (behind.is_none() || !circuit));
         let front = plain_contour(*shape, *size_x, *size_y, *at, *rotation_deg);
         let owner = self.owner_name(i, item);
-        let same_layer = |back: usize| {
-            if all {
-                self.back.layers[back].side.is_none()
-            } else {
-                self.on_layer(*layer, back)
-            }
-        };
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
@@ -929,7 +974,7 @@ impl Trip {
                         && name == number
                         && n == net
                         && more.is_empty()
-                        && same_layer(*l)
+                        && self.on_pad_layer(*layer, *l)
                         && close(*p, *at)
                         && drawn_as(std::slice::from_ref(&front), shapes)
                         && same_hole(*hole, *rotation_deg, *h, 0.0)
@@ -970,7 +1015,7 @@ impl Trip {
                         }
                         _ => false,
                     }
-                    && same_layer(*l)
+                    && self.on_pad_layer(*layer, *l)
                     && close(*p, *at)
                     && got.0 == expected.0
                     && near(got.1, expected.1)
@@ -982,47 +1027,23 @@ impl Trip {
                     && o.as_deref() == Some(owner.as_str())
             });
         let path = self.pad_path(i, item);
-        let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
         let round = *shape == PadShape::Round && size_x == size_y;
         let oval = matches!(shape, PadShape::Round | PadShape::Oval) && !round;
-        let in_envelope = uniform
-            && match (self.target, all, hole) {
-                (Target::Kicad, false, None) => self.on_own_side(item, on.side),
-                (Target::Kicad, true, Some(Hole::Round { .. })) => true,
-                (Target::Kicad, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                    behind.is_none() || quarter(*rotation_deg)
-                }
-                (Target::Circuit, false, None) => on.side.is_some(),
-                (Target::Circuit, true, Some(Hole::Round { .. })) => {
-                    *plated && (round || *shape == PadShape::Rectangle)
-                }
-                (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                    *plated && (*shape == PadShape::Rectangle || oval && quarter(*rotation_deg))
-                }
-                _ => false,
-            };
+        let in_envelope = match (self.target, all, hole) {
+            (Target::Kicad, ..) => Self::kicad_drills(*hole),
+            (Target::Circuit, ..) if !uniform => false,
+            (Target::Circuit, false, None) => on.side.is_some(),
+            (Target::Circuit, true, Some(Hole::Round { .. })) => {
+                *plated && (round || *shape == PadShape::Rectangle)
+            }
+            (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
+                *plated && (*shape == PadShape::Rectangle || oval && quarter(*rotation_deg))
+            }
+            _ => false,
+        };
         self.settle(found, in_envelope, &path, item);
         if found {
-            // Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit
-            // JSON needs a named port to hold a net, so a pad on a net gets a generated name.
-            assert_eq!(
-                self.is_lost(&format!("/copper/{i}/number")),
-                number.is_none(),
-                "{}: {path}/number",
-                self.label
-            );
-            let own = format!("{path}/number");
-            assert!(
-                number.is_none() || !self.is_lost(&own),
-                "{}: {own}",
-                self.label
-            );
-            assert_eq!(
-                self.generated.contains(&own),
-                self.target == Target::Circuit && number.is_none() && net.is_some(),
-                "{}: {own}",
-                self.label
-            );
+            self.check_number(i, item);
         }
     }
 

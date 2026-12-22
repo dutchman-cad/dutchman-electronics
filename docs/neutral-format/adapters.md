@@ -3,6 +3,8 @@
 We convert reader output with `board_neutral::convert(&board, &notes)`. This repository
 crate depends on both models; the standalone format crates remain independent.
 We return a validated document or an error, never a partial invalid document.
+`board_neutral::convert_within(&board, &notes, &budget)` does the same under the caller's
+limits; see [Large boards](#large-boards).
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
 adapter and a writer. It also puts the parameters of the board's Altium project, or the text
 variables of its KiCad project, into the document as project attributes; the adapter itself does
@@ -62,6 +64,20 @@ with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
+
+## Large boards
+
+The conversion looks up owners, layers, and nearby holes in indexes, so its work grows with the
+number of objects and of contours that lie close together, not with the square of all of them.
+It spends work units and counts notes under a budget, as [the library](interfaces.md#work-and-size-limits)
+describes. `convert_within` refuses with `budget.max_work_units` or `budget.max_output_bytes`
+when a limit is passed, and with `convert.invalid` when the board has no valid neutral document;
+that message gives the number of findings and names the first eight. `convert` uses the default
+budget, and its error text starts with the same `budget.` code. A plane whose contours have more
+than 20,000,000 pairs of edges near each other keeps its holes as they were read, as before.
+
+`crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
+takes them through both writers. It checks counts, work, and refusals, never time.
 
 ## Solder mask settings
 
@@ -143,8 +159,8 @@ the boards' README.txt are also checked directly on the final read.
 | Thickness | Kept | Kept |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32 | Through, blind, and buried vias, with or without a net |
-| Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |
-| Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round, rectangular, or one polygon with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis |
+| Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |
+| Through-hole pads | The same shapes, with a round hole or a slot at any turn, plated or not. A plain pad may have a back shape of its own. A pad with a square hole is left out | Plated only: round, rectangular, or one polygon with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
 | Solder mask settings | Pads: the tented side, and one margin for both sides. Vias: tenting on both sides, without a margin | Left out |
 | Net names | Kept, including the nets of pads | Kept, including the nets of pads |
@@ -153,9 +169,20 @@ the boards' README.txt are also checked directly on the final read.
 | Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a stack with an even number of copper layers up to 32. Holes join the edge through zero-width bridges, with a `target.intent_flattened` note | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
-object's path, such as `/boards/board/routes/copper-3`. That covers square holes, polygon
-pads outside the rows above, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
+object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that covers square
+holes, polygon pads outside the rows above, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
 texts are written on the layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each carries a note.
+
+In KiCad, a square hole is the only thing that keeps a pad of our Altium boards out. KiCad 10.0.9,
+run as a program, has only round and oblong drills, and it refused files with other drill shapes.
+The note at the pad's path says so. Two pads have such a hole: pad 4 of `pad-hole-shapes` and
+`SQH` of `all-features`. Every other pad must come back with its number, net, outline, place,
+hole, plating, and layers. For the octagonal, chamfered, and custom pads, the pads with a back
+shape, and the slots turned 45 degrees, the tests also compare the numbers in README.txt.
+
+A middle shape of a pad's own is lost before that: our Altium reader draws the inner layers with
+the top shape, and its note counts such pads. `pad-stack-tmb` and `all-features` have one each.
+No test board has an octagonal or custom pad with a different back.
 
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
 name and keeps its net. Such a Circuit JSON pad on a net gets a port with a generated name, such
