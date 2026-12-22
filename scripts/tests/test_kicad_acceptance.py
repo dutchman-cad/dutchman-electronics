@@ -415,6 +415,31 @@ class CompareTests(unittest.TestCase):
         self.assertIn('fill of zone z on B.Cu at (8, 10) is missing', compare('')['text'])
         self.assertIn('net sig, expected GND', compare(fill, 'sig')['text'])
 
+    def test_refill(self):
+        # Rectangles 10 mm high, each as its left edge and width.
+        def filled(*spans, net='GND'):
+            zones = ''.join(
+                f'(zone (net "{net}") (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts '
+                f'(xy {x} 0) (xy {x + width} 0) (xy {x + width} 10) (xy {x} 10))))'
+                for x, width in spans)
+            return check.parse_board(f'(kicad_pcb {zones})')
+
+        def compare(saved, again):
+            return check.compare_refill(saved, again).result()['text']
+
+        # Two squares of 10 mm that overlap by half, saved whole and cut apart again: 150 mm2.
+        whole = filled((0, 10), (5, 10))
+        self.assertEqual(compare(whole, filled((0, 10), (10, 5))), 'right')
+        self.assertEqual(check.union_of([f['outline'] for f in check.zone_fills(whole)]),
+                         (150.0, 1))
+        self.assertEqual(compare(filled((0, 10), (20, 10)), filled((0, 10))),
+                         'wrong: GND on F.Cu: 100.000 mm2 in 1 piece(s), saved 200.000 mm2 in 2')
+        # 0.1 percent of 100 mm2 is 0.1 mm2.
+        self.assertEqual(compare(filled((0, 10)), filled((0, 10.004))), 'right')
+        self.assertIn('wrong', compare(filled((0, 10)), filled((0, 10.02))))
+        # A board with no saved fill has nothing to compare.
+        self.assertEqual(compare(filled(), filled((0, 10))), 'right')
+
     def test_filled_copper(self):
         right = self.copper(self.PLATE, self.HALF)
         self.assertEqual((right['text'], right['compared']), ('right', 2))
@@ -1020,7 +1045,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good |' + ' right |' * 10 + ' 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 11 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):

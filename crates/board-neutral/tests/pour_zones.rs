@@ -411,3 +411,44 @@ fn copper_at_a_via_of_its_own_net_is_no_evidence() {
     let doc = convert(&board);
     assert_eq!(priorities(&doc, 2), [Some(0), Some(1)]);
 }
+
+/// KiCad refuses equal priorities where outlines of one net touch or overlap, so the smaller one
+/// goes above, and of two equal ones the later pour.
+#[test]
+fn pours_of_one_net_that_meet_get_different_priorities() {
+    let both = |first: Saved, second: Saved| convert(&poured(&[first, second]));
+    let large = || whole(10.0, 10.0, 30.0, "GND");
+    let small = || whole(18.0, 18.0, 10.0, "GND");
+    let doc = both(large(), small());
+    assert_eq!(priorities(&doc, 2), [Some(0), Some(1)]);
+    assert!(noted(&doc, "outlines of one net touch or overlap"));
+    assert!(!noted(&doc, "derived from the saved copper"));
+    assert!(!noted(&doc, "pour order"));
+    assert_eq!(priorities(&both(small(), large()), 2), [Some(1), Some(0)]);
+    // Side by side along an edge, and at one corner.
+    for (x, y) in [(20.0, 10.0), (20.0, 20.0)] {
+        let doc = both(whole(10.0, 10.0, 10.0, "GND"), whole(x, y, 10.0, "GND"));
+        assert_eq!(priorities(&doc, 2), [Some(0), Some(1)], "({x}, {y})");
+    }
+    // Apart, their priorities have no meaning.
+    let doc = both(
+        whole(10.0, 10.0, 10.0, "GND"),
+        whole(20.01, 10.0, 10.0, "GND"),
+    );
+    assert_eq!(priorities(&doc, 2), [None, None]);
+}
+
+/// The order that the saved copper shows stands, and pours of one net are ranked around it.
+#[test]
+fn pours_of_one_net_keep_the_order_against_other_nets() {
+    // README-like numbers: a GND plate from (10, 10) to (40, 40) around a PWR plate from
+    // (14, 14) to (34, 34), and a small GND pour inside the PWR outline, in its hole.
+    let doc = convert(&poured(&[
+        plate(10.0, 10.0, 30.0, square(13.75, 13.75, 20.5), "GND"),
+        plate(14.0, 14.0, 20.0, square(17.75, 17.75, 10.5), "PWR"),
+        whole(18.0, 18.0, 10.0, "GND"),
+    ]));
+    // PWR is above the large GND pour, and the small GND pour above PWR, so the two GND pours
+    // already differ.
+    assert_eq!(priorities(&doc, 3), [Some(0), Some(1), Some(2)]);
+}

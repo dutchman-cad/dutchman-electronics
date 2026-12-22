@@ -137,18 +137,33 @@ impl<'a> Zones<'a> {
 
 /// Says which priorities were worked out, and which pairs have none.
 fn order_notes(order: &pour_order::Order, doc: &mut n::Document) {
-    if !order.ranks.is_empty() {
-        let message = format!(
-            "{} pour zone(s) get a priority that is derived from the saved copper, not read from \
-             the board: where two outlines overlap, the pour with the copper there is higher.",
-            order.ranks.len()
-        );
+    let mut derived = |pours: &BTreeSet<usize>, message: String| {
+        if pours.is_empty() {
+            return;
+        }
         let mut note = Note::new("target.setting_derived", Stage::Encode, message);
-        for &k in order.ranks.keys() {
+        for &k in pours {
             note = note.with_path(format!("/pours/{k}"));
         }
         doc.notes.push(note);
-    }
+    };
+    derived(
+        &order.derived,
+        format!(
+            "{} pour zone(s) get a priority that is derived from the saved copper, not read from \
+             the board: where two outlines overlap, the pour with the copper there is higher.",
+            order.derived.len()
+        ),
+    );
+    derived(
+        &order.sized,
+        format!(
+            "{} pour zone(s) get a priority that is not read from the board, because KiCad \
+             refuses equal priorities where outlines of one net touch or overlap: the smaller \
+             outline is higher, and filling them again covers the same area in either order.",
+            order.sized.len()
+        ),
+    );
     let dropped = |message: String| Note::new("target.feature_dropped", Stage::Encode, message);
     if order.unknown > 0 {
         let message = format!(

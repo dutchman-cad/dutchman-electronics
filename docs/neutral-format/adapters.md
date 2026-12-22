@@ -339,7 +339,15 @@ mean them. A target that fills the zone again uses its own values for all of the
 
 ### Pour order
 
-A target that fills zones again needs to know which of two overlapping pours is filled first, or
+Two pours of one net (or both of no net) whose outlines on one layer touch or overlap, or lie one
+inside the other, need different priorities: KiCad reports "zones intersect" for equal ones, and
+fills the same area whichever of the two is higher (measured in
+[the KiCad writer's zone priorities](kicad-writer.md#copper-regions-zones-and-keepouts)). The pour
+with the smaller outline goes above, and of two equal outlines the later pour, unless the order
+against other nets already puts one of the two higher. Outlines within 0.001 mm of each other count
+as touching. A `target.setting_derived` note names these pours.
+
+For pours of different nets, a target that fills zones again needs to know which of two overlapping pours is filled first, or
 it can leave one of them empty. We do not read an order from the board. We derive it from the saved
 copper: where the outlines of two pours on one layer overlap, farther than the clearance (0.25 mm
 when the board states none) from both outlines, and the saved copper of exactly one of them lies

@@ -337,6 +337,21 @@ run as a program, hand-made boards with saved fills and had it fill the zones ag
 | A small zone inside a large one of the same net | 0 (large), 1 (small) | the large one meets the small one with no gap, and no connection is missing |
 | The same, both filled whole | 0, 0 | both filled whole; the design check says the zones intersect |
 
+For two zones of one net, or of no net, we filled further hand-made boards again with KiCad 10.0.9:
+
+| Board | Priorities | Filled again |
+|---|---|---|
+| Two zones that overlap in part, or one inside the other | 0, 0 | the design check says the zones intersect |
+| The same | 0 and 1, either way round | the lower zone is cut where the higher one lies, with no gap: the joined area and the number of pieces are those of equal priorities |
+| Two zones that only share an edge or a corner | 0, 0 | the design check says the zones intersect |
+| Two zones 0.01 mm apart | 0, 0 | no finding |
+| Different clearances and minimum widths | 0 and 1, either way round | the joined area of equal priorities |
+| The lower zone sticks out 0.15 mm, less than its minimum width of 0.25 mm | 0 and 1 | the strip stays filled |
+
+A zone with no stated priority is written without a token. That is a loss only where its outline
+shares an area with another zone on its layer: one counted `target.feature_dropped` note for each
+such layer names these zones.
+
 These stay outside the envelope, each with a note:
 
 - A negative zone priority, tie behavior, and island removal. Our boards show only one island

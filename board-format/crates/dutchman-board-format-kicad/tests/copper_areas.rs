@@ -147,7 +147,8 @@ fn the_example_uses_the_forms_of_our_boards() {
     }
     for zone in ["plain", "with_hole"] {
         assert!(!dropped(&encoded, &format!("zones/{zone}")));
-        assert!(dropped(&encoded, &format!("zones/{zone}/priority")));
+        // The two are on different layers, so their priorities have no meaning.
+        assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
         assert!(dropped(&encoded, &format!("zones/{zone}/island_removal")));
     }
     assert!(flattened(&encoded, "zones/with_hole/boundary/0/holes"));
@@ -214,7 +215,6 @@ fn unknown_zone_values_are_left_out_with_notes() {
         "min_width",
         "thermal",
         "fill_style",
-        "priority",
         "island_removal",
     ] {
         assert!(dropped(&encoded, &format!("zones/plain/{key}")), "{key}");
@@ -1207,6 +1207,48 @@ fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
     let (text, encoded) = write(&value);
     assert!(dropped(&encoded, "zones/plain"));
     assert_areas(&text, "gr_poly", &[800.0]);
+}
+
+/// An unknown priority is a loss only where a zone overlaps another one on its layer.
+#[test]
+fn zones_with_no_priority_are_noted_only_where_they_overlap() {
+    let mut value = only("zones");
+    let zones = &mut value["boards"]["b1"]["zones"];
+    // Both on the bottom: (5, 5) to (45, 25) and (5, 5) to (25, 25).
+    let layers = zones["plain"]["layers"].clone();
+    zones["with_hole"]["layers"] = layers;
+    // Its saved fill names the other layer.
+    zones["with_hole"].as_object_mut().unwrap().remove("fill");
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("(priority "));
+    let note = encoded
+        .notes
+        .iter()
+        .find(|n| n.message.contains("overlap other zones"))
+        .unwrap();
+    assert_eq!(note.count, 2);
+    assert!(note.message.contains("2 zone(s) on B.Cu"));
+    for zone in ["plain", "with_hole"] {
+        assert!(dropped(&encoded, &format!("zones/{zone}/priority")));
+    }
+    // One stated priority leaves only the other unknown.
+    value["boards"]["b1"]["zones"]["with_hole"]["priority"] = json!(1);
+    let (_, encoded) = write(&value);
+    assert!(dropped(&encoded, "zones/plain/priority"));
+    assert!(!dropped(&encoded, "zones/with_hole/priority"));
+
+    // Side by side along the edge x = 45, they share no area.
+    let zones = &mut value["boards"]["b1"]["zones"];
+    let beside = contour(&[[45.0, 5.0], [50.0, 5.0], [50.0, 25.0], [45.0, 25.0]]);
+    zones["with_hole"]["boundary"] = json!([{ "outer": beside }]);
+    zones["with_hole"]
+        .as_object_mut()
+        .unwrap()
+        .remove("priority");
+    let (_, encoded) = write(&value);
+    for zone in ["plain", "with_hole"] {
+        assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
+    }
 }
 
 /// KiCad fills the higher priority first, and no token means 0.

@@ -40,11 +40,12 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
 | pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
 | zones | The saved copy | Number of copper zones and the net of each, and [every copper region](#copper-regions) |
+| refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces |
 | texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen and solder mask, with or without a part |
 | notes | Nothing | Number of notes from reading and from writing |
 
-The saved copy holds what KiCad read, so we open each board once for `loads` and for the six columns
+The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
 that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.
 
 Lengths must agree within 0.001 mm. The netlist counts in steps of 0.0001 inch, so its positions
