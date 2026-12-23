@@ -24,6 +24,9 @@ use crate::SetFile;
 const MAX_OVERLAP_CHECKS: usize = 50_000_000;
 /// Profile segment ends closer than this (mm) are joined.
 const JOIN: f64 = 1e-3;
+/// Two closed paths that stay this close (mm) to one another all the way are one path drawn
+/// twice, for example once with arcs and once with short lines.
+const SAME_PATH: f64 = 0.05;
 /// The most comparisons of corners and edges that naming the nets of a set's copper areas gets. A
 /// board of 100,000 copper objects needs far fewer: an area looks only at what is near it.
 const MAX_REGION_NET_CHECKS: usize = 2_000_000_000;
@@ -321,7 +324,12 @@ fn names(list: &[String]) -> String {
 
 /// Reads one board's fab files. `entry` is the file the user gave (a job file or an X2
 /// Gerber), one of `files`.
-pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
+/// `drills_given` names the drill files that the user says are this board's.
+pub(crate) fn read_set(
+    entry: &str,
+    files: &[SetFile],
+    drills_given: &BTreeSet<&str>,
+) -> Result<ReadOutcome, ReadError> {
     let mut notes = Notes(Vec::new());
     let entry_file = files
         .iter()
@@ -500,7 +508,11 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             return false;
         }
         let stated = entry_project.is_some() && file.project.is_some();
-        if stated || job_function(name).is_some() || other_boards.is_empty() {
+        if stated
+            || drills_given.contains(name)
+            || job_function(name).is_some()
+            || other_boards.is_empty()
+        {
             return true;
         }
         match drill_board_by_name(name, &mine, &other_boards) {
@@ -1619,6 +1631,10 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             continue;
         }
         let points = shape::flattened_points(&c);
+        // Two courses this close to one another differ by no more area than this.
+        let slack = (2.0 * SAME_PATH * (b.max.x - b.min.x + b.max.y - b.min.y))
+            .min(0.05 * area)
+            .max(1e-3 * area.max(1e-9));
         let twin = join_cells(b.min)
             .filter_map(|cell| corners.get(&cell))
             .flatten()
@@ -1626,7 +1642,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             .any(|(other, a, ob)| {
                 checks = checks.saturating_add(1);
                 if checks > MAX_PROFILE_CHECKS
-                    || (a - area).abs() > 1e-3 * area.max(1e-9)
+                    || (a - area).abs() > slack
                     || shape::dist(ob.min, b.min) > JOIN
                     || shape::dist(ob.max, b.max) > JOIN
                 {
@@ -1638,7 +1654,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
                     assumed = assumed.saturating_add(1);
                     return true;
                 }
-                shape::same_course(other, &c, 2.0 * JOIN)
+                shape::same_course(other, &c, SAME_PATH)
             });
         if !twin {
             corners
@@ -1674,13 +1690,34 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
         .map(|(i, _)| i)?;
     let (outer, _, ob) = contours.swap_remove(biggest);
     let mut cutouts = Vec::new();
-    let mut outside = 0usize;
+    let (mut outside, mut again) = (0usize, 0usize);
+    let edge_points = shape::flattened_points(&outer);
     for (c, _, b) in contours {
+        // A path along the whole edge is the edge once more: as a cutout it would leave no board.
+        if shape::dist(ob.min, b.min) <= 2.0 * SAME_PATH
+            && shape::dist(ob.max, b.max) <= 2.0 * SAME_PATH
+        {
+            let cost = edge_points.saturating_mul(shape::flattened_points(&c));
+            work = work.saturating_add(cost.saturating_mul(2));
+            if work > MAX_COURSE_CHECKS || shape::same_course(&outer, &c, SAME_PATH) {
+                again = again.saturating_add(1);
+                continue;
+            }
+        }
         if ob.contains(&b, JOIN) {
             cutouts.push(c);
         } else {
             outside += 1;
         }
+    }
+    if again > 0 {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: {again} closed path(s) along the whole edge of the board were omitted as \
+                 the edge drawn again"
+            ),
+        );
     }
     if outside > 0 {
         notes.add(
