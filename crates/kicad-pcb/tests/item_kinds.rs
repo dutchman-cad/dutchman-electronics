@@ -76,7 +76,7 @@ fn footprint_items_that_are_not_read_are_named_in_plain_words() {
     );
     for (words, severity) in [
         ("unit names and pins", Severity::Info),
-        ("groups", Severity::Info),
+        ("editor group(s)", Severity::Info),
         ("dimension(s) drawn inside footprints", Severity::Dropped),
         ("placed in footprints", Severity::Dropped),
         ("not 3D models", Severity::Dropped),
