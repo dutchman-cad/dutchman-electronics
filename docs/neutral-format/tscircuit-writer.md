@@ -569,6 +569,10 @@ of [the reader notes](../tscircuit.md).
 | Solder paste of a surface pad, on a face with copper | See [solder paste](#more-pad-shapes-and-curved-silkscreen) | |
 | Other solder paste settings | Nothing | The setting, except the board's own rule on a face where a surface pad has no copper |
 
+**Unplated pads with copper on one outer face.** The surface pad opens the mask on its face. On the
+other face only the hole is open, so a margin of that face, also one of the whole board, has a
+`target.feature_dropped` note at `padstack/margins`.
+
 **Openings of a pad's own.** A padstack can draw its opening as a shape on a mask layer. The
 elements have a margin and no shape for it. An opening that is the copper with one margin on every
 side, at the same offset and rotation, is written as that margin; for a plated pad, both faces have

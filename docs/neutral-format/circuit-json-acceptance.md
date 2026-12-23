@@ -123,6 +123,9 @@ adds no copper there. Where the shape reaches past that copper by more than 0.00
 explain it. Our writer measures this with chords within 0.0001 mm of each arc of the ring and of the
 copper, so that a chord of a small ring does not stay inside copper that the ring reaches past.
 
+A cutout that lies beside the board outline is not in the neutral document, and the note says so at
+`boundary/0/holes/N`. It explains the cutout `N` of the source.
+
 ## Solder mask
 
 The opening of each element comes from its fields. A `pcb_smtpad`, `pcb_plated_hole`, or `pcb_hole`
@@ -130,6 +133,10 @@ that is not covered opens at its edge. A covered one is closed, or, with a `sold
 by that margin around it. An opening that ends inside a `pcb_hole` is the hole, since there is nothing
 to cover there. A plated hole and a hole have one setting for both faces. A via is closed on
 a face that it is tented on, by its own field or the default of the board, and else opens at its edge.
+
+An unplated pad may have copper on one outer face only, with a margin for each face. The file opens
+only the hole on the other face, and a note at `padstack/margins` says that the wider opening there
+is omitted.
 
 The bounds of the opening must agree within 0.001 mm. The definitions give a margin and do not say
 whether it rounds a sharp corner, so the area may lie anywhere between the two. A difference needs a

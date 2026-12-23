@@ -1394,6 +1394,8 @@ ADAPTED = (
     (re.compile(r'/boards/board/graphics/graphic-(\d+)(/.*)?'), '/graphics/{}{}'),
     # An area that crosses itself becomes one drawing for each part.
     (re.compile(r'/boards/board/graphics/graphic-(\d+)-part-(\d+)'), '/graphics/{}/parts/{}'),
+    # The document has a list of outlines, and the source one outline.
+    (re.compile(r'/boards/board/boundary/0/holes/(\d+)(/.*)?'), '/boards/board/boundary/holes/{}{}'),
 )
 PAD_NET = re.compile(r'(/boards/[^/]+/components/[^/]+)/pad_nets/([^/]+)')
 
