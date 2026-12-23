@@ -1414,6 +1414,15 @@ class SharperTests(unittest.TestCase):
         self.assertEqual(judged(1.0), 'noted')
         self.assertEqual(judged(6.0), 'wrong')
 
+    def test_paste_by_ratio_that_is_not_written_needs_its_note(self):
+        lands = {'/copper/0': {'key': '/copper/0', 'label': 'pad 1', 'ids': {},
+                               'copper': {'top': {'w': 1.0, 'h': 1.0, 'r': 0.0}}}}
+        pastes = check.source_paste({'0': {'Scaled': {'margin': 0, 'ratio': -0.1}}}, {}, lands)
+        silent = check.compare_paste(pastes, [], check.Notes([], False))
+        self.assertIn('paste by ratio is not written', ' '.join(silent.wrong))
+        said = check.Notes([('target.feature_dropped', '/copper/0/paste')], False)
+        self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
+
 
 class HandWrittenTests(unittest.TestCase):
     def test_the_examples_give_their_recorded_numbers(self):
