@@ -94,6 +94,11 @@ The `convert` command writes the files. It leaves a file that is there with the 
 replaces any other only with `--force`. In the library, `encode_with_models` gives the files with
 the board; `encode` gives the board alone, without `model` lines, and one note counts the models.
 
+A part body without a model file (an outline with a height, or a ball) comes as a STEP file that
+the [conversion makes](adapters.md#part-bodies-without-a-model-file): `body`, `cylinder`, or
+`ball`, and the start of its digest. The `offset` of its `model` line includes where the shape's
+origin stands.
+
 One model file may have at most 32 MiB, all of them together at most 128 MiB, and a part at most
 64 models. A model that is left out has a note at its part: one over these limits, one that is not
 STEP, a hidden one, one of a mirrored part, one with a unit scale other than 1, and one whose

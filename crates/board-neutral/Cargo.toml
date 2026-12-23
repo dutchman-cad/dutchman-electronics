@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 board-model = { path = "../board-model" }
+# The STEP files of part bodies that have no model file.
+board-step = { path = "../board-step" }
 # Text on copper becomes the outlines of its letters.
 board-text = { path = "../board-text" }
 dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }

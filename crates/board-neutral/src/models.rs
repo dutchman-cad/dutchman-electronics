@@ -1,6 +1,8 @@
 //! The 3D models of the parts. A model file the source holds becomes an embedded resource,
 //! once for each different file, and each part that uses it gets an instance with the part-local
-//! transform. A body without a file has no place on a part and gets a note there.
+//! transform. A body without a file (an outline with a height, or a ball) gets a STEP file from
+//! [`crate::bodies`] when the target takes model files; else it has no place on a part and gets
+//! a note there.
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
@@ -9,7 +11,7 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use sha2::{Digest, Sha256};
 
-use crate::dropped;
+use crate::{bodies, dropped};
 
 /// The largest offset, in millimeters, and scale that a model instance may have.
 const LARGEST_OFFSET: f64 = 1e5;
@@ -37,10 +39,16 @@ pub(crate) struct Models<'a> {
     largest: u64,
     most: u64,
     held: u64,
+    /// The files made for bodies without one; `None` leaves those bodies out.
+    shapes: Option<bodies::Shapes<String>>,
 }
 
 impl<'a> Models<'a> {
-    pub(crate) fn new(files: &'a [b::EmbeddedModel], budget: &Budget) -> Models<'a> {
+    pub(crate) fn new(
+        files: &'a [b::EmbeddedModel],
+        budget: &Budget,
+        make_bodies: bool,
+    ) -> Models<'a> {
         let mut by_name = BTreeMap::new();
         for file in files {
             by_name.entry(file.id.as_str()).or_insert(file);
@@ -54,6 +62,7 @@ impl<'a> Models<'a> {
                 .min(budget.max_resource_bytes),
             most: budget.max_input_bytes / 2,
             held: 0,
+            shapes: make_bodies.then(bodies::Shapes::new),
         }
     }
 
@@ -62,13 +71,20 @@ impl<'a> Models<'a> {
             return Some(kept.clone());
         }
         let file = *self.files.get(id)?;
-        let length = file.step.len() as u64;
-        let digest: String = Sha256::digest(&file.step)
+        let kept = self.store(&file.step, &file.name, doc);
+        self.by_id.insert(id, kept.clone());
+        Some(kept)
+    }
+
+    /// The resource of one file's bytes, the same for equal bytes.
+    fn store(&mut self, bytes: &[u8], name: &str, doc: &mut n::Document) -> Kept {
+        let length = bytes.len() as u64;
+        let digest: String = Sha256::digest(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let encoded = (length / 3).saturating_add(1).saturating_mul(4);
-        let kept = if let Some(resource) = self.by_digest.get(&digest) {
+        if let Some(resource) = self.by_digest.get(&digest) {
             Kept::Resource(resource.clone())
         } else if length > self.largest || self.held.saturating_add(encoded) > self.most {
             Kept::TooLarge
@@ -78,12 +94,12 @@ impl<'a> Models<'a> {
             doc.resources.insert(
                 resource.clone(),
                 n::Resource {
-                    media_type: media_type(&file.step).into(),
+                    media_type: media_type(bytes).into(),
                     byte_length: length,
                     sha256: digest.clone(),
-                    original_name: Some(file.name.clone()),
+                    original_name: Some(name.to_string()),
                     data: n::ResourceData::Embedded {
-                        base64: base64::engine::general_purpose::STANDARD.encode(&file.step),
+                        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
                     },
                     native_checksum: None,
                     license: None,
@@ -91,9 +107,64 @@ impl<'a> Models<'a> {
             );
             self.by_digest.insert(digest, resource.clone());
             Kept::Resource(resource)
+        }
+    }
+
+    /// Gives the part an instance of the STEP file of a body without a model file, or says why
+    /// not in a note at the part.
+    fn body(
+        &mut self,
+        model: &b::ModelRef,
+        shape: Result<bodies::Shape, bodies::Lost>,
+        out: &mut n::Component,
+        doc: &mut n::Document,
+        path: &str,
+        field: &str,
+    ) {
+        let Some(mut shapes) = self.shapes.take() else {
+            dropped(doc, path, bodies::note(model, None));
+            return;
         };
-        self.by_id.insert(id, kept.clone());
-        Some(kept)
+        let opacity = model.opacity.or(model.color.and_then(|c| c.opacity));
+        if opacity.is_some_and(|o| o <= 0.0) {
+            dropped(
+                doc,
+                &format!("{field}/opacity"),
+                "A 3D shape of this part is fully see-through, so it is left out.",
+            );
+        } else {
+            let made = shape.and_then(|shape| {
+                let resource = shapes.file(&shape, |file| {
+                    let name = format!("{}.step", file.name);
+                    match self.store(&file.bytes, &name, doc) {
+                        Kept::Resource(resource) => Some(resource),
+                        Kept::TooLarge => None,
+                    }
+                })?;
+                Ok((resource, shape.at))
+            });
+            match made {
+                Ok((resource, at)) => match transform(model).and_then(|t| moved(t, at)) {
+                    Some(transform) => {
+                        if opacity.is_some_and(|o| o < 1.0) {
+                            dropped(
+                                doc,
+                                &format!("{field}/opacity"),
+                                "The opacity of this 3D model is left out.",
+                            );
+                        }
+                        out.models.push(instance(resource, transform));
+                    }
+                    None => dropped(
+                        doc,
+                        field,
+                        "This 3D model has an offset, turn, or scale that is not usable.",
+                    ),
+                },
+                Err(lost) => dropped(doc, path, bodies::note(model, Some(&lost))),
+            }
+        }
+        self.shapes = Some(shapes);
     }
 
     /// Gives the part at `path` an instance for each model it has a file for, and a note for
@@ -133,23 +204,10 @@ impl<'a> Models<'a> {
                     );
                     continue;
                 }
-                b::ModelSource::Extruded { .. } => {
-                    dropped(
-                        doc,
-                        path,
-                        "A 3D shape of this part is only an outline with a height, with no \
-                         model file, so it is missing from the new file. Add a 3D model there \
-                         if you need it.",
-                    );
-                    continue;
-                }
-                b::ModelSource::Sphere { .. } => {
-                    dropped(
-                        doc,
-                        path,
-                        "A 3D shape of this part is a ball with no model file, so it is missing \
-                         from the new file. Add a 3D model there if you need it.",
-                    );
+                b::ModelSource::Extruded { .. } | b::ModelSource::Sphere { .. } => {
+                    if let Some(shape) = bodies::shape(model) {
+                        self.body(model, shape, out, doc, path, &field);
+                    }
                     continue;
                 }
             };
@@ -195,13 +253,7 @@ impl<'a> Models<'a> {
                     "The opacity of this 3D model is left out.",
                 );
             }
-            out.models.push(n::ModelInstance {
-                resource,
-                transform,
-                unit_scale: None,
-                visible: None,
-                appearance: None,
-            });
+            out.models.push(instance(resource, transform));
         }
         if !out.models.is_empty() {
             out.body_mode = n::BodyMode::Shown;
@@ -214,6 +266,34 @@ impl<'a> Models<'a> {
             );
         }
     }
+}
+
+fn instance(resource: String, transform: n::Transform3) -> n::ModelInstance {
+    n::ModelInstance {
+        resource,
+        transform,
+        unit_scale: None,
+        visible: None,
+        appearance: None,
+    }
+}
+
+/// The transform of a file whose origin stands at `at` in the model's own frame. `None` when
+/// that lands out of all proportion.
+fn moved(mut transform: n::Transform3, at: [f64; 3]) -> Option<n::Transform3> {
+    let [x, y, z] = at;
+    let [xx, xy, xz, tx, yx, yy, yz, ty, zx, zy, zz, tz] = transform.matrix;
+    let to = [
+        xx * x + xy * y + xz * z + tx,
+        yx * x + yy * y + yz * z + ty,
+        zx * x + zy * y + zz * z + tz,
+    ];
+    if !to.iter().all(|v| v.abs() <= LARGEST_OFFSET) {
+        return None;
+    }
+    let [tx, ty, tz] = to;
+    transform.matrix = [xx, xy, xz, tx, yx, yy, yz, ty, zx, zy, zz, tz];
+    Some(transform)
 }
 
 /// The part-local transform of a model: scaled, turned about X, then Y, then Z, then moved.

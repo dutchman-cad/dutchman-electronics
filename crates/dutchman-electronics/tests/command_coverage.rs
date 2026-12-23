@@ -882,6 +882,19 @@ fn convert_takes_each_format_to_each_target() -> Result<()> {
                 assert!(with_project, "{path}");
             }
             let mut said = format!("wrote {}\n", file.display());
+            // The Altium board's extruded body comes as a model file that we make.
+            let folder = scratch.0.join("3dmodels");
+            let with_models = folder.is_dir();
+            assert_eq!(
+                with_models,
+                target == "kicad" && sample.read_format == "altium_pcbdoc",
+                "{path} to {target}"
+            );
+            if with_models {
+                for model in std::fs::read_dir(&folder)? {
+                    said.push_str(&format!("wrote {}\n", model?.path().display()));
+                }
+            }
             if with_project {
                 said.push_str(&format!("wrote {}\n", project.display()));
             }
@@ -890,7 +903,7 @@ fn convert_takes_each_format_to_each_target() -> Result<()> {
             assert!(!stderr.is_empty(), "{path} to {target}");
             assert_eq!(
                 std::fs::read_dir(&scratch.0)?.count(),
-                if with_project { 2 } else { 1 }
+                1 + usize::from(with_project) + usize::from(with_models)
             );
         }
     }

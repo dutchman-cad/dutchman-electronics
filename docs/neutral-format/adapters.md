@@ -70,9 +70,29 @@ One model file may have at most 12 MiB, and all of them together at most 32 MiB 
 conversion to KiCad does not write the neutral file, and takes up to [what the KiCad board
 holds](kicad-writer.md#3d-models). A model that is left out has a note at its part.
 
-These are not carried: a linked model file the board does not hold, a body
-that is only an outline with a height or a ball, the part's height, a model's opacity, and bodies
-that belong to no part.
+### Part bodies without a model file
+
+A part's body may be only a flat outline with a height (a cylinder is one, with a circle as its
+outline) or a ball. A conversion to KiCad makes a STEP file for it (`convert_read_with_bodies`),
+and the file becomes a resource and a model instance like any other. The outline is extruded from
+the body's standoff to its height, in the part's frame, and the body's turns and offset apply. The
+solid has the body's color when the board states one. A tilted cylinder keeps its turns.
+
+Each shape is written at its own origin, and the instance moves it into place, so the same shape
+at many places, also in different footprints, is one file. The board file is hostile input, so we
+bound what we make: 2048 different shapes, 32 MiB for their files, 1024 pieces in one outline,
+and 500000 outline points over all shapes (an arc counts 72). The limits of model files above
+apply too.
+
+A body over these bounds has a note at its part, and so has one that makes no solid (an outline
+that crosses itself or does not close, or no height). The rest of the board converts. A body that
+is fully see-through is left out with a note. For any other see-through body, the solid is opaque,
+and a note says so.
+
+A neutral file and Circuit JSON get no such files: the body has a note at its part.
+
+These are not carried: a linked model file the board does not hold, the part's height, a model's
+opacity, and bodies that belong to no part.
 
 ## Tolerance
 
