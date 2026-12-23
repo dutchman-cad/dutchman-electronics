@@ -3,7 +3,8 @@
 use super::beyond::{Lost, Tally};
 use super::growth::Growth;
 use super::{
-    extras, full_circle, loss, mask, one_turn, polygon, serialized, side, transform, SAME_POINT,
+    extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side, transform,
+    SAME_POINT,
 };
 use dutchman_board_core::{Disposition, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
@@ -798,6 +799,23 @@ pub(super) fn pours<'a>(
             &format!("{path}/fill"),
             notes,
         );
+    }
+    // The filled shapes of drawings on copper, which are on no net. `loose.rs` has said why a
+    // shape on a layer without a name is left out.
+    for (id, g) in &copper.board.graphics {
+        let Some(region) = loose::filled(copper.board, g) else {
+            continue;
+        };
+        if copper.name(&g.layer).is_none() {
+            continue;
+        }
+        growth.report(notes)?;
+        let path = format!("/boards/{bid}/graphics/{id}");
+        let net = NetRef::Unconnected;
+        if !write(region, path.clone(), &g.layer, &net, growth, notes)? {
+            loss(notes, &path);
+            growth.report(notes)?;
+        }
     }
     Ok(exposed)
 }

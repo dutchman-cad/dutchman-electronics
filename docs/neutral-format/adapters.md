@@ -515,7 +515,8 @@ object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that co
 square holes. In KiCad, graphics, mask openings, and
 texts are written on the layer of the same kind and side, and text on copper follows
 [its own rules](#text-on-copper); one without such a layer gets a note. In Circuit JSON each mask
-opening, text, and graphic carries a note, except a silkscreen graphic that is
+opening, text, and graphic carries a note, except a
+[drawing on copper](tscircuit-writer.md#drawings-on-copper) and a silkscreen graphic that is
 [written whole](tscircuit-writer.md#what-a-note-names).
 
 In KiCad, a square hole is the only thing that keeps a pad of our Altium boards out. KiCad 10.0.9,
@@ -564,7 +565,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Components | Designator, place, turn, side, value, footprint name without its library, and fitted state | Designator, place, turn, side, and fitted state |
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
 | Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
-| Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
+| Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net: lines and arcs as traces, filled shapes as pours. A curve is kept as its short lines |
 | Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and filled rectangles at any turn are kept, and arcs as chords. The owner of a drawing gets a note. Other filled shapes are left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, if it is not KiCad's own, and the width of a text box get notes. The pen width is kept. On copper, some texts become outlines or are left out: see [Text on copper](#text-on-copper) | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |

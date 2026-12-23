@@ -13,6 +13,7 @@ mod fit;
 mod growth;
 mod joined;
 mod keepouts;
+mod loose;
 mod mask;
 mod parts;
 mod paste;
@@ -1340,14 +1341,22 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             growth.check(&out, &notes)?;
         }
         areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
+        let parts = Parts::written(b, bid, &out);
+        let mut counted = drawings::Counted::default();
+        let mut sink = drawings::Sink {
+            out: &mut out,
+            notes: &mut notes,
+            work: &mut work,
+            growth: &mut growth,
+        };
+        let on = (bp.as_str(), &parts);
+        loose::traces(&copper, on, &mut tally, &mut sink, &mut counted)?;
         let limits = (&mut work, &mut growth);
         let exposed = areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
         let limits = (&mut work, &mut growth);
         keepouts::write(&copper, &bp, &mut out, &mut notes, limits)?;
-        let parts = Parts::written(b, bid, &out);
-        let mut counted = drawings::Counted::default();
         silk::graphics(
             b,
             (&bp, &parts),

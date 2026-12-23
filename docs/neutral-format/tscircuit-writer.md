@@ -113,6 +113,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font (the note names the font that is lost; a TrueType text is written at the size KiCad would state, not its em), pen width, bold, italic, spacing, wrapping, expressions, and visibility |
+| Drawings on copper | See [Drawings on copper](#drawings-on-copper) | See there |
 | Silk graphics | Straight path runs, rectangular areas at any turn, other filled areas as rectangles, complete circles, and circular arcs as chords | Other curves in paths, splines, areas with holes that are not filled, and stroke styles other than solid |
 | Courtyard, fabrication, and mechanical drawings and texts | See [Other drawings](#other-drawings) | See there |
 
@@ -692,6 +693,25 @@ The document holds these, and we write no element or field for them. Each has a 
 | Height of a part, and a part's 3D models | No field takes a height, and we write no model |
 | Variants, free properties, and groups | No vendored element for them |
 
+## Drawings on copper
+
+A line, arc, or filled shape drawn on a copper layer is copper on no net. Eagle and Fusion boards
+can have them outside every signal and inside packages, and KiCad boards have curves drawn on
+copper. Lines and filled shapes drawn on copper in Altium and KiCad boards reach the document as
+tracks and copper regions, so they are written as those, once.
+
+| Drawing | Circuit JSON output |
+| --- | --- |
+| Line or arc with a width | `pcb_trace` without `source_trace_id`, arcs as chords. A path that does not go on where it was starts another trace |
+| Filled shape | `pcb_copper_pour` without `source_net_id`, as a copper region of the same shape, with its holes |
+| Filled shape with a width | Both: the traces along its contours widen the copper |
+
+A trace of a part's drawing has the part's `pcb_component_id`. A pour has no such field, so a
+filled shape of a part has a note at its `owner`. Left out, with a note: a drawing with no width
+that is not filled, a curve that is not a line, arc, or circle, and copper on a layer that the file
+cannot name, including a plane with negative polarity, where a drawing is a gap. Stroke styles
+other than solid get a note, and the copper is written solid.
+
 ## Other drawings
 
 A drawing or text of a courtyard, fabrication, or mechanical layer on the top or the bottom is written as
@@ -717,7 +737,8 @@ A `pcb_note_*` element holds the name of its mechanical layer in `name`; the def
 Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
 for each layer and reason, with drawings and texts apart. It names the layer, the count, and which of the
 two they are, and lists the first ten paths. Drawn solder mask and paste
-openings, and drawings on copper, outline, and unclassified layers, are counted the same way.
+openings, drawings on outline and unclassified layers, and drawings on copper layers without a name
+in the file, are counted the same way.
 
 Our own reader reads courtyard elements when a layer mapping asks for them, including an outline of two
 points. It does not read `pcb_fabrication_note_*` or `pcb_note_*` elements and counts them as not read, so

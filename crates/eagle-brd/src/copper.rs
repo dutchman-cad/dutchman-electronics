@@ -1032,6 +1032,15 @@ fn free_hole(
     Ok(())
 }
 
+/// Whether a shape on a copper layer only cuts out a pour, so that it is no copper itself.
+pub(super) fn cuts_out(tag: &str, a: &Attrs) -> bool {
+    tag == "polygon"
+        && a.get("pour").is_some_and(|v| v == "cutout")
+        && a.get("layer")
+            .and_then(|v| v.parse::<u8>().ok())
+            .is_some_and(|v| (1..=16).contains(&v))
+}
+
 // Only package shapes observed in the public boards are interpreted here. The error is the
 // reason the shape is left out, counted in a note.
 #[allow(clippy::too_many_arguments)]
@@ -1051,6 +1060,9 @@ fn package_graphic(
         .ok_or("with an invalid layer")?;
     if !(1..=16).contains(&saved) {
         return Err(format!("on noncopper layer {saved}"));
+    }
+    if cuts_out(tag, a) {
+        return Err("that cut out a pour".into());
     }
     // A mirrored part moves to the opposite copper layer: 1 and 16, 2 and 15, and so on.
     let id = if mirror { 17 - saved } else { saved };

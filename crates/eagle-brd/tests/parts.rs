@@ -290,3 +290,38 @@ fn attribute_values_without_a_field_are_counted() {
         .iter()
         .any(|n| n.message.starts_with("1 part attribute values omitted")));
 }
+
+/// A circle on copper in a package is copper, and a polygon that only cuts out a pour is not.
+#[test]
+fn package_circles_are_read_and_cutouts_are_not_copper() {
+    let plain = concat!(
+        r#"<polygon width="0" layer="1" pour="cutout"><vertex x="30" y="2"/>"#,
+        r#"<vertex x="32" y="2"/><vertex x="30" y="4"/></polygon>"#,
+    );
+    let library = concat!(
+        r#"<library name="L"><packages><package name="P">"#,
+        r#"<circle x="1" y="2" radius="0.5" width="0.2" layer="1"/>"#,
+        r#"<polygon width="0" layer="1" pour="cutout"><vertex x="1" y="2"/>"#,
+        r#"<vertex x="3" y="2"/><vertex x="1" y="4"/></polygon>"#,
+        r#"</package></packages></library>"#,
+    );
+    let element =
+        r#"<element name="U1" library="L" package="P" value="v" x="10" y="20" rot="MR90"/>"#;
+    let xml = include_str!("boards/fusion/f02-track-via/f02-track-via.brd")
+        .replacen("<plain>", &format!("<plain>{plain}"), 1)
+        .replacen("<libraries>", &format!("<libraries>{library}"), 1)
+        .replacen("<elements>", &format!("<elements>{element}"), 1);
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    let [Graphic::Path { layer, owner, .. }] = r.board.graphics.as_slice() else {
+        panic!("{:?}", r.board.graphics);
+    };
+    // The part is mirrored, so its copper is on the bottom.
+    assert_eq!(r.board.layers[*layer].side, Some(Side::Bottom));
+    assert_eq!(owner.as_deref(), Some("U1"));
+    for text in [
+        "cut out a pour omitted",
+        "polygons omitted that cut out a pour",
+    ] {
+        assert!(r.notes.iter().any(|n| n.message.contains(text)), "{text}");
+    }
+}
