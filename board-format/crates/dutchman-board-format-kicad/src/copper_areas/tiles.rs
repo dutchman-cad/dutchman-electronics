@@ -1,9 +1,9 @@
 //! Large filled copper, written as several polygons so that KiCad opens the file fast.
 //!
 //! KiCad 10.0.9 takes time for each pair of a polygon's points and the items in its box when it
-//! opens a board. We cut a large ring along straight lines, parallel to an axis, until each piece
-//! has few points and so a small box. Neighbors share their edge along the cut, which KiCad 10.0.9
-//! takes as connected. The measurements are in `docs/neutral-format/kicad-writer.md`.
+//! opens a board. We cut a large ring along straight lines, parallel to an axis and across few
+//! edges, until each piece has few points and so a small box. Neighbors share their edge along the
+//! cut, which KiCad 10.0.9 takes as connected. The measurements are in `docs/neutral-format/kicad-writer.md`.
 use super::{flatten, Corner, MAX_SAGITTA};
 use dutchman_board_core::{Refusal, WorkMeter};
 use dutchman_board_model::Point;
@@ -85,19 +85,25 @@ fn points_in(ring: &[Corner]) -> f64 {
         .sum()
 }
 
-/// The parts of a ring on both sides of one cut, across its longer side if that helps.
+/// The parts of a ring on both sides of one cut. We try the two directions in the order of the
+/// edges they cross, so that a cut goes between rows of holes and not through them.
 fn halves(ring: &[Point], meter: &mut WorkMeter) -> Result<Option<Vec<Vec<Point>>>, Refusal> {
-    // Two sorts and a few passes.
+    // A few sorts and passes.
     meter.spend((ring.len() as u64).saturating_mul(8))?;
     let extent = |of: fn(&Point) -> f64| {
         let values = ring.iter().map(of);
         values.clone().fold(f64::MIN, f64::max) - values.fold(f64::MAX, f64::min)
     };
     let wide = extent(|p| p.x) >= extent(|p| p.y);
-    for along_x in [wide, !wide] {
-        let Some(at) = line_through(ring, along_x) else {
-            continue;
-        };
+    // The longer side first, which decides between two equal ones.
+    let mut lines: Vec<(usize, bool, f64)> = [wide, !wide]
+        .into_iter()
+        .filter_map(|along_x| {
+            line_through(ring, along_x).map(|(crossed, at)| (crossed, along_x, at))
+        })
+        .collect();
+    lines.sort_by_key(|line| line.0);
+    for (_, along_x, at) in lines {
         let Some(parts) = cut(ring, along_x, at) else {
             continue;
         };
@@ -120,18 +126,50 @@ fn across(p: Point, along_x: bool) -> (f64, f64) {
     }
 }
 
-/// Where to cut: near the middle corner, on KiCad's nanometer grid, and clear of every corner.
-fn line_through(ring: &[Point], along_x: bool) -> Option<f64> {
+/// Where to cut, and how many edges that crosses: on KiCad's nanometer grid and clear of every
+/// corner. Of the places with a third of the corners or more on each side, the one that crosses
+/// the fewest edges, then the one nearest the middle corner. Without such a place, the one
+/// nearest the middle corner.
+fn line_through(ring: &[Point], along_x: bool) -> Option<(usize, f64)> {
     let mut values: Vec<f64> = ring.iter().map(|p| across(*p, along_x).0).collect();
+    // The lower and the upper end of every edge, each in order.
+    let mut lows = Vec::with_capacity(ring.len());
+    let mut highs = Vec::with_capacity(ring.len());
+    for (a, b) in values.iter().zip(values.iter().cycle().skip(1)) {
+        lows.push(a.min(*b));
+        highs.push(a.max(*b));
+    }
     values.sort_by(f64::total_cmp);
-    let middle = values.len() / 2;
-    let between = |i: usize| {
-        let (low, high) = (*values.get(i.checked_sub(1)?)?, *values.get(i)?);
-        (high - low > CLEAR).then(|| ((low + high) / 2.0 * 1e6).round() / 1e6)
-    };
-    (0..values.len()).find_map(|off| {
-        between(middle.saturating_add(off)).or_else(|| middle.checked_sub(off).and_then(between))
-    })
+    lows.sort_by(f64::total_cmp);
+    highs.sort_by(f64::total_cmp);
+    let count = values.len();
+    let (middle, third) = (count / 2, count / 3);
+    let (mut below, mut ended) = (0, 0);
+    let mut best: Option<((bool, usize, usize), usize, f64)> = None;
+    for (i, (low, high)) in values.iter().zip(values.iter().skip(1)).enumerate() {
+        if high - low <= CLEAR {
+            continue;
+        }
+        let at = ((low + high) / 2.0 * 1e6).round() / 1e6;
+        while lows.get(below).is_some_and(|&v| v < at) {
+            below += 1;
+        }
+        while highs.get(ended).is_some_and(|&v| v < at) {
+            ended += 1;
+        }
+        let crossed = below.saturating_sub(ended);
+        let side = i + 1;
+        let outside = side < third || side > count - third;
+        let key = (
+            outside,
+            if outside { 0 } else { crossed },
+            side.abs_diff(middle),
+        );
+        if best.is_none_or(|(least, _, _)| key < least) {
+            best = Some((key, crossed, at));
+        }
+    }
+    best.map(|(_, crossed, at)| (crossed, at))
 }
 
 /// Where the ring crosses the cut.

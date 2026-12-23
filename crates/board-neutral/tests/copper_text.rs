@@ -323,10 +323,11 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     // rule differ. And again when the notes became exact: the ten notes about layers whose every
     // fact is in the document are gone, and the one about the text names what is lost. And again
     // when a TrueType text got its font's name and the em as its size: only that text, with its
-    // place at the bottom anchor, and its note differ.
+    // place at the bottom anchor, and its note differ. And again when the notes got plain words:
+    // only the messages of four notes differ.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "dd45819768bb242c73efa13ad3b5801e22ad7cc571553da1df221b2d7a633c6b"
+        "a5c55921cbe31cd78ee45f8ef4ffc4b8f02b8e9e52d4dc2cad25eafda6459d26"
     );
     // Without the font file, `convert` differs only for a TrueType text's size.
     read.fonts.clear();

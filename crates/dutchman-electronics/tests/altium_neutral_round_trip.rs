@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
-use neutral_round_trip::{area_and_edge, close, files, near, same_angle, Target, Trip};
+use neutral_round_trip::{area_and_edge, close, files, near, same_angle, Target, Trip, TOLERANCE};
 
 const BOTH: [Target; 2] = [Target::Kicad, Target::Circuit];
 
@@ -579,7 +579,8 @@ fn planes_keep_their_layer_and_area_in_kicad() {
         let trip = named(plane.board, Target::Kicad);
         let label = format!("{} {} {:?}", plane.board, plane.layer, plane.net);
         let inner = plane.layer.replace("Layer ", "In") + ".Cu";
-        // The holes join the edge through bridges, so one contour holds the whole plane.
+        // The holes join the edge through bridges. A large plane is written in pieces, which
+        // together hold the whole plane.
         let found: Vec<_> = trip
             .back
             .copper
@@ -589,20 +590,27 @@ fn planes_keep_their_layer_and_area_in_kicad() {
                     layer,
                     contour,
                     holes,
-                    ..
+                    net,
                 } if trip.back.layers[*layer].name == inner
-                    && near(width_of(contour).0, plane.x.0) =>
+                    && net.as_deref() == plane.net
+                    && width_of(contour).0 >= plane.x.0 - TOLERANCE
+                    && width_of(contour).1 <= plane.x.1 + TOLERANCE =>
                 {
                     Some((contour, holes))
                 }
                 _ => None,
             })
             .collect();
-        let [(contour, holes)] = found.as_slice() else {
-            panic!("{label}: {} regions", found.len())
-        };
-        assert!(near(width_of(contour).1, plane.x.1), "{label}");
-        let (area, edge) = copper_of(contour, holes);
+        assert!(!found.is_empty(), "{label}: no region");
+        let (left, right) = found.iter().map(|(contour, _)| width_of(contour)).fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(a, b), (left, right)| (a.min(left), b.max(right)),
+        );
+        assert!(near(left, plane.x.0) && near(right, plane.x.1), "{label}");
+        let (area, edge) = found
+            .iter()
+            .map(|(contour, holes)| copper_of(contour, holes))
+            .fold((0.0, 0.0), |(a, e), (area, edge)| (a + area, e + edge));
         assert!(
             (area - plane.area).abs() <= edge * 0.001,
             "{label}: {area} is not {}",

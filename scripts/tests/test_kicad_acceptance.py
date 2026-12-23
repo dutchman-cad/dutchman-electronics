@@ -691,6 +691,19 @@ class SavedBoardTests(unittest.TestCase):
                 ('a hole inside the drill', plane(holed(0.1)), True),
                 ('a cleared gap', plane(holed(0.3)), False),
                 ('an edge under the ring', plane([(8, 8), (10.3, 8), (10.3, 12), (8, 12)]), False),
+                ('a seam of two pieces',
+                 plane([(8, 8), (12, 8), (12, 10), (8, 10)])
+                 + plane([(12, 12), (8, 12), (8, 10), (12, 10)]), True),
+                ('a seam with a corner of a third piece',
+                 plane([(8, 8), (12, 8), (12, 10), (8, 10)])
+                 + plane([(8, 10), (10.3, 10), (10.3, 12), (8, 12)])
+                 + plane([(10.3, 10), (12, 10), (12, 12), (10.3, 12)]), True),
+                ('a gap between two pieces',
+                 plane([(8, 8), (12, 8), (12, 10), (8, 10)])
+                 + plane([(8, 10.01), (12, 10.01), (12, 12), (8, 12)]), False),
+                ('a missing piece',
+                 plane([(8, 8), (12, 8), (12, 10), (8, 10)])
+                 + plane([(8, 10), (10.3, 10), (10.3, 12), (8, 12)]), False),
                 ('another net', plane(whole, 'other'), False),
                 ('no plane', '', False)]:
             with self.subTest(name):
