@@ -20,6 +20,7 @@ mod layer_list;
 mod layer_mapping;
 mod mask_opening;
 mod pad_mapping;
+pub mod source_shorts;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use pad_mapping::{

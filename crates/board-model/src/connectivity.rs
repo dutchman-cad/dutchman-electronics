@@ -172,7 +172,7 @@ impl Budget {
     }
 }
 
-struct Edge(Line<f64>);
+pub(crate) struct Edge(pub(crate) Line<f64>);
 impl RTreeObject for Edge {
     type Envelope = AABB<[f64; 2]>;
     fn envelope(&self) -> Self::Envelope {
@@ -274,7 +274,7 @@ impl RTreeObject for Piece {
 }
 
 // Map-based union/find avoids indexing with input-derived values.
-fn root(parents: &mut BTreeMap<usize, usize>, id: usize) -> usize {
+pub(crate) fn root(parents: &mut BTreeMap<usize, usize>, id: usize) -> usize {
     let mut current = id;
     while let Some(&next) = parents.get(&current) {
         if next == current {
@@ -292,7 +292,7 @@ fn root(parents: &mut BTreeMap<usize, usize>, id: usize) -> usize {
     }
     current
 }
-fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
+pub(crate) fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
     let a = root(parents, a);
     let b = root(parents, b);
     parents.insert(a.max(b), a.min(b));

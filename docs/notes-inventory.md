@@ -266,6 +266,12 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/board-model/src/source_shorts.rs` | Nets {a} and {b} touch on {layer} at ({x}, {y}) mm{and at {n} more places} in  the source file itself; kept as it is. Please check this place before making the board |
+| `crates/board-model/src/source_shorts.rs` | Copper without a net joins nets {a} and {b} on {layer} at ({x}, {y}) mm{and at {n}  more places} in the source file itself; kept as it is. Please check this place before making the board |
+| `crates/board-model/src/source_shorts.rs` | {rest} more pair(s) of nets touch or are joined in the source file itself and are  not named here |
+| `crates/board-model/src/source_shorts.rs` | Part {designator} has {count} pads numbered {number} on different nets ({nets}) in  the source file; KiCad reports them as a short |
+| `crates/board-model/src/source_shorts.rs` | {rest} more pad number(s) are on different nets within one part in the source file  and are not named here |
+| `crates/board-model/src/source_shorts.rs` | Shorts in the source file itself were not checked completely: the board has more  copper than this check compares, or copper with a shape it cannot compare |
 | `crates/eagle-brd/src/copper.rs` | {holed} pad(s) with a hole: whether they get solder paste is not read, and no paste opening is drawn for them |
 | `crates/altium-pcbdoc/src/copper.rs` | {} {what} that are keepouts read as keepout areas, not copper; Altium's  settings for what they keep out are not read |
 | `crates/altium-pcbdoc/src/appearance.rs:58` | the layer stack (V9_STACKCUSTOMDATA) could not be unpacked; no surface  finish was read |

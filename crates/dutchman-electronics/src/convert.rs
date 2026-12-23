@@ -10,9 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use board_model::source_shorts::{self, Filled};
 use board_model::{english_list, Conjunction};
 use dutchman_board_core::{
-    Artifact, Budget, CommandReport, LossCounts, Note, Refusal, RefusalKind, Severity, Stage,
+    Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal, RefusalKind, Severity,
+    Stage,
 };
 use dutchman_board_format_kicad::{ModelFile, MODEL_FOLDER};
 use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
@@ -217,7 +219,7 @@ pub struct Seen<'a> {
     pub source: &'a board_model::ReadOutcome,
     /// The neutral document as the writer got it.
     pub document: &'a Document,
-    /// Every note: the document's own first, then the writer's.
+    /// Every note: the document's own first, then the writer's, then the source's own shorts.
     pub notes: &'a [Note],
 }
 
@@ -301,14 +303,26 @@ fn convert(
                 shortened(&e.message, MOST_ERROR)
             )
         })?;
-    let notes = encoded.notes;
+    let mut notes = encoded.notes;
+    *losses = summary(&document, &notes, request);
+    // Shorts that the source has itself are reported apart: nothing is lost, so `--strict` does
+    // not refuse them, and they are in the report alone, never in a written board.
+    let shorts = own_shorts(&format, &outcome.board);
+    if !shorts.is_empty() {
+        losses.push_str("\nIn the source file itself:");
+        for short in &shorts {
+            losses.push_str("\n        ");
+            losses.push_str(&short.message);
+        }
+    }
+    let lossy = notes.iter().any(|n| n.severity != Severity::Info);
+    notes.extend(shorts);
     see(Seen {
         source: &outcome,
         document: &document,
         notes: &notes,
     });
-    *losses = summary(&document, &notes, request);
-    if request.strict && notes.iter().any(|n| n.severity != Severity::Info) {
+    if request.strict && lossy {
         return Err(
             "--strict refuses a conversion that loses anything; nothing was written".into(),
         );
@@ -377,6 +391,39 @@ fn convert(
         return Err(error);
     }
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// The shorts of the source's own copper, as notes of the report.
+fn own_shorts(format: &str, board: &board_model::Board) -> Vec<Note> {
+    #[cfg(feature = "altium")]
+    let altium = format == board_model::InputFormat::name(&altium_pcbdoc::Altium);
+    #[cfg(not(feature = "altium"))]
+    let altium = false;
+    #[cfg(feature = "eagle")]
+    let eagle = format == board_model::InputFormat::name(&eagle_brd::Eagle);
+    #[cfg(not(feature = "eagle"))]
+    let eagle = false;
+    // KiCad counts Y downwards: places are given as its file states them.
+    #[cfg(feature = "kicad")]
+    let y_down = format == board_model::InputFormat::name(&kicad_pcb::KiCad);
+    #[cfg(not(feature = "kicad"))]
+    let y_down = false;
+    let filled = if eagle {
+        Filled::Regions
+    } else if altium {
+        Filled::Planes
+    } else {
+        Filled::Nothing
+    };
+    source_shorts::check(board, filled, y_down)
+        .into_iter()
+        .map(|short| {
+            let mut note = Note::new("legacy.unclassified", Stage::Decode, short.message);
+            note.severity = Severity::Degraded;
+            note.disposition = Disposition::Unresolved;
+            note
+        })
+        .collect()
 }
 
 /// The model files of a KiCad board, sorted by what there is to do.
