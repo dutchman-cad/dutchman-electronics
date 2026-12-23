@@ -39,6 +39,13 @@ Artemis uses GND and VDD on its inner layers. In all ten files the layers marked
 `layerSetup` and add an Info note. Without `layerSetup`, we use the active
 layers. We do not force RedBot or Edge to two layers.
 
+When the design rules give both arrays, the reader lists the sheets of the
+stack: each copper layer, and below it, except for the last, a dielectric with
+that layer's `mtIsolate` entry. A written board then has a physical stack. The
+files name no material here, so none is given. A sheet of no thickness, or a
+layer map, leaves the sheets out. Our `f03-smd` and `f08-4layer` boards test
+this.
+
 All ten include mtCopper (16 mm-valued entries) and mtIsolate (15 entries).
 We select copper by layer number; the dielectric after a stacked copper layer
 uses that layer's entry. For example MicroMod uses three 0.47751875 mm gaps
@@ -115,6 +122,10 @@ below, including clearance subtraction and disclosed thermal approximations. Pac
 text, masks, and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
+
+A signal lists each pad that it joins as a `contactref`, so a pad that no
+signal names is on no net. When two signals name one pad, its net is not known,
+and the reader does not claim to know the nets of the board's copper.
 
 ## Drills, vias, and free holes
 
@@ -306,6 +317,9 @@ the two Fusion exports; we have not checked the public boards for Dimension circ
 
 ## Computed signal polygon copper
 
+The fills are fixed copper in the board model, not zones, so a written board has
+nothing to fill again, and an Info note says so.
+
 The reader now computes a polygon fill rather than drawing a saved boundary as
 copper. Evidence for the edge rule is our original CC0
 `tests/boards/fusion/f06-polygon` in `crates/eagle-brd`: its saved width is
@@ -337,8 +351,10 @@ Attribute handling and the limits of this reconstruction:
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
   identifying the missing grid orientation and origin evidence. The spacing
-  attribute alone does not settle those choices. Other pour styles are omitted
-  with a Dropped note.
+  attribute alone does not settle those choices. A `cutout` polygon is not
+  applied: none of our test boards shows what Fusion removes for one, so a
+  Dropped note says that a pour may cover the area that it should leave free. Other
+  pour styles are omitted with a Dropped note.
 - `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
   establish any spoke geometry (see the fixture audit below). We connect
   same-net pads and vias solidly and warn only when such a shape intersects
@@ -360,7 +376,8 @@ we do not claim a published DTD establishes defaults absent from the fixtures.
 The polygon Boolean and offset operations use the existing `geo` 0.33 library
 (MIT or Apache-2.0), as Gerber already does; no new package is introduced.
 
-The reader attempts up to 256 pours (over five times Edge's 45). Each pour
+The reader attempts up to 256 pours (over five times Edge's 45); polygons left
+out by their style do not count. Each pour
 has its own budget of 40,000 items reaching geometry construction. We first
 filter by layer and conservative bounding boxes. Bounds are reused across pours.
 Edge has 7,695 wires and vias and 2,700 contacts (10,395 combined), giving

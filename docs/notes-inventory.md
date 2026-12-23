@@ -73,6 +73,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
 | `crates/eagle-brd/src/mapping.rs:85` | {unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role |
 | `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
+| `crates/eagle-brd/src/pour.rs:624` | Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free |
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
@@ -435,6 +436,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
 | `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
+| `crates/eagle-brd/src/pour.rs:818` | Polygon pours are computed by us and written as fixed copper, not as zones: a target program cannot fill them again |
 | `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
 | `crates/eagle-brd/src/silk.rs:261` | layer |
 | `crates/eagle-brd/src/silk.rs:261` | invalid |

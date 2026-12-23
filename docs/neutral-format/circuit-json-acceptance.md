@@ -89,6 +89,9 @@ read a note narrowly:
 | The thickness | One at `stackup/nominal_thickness` |
 | Any other wrong net, size, place, or turn, and any wrong hole | None. It is always wrong |
 
+Holes, or vias, at one place are paired by their layers too, so that stacked blind vias are each
+compared with their own.
+
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
 
 A plated pad may have more copper on some layers than on others, and a `pcb_plated_hole` has one shape

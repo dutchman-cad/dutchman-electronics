@@ -576,7 +576,10 @@ fn fill(
     }
     let mut previous: Vec<(usize, String, u8, Area)> = Vec::new();
     let mut spent = 0usize;
-    for (pour_index, (net, a, vertices)) in saved.into_iter().enumerate() {
+    // Only polygons that we try to fill count against the limit, not those left out by style.
+    let mut attempted = 0usize;
+    let mut filled = false;
+    for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
                 .map(String::as_str)
@@ -614,6 +617,14 @@ fn fill(
                 Severity::Warning,
                 format!("Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn"),
             ),
+            "cutout" => {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free"),
+                );
+                continue;
+            }
             _ => {
                 note(
                     &mut out.notes,
@@ -623,6 +634,8 @@ fn fill(
                 continue;
             }
         }
+        let pour_index = attempted;
+        attempted = attempted.saturating_add(1);
         let computed = catch_unwind(AssertUnwindSafe(|| -> Result<Area, ReadError> {
             if pour_index >= 256 {
                 return Err(invalid("pour count limit exceeded"));
@@ -791,6 +804,7 @@ fn fill(
             }
         };
         previous.push((layer, net.clone(), rank, result.clone()));
+        filled |= !result.0.is_empty();
         for p in &result.0 {
             out.board.copper.push(CopperItem::Region {
                 layer,
@@ -799,6 +813,9 @@ fn fill(
                 net: Some(net.clone()),
             });
         }
+    }
+    if filled {
+        note(&mut out.notes, Severity::Info, "Polygon pours are computed by us and written as fixed copper, not as zones: a target program cannot fill them again");
     }
     Ok(())
 }

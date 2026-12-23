@@ -1760,5 +1760,15 @@ class UnseenLossTests(unittest.TestCase):
 
 
 
+class StackedViaTests(unittest.TestCase):
+    def test_holes_at_one_place_pair_by_their_layers(self):
+        def hole(start, end, key):
+            return {'plated': True, 'shape': {'x': 1.0, 'y': 2.0, 'w': 0.1, 'h': 0.1, 'r': 0.05,
+                                              'turn': 0.0}, 'span': (start, end), 'key': key}
+        upper, lower = hole('top', 'inner1', 'a'), hole('inner1', 'bottom', 'b')
+        cell = check.compare_drills([upper, lower], [lower, upper],
+                                    check.adapted_notes({'document': [], 'circuit_json': []}))
+        self.assertEqual(cell.result()['result'], 'right', cell.result())
+
 if __name__ == '__main__':
     unittest.main()

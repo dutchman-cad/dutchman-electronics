@@ -232,6 +232,12 @@ impl Saved {
             }
         }
     }
+    /// Whether the file says the net of every piece of copper: a pad that no signal's
+    /// `contactref` names is on no net, and one that two signals name is not known.
+    pub(super) fn nets_stated(&self) -> bool {
+        self.contested_contacts == 0
+    }
+
     pub(super) fn draw(
         self,
         ids: &[u8],

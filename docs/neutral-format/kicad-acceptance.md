@@ -34,7 +34,7 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 |---|---|---|
 | loads | `pcb drc --format json --refill-zones --save-board` | KiCad must read the file, write its report, and save its own copy. Rule violations are counted in the JSON; they are not failures |
 | nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin |
-| stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask. For each dielectric sheet, sublayers included, also the material and the constants that the document states, from the saved copy |
+| stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask. KiCad's job file lists a mask for every mask layer, so masks are left out when the document states no mask sheet. For each dielectric sheet, sublayers included, also the material and the constants that the document states, from the saved copy |
 | outline | The saved copy | Every edge of the board and its cut-outs on `Edge.Cuts`: each point lies on an edge of the other, and the lengths agree |
 | drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, plating, and the first and last copper layer it joins |
 | tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle |
@@ -194,7 +194,8 @@ whose edges may leave an arc by 0.005 mm.
 
 A margin that the document does not know is never `right`. A flash that no pad or via asks for is
 `wrong`. So is a region, unless the saved board has a filled drawing there, or the layer has texts
-or footprint drawings, which KiCad plots as regions too. A difference is `noted` when a note
+or footprint drawings, which KiCad plots as regions too. A filled drawing of a footprint that is a
+drawing of the document, such as a source's paste artwork, also explains its plot. A difference is `noted` when a note
 stands at the margin, the tenting, or the opening's own layer, or at a copper shape that is
 already written in part.
 
@@ -228,7 +229,12 @@ KiCad's grid, 0.000001 mm. On our test boards no area differs by more than 0.000
 Thirteen of our Altium boards have copper regions, 62 in all with 741 holes. KiCad 10.0.9 saved
 each of them with the right layer, net, and outline. Filled drawings on copper are written in the same
 form. A drawing of the document on copper must be there as the same line or filled shape, and a filled
-shape on copper that is neither such a drawing nor copper of a region or zone is extra.
+shape on copper that is neither such a drawing nor copper of a region or zone is extra. A filled
+shape of a footprint can be such a drawing, and is never counted as extra.
+
+A circle that KiCad saved as `gr_circle` or `fp_circle` has no corners. A document that draws the
+same circle as arcs matches it when its area and bounds agree and every point where its arcs meet
+lies on the circle.
 
 ## What the first run found
 
