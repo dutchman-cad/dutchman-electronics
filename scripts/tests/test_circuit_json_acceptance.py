@@ -922,6 +922,21 @@ class TrueTypeTextTests(unittest.TestCase):
         self.assertEqual((kicad['at'], kicad['height']), ((10.0, 10.0), 1.0))
 
 
+class CornerTests(unittest.TestCase):
+    def test_a_sharp_corner_may_move_as_far_as_its_edges_let_it(self):
+        def wedge(tip):
+            return [{'contours': [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (5.0, tip),
+                                   (0.0, 10.0)]]}]
+        # Edges at 45 degrees that move by 0.001 mm move this corner by 0.0014 mm.
+        self.assertIsNone(check.lost_corner(wedge(5.0), wedge(5.0013), 0.001))
+        self.assertEqual(check.lost_corner(wedge(5.0), wedge(5.003), 0.001), (5.0, 5.0))
+        # A spike never excuses more than five times the tolerance.
+        spike = check.corner_reach((1.0, 0.001), (0.0, 0.0), (1.0, -0.001), 0.001)
+        self.assertAlmostEqual(spike, 0.005)
+        straight = check.corner_reach((-1.0, 0.0), (0.0, 0.0), (1.0, 0.0), 0.001)
+        self.assertAlmostEqual(straight, 0.001)
+
+
 class PasteTests(unittest.TestCase):
     """The pads A, B, and C of our CC0 board `paste`, with the numbers of its README.txt: 2 x 1 mm,
     with paste 0.05 mm inside the pad, 0.1 mm outside it, and none."""

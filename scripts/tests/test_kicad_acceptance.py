@@ -1453,10 +1453,19 @@ class UnseenLossTests(unittest.TestCase):
                 'graphics': {'g': {'layer': 'm', 'stroke': {'width': 0.1}, 'geometry': {
                     'type': 'path', 'path': [line((0, 0), (1, 0))]}}}}
         strokes, _ = check.neutral_drawings('b', data, check.DRAWING_LAYERS,
-                                            check.user_layers(saved))
+                                            check.user_layers(saved, data))
         self.assertEqual([stroke['layer'] for stroke in strokes], ['User.1'])
         self.assertEqual(check.compare_drawings((strokes, []), ([], []), losses()).result()
                          ['result'], 'wrong')
+
+    def test_two_mechanical_layers_of_one_name_have_two_user_layers(self):
+        saved = kicad('(layers (39 "User.1" user "Mill") (41 "User.2" user)'
+                      ' (43 "User.3" user "Notes"))')
+        data = {'layers': {name: {'kind': 'mechanical', 'side': 'none', 'name': title}
+                           for name, title in (('a', 'Mill'), ('b', 'Mill'), ('c', 'Notes'),
+                                               ('d', 'Lost'))}}
+        self.assertEqual(check.user_layers(saved, data),
+                         {'a': 'User.1', 'b': 'User.2', 'c': 'User.3'})
 
     def test_an_extra_opening_far_from_every_text_is_not_a_letter(self):
         outline = check.Outline()

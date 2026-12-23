@@ -1155,10 +1155,29 @@ def neutral_texts(board_id, board, user=None):
     return found
 
 
-def user_layers(board_file):
-    """The user layers of a board file, by the name that its layer table gives each."""
-    return {entry[3]: entry[1] for table in children(board_file, 'layers') for entry in table[1:]
-            if str(entry[1]).startswith('User.') and len(entry) > 3}
+def user_layers(board_file, board):
+    """The user layer of a board file that holds each layer of the document that has no kind of
+    its own in KiCad, by layer ID. KiCad takes a name once, so the second layer of one name has a
+    user layer without a name; those come in the order of the document."""
+    named, free = {}, []
+    for table in children(board_file, 'layers'):
+        for entry in table[1:]:
+            if str(entry[1]).startswith('User.'):
+                if len(entry) > 3:
+                    named[entry[3]] = entry[1]
+                else:
+                    free.append(entry[1])
+    found, taken = {}, set()
+    for layer_id, layer in sorted(board['layers'].items()):
+        if drawing_layer(board, layer_id):
+            continue
+        name = layer.get('name')
+        if name in named and name not in taken:
+            found[layer_id] = named[name]
+            taken.add(name)
+        elif name in named and free:
+            found[layer_id] = free.pop(0)
+    return found
 
 
 def drawing_layer(board, layer_id, user=None):
@@ -1171,7 +1190,7 @@ def drawing_layer(board, layer_id, user=None):
     side = {'top': 'F', 'bottom': 'B'}.get(layer.get('side'))
     if kind and side:
         return f'{side}.{kind}'
-    return (user or {}).get(layer.get('name'))
+    return (user or {}).get(layer_id)
 
 
 def board_layer(board, layer_id, bottom=False):
@@ -3374,12 +3393,12 @@ def check_board(kicad, name, source, work):
         return compare_refill(written, kept)
 
     def texts():
-        return compare_texts(neutral_texts(board_id, board, user_layers(kept)),
+        return compare_texts(neutral_texts(board_id, board, user_layers(kept, board)),
                              file_texts(kept, own_items(board, 'texts')), losses)
 
     def drawings():
         return compare_drawings(
-            neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept)),
+            neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board)),
             file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS), losses)
 
     def connections():

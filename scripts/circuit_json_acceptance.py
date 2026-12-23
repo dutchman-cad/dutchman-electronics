@@ -1743,6 +1743,14 @@ def on_copper(point, contours):
     return inside(point, contours[0]) and not any(inside(point, hole) for hole in contours[1:])
 
 
+def corner_reach(before, corner, after, tolerance):
+    """How far a corner may move when each of its two edges moves by `tolerance`: the sharper the
+    corner, the farther, as where two clearance circles meet. At most five times as far."""
+    turn = (math.atan2(before[1] - corner[1], before[0] - corner[0])
+            - math.atan2(after[1] - corner[1], after[0] - corner[0]))
+    return tolerance / max(abs(math.sin(turn / 2)), 0.2)
+
+
 def lost_corner(areas, others, tolerance):
     """A corner of the edge of what `areas` cover together that lies on no edge of `others`, or
     None. An area sum cannot see it: on a plane, the sum may differ by more than a whole clearance
@@ -1752,10 +1760,12 @@ def lost_corner(areas, others, tolerance):
     index = Shape(edges, filled=True) if edges else None
     for i, area in enumerate(areas):
         for contour in area['contours']:
-            for x, y in contour:
-                if index and any(segment_distance((x, y), a, b) <= tolerance
-                                 for a, b in index.near_chords(x - tolerance, y - tolerance,
-                                                               x + tolerance, y + tolerance)):
+            for k, (x, y) in enumerate(contour):
+                reach = corner_reach(contour[k - 1], (x, y), contour[(k + 1) % len(contour)],
+                                     tolerance)
+                if index and any(segment_distance((x, y), a, b) <= reach
+                                 for a, b in index.near_chords(x - reach, y - reach,
+                                                               x + reach, y + reach)):
                     continue
                 # A corner inside the area, or inside another one, is no edge of the copper.
                 around = [(x + 2 * tolerance * math.cos(math.tau * k / 16),
