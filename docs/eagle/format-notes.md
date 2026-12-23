@@ -317,6 +317,28 @@ the pieces as they are, with exact arcs. Expansion work remains bounded. Layers 
 we retain their shapes as Paste graphics on their respective faces, separate
 from mask openings. Mirrored packages exchange those faces.
 
+## Layers that only document
+
+We compared the layer declarations and drawings of ten openly licensed boards. All declare 1 to
+52 under the standard names (some numbers missing); layers above 52 have names of their own,
+which differ from board to board, so we take them as layers a user or a program made, and as
+documentation: we keep their drawings on a layer of the same name, never as copper, mask, paste,
+silkscreen, or a cut. So are Measures, Document, and Reference. Names that start with `t` or `b`
+before a capital letter follow the standard names' way of stating a side, and we take that side.
+A mirrored part's drawing stays on the saved user layer, with a warning when the layer has a
+side: no board of ours shows whether it moves to a partner layer. A test board with one bottom
+part whose package draws on a pair of user layers, with a picture of it in the program, would
+settle it.
+
+Not read, each left out with its note:
+
+- What the keepout and restrict layers keep out (39 to 43): no source of ours says.
+- A turned rectangle: the point it turns about is not shown by a board of ours. A test board
+  with one rectangle turned by 90 degrees and its Gerber export would settle it.
+- A line without a width on a documentation layer: we do not know how thin it is drawn.
+- A text with an empty value holds nothing to draw. The openly licensed boards save such texts
+  as `VALUE` attributes, or `>VALUE` placeholders, of parts with an empty `value`.
+
 ## Layer declarations and listing (step 8)
 
 We compared the saved `drawing/layers/layer` declarations in all ten pinned

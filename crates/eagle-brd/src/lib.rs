@@ -883,12 +883,16 @@ fn read_with_map(
         }
         out.board.nets_stated = saved_copper.nets_stated();
     }
-    let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
-    saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
+    let layers::Prepared {
+        ids: legend_ids,
+        listed,
+        drawings,
+    } = inventory.prepare(&ids, mapping, &mut out)?;
+    saved_copper.draw(&ids, &legend_ids, &drawings, &rules, &mut out)?;
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
         let before = out.board.copper.clone();
-        mapping::apply(&mut out, &original.board.layers)?;
+        mapping::apply(&mut out, &original.board.layers, &drawings)?;
         // A pour points at its fill by place, so none stays when the mapping changes copper.
         if before != out.board.copper && !out.board.pours.is_empty() {
             let lost = std::mem::take(&mut out.board.pours).len();

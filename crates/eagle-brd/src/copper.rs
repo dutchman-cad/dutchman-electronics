@@ -272,6 +272,7 @@ impl Saved {
         self,
         ids: &[u8],
         legend_ids: &[u8],
+        drawings: &BTreeSet<usize>,
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
@@ -326,6 +327,7 @@ impl Saved {
             &self.elements,
             &self.attributes,
             legend_ids,
+            drawings,
             out,
         )?;
         let mut omitted = BTreeMap::<String, usize>::new();
@@ -921,7 +923,7 @@ impl Saved {
                             "layer".into(),
                             if side == Side::Top { "31" } else { "32" }.into(),
                         );
-                        match super::silk::layer(&attrs, false, ids, out) {
+                        match super::silk::layer(&attrs, false, ids, &BTreeSet::new(), out) {
                             Ok(paste_layer) => {
                                 // A layer map may send the cream layer to another role; the
                                 // opening is then drawn there.

@@ -71,6 +71,23 @@ We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
 is controlled by DRAW_NAMES_VALUES in the reader. Smashed name/value attributes
 use board coordinates; unsmashed placeholders use package coordinates.
 We draw copper text only on stacked layers. Fixed-font text is counted and omitted.
+
+## Other layers
+
+Drawings and texts on Measures (47), Document (48), Reference (49), tDocu, bDocu (51, 52), and
+the layers a user or a program made (numbers above 52) are kept on a layer of the same name:
+tDocu and bDocu as assembly drawings of their side, the others as mechanical layers. A user
+layer whose name starts with a small `t` or `b` before a capital letter (`tArt`, `_bSilk`) has
+that side. Circuit JSON has note layers only for the top and the bottom, so a layer without a
+side is not in that file, with a note.
+
+Each keepout and restrict layer (39 to 43) is left out with a note of its own, which names the
+layer and the count: we do not know what it keeps out, so nothing is checked there. Drawings on
+Milling (46), and on the Dimension layer (20) other than the outline, get a warning, because
+they may cut the board and we cut nothing there. Everything else that is not drawn is counted by
+kind, layer, and reason: the layer, the fixed font, or a shape that we cannot read (among them
+turned rectangles and lines without a width). A text with an empty value, such as the value of a
+part that has none, is not written; one Info note counts them.
 We substitute the repository's Roman Simplex stroke font. Text size and explicit
 stroke ratio are retained; absent ratio uses an unverified 8 percent approximation.
 The nine anchors use the neutral model's text box, so glyph metrics, spin, and
