@@ -35,7 +35,8 @@ We accept at most one board. Straight closed outlines become polygon boards
 (rectangles are four-point polygons), with the thickness of the board. Arcs in an
 outline or cutout become chords with sagitta at most 0.0001 mm and a
 `geometry.approximated` note at the boundary path. Circular and polygon boundary
-holes become cutouts; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
+holes become cutouts, also where they cross the outline, since a cutout removes only board
+that is there; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
 drills become holes. Circular plated through pads, circular through vias,
 SMT pads with circular or rectangular shapes, fixed-width straight traces, polygon copper
 regions without holes, board silkscreen line paths, and named component
@@ -147,7 +148,7 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | --- | --- | --- |
 | Copper region with straight edges and no holes | `pcb_copper_pour` of shape `polygon` | |
 | Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule |
-| Copper region whose contours cross | The contours joined: one pour for each piece of copper, with arcs as chords and `geometry.approximated`, and `target.intent_flattened` | A region with too much to join |
+| Copper region whose contours cross, or with a hole that reaches more than 0.001 mm past the outline or lies wholly on it | The contours joined: one pour for each piece of copper, with arcs as chords and `geometry.approximated`, and `target.intent_flattened` | A region with too much to join |
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |

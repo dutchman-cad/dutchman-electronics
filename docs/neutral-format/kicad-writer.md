@@ -323,12 +323,20 @@ Contours may have circular arcs and circles, with or without holes:
   distance. For a round clearance of radius 1 mm the area changes by less than 0.001 mm2.
   The change grows with the radius.
 
+A board outline is written contour by contour on `Edge.Cuts`. Where a cut-out crosses the
+outline or another cut-out, reaches more than 0.001 mm past the outline, or lies wholly on it,
+the outline and cut-outs are joined in the same way: the lines around the board that is left are
+written, corners closer than 0.001 mm become one (KiCad 10.0.9 calls an outline with a shorter
+segment malformed), contours that meet no other one keep their arcs, and the notes are
+`target.intent_flattened` and, with arcs, `geometry.approximated`.
+
 Contours that are apart are written one by one, as above. Contours that touch, overlap, or lie
 in one another are joined first, so that the copper on the layer is that of the document:
 
 - Holes that overlap or touch become one hole. A hole on or across the outer contour becomes part
-  of the edge. A hole inside a hole takes away nothing more. With a fill rule, the rule decides,
-  and a hole inside a hole can leave an island.
+  of the edge, and the part of it outside takes away nothing. A hole inside a hole takes away
+  nothing more. With a fill rule, the rule decides, and a hole inside a hole can leave an island.
+- Holes that leave no copper leave the region out, with a note.
 - Where holes cut the copper into pieces, each piece is written by itself: one `gr_poly`, one
   zone, or one rule area for each.
 - Only the contours that meet are redrawn, and the others keep their arcs. Arcs of redrawn
