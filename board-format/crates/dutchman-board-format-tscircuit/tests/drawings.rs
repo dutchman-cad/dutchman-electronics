@@ -332,3 +332,19 @@ fn an_area_that_does_not_say_whether_it_is_filled_has_a_note() {
         }
     }
 }
+
+#[test]
+fn a_text_on_a_negative_plane_is_no_copper() {
+    for negative in [false, true] {
+        let (elements, notes) = written(|board| {
+            if negative {
+                board["layers"]["top"]["polarity"] = json!("negative");
+            }
+            board["texts"]["t"] = json!({"layer":"top","text":"A","position":{"x":0,"y":0},
+                "size":1,"anchor":"center"});
+        });
+        let texts = of(&elements, "pcb_copper_text").len();
+        assert_eq!(texts, usize::from(!negative));
+        assert_eq!(noted(&notes, "/boards/b/texts/t"), negative, "{notes:?}");
+    }
+}

@@ -20,6 +20,8 @@ pub(super) const NO_KIND: &str =
     "Circuit JSON cannot hold a drawing on such a layer, so it is left out";
 pub(super) const NO_TEXT_KIND: &str =
     "Circuit JSON cannot hold a text on such a layer, so it is left out";
+pub(super) const NEGATIVE_TEXT: &str = "A text on a negative plane is a gap in its copper, which \
+    Circuit JSON cannot hold, so it is left out";
 pub(super) const NO_SIDE: &str = "Circuit JSON places it on the top or the bottom, and the layer \
     is on neither";
 pub(super) const NOT_DRAWN: &str =

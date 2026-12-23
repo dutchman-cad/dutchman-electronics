@@ -909,6 +909,11 @@ fn text_elements(
             counted.add(&t.layer, drawings::NO_SIDE, &path);
             continue;
         };
+        if on.is_some_and(|l| l.kind == LayerKind::Copper && l.polarity == Some(Polarity::Negative))
+        {
+            counted.add(&t.layer, drawings::NEGATIVE_TEXT, &path);
+            continue;
+        }
         let anchor = match t.anchor {
             Anchor::TopLeft => "top_left",
             Anchor::TopCenter => "top_center",

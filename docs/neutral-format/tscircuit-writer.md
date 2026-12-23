@@ -732,7 +732,7 @@ tracks and copper regions, so they are written as those, once.
 A trace of a part's drawing has the part's `pcb_component_id`. A pour has no such field, so a
 filled shape of a part has a note at its `owner`. Left out, with a note: a drawing with no width
 that is not filled, a curve that is not a line, arc, or circle, and copper on a layer that the file
-cannot name, including a plane with negative polarity, where a drawing is a gap. Stroke styles
+cannot name, including a plane with negative polarity, where a drawing or a text is a gap. Stroke styles
 other than solid get a note, and the copper is written solid.
 
 ## Other drawings
