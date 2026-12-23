@@ -3217,6 +3217,29 @@ def edge_outlines(saved):
     return found
 
 
+def open_edges(outlines, tolerance):
+    """The pieces, at most 1 mm long, of a board's outer edge and cut-outs that stay edges when
+    the cut-outs are joined: not inside or on another cut-out, and a cut-out's inside the outer
+    edge. `outlines` holds the outer edge first."""
+    outer, *holes = outlines
+
+    def near_edge(outline, point):
+        return any(segment_distance(point, a, b) <= tolerance for a, b in outline.chords)
+
+    for i, outline in enumerate(outlines):
+        for a, b in outline.chords:
+            steps = max(1, math.ceil(math.dist(a, b)))
+            for k in range(steps):
+                p, q = ((a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps)
+                        for t in (k, k + 1))
+                middle = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+                if i and (near_edge(outer, middle) or not inside(outer, middle)):
+                    continue
+                if not any(near_edge(hole, middle) or inside(hole, middle)
+                           for j, hole in enumerate(holes, 1) if j != i):
+                    yield p, q
+
+
 def compare_outline(board_id, board, saved, losses):
     """The outline of the board and its cut-outs: every point of each edge in the document
     lies on an edge of the file, the other way around too, and the lengths agree."""
@@ -3224,6 +3247,8 @@ def compare_outline(board_id, board, saved, losses):
     edges = edge_outlines(saved)
     got = [chord for outline in edges for chord in outline.chords]
     want, length, merged = [], 0.0, False
+    # Each region's outer edge and cut-outs, and how far chords of a note may lie from arcs.
+    regions, slack = [], 0.0
     for i, region in enumerate(board.get('boundary', [])):
         path = f'/boards/{board_id}/boundary/{i}'
         outline = neutral_outline(region)
@@ -3232,21 +3257,28 @@ def compare_outline(board_id, board, saved, losses):
             cell.differ(losses, path, f'region {i} of the outline is missing')
             continue
         merged = merged or f'{path}/holes' in losses.paths
+        regions.append([neutral_outline({'outer': loop})
+                        for loop in [region['outer'], *region.get('holes', [])]])
+        slack = max(slack, losses.bounds.get(f'{path}/holes', 0.0),
+                    losses.bounds.get(path, 0.0))
         want += outline.chords
         length += outline.length
     if not want:
         cell.wrong += ['an edge that the document does not have'] if got and not cell.noted else []
         return cell
-    # Cut-outs that the writer merged have other edges, and its note says so.
-    found = cell.noted if merged else cell.wrong
-    tolerance = TOLERANCE + CHORD_PAIR
+    tolerance = TOLERANCE + CHORD_PAIR + slack
     for chords, others, word in ((want, got, 'missing'), (got, want, 'extra')):
-        point = off_edges(chords, others, tolerance)
+        if merged and word == 'missing':
+            # Cut-outs that cross each other or the edge lose the pieces inside one another.
+            chords = [piece for outlines in regions for piece in open_edges(outlines, tolerance)]
+        point = chords and off_edges(chords, others, tolerance)
         if point:
-            found.append(f'the edge at {where(*point)} is {word}')
+            cell.wrong.append(f'the edge at {where(*point)} is {word}')
     written = sum(outline.length for outline in edges)
-    if not found and abs(written - length) > TOLERANCE * len(edges) + ROUNDING:
-        found.append(f'edges of {written:.3f} mm, expected {length:.3f} mm')
+    if merged:
+        cell.noted.append('cut-outs are joined')
+    elif not cell.wrong and abs(written - length) > TOLERANCE * len(edges) + ROUNDING:
+        cell.wrong.append(f'edges of {written:.3f} mm, expected {length:.3f} mm')
     return cell
 
 

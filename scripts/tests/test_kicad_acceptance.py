@@ -2336,5 +2336,33 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
 
 
+class SharperTests(unittest.TestCase):
+    """What a note on a whole object, or no comparison at all, once let pass."""
+
+    def outline(self, written):
+        def square(x0, y0, x1, y1):
+            corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+
+        data = {**board(), 'boundary': [{'outer': square(0, 0, 100, 80), 'holes': [
+            square(10, 10, 30, 30), square(20, 20, 40, 40)]}]}
+        text = ' '.join(
+            f'(gr_line (start {a} {-b}) (end {c} {-d}) (layer "Edge.Cuts"))'
+            for loop in written for (a, b), (c, d) in zip(loop, loop[1:] + loop[:1]))
+        noted = check.Losses([{'code': 'target.intent_flattened',
+                               'paths': ['/boards/b/boundary/0/holes']}])
+        return check.compare_outline('b', data, check.parse_board(f'(kicad_pcb {text})'),
+                                     noted).result()
+
+    def test_joined_cut_outs_excuse_no_other_outer_edge(self):
+        outer = [(0, 0), (100, 0), (100, 80), (0, 80)]
+        joined = [(10, 10), (30, 10), (30, 20), (40, 20), (40, 40), (20, 40), (20, 30), (10, 30)]
+        self.assertEqual(self.outline([outer, joined])['result'], 'noted')
+        smaller = [(0, 0), (60, 0), (60, 40), (0, 40)]
+        self.assertEqual(self.outline([smaller, joined])['result'], 'wrong')
+        # Nor a cut-out that is gone.
+        self.assertEqual(self.outline([outer])['result'], 'wrong')
+
+
 if __name__ == '__main__':
     unittest.main()
