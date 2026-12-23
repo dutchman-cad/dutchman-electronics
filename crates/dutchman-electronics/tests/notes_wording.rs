@@ -30,7 +30,6 @@ const CC0: &str = "Original test board made for Dutchman Electronics. Released u
 // merely being added to the inventory. Braced fields stand for input values.
 const ALTIUM_EXCEPTIONS: &[&str] = &[
     "/Regions6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read",
-    "/Regions6/Data: {unreadable} region(s) could not be read",
     "/Texts6/Data: unknown record type {kind:#04x} at byte {at}; designators after  it were not read",
     "{count} {what} on plane layer {layer} are not drawn: on a plane they  mark where copper is left out (the pull-back from the board edge, split  lines), which its split-plane regions already show",
     "/Pads6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read",
@@ -88,7 +87,6 @@ const ALTIUM_EXCEPTIONS: &[&str] = &[
     "{partial} via(s) name a layer that is not a copper layer of the stack; read as  running through the whole board",
     "{poured} copper region(s) are the copper of a polygon pour",
     "{unresolved_nets} region(s) have a net or polygon reference that could not be  resolved; read without a net",
-    "/EmbeddedFonts6/Data could not be read ({why}); no embedded font was read",
     "and {more} more TrueType font(s) that the board does not embed",
     "{unused} embedded font(s) that no text uses were not handed over",
     "the file's allocation table marked {repaired} sector(s) past its end as in  use; they were treated as free (the file was written by a program other  than Altium?)",

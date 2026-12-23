@@ -190,7 +190,7 @@ use board_model::{
 
 pub(crate) mod layer_list;
 
-use crate::board::{OtherRegion, Properties};
+use crate::board::{OtherRegion, Properties, UnreadRegion, UnreadRegions};
 use crate::components::{Components, NameCopies};
 use crate::keepouts::{self, Area};
 use crate::layer_number::{self, INTERNAL_PLANES, MULTI_LAYER};
@@ -2487,6 +2487,71 @@ pub(crate) fn regions(
         });
     }
     items
+}
+
+/// The most characters of a net's name shown for an unreadable region.
+const MAX_SHOWN_NET: usize = 100;
+
+/// A Dropped note for the regions whose outline could not be read, with the layer, the net, and
+/// the place in the stream of the first ones: this copper is missing from the board.
+pub(crate) fn note_unread_regions(
+    unread: &UnreadRegions,
+    layers: &CopperLayers,
+    notes: &mut Vec<Note>,
+) {
+    if unread.count == 0 {
+        return;
+    }
+    let mut named: Vec<String> = unread
+        .first
+        .iter()
+        .map(|region| {
+            format!(
+                "region {} ({}{}, {}, byte {}) {}",
+                region.record,
+                layers.name(region.layer),
+                if region.keepout { ", a keepout" } else { "" },
+                unread_net(region, layers),
+                region.at,
+                region.why
+            )
+        })
+        .collect();
+    let more = unread.count.saturating_sub(unread.first.len());
+    if more > 0 {
+        named.push(format!("{more} more"));
+    }
+    notes.push(Note {
+        severity: Severity::Dropped,
+        message: format!(
+            "/Regions6/Data: {} region(s) could not be read and are omitted: {}",
+            unread.count,
+            named.join("; ")
+        ),
+    });
+}
+
+/// The net of an unreadable region in words, found as [`regions`] finds it: its own, or its
+/// polygon's.
+fn unread_net(region: &UnreadRegion, layers: &CopperLayers) -> String {
+    let net = if let Some(index) = region.net_index {
+        layers.net_name(usize::from(index)).map(Some).ok_or(())
+    } else if let Some(index) = region.polygon_index {
+        match layers.polygon_nets.get(usize::from(index)) {
+            Some(Ok(net)) => Ok(net.as_deref()),
+            _ => Err(()),
+        }
+    } else {
+        Ok(None)
+    };
+    match net {
+        Ok(Some(name)) if !name.is_empty() => {
+            let shown: String = name.chars().take(MAX_SHOWN_NET).collect();
+            format!("net {shown:?}")
+        }
+        Ok(None) => "no net".to_string(),
+        Ok(Some(_)) | Err(()) => "a net that the file does not name".to_string(),
+    }
 }
 
 /// Resolves a polygon's documented `NET` index, distinguishing no net from a broken reference.
