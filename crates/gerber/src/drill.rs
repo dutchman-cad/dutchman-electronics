@@ -60,6 +60,8 @@ pub(crate) enum PlatingSource {
 pub(crate) struct DrillFile {
     /// The fields of `TF.FileFunction`, when the file has one.
     pub function: Option<Vec<String>>,
+    /// `TF.ProjectId`, whole: XNC attributes follow the Gerber ones (XNC section 4).
+    pub project: Option<String>,
     /// `Some(true)` plated, `Some(false)` not, from a `;TYPE=` comment.
     pub type_comment: Option<bool>,
     pub holes: Vec<DrillHole>,
@@ -306,6 +308,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             if let Some((name, values)) = parse_attribute(line) {
                 if name == "TF.FileFunction" {
                     out.function = Some(values);
+                } else if name == "TF.ProjectId" {
+                    out.project = Some(values.join(","));
                 } else if name == "TA.AperFunction" {
                     aperture_plating = values.first().and_then(|v| match v.as_str() {
                         "Plated" => Some(true),

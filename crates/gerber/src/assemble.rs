@@ -191,6 +191,50 @@ fn another_board(mine: Option<&String>, theirs: Option<&String>) -> bool {
     mine.zip(theirs).is_some_and(|(m, t)| m.trim() != t.trim())
 }
 
+/// The part of `name` that says which board it belongs to, when it shares one with `other`: the
+/// text both start with, in any case, as far as it ends at a separator in both (`board-` of
+/// `board-PTH.drl` and `board-F_Cu.gtl`, nothing of `plated.drl` and `power.gtl`).
+fn shared_name(name: &str, other: &str) -> usize {
+    let separator = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let same = |(a, b): &(char, char)| a.to_lowercase().eq(b.to_lowercase());
+    let pairs: Vec<(char, char)> = name.chars().zip(other.chars()).take_while(same).collect();
+    let next = |s: &str| s.chars().nth(pairs.len());
+    if separator(next(name)) && separator(next(other)) {
+        return pairs.len();
+    }
+    pairs
+        .iter()
+        .rposition(|(c, _)| !c.is_alphanumeric())
+        .map_or(0, |i| i.saturating_add(1))
+}
+
+/// The name part that all of a board's files share, 0 for a single file: that tells nothing.
+fn common_name<'a>(mut names: impl Iterator<Item = &'a str>) -> usize {
+    let Some(first) = names.next() else {
+        return 0;
+    };
+    names.map(|n| shared_name(first, n)).min().unwrap_or(0)
+}
+
+/// Whose drill file `name` is, by the names of this board's and the other boards' layer files:
+/// `Some(true)` this board's, `Some(false)` another's, `None` when the names do not say.
+fn drill_board_by_name(name: &str, mine: &[&str], others: &[String]) -> Option<bool> {
+    let shared = |n: &str| shared_name(name, n);
+    let own = mine.iter().map(|n| shared(n)).max().unwrap_or(0);
+    let other = others.iter().map(|n| shared(n)).max().unwrap_or(0);
+    if own != other {
+        return Some(own > other);
+    }
+    if own == 0 {
+        return None;
+    }
+    // `board-PTH.drl` beside `board-` and `board-v2-` files: it carries the first one's name
+    // whole, and only a part of the second one's.
+    let own_whole = common_name(mine.iter().copied()) == own;
+    let other_whole = common_name(others.iter().map(String::as_str)) == own;
+    (own_whole != other_whole).then_some(own_whole)
+}
+
 enum Kind {
     Layer(Box<LayerFile>),
     Drill(DrillFile),
@@ -435,6 +479,52 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             }
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
         }
+    }
+    // A drill file is this board's when it or the job file says so. Beside another board's files,
+    // its name has to tell (`board-PTH.drl` beside `board-F_Cu.gtl`).
+    let mut other_drills: Vec<String> = Vec::new();
+    let mut unsure_drills: Vec<String> = Vec::new();
+    let mine: Vec<&str> = by_role.values().map(|(_, name, _)| *name).collect();
+    drills.retain(|(name, file)| {
+        if another_board(entry_project.as_ref(), file.project.as_ref()) {
+            other_boards.push(name.to_string());
+            return false;
+        }
+        let stated = entry_project.is_some() && file.project.is_some();
+        if stated || job_function(name).is_some() || other_boards.is_empty() {
+            return true;
+        }
+        match drill_board_by_name(name, &mine, &other_boards) {
+            Some(true) => true,
+            Some(false) => {
+                other_drills.push(name.to_string());
+                false
+            }
+            None => {
+                unsure_drills.push(name.to_string());
+                true
+            }
+        }
+    });
+    if !other_drills.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "omitted as drill files of another board (they are named like its layer files, \
+                 which state another .ProjectId): {}",
+                names(&other_drills)
+            ),
+        );
+    }
+    if !unsure_drills.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "the folder also holds another board's files, and nothing says which board these \
+                 drill files are for, so their holes were read into this one: {}",
+                names(&unsure_drills)
+            ),
+        );
     }
     let has_copper = by_role
         .values()

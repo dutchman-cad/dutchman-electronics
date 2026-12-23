@@ -2046,3 +2046,89 @@ fn a_stack_up_with_a_copper_entry_without_thickness_is_not_complete() {
     assert!(out.board.stack.is_none());
     assert!(has_note(&out, Severity::Info, "with no complete stack-up"));
 }
+
+// Original hand-written CC0 text: two boards in one folder, each with its own drill file. XNC
+// drill files that state no .ProjectId are told apart by their names.
+#[test]
+fn another_boards_drill_file_is_not_drilled_into_this_one() {
+    let layer = |board: &str, name: &str| {
+        let function = if name.ends_with("gm1") {
+            "Profile,NP"
+        } else {
+            "Copper,L1,Top"
+        };
+        SetFile {
+            name: name.into(),
+            bytes: format!(
+                "%TF.ProjectId,{board},1,x*%\n%TF.FileFunction,{function}*%\n%FSLAX46Y46*%\n\
+                 %MOMM*%\n%ADD10C,1*%\nD10*\nX5000000Y5000000D03*\nM02*\n"
+            )
+            .into_bytes(),
+        }
+    };
+    let drill = |name: &str, x: u32, more: &str| {
+        SetFile {
+        name: name.into(),
+        bytes: format!(
+            "M48\n; #@! TF.FileFunction,Plated,1,1,PTH\n{more}METRIC\nT1C1.0\n%\nT1\nX{x}.0Y9.0\nM30\n"
+        )
+        .into_bytes(),
+    }
+    };
+    let holes = |entry: &str, files: &[SetFile]| {
+        let out = read_files("two boards", entry, files.to_vec());
+        let mut x: Vec<f64> = out
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::PolygonPad {
+                    at, hole: Some(_), ..
+                } => Some(at.x),
+                _ => None,
+            })
+            .collect();
+        x.sort_by(f64::total_cmp);
+        (x, out)
+    };
+    // One board's name starts with the other's.
+    let files = [
+        layer("a", "board-F_Cu.gtl"),
+        layer("a", "board-Edge_Cuts.gm1"),
+        layer("b", "board-v2-F_Cu.gtl"),
+        layer("b", "board-v2-Edge_Cuts.gm1"),
+        drill("board-PTH.drl", 10, ""),
+        drill("board-v2-PTH.drl", 30, ""),
+    ];
+    for (entry, x, other) in [
+        ("board-F_Cu.gtl", 10.0, "board-v2-PTH.drl"),
+        ("board-v2-F_Cu.gtl", 30.0, "board-PTH.drl"),
+    ] {
+        let (found, out) = holes(entry, &files);
+        assert_eq!(found, [x], "{entry}");
+        assert!(out.notes.iter().any(|n| n.severity == Severity::Warning
+            && n.message
+                .starts_with("omitted as drill files of another board")
+            && n.message.ends_with(&format!(": {other}"))));
+    }
+    // A name that tells nothing: the holes stay, and a note says what is not known.
+    let mut files = vec![
+        layer("a", "one-F_Cu.gtl"),
+        layer("b", "power-F_Cu.gtl"),
+        drill("plated.drl", 10, ""),
+    ];
+    let (found, out) = holes("one-F_Cu.gtl", &files);
+    assert_eq!(found, [10.0]);
+    let says = "nothing says which board these drill files are for";
+    assert!(has_note(&out, Severity::Warning, says));
+    // The file's own .ProjectId decides, whatever its name.
+    files[2] = drill("plated.drl", 10, "; #@! TF.ProjectId,b,1,x\n");
+    let (found, out) = holes("one-F_Cu.gtl", &files);
+    assert!(found.is_empty() && !has_note(&out, Severity::Warning, says));
+    assert!(has_note(&out, Severity::Info, "power-F_Cu.gtl, plated.drl"));
+    // A folder with one board's files needs no such name.
+    let alone = [layer("a", "one-F_Cu.gtl"), drill("plated.drl", 10, "")];
+    let (found, out) = holes("one-F_Cu.gtl", &alone);
+    assert_eq!(found, [10.0]);
+    assert!(!has_note(&out, Severity::Warning, says));
+}
