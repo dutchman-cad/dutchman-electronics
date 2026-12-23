@@ -28,7 +28,7 @@ from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Sha
                               source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
-           'paste', 'parts', 'mask', 'connections')
+           'paste', 'parts', 'mask', 'connections', 'keepouts')
 # The layers whose drawings are not silkscreen, and the elements that hold them.
 SHEETS = ('courtyard', 'fabrication', 'mechanical')
 ELEMENTS = {'courtyard': 'pcb_courtyard_', 'fabrication': 'pcb_fabrication_note_',
@@ -1367,7 +1367,8 @@ def written_parts(elements):
             continue
         source = sources.get(e.get('source_component_id'), {})
         ftype = source.get('ftype', 'simple_chip')
-        field = {'simple_resistor': 'resistance', 'simple_capacitor': 'capacitance'}.get(ftype)
+        field = {'simple_resistor': 'resistance', 'simple_capacitor': 'capacitance',
+                 'simple_inductor': 'inductance'}.get(ftype)
         parts.append({'ref': source.get('name', ''),
                       'at': xy(e['center']) if e.get('center') else None, 'side': e.get('layer'),
                       'fitted': None if e.get('do_not_place') is None else not e['do_not_place'],
@@ -2819,6 +2820,90 @@ def compare_connections(document, elements, notes):
     return cell
 
 
+# --- Keepouts -------------------------------------------------------------------------------
+
+def keepout_flags(item):
+    """`allow_traces` and `allow_placements` of a keepout of the document, or None when the
+    fields of `pcb_keepout.ts` cannot hold its rules: it always keeps out vias and poured
+    copper, and parts only with their pads."""
+    affects = set(item['affects'])
+    if (item['restriction'] != 'prohibit' or not {'via', 'pour'} <= affects
+            or ('pad' in affects) != ('component' in affects)):
+        return None
+    return 'track' not in affects, 'component' not in affects
+
+
+def keepout_names(board):
+    """Circuit JSON's name of each copper layer of a document that has one."""
+    copper = {i: layer.get('side') for i, layer in board['layers'].items()
+              if layer['kind'] == 'copper'}
+    strata = (board.get('stackup') or {}).get('strata', [])
+    names = layer_names([s['layer'] for s in strata if s.get('layer') in copper])
+    names = {i: name for i, name in names.items()
+             if name in ('top', 'bottom', *(f'inner{n}' for n in range(1, 9)))}
+    names.update({i: side for i, side in copper.items() if side in ('top', 'bottom')})
+    return copper, names
+
+
+def keepout_contour(e):
+    """The area of a `pcb_keepout`, or None for a shape that states none."""
+    if e['shape'] == 'rect':
+        return drawing(box(*xy(e['center']), e['width'], e['height']))[0]
+    if e['shape'] == 'circle':
+        return drawing(circle(*xy(e['center']), 2 * e['radius']))[0]
+    return None
+
+
+def compare_keepouts(document, elements, notes):
+    """Each keepout of the document is in the file with its areas, layers, and rules, or a note
+    says that it is not. A keepout that the file adds, or one with other rules, is wrong."""
+    cell = Cell()
+    if document is None:
+        return cell
+    board_id, board = the_board(document)
+    copper, names = keepout_names(board)
+    left = [e for e in elements if e['type'] == 'pcb_keepout']
+    for keepout_id, item in board.get('keepouts', {}).items():
+        key = f'/boards/{board_id}/keepouts/{keepout_id}'
+        flags = keepout_flags(item)
+        ids = item.get('layers') or list(copper)
+        layers = {names[i] for i in ids if i in names}
+        unnamed = any(i not in names for i in ids)
+        for region in item['regions']:
+            cell.compared += 1
+            label = f'keepout {keepout_id}'
+            try:
+                area = None if region.get('holes') else curve_points(region['outer'])
+            except ParseError:
+                area = None
+            found = []
+            if area and flags is not None:
+                for e in left:
+                    written = keepout_contour(e)
+                    if written and same_shape([area], [written]):
+                        found.append(e)
+            if not found:
+                cell.differ(notes.left_out(key, ''), f'{label}: missing')
+                continue
+            read = next((e for e in found if set(e['layers']) == layers
+                         and (bool(e.get('allow_traces')),
+                              bool(e.get('allow_placements'))) == flags), found[0])
+            left.remove(read)
+            got = bool(read.get('allow_traces')), bool(read.get('allow_placements'))
+            if got != flags or read.get('warning_only') or read.get('excluded_pcb_component_ids'):
+                cell.differ(False, f'{label}: other rules than the source')
+            if set(read['layers']) != layers:
+                cell.differ(False, f'{label}: on {sorted(read["layers"])}, expected '
+                                   f'{sorted(layers)}')
+            elif unnamed:
+                cell.differ(notes.on(key, '/layers'), f'{label}: not on all of its layers')
+    for e in left:
+        written = keepout_contour(e)
+        at = where(*center([written])) if written else 'an unknown place'
+        cell.differ(False, f'keepout at {at}: not in the source')
+    return cell
+
+
 # --- Running --------------------------------------------------------------------------------
 
 def load(path):
@@ -2827,6 +2912,7 @@ def load(path):
 
 # The unit and the prefixes, as powers of ten, of each typed part.
 QUANTITIES = {
+    'simple_inductor': ('H', {'p': -12, 'n': -9, 'u': -6, '\u00b5': -6, '\u03bc': -6, 'm': -3}),
     'simple_resistor': ('(?:\u03a9|\u2126|ohm)?', {'m': -3, 'k': 3, 'M': 6, 'G': 9}),
     'simple_capacitor': ('F', {'p': -12, 'n': -9, 'u': -6, '\u00b5': -6, '\u03bc': -6, 'm': -3}),
 }
@@ -2914,7 +3000,8 @@ def compare(source, elements, notes):
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
     document = source.get('document')
-    for name, column in (('mask', compare_mask), ('connections', compare_connections)):
+    for name, column in (('mask', compare_mask), ('connections', compare_connections),
+                         ('keepouts', compare_keepouts)):
         cells[name] = column(document, elements, notes) if document else Cell()
     return {name: cell.result() for name, cell in cells.items()}
 

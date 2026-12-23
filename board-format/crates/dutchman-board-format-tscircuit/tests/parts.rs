@@ -89,6 +89,20 @@ fn named(name: &str) -> Value {
 }
 
 #[test]
+fn an_inductor_keeps_its_value_in_henries() {
+    let out = written(Some("simple_inductor"), "10uH", "ind0603", |_| {});
+    assert_eq!(out.part()["ftype"], "simple_inductor");
+    let henries = out.part()["inductance"].as_f64().unwrap();
+    assert!((henries - 1e-5).abs() < 1e-12, "{henries}");
+    assert_eq!(out.part()["display_inductance"], "10uH");
+    assert!(!out.lost(KIND));
+    // Without the unit, we do not know what the number counts.
+    let out = written(Some("simple_inductor"), "10u", "ind0603", |_| {});
+    assert_eq!(out.part()["ftype"], "simple_chip");
+    assert!(out.lost(KIND));
+}
+
+#[test]
 fn a_resistor_keeps_its_value_and_footprint_name() {
     let out = written(Some("simple_resistor"), "10k\u{3a9}", "res0603", |_| {});
     assert_eq!(out.part()["ftype"], "simple_resistor");

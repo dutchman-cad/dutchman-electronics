@@ -219,7 +219,7 @@ field is fitted. The tests write `k10-dnp`, where only R2 is not fitted, and rea
 
 The fields come from the vendored `src/source/base/source_component_base.ts`,
 `src/source/source_simple_resistor.ts`, `src/source/source_simple_capacitor.ts`,
-`src/common/kicadFootprintMetadata.ts`, and `src/cad/cad_component.ts`.
+`src/source/source_simple_inductor.ts`, `src/common/kicadFootprintMetadata.ts`, and `src/cad/cad_component.ts`.
 
 | Neutral content | Circuit JSON output | Definition |
 | --- | --- | --- |
@@ -227,6 +227,7 @@ The fields come from the vendored `src/source/base/source_component_base.ts`,
 | Property `manufacturer_part_number` | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
 | Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value also in `display_resistance` | Resistor lines 11 and 12, `resistance,` and `display_resistance: z.string().optional(),` |
 | Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value also in `display_capacitance` | Capacitor lines 11 and 13, `capacitance,` and `display_capacitance: z.string().optional(),` |
+| Property `source_kind` of `simple_inductor`, and a value that is an inductance | That `ftype`, with `inductance` in henries and the value also in `display_inductance` | Inductor, `inductance,` and `display_inductance: z.string().optional(),` |
 | Footprint name of any part | `metadata.kicad_footprint.footprintName` of its `pcb_component`, the text unchanged | PCB component line 89, `kicad_footprint: kicadFootprintMetadata.optional(),` and footprint metadata, `footprintName: z.string().optional(),` |
 | Footprint name of a part that has a `source_kind` | A `cad_component` with the name in `footprinter_string` | CAD component line 35, `footprinter_string: z.string().optional(),` |
 
@@ -238,8 +239,8 @@ degrees about Y.
 
 We never guess a kind from a designator, and we write a part number only where the document
 states one under that name. A typed value must be a quantity from end to end: digits with at most
-one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, and a capacitance
-must end in `F`. A value over 32 bytes is not read as a quantity. Every other part stays a
+one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, a capacitance
+must end in `F`, and an inductance in `H`. A value over 32 bytes is not read as a quantity. Every other part stays a
 `simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.
 
 The footprint name is the source's name, as our KiCad writer also writes it. The field is
@@ -608,6 +609,7 @@ in the neutral document. The fields of the vendored `src/pcb/pcb_board.ts` hold 
 | Solder mask color | `solder_mask_color`, as `#rrggbb` or `#rrggbbaa`, or as the source's word when it states no red, green, and blue | Line 60, `solder_mask_color: z.string().optional(),` |
 | Silkscreen color | `silkscreen_color`, written the same way | Line 61, `silkscreen_color: z.string().optional(),` |
 | Material of the substrate: FR-4, FR-1, or flex, when every dielectric sheet that states a material states that one | `material` | Line 59, `material: z.enum(["fr4", "fr1", "flex"]).default("fr4"),` |
+| Every via of the board is plugged | `default_via_plugged` set to true | `default_via_plugged: z.boolean().optional(),` |
 | Preferred width of the only track width rule for every object that states one | `default_nominal_trace_width` | Line 29, `default_nominal_trace_width: length` |
 
 The format has one color for both sides. We write the top's, or else the bottom's, and a side
@@ -649,6 +651,46 @@ says so.
 are written whole and have no note, and objects with one real loss that keep theirs. `crates/dutchman-electronics/tests/neutral_tscircuit_notes.rs` writes our own Altium
 boards and reads tenting, margins, rounded corners, turned slots, and a bare hole back within
 0.001 mm.
+
+## Keepouts
+
+The element comes from the vendored `src/pcb/pcb_keepout.ts`. A `pcb_keepout` keeps out tracks,
+vias, poured copper, and parts with their pads. `allow_traces` lets tracks in, and
+`allow_placements` lets parts, their pads, and plated holes in. Both say that "copper pours remain
+excluded", and no field lets vias in. That vias are kept out is what our reader takes the element
+to mean; the definitions name routing and copper, not vias.
+
+| Keepout of the document | What we write |
+|---|---|
+| Prohibits vias and poured copper, and pads and parts both or neither; each area is exactly one circle or one upright rectangle without holes | One `pcb_keepout` of shape `circle` or `rect` for each area. `layers` has its copper layers, all of them when it names no layer. `allow_traces` is true when it does not keep out tracks, and `allow_placements` when it keeps out neither pads nor parts. A name becomes `description` |
+| Other rules, such as only poured copper, or pads without parts, or a rule area that allows | Nothing, with a note that names the rules |
+| Any other shape, a turned rectangle, or an area with holes | Nothing, with a note. The definitions do not say whether an `outline` keepout is the area inside or its stroked line |
+| A layer that the file cannot name | The keepout on its other layers, with a note at `layers`; nothing, with a note, when no layer is left |
+| Rule overrides inside the area | A note at `rule_overrides` |
+
+We never write a keepout that keeps out more or less than the source, and never only some of its
+areas. The document holds no Altium keepout, because we do not read what one keeps out: see
+[the KiCad writer](kicad-writer.md#copper-regions-zones-and-keepouts). Our Eagle and Fusion reader
+reads no keepouts.
+
+Tests: `board-format/crates/dutchman-board-format-tscircuit/tests/keepouts.rs`, and
+`crates/dutchman-electronics/tests/neutral_tscircuit_keepouts.rs`, which reads the keepouts back.
+The same file checks that a KiCad zone and an Eagle pour reach the file as their saved copper, once,
+with their net and holes.
+
+## What the file does not hold
+
+The document holds these, and we write no element or field for them. Each has a note.
+
+| Neutral content | Why |
+|---|---|
+| Plugging of single vias, filling, and capping | `pcb_via.ts` has no field. `default_via_plugged` of `pcb_board.ts` is true only when every via of the board is plugged |
+| Netclasses, and clearance, hole, and via size rules | A class or rule value may be a default or a limit, and no vendored field says the same. `pcb_board.ts` takes its other limits from `manufacturing_drc_properties`, which is not vendored |
+| Tracks of changing width | The wire points of `pcb_trace.ts` have `start_width`, `end_width`, and `width_interpolation_mode`; we have not established how our width stations map to them |
+| Keepouts, drawings, and texts that a footprint holds | Not written yet. Our conversions put these on the board |
+| Courtyard texts, areas with holes, splines, and ellipses | No element: see [Other drawings](#other-drawings) |
+| Height of a part, and a part's 3D models | No field takes a height, and we write no model |
+| Variants, free properties, and groups | No vendored element for them |
 
 ## Other drawings
 
