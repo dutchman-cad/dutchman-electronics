@@ -587,6 +587,7 @@ tokens with the saved file.
 | Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known. A margin that the pad inherits is written as its own, with one counted note for each face |
 | Drawn mask opening | A filled `fp_poly` or `fp_circle` on the mask layer in the footprint, with a `target.intent_flattened` note |
 | Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known |
+| Paste on a pad with a hole | The same, for each side that states it (pin in paste). The pad has one margin, so a side with another one is left out, with a note |
 | Unknown | No layer is named, and a note at `mask/top`, `mask/bottom`, or `paste` says so. KiCad then shows the pad covered, or without paste |
 
 `k10-mask-shapes` shows the filled polygon in a flipped footprint, and every pad of our boards
@@ -626,7 +627,8 @@ These stay outside the envelope, each with a note:
 - Mask and paste of a pad without a hole on a face where it has no copper.
 - Different mask margins on the two sides of one pad: KiCad has one value, so we write none, and
   the pad gets 0 mm.
-- Margin ratios, paste shapes other than the copper, and paste on pads with a hole.
+- Margin ratios, and paste shapes other than the copper. On a pad with a hole, also paste where the
+  pad is written with a simpler shape than its copper.
 
 The tests read each shape back on the top and the bottom, turned by 0, 90, and 30 degrees, and
 compare edge points, area, hole, and mask opening within 0.001 mm (0.001 mm2 for areas). Others

@@ -334,6 +334,14 @@ The Altium reader says how much paste a pad gets when the pad has no hole and ha
 write it on the paste layer of that face. When the board lists no paste layer, we add `paste-Top` and
 `paste-Bottom`.
 
+The KiCad reader says it for each paste layer a pad names, so also for a pad with a hole (pin in
+paste), on either side or both. A surface pad that does not name the paste layer of its side gets no
+paste. The expansion is the pad's `solder_paste_margin`, else its footprint's, else the setup's
+`pad_to_paste_clearance`, which counts as the board's rule. KiCad 10.0.9, run as a program, plotted
+paste layers in this order of precedence from copies of `k10-one-thru-hole-pads` with these tokens
+added. A nonzero margin ratio leaves the paste unknown, with a note. With a layer mapping, a pad
+that the mapping leaves as it is keeps its paste, and a note counts the pads whose paste is omitted.
+
 | Source | Neutral padstack |
 |---|---|
 | The board's paste rule | `margins` on the paste layer, with `inherited_from` set to `board_rule` |
@@ -348,7 +356,7 @@ The numbers come from our Altium boards. On `paste`, the rule is -0.05, one pad 
 no paste. On `all-features`, the paste files that Altium wrote have an opening for each of the 107
 pads without a hole, the size of its copper, and none for the 17 pads with one. Three cases stay
 unknown, because no board shows them: a paste rule for some objects only, a pad on all copper layers
-without a hole, and a pad with a hole and paste of its own. We list the
+without a hole, and an Altium pad with a hole and paste of its own, which a note counts. We list the
 [boards they need](../altium-design-rules.md#test-boards-needed).
 
 ## Drawn pad copper

@@ -22,7 +22,7 @@ mod mask_opening;
 mod pad_mapping;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
-pub use pad_mapping::{map_pad_roles, map_pad_roles_with_unplaced};
+pub use pad_mapping::{map_pad_roles, map_pad_roles_tracked, map_pad_roles_with_unplaced};
 
 /// Resource checks for untrusted serialized input.
 pub mod input_limits;
@@ -1324,6 +1324,12 @@ pub struct Board {
     /// does not say, or the reader does not know. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub pad_paste: std::collections::BTreeMap<usize, PadPaste>,
+    /// The solder paste on pads with a hole (pin in paste), by index into `copper`: what the file
+    /// says of the top, then of the bottom. The opening is that face's copper with the expansion.
+    /// A face that is `None`, or a pad that is not in it, gets paste or not: the file does not
+    /// say, or the reader does not know. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub hole_paste: std::collections::BTreeMap<usize, [Option<PadPaste>; 2]>,
     /// The designed pours whose saved copper is all in `copper`. A reader that does not know a
     /// pour whole leaves it out, so this may hold some pours of a board and not others. It is not
     /// written to JSON.

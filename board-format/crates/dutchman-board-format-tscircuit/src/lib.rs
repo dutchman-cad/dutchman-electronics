@@ -407,6 +407,7 @@ fn pads<'a>(
                     (&on_board, bottom),
                     (path.as_str(), &mut *notes),
                     (&mut *growth, &mut *work),
+                    None,
                 )?;
                 for (piece, mut e) in written.elements.into_iter().enumerate() {
                     // Every piece has the mask and paste of its face. The first one says what of
@@ -534,7 +535,10 @@ fn pads<'a>(
         let before = notes.len();
         // The mask openings have their own notes, from `mask::openings`.
         let unmasked = mask::without_openings(copper.board, &p.padstack);
-        let mut held = unmasked.as_ref().unwrap_or(&p.padstack).clone();
+        let masked = unmasked.as_ref().unwrap_or(&p.padstack);
+        // The paste openings have their own notes, from `paste::holed`.
+        let unpasted = paste::without_openings(copper.board, masked);
+        let mut held = unpasted.as_ref().unwrap_or(masked).clone();
         // The surface pads hold these.
         held.layers.retain(|lid, _| !written.over.contains(lid));
         copper.unheld(&held, &written.shape, &layers, bottom, &path, notes);
@@ -615,6 +619,15 @@ fn pads<'a>(
             }
         }
         surface::stacked(faces.len(), &path, notes);
+        paste::holed(
+            copper.board,
+            &p.padstack,
+            (&on_board, angle, bottom),
+            (&element, owner),
+            (path.as_str(), &mut *notes),
+            (&mut *growth, &mut *work),
+            out,
+        )?;
         tally.ring(copper, &p.padstack, &path);
         extras(&serialized(p), &kept, &path, notes);
         extras(

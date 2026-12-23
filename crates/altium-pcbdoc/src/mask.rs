@@ -98,6 +98,30 @@ pub(crate) fn pad_paste(
     notes: &mut Vec<Note>,
 ) -> Result<BTreeMap<usize, PadPaste>, String> {
     let (rule, _) = board_wide(rules, "PasteMaskExpansion")?;
+    // No board of ours shows what paste Altium makes on a pad with a hole that has a setting of
+    // its own.
+    let drilled = stated
+        .iter()
+        .filter(|(i, paste)| {
+            matches!(paste, PadPaste::Own(_))
+                && matches!(
+                    copper.get(**i),
+                    Some(
+                        CopperItem::Pad { hole: Some(_), .. }
+                            | CopperItem::PolygonPad { hole: Some(_), .. }
+                    )
+                )
+        })
+        .count();
+    if drilled > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{drilled} pad(s) with a hole have a solder paste expansion of their own; their \
+                 paste was omitted, as whether they get any (pin in paste) is unknown"
+            ),
+        });
+    }
     let on_one_face = |i: &usize| match copper.get(*i) {
         Some(
             CopperItem::Pad {
@@ -227,6 +251,12 @@ mod tests {
             })
             .collect();
         assert_eq!(counts, ["1", "2"]);
+        // The drilled pad with a value of its own is named each time.
+        let drilled = notes.iter().filter(|n| {
+            n.message
+                .starts_with("1 pad(s) with a hole have a solder paste")
+        });
+        assert_eq!(drilled.count(), 2);
         Ok(())
     }
 

@@ -1,8 +1,8 @@
-//! The solder paste of a surface pad, from the vendored `pcb_solder_paste.ts`. Paste is a margin
+//! The solder paste of a pad, from the vendored `pcb_solder_paste.ts`. Paste is a margin
 //! around the copper, or an opening of its own shape. A margin moves every edge of the pad by its
 //! length: a rounded corner's radius changes by the margin, and a sharp corner stays sharp.
 use super::growth::Growth;
-use super::surface::Face;
+use super::surface::{self, Face};
 use super::{corners, loss, one_turn, pieces, polygon, shapes, SAME_POINT};
 use dutchman_board_core::{Note, Refusal, WorkMeter};
 use dutchman_board_model::*;
@@ -54,6 +54,108 @@ impl Paste {
     }
 }
 
+/// Whether this layer is the paste of the top or the bottom.
+fn outer_paste(board: &Board, id: &str) -> bool {
+    board
+        .layers
+        .get(id)
+        .is_some_and(|l| l.kind == LayerKind::Paste && matches!(l.side, Side::Top | Side::Bottom))
+}
+
+/// `stack` without the openings it draws on the paste of the top and the bottom, or `None` when
+/// it draws none. `holed` writes them or says why not.
+pub(super) fn without_openings(board: &Board, stack: &Padstack) -> Option<Padstack> {
+    let opening = |id: &str, shape: &LayerShape| {
+        matches!(shape, LayerShape::Shape { .. }) && outer_paste(board, id)
+    };
+    if !stack.layers.iter().any(|(id, s)| opening(id, s)) {
+        return None;
+    }
+    let mut without = stack.clone();
+    without.layers.retain(|id, shape| !opening(id, shape));
+    Some(without)
+}
+
+/// The paste of a plated pad with a hole (pin in paste), on each face that states it. Each element
+/// belongs to the pad's part and to no surface pad. `element` is the ID of the pad's element, and
+/// `angle` the pad's turn on the board, where `mirrored` says that the part is on the bottom.
+pub(super) fn holed(
+    board: &Board,
+    stack: &Padstack,
+    (on_board, angle, mirrored): (impl Fn(&Point) -> Point, f64, bool),
+    (element, owner): (&str, &str),
+    (path, notes): (&str, &mut Vec<Note>),
+    (growth, work): (&mut Growth, &mut WorkMeter),
+    out: &mut Vec<Value>,
+) -> Result<(), Refusal> {
+    for side in [Side::Top, Side::Bottom] {
+        let on = |id: &String, kind: LayerKind| {
+            board
+                .layers
+                .get(id)
+                .is_some_and(|l| l.kind == kind && l.side == side)
+        };
+        let pasted = stack.layers.iter().any(|(id, shape)| {
+            matches!(shape, LayerShape::Shape { .. }) && on(id, LayerKind::Paste)
+        });
+        if !pasted && !stack.margins.keys().any(|id| on(id, LayerKind::Paste)) {
+            continue;
+        }
+        let copper = stack.layers.iter().find_map(|(id, drawn)| match drawn {
+            LayerShape::Shape {
+                shape,
+                offset,
+                rotation,
+            } if on(id, LayerKind::Copper) => Some((id, shape, *offset, *rotation)),
+            _ => None,
+        });
+        let Some((id, shape, offset, rotation)) = copper else {
+            loss(notes, &format!("{path}/paste"));
+            continue;
+        };
+        let layer = if (side == Side::Top) != mirrored {
+            "top"
+        } else {
+            "bottom"
+        };
+        let face = surface::Face {
+            id,
+            shape,
+            layer,
+            local: Some(side),
+            angle,
+        };
+        let solder = plan(
+            board,
+            stack,
+            &face,
+            (&on_board, mirrored),
+            (path, &mut *notes),
+            (&mut *growth, &mut *work),
+            Some((offset, rotation)),
+        )?;
+        let Paste::Whole(shapes) = solder else {
+            continue;
+        };
+        for (i, mut shape) in shapes.into_iter().enumerate() {
+            let own = if i == 0 {
+                format!("{element}/paste/{layer}")
+            } else {
+                format!("{element}/paste/{layer}/{i}")
+            };
+            if let Some(fields) = shape.as_object_mut() {
+                fields.insert("type".into(), json!("pcb_solder_paste"));
+                fields.insert("pcb_solder_paste_id".into(), json!(own));
+                fields.insert("layer".into(), json!(layer));
+                fields.insert("pcb_component_id".into(), json!(owner));
+                out.push(shape);
+            }
+        }
+        growth.elements(out)?;
+    }
+    Ok(())
+}
+
 /// What the document says about the paste of a face.
 enum Stated<'s> {
     Margin(f64),
@@ -67,6 +169,7 @@ fn stated<'s>(
     board: &Board,
     stack: &'s Padstack,
     face: &Face,
+    copper_at: (Point, f64),
     path: &str,
     notes: &mut Vec<Note>,
 ) -> Option<Stated<'s>> {
@@ -95,7 +198,7 @@ fn stated<'s>(
         if own {
             loss(notes, &format!("{path}/padstack/margins/{id}"));
         }
-        let copper = shape == face.shape && *offset == Point::default() && *rotation == 0.0;
+        let copper = shape == face.shape && (*offset, *rotation) == copper_at;
         return Some(if copper {
             Stated::Margin(0.0)
         } else {
@@ -123,7 +226,8 @@ fn stated<'s>(
 
 /// The paste on one face. `on_board` places a point of the pad's frame, and `mirrored` says that
 /// the part is on the bottom. Paste that shrinks to nothing is not written, and paste that we
-/// cannot work out gets a note.
+/// cannot work out gets a note. A pad with a hole gives the offset and rotation of its copper on
+/// this face as `holed`, and its paste is always shapes of its own.
 pub(super) fn plan(
     board: &Board,
     stack: &Padstack,
@@ -131,8 +235,10 @@ pub(super) fn plan(
     (on_board, mirrored): (impl Fn(&Point) -> Point, bool),
     (path, notes): (&str, &mut Vec<Note>),
     (growth, work): (&mut Growth, &mut WorkMeter),
+    holed: Option<(Point, f64)>,
 ) -> Result<Paste, Refusal> {
-    let Some(stated) = stated(board, stack, face, path, notes) else {
+    let (at_copper, turned) = holed.unwrap_or_default();
+    let Some(stated) = stated(board, stack, face, (at_copper, turned), path, notes) else {
         return Ok(Paste::None);
     };
     let at = format!("{path}/paste");
@@ -145,12 +251,18 @@ pub(super) fn plan(
                 }
                 _ => false,
             };
-            if margin == 0.0 && !fields {
+            if margin == 0.0 && !fields && holed.is_none() {
                 return Ok(Paste::Copper);
             }
-            match grown(face.shape, margin, work)? {
+            // A drawn shape without a margin is kept as it is.
+            let grew = if margin == 0.0 && holed.is_some() {
+                Grown::Shape(face.shape.clone())
+            } else {
+                grown(face.shape, margin, work)?
+            };
+            match grew {
                 Grown::Nothing => return Ok(Paste::None),
-                Grown::Shape(shape) => (shape, Point::default(), 0.0),
+                Grown::Shape(shape) => (shape, at_copper, turned),
                 Grown::Unknown => {
                     loss(notes, &at);
                     return Ok(Paste::None);
