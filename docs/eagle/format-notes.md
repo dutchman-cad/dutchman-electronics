@@ -46,6 +46,18 @@ files name no material here, so none is given. A sheet of no thickness, or a
 layer map, leaves the sheets out. Our `f03-smd` and `f08-4layer` boards test
 this.
 
+### Core or prepreg
+
+`layerSetup` joins the copper layers with `*` and `+`. Our Fusion boards read `*`
+as a core and `+` as a prepreg: `f03-smd` saves `(1*16)` for its one 1.5 mm core,
+and `f08-4layer` and `f09-blind-buried` save `(1+2*15+16)` and
+`([2:1+(2*15)+16])`, for which their design tables give a prepreg, a core, and a
+prepreg. We give each dielectric of the stack that type when the rule joins
+exactly the layers of the stack one by one. A rule with two cores around one
+copper layer, such as `(1*2*15*16)`, is no build that can be made, so we leave
+every type out and give a note. Parentheses and brackets say how vias are built
+and do not change the type.
+
 All ten include mtCopper (16 mm-valued entries) and mtIsolate (15 entries).
 We select copper by layer number; the dielectric after a stacked copper layer
 uses that layer's entry. For example MicroMod uses three 0.47751875 mm gaps
@@ -239,10 +251,26 @@ not an independently measured manufactured opening.
 
 Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
-through pads). Cream switches describe paste; they do not change mask. We retain SMD
-pad-sized openings on the corresponding Paste layer unless cream="no".
-We use the copper pad shape and placement, without CAM cream-frame expansion. No thermals, first, or alwaysstop attributes occur
-on these pads.
+through pads). Cream switches describe paste; they do not change mask. No thermals,
+first, or alwaysstop attributes occur on these pads.
+
+### Paste of each pad
+
+A surface pad has its paste on the face of its copper, and we say so on the pad
+itself, without a drawing. A pad with `cream="no"` gets none. When the rules
+save a minimum and a maximum cream frame of zero, as our Fusion test boards do
+(`mlMinCreamFrame` and `mlMaxCreamFrame`, both `0mil`), the opening is the pad,
+whatever `mvCreamFrame` multiplies. `crates/eagle-brd/tests/paste.rs` checks
+this on `f03-smd`.
+
+With any other frame, or none, we do not know how far the opening extends, or in
+which direction. We then draw each opening at the size of its pad, say nothing
+about the paste on the pad itself, and give a Dropped note. A test board with a
+frame other than zero and its CAM paste files would settle it.
+
+Whether a pad with a hole gets paste is not read: no test board of ours shows
+it. Such pads get no opening, and an Info note says so. Shapes on layers 31 and
+32 belong to no pad and stay drawings.
 
 Stop artwork occurs as Artemis wires and a circle, Edge a circle; LiPo
 Fuel Gauge polygons and rectangles, MicroMod polygons on both faces,

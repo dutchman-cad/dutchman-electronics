@@ -80,8 +80,8 @@ Additional gaps exposed by these boards:
   gaps match: entries after layers 1, 2, and 15 are 0.2, 1, and 0.2 mm.
   The previous two-of-three gap projection was incorrect; gap measurement
   subtracts the actual preceding foil thickness, independently of its expected
-  thickness. Core/prepreg names and material distinctions have no model
-  representation. Regression assertions retain the saved depths and foil
+  thickness. We read core or prepreg from `layerSetup` (see
+  [format notes](format-notes.md#core-or-prepreg)); no material is named. Regression assertions retain the saved depths and foil
   values for both setup forms; no fixture array was rewritten to match intent.
 - **Via-only net.** B1 is carried only by the blind via in f09–f12, and the via
   keeps that name.
