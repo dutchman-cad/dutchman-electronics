@@ -224,7 +224,6 @@ fn copper_that_differs_between_layers_keeps_its_hole() {
     // The copper layers are 3 to 6 of the document, from the front to the back.
     let (front, back) = ("/padstack/layers/layer-3", "/padstack/layers/layer-6");
     for (at, shape, size, notes) in [
-        (page(10.0, 12.0), PadShape::Round, 1.2, vec![front, back]),
         (page(20.0, 12.0), PadShape::Rectangle, 2.0, vec![back]),
         (page(30.0, 12.0), PadShape::Round, 1.8, vec![back]),
         // On the bottom side the document names the layers as if the part were on top.
@@ -236,6 +235,33 @@ fn copper_that_differs_between_layers_keeps_its_hole() {
         assert!(round(hole, 0.8), "{at:?}: {hole:?}");
         assert_eq!(trip.lost_at(at), notes, "{at:?}");
     }
+    // Pad 1 is round 1.2 on the inner layers, inside its front of 2 and its back of 3 by 1.5:
+    // the hole's pad is the inner one, and a surface pad over it holds each of the others.
+    let at = page(10.0, 12.0);
+    let mut pads: Vec<_> = trip
+        .pads_at(at)
+        .iter()
+        .map(|c| match c {
+            CopperItem::Pad {
+                shape,
+                size_x,
+                size_y,
+                hole,
+                ..
+            } => (hole.is_some(), *shape, *size_x, *size_y),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    pads.sort_by(|a, b| a.2.total_cmp(&b.2));
+    let [(true, PadShape::Round, hole, _), (false, PadShape::Round, front, _), (false, PadShape::Rectangle, width, height)] =
+        pads.as_slice()
+    else {
+        panic!("{pads:?}")
+    };
+    assert!(near(*hole, 1.2) && near(*front, 2.0), "{pads:?}");
+    assert!(near(*width, 3.0) && near(*height, 1.5), "{pads:?}");
+    assert!(trip.lost_at(at).is_empty(), "{:?}", trip.lost_at(at));
+
     // Pad 4 has rounded corners on three layers and a trapezoid on the back.
     let at = page(40.0, 12.0);
     let (points, hole) = trip.drawn(at);

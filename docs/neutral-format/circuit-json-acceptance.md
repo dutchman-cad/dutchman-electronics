@@ -73,7 +73,7 @@ read a note narrowly:
 | One layer of a plated pad has another shape or size: such a pad has one for all layers | One at that same layer of its padstack. It explains no other layer |
 | A net is unknown in the source and absent in the file | One at the net of that pad, via, or area |
 | A surface pad became several pads, one for each piece of its copper. Together they must be exactly that copper, each with the part, the number, and the net of the pad | One at its `padstack/layers` |
-| A pad or via lists a layer where it has no ring | One at its `padstack/layers`. It never explains a layer that is left out |
+| A pad or via lists a layer where it has no ring, and its shape reaches past the same-net copper there | One at its `padstack/layers`. It never explains a layer that is left out |
 | The part or the number of a pad | One at its `owner` or `number` |
 | Text on copper became plain areas | One at the text |
 | A silkscreen drawing or text, or one piece of a drawing, is missing | One at that drawing, text, or piece that says it is left out |
@@ -82,6 +82,18 @@ read a note narrowly:
 | Any other wrong net, size, place, or turn, and any wrong hole | None. It is always wrong |
 
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
+
+A plated pad may have more copper on some layers than on others, and a `pcb_plated_hole` has one shape
+for all of them. Where one of the shapes lies inside all the others, we write it as the plated hole and
+put a `pcb_smtpad` with the larger shape over it on each layer that has more, with the same part,
+number, port, and net. We compare the two as one pad: the surface pad must be the copper of the source
+on its layer, and must hold the shape of the plated hole. Without it, that layer is wrong. Only
+circles, rectangles, rounded rectangles, and ovals can be surface pads here. Where no shape lies inside
+all the others, the file keeps one shape and a note names each layer that differs.
+
+A layer without a ring in the source may be listed on a via or plated pad. It is right, without a
+note, where one area of the same net on that layer holds the element's whole outer shape: the ring
+adds no copper there. Where the shape reaches past that copper, a note must explain it.
 
 ## Solder mask
 

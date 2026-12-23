@@ -1388,6 +1388,73 @@ impl Trip {
         self.check_number(i, item);
     }
 
+    /// Whether a plated pad came back as its hole with surface pads over it, which together are
+    /// its copper on every layer. `wanted` has that copper for each layer of the faced stack. A
+    /// layer without a surface pad has the copper of the hole's pad.
+    fn stacked_hole(
+        &self,
+        i: usize,
+        item: &CopperItem,
+        wanted: &[&[Contour]],
+        left: &mut Vec<CopperItem>,
+    ) -> bool {
+        let CopperItem::Pad { at, .. } = item else {
+            return false;
+        };
+        let owner = self.owner_name(i, item);
+        // The layer, whether there is a hole, and the drawing of a plain pad at this place.
+        let here = |b: &CopperItem| match b {
+            CopperItem::Pad {
+                at: p,
+                layer,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                hole,
+                owner: o,
+                ..
+            } if close(*p, *at)
+                && o.as_deref() == Some(owner.as_str())
+                && b.net() == item.net()
+                && b.pad_number() == item.pad_number() =>
+            {
+                let drawn = plain_contour(*shape, *size_x, *size_y, *p, *rotation_deg);
+                Some((*layer, hole.is_some(), drawn))
+            }
+            _ => None,
+        };
+        let found: Vec<_> = left.iter().filter_map(here).collect();
+        let Some(hole) = found.iter().find(|(_, hole, _)| *hole) else {
+            return false;
+        };
+        let stack = self.faced_stack();
+        if found.len() < 2 || stack.len() != wanted.len() {
+            return false;
+        }
+        let mut used = 0;
+        for (layer, wanted) in stack.iter().zip(wanted) {
+            let over = found
+                .iter()
+                .find(|(back, hole, _)| !*hole && self.on_layer(*layer, *back));
+            used += usize::from(over.is_some());
+            let got = &over.unwrap_or(hole).2;
+            assert!(
+                drawn_as(wanted, std::slice::from_ref(got)),
+                "{}: layer {layer} of {item:?} came back as {got:?}",
+                self.label
+            );
+        }
+        assert_eq!(
+            used + 1,
+            found.len(),
+            "{}: more pads than layers: {item:?}",
+            self.label
+        );
+        left.retain(|b| here(b).is_none());
+        true
+    }
+
     /// Whether a plated pad kept its hole where Circuit JSON cannot hold its copper on every layer.
     /// Then a note names the layers that differ, or says that arcs became chords.
     fn kept_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) -> bool {
@@ -1963,7 +2030,19 @@ impl Trip {
             (Target::Circuit, true, Some(Hole::Round { .. } | Hole::Slot { .. })) => *plated,
             _ => false,
         };
-        let found = found || (!in_envelope && self.kept_hole(i, item, left));
+        // Where one shape lies inside all the others, Circuit JSON holds them as a plated hole
+        // with surface pads over it.
+        let found = found
+            || (circuit && !uniform && *plated && {
+                let back = behind
+                    .map(|(s, x, y)| plain_contour(s, x, y, *at, *rotation_deg))
+                    .unwrap_or_else(|| front.clone());
+                let mut wanted = vec![front_only];
+                wanted.extend(within.iter().copied());
+                wanted.push(std::slice::from_ref(&back));
+                self.stacked_hole(i, item, &wanted, left)
+            })
+            || (!in_envelope && self.kept_hole(i, item, left));
         // KiCad names one shape for all inner layers. Where they differ, the writer keeps the
         // hole with copper that lies within each, and says so at those layers.
         let layers = format!("{path}/padstack/layers/");

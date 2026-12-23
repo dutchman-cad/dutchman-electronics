@@ -1,5 +1,5 @@
 //! Blind, buried, and micro vias, from the drill layer fields of the vendored `pcb_via.ts`.
-use super::{areas::Copper, extras, joined, layer, loss, mask, serialized};
+use super::{areas::Copper, extras, layer, loss, mask, serialized};
 use dutchman_board_core::Note;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -105,7 +105,7 @@ pub(super) fn via(
             loss(notes, &format!("{path}/padstack/layers/{id}"));
         }
     }
-    details(copper, (via, joined), &mut element, path, notes);
+    details(copper, via, &mut element, path, notes);
     out.push(element);
     true
 }
@@ -113,13 +113,12 @@ pub(super) fn via(
 /// Completes the element of a via, and notes what it cannot hold.
 pub(super) fn details(
     copper: &Copper,
-    (via, joined): (&Via, &[&str]),
+    via: &Via,
     element: &mut Value,
     path: &str,
     notes: &mut Vec<Note>,
 ) {
     mask::via(copper.board, &via.padstack, element, path, notes);
-    joined::note(joined, path, notes);
     if matches!(via.net, NetRef::Unknown) {
         loss(notes, &format!("{path}/net"));
     }
