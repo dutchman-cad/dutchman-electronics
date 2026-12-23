@@ -40,7 +40,7 @@ pub(crate) fn measure(
             let clearance = find(form, "connect_pads").and_then(|c| value(c, "clearance"));
             for name in named
                 .into_iter()
-                .flat_map(|list| (1..list.len()).filter_map(|i| word(list, i)))
+                .flat_map(|list| (1..list.len()).filter_map(move |i| word(list, i)))
             {
                 meter.spend(form.len() as u64)?;
                 let layer = zones.entry(name.to_string()).or_insert(Layer {

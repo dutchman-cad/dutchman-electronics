@@ -1685,17 +1685,17 @@ fn a_copper_area_at_the_limit_stays_one_shape() {
 fn a_zone_on_two_layers_gets_the_fill_rules_of_each() {
     // A board of 10 by 10 whose zone fill stays 1 mm from the edge on the front and 2 mm on the
     // back, with a project that allows copper closer to the edge than KiCad's 0.5 mm.
-    let edge: String = [
-        ((0, 0), (10, 0)),
-        ((10, 0), (10, 10)),
-        ((10, 10), (0, 10)),
-        ((0, 10), (0, 0)),
-    ]
-    .iter()
-    .map(|((a, b), (c, d))| {
-        format!("(gr_line (start {a} {b}) (end {c} {d}) (layer \"Edge.Cuts\"))\n")
-    })
-    .collect();
+    let mut edge = String::new();
+    for (from, to) in [
+        ("0 0", "10 0"),
+        ("10 0", "10 10"),
+        ("10 10", "0 10"),
+        ("0 10", "0 0"),
+    ] {
+        edge.push_str(&format!(
+            "(gr_line (start {from}) (end {to}) (layer \"Edge.Cuts\"))\n"
+        ));
+    }
     let board = format!(
         "(kicad_pcb\n{edge}(zone (layers \"F.Cu\" \"B.Cu\") (connect_pads (clearance 0.3))\n\
          (filled_polygon (layer \"F.Cu\") (pts (xy 1 1) (xy 9 1) (xy 9 9) (xy 1 9)))\n\
