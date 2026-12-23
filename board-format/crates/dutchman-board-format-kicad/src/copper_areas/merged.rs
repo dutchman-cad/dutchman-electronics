@@ -62,11 +62,24 @@ pub(crate) fn rings(
     }
     // Holes that take all the copper away leave no ring.
     let single =
-        single.filter(|one| region.holes.is_empty() || area(&one.corners).abs() > SAME_AREA);
+        single.filter(|one| region.holes.is_empty() || curved_area(&one.corners) > SAME_AREA);
     Ok(single.map(|one| Rings {
         rings: vec![one],
         joined: false,
     }))
+}
+
+/// The area of a ring with its arcs. The corners alone of a ring of circles can enclose nothing.
+fn curved_area(ring: &[Corner]) -> f64 {
+    let bulges: f64 = ring
+        .iter()
+        .filter_map(|c| c.bend)
+        .map(|bend| {
+            let angle = bend.sweep.to_radians();
+            bend.radius * bend.radius * (angle - angle.sin()) / 2.0
+        })
+        .sum();
+    (signed_area(ring) + bulges).abs()
 }
 
 /// Millimeters: a cut-out this far past the outline is cut into it.
