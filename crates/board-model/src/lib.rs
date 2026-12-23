@@ -1232,6 +1232,9 @@ pub struct Pour {
     /// What filling does with copper that reaches nothing of the pour's net; `None` when the
     /// reader does not know it.
     pub islands: Option<PourIslands>,
+    /// Which of two overlapping pours is filled first: the higher number. `None` when the reader
+    /// does not know it; a conversion may then work it out from the saved copper.
+    pub priority: Option<i32>,
 }
 
 /// What filling a pour does with a piece of copper that reaches nothing of the pour's net.

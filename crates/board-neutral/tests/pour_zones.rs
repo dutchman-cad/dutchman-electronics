@@ -178,6 +178,7 @@ fn inner() -> (Board, usize) {
         thermal: None,
         min_width: None,
         islands: None,
+        priority: None,
     }];
     (board, layer)
 }

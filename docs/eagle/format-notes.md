@@ -345,8 +345,10 @@ the two Fusion exports; we have not checked the public boards for Dimension circ
 
 ## Computed signal polygon copper
 
-The fills are fixed copper in the board model, not zones, so a written board has
-nothing to fill again, and an Info note says so.
+The fill is saved copper in the board model. A polygon whose zone we can state also
+becomes a designed pour, so a written KiCad board has a zone with that copper as its
+saved fill (see [Pour zones](#pour-zones)). Every other polygon stays fixed copper,
+with an Info note that says why.
 
 The reader now computes a polygon fill rather than drawing a saved boundary as
 copper. Evidence for the edge rule is our original CC0
@@ -431,6 +433,41 @@ rest of the board remain readable. Pours beyond the count budget are also
 individually noted. Malformed attributes and invalid saved design rules may
 still return ReadError. Computed regions retain the signal name and no
 longer receive the unresolved-pour note.
+
+### Pour zones
+
+What a zone says, and where each value comes from:
+
+- Boundary: the saved vertices moved out by half the saved `width`, with sharp
+  corners. On f06-polygon this is (28, 16) to (40, 26). KiCad 10.0.9 refills that
+  boundary with a minimum width of 0.2 mm to 119.990 mm², against 119.991 mm² in
+  Fusion's STEP solid.
+- Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
+  with a round pen of that width. No test board shows what Eagle or Fusion does with a
+  neck narrower than it.
+- Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
+  as in our fill.
+- Pad connections: solid, as in our fill, also when the polygon asks for thermal
+  reliefs, whose gap and spokes are not established (a Warning says so).
+- Islands: removed only for `orphans="no"`, as in our fill.
+- Priority: the smaller rank first, as in our fill. No test board shows the order of
+  ranks.
+
+A polygon stays fixed copper when it asks for a hatch, its width is under 0.0254 mm,
+no clearance is saved for it, its moved-out edge is not one boundary without holes, or
+it overlaps a polygon of another net with the same rank.
+
+It also stays fixed copper when filling it again could lose a connection. A refill in
+KiCad 10.0.9 keeps at least 0.2 mm from other copper (its default net class clearance,
+also when the zone states less), 0.25 mm from an unplated hole, and 0.5 mm from the
+board's edge; we measured all three by filling zones again with `kicad-cli` under a
+project that states no smaller value. We take those distances and the minimum width
+from our fill, keep clear of copper text generously, and count how many separate
+groups the net's tracks, vias, and pads form with the saved fill and with the reduced
+one. A polygon whose reduced fill gives more groups is not a zone. This is a careful
+estimate, not KiCad's own fill: it can keep copper fixed that KiCad would fill well.
+
+A layer mapping that changes the copper also leaves every polygon as fixed copper.
 
 ### Thermal and hatch evidence audit
 

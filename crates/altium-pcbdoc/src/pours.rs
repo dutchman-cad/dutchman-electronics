@@ -193,6 +193,7 @@ pub(crate) fn read(
                 // No test board of ours differs in only one of these settings.
                 min_width: None,
                 islands: None,
+                priority: None,
             });
             continue 'designed;
         };

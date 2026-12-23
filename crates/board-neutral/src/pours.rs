@@ -63,7 +63,12 @@ impl<'a> Zones<'a> {
                 doc.notes.push(note.with_path(format!("/pours/{k}")));
             }
         }
-        let order = pour_order::order(board, &fitting, work)?;
+        // The order of the others is worked out from their copper.
+        let unordered: Vec<usize> = fitting
+            .into_iter()
+            .filter(|&k| board.pours.get(k).is_some_and(|p| p.priority.is_none()))
+            .collect();
+        let order = pour_order::order(board, &unordered, work)?;
         order_notes(&order, doc);
         Ok(Zones {
             board,
@@ -114,7 +119,7 @@ impl<'a> Zones<'a> {
                     net,
                     layers: pour.layers.iter().map(|l| format!("layer-{l}")).collect(),
                     boundary: vec![region(&pour.outline, &[])],
-                    priority: self.priority.get(&k).copied(),
+                    priority: pour.priority.or_else(|| self.priority.get(&k).copied()),
                     tie: None,
                     clearance: pour.clearance,
                     min_width: pour.min_width,
