@@ -267,7 +267,9 @@ impl Chain {
 
     /// The nearest corner that the ray to the left from `from` passes by within [`SAME_POINT`],
     /// not farther than `x`. Beside an edge that is almost level, the ray can miss the near end by
-    /// less than that and meet the far one.
+    /// less than that and meet the far one. A bridge must end at such a corner: one that ran on
+    /// past it would lie along the bridge or the edge that leaves the corner, and the ring could
+    /// cross itself there.
     fn passed(
         &self,
         from: Point,
@@ -313,13 +315,15 @@ impl Chain {
         if met.is_empty() || near(Point::new(x, from.y), from, SAME_POINT) {
             return Ok(false);
         }
-        let mut landing = self.landing(from, x, &met, meter)?;
+        let passed = self.passed(from, x, meter)?;
+        let mut landing = None;
+        if let Some(corner) = passed {
+            let corners = self.at(corner);
+            meter.spend(corners.len() as u64)?;
+            landing = self.corner_landing(corners, from, meter)?;
+        }
         if landing.is_none() {
-            if let Some(corner) = self.passed(from, x, meter)? {
-                let corners = self.at(corner);
-                meter.spend(corners.len() as u64)?;
-                landing = self.corner_landing(corners, from, meter)?;
-            }
+            landing = self.landing(from, x, &met, meter)?;
         }
         let Some(Landing {
             at,
@@ -606,6 +610,28 @@ mod tests {
         expected.extend_from_slice(&below);
         expected.extend([below[0], ring[6], ring[7]]);
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_bridge_ends_at_a_corner_that_it_would_run_past() {
+        // The bottom edge of the left hole rises by 0.00000007 mm, and the right hole starts
+        // level with its left end. A straight bridge would run under its right end and on to the
+        // left one, along the edge.
+        let near_end = Point::new(6.0, 5.000_000_07);
+        let left = vec![
+            line(5.0, 5.0),
+            line(5.0, 8.0),
+            line(6.0, 8.0),
+            line(near_end.x, near_end.y),
+        ];
+        let right = rectangle(10.0, 5.0, 1.0, 1.0);
+        let mut meter = WorkMeter::new(&Budget::default());
+        let found = join(&outer(), &[left, right], &mut meter);
+        let found = found.ok().flatten().unwrap_or_default();
+        let bridged = found
+            .windows(2)
+            .any(|pair| pair[0].at == near_end && pair[1].at == Point::new(10.0, 5.0));
+        assert!(bridged, "{found:?}");
     }
 
     #[test]

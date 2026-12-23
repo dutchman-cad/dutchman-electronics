@@ -411,7 +411,9 @@ A part whose own copper drawing is large is not cut.
 
 A hole may start level with an edge that is not quite level, because the source rounds its
 coordinates. The way to the left then passes a corner by less than 0.000001 mm, and the bridge goes to
-that corner. KiCad 10.0.9 opened a hand-made board with two such holes: the shape kept its area
+that corner, the first one it passes, even when an edge or the outline lies farther left. A bridge
+that ran on past it would lie along the bridge or the edge that leaves the corner, the ring could
+cross itself, and a large area cut into pieces then filled gaps in the copper. KiCad 10.0.9 opened a hand-made board with two such holes: the shape kept its area
 of 1088 mm2, and filling a zone around it made no short.
 
 A small arc that curves around a gap in filled copper, such as a clearance circle around a via,

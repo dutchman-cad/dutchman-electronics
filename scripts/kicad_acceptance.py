@@ -912,6 +912,24 @@ def inside(outline, point):
     return crossings % 2 == 1
 
 
+def point_within(outline):
+    """A point inside a filled outline: the middle of the widest run of it along a line between
+    two of its levels. None for an outline without a height."""
+    levels = sorted({y for chord in outline.chords for _, y in chord})
+    if len(levels) < 2:
+        return None
+    # The two levels farthest apart, so that the line is clear of the corners.
+    low, high = max(zip(levels, levels[1:]), key=lambda pair: pair[1] - pair[0])
+    y = (low + high) / 2
+    crossed = sorted(ax + (bx - ax) * (y - ay) / (by - ay)
+                     for (ax, ay), (bx, by) in outline.chords if (ay > y) != (by > y))
+    runs = list(zip(crossed[::2], crossed[1::2]))
+    if not runs:
+        return None
+    left, right = max(runs, key=lambda run: run[1] - run[0])
+    return (left + right) / 2, y
+
+
 def file_pads(board):
     """Every pad: part, number, place, copper on each layer, and openings on each side."""
     stack, found = copper_layers(board), []
@@ -1592,6 +1610,8 @@ class Cell:
         self.compared = compared
         self.wrong = []
         self.noted = []
+        # How many places we could not measure, by the reason.
+        self.unmeasured = {}
 
     def differ(self, losses, path, text):
         (self.noted if losses.cover(path) else self.wrong).append(text)
@@ -1607,8 +1627,10 @@ class Cell:
         if items:
             more = f'; and {len(items) - 3} more' if len(items) > 3 else ''
             text += f': {"; ".join(items[:3])}{more}'
+        for reason, count in sorted(self.unmeasured.items()):
+            text += f'; {count} not measured: {reason}'
         return {'result': word, 'text': text, 'compared': self.compared,
-                'wrong': self.wrong, 'noted': self.noted}
+                'wrong': self.wrong, 'noted': self.noted, 'unmeasured': self.unmeasured}
 
 
 def near(a, b, tolerance=TOLERANCE):
@@ -1998,7 +2020,13 @@ def placement_differences(source, lines, read, ink):
             if not near(got, want, tolerance)]
 
 
-def compare_source_text(cell, text, read, source, ink, losses):
+def shown_lines(text):
+    """The words without the spaces at the end of each line and the empty lines at the end,
+    which show nothing."""
+    return '\n'.join(line.rstrip() for line in text.split('\n')).rstrip()
+
+
+def compare_source_text(cell, text, read, source, ink, losses, lacking=frozenset()):
     """A written text against the board it came from: its letters, the lines of its frame, and,
     given KiCad's ink, the place where its letters start."""
     label, path = text['label'], text['path']
@@ -2010,17 +2038,23 @@ def compare_source_text(cell, text, read, source, ink, losses):
     if ''.join(wanted.split()) != ''.join(source['content'].split()):
         cell.differ(losses, f'{path}/text', f'{label}: the frame\'s lines {wanted!r} do not '
                                             f'hold the source\'s {source["content"]!r}')
-    if read['text'].replace('\r', '') != wanted.replace('\r', ''):
+    if shown_lines(read['text']) != shown_lines(wanted):
         cell.differ(losses, f'{path}/text',
                     f'{label}: {read["text"]!r}, the source shows {wanted!r}')
+    elif ink is not None and read['face'] in lacking:
+        # The letters of another font start and end elsewhere.
+        reason = f'KiCad has no font {read["face"]!r}'
+        cell.unmeasured[reason] = cell.unmeasured.get(reason, 0) + 1
     elif ink is not None:
         for words in placement_differences(source, wanted.split('\n'), read, ink):
             cell.differ(losses, f'{path}/position', f'{label}: {words}')
 
 
-def compare_texts(expected, actual, losses, source=None, ink=None, source_losses=None):
+def compare_texts(expected, actual, losses, source=None, ink=None, source_losses=None,
+                  lacking=frozenset()):
     """`source` is the source board's file, `ink` what KiCad draws, and `source_losses` the notes
-    of the document and the writer; without them we compare with the document alone."""
+    of the document and the writer; without them we compare with the document alone. `lacking`
+    holds the fonts that KiCad draws another font in place of."""
     cell = Cell(len(expected))
     pairs, missing, extra = pair(expected, actual, lambda t: t['at'], TOLERANCE,
                                  lambda t, r: (t['text'] == r['text']) * 4
@@ -2029,7 +2063,8 @@ def compare_texts(expected, actual, losses, source=None, ink=None, source_losses
         label, path = text['label'], text['path']
         original = source_text(source, path)
         if original is not None:
-            compare_source_text(cell, text, read, original, ink, source_losses or losses)
+            compare_source_text(cell, text, read, original, ink, source_losses or losses,
+                                lacking)
         compare_part(cell, text, read, label, losses)
         if text['text'] != read['text']:
             cell.differ(losses, f'{path}/{"expression" if text["expression"] else "text"}',
@@ -2848,23 +2883,36 @@ def compare_copper(cell, board_id, board, shapes, losses):
 
 def take_pieces(cell, label, layer, net, path, wanted, bound, shapes, losses):
     """Judges the shapes within a large area as their union, which must be the area. Returns the
-    other shapes."""
+    other shapes. A shape in the area's box is its piece when a point inside the shape lies in
+    the area: another area of the same net can lie in a hole or a notch of this one."""
     left, bottom, right, top = wanted.bounds()
     taken, others = [], []
     for shape in shapes:
-        inside = False
+        piece = False
         if shape['layer'] == layer and shape['net'] == net:
             box = shape['outline'].bounds()
-            inside = (box[0] >= left - TOLERANCE and box[1] >= bottom - TOLERANCE
-                      and box[2] <= right + TOLERANCE and box[3] <= top + TOLERANCE)
-        (taken if inside else others).append(shape)
+            piece = (box[0] >= left - TOLERANCE and box[1] >= bottom - TOLERANCE
+                     and box[2] <= right + TOLERANCE and box[3] <= top + TOLERANCE)
+        if piece:
+            point = point_within(shape['outline'])
+            piece = point is None or inside(wanted, point)
+        (taken if piece else others).append(shape)
     if not taken:
         cell.differ(losses, path, f'{label} at {where(left, bottom)} is missing')
         return others
+    limit = AREA_TOLERANCE + (GRID + bound) * wanted.length
     outlines = [shape['outline'] for shape in taken]
+    # A piece that runs across itself fills what its area takes off again, and the union of all
+    # pieces can hide that.
+    for outline in outlines:
+        # An outline with arcs has its area from the arcs and its union from their chords.
+        straight = len(outline.corners) == 2 * len(outline.chords)
+        over = union_of([outline])[0] - abs(outline.area) if straight else 0.0
+        if over > limit:
+            cell.wrong.append(f'{label}: a piece of it at {where(*outline.bounds()[:2])} runs '
+                              f'across itself and fills {over:.3f} mm2 more than its area')
     area, both = union_of([wanted])[0], union_of(outlines + [wanted])[0]
     covered = union_of(outlines)[0]
-    limit = AREA_TOLERANCE + (GRID + bound) * wanted.length
     if both - area > limit or both - covered > limit:
         cell.wrong.append(f'{label}: its pieces cover {covered:.3f} mm2, {both - area:.3f} mm2 '
                           f'of it outside, expected {area:.3f} mm2')
@@ -3742,6 +3790,16 @@ class KiCad:
             raise KiCadError(f'{lines[-1]} (exit code {done.returncode})')
         return json.loads(found.removeprefix('INK '))
 
+    def has_font(self, face):
+        """Whether KiCad has this font. It draws another one in place of a font it lacks, as
+        fontconfig's `fc-match` says; without that program we take it to have the font."""
+        try:
+            done = self.run('-f', '%{family}', face, program='fc-match')
+        except OSError:
+            return True
+        names = [name.strip().casefold() for name in done.stdout.split(',')]
+        return done.returncode != 0 or face.casefold() in names
+
     def make(self, output, *args):
         """Runs a command that must write `output`."""
         done = self.run(*args)
@@ -3888,8 +3946,10 @@ def check_board(kicad, name, source, work):
     def texts():
         wanted = neutral_texts(board_id, board, user_layers(kept, board))
         ink = kicad.ink(pcb) if original and wanted else None
-        return compare_texts(wanted, file_texts(kept, own_items(board, 'texts')), losses,
-                             original, ink, source_losses)
+        filed = file_texts(kept, own_items(board, 'texts'))
+        faces = {item['face'] for item in filed if item['face']} if ink is not None else ()
+        lacking = {face for face in faces if not kicad.has_font(face)}
+        return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking)
 
     def drawings():
         return compare_drawings(

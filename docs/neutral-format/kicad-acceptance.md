@@ -217,7 +217,12 @@ The rules are those of [Altium's frames](../altium-text-frames.md) and
 [KiCad's text metrics](../kicad-text-metrics.md). The height of a stroke text is compared only when
 its lines hold nothing but capitals (without J and Q), digits, and spaces, whose ink stands on the
 baseline and reaches the capital height. A stroke text must agree within 0.002 mm, the residual of
-the measured rules, and a TrueType text within 0.003 mm. The command centers each line of an
+the measured rules, and a TrueType text within 0.003 mm. KiCad draws another font in place of one
+it lacks, whose letters start and end elsewhere, so such a text's place is not measured: the cell
+counts it as `not measured` and names the font (`fc-match` tells which fonts KiCad has). To measure
+it, put the font files the board embeds into a font folder KiCad reads, for a container for example
+a folder mounted under `/usr/share/fonts`. Spaces at the end of a line and empty lines at the end
+show nothing, so we do not compare them. The command centers each line of an
 outline font on its ink as nearly as one position for the whole text allows, so the ink of a
 centered block can lie a little off the middle (0.0012 mm on our boards).
 
@@ -298,6 +303,11 @@ each of them with the right layer, net, and outline. Filled drawings on copper a
 form. A drawing of the document on copper must be there as the same line or filled shape, and a filled
 shape on copper that is neither such a drawing nor copper of a region or zone is extra. A filled
 shape of a footprint can be such a drawing, and is never counted as extra.
+
+A large area that the writer [wrote in pieces](kicad-writer.md#saved-fills-and-a-refill) is compared
+as the union of its pieces. A filled shape of its layer and net is its piece when it lies in the
+area's box and a point inside the shape lies in the area. The box alone would give the area the
+copper of another area of the same net that lies in one of its holes or notches.
 
 A circle that KiCad saved as `gr_circle` or `fp_circle` has no corners. A document that draws the
 same circle as arcs matches it when its area and bounds agree and every point where its arcs meet

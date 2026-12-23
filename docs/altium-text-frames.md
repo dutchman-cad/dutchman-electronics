@@ -171,10 +171,24 @@ has its baseline higher than that spacing says. We therefore match the baseline 
 line: the first of a top frame, the last of a bottom frame, and the middle of the first and last
 in a centered one. In KiCad 10.0.9 the ink of the top and centered frames of `text-frames-2` then
 lies within 0.001 mm of the frame's top and middle; matching the ink instead left them 0.016 mm
-and 0.008 mm low. KiCad also centers each line on its letters' advances and Altium on
+and 0.008 mm low.
+
+**Hinted letters.** KiCad draws an outline font hinted at 358 steps of its em, so a letter's lowest
+and highest points are not quite those the font states: on its Gerber plots of Arial and Arial Bold,
+the round bottom of a letter lies up to 0.0025 sizes above or below the font's, and the top of an H
+up to 0.003 sizes above it. We hint the letters the same way and stand the text on the heights KiCad
+draws.
+
+**Ends of lines.** KiCad counts the spaces at the end of a line in the line's width and gives an
+empty line at the end no room. In a TrueType frame we therefore leave out those spaces and lines
+(with a note), and a line without letters moves nothing. The box of a knockout text keeps its spaces.
+
+KiCad also centers each line on its letters' advances and Altium on
 their ink; we move a centered text by the middle of what its lines need. A single line is then
 centered by its ink, and two lines can each be off by half of their difference (0.0012 mm for
-"SAMPLE" over "TEXT" 1.4 mm high). Other fonts are not measured.
+"SAMPLE" over "TEXT" 1.4 mm high). The same holds for the left edges of left-aligned lines and the
+right edges of right-aligned ones; when a line stays more than 0.003 mm off, a note says so. Other
+fonts are not measured.
 
 **Centered stroke texts.** KiCad centers a line of its stroke font on the advances too. We center
 the pen lines of the whole text, as KiCad draws them, so a single line is centered as in Altium:

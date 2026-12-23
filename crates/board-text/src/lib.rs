@@ -119,8 +119,14 @@ pub struct FrameLine {
     pub left: f64,
     /// From the ink's right edge to the end of the line's advance width.
     pub right: f64,
+    /// How much of `right` is the advance of the spaces that end the line.
+    pub trailing: f64,
     pub low: f64,
     pub high: f64,
+    /// The lowest and highest points of the line as KiCad draws it, from the baseline, in
+    /// 358ths of the em: KiCad hints the letters at that size, which moves points to other
+    /// heights than the font states. `None` when the font cannot be hinted or has no ink.
+    pub drawn: Option<(f64, f64)>,
 }
 
 /// The lines of a text frame and the distance between their ink bottoms, in mm.
@@ -174,11 +180,20 @@ pub fn frame_lines_face(
     let needed: Vec<GlyphId> = rows.chars().map(glyph).collect();
     let refused = refused_composites(&face, &needed)?;
     let mut boxes: HashMap<u16, Option<ttf_parser::Rect>> = HashMap::new();
+    let hint_font = skrifa::FontRef::from_index(font, index).ok();
+    let outlines = hint_font.as_ref().map(|f| {
+        use skrifa::MetadataProvider;
+        f.outline_glyphs()
+    });
+    let hinter = outlines.as_ref().and_then(|o| kicad_hinting(o).ok());
+    let mut heights: HashMap<u16, Option<(f64, f64)>> = HashMap::new();
     let mut lines = Vec::new();
     for row in rows.split('\n') {
         let mut pen = 0.0;
         let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut letters_end = 0.0;
+        let mut drawn: Option<(f64, f64)> = None;
         for c in row.chars() {
             let gid = glyph(c);
             let ink = if refused.contains(&gid.0) {
@@ -193,16 +208,28 @@ pub fn frame_lines_face(
                 right = right.max(pen + f64::from(b.x_max));
                 low = low.min(f64::from(b.y_min));
                 high = high.max(f64::from(b.y_max));
+                let height = *heights
+                    .entry(gid.0)
+                    .or_insert_with(|| drawn_height(outlines.as_ref()?, hinter.as_ref()?, gid));
+                if let Some((bottom, top)) = height {
+                    let (a, b) = drawn.unwrap_or((bottom, top));
+                    drawn = Some((a.min(bottom), b.max(top)));
+                }
             }
             pen += advance(gid);
+            if !c.is_whitespace() {
+                letters_end = pen;
+            }
         }
         let ink = left.is_finite() && right.is_finite() && low.is_finite() && high.is_finite();
         lines.push(FrameLine {
             text: row.to_string(),
             left: if ink { left * across } else { 0.0 },
             right: if ink { (pen - right) * across } else { 0.0 },
+            trailing: (pen - letters_end) * across,
             low: if ink { low * scale } else { 0.0 },
             high: if ink { high * scale } else { 0.0 },
+            drawn,
         });
     }
     let pitch = face
@@ -211,6 +238,53 @@ pub fn frame_lines_face(
         * scale
         * 1.2;
     Ok(Some((lines, pitch)))
+}
+
+/// The hinting of a font as KiCad draws it.
+fn kicad_hinting(
+    outlines: &skrifa::outline::OutlineGlyphCollection,
+) -> Result<skrifa::outline::HintingInstance, FontError> {
+    skrifa::outline::HintingInstance::new(
+        outlines,
+        skrifa::instance::Size::new(KICAD_FONT_PPEM as f32),
+        skrifa::instance::LocationRef::default(),
+        skrifa::outline::HintingOptions {
+            engine: skrifa::outline::Engine::Interpreter,
+            target: skrifa::outline::Target::default(),
+        },
+    )
+    .map_err(|_| FontError)
+}
+
+/// The lowest and highest points of a glyph as KiCad draws it, in hinted pixels of the em.
+fn drawn_height(
+    outlines: &skrifa::outline::OutlineGlyphCollection,
+    hinter: &skrifa::outline::HintingInstance,
+    gid: GlyphId,
+) -> Option<(f64, f64)> {
+    let mut flat = Flatten {
+        adaptive: true,
+        tolerance: 0.25,
+        scale: 1.0,
+        shift_x: 0.0,
+        shift_y: 0.0,
+        rings: Vec::new(),
+        ring: Vec::new(),
+        last: Coord { x: 0.0, y: 0.0 },
+        points: 0,
+        over: false,
+    };
+    let glyph = outlines.get(skrifa::GlyphId::new(u32::from(gid.0)))?;
+    glyph.draw(hinter, &mut HintedPen(&mut flat, false)).ok()?;
+    flat.finish();
+    let (bottom, top) = flat
+        .rings
+        .iter()
+        .flatten()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), c| {
+            (a.min(c.y), b.max(c.y))
+        });
+    (!flat.over && bottom <= top).then_some((bottom, top))
 }
 
 /// The most points one glyph may flatten to; a glyph with more is not drawn.
@@ -805,21 +879,7 @@ pub fn outline_within(
         None
     };
     let hint_outlines = hint_font.as_ref().map(|f| f.outline_glyphs());
-    let hinter = hint_outlines
-        .as_ref()
-        .map(|outlines| {
-            skrifa::outline::HintingInstance::new(
-                outlines,
-                skrifa::instance::Size::new(KICAD_FONT_PPEM as f32),
-                skrifa::instance::LocationRef::default(),
-                skrifa::outline::HintingOptions {
-                    engine: skrifa::outline::Engine::Interpreter,
-                    target: skrifa::outline::Target::default(),
-                },
-            )
-            .map_err(|_| FontError)
-        })
-        .transpose()?;
+    let hinter = hint_outlines.as_ref().map(kicad_hinting).transpose()?;
     let mut left = budget;
     let mut exhausted = false;
     for (gid, x, line) in placed {
