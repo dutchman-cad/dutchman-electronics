@@ -1,4 +1,6 @@
 //! A footprint's fields besides `Reference` and `Value` become the part's data fields.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use board_model::{InputFormat, Placement, ReadOutcome};
 use kicad_pcb::KiCad;
 
