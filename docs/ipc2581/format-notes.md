@@ -264,3 +264,7 @@ boards agree for the first three.
   that layer, not copper.
 - On openly licensed boards, via pads have no `PinRef` (they belong to no part), and the outline
   layer can hold a `Line` whose ends are equal.
+- A `RectRound` with a radius has all four corner settings true, one without has all four false,
+  and a pad's `Xform` holds only `rotation` (our boards and openly licensed boards). Square
+  corners beside a radius, and a mirror, offset, or scale on a pad, are counted in notes: nothing
+  we have shows what they draw.

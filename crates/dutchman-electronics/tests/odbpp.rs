@@ -873,3 +873,44 @@ fn paste_is_noted_and_not_drawn_in_the_package() -> Result<()> {
     assert!(overlays.iter().all(|o| o["kind"] != "paste"));
     Ok(())
 }
+
+/// A conversion keeps the paste openings that a package leaves out.
+#[test]
+fn a_conversion_keeps_the_solder_paste() -> Result<()> {
+    let job = board("k10-one-resistor");
+    let dir = scratch("paste-convert")?;
+    for (target, file) in [("neutral", "out.json"), ("kicad", "out.kicad_pcb")] {
+        let written = dir.join(file);
+        let out = command(&[
+            "convert",
+            &job.to_string_lossy(),
+            "--to",
+            target,
+            "--out",
+            &written.to_string_lossy(),
+            "--notes",
+        ])?;
+        let said = format!("{}{}", text(&out), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{said}");
+        assert!(!said.contains("not drawn"), "{said}");
+    }
+    let text = std::fs::read_to_string(dir.join("out.kicad_pcb"))?;
+    assert!(text.contains("(layer \"F.Paste\")"), "{text}");
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("out.json"))?)?;
+    let board = &document["boards"]["board"];
+    let layers = board["layers"].as_object().ok_or("no layers")?;
+    let graphics = board["graphics"].as_object().ok_or("no graphics")?;
+    let paste = graphics
+        .values()
+        .filter(|g| {
+            g["layer"]
+                .as_str()
+                .and_then(|id| layers.get(id))
+                .is_some_and(|l| l["kind"] == "paste")
+        })
+        .count();
+    assert_eq!(paste, 2);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

@@ -267,7 +267,8 @@ mod mutation_tests;
 
 /// Reads an ODB++ job from in-memory ZIP, tar, or gzip-compressed tar bytes.
 /// Returns `Ok(None)` when no job is present. Uses the same bounded archive and
-/// job readers as folder-based conversion, without reading or writing files.
+/// job readers as folder-based conversion, without reading or writing files. The board has its
+/// solder paste; [`package::build_outcome`] leaves it out of a package.
 #[cfg(feature = "odbpp")]
 pub fn read_odbpp_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutcome>, String> {
     odb_job::read_archive(bytes)

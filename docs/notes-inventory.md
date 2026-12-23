@@ -497,7 +497,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/copper.rs:305` | lineEnd |
 | `crates/ipc2581/src/copper.rs:348` | diameter |
 | `crates/ipc2581/src/copper.rs:349` | platingStatus |
-| `crates/ipc2581/src/copper.rs:374` | features with no width |
+| `crates/ipc2581/src/copper.rs:374` | line(s) of zero width on the layer {name} (they draw nothing) |
 | `crates/ipc2581/src/copper.rs:490` | mask opening |
 | `crates/ipc2581/src/copper.rs:592` | {unowned} copper pads without a PinRef belong to no part; their ownership is omitted |
 | `crates/ipc2581/src/copper.rs:667` | {unknown} via tenting sides unavailable without a solder-mask layer |

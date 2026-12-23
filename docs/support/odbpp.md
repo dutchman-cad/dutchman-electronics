@@ -14,7 +14,7 @@ context, and polarity, what the reader does with it, and its feature counts. Dra
 (numbered from the top, the outer ones with their side), solder mask (`mask-top`, `mask-bottom`),
 silkscreen, drill layers (`plated-holes`, or `unplated-holes` when every tool is unplated, with the
 hits counted as pads) and the `EDGE.CUTS` outline. Counted but not drawn (`left-out`, with their
-counts): solder paste (read as openings, not drawn), documents (`F.FAB`, `USER.1` and the like) and other layers; component
+counts): solder paste (read as openings; a conversion keeps them, a package does not draw them), documents (`F.FAB`, `USER.1` and the like) and other layers; component
 layers are read as parts and dielectrics into the stack. `--json` gives the same fields as for the
 other formats, with `role_source` carrying the matrix row, context, polarity, and what the reader
 does. We read millimeter exports only; other units are refused as not yet supported.
@@ -69,8 +69,9 @@ exports: exactly as large). A mask line, arc, or surface, a mask layer between c
 a side with no mask layer (its vias' tenting is unknown) are counted in notes.
 
 The reader reads the pads of the solder paste layers as the stencil's openings, on a paste layer of
-the board for each side. The package does not draw them, because a layer mapping does not apply to a
-job yet, and a note counts them.
+the board for each side. A conversion to KiCad, Circuit JSON, or the neutral document keeps them.
+The package does not draw them, because a layer mapping does not apply to a job yet, and a note
+counts them.
 
 A note counts what each other kind of
 layer declares (for example "28 documentation feature(s) on 1 layer(s) are not read yet"), and says when

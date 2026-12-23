@@ -50,8 +50,16 @@ impl Slot {
         Hole::slot(self.width, self.length, self.turn - pad_turn).0
     }
 }
+/// What a line without a width is, in the words of the note that counts it.
+fn no_width(board: &board_model::Board, layer: Option<usize>) -> String {
+    let name = layer
+        .and_then(|i| board.layers.get(i))
+        .map_or("", |l| l.name.as_str());
+    format!("line(s) of zero width on the layer {name:?} (they draw nothing)")
+}
 #[derive(Default)]
 struct Pad {
+    mirrored: bool,
     number: Option<String>,
     net: Option<String>,
     stack: String,
@@ -69,6 +77,9 @@ const MAX_COPIED_SEGMENTS: usize = 8_000_000;
 /// The most pad records. A board has one for each copper, mask, and paste layer a pad or via
 /// is on, so a few thousand vias on eight layers are already tens of thousands.
 const MAX_PADS: usize = 1_000_000;
+/// The most polygons of one dictionary shape: each use of the shape walks them all. Our exports
+/// and openly licensed boards write two at most.
+const MAX_PARTS: usize = 256;
 /// The most drill records, and the most via positions with a protection value.
 const MAX_HOLES: usize = 200_000;
 
@@ -180,6 +191,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 let radius = num(get(&a, "radius")?)?;
                                 if radius < 0.0 || radius > x.min(y) / 2.0 {
                                     return Err(bad("invalid corner radius"));
+                                }
+                                // Our exports round all four corners or give no radius.
+                                let square = ["upperRight", "upperLeft", "lowerRight", "lowerLeft"]
+                                    .iter()
+                                    .any(|k| a.get(*k).is_some_and(|v| v == "false"));
+                                if radius > 0.0 && square {
+                                    *losses
+                                        .entry(
+                                            "square corner setting(s) of rounded rectangles (every \
+                                             corner is drawn round)"
+                                                .into(),
+                                        )
+                                        .or_default() += 1;
                                 }
                                 PadShape::RoundedRectangle {
                                     radius_ratio: radius / x.min(y),
@@ -332,12 +356,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let id = get(&a, "id")?;
                         let l = layer.ok_or_else(|| bad("graphic layer"))?;
                         if let Some(parts) = polygons.get(id) {
-                            let filled = parts.iter().any(|p| !p.hollow);
                             for part in parts {
-                                // The outline of a filled shape with no stroke adds nothing.
-                                if filled && part.hollow && part.width <= 0.0 {
-                                    continue;
-                                }
                                 let contour = placed(&part.contour, location, 0.0, &mut copied)?;
                                 out.board.graphics.push(if part.hollow {
                                     Graphic::Path {
@@ -403,7 +422,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         } else if width <= 0.0 && (line.is_some() || !polyline.is_empty()) {
                             line = None;
                             polyline.clear();
-                            *losses.entry("features with no width".into()).or_default() += 1;
+                            *losses.entry(no_width(&out.board, layer)).or_default() += 1;
                         } else if let Some((kind, b)) = line.take() {
                             emit_line(
                                 &kind,
@@ -481,7 +500,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Xform" if pad.is_some() => {
                         if let Some(p) = pad.as_mut() {
-                            p.rotation = num(get(&a, "rotation")?)?;
+                            if let Some(turn) = a.get("rotation") {
+                                p.rotation = num(turn)?;
+                            }
+                            p.mirrored = a.get("mirror").is_some_and(|m| m == "true");
+                            // Our exports write neither on a pad, so what they mean is not read.
+                            for (key, none) in [("xOffset", 0.0), ("yOffset", 0.0), ("scale", 1.0)]
+                            {
+                                if a.get(key).is_some_and(|v| !num(v).is_ok_and(|v| v == none)) {
+                                    *losses
+                                        .entry("pad offset or scale setting(s)".into())
+                                        .or_default() += 1;
+                                }
+                            }
                         }
                     }
                     "StandardPrimitiveRef" | "UserPrimitiveRef" if pad.is_some() => {
@@ -496,7 +527,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let (kind, b) = line.take().ok_or_else(|| bad("missing line"))?;
                         let width = width_of(&a)?;
                         if width <= 0.0 {
-                            *losses.entry("features with no width".into()).or_default() += 1;
+                            *losses.entry(no_width(&out.board, layer)).or_default() += 1;
                             if !empty {
                                 path.push(name);
                             }
@@ -588,6 +619,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .any(|p| p == "EntryUser" || p == "EntryStandard") =>
                     {
                         if !primitive_points.is_empty() {
+                            if parts.len() >= MAX_PARTS {
+                                return Err(bad("a dictionary shape has too many polygons"));
+                            }
                             parts.push(Part {
                                 contour: polygon(&primitive_points)?,
                                 width: part_style.0,
@@ -606,6 +640,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             });
                             primitive_points.clear();
                         }
+                        // The outline of a filled shape with no stroke adds nothing. Dropping it
+                        // here leaves each use only polygons that it copies.
+                        let filled = parts.iter().any(|p| !p.hollow);
+                        parts.retain(|p| !filled || !p.hollow || p.width > 0.0);
                         if !parts.is_empty() {
                             polygons.insert(entry.clone(), std::mem::take(&mut parts));
                         }
@@ -634,7 +672,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     b"Line" | b"Arc" if line.is_some() => {
                         line = None;
-                        *losses.entry("features with no width".into()).or_default() += 1;
+                        *losses.entry(no_width(&out.board, layer)).or_default() += 1;
                     }
                     b"Pad" => {
                         if let Some(p) = pad.take() {
@@ -744,6 +782,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     // against the copper under it.
     let mut drawn: Vec<(Side, Point, PadShape, f64, f64, f64)> = Vec::new();
     for (layer, p) in pads {
+        // Only a mirrored circle is surely the same shape; our exports mirror no pad.
+        if p.mirrored && !matches!(shapes.get(&p.shape), Some((PadShape::Round, ..))) {
+            *losses
+                .entry("pad mirroring(s) (the shape is drawn unmirrored)".into())
+                .or_default() += 1;
+        }
         let noncopper = out
             .board
             .layers

@@ -20,12 +20,13 @@ const MAX_CANDIDATES: usize = 64;
 /// How every note of this module begins.
 const NOTE: &str = "ODB++:";
 
-const AN_ARC: &str = "an arc or a ring, which a solder mask layer has in none of our exports";
-/// The most openings drawn as lines and surfaces on the mask layers of one job.
+const NOT_DRAWN: &str = "an arc with a stroke as wide as the circle it follows, which is not drawn";
+/// The most openings drawn as lines, arcs, rings, and surfaces on the mask layers of one job.
 const MAX_DRAWN: usize = 1_000_000;
 
-/// The opening a line or a surface draws: a line with its round ends (the outline of an oval of
-/// its length and width), or the surface with its holes. `None` for anything else.
+/// The opening a drawing makes: a line with its round ends (the outline of an oval of its length
+/// and width), an arc with its round ends, a ring, or a surface with its holes. `None` for a pad,
+/// and for an arc whose stroke reaches its center.
 fn drawing(shape: &Shape) -> Option<(Contour, Vec<Contour>)> {
     match shape {
         Shape::Track { from, to, width } => {
@@ -38,11 +39,51 @@ fn drawing(shape: &Shape) -> Option<(Contour, Vec<Contour>)> {
             let outline = pad_outline(PadShape::Oval, dx.hypot(dy) + width, *width, middle, turn);
             Some((outline, Vec::new()))
         }
+        Shape::Arc {
+            from,
+            to,
+            center,
+            width,
+        } => arc_outline(*from, *to, *center, *width).map(|outline| (outline, Vec::new())),
+        Shape::Ring { at, outer, inner } => Some((circle(*at, *outer), vec![circle(*at, *inner)])),
         Shape::Region { outer, holes } => {
             Some((contour(outer), holes.iter().map(|h| contour(h)).collect()))
         }
-        _ => None,
+        Shape::Pad { .. } => None,
     }
+}
+
+fn circle(at: Point, diameter: f64) -> Contour {
+    pad_outline(PadShape::Round, diameter, diameter, at, 0.0)
+}
+
+/// The outline of an arc's stroke. The record runs clockwise from `from`, so the same arc runs
+/// counter-clockwise from `to`.
+fn arc_outline(from: Point, to: Point, center: Point, width: f64) -> Option<Contour> {
+    let radius = (from.x - center.x).hypot(from.y - center.y);
+    let half = width / 2.0;
+    if radius - half <= TOLERANCE {
+        return None;
+    }
+    let angle = |p: Point| (p.y - center.y).atan2(p.x - center.x).to_degrees();
+    let start = angle(to);
+    let sweep = (angle(from) - start).rem_euclid(360.0);
+    let end = start + sweep;
+    let arc = |center, radius, start_deg, end_deg, clockwise| Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg,
+        clockwise,
+    };
+    Some(Contour {
+        segments: vec![
+            arc(center, radius + half, start, end, false),
+            arc(from, half, end, end + 180.0, false),
+            arc(center, radius - half, end, start, true),
+            arc(to, half, start + 180.0, start + 360.0, false),
+        ],
+    })
 }
 
 /// One opening: where it is and the pad shape it was written as.
@@ -227,7 +268,7 @@ pub(super) fn read(
             unplaced = unplaced.saturating_add(1);
             continue;
         };
-        let read = parse_as(&bytes, false, true).map_err(|e| match e {
+        let read = parse_as(&bytes, true, true).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", layer.name)),
             other => other,
         })?;
@@ -257,7 +298,7 @@ pub(super) fn read(
                 }
                 other => {
                     let Some((outline, holes)) = drawing(&other) else {
-                        let n = lost.entry(AN_ARC).or_default();
+                        let n = lost.entry(NOT_DRAWN).or_default();
                         *n = n.saturating_add(1);
                         continue;
                     };

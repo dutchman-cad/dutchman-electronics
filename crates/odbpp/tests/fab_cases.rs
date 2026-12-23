@@ -1,6 +1,6 @@
 //! What a board of real size holds, on our own export (`tests/cases/k10-fab-cases.README.txt`).
 
-use board_model::{CopperItem, Hole, LayerKind, PadShape, ReadError, Segment, Side};
+use board_model::{CopperItem, Graphic, Hole, LayerKind, PadShape, ReadError, Segment, Side};
 use odbpp::{read_job, Tree, INFO_PATH, MATRIX_PATH};
 use std::path::PathBuf;
 
@@ -146,6 +146,63 @@ fn drawings_on_the_mask_are_openings() -> Result<(), Box<dyn std::error::Error>>
         && close(b[1], 136.0)
         && close(b[2], -105.25)
         && close(b[3], -104.75)));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("solder mask record")
+            || n.message.contains("solder paste record")));
+    Ok(())
+}
+
+/// An arc is an opening with round ends, and a circle that is not filled a ring.
+#[test]
+fn arcs_and_rings_on_mask_and_paste_are_openings() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Folder(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/cases/k10-mask-arcs"));
+    let job = read_job(
+        &std::fs::read(root.0.join(INFO_PATH))?,
+        &std::fs::read(root.0.join(MATRIX_PATH))?,
+    )?;
+    let out = job.read(&root)?;
+    let board = &out.board;
+    // The radius of each arc segment about (x, y) in the openings of one side.
+    let radii = |side: Side, x: f64, y: f64| {
+        let mut found: Vec<f64> = board
+            .mask_openings
+            .iter()
+            .filter(|o| o.side == side)
+            .flat_map(|o| {
+                o.contour
+                    .segments
+                    .iter()
+                    .chain(o.holes.iter().flat_map(|h| &h.segments))
+            })
+            .filter_map(|s| match s {
+                Segment::Arc { center, radius, .. } if close(center.x, x) && close(center.y, y) => {
+                    Some((radius * 1000.0).round() / 1000.0)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(f64::total_cmp);
+        found.dedup();
+        found
+    };
+    assert_eq!(radii(Side::Top, 110.0, -110.0), [3.75, 4.25]);
+    assert_eq!(radii(Side::Top, 110.0, -122.0), [2.85, 3.15]);
+    assert_eq!(radii(Side::Top, 130.0, -122.0), [2.0]);
+    assert_eq!(radii(Side::Bottom, 134.0, -110.0), [2.8, 3.2]);
+    // The long arc keeps its three quarters.
+    assert!(board.mask_openings.iter().any(|o| o.side == Side::Bottom
+        && o.contour
+            .segments
+            .iter()
+            .any(|s| s.sweep_deg().is_some_and(|d| close(d, 270.0)))));
+    assert!(board.graphics.iter().any(|g| matches!(g,
+        Graphic::Arc { center, radius, start_deg, end_deg, width, .. }
+            if close(center.x, 120.0) && close(center.y, -110.0) && close(*radius, 4.0)
+                && close(*start_deg, 0.0) && close(*end_deg, 90.0) && close(*width, 0.5))));
+    assert!(board.graphics.iter().any(|g| matches!(g,
+        Graphic::Area { holes, .. } if holes.len() == 1)));
     assert!(!out
         .notes
         .iter()
