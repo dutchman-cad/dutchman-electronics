@@ -76,6 +76,17 @@ A `Clearance` rule is not read when `GAP` and `GENERICCLEARANCE` differ, when
 `OBJECTCLEARANCES` is not empty, or when it is for anything but different nets on the same layer
 with `IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE`.
 
+Such a rule still states a number. The reader hands over the smaller of `GAP` and
+`GENERICCLEARANCE` as the least clearance of every `Clearance` rule between different nets on
+one layer, unless the rule has `IGNOREPADTOPADCLEARANCEINFOOTPRINT=TRUE`; then, or when the
+number cannot be read or is zero, the least clearance is unknown. When no `Clearance` rule
+becomes a neutral rule, and every one that is on states a least clearance, the adapter adds the
+neutral rule `clearance-least` for every object with the smallest of them and a
+`target.intent_flattened` note. A rule that asks for more is then not held. We do not read the
+entries of `OBJECTCLEARANCES`, so a pair of object types that the table names may need more or
+less than this number. Without this rule, a program that checks the converted board uses a
+number of its own, such as KiCad's 0.2 mm.
+
 The neutral priority is the negative of Altium's, because the higher one wins there.
 
 Every rule, read or not, keeps its record in the document extension

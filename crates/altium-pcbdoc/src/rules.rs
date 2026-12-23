@@ -18,7 +18,9 @@
 //!   because no board of ours, and no openly licensed one we looked at, has a smaller hole.
 //! - `RULEKIND=Clearance` with `GAP` and `GENERICCLEARANCE`, both 0.254 on `dense-board`. No
 //!   board tells the two apart, so a rule where they differ is not read. Nor is one with a table
-//!   in `OBJECTCLEARANCES`, or for anything but different nets on the same layer.
+//!   in `OBJECTCLEARANCES`, or for anything but different nets on the same layer. The smaller of
+//!   the two numbers is still handed over as the rule's least clearance, unless the rule exempts
+//!   the pads of one footprint.
 //!
 //! Every other kind, scope, and value keeps its record as written, and [`DesignRule::constraint`]
 //! or [`DesignRule::board_wide`] says that it was not read. We add no note here: the rules are
@@ -26,7 +28,7 @@
 //!
 //! `/DifferentialPairs6/Data` is empty on every test board, so its records are not read.
 
-use board_model::{DesignRule, Note, RuleConstraint, Severity};
+use board_model::{DesignRule, LeastClearance, Note, RuleConstraint, Severity};
 use std::collections::BTreeSet;
 
 use crate::board::Properties;
@@ -69,7 +71,11 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         "HoleSize" => hole_size(&record),
         _ => None,
     };
+    let least_clearance = (kind == "Clearance")
+        .then(|| least_clearance(&record))
+        .flatten();
     DesignRule {
+        least_clearance,
         name: text("NAME"),
         // Both scopes must be there and say so: a missing one is unknown, not every object.
         board_wide: scopes.len() == 2 && scopes.iter().all(|s| s == "All"),
@@ -158,6 +164,25 @@ fn clearance(record: &Properties) -> Option<RuleConstraint> {
     let min = length(record, "GAP")?;
     let generic = length(record, "GENERICCLEARANCE")?;
     ((min - generic).abs() <= SAME_LENGTH).then_some(RuleConstraint::Clearance { min })
+}
+
+/// The general clearance between different nets on one layer, for the pairs the rule takes.
+/// `None` for a rule about pairs of one net. A table in `OBJECTCLEARANCES` is not read.
+fn least_clearance(record: &Properties) -> Option<LeastClearance> {
+    if says(record, "NETSCOPE", "SameNetOnly") {
+        return None;
+    }
+    let pairs = (says(record, "NETSCOPE", "DifferentNets") || says(record, "NETSCOPE", "AnyNet"))
+        && says(record, "LAYERKIND", "SameLayer")
+        && !says(record, "IGNOREPADTOPADCLEARANCEINFOOTPRINT", "TRUE");
+    let stated = match (length(record, "GAP"), length(record, "GENERICCLEARANCE")) {
+        (Some(gap), Some(generic)) => Some(gap.min(generic)),
+        (gap, _) => gap,
+    };
+    Some(match stated.filter(|&mm| pairs && mm > 0.0) {
+        Some(mm) => LeastClearance::Stated(mm),
+        None => LeastClearance::Unknown,
+    })
 }
 
 /// The note for differential pairs, or `None` when the file has none. A `Header` stream is a
@@ -263,6 +288,44 @@ mod tests {
             assert_ne!(text, HOLE_SIZE);
             assert_eq!(parsed(&text).constraint, None, "{to}");
         }
+    }
+
+    #[test]
+    fn the_least_clearance_is_handed_over_beside_exceptions() {
+        // 10mil is 0.254 mm and 8mil is 0.2032 mm.
+        let least = |from: &str, to: &str| {
+            let text = CLEARANCE.replace(from, to);
+            assert_ne!(text, CLEARANCE, "{from}");
+            parsed(&text).least_clearance
+        };
+        let stated = |found: Option<LeastClearance>, want: f64| {
+            assert!(
+                matches!(found, Some(LeastClearance::Stated(mm)) if (mm - want).abs() <= 0.001),
+                "{found:?}"
+            );
+        };
+        stated(parsed(CLEARANCE).least_clearance, 0.254);
+        stated(least("GAP=10mil", "GAP=8mil"), 0.2032);
+        stated(least("OBJECTCLEARANCES=", "OBJECTCLEARANCES=1"), 0.254);
+        stated(
+            least("|IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE", ""),
+            0.254,
+        );
+        stated(
+            least("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=InPoly"),
+            0.254,
+        );
+        for (from, to) in [
+            ("FOOTPRINT=FALSE", "FOOTPRINT=TRUE"),
+            ("LAYERKIND=SameLayer", "LAYERKIND=AdjacentLayer"),
+            ("NETSCOPE=DifferentNets", "NETSCOPE=Other"),
+            ("|GAP=10mil", ""),
+            ("GAP=10mil", "GAP=0mil"),
+        ] {
+            assert_eq!(least(from, to), Some(LeastClearance::Unknown), "{to}");
+        }
+        assert_eq!(least("DifferentNets", "SameNetOnly"), None);
+        assert_eq!(parsed(WIDTH).least_clearance, None);
     }
 
     #[test]
