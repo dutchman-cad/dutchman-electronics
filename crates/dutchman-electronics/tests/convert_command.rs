@@ -382,12 +382,12 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     let artifacts: Vec<_> = report.artifacts.iter().map(|a| a.path.as_str()).collect();
     assert_eq!(
         artifacts,
-        [out.to_str().unwrap(), project.to_str().unwrap()]
+        [&out, &model, &project].map(|p| p.to_str().unwrap())
     );
     let bytes = std::fs::read(&project).unwrap();
-    assert_eq!(report.artifacts[1].bytes, bytes.len() as u64);
+    assert_eq!(report.artifacts[2].bytes, bytes.len() as u64);
     assert_eq!(
-        report.artifacts[1].sha256,
+        report.artifacts[2].sha256,
         dutchman_board_format_neutral::sha256_hex(&bytes)
     );
     // What the project holds is not listed as lost; what it has no place for is, by name.
