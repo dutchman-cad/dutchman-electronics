@@ -458,6 +458,12 @@
     "notes": [],
     "shorts": []
   },
+  "older-k6-via.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "older-k6-zone-upgraded.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -525,6 +531,12 @@
     "shorts": []
   },
   "older-k8-footprint.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "older-k8-via.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

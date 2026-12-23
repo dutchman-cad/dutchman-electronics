@@ -377,6 +377,21 @@ fn tenting_sides(n: &Node) -> [bool; 2] {
     [n.is_yes("front"), n.is_yes("back")]
 }
 
+/// Whether the board's setup tents its vias: top, bottom. KiCad 9 and 10 write `(tenting ...)`.
+/// KiCad 6 to 8 write the plot setting `viasonmask`, which opens the mask on the vias of both sides
+/// when it is set. `None` when the setup says neither.
+fn setup_tenting(setup: &Node) -> Option<[bool; 2]> {
+    if let Some(tenting) = setup.child("tenting") {
+        return Some(tenting_sides(tenting));
+    }
+    let open = setup.child("pcbplotparams")?.child("viasonmask")?;
+    match open.str_at(0)? {
+        "true" | "yes" => Some([false, false]),
+        "false" | "no" => Some([true, true]),
+        _ => None,
+    }
+}
+
 /// Whether a footprint is no part of the design and only holds pads: it has the field that says
 /// so, it stays out of the bill of materials and the position files, it shows no text, and it has
 /// nothing else of its own. These are the marks that our writer of the neutral format puts there.
@@ -3548,10 +3563,7 @@ pub fn read(
         components: Vec::new(),
         edge_open: Vec::new(),
         edge_closed: Vec::new(),
-        default_tenting: root
-            .child("setup")
-            .and_then(|s| s.child("tenting"))
-            .map(tenting_sides),
+        default_tenting: root.child("setup").and_then(setup_tenting),
         fonts_unused: Vec::new(),
         board_models: Vec::new(),
         model_budget: crate::embedded_models::MAX_TOTAL,

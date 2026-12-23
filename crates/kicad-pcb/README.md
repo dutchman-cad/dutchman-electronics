@@ -87,6 +87,10 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   4096 loops or has more than 400000 corners, or one whose holes cost too much to assign, is kept
   as the single contour KiCad wrote, with a warning; a hole inside none of the pieces is left out
   with a warning.
+- Via tenting: the via's own `tenting`, else the board's `setup` > `tenting`. A board from KiCad 6
+  to 8 has neither, and its plot setting `viasonmask` says whether the vias of both sides are open
+  ([KiCad 6 probe](tests/boards/older-k6-via.README.txt),
+  [KiCad 8 probe](tests/boards/older-k8-via.README.txt)).
 - Vias: a `blind`, `buried`, or `micro` via joins only the layers it names; any other via runs through
   the whole board. KiCad 10.0.9 saves the word `buried`; see
   [the board with one via of each kind](tests/boards/k10-buried-via.README.txt). When the named layers
