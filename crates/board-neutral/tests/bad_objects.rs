@@ -644,6 +644,30 @@ fn a_part_that_is_not_valid_goes_with_its_pads_and_variant_entries() {
     );
 }
 
+/// A source that gives its copper 0 mm does not know the thickness. The board still converts.
+#[test]
+fn copper_of_zero_thickness_has_an_unknown_thickness() {
+    let mut source = board(vec![track(0, 0.2)]);
+    if let Some(position) = &mut source.layers[0].position {
+        position.thickness = 0.0;
+    }
+    let doc = converted(&source);
+    let stack = doc.boards["board"].stackup.as_ref().unwrap();
+    near(stack.nominal_thickness.unwrap(), 1.6);
+    let of = |id: &str| {
+        let mut found = stack.strata.iter();
+        found.find(|s| s.layer.as_deref() == Some(id)).unwrap()
+    };
+    let top = of("layer-0");
+    assert_eq!((top.thickness, top.z_bottom), (None, None));
+    near(top.z_top.unwrap(), 0.0);
+    near(of("layer-1").thickness.unwrap(), 0.035);
+    let path = "/layers/0/position/thickness";
+    says(&doc, path, DROPPED, &["\"Top\"", "0 mm", "unknown"]);
+    let kicad = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false);
+    assert!(kicad.is_ok());
+}
+
 #[test]
 fn a_rule_that_is_not_valid_keeps_only_its_source_record() {
     let mut source = board(vec![track(0, 0.2)]);
