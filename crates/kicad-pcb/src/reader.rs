@@ -14,13 +14,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
-    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadPaste, PadShape, PadZone,
-    Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment, Severity, Side,
+    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste, PadShape,
+    PadZone, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment, Severity, Side,
     StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor, ZoneSettings,
     KICAD_LINE_PITCH,
 };
 
-use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
+use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
 use crate::outline;
 use crate::padshape;
 use crate::sexpr::Node;
@@ -269,8 +269,15 @@ fn upright_angle(angle: f64) -> f64 {
 /// version, for a track or via without the token, or for a shape drawn in a footprint.
 const STATED_NETS_VERSION: &str = "20260206";
 
+/// The most corners that widening the old zone fills of one board may make.
+const MAX_GROWN_CORNERS: usize = 10_000_000;
+
 struct Reader {
     step: bool,
+    /// A board of KiCad 4 or 5 (see `kicad5.rs`).
+    old: bool,
+    /// What is left of [`MAX_GROWN_CORNERS`].
+    grow_budget: usize,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -1361,7 +1368,14 @@ impl Reader {
     /// Dimension reference geometry comes from the saved CC0 k10-dims-tables points
     /// and styles. STEP has its own omission policy at the dispatch boundary.
     fn dimension(&mut self, node: &Node) {
-        let Some(lines) = crate::dimensions::lines(node) else {
+        // KiCad 4 and 5 saved each line of a dimension, and no type.
+        let saved = self.old && node.child("type").is_none();
+        let lines = if saved {
+            crate::dimensions::saved_lines(node)
+        } else {
+            crate::dimensions::lines(node)
+        };
+        let Some(lines) = lines else {
             self.tally.add(
                 Severity::Dropped,
                 "dimension(s) with unsupported styles or unreadable geometry",
@@ -1384,7 +1398,12 @@ impl Reader {
             ]);
             self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
         }
-        if node.child("type").and_then(|n| n.str_at(0)) != Some("center") {
+        if saved {
+            self.tally.add(
+                Severity::Info,
+                "KiCad 5 dimension(s) drawn from their saved lines and text; KiCad 6 and newer compute a dimension again and may draw or word it otherwise",
+            );
+        } else if node.child("type").and_then(|n| n.str_at(0)) != Some("center") {
             self.tally.add(Severity::Dropped,
                 "dimension arrowhead wings and arrow directions were left out; the saved board does not specify the default wing angle");
         }
@@ -1973,7 +1992,22 @@ impl Reader {
             .collect();
         let mut layers = BTreeSet::new();
         let mut other_layer = false;
-        for name in &names {
+        // `F&B.Cu` and `*.Cu` stand for several layers.
+        let mut each: Vec<&str> = Vec::new();
+        for &name in &names {
+            match name {
+                "F&B.Cu" => each.extend(["F.Cu", "B.Cu"]),
+                "*.Cu" => layers.extend(
+                    self.layers
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, l)| l.kind == LayerKind::Copper && l.name != ALL_COPPER)
+                        .map(|(i, _)| i),
+                ),
+                _ => each.push(name),
+            }
+        }
+        for name in each {
             let copper = self
                 .layer_index(name)
                 .filter(|&i| self.layers.get(i).map(|l| l.kind) == Some(LayerKind::Copper));
@@ -2117,14 +2151,17 @@ impl Reader {
                     );
                 }
             }
+            let whole = split.kept_whole.is_some();
             for piece in split.pieces {
-                filled += 1;
-                self.copper.push(CopperItem::Region {
-                    layer,
-                    contour: piece.outer,
-                    holes: piece.holes,
-                    net: net.clone(),
-                });
+                for (contour, holes) in self.widened(n, piece, whole) {
+                    filled += 1;
+                    self.copper.push(CopperItem::Region {
+                        layer,
+                        contour,
+                        holes,
+                        net: net.clone(),
+                    });
+                }
             }
         }
         if filled == 0 {
@@ -2134,6 +2171,48 @@ impl Reader {
             );
         }
         self.pour(n, net, first..self.copper.len());
+    }
+
+    /// One piece of a zone's saved fill as the copper it stands for. A zone of KiCad 4 or 5
+    /// saves the middle of the pen that draws its edge, unless it says
+    /// `(filled_areas_thickness no)`, so its copper reaches half the minimum width further.
+    /// A piece we cannot widen is kept as saved, with a warning. `whole`: its holes are not
+    /// separated.
+    fn widened(
+        &mut self,
+        zone: &Node,
+        piece: FillPiece,
+        whole: bool,
+    ) -> Vec<(Contour, Vec<Contour>)> {
+        let as_saved = |piece: FillPiece| vec![(piece.outer, piece.holes)];
+        let final_outline = zone
+            .child("filled_areas_thickness")
+            .is_some_and(|t| t.str_at(0) == Some("no"));
+        if !self.old || final_outline {
+            return as_saved(piece);
+        }
+        let half = zone
+            .child("min_thickness")
+            .and_then(|t| t.num(0))
+            .map(|t| t / 2.0);
+        let corners = piece.holes.iter().fold(piece.outer.segments.len(), |n, h| {
+            n.saturating_add(h.segments.len())
+        });
+        let grown = half.filter(|_| !whole).and_then(|half| {
+            let made = crate::kicad5::grown_corners(corners, half)?;
+            self.grow_budget = self.grow_budget.checked_sub(made)?;
+            crate::kicad5::grow(&piece.outer, &piece.holes, half)
+        });
+        match grown {
+            Some(pieces) => pieces,
+            None => {
+                self.tally.add(
+                    Severity::Warning,
+                    "KiCad 5 zone fill piece(s) kept as saved: the half of the minimum width that their edge adds is omitted",
+                );
+                as_saved(piece)
+            }
+        }
     }
 
     /// Keeps a copper zone as a pour with its settings. `copper` holds its saved fill.
@@ -3647,8 +3726,9 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
     variants
 }
 
-pub fn read(
+pub(crate) fn read(
     mut root: Node,
+    old: Option<&crate::kicad5::Old>,
     variables: &Variables,
     step: bool,
     mapping: &board_model::LayerMap,
@@ -3727,6 +3807,8 @@ pub fn read(
         zones_left: zones::Left::new(),
         footprint_pours: 0,
         step,
+        old: old.is_some(),
+        grow_budget: MAX_GROWN_CORNERS,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
@@ -3765,6 +3847,21 @@ pub fn read(
         hole_paste: Default::default(),
     };
     audit_metadata(root, &mut r.tally);
+    let mut net_classes = Vec::new();
+    for class in old.iter().flat_map(|o| &o.rules.classes) {
+        // Every net is in Default, so it is no class of the designer.
+        if class.name == "Default" {
+            continue;
+        }
+        r.tally.add(
+            Severity::Info,
+            "KiCad 5 net class(es) (the board keeps their names and nets; only a conversion reads their widths, clearances, and via sizes)",
+        );
+        net_classes.push(NetClass {
+            name: class.name.clone(),
+            nets: class.nets.clone(),
+        });
+    }
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];
@@ -4069,7 +4166,7 @@ pub fn read(
             variants,
             solder_mask_expansion: mask_expansion,
             design_rules: Vec::new(),
-            net_classes: Vec::new(),
+            net_classes,
             nets_stated: r.nets_stated,
             strata,
             pad_paste: r.pad_paste,

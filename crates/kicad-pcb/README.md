@@ -1,15 +1,24 @@
 # kicad-pcb
 
-Reads KiCad `.kicad_pcb` boards (KiCad 6 through 10) into the neutral board model in `board-model`.
+Reads KiCad `.kicad_pcb` boards (KiCad 4 through 10) into the neutral board model in `board-model`.
 No Dutchman dependencies; the reader fills the neutral `board-model` types.
 
-Supported `(version N)` headers range from `20211014` through `20260206`, inclusive:
+Supported `(version N)` headers range from `20211014` through `20260206`, inclusive (and, for KiCad
+4 and 5, the values [below](#kicad-4-and-5)):
 KiCad 6 (`20211014`), 7 (`20221018`), 8 (`20240108`), 9 (`20241229`), and
 10 (`20260206`). The header, rather than the optional generator label, decides support.
 Missing and duplicate headers return `ReadError::Invalid`. A non-numeric, earlier, or later
 version returns an empty board with one Dropped note that names the version. Open and
 save an unsupported board in a supported
-KiCad release before converting it. Legacy `.brd` and pre-6 syntax are not supported.
+KiCad release before converting it. Legacy `.brd` files are not supported.
+
+### KiCad 4 and 5
+
+The versions `4`, `20160815`, `20170123`, `20170920`, `20171114`, and `20171130` are read:
+`kicad5.rs` rewrites their forms into the newer ones before the reader sees them. Each rewrite is
+what KiCad 10.0.9 saved for the hand-written boards `k5-board`, `k5-names`, and `k5-text` (each
+with its `-upgraded` copy); the [support page](../../docs/support/kicad.md#boards-of-kicad-4-and-5)
+lists them.
 
 The original hand-written `older-k6-` through `older-k9-` probes cover graphic `width`
 versus `stroke`, `fp_text` reference/value versus `property`, `tstamp` versus `uuid`,
@@ -131,7 +140,8 @@ against every head in our test boards at board, footprint, pad, zone, graphic, a
 - `embedded_fonts` (inside a footprint): whether the editor embeds fonts; the fonts themselves are read from `embedded_files`.
 - `render_cache`: the editor's cached outlines of a text; we draw the text from its font.
 - `net_name` (in a zone): repeats the zone's `net`, which is read.
-- `filled_areas_thickness` (in a zone of an older file): about the saved fill, which we read as it is.
+- `filled_areas_thickness` (in a zone): `no` says the saved fill is the copper's outline. A zone of KiCad 4
+  or 5 without it has its fill widened by half the minimum width.
 - `island` (in a zone fill): marks a fill piece with no connection; the piece itself is read.
 - `pcbplotparams`, `zone_defaults`: the plot dialog's settings and the defaults for zones drawn later.
 
