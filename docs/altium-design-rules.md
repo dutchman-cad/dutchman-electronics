@@ -26,7 +26,7 @@ Every rule has `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`, an
 | `PasteMaskExpansion` | `EXPANSION` | `paste`: -0.050 | None: the mask reader applies it to pads without a hole |
 | `PlaneClearance` | `CLEARANCE` | `four-layer-planes`: 0.300 | None: the plane reader applies it |
 | `PlaneConnect` | `PLANECONNECTSTYLE`, `RELIEFEXPANSION`, `RELIEFAIRGAP`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES` | `four-layer-planes`: relief, 0.508, 0.254, 0.254, and 4 | None: the plane reader applies it |
-| `PolygonConnect` | `CONNECTSTYLE`, `AIRGAPWIDTH`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES`, `POLYGONRELIEFANGLE` | `plane-polygon-connect`: relief, 10mil, 10mil, 4, and 90 Angle | None: the poured copper already has it |
+| `PolygonConnect` | `CONNECTSTYLE`, `AIRGAPWIDTH`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES`, `POLYGONRELIEFANGLE` | `plane-polygon-connect`: relief, 10mil, 10mil, 4, and 90 Angle | None: a [designed pour](altium-region-nets.md#pour-definitions) takes its pad connection |
 
 A `PlaneConnect` rule may give pads and vias their own settings. Its keys then start with `PAD.` and
 `VIA.`, as in `VIA.PLANECONNECTSTYLE=Direct`, and the plain keys are absent. We measured this on an

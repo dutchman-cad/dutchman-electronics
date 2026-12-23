@@ -388,6 +388,33 @@ zones. We gave KiCad 10.0.9, run as a program, a hand-made board with three such
 one of them in the hole of another: it filled each within its outline, and its design check found
 no zones that intersect.
 
+#### Pad connections and island removal
+
+Measured with KiCad 10.0.9 run as a program, on a file written by hand: a GND zone with
+clearance 0.25, minimum width 0.2, thermal gap 0.25, and spoke width 0.3; a through-hole pad, a
+surface pad, and a via on GND; and two tracks of another net that cut the zone into three pieces,
+of which only the first holds GND pads or the via. Each case was loaded, filled, and saved, and
+the saved zone kept the tokens.
+
+| Written | What the refill did |
+|---|---|
+| `(connect_pads (clearance 0.25))` | Spokes to both pads; the via is covered |
+| `(connect_pads yes (clearance 0.25))` | Both pads are covered |
+| `(connect_pads no (clearance 0.25))` | No copper reaches either pad; the via is still covered |
+| No island mode | The two pieces without a pad or via are removed, and the file is saved with `(island_removal_mode 0)` |
+| `(island_removal_mode 0)` | The same |
+| `(island_removal_mode 1)` | All three pieces stay |
+| `(island_removal_mode 2) (island_area_min 200)` | The piece of about 140 mm2 is removed; the piece of about 270 mm2 stays |
+| `(island_removal_mode 2) (island_area_min 0.5)` | All three pieces stay |
+
+With `connect_pads no` and no island mode written, all three pieces stayed, although the saved
+file says `(island_removal_mode 0)`.
+
+So a document whose zone removes no islands is written with mode 1, one that removes every island
+with mode 0, and one with a smallest area with mode 2 and that area in square millimeters. An
+area on a zone that removes no islands has no meaning and gets a note. KiCad joins the vias of a
+zone's net whatever the pad connection says.
+
 #### Saved fills and a refill
 
 A refill in KiCad replaces the saved fill of a zone with one that follows the zone's settings. Where
@@ -395,7 +422,7 @@ the document does not state one, KiCad uses its own (clearance 0.5 mm, minimum w
 thermal gap and spoke width of 0.5 mm), and on converted, openly licensed boards, filling again then
 opened connections that the saved copper made. So a zone with a current saved fill is written as a
 zone only when the document states its clearance, its minimum width, and its pad connection (solid,
-or thermal relief with a gap and a spoke width). Otherwise its saved fill is written as filled
+none, or thermal relief with a gap and a spoke width). Otherwise its saved fill is written as filled
 shapes on its net, which a refill does not change, and a `target.intent_flattened` note at the zone
 says so. What the user loses there is the zone: KiCad has no outline or settings to fill again or
 reshape, and the copper does not move away from a track or via that the user adds later. The design
@@ -433,10 +460,9 @@ such layer names these zones.
 
 These stay outside the envelope, each with a note:
 
-- A negative zone priority, tie behavior, and island removal. Our boards show only one island
-  mode, whose meaning they do not tell.
-- Pad connections other than thermal relief, the spoke count, and the spoke angle.
-  KiCad may then apply relief to the zone.
+- A negative zone priority and tie behavior.
+- An inherited pad connection, the spoke count, and the spoke angle. KiCad may then apply its
+  own relief to the zone.
 - Zones and keepouts with ellipses, Béziers, or splines, or with too much to join.
   A zone with such a region, or with a region that has no copper left, is left out whole, but
   its current fill stays as plain copper.

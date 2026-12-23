@@ -117,9 +117,9 @@ impl<'a> Zones<'a> {
                     priority: self.priority.get(&k).copied(),
                     tie: None,
                     clearance: pour.clearance,
-                    min_width: None,
+                    min_width: pour.min_width,
                     thermal: pour.thermal.map(thermal),
-                    island_removal: None,
+                    island_removal: pour.islands.map(island_removal),
                     hatch: None,
                     fill_style: Some(fill_style),
                     fill: Some(n::FilledResult {
@@ -182,6 +182,15 @@ fn order_notes(order: &pour_order::Order, doc: &mut n::Document) {
 
 fn zone_id(pour: usize) -> n::Id {
     format!("pour-{pour}")
+}
+
+fn island_removal(islands: b::PourIslands) -> n::IslandRemoval {
+    let (enabled, min_area) = match islands {
+        b::PourIslands::Keep => (false, None),
+        b::PourIslands::Remove => (true, None),
+        b::PourIslands::RemoveSmaller(area) => (true, Some(area)),
+    };
+    n::IslandRemoval { enabled, min_area }
 }
 
 fn thermal(thermal: b::PourThermal) -> n::Thermal {

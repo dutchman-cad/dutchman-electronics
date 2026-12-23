@@ -142,11 +142,12 @@ pub(crate) fn read(
         saved.entry(pour).or_default().push(item);
     }
 
+    // Only the connect rules show on a board of ours which rule of several holds.
     let clearance = only_rule(rules, "Clearance").and_then(|r| match r.constraint {
         Some(RuleConstraint::Clearance { min }) => Some(min),
         _ => None,
     });
-    let thermal = only_rule(rules, "PolygonConnect").and_then(thermal_of);
+    let thermal = deciding_rule(rules, "PolygonConnect").and_then(thermal_of);
     let mut left = BTreeMap::<Left, usize>::new();
     let mut tests = MAX_EDGE_TESTS;
     'designed: for (index, record) in designed {
@@ -189,6 +190,9 @@ pub(crate) fn read(
                 copper: items.to_vec(),
                 clearance,
                 thermal,
+                // No test board of ours differs in only one of these settings.
+                min_width: None,
+                islands: None,
             });
             continue 'designed;
         };
@@ -209,16 +213,18 @@ pub(crate) fn read(
             "{count} solid pour(s): island removal and the minimum width are omitted, so \
              filling them again follows the rules of the program that does it"
         )));
-        for (known, what, kind) in [
-            (clearance.is_some(), "clearance", "Clearance"),
-            (thermal.is_some(), "thermal relief", "PolygonConnect"),
-        ] {
-            if !known {
-                found.notes.push(note(format!(
-                    "{count} solid pour(s): the {what} is omitted, because the board does not \
-                     have exactly one {kind} rule, for every object, that we can read"
-                )));
-            }
+        if clearance.is_none() {
+            found.notes.push(note(format!(
+                "{count} solid pour(s): the clearance is omitted, because the board does not \
+                 have exactly one Clearance rule, for every object, that we can read"
+            )));
+        }
+        if thermal.is_none() {
+            found.notes.push(note(format!(
+                "{count} solid pour(s): the thermal relief is omitted, because no PolygonConnect \
+                 rule for every object that we can read comes before all other PolygonConnect \
+                 rules"
+            )));
         }
     }
     Ok(found)
@@ -237,6 +243,31 @@ fn only_rule<'a>(rules: &'a [DesignRule], kind: &str) -> Option<&'a DesignRule> 
     let mut of_kind = rules.iter().filter(|r| r.enabled && r.kind == kind);
     let rule = of_kind.next()?;
     (rule.board_wide && of_kind.next().is_none()).then_some(rule)
+}
+
+/// The rule of this kind that holds for every pour: it is switched on, it is for every object,
+/// and it comes before every other rule of its kind that is on. A rule for some objects that
+/// comes first may hold for a pour, and then we do not know which rule does.
+fn deciding_rule<'a>(rules: &'a [DesignRule], kind: &str) -> Option<&'a DesignRule> {
+    let on: Vec<&'a DesignRule> = rules
+        .iter()
+        .filter(|r| r.enabled && r.kind == kind)
+        .collect();
+    if on.len() == 1 {
+        return only_rule(rules, kind);
+    }
+    let best = on
+        .iter()
+        .copied()
+        .filter(|r| r.board_wide)
+        .max_by_key(|r| r.priority)?;
+    // A missing priority says nothing about the order, and neither do two equal ones.
+    let priority = best.priority?;
+    let first = on
+        .iter()
+        .filter(|r| !std::ptr::eq(**r, best))
+        .all(|r| r.priority.is_some_and(|other| other < priority));
+    first.then_some(best)
 }
 
 /// The three `CONNECTSTYLE` values of `plane-polygon-connect`, with its relief of 10 mil gap,
@@ -384,4 +415,51 @@ fn touches(corners: &[Point], p: Point) -> bool {
         }
     }
     inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule with this priority, where a higher number comes first.
+    fn rule(priority: Option<i32>, board_wide: bool) -> DesignRule {
+        DesignRule {
+            name: String::new(),
+            kind: "PolygonConnect".into(),
+            scopes: Vec::new(),
+            board_wide,
+            enabled: true,
+            priority,
+            constraint: None,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_rule_for_every_object_that_comes_first_decides() {
+        let found =
+            |rules: &[DesignRule]| deciding_rule(rules, "PolygonConnect").map(|r| r.priority);
+        assert_eq!(found(&[rule(None, true)]), Some(None));
+        assert_eq!(found(&[rule(None, false)]), None);
+        for (other, wins) in [
+            (rule(Some(-2), false), true),
+            (rule(Some(-2), true), true),
+            (rule(Some(-1), false), false),
+            (rule(Some(-1), true), false),
+            (rule(None, false), false),
+        ] {
+            let rules = [other, rule(Some(-1), true)];
+            assert_eq!(found(&rules).is_some(), wins, "{rules:?}");
+        }
+        // A rule for some objects that comes first leaves it open.
+        assert_eq!(found(&[rule(Some(0), false), rule(Some(-1), true)]), None);
+        let mut off = rule(Some(0), false);
+        off.enabled = false;
+        assert!(found(&[off, rule(Some(-1), true)]).is_some());
+        // Where no board shows the order, a second rule leaves it open.
+        let two = [rule(Some(-2), false), rule(Some(-1), true)];
+        assert!(only_rule(&two, "PolygonConnect").is_none());
+        let one = [rule(Some(-1), true)];
+        assert!(only_rule(&one, "PolygonConnect").is_some());
+    }
 }

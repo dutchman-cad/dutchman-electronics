@@ -8,7 +8,9 @@
     clippy::unreachable
 )]
 use altium_pcbdoc::Altium;
-use board_model::{Board, CopperItem, InputFormat, PadPaste, Point, Side};
+use board_model::{
+    Board, CopperItem, InputFormat, LayerMap, PadPaste, Point, ReadOutcome, Severity, Side,
+};
 use std::path::{Path, PathBuf};
 
 fn boards() -> PathBuf {
@@ -94,6 +96,51 @@ fn each_pad_has_the_paste_its_readme_gives() {
     }
     found.sort();
     assert_eq!(found, ["P1", "P2", "P3", "P4", "P7"]);
+}
+
+#[test]
+fn a_layer_mapping_keeps_the_paste_of_the_pads_it_leaves_alone() {
+    let bytes = std::fs::read(boards().join("paste.PcbDoc")).unwrap();
+    let mapped = |text: &str| {
+        let mapping = LayerMap::parse(text).unwrap();
+        Altium.read_mapped(&bytes, &mapping).unwrap()
+    };
+    let lost = |out: &ReadOutcome| {
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("their solder paste was omitted"))
+            .map(|n| (n.severity, n.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    // The number and paste of each pad that has a setting.
+    let paste = |board: &Board| {
+        let mut found: Vec<String> = board
+            .pad_paste
+            .iter()
+            .map(|(i, paste)| {
+                let (number, ..) = pad(board, &board.copper[*i]).unwrap();
+                format!("{} {paste:?}", number.unwrap())
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let plain = paste(&read("paste.PcbDoc"));
+
+    // README.txt, paste: the pads A, B, and C and both pads of R1 are surface pads on the top.
+    let drawing = mapped("Top Overlay = silkscreen-top");
+    assert_eq!(paste(&drawing.board), plain);
+    assert!(lost(&drawing).is_empty());
+
+    let moved = mapped("Top Layer = silkscreen-top");
+    assert!(moved.board.pad_paste.is_empty());
+    assert_eq!(
+        lost(&moved),
+        [(
+            Severity::Dropped,
+            "5 pad(s) that the layer mapping changes: their solder paste was omitted".to_string()
+        )]
+    );
 }
 
 /// The places where a Gerber file flashes an aperture. Altium writes these files in millimeters

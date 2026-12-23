@@ -28,7 +28,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/pours.rs` | {} pour outline(s) and their settings omitted: a layer mapping moves the saved  copper, which is kept as drawn |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} {} pour(s): the outline and settings are omitted; the saved copper is kept  as drawn |
 | `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): island removal and the minimum width are  omitted, so filling them again follows the rules of the program that does it |
-| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the {what} is omitted, because the board does not  have exactly one {kind} rule, for every object, that we can read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the clearance is omitted, because the board does not  have exactly one Clearance rule, for every object, that we can read |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the thermal relief is omitted, because no PolygonConnect  rule for every object that we can read comes before all other PolygonConnect  rules |
 | `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
 | `crates/altium-pcbdoc/src/mask.rs:52` | {narrower} solder mask expansion rule(s) for some objects only are not read;  the board-wide rule is used for every pad |
 | `crates/altium-pcbdoc/src/models.rs:253` | bodies of components that were not read |
@@ -91,6 +92,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2893` | {count} pad(s) with solder paste on the side without their copper: that paste was omitted |
 | `crates/altium-pcbdoc/src/mask.rs:120` | {drilled} pad(s) with a hole have a solder paste expansion of their own; their  paste was omitted, as whether they get any (pin in paste) is unknown |
 | `crates/kicad-pcb/src/reader.rs:3631` | {count} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/altium-pcbdoc/src/lib.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was  omitted |
 | `crates/kicad-pcb/src/reader.rs:2883` | {count} pad(s) on a layer without a side: their solder paste was omitted |
 
 ## Assumed values

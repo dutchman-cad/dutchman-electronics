@@ -157,6 +157,31 @@ fn a_scoped_connect_rule_leaves_the_thermal_unsaid() {
     assert!(says(&out, "the thermal relief is omitted"));
 }
 
+#[test]
+fn a_rule_for_every_object_that_comes_first_holds_for_the_pour() {
+    // README.txt, plane-polygon-connect: the board's own PolygonConnect rule (Relief, 10 mil,
+    // 4 entries) has priority 3, after the rules for the pads N (1) and D (2), and the lowest
+    // number wins. Given 0, it comes before both, so no pad has another connection.
+    let name = "plane-polygon-connect.PcbDoc";
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes(name))).unwrap();
+    let mut stream = file.open_stream("/Rules6/Data").unwrap();
+    let mut data = Vec::new();
+    stream.read_to_end(&mut data).unwrap();
+    let old = b"NAME=PolygonConnect|ENABLED=TRUE|PRIORITY=3";
+    let at = data.windows(old.len()).position(|w| w == old).unwrap();
+    data[at + old.len() - 1] = b'0';
+    stream.seek(SeekFrom::Start(0)).unwrap();
+    stream.write_all(&data).unwrap();
+    drop(stream);
+    file.flush().unwrap();
+    let out = Altium.read(&file.into_inner().into_inner()).unwrap();
+    let [pour] = out.board.pours.as_slice() else {
+        panic!("{:?}", out.board.pours);
+    };
+    assert_relief(pour);
+    assert!(!says(&out, "the thermal relief is omitted"));
+}
+
 /// pour-modes with `old` written over `new`, of the same length, where `old` last stands in
 /// /Polygons6/Data: in the record of the solid pour.
 fn changed(old: &str, new: &str) -> ReadOutcome {

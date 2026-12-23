@@ -95,10 +95,42 @@ A pour is listed only when all that names it in bytes 5..7 is saved copper regio
 and on its net, each with a corner inside the outline or within 0.001 mm of it. An inner layer is
 not on a face, whatever `LAYER` calls it.
 
-The thermal relief and the clearance come from the [design rules](altium-design-rules.md), when
-the board has exactly one rule of that kind that is on, for every object. `CONNECTSTYLE` is
+The thermal relief and the clearance come from the [design rules](altium-design-rules.md). For
+the relief we take the `PolygonConnect` rule that is on, is for every object, and comes before
+every other one that is on (the lowest `PRIORITY`, as `plane-polygon-connect` shows). A rule for
+some objects that comes first may hold for a pour, so then we give nothing. No board of ours has
+two clearance rules, so the clearance is read only when one `Clearance` rule is on and it is for
+every object. `CONNECTSTYLE` is
 `Relief`, `Direct`, or `NoConnect` (`plane-polygon-connect`), with `AIRGAPWIDTH` 10mil,
 `RELIEFCONDUCTORWIDTH` 10mil, and `RELIEFENTRIES` 4.
+
+### What becomes of each pour setting
+
+| Setting | Where the file holds it | Read | Neutral zone | KiCad zone |
+|---|---|---|---|---|
+| Outline, layer, net | The polygon record | Yes, for solid pours with straight edges | `boundary`, `layers`, `net` | Written |
+| Clearance | `Clearance` rule, `GAP` | Yes, when it is the only rule of its kind | `clearance` | `connect_pads` `clearance` |
+| Pad connection | `PolygonConnect` rule, `CONNECTSTYLE` | Yes: `Relief`, `Direct`, and `NoConnect` | `thermal.mode` | `connect_pads`, plain, `yes`, or `no` |
+| Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
+| Spoke count | The same rule, `RELIEFENTRIES` | Yes | `thermal.spoke_count` | No token; a note says it is left out |
+| Spoke angle | The same rule, `POLYGONRELIEFANGLE` | No: our boards all have `90 Angle` | None | None |
+| Minimum width | Not proven | No | `min_width` | `min_thickness` |
+| Island removal and the smallest island | Not proven | No | `island_removal` | `island_removal_mode`, `island_area_min` |
+
+The KiCad writer writes a pour with saved copper as a zone only when it has the clearance, the
+minimum width, and the pad connection ([why](neutral-format/kicad-writer.md#saved-fills-and-a-refill)).
+We read no minimum width, so every Altium pour is still written as its saved copper.
+
+A polygon record of our boards also has fields named `REMOVEDEAD`, `REMOVEISLANDSBYAREA`,
+`AREATHRESHOLD`, `REMOVENECKS`, and `NECKWIDTHTHRESHOLD`. All pours of our boards have the same
+value in each of them, so no board tells what any of them does, and we read none. A connect rule may also give surface pads, through-hole pads, and vias their own
+settings, with `SMDPAD.`, `THPAD.`, and `VIA.` before each key. We have no board with that form,
+and we do not read it.
+
+To find the field that a setting changes, save one board twice with that one setting changed, and
+run `python3 tools/altium-diff/pour_diff.py first.PcbDoc second.PcbDoc`. It prints the properties
+of the polygon records and of the design rules that differ, the bytes where the properties agree,
+and the names of the other streams that differ.
 
 These fields stay unread, and each needs a test board:
 
@@ -106,7 +138,13 @@ These fields stay unread, and each needs a test board:
 |---|---|
 | A curved edge of a pour | One pour with a rounded corner of a stated radius and a half-circle edge |
 | The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
-| Minimum width and island removal | Two copies of one pour that differ in one of these settings only |
+| Minimum width | Two copies of one pour that differ only in the neck width |
+| Island removal and the smallest island | Two files that differ only in "remove dead copper", and two that differ only in the area limit |
+| Spoke angle | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
+| Spoke count | Two copies of one pour that differ only in the number of spokes |
+| The order of two clearance rules | Two clearance rules with stated gaps, and the same board with their priorities swapped |
+| A connect rule by kind of object | One pour with a rule that gives surface pads, through-hole pads, and vias different connections |
+| A clearance rule for polygons only | One pour with a second clearance rule with the scope `InPolygon` and a stated gap |
 | `LAYER` of a pour on an inner signal layer | `four-layer` with one pour on each inner layer |
 | A shelved pour | `one-pour` with the pour shelved |
 | A cutout inside a pour | `one-pour` with a polygon cutout of stated corners |
