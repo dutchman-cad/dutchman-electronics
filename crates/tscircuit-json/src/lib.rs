@@ -1604,6 +1604,42 @@ pub fn bottom_left_letters(line: &str) -> Option<(f64, f64)> {
     Some((half_pen, lowest? - alphabet::BASELINE + half_pen))
 }
 
+/// The height of the capitals that [`silk_text`] draws, pen line to pen line, as a share of the
+/// font size.
+pub const SILK_CAPITAL: f64 = alphabet::BASELINE - alphabet::CAP_TOP;
+/// Its pen width, as a share of the font size.
+pub const SILK_PEN: f64 = alphabet::STROKE_WIDTH_RATIO;
+/// Its distance between lines, as a share of the font size.
+pub const SILK_LINE: f64 = alphabet::LINE_HEIGHT_RATIO;
+
+/// The length of the pen lines of the longest line of `content` as [`silk_text`] draws it, as a
+/// share of the font size. `None` for a text with a character without a glyph, one that draws
+/// nothing along its lines, and one that is too long.
+pub fn silk_length(content: &str) -> Option<f64> {
+    if content.chars().count() > MAX_TEXT_CHARS {
+        return None;
+    }
+    let mut longest = 0.0f64;
+    for line in content.split('\n') {
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (i, c) in line.chars().filter(|&c| c != '\r').enumerate() {
+            match glyph(c) {
+                Some(runs) => {
+                    for p in runs.iter().flatten() {
+                        let x = i as f64 * alphabet::ADVANCE_RATIO + p.x;
+                        left = left.min(x);
+                        right = right.max(x);
+                    }
+                }
+                None if c.is_whitespace() => {}
+                None => return None,
+            }
+        }
+        longest = longest.max(right - left);
+    }
+    (longest > 0.0).then_some(longest)
+}
+
 /// Gives every drawing of one silkscreen element its part.
 fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
     for graphic in graphics {

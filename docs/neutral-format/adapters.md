@@ -186,11 +186,43 @@ draw the letters that far from there. We do not move a text of several lines, on
 with a space, one with a character the alphabet does not have, a knockout text, a turned note
 text, or a mirrored fabrication note text; the note on the baseline stays for those, also for a
 TrueType text that the adapter put by its bottom. The letters
-are still those of Circuit JSON's font, whose capitals are about 0.68 of the size high and not as
-wide as the source's.
+are still those of Circuit JSON's font.
 
 A Circuit JSON made from a neutral document has no source board: there the texts stay where the
 document has them.
+
+### How large a text is in Circuit JSON
+
+Neither the definitions nor the repository's README say what `font_size` measures. Our reader
+draws capitals 0.677974 of it high (pen line to pen line, 0.270996 to 0.94897 of the alphabet's
+unit box) with a pen 0.09 of it wide, each character 0.692052 of it after the last, and lines
+1.152 of it apart. Written as the source's height, a text was drawn a third too low. So for a
+text of an Altium or KiCad board, `convert --to tscircuit` picks the size itself:
+
+1. The size at which the capitals are as high as the source's. A stroke font's height is
+   measured from pen line to pen line: Altium's height and KiCad's size are that (our Gerber
+   export and [KiCad's text metrics](../kicad-text-metrics.md)). A TrueType font's capitals are
+   measured as ink, in the font file (its `H`): an Altium height is the Windows cell and a KiCad
+   size about 1.4 to the em, so neither is the capitals' height.
+2. The size at which the longest line is as long as the source's, plus 9.5 percent.
+3. For several lines, the size at which the block is as high as the source's.
+
+The smallest of these counts, but never less than the size we wrote before (the source's height,
+or for TrueType the KiCad size). The 9.5 percent keep Altium's Default font at its height: on the
+lines of our `stroke-fonts` and text boards, Circuit JSON's letters are 3 to 9.1 percent longer
+at that height. Narrow characters make a short string differ more ("R1" by 24 percent). Sans Serif,
+Serif, and most TrueType fonts are narrower than Circuit JSON's letters, so their texts get lower
+capitals than the source's, and a `geometry.approximated` note says by how much.
+
+Without the widths of a stroke text's letters we take the first size. Without the font file of a
+TrueType text we keep the size we wrote before. A note says so in both cases. Widths of installed
+fonts are not used, so the result does not depend on the computer.
+
+Eagle's `size` keeps its own value: no board of ours shows what height it means. The neutral
+document and a Circuit JSON made from it keep their sizes. Our reader turns Circuit JSON text into
+strokes, so a file read back has the letters at the height drawn, and a file by others is drawn
+as before. We write no `knockout_padding`, so a knockout text's box keeps Circuit JSON's default
+of 0.2 mm.
 
 ## Text on copper
 

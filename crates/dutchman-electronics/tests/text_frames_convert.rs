@@ -234,21 +234,30 @@ fn close(found: (f64, f64), x: f64, y: f64) {
 #[test]
 fn circuit_json_anchors_a_stroke_text_so_that_it_stands_on_its_line() {
     // README.txt: "TEST" at (10, 10), "ROT" at (25, 15) turned 90 degrees, and "BOT" at
-    // (40, 10) mirrored, each 2 mm high. Half of tscircuit's pen is 0.09 mm, and its S and O
-    // reach 0.012244 of the size under the line that T, E, B, and R stand on.
-    close(anchor(&elements("one-text.PcbDoc"), "TEST"), 9.91, 9.885512);
+    // (40, 10) mirrored, each 2 mm high, so 2.949966 in the file. Half of tscircuit's pen is
+    // 0.045 of that, and its S and O reach 0.012244 of it under the line that T, E, B, and R
+    // stand on.
+    close(
+        anchor(&elements("one-text.PcbDoc"), "TEST"),
+        9.867252,
+        9.831132,
+    );
     let turned = elements("one-rotated-text.PcbDoc");
-    close(anchor(&turned, "ROT"), 25.114488, 14.91);
+    close(anchor(&turned, "ROT"), 25.168868, 14.867252);
     let mirrored = elements("one-bottom-text.PcbDoc");
-    close(anchor(&mirrored, "BOT"), 40.09, 9.885512);
+    close(anchor(&mirrored, "BOT"), 40.132748, 9.831132);
 }
 
 #[test]
 fn circuit_json_anchors_a_truetype_text_so_that_it_stands_on_its_baseline() {
-    // README.txt: "DejaVu" at (10, 10), 2 mm high. Its size in the file is 1.228086, and its
-    // j reaches 0.191294 of that under the line that the other letters stand on.
+    // README.txt: "DejaVu" at (10, 10), 2 mm high, ink to x = 15.936. Its capitals' height
+    // asks for a size of 1.6309 and its length, with 9.5 percent more, for 1.6267; its j reaches
+    // 0.191294 of the size under the line that the other letters stand on.
     let file = elements("one-dejavu-text.PcbDoc");
-    close(anchor(&file, "DejaVu"), 10.0, 9.765074);
+    close(anchor(&file, "DejaVu"), 10.0, 9.688826);
+    let text = file.iter().find(|e| e["text"] == "DejaVu").unwrap();
+    let size = text["font_size"].as_f64().unwrap();
+    assert!((size - 1.626681).abs() <= 0.002, "{size}");
 }
 
 #[test]
@@ -267,8 +276,13 @@ fn circuit_json_read_back_has_the_letters_on_the_line() {
         .collect();
     let left = ends.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
     assert!((left - 10.0).abs() <= TOLERANCE, "{left}");
-    // The bottom of the T, on the line itself.
-    assert!(ends.iter().any(|p| (p.y - 10.0).abs() <= TOLERANCE));
+    // The bottom of the T, on the line itself, and its top 2 mm above: the source's height.
+    // The T is the first letter, and the E starts 2.04 mm after it.
+    let t: Vec<f64> = ends.iter().filter(|p| p.x < 11.9).map(|p| p.y).collect();
+    let bottom = t.iter().copied().fold(f64::INFINITY, f64::min);
+    let top = t.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!((bottom - 10.0).abs() <= TOLERANCE, "{bottom}");
+    assert!((top - 12.0).abs() <= TOLERANCE, "{top}");
 }
 
 #[test]
@@ -302,7 +316,7 @@ fn only_the_note_with_a_size_stays_for_a_moved_text() {
         })
         .collect();
     assert_eq!(said.len(), 1, "{notes:?}");
-    // The anchor lies hypot(0.09, 0.114488) from the text's point.
+    // The anchor lies hypot(0.132748, 0.168868) from the text's point.
     let bound = said[0].error_bound.unwrap();
-    assert!((bound - 0.145628).abs() <= TOLERANCE, "{bound}");
+    assert!((bound - 0.214799).abs() <= TOLERANCE, "{bound}");
 }

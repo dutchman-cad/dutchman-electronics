@@ -73,7 +73,7 @@ fn write(dir: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<(), St
 }
 
 /// The board as the reader gave it, with what its JSON alone would not say.
-fn source_json(source: &ReadOutcome) -> Result<Vec<u8>, serde_json::Error> {
+fn source_json(source: &ReadOutcome, altium: bool) -> Result<Vec<u8>, serde_json::Error> {
     // A TrueType text's size depends on its font's file.
     let fonts: Vec<Value> = source
         .fonts
@@ -96,6 +96,16 @@ fn source_json(source: &ReadOutcome) -> Result<Vec<u8>, serde_json::Error> {
                     json!({"lines": lines, "extension": extension}),
                 );
             }
+            // How large the letters are, for the texts whose size Circuit JSON follows.
+            let measured = (altium || text.line_pitch.is_some())
+                .then(|| dutchman_electronics::overlay::letter_measures(text, &source.fonts))
+                .flatten();
+            if let (Some(of), Some(out)) = (measured, out.as_object_mut()) {
+                out.insert(
+                    "letters".into(),
+                    json!({"capital": of.capital, "length": of.length, "block": of.block}),
+                );
+            }
         }
     }
     serde_json::to_vec(&read)
@@ -110,7 +120,7 @@ struct Converted {
     writer: Vec<Value>,
 }
 
-fn kept(made: Seen<'_>, target: Target) -> Result<Converted, String> {
+fn kept(made: Seen<'_>, target: Target, altium: bool) -> Result<Converted, String> {
     let neutral = dutchman_board_format_neutral::encode(made.document, &convert::limits(target))
         .map_err(|e| format!("neutral document: {e}"))?;
     // A writer's notes begin with the document's own, which we list once.
@@ -119,7 +129,7 @@ fn kept(made: Seen<'_>, target: Target) -> Result<Converted, String> {
         .strip_prefix(made.document.notes.as_slice())
         .unwrap_or(made.notes);
     Ok(Converted {
-        source: source_json(made.source).map_err(|e| format!("source board: {e}"))?,
+        source: source_json(made.source, altium).map_err(|e| format!("source board: {e}"))?,
         neutral: neutral.bytes,
         document: listed(&made.document.notes),
         writer: listed(writer),
@@ -144,8 +154,13 @@ fn run(
         project: project.map(Path::to_path_buf),
         entry: None,
     };
+    let altium = input
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("PcbDoc"));
     let mut seen = None;
-    let outcome = convert::run_seen(&request, &mut |made| seen = Some(kept(made, target)));
+    let outcome = convert::run_seen(&request, &mut |made| {
+        seen = Some(kept(made, target, altium));
+    });
     outcome.written?;
     seen.ok_or("the command showed no document")?
 }

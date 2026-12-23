@@ -1060,6 +1060,49 @@ class TrueTypeTextTests(unittest.TestCase):
         self.assertEqual((kicad['at'], kicad['height']), ((10.0, 10.0), 1.0))
 
 
+class LetterSizeTests(unittest.TestCase):
+    """The rule of docs/neutral-format/adapters.md, "How large a text is in Circuit JSON"."""
+
+    def size(self, content, capital, length, today, truetype=False, block=None):
+        letters = {'capital': capital, 'length': length, 'block': block}
+        return check.letter_size(today, truetype, letters, content)
+
+    def test_default_keeps_the_height(self):
+        # one-text: "TEST", 2 mm high, its pen lines 7.331 long.
+        self.assertAlmostEqual(self.size('TEST', 2.0, 7.331, 2.0), 2.949966, delta=0.000001)
+
+    def test_sans_serif_keeps_the_length(self):
+        # all-features: "Sans", 0.7 mm high and 2.1262 long in Altium's Gerber.
+        self.assertAlmostEqual(self.size('Sans', 0.7, 2.1262, 0.7), 2.1262 * 1.095 / 2.509751,
+                               delta=0.000001)
+
+    def test_truetype_is_measured_ink_to_ink(self):
+        # one-dejavu-text: capitals 1.252517 high, the ink 5.936 long.
+        found = self.size('DejaVu', 1.252517, 5.936, 1.228086, truetype=True)
+        self.assertAlmostEqual(found, 5.936 * 1.095 / (3.905817 + 0.09), delta=0.000001)
+
+    def test_kicad_stroke(self):
+        # docs/kicad-text-metrics.md: an H 1 mm high is 0.5714 wide.
+        self.assertAlmostEqual(self.size('H', 1.0, 0.5714, 1.0), 0.5714 * 1.095 / 0.468262,
+                               delta=0.000001)
+
+    def test_without_widths_and_never_smaller(self):
+        self.assertAlmostEqual(self.size('T\u03a9', 2.0, None, 2.0), 2.949966, delta=0.000001)
+        self.assertEqual(self.size('Sans', 0.7, 0.5, 0.7), 0.7)
+        self.assertAlmostEqual(self.size('E\nTE', 1.0, None, 1.0, block=2.6),
+                               2.6 / (0.677974 + 1.152), delta=0.000001)
+
+    def test_a_source_text_with_measures_gets_that_size(self):
+        text = {'at': {'x': 10.0, 'y': 10.0}, 'height': 2.0, 'rotation_deg': 0.0,
+                'content': 'TEST', 'anchor': {'horizontal': 'Left', 'vertical': 'Baseline'},
+                'font': {'Stroke': {'width': 0.2, 'font': 'Default'}},
+                'letters': {'capital': 2.0, 'length': 7.331, 'block': None}}
+        found = check.placed_text(text, [])
+        self.assertAlmostEqual(found['height'], 2.949966, delta=0.000001)
+        self.assertAlmostEqual(found['at'][0], 9.867252, delta=0.000001)
+        self.assertAlmostEqual(found['at'][1], 9.831132, delta=0.000001)
+
+
 class CornerTests(unittest.TestCase):
     """Two square holes of one area that cross, in a plane of 10 x 10."""
 
