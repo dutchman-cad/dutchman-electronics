@@ -221,3 +221,11 @@ fn a_via_whose_second_mask_expansion_differs_is_noted() {
     });
     note(&out, "1 via(s) hold a second solder mask expansion");
 }
+
+#[test]
+fn a_text_of_an_unknown_kind_is_noted() {
+    let out = changed("one-text.PcbDoc", &["/Texts6/Data"], |_, data| {
+        data[5 + 43] = 2;
+    });
+    note(&out, "neither stroke nor TrueType");
+}

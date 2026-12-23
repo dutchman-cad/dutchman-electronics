@@ -71,6 +71,7 @@ const FONT_TYPE_AT: usize = 43;
 /// The byte naming a stroke text's font (see [`stroke_font`]).
 const STROKE_FONT_AT: usize = 25;
 const TRUETYPE: u8 = 1;
+const STROKE: u8 = 0;
 const BOLD_AT: usize = 44;
 const ITALIC_AT: usize = 45;
 const FONT_NAME: std::ops::Range<usize> = 46..110;
@@ -118,6 +119,7 @@ pub(crate) fn read(
     let mut inverted: Vec<String> = Vec::new();
     let mut unreadable = 0usize;
     let mut unknown_fonts = 0usize;
+    let mut unknown_kinds = 0usize;
     let mut at = 0usize;
     let mut count = 0usize;
     while at < data.len() {
@@ -184,6 +186,10 @@ pub(crate) fn read(
         };
         match (content, geometry(body)) {
             (Some(content), Some((at_point, height, rotation_deg, mirrored, stroke_width))) => {
+                unknown_kinds += usize::from(
+                    body.get(FONT_TYPE_AT)
+                        .is_some_and(|&kind| kind != STROKE && kind != TRUETYPE),
+                );
                 let font = if body.get(FONT_TYPE_AT) == Some(&TRUETYPE) {
                     TextFont::TrueType {
                         name: font_name(body),
@@ -262,6 +268,15 @@ pub(crate) fn read(
             message: format!(
                 "the inverted text {what} is drawn as plain letters: the box of an inverted \
                  text with a border offset (or an unusable margin) is not drawn yet"
+            ),
+        });
+    }
+    if unknown_kinds > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{unknown_kinds} text(s) are of a kind that is neither stroke nor TrueType; \
+                 their own look is omitted and they are drawn as stroke text"
             ),
         });
     }
