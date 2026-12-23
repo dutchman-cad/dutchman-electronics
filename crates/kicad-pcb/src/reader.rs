@@ -105,31 +105,28 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
             );
         }
     }
-    match node.head() {
-        // Per-via protection is read; the board's own defaults are not.
-        Some("setup") => {
-            for item in node.args() {
-                let on = item.str_at(0) == Some("yes") || item.child("front").is_some();
-                if let (Some(h @ ("filling" | "capping" | "covering" | "plugging")), true) =
-                    (item.head(), on)
-                {
-                    tally.field(
-                        "board default(s) that turn on via protection (only each via's own settings are read)",
-                        h.to_string(),
-                    );
-                }
-            }
-            if node
-                .child("allow_soldermask_bridges_in_footprints")
-                .is_some_and(|n| n.str_at(0) == Some("yes"))
+    // Per-via protection is read; the board's own defaults are not.
+    if node.head() == Some("setup") {
+        for item in node.args() {
+            let on = item.str_at(0) == Some("yes") || item.child("front").is_some();
+            if let (Some(h @ ("filling" | "capping" | "covering" | "plugging")), true) =
+                (item.head(), on)
             {
-                tally.add(
-                    Severity::Info,
-                    "board setting(s) that allow solder mask bridges inside footprints (not modeled)",
+                tally.field(
+                    "board default(s) that turn on via protection (only each via's own settings are read)",
+                    h.to_string(),
                 );
             }
         }
-        _ => {}
+        if node
+            .child("allow_soldermask_bridges_in_footprints")
+            .is_some_and(|n| n.str_at(0) == Some("yes"))
+        {
+            tally.add(
+                Severity::Info,
+                "board setting(s) that allow solder mask bridges inside footprints (not modeled)",
+            );
+        }
     }
     // Where the zone settings of pads, footprints, and zones are, which are read.
     let head = node.head();
