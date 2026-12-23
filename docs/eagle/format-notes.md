@@ -398,6 +398,10 @@ Attribute handling and the limits of this reconstruction:
   `orphans="no"`. These policies are covered by synthetic XML tests; the
   existing Fusion boards do not independently measure either attribute.
   Equal ranks retain their boundaries; no tie-breaking clearance is invented.
+  A Warning names each pair of polygons of one rank and different nets whose fills
+  overlap, which shorts the two nets, or come closer than the clearance that one of
+  them states, and says whether their outlines overlap. None of our test boards shows
+  which of the two Fusion lets give way.
 
 These are reconstruction policies with the observations identified above,
 not a claim of complete Eagle rule-engine equivalence. No installation DTD,
