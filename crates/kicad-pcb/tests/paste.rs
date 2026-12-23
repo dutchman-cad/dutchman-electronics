@@ -89,16 +89,42 @@ fn a_footprints_paste_margin_wins_over_the_boards() {
 }
 
 #[test]
-fn a_margin_ratio_leaves_the_paste_unknown_with_a_note() {
+fn a_pad_keeps_its_margin_ratio() {
     let text = pasted(-0.1).replace(
         "(solder_paste_margin -0.1)",
         "(solder_paste_margin -0.1) (solder_paste_margin_ratio -0.1)",
     );
     let (board, notes) = read(&text);
-    assert_eq!(holed(&board, "1"), [None, None]);
-    assert!(
-        notes.iter().any(|n| n.contains("paste margin ratio")),
-        "{notes:?}"
+    let scaled = PadPaste::Scaled {
+        expansion: -0.1,
+        ratio: -0.1,
+        ruled: false,
+    };
+    assert_eq!(holed(&board, "1"), [Some(scaled), None]);
+    assert!(!notes.iter().any(|n| n.contains("ratio")), "{notes:?}");
+}
+
+/// k9-paste-ratio.README.txt: each pad's margin and ratio come from the pad, else the board.
+#[test]
+fn margin_and_ratio_are_resolved_apart() {
+    let (board, _) = read(include_str!("boards/k9-paste-ratio.kicad_pcb"));
+    let paste: Vec<_> = board.pad_paste.values().copied().collect();
+    let scaled = |expansion, ratio, ruled| PadPaste::Scaled {
+        expansion,
+        ratio,
+        ruled,
+    };
+    let ruled = scaled(-0.02, -0.08, true);
+    assert_eq!(
+        paste,
+        [
+            ruled,
+            ruled,
+            ruled,
+            scaled(-0.1, -0.08, false),
+            scaled(-0.02, -0.1, false),
+            ruled
+        ]
     );
 }
 
@@ -178,14 +204,15 @@ fn a_wildcard_names_the_paste_of_both_sides() {
 /// KiCad 10.0.9 reads a footprint's `solder_paste_ratio` as its margin ratio, and plotted pad "1"
 /// smaller for it: 1.44 mm at -0.1.
 #[test]
-fn a_footprints_margin_ratio_leaves_the_paste_unknown_under_either_name() {
+fn a_footprints_margin_ratio_is_read_under_either_name() {
     for name in ["solder_paste_ratio", "solder_paste_margin_ratio"] {
         let text = pasted(0.0).replace(r#"(pad "" "#, &format!(r#"({name} -0.1) (pad "" "#));
-        let (board, notes) = read(&text);
-        assert_eq!(holed(&board, "2"), [None, None], "{name}");
-        assert!(
-            notes.iter().any(|n| n.contains("paste margin ratio")),
-            "{notes:?}"
-        );
+        let (board, _) = read(&text);
+        let scaled = Some(PadPaste::Scaled {
+            expansion: 0.0,
+            ratio: -0.1,
+            ruled: false,
+        });
+        assert_eq!(holed(&board, "2"), [scaled, scaled], "{name}");
     }
 }

@@ -1,0 +1,9 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the header 20211014; it is not a claim that an old KiCad executable
+produced these bytes.
+
+Numbers written by us (mm, file Y down): thickness 1.6, outline (0,0)-(20,10), and one through via
+at (5,5), 0.8 across with a drill of 0.4, on no net. The plot setting viasonmask is false.
+
+KiCad 10.0.9, run as a program, plots no flash on F.Mask or B.Mask.

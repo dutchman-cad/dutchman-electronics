@@ -135,7 +135,7 @@ pub(crate) fn pad_paste(
     };
     let known = |paste: &PadPaste| match paste {
         PadPaste::Rule(own) => rule.is_some_and(|rule| (rule - own).abs() <= SAME_EXPANSION),
-        PadPaste::Own(_) | PadPaste::Off => true,
+        PadPaste::Own(_) | PadPaste::Scaled { .. } | PadPaste::Off => true,
     };
     let (kept, unknown): (BTreeMap<_, _>, BTreeMap<_, _>) = stated
         .into_iter()

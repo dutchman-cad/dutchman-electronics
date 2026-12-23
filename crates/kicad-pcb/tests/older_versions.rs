@@ -165,3 +165,16 @@ fn kicad_6_and_7_footprint_bookkeeping_tokens_are_not_reported_as_dropped() {
     assert_eq!(outcome.board.components.len(), 1);
     assert_eq!(pad_count(&outcome.board), 1);
 }
+
+/// KiCad 10.0.9 plots no mask opening on the via of the first probe, and one on each side of the
+/// via of the second (their README files).
+#[test]
+fn the_plot_setting_of_older_versions_says_whether_vias_are_tented() {
+    for (name, covered) in [("older-k6-via", true), ("older-k8-via", false)] {
+        let board = read(name);
+        let CopperItem::Via { tented, .. } = &board.copper[0] else {
+            unreachable!("the probe holds one via")
+        };
+        assert_eq!(*tented, [Some(covered); 2], "{name}");
+    }
+}

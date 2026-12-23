@@ -1251,6 +1251,13 @@ pub enum PadPaste {
     Rule(f64),
     /// The pad has an expansion of its own.
     Own(f64),
+    /// The opening extends by `expansion` plus `ratio` of the pad's size along each of its axes,
+    /// as KiCad's paste margin ratio does. `ruled` when both come from the board's rule.
+    Scaled {
+        expansion: f64,
+        ratio: f64,
+        ruled: bool,
+    },
     /// The pad gets no paste.
     Off,
 }

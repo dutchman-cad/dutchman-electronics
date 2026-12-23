@@ -428,6 +428,12 @@
     "notes": [],
     "shorts": []
   },
+  "k9-paste-ratio.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "model-placements.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -453,6 +459,12 @@
     "shorts": []
   },
   "older-k6-footprint.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "older-k6-via.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -525,6 +537,12 @@
     "shorts": []
   },
   "older-k8-footprint.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "older-k8-via.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

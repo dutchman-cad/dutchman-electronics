@@ -348,7 +348,10 @@ paste), on either side or both. A surface pad that does not name the paste layer
 paste. The expansion is the pad's `solder_paste_margin`, else its footprint's, else the setup's
 `pad_to_paste_clearance`, which counts as the board's rule. KiCad 10.0.9, run as a program, plotted
 paste layers in this order of precedence from copies of `k10-one-thru-hole-pads` with these tokens
-added. A nonzero margin ratio leaves the paste unknown, with a note. With a layer mapping, a pad
+added. A nonzero margin ratio, from the same three places, is kept beside the expansion as the
+margin's `ratio`: each axis of the opening grows by the expansion plus that share of the pad's size
+along it, as KiCad plots `k9-paste-ratio`. The KiCad writer writes both; the Circuit JSON writer
+leaves such paste out, with a note. With a layer mapping, a pad
 that the mapping leaves as it is keeps its paste, and a note counts the pads whose paste is omitted.
 
 | Source | Neutral padstack |

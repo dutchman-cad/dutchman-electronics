@@ -14,6 +14,8 @@ pub(crate) struct Pastes<'a> {
     /// Layer IDs, top and bottom.
     layers: [Option<String>; 2],
     rule: Option<f64>,
+    /// The ratio of the board's rule, when it has one.
+    rule_ratio: Option<f64>,
     pads: usize,
 }
 
@@ -41,6 +43,7 @@ impl<'a> Pastes<'a> {
             board,
             layers,
             rule: None,
+            rule_ratio: None,
             pads: 0,
         })
     }
@@ -84,22 +87,34 @@ impl<'a> Pastes<'a> {
         let Some(layer) = layer else {
             return false;
         };
-        let (expansion, inherited_from) = match paste {
+        let (expansion, ratio, inherited_from) = match paste {
             b::PadPaste::Off => {
                 stack.layers.insert(layer.clone(), n::LayerShape::NoCopper);
                 return false;
             }
-            b::PadPaste::Own(expansion) => (expansion, None),
+            b::PadPaste::Own(expansion) => (expansion, None, None),
             b::PadPaste::Rule(expansion) => {
                 self.rule = Some(expansion);
-                (expansion, Some(n::Inheritance::BoardRule))
+                (expansion, None, Some(n::Inheritance::BoardRule))
+            }
+            b::PadPaste::Scaled {
+                expansion,
+                ratio,
+                ruled,
+            } => {
+                if ruled {
+                    self.rule = Some(expansion);
+                    self.rule_ratio = Some(ratio);
+                }
+                let from = ruled.then_some(n::Inheritance::BoardRule);
+                (expansion, Some(ratio), from)
             }
         };
         stack.margins.insert(
             layer.clone(),
             n::Margin {
                 absolute: Some(expansion),
-                ratio: None,
+                ratio,
                 order: None,
                 inherited_from,
             },
@@ -112,13 +127,16 @@ impl<'a> Pastes<'a> {
         let Some(expansion) = self.rule else {
             return;
         };
+        let ratio = self.rule_ratio.map_or_else(String::new, |ratio| {
+            format!(" and its ratio of {ratio} of the pad's size")
+        });
         doc.notes.push(
             Note::new(
                 "target.intent_flattened",
                 Stage::Encode,
                 format!(
-                    "The board's solder paste expansion of {expansion:.4} mm was applied to {} \
-                     pad(s) without a value of their own.",
+                    "The board's solder paste expansion of {expansion:.4} mm{ratio} was applied to \
+                     {} pad(s) without a value of their own.",
                     self.pads
                 ),
             )

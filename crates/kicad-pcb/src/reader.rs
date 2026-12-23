@@ -377,6 +377,21 @@ fn tenting_sides(n: &Node) -> [bool; 2] {
     [n.is_yes("front"), n.is_yes("back")]
 }
 
+/// Whether the board's setup tents its vias: top, bottom. KiCad 9 and 10 write `(tenting ...)`.
+/// KiCad 6 to 8 write the plot setting `viasonmask`, which opens the mask on the vias of both sides
+/// when it is set. `None` when the setup says neither.
+fn setup_tenting(setup: &Node) -> Option<[bool; 2]> {
+    if let Some(tenting) = setup.child("tenting") {
+        return Some(tenting_sides(tenting));
+    }
+    let open = setup.child("pcbplotparams")?.child("viasonmask")?;
+    match open.str_at(0)? {
+        "true" | "yes" => Some([false, false]),
+        "false" | "no" => Some([true, true]),
+        _ => None,
+    }
+}
+
 /// Whether a footprint is no part of the design and only holds pads: it has the field that says
 /// so, it stays out of the bill of materials and the position files, it shows no text, and it has
 /// nothing else of its own. These are the marks that our writer of the neutral format puts there.
@@ -2995,17 +3010,19 @@ impl Reader {
                 .any(|l| l == side || l == "*.Paste")
         };
         let faces = [named("F.Paste"), named("B.Paste")];
-        let by_ratio = ratio.is_some_and(|r| r != 0.0);
-        if by_ratio && faces.contains(&true) {
-            self.tally.add(
-                Severity::Dropped,
-                "pad(s) with a solder paste margin ratio: their paste size was omitted",
-            );
-        }
-        let stated = match own.margin.or(footprint.margin) {
-            _ if by_ratio => None,
-            Some(margin) => Some(PadPaste::Own(margin)),
-            None => Some(PadPaste::Rule(self.board_paste.margin.unwrap_or(0.0))),
+        let margin = own.margin.or(footprint.margin);
+        let stated = match ratio.filter(|r| *r != 0.0) {
+            // KiCad resolves the margin and the ratio apart, each from the pad, its footprint,
+            // or the board.
+            Some(ratio) => Some(PadPaste::Scaled {
+                expansion: margin.or(self.board_paste.margin).unwrap_or(0.0),
+                ratio,
+                ruled: margin.is_none() && own.ratio.or(footprint.ratio).is_none(),
+            }),
+            None => match margin {
+                Some(margin) => Some(PadPaste::Own(margin)),
+                None => Some(PadPaste::Rule(self.board_paste.margin.unwrap_or(0.0))),
+            },
         };
         faces.map(|named| (named, stated))
     }
@@ -3557,10 +3574,7 @@ pub fn read(
         components: Vec::new(),
         edge_open: Vec::new(),
         edge_closed: Vec::new(),
-        default_tenting: root
-            .child("setup")
-            .and_then(|s| s.child("tenting"))
-            .map(tenting_sides),
+        default_tenting: root.child("setup").and_then(setup_tenting),
         fonts_unused: Vec::new(),
         board_models: Vec::new(),
         model_budget: crate::embedded_models::MAX_TOTAL,
