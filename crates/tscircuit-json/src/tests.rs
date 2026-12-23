@@ -1440,6 +1440,37 @@ fn a_hostile_value_text_is_kept_whole_or_left_out_with_a_note() {
 }
 
 #[test]
+fn a_manufacturer_part_number_is_a_field_of_the_part() {
+    let read = |number: &str| {
+        read_json(&format!(
+            r#"[{{"type":"pcb_board","width":10,"height":10,"center":{{"x":0,"y":0}}}},
+            {{"type":"source_component","source_component_id":"s","name":"U1","ftype":"simple_chip","manufacturer_part_number":"{number}"}},
+            {{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{{"x":0,"y":0}},"rotation":0,"layer":"top"}}]"#
+        ))
+    };
+    let stated = read("TL072CDR");
+    let fields = &stated.board.components[0].properties;
+    assert_eq!(fields.len(), 1, "{fields:?}");
+    assert_eq!(fields["manufacturer_part_number"], "TL072CDR");
+    assert!(
+        !has_note(
+            &stated,
+            "1 source_component field(s) manufacturer_part_number (not retained in the board model)"
+        ),
+        "{:?}",
+        stated.notes
+    );
+    assert!(read("").board.components[0].properties.is_empty());
+    let long = read(&"9".repeat(257));
+    assert!(long.board.components[0].properties.is_empty());
+    assert!(
+        has_note(&long, "1 part number texts longer than 256 bytes omitted"),
+        "{:?}",
+        long.notes
+    );
+}
+
+#[test]
 fn a_display_value_is_the_value_before_a_typed_display_field() {
     let read = |ftype: &str, fields: &str| {
         let o = read_json(&format!(

@@ -322,8 +322,8 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   name, followed by attributes. R1 reads `0 125 -115 0 N R1 test_R_0603`.
   We keep the component footprint spelling; `eda/data` calls package 0 `R_0603`.
 - `PRP Value '10k'` supplies the value; empty quoted values occur in
-  `k10-model-placements/steps/pcb/layers/comp_+_top/components`. Datasheet and Description
-  properties are counted as unread. No population or height field has been established.
+  `k10-model-placements/steps/pcb/layers/comp_+_top/components`. Every other property is
+  a data field of the part ([part fields](#part-fields)). No population or height field has been established.
 - `k10-one-bottom-resistor/steps/pcb/layers/comp_+_bot/components` writes R1 at
   (125,-115), angle 270, marker M. Top uses N. Negating the angle and normalizing
   to [-180,180) gives the IPC-2581 placements. In `k10-model-placements`, bottom
@@ -590,3 +590,11 @@ directions, so a new kind or a stale row requires review.
 | `attribute` | `.string` | read in part | `copper::parse_as`, `silk::read` retain strokes and match references; `Job::not_read` counts fab features |
 | `attribute` | `.drill` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
 | `attribute` | `.geometry` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
+
+## Part fields
+
+Each `PRP NAME 'VALUE'` of a component is a data field of the part; `Value` is its value. KiCad
+10.0.9, exporting a copy of our board `k10-all-features` with fields put on it, wrote every field,
+an empty one as `''`, wrote a space in a name as `_` (`Part_Number`), and left quotes in a value
+unescaped (`'A 'B' C'`), so the value is what stands between the first quote and the last.
+

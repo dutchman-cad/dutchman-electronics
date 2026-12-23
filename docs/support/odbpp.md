@@ -50,6 +50,8 @@ counts the strokes and names the first strings (for example "27 silkscreen strok
 (HELLO)"). The text's font, height, and anchor are not read, and a text that spells the designator of a part on its side belongs to that part, and the rest of the
 silkscreen has no owner. `layers` lists each silkscreen layer as such, with counts.
 
+Every other `PRP` property is a data field of its part ([format notes](../odbpp/format-notes.md#part-fields)).
+
 We read component references, footprint names, quoted BOM values, positions, rotations,
 and sides from the measured top and bottom component layers. Explicit pin-to-feature
 links assign copper pads to their components. Unlinked pads stay unowned with a count.

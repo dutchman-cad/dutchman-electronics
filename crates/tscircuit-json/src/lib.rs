@@ -44,6 +44,8 @@ const MAX_LAYERS: u64 = 64;
 const MAX_LISTED_ERRORS: usize = 20;
 /// The longest value text of a part that we keep.
 const MAX_VALUE_BYTES: usize = 256;
+/// The field of a `source_component`, and of a part, that holds its manufacturer part number.
+const PART_NUMBER: &str = "manufacturer_part_number";
 /// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
 const MAX_TEXT_STROKES: usize = 2_000_000;
 /// The most characters one silkscreen text may hold.
@@ -738,6 +740,14 @@ impl Reader {
                 Some((text(e, "source_component_id")?, value))
             })
             .collect();
+        // The manufacturer part number of each source component.
+        let part_numbers: BTreeMap<&str, &str> = of("source_component")
+            .iter()
+            .filter_map(|e| {
+                let number = text(e, "manufacturer_part_number").filter(|n| !n.is_empty())?;
+                Some((text(e, "source_component_id")?, number))
+            })
+            .collect();
         let footprints: BTreeMap<&str, &str> = of("cad_component")
             .iter()
             .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "footprinter_string")?)))
@@ -1070,6 +1080,16 @@ impl Reader {
                         self.skip("part value texts longer than 256 bytes omitted");
                         value = "";
                     }
+                    let mut properties = BTreeMap::new();
+                    if let Some(number) = text(e, "source_component_id")
+                        .and_then(|s| part_numbers.get(s).copied())
+                    {
+                        if number.len() > MAX_VALUE_BYTES {
+                            self.skip("part number texts longer than 256 bytes omitted");
+                        } else {
+                            properties.insert(PART_NUMBER.to_string(), number.to_string());
+                        }
+                    }
                     match point(e, "center") {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
@@ -1100,7 +1120,7 @@ impl Reader {
                             fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
                             comment: value.to_string(),
-properties: Default::default(),
+properties,
 }),
                         None => self.bad(kind),
                     }

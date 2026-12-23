@@ -227,3 +227,20 @@ declaration or per-via protection attributes in this export.
 The fixture README's statement that the XML carries no protection disagrees
 with these layer features. We preserve the README unchanged and base this
 mapping on the actual XML and its known via list. We consulted no standard or XSD.
+
+## Part fields
+
+KiCad 10.0.9 exported our board `k10-all-features`, with a manufacturer, a distributor number,
+and an empty field put on two parts, with `--bom-col-mfg`, `--bom-col-mfg-pn`, `--bom-col-dist`,
+and `--bom-col-dist-pn`:
+
+- each field of a part is a `Textual` of its `BomItem`'s `Characteristics`, an empty one too;
+- the `Avl` has an `AvlItem` whose `OEMDesignNumber` is the `BomItem`'s `OEMDesignNumberRef`;
+- it holds one `AvlVmpn` for the manufacturer's number and one for the distributor's, each with
+  `AvlMpn name` and `AvlVendor enterpriseRef`;
+- `LogisticHeader` names each referenced company as an `Enterprise` with `id` and `name`. The
+  distributor's name is the `--bom-col-dist` argument.
+
+The export does not say which entry is the manufacturer's, so the field names say only that
+they are from this list. Other elements of a vendor list are not established.
+
