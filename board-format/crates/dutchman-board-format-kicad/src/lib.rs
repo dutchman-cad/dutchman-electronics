@@ -1280,6 +1280,20 @@ fn write_board(
     }
     let files = models.finish(document, &mut growth, &output, &mut notes)?;
     pad_shapes::count_inherited(&mut notes);
+    // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
+    let nuls = output.matches('\0').count();
+    if nuls > 0 {
+        output = output.replace('\0', "\u{fffd}");
+        let mut note = Note::new(
+            "target.intent_flattened",
+            Stage::Encode,
+            "KiCad 10.0.9 cuts a name off at a NUL character, so each one in a name or a text is \
+             written as the replacement character U+FFFD",
+        )
+        .with_path(format!("/boards/{id}"));
+        note.count = nuls as u64;
+        notes.push(note);
+    }
     if strict
         && (notes
             .iter()

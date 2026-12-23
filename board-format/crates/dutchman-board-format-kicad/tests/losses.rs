@@ -447,3 +447,13 @@ fn a_lock_that_is_not_written_is_not_called_impossible() {
         "The new file does not keep that this part is locked"
     );
 }
+
+#[test]
+fn a_nul_in_a_name_does_not_cut_it_off() {
+    let (text, notes) = changed(|board| board["nets"]["n"]["net_name"] = json!("G\u{0}D"));
+    assert!(!text.contains('\0'), "{text}");
+    assert!(text.contains("(net \"G\u{fffd}D\")"), "{text}");
+    let note = notes.iter().find(|n| n.message.contains("NUL character"));
+    // One on the track and one on the via.
+    assert_eq!(note.map(|n| n.count), Some(2), "{notes:?}");
+}
