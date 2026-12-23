@@ -167,7 +167,7 @@ impl<'a> Zones<'a> {
                         width,
                     }),
                     fill_style: Some(fill_style),
-                    fill: (!pour.copper.is_empty()).then(|| n::FilledResult {
+                    fill: (!pour.copper.is_empty()).then_some(n::FilledResult {
                         validity: n::FillValidity::Current,
                         engine: None,
                         engine_version: None,
