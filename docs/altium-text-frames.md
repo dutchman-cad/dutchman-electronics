@@ -127,6 +127,43 @@ fit in their stored frames on both boards. These observations do not establish
 runtime widening for TrueType or an anchor-dependent extension. The third
 board has no TrueType text. Other stroke fonts remain unmeasured.
 
+## In KiCad and Circuit JSON
+
+Neither target wraps a text to an Altium frame. A KiCad text box wraps by KiCad's own letter
+widths, so it breaks other lines, and Circuit JSON has no wrapping. `convert` therefore writes
+the lines as the frame breaks them, with a note that an edited text does not wrap again. A
+TrueType text whose font is not embedded keeps its own line breaks only, with a note.
+
+For KiCad we also move each text of an Altium board so that its letters lie where Altium draws
+them. We measured this by plotting the silkscreen of converted copies of `all-features` and the
+three frame boards with KiCad 10.0.9 (`kicad-cli pcb export gerbers`), with the new places set in
+the written file by a script, and comparing the ink box of each text with the box of the same text
+in Altium's Gerber files.
+
+**Stroke fonts.** KiCad puts the baseline of a bottom-justified text `(0.17 - 1/21) h + 0.052 t`
+above its position (height `h`, pen `t`), and starts a left-justified one `t / 1.52` plus the
+first letter's side bearing after it ([text metrics](kicad-text-metrics.md)). Altium starts the
+pen at the position, or one pen width inside a frame's edge. Before the move, plain texts of
+`all-features` 0.8 mm high lay 0.10 mm above Altium's and 0.19 to 0.27 mm to the right. After
+it, the left edge of every plain stroke text that is neither mirrored nor turned, and the bottom edge
+of those whose letters stand on the baseline, agree within 0.001 mm; a mirrored text agrees at
+its right edge, where it starts. The other edges differ, because the letters do: KiCad's are
+wider or narrower than Altium's, by up to 0.73 mm on these texts.
+
+**Line spacing.** KiCad 10.0.9 ignores `line_spacing` on a `gr_text` in its stroke font: a
+two-line `H` plotted with no value and with 1.5 has its lines 1.61 mm apart both times, at
+height 1. Altium's frames use `1.1996 h + 2.4 t`. The anchored line stays in place (the last
+line of a bottom frame, the first of a top frame, the middle of a centered one), and the others
+differ by up to 0.26 mm on two lines of these boards.
+
+**TrueType.** For DejaVu Sans Mono, KiCad puts the baseline 0.17 sizes above the position of a
+bottom-justified text, 1.0 sizes below that of a top-justified one (the first line), and 0.415
+sizes below that of a centered one (the middle of the baselines). It does follow `line_spacing`
+here; its own spacing is 1.68 sizes (two `H` lines at size 1, plotted 2.52 mm apart with a
+value of 1.5 and 1.68 mm with none). With the frame's spacing written, the anchored edge of the
+TrueType frames agrees within 0.002 mm and line positions within 0.025 mm; the free side
+differs by up to 0.09 mm. Other fonts are not measured.
+
 ## Package identity re-derivation
 
 We generated complete packages with the previous renderer and the measured frame

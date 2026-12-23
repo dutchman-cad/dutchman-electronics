@@ -167,15 +167,16 @@ fn keeps_baseline(text: &b::Text) -> bool {
         && !text.content.contains('\n')
 }
 
+/// The adapter's sentence on a text that it cannot place by its baseline.
+pub const PLACED_BY_BASELINE: &str =
+    "It is placed by its baseline, which the document does not have, so its place is that \
+             of its bottom edge.";
+
 /// What the document does not hold of a text; `None` when nothing is lost.
 pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
     let mut lost: Vec<String> = Vec::new();
     if text.anchor.vertical == b::VerticalAnchor::Baseline && !keeps_baseline(text) {
-        lost.push(
-            "It is placed by its baseline, which the document does not have, so its place is that \
-             of its bottom edge."
-                .into(),
-        );
+        lost.push(PLACED_BY_BASELINE.into());
     }
     if let b::TextFont::TrueType { name, .. } = &text.font {
         if name.trim().is_empty() {

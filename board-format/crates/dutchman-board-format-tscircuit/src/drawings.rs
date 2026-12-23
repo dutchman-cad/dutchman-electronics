@@ -69,7 +69,14 @@ impl Counted {
         for lost_path in lost.iter().flat_map(|note| &note.field_paths) {
             let field = lost_path.strip_prefix(path).unwrap_or(lost_path);
             let field = field.trim_start_matches('/').replace('_', " ");
-            let why = format!("No field holds this of {what}: {field}");
+            let why = if field == "wrap width" {
+                format!(
+                    "No field holds this of {what}: {field}; it is shown with its own line \
+                     breaks only, so a long line can reach past its frame and over its neighbors"
+                )
+            } else {
+                format!("No field holds this of {what}: {field}")
+            };
             self.add(layer, &why, lost_path);
         }
     }

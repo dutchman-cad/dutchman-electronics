@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod classes;
 mod copper;
 mod drawings;
+pub use drawings::PLACED_BY_BASELINE;
 mod drawn;
 mod fit;
 mod keepouts;

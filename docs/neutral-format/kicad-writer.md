@@ -869,6 +869,7 @@ and arcs.
 | Bold, italic, and a locked board text | `bold yes`, `italic yes`, and `locked yes` | `k10-feature-sweep` |
 | Knockout | `knockout` after the layer name | `text-knockout`, whose form we measured in [text metrics](../kicad-text-metrics.md) |
 | Named TrueType font | `face` before `size` in `font`, then `bold yes` and `italic yes` as for any text | `embedded-font` |
+| Line spacing of a text in a named TrueType font | `line_spacing` in `font`, a multiple of 1.61 sizes | A KiCad 10.0.9 silkscreen plot ([measurements](../altium-text-frames.md#in-kicad-and-circuit-json)); it has no effect on the stroke font, so there it gets a note instead |
 
 A filled drawing without holes takes the forms of a copper region, so a filled circle stays a circle.
 A path becomes one KiCad object for each curve, and an arc of more than 180 degrees
@@ -916,9 +917,11 @@ These stay outside the envelope, each with a note:
 - Dashed and dotted strokes, which are written solid.
 - Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
   our boards show one only on footprint fields.
-- Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font
-  other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left out, with
-  no note for a TrueType font, whose letters have no pen.
+- Wrap width: the text is written with its own line breaks. (`dutchman-electronics convert`
+  breaks the lines of a text frame before this writer, where it knows the letters' widths.)
+- Line spacing other than KiCad's own 1.61 text heights on a stroke text, the name of a stroke
+  font other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left
+  out, with no note for a TrueType font, whose letters have no pen.
 - The document's size of a TrueType text is its em. We write it divided by 1.4 x 358 / 358.25,
   rounded to the nanometer, which is the size KiCad states.
 - A TrueType font is named, not embedded, so its letters look right only where it is installed.

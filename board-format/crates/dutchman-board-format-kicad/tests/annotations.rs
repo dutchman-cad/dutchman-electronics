@@ -533,6 +533,25 @@ fn a_truetype_size_is_the_em_and_is_written_in_kicads_measure() {
 }
 
 #[test]
+fn an_outline_fonts_line_spacing_is_written_and_a_wrap_width_is_told() {
+    let mut value = board();
+    let mut named = text("silk");
+    named["text"] = json!("A\nB");
+    named["font"] = json!({"type": "true_type", "name": "Sample Sans"});
+    // Half of KiCad's own spacing, 1.61 sizes, stated against the em.
+    named["line_spacing"] = json!(0.5 * 1.61 / (1.4 * 358.0 / 358.25));
+    named["wrap_width"] = json!(20);
+    value["boards"]["b1"]["texts"] = json!({"named": named});
+    let (written, encoded) = write(&value);
+    assert!(written.contains(") (line_spacing 0.5)"), "{written}");
+    assert!(!dropped(&encoded, "texts/named/line_spacing"));
+    assert!(encoded
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("The wrap width is not written")));
+}
+
+#[test]
 fn the_output_budget_covers_drawings() {
     let mut value = board();
     value["boards"]["b1"]["texts"] = json!({"t": text("silk")});

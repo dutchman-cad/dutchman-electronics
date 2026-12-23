@@ -109,6 +109,98 @@ pub fn horizontal_share(h: HorizontalAnchor) -> f64 {
     }
 }
 
+/// One line of a text frame: its characters, and where its ink lies from the pen origin of
+/// the line on its baseline, in mm (y up).
+#[derive(Debug, Default)]
+pub struct FrameLine {
+    pub text: String,
+    /// From the pen origin to the ink's left edge.
+    pub left: f64,
+    /// From the ink's right edge to the end of the line's advance width.
+    pub right: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+/// The lines of a text frame and the distance between their ink bottoms, in mm.
+pub type FrameLayout = (Vec<FrameLine>, f64);
+
+/// The lines of a framed TrueType text, broken as [`outline_within`] breaks them, and the
+/// distance between their ink bottoms in a frame, in mm. `None` when the text cannot be drawn
+/// or is longer than [`MAX_CHARS`], so that no caller shortens it.
+pub fn frame_lines(text: &Text, font: &[u8]) -> Result<Option<FrameLayout>, FontError> {
+    let face = Face::parse(font, 0).map_err(|_| FontError)?;
+    let span = f64::from(face.ascender()) - f64::from(face.descender());
+    let units = f64::from(face.units_per_em());
+    if !positive(span) || !positive(units) {
+        return Err(FontError);
+    }
+    if !usable(text) || text.content.chars().count() > MAX_CHARS {
+        return Ok(None);
+    }
+    // The same scales and advances as [`outline_within`].
+    let kicad = text.line_pitch.is_some();
+    let scale = if kicad {
+        KICAD_FONT_PIXEL * KICAD_FONT_PPEM * text.height / units
+    } else {
+        text.height / windows_cell(&face).unwrap_or(span)
+    };
+    let glyph = |c: char| face.glyph_index(c).unwrap_or(GlyphId(0));
+    let advance = |gid| {
+        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+        if kicad {
+            let pixels = advance * KICAD_FONT_PPEM / units;
+            (pixels * 2.0).round() / 2.0 * units / KICAD_FONT_PPEM
+        } else {
+            advance
+        }
+    };
+    let rows: String = wrapped_chars(text, text.wrap_width, |c| advance(glyph(c)) * scale)
+        .into_iter()
+        .filter(|&c| c != '\r')
+        .collect();
+    let needed: Vec<GlyphId> = rows.chars().map(glyph).collect();
+    let refused = refused_composites(&face, &needed)?;
+    let mut boxes: HashMap<u16, Option<ttf_parser::Rect>> = HashMap::new();
+    let mut lines = Vec::new();
+    for row in rows.split('\n') {
+        let mut pen = 0.0;
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        for c in row.chars() {
+            let gid = glyph(c);
+            let ink = if refused.contains(&gid.0) {
+                None
+            } else {
+                *boxes
+                    .entry(gid.0)
+                    .or_insert_with(|| face.glyph_bounding_box(gid))
+            };
+            if let Some(b) = ink {
+                left = left.min(pen + f64::from(b.x_min));
+                right = right.max(pen + f64::from(b.x_max));
+                low = low.min(f64::from(b.y_min));
+                high = high.max(f64::from(b.y_max));
+            }
+            pen += advance(gid);
+        }
+        let ink = left.is_finite() && right.is_finite() && low.is_finite() && high.is_finite();
+        lines.push(FrameLine {
+            text: row.to_string(),
+            left: if ink { left * scale } else { 0.0 },
+            right: if ink { (pen - right) * scale } else { 0.0 },
+            low: if ink { low * scale } else { 0.0 },
+            high: if ink { high * scale } else { 0.0 },
+        });
+    }
+    let pitch = face
+        .capital_height()
+        .map_or(span * 1493.0 / 2384.0, f64::from)
+        * scale
+        * 1.2;
+    Ok(Some((lines, pitch)))
+}
+
 /// The most points one glyph may flatten to; a glyph with more is not drawn.
 const MAX_GLYPH_POINTS: usize = 20_000;
 /// The most contours one glyph may have; a glyph with more is not drawn.

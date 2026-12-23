@@ -880,6 +880,20 @@ impl<'a> Writer<'a> {
             output.push_str(&format!(" (face {})", quoted(name)));
         }
         output.push_str(&format!(" (size {0} {0})", text.kicad_size()));
+        // A line spacing is a multiple of the size, and KiCad's size is not the em. KiCad spaces
+        // the lines of an outline font by the file's value, and those of its stroke font not.
+        let per_size = match &text.font {
+            Some(FontRef::TrueType { .. }) => KICAD_EM_PER_SIZE,
+            _ => 1.0,
+        };
+        let spacing = text
+            .line_spacing
+            .map(|s| s * per_size / LINE_PITCH)
+            .filter(|s| (s - 1.0).abs() > 1e-6);
+        let stated = spacing.filter(|s| face.is_some() && *s > 0.0 && *s <= 100.0);
+        if let Some(spacing) = stated {
+            output.push_str(&format!(" (line_spacing {})", num(spacing)));
+        }
         match text.pen_width {
             Some(pen) => output.push_str(&format!(" (thickness {pen})")),
             // The letters of a TrueType font are outlines, which have no pen.
@@ -917,22 +931,15 @@ impl<'a> Writer<'a> {
             ),
             _ => {}
         }
-        // A line spacing is a multiple of the size, and KiCad's size is not the em.
-        let per_size = match &text.font {
-            Some(FontRef::TrueType { .. }) => KICAD_EM_PER_SIZE,
-            _ => 1.0,
-        };
-        if text
-            .line_spacing
-            .is_some_and(|s| (s * per_size - LINE_PITCH).abs() > 1e-9)
-        {
+        if spacing.is_some() && stated.is_none() {
             outside(notes, &format!("{path}/line_spacing"));
         }
         if text.wrap_width.is_some() {
             dropped(
                 notes,
                 &format!("{path}/wrap_width"),
-                "The text keeps only its own line breaks",
+                "The wrap width is not written, so the text has only its own line breaks, and a \
+                 long line can reach past its frame and over its neighbors",
             );
         }
         metadata(
