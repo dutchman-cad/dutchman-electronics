@@ -2190,6 +2190,16 @@ M30
         self.assertIn(r'wrong: Failed to load board: a \| reason (exit code 3)', table)
         self.assertIn('wrong: not measured, KiCad could not load the file', table)
 
+    def test_a_board_that_is_only_opened_must_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            opens = Path(folder)
+            (opens / 'good.kicad_pcb').write_text('(kicad_pcb)')
+            code = self.run_script(['good'], options=['--opens', folder])[0]
+            self.assertEqual(code, 0)
+            (opens / 'refused.kicad_pcb').write_text('(kicad_pcb)')
+            code = self.run_script(['good'], options=['--opens', folder])[0]
+            self.assertEqual(code, 1)
+
     def test_a_wrong_net_fails_unless_the_board_is_only_measured(self):
         netlist = self.NETLIST.replace('317GND', '317SIG')
         code, report, table = self.run_script(['good'], netlist)

@@ -4894,6 +4894,22 @@ def check_board(kicad, name, source, work):
     return row
 
 
+def open_board(kicad, pcb, work):
+    """Why KiCad cannot load a written board, or None. For the boards that are only opened."""
+    work.mkdir(parents=True)
+    for ending in ('.kicad_pcb', '.kicad_pro', '.kicad_dru'):
+        beside = pcb.with_suffix(ending)
+        if beside.exists():
+            shutil.copyfile(beside, work / beside.name)
+    report = work / 'drc.json'
+    try:
+        kicad.make(report, 'pcb', 'drc', '--format', 'json', '-o', str(report),
+                   str(work / pcb.name))
+    except KiCadError as error:
+        return str(error).replace(f'{work}/', '')
+    return None
+
+
 # --- Reporting ------------------------------------------------------------------------------
 
 def cell_text(text):
@@ -4974,6 +4990,8 @@ def main():
     parser.add_argument('--measure', action='store_true',
                         help='for boards that are only measured: fail only when KiCad cannot '
                              'load one or the check breaks')
+    parser.add_argument('--opens', type=Path, action='append', default=[],
+                        help='a folder of written boards that KiCad only has to load')
     args = parser.parse_args()
     known = None if args.measure else json.loads(args.known.read_text(encoding='utf-8'))
     names = sorted(path.name.removesuffix('.kicad_pcb')
@@ -4999,14 +5017,30 @@ def main():
             except Exception as error:  # Report every other board before we fail.
                 return {'board': name, 'cells': {}, 'error': f'{type(error).__name__}: {error}'}
 
+        opened = [(i, pcb) for i, folder in enumerate(args.opens)
+                  for pcb in sorted(folder.glob('*.kicad_pcb'))]
+        # A folder without boards would pass for the wrong reason.
+        empty = [folder for folder in args.opens if not any(folder.glob('*.kicad_pcb'))]
+        if empty:
+            print(f'no boards in {empty[0]}', file=sys.stderr)
+            return 2
+
         with ThreadPoolExecutor(max(1, args.jobs)) as pool:
             rows = list(pool.map(check, names))
+            reasons = pool.map(lambda found: open_board(
+                kicad, found[1], scratch / 'opens' / str(found[0]) / found[1].stem), opened)
+            unloaded = [f'{pcb.parent.name}/{pcb.name}: KiCad could not load the file: {why}'
+                        for (_, pcb), why in zip(opened, reasons) if why]
     report = {'kicad': version.stdout.split()[-1], 'boards': rows}
     (args.out / 'kicad-acceptance.json').write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     text = markdown(report)
     (args.out / 'kicad-acceptance.md').write_text(text, encoding='utf-8')
     print(text)
+    if args.opens:
+        print(f'KiCad loaded {len(opened) - len(unloaded)} of {len(opened)} other boards')
+    for line in unloaded:
+        print(line, file=sys.stderr)
     for row in rows:
         if 'error' in row:
             print(f'{row["board"]}: the check broke: {row["error"]}', file=sys.stderr)
@@ -5016,7 +5050,8 @@ def main():
     if known is not None:
         for line in failures([row for row in rows if 'error' not in row], known):
             print(line, file=sys.stderr)
-    return exit_code(rows, known)
+    code = exit_code(rows, known)
+    return code if code else int(bool(unloaded))
 
 
 if __name__ == '__main__':

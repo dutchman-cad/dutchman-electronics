@@ -74,8 +74,9 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \
-            crates/kicad-pcb crates/eagle-brd crates/dutchman-electronics \
-            scripts/kicad_acceptance.py scripts/tests/test_kicad_acceptance.py \
+            crates/kicad-pcb crates/eagle-brd crates/dutchman-electronics crates/gerber \
+            crates/tscircuit-json \
+            scripts/kicad_acceptance.py scripts/kicad-known.json scripts/tests/test_kicad_acceptance.py \
             scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \
             scripts/tests/test_circuit_json_acceptance.py \
             scripts/circuit-json-check .github/workflows/ci.yml; then
@@ -112,6 +113,15 @@ jobs:
             converted=$(find "$RUNNER_TEMP/written/$1" -name '*.circuit.json' | wc -l)
             echo "$1: $converted of $boards boards converted"
             test "$converted" -eq "$boards"
+            # And to KiCad, which only has to open them.
+            mkdir -p "$RUNNER_TEMP/written/opens/$1"
+            find "$2" -name "$3" -print0 | while IFS= read -r -d '' board; do
+              name=$(basename "${board%.*}")
+              cargo run --locked -q -p dutchman-electronics -- convert "$board" --to kicad \
+                --out "$RUNNER_TEMP/written/opens/$1/$name.kicad_pcb" --force > /dev/null
+            done
+            opens=$(find "$RUNNER_TEMP/written/opens/$1" -name '*.kicad_pcb' | wc -l)
+            test "$opens" -eq "$boards"
           }
           other kicad crates/kicad-pcb/tests '*.kicad_pcb'
           other fusion crates/eagle-brd/tests/boards '*.brd'
@@ -134,7 +144,8 @@ jobs:
           status=0
           docker run --rm --network none --user 0 \
             -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/written:/written" "$KICAD_IMAGE" \
-            python3 /scripts/kicad_acceptance.py /written/converted /written || status=$?
+            python3 /scripts/kicad_acceptance.py /written/converted /written \
+              --opens /written/opens/kicad --opens /written/opens/fusion || status=$?
           if [ -f "$RUNNER_TEMP/written/kicad-acceptance.md" ]; then
             cat "$RUNNER_TEMP/written/kicad-acceptance.md" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -155,8 +166,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/circuit-json-check
           table="$RUNNER_TEMP/written/circuit-json-check.md"
           status=0
-          node scripts/circuit-json-check/check.mjs "$RUNNER_TEMP/written/converted" \
-            "$RUNNER_TEMP/written/examples" > "$table" || status=$?
+          node scripts/circuit-json-check/check.mjs \
+            "$RUNNER_TEMP"/written/{converted,kicad,fusion,examples} > "$table" || status=$?
           cat "$table"
           cat "$table" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
