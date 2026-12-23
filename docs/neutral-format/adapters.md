@@ -162,7 +162,8 @@ Only the Altium and KiCad readers list the sheets of the stack. For the other fo
 an unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
 with an encode note; these generated designators do not claim source identities.
-Paste artwork already represented as graphics stays on its original layer. Only the Altium reader
+Paste artwork already represented as graphics stays on its original layer; `convert` reads what is
+drawn on the paste layers of an Altium board so. Only the Altium reader
 says which [pads get paste](#solder-paste-of-pads). Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
 

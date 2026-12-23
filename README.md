@@ -229,7 +229,8 @@ folder, so keep them together. A tool has to be told that folder, or run in it, 
 
 In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,
 so they move with it. Its designator is the footprint's own reference, where your board shows it.
-Drawings and texts on the mechanical layers of an Altium board come along too. So do those on the
+Drawings and texts on the mechanical and drill layers of an Altium board come along too, and so do
+those on its paste layers, which are openings of the solder paste stencil. So do those on the
 fabrication, courtyard, comment, drawing, eco, margin, and user layers of a KiCad board, which
 keep their layer and its name in a KiCad board. The adhesive layers do not come along yet.
 

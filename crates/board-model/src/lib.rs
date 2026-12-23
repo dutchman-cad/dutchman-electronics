@@ -28,7 +28,7 @@ pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};
 pub use pad_mapping::{
     map_pad_roles, map_pad_roles_tracked, map_pad_roles_tracked_with_unplaced,
-    map_pad_roles_with_unplaced, MappedItems,
+    map_pad_roles_with_unplaced, outline as pad_outline, MappedItems,
 };
 pub use part_fields::{
     PartFields, MAX_PART_FIELDS, MAX_PART_FIELD_NAME_BYTES, MAX_PART_FIELD_VALUE_BYTES,

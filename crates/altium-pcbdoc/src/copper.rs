@@ -147,6 +147,13 @@
 //!   a design (`read_with_mechanical`) gives each one as a [`board_model::Keepout`] area, without
 //!   what it keeps out, which no board shows; other reads leave both kinds
 //!   left out, each kind with an Info note.
+//! - Paste, drill, and mechanical layers: the region of `paste` on Top Paste is the record of
+//!   `one-region` with layer byte 35, and the track, arcs, fill, text, and region of
+//!   `mechanical-layers` are those of the copper and overlay boards with layer bytes 57, 58, and
+//!   69. So a read that keeps a design reads all of these kinds on the paste layers (35 and 36,
+//!   openings of the stencil), on Drill Guide (55), on Drill Drawing (73), and on the mechanical
+//!   layers as drawings of their layer. A pad without a hole on an overlay, drill, or mechanical
+//!   layer is a drawing of its shape there. Pads on a paste or solder mask layer stay unread.
 //! - Mechanical layer kinds (`mech-layer-kinds`, one-resistor with four Component Layer Pairs
 //!   added in View Configuration): `/Board6/Data` has `LAYERnMECHKIND` for each typed mechanical
 //!   layer, `3DBodyTop` and `3DBodyBottom` on 58 and 59 (Mechanical 2 and 3, as on one-resistor),
@@ -395,7 +402,7 @@ pub(crate) struct CopperLayers {
     /// What copies of the net names may still take.
     pub(crate) net_copies: NameCopies,
     mapped: std::collections::BTreeMap<u8, usize>,
-    /// Whether the objects on mechanical layers are read as drawings.
+    /// Whether the objects on mechanical, drill, and paste layers are read as drawings.
     mechanical: bool,
     /// The keepout areas met so far, when the read keeps a design (see `mechanical`).
     pub(crate) keepouts: Vec<Keepout>,
@@ -645,7 +652,7 @@ impl CopperLayers {
         }
     }
 
-    /// Reads the objects on mechanical layers as drawings from here on.
+    /// Reads the objects on mechanical, drill, and paste layers as drawings from here on.
     pub(crate) fn draw_mechanical(&mut self) {
         self.mechanical = true;
     }
@@ -654,11 +661,27 @@ impl CopperLayers {
     fn is_drawing(&self, number: u8) -> bool {
         self.mapped.contains_key(&number)
             || layer_number::overlay_side(number).is_some()
+            || self.drawn_paste(number).is_some()
             || self.is_drawn_mechanical(number)
     }
 
+    /// Whether this is a mechanical or a drill layer whose objects are read as drawings.
     fn is_drawn_mechanical(&self, number: u8) -> bool {
-        self.mechanical && layer_number::is_mechanical(number)
+        self.mechanical
+            && (layer_number::is_mechanical(number) || layer_number::is_drill_drawing(number))
+    }
+
+    /// The side of a paste layer whose objects are read as openings of the stencil.
+    fn drawn_paste(&self, number: u8) -> Option<Side> {
+        layer_number::paste_side(number).filter(|_| self.mechanical)
+    }
+
+    /// Whether a pad on this layer is read as a drawing. A pad on a paste or solder mask layer is
+    /// not: no board of ours shows whether Altium changes its size by an expansion.
+    fn draws_pads(&self, number: u8) -> bool {
+        self.mechanical
+            && !self.mapped.contains_key(&number)
+            && (layer_number::overlay_side(number).is_some() || self.is_drawn_mechanical(number))
     }
 
     pub(crate) fn apply_mapping(
@@ -865,8 +888,8 @@ impl CopperLayers {
     }
 
     /// The index in `layers` for an overlay layer (byte 33 or 34), which is
-    /// added as silkscreen the first time something on it is read, or for a mechanical layer
-    /// after [`Self::draw_mechanical`]. `None` for any other layer.
+    /// added as silkscreen the first time something on it is read, or for a mechanical, drill,
+    /// or paste layer after [`Self::draw_mechanical`]. `None` for any other layer.
     pub(crate) fn overlay_layer(&mut self, number: u8) -> Option<usize> {
         if let Some(index) = self.mapped.get(&number) {
             return Some(*index);
@@ -876,7 +899,7 @@ impl CopperLayers {
             None if self.is_drawn_mechanical(number) => {
                 (LayerKind::Other, self.mech(number).and_then(|m| m.side))
             }
-            None => return None,
+            None => (LayerKind::Paste, Some(self.drawn_paste(number)?)),
         };
         if let Some(index) = self.others.get(&number) {
             return Some(*index);
@@ -1055,6 +1078,13 @@ impl Skipped {
             self.bare_planes.insert(layers.name(number));
         }
         true
+    }
+
+    /// Counts the net of an item read as an opening of the paste stencil, which has none.
+    fn net_on_paste(&mut self, layers: &CopperLayers, number: u8, net: bool) {
+        self.with_net = self
+            .with_net
+            .saturating_add(usize::from(net && layers.drawn_paste(number).is_some()));
     }
 
     /// Counts an item of width zero on a solder mask layer, which opens nothing.
@@ -1245,7 +1275,8 @@ fn keepout_notes(
 }
 
 /// Reads the tracks from `/Tracks6/Data`: those on copper layers as copper, those on the overlay
-/// layers into `graphics`, and those on solder layers into mask openings.
+/// layers and on the other layers [`CopperLayers::overlay_layer`] draws into `graphics`, and those
+/// on solder layers into mask openings.
 pub(crate) fn tracks(
     data: &[u8],
     layers: &mut CopperLayers,
@@ -1305,6 +1336,7 @@ pub(crate) fn tracks(
                     .map_err(|e| e.to_string())?,
             );
         } else if let Some(layer) = layers.overlay_layer(layer_number) {
+            skipped.net_on_paste(layers, layer_number, net.is_some());
             graphics.push(Graphic::Line {
                 layer,
                 from,
@@ -1356,6 +1388,7 @@ pub(crate) fn pads(
 ) -> Result<Pads, String> {
     let mut items = Vec::new();
     let mut paste = std::collections::BTreeMap::new();
+    let mut drawings = Vec::new();
     let mut skipped = Skipped::default();
     let mut middle_own = 0usize;
     let mid_layers: Vec<usize> = MID_LAYERS.filter_map(|n| layers.copper_index(n)).collect();
@@ -1431,6 +1464,23 @@ pub(crate) fn pads(
             .copied()
             .or_else(|| layers.copper_index(layer_number))
         else {
+            // A pad with a hole stays unread there: no board of ours shows what its hole is.
+            if layers.draws_pads(layer_number) && length(g, 45).is_ok_and(|hole| hole <= 0.0) {
+                let own = regions_of.get(&(count, layer_number));
+                let areas = match own {
+                    Some(own) => Some(own.iter().map(|(_, r)| r.contour.clone()).collect()),
+                    None => drawn_pad(g, layer_table),
+                };
+                if let Some(areas) = areas {
+                    used_regions.extend(own.into_iter().flatten().map(|(i, _)| *i));
+                    drawings.push(PadDrawing {
+                        layer: layer_number,
+                        areas,
+                        owner: components.owner(g),
+                    });
+                    continue;
+                }
+            }
             *skipped
                 .off_copper
                 .entry(layers.off_copper_label(layer_number))
@@ -1509,9 +1559,7 @@ pub(crate) fn pads(
             None => [None, None],
         };
         let [top_code, middle_code, bottom_code] = [shapes.first(), shapes.get(1), shapes.get(2)];
-        let rounded = (layer_table.get(LAYER_TABLE_TOP_SHAPE) == Some(&ROUNDED_RECTANGLE))
-            .then(|| layer_table.get(LAYER_TABLE_TOP_CORNER).copied())
-            .flatten();
+        let rounded = top_corner(layer_table);
         let drawn_by_regions = regions_of.contains_key(&(count, layer_number));
         let mut inner = Vec::new();
         let stack = g.get(PAD_STACK_MODE_AT);
@@ -1599,15 +1647,9 @@ pub(crate) fn pads(
             }
         };
         let (bottom_x, bottom_y) = bottom;
-        let shape = match shapes.first() {
-            Some(1) if rounded.is_some() => PadShape::RoundedRectangle {
-                // Percent of half the shorter side, as a share of the whole shorter side.
-                radius_ratio: (f64::from(rounded.unwrap_or_default()) / 200.0).clamp(0.0, 0.5),
-            },
-            Some(1) if size_x == size_y => PadShape::Round,
-            Some(1) => PadShape::Oval,
-            Some(2) => PadShape::Rectangle,
-            Some(3) => {
+        let shape = match (plain_shape(top_code, rounded, top), top_code) {
+            (Some(shape), _) => shape,
+            (None, Some(3)) => {
                 items.push(CopperItem::PolygonPad {
                     number,
                     net: net.clone(),
@@ -1633,7 +1675,7 @@ pub(crate) fn pads(
                 });
                 continue;
             }
-            other => {
+            (None, other) => {
                 notes.push(Note {
                     severity: Severity::Warning,
                     message: format!(
@@ -1749,7 +1791,11 @@ pub(crate) fn pads(
     }
     own_masks.into_note(notes);
     skipped.into_notes("pad(s)", notes);
-    Ok(Pads { items, paste })
+    Ok(Pads {
+        items,
+        paste,
+        drawings,
+    })
 }
 
 /// The pads of a board, and what each says about its solder paste, by index into `items`.
@@ -1757,6 +1803,101 @@ pub(crate) fn pads(
 pub(crate) struct Pads {
     pub items: Vec<CopperItem>,
     pub paste: std::collections::BTreeMap<usize, PadPaste>,
+    /// The pads that lie on a layer of drawings.
+    pub drawings: Vec<PadDrawing>,
+}
+
+/// A pad without a hole on a silkscreen, mechanical, or drill layer: no copper, but filled areas.
+#[derive(Debug)]
+pub(crate) struct PadDrawing {
+    /// The layer byte.
+    layer: u8,
+    areas: Vec<Contour>,
+    owner: Option<String>,
+}
+
+/// Puts the pads that are drawings into `graphics`, with a note by layer for what a drawing does
+/// not keep of a pad.
+pub(crate) fn draw_pads(
+    drawings: Vec<PadDrawing>,
+    layers: &mut CopperLayers,
+    graphics: &mut Vec<Graphic>,
+    notes: &mut Vec<Note>,
+) {
+    let mut drawn = std::collections::BTreeMap::<String, usize>::new();
+    let mut unread = std::collections::BTreeMap::<String, usize>::new();
+    for pad in drawings {
+        let label = layers.name(pad.layer);
+        let Some(layer) = layers.overlay_layer(pad.layer) else {
+            // The file does not name the layer.
+            *unread.entry(label).or_default() += 1;
+            continue;
+        };
+        *drawn.entry(label).or_default() += 1;
+        graphics.extend(pad.areas.into_iter().map(|contour| Graphic::Area {
+            layer,
+            contour,
+            holes: Vec::new(),
+            owner: pad.owner.clone(),
+        }));
+    }
+    for (layer, count) in drawn {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{count} pad(s) on {layer}, which is not a copper layer, are read as drawings; \
+                 the pad number, net, and mask and paste settings of each are omitted"
+            ),
+        });
+    }
+    for (layer, count) in unread {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("{count} pad(s) on {layer} not read yet"),
+        });
+    }
+}
+
+/// The corner radius of a rounded rectangle, in percent of half the shorter side, from block 5.
+/// `None` for a pad of any other shape.
+fn top_corner(layer_table: &[u8]) -> Option<u8> {
+    (layer_table.get(LAYER_TABLE_TOP_SHAPE) == Some(&ROUNDED_RECTANGLE))
+        .then(|| layer_table.get(LAYER_TABLE_TOP_CORNER).copied())
+        .flatten()
+}
+
+/// The shape a pad's shape code names, for a pad of this size. `None` for an octagon (code 3),
+/// which [`octagon`] draws, and for a code no board of ours has.
+fn plain_shape(code: Option<&u8>, rounded: Option<u8>, size: (f64, f64)) -> Option<PadShape> {
+    match (code, rounded) {
+        (Some(1), Some(corner)) => Some(PadShape::RoundedRectangle {
+            // Percent of half the shorter side, as a share of the whole shorter side.
+            radius_ratio: (f64::from(corner) / 200.0).clamp(0.0, 0.5),
+        }),
+        (Some(1), None) if size.0 == size.1 => Some(PadShape::Round),
+        (Some(1), None) => Some(PadShape::Oval),
+        (Some(2), _) => Some(PadShape::Rectangle),
+        _ => None,
+    }
+}
+
+/// The outline of a pad on one layer, from its blocks 4 and 5. `None` when they are cut short, or
+/// the pad has no size, or its angle or its shape is not one we can read.
+fn drawn_pad(g: &[u8], layer_table: &[u8]) -> Option<Vec<Contour>> {
+    let at = point(g, 13).ok()?;
+    let size = (length(g, 21).ok()?, length(g, 25).ok()?);
+    let rotation = angle(g, 52).ok()??;
+    if size.0 <= 0.0 || size.1 <= 0.0 {
+        return None;
+    }
+    let code = g.get(49);
+    match plain_shape(code, top_corner(layer_table), size) {
+        Some(shape) => Some(vec![board_model::pad_outline(
+            shape, size.0, size.1, at, rotation,
+        )]),
+        None if code == Some(&3) => Some(vec![octagon(at, size.0, size.1, rotation)]),
+        None => None,
+    }
 }
 
 /// What a pad's geometry block says about its paste (see the module notes). `None` when the
@@ -1903,7 +2044,8 @@ impl OwnMasks {
 }
 
 /// Reads the arcs from `/Arcs6/Data`: those on copper layers as track arcs, those on the overlay
-/// layers into `graphics`, and those on solder layers into mask openings.
+/// layers and on the other layers [`CopperLayers::overlay_layer`] draws into `graphics`, and those
+/// on solder layers into mask openings.
 pub(crate) fn arcs(
     data: &[u8],
     layers: &mut CopperLayers,
@@ -1964,15 +2106,18 @@ pub(crate) fn arcs(
         }
         let Some(layer) = layers.copper_index(layer_number) else {
             match layers.overlay_layer(layer_number) {
-                Some(layer) => graphics.push(Graphic::Arc {
-                    layer,
-                    center,
-                    radius,
-                    start_deg,
-                    end_deg,
-                    width,
-                    owner: components.owner(body),
-                }),
+                Some(layer) => {
+                    skipped.net_on_paste(layers, layer_number, net.is_some());
+                    graphics.push(Graphic::Arc {
+                        layer,
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        owner: components.owner(body),
+                    });
+                }
                 None => {
                     *skipped
                         .off_copper
@@ -2213,7 +2358,8 @@ pub(crate) fn fills(
 
 /// Turns the non-cutout regions of `/Regions6/Data` into copper regions: `KIND=0` on a copper
 /// layer is a solid copper region, or the poured copper of a polygon pour; on an overlay layer
-/// a filled silkscreen area (`overlay-region-fill`). Any other region is left out with a note.
+/// a filled silkscreen area (`overlay-region-fill`), and in a read that keeps a design an opening
+/// of the paste stencil (`paste`). Any other region is left out with a note.
 pub(crate) fn regions(
     others: &[OtherRegion],
     used_by_pads: &std::collections::BTreeSet<usize>,
@@ -2269,12 +2415,17 @@ pub(crate) fn regions(
             }
             (None, Some("0")) if layers.is_drawing(region.layer) => {
                 if let Some(layer) = layers.overlay_layer(region.layer) {
+                    skipped.net_on_paste(layers, region.layer, region.net_index.is_some());
                     graphics.push(Graphic::Area {
                         layer,
                         contour: region.contour.clone(),
                         holes: region.holes.clone(),
                         owner: None,
                     });
+                } else {
+                    // The file does not name the layer.
+                    let what = format!("region(s) of KIND 0 on {}", layers.name(region.layer));
+                    *not_copper.entry(what).or_default() += 1;
                 }
             }
             (None, Some("0")) if layers.mask_side(region.layer).is_some() => {

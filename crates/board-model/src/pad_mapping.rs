@@ -8,7 +8,9 @@ fn copper(layer: &Layer) -> bool {
     matches!(layer.kind, LayerKind::Copper | LayerKind::Plane)
 }
 
-pub(crate) fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+/// The outline of a pad `x` wide and `y` high about `at`, turned `turn` degrees counter-clockwise.
+/// The sides of a round or oval pad have a radius of half its shorter side.
+pub fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
     let r = match shape {
         PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
         PadShape::Rectangle => 0.0,
