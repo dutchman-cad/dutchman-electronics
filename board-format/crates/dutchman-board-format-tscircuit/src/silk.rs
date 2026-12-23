@@ -59,6 +59,10 @@ pub(super) fn graphics(
             counted.add(&g.layer, drawings::NO_KIND, &path);
             continue;
         };
+        // Drawings on copper are written by `loose.rs` and the pours.
+        if on.kind == LayerKind::Copper {
+            continue;
+        }
         let owner = parts.of(g.owner.as_ref());
         let why = match on.kind {
             LayerKind::Silkscreen

@@ -351,6 +351,33 @@ def full_circle(arcs):
     return (*middle, size) if once else None
 
 
+def source_copper(graphics, layers, names):
+    """The drawings on copper, which are on no net: each piece of a line or arc as a track, and
+    each filled shape as an area."""
+    tracks, areas = [], []
+    for i, graphic in enumerate(graphics):
+        kind, g = variant(graphic)
+        if layers[g['layer']]['kind'] not in ('Copper', 'Plane'):
+            continue
+        item = {'key': f'/graphics/{i}', 'layer': names.get(g['layer']), 'net': None,
+                'known': True}
+        if kind == 'Area':
+            contours = [contour_of(g['contour']), *filter(None, map(contour_of, g['holes']))]
+            if len(contours[0]) > 2:
+                areas.append({**item, 'contours': contours})
+            continue
+        if kind == 'Path':
+            pieces = [variant(segment) for segment in g['contour']['segments']]
+        elif kind in ('Line', 'Arc'):
+            pieces = [(kind, {'clockwise': False, **g})]
+        else:
+            raise ParseError(f'unknown drawing {kind}')
+        tracks += [{**item, 'points': segment_points(name, piece), 'width': g['width']}
+                   for name, piece in pieces
+                   if g['width'] > 0 and (name == 'Arc' or piece['from'] != piece['to'])]
+    return tracks, areas
+
+
 def source_silk(graphics, layers):
     """The drawings of the silkscreen: each has an area, or lines that may be one circle. A line has
     the fields that the neutral document gives it."""
@@ -720,6 +747,9 @@ def source_board(source):
             texts.append({'key': f'/texts/{i}', 'text': framed_content(text), 'at': xy(text['at']),
                           'layer': names.get(text['layer']), **source_look(text),
                           **placed_text(text, fonts)})
+    loose_tracks, loose_areas = source_copper(board.get('graphics', []), layers, names)
+    tracks += loose_tracks
+    areas += loose_areas
     outline = board['outline']
     drawing_texts = [
         {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
@@ -1046,6 +1076,20 @@ def neutral_source(document):
         for layer, regions in fill['regions'].items():
             for area in regions:
                 region(f'{root}/zones/{zone_id}', layer, area, zone.get('net'))
+    # Drawings on copper are on no net: strokes are tracks, and filled shapes are areas.
+    for graphic_id, g in board.get('graphics', {}).items():
+        if g['layer'] not in copper:
+            continue
+        key, form = f'{root}/graphics/{graphic_id}', g['geometry']
+        stroke, none = g.get('stroke'), {'state': 'unconnected'}
+        if form['type'] == 'area' and g.get('filled'):
+            region(key, g['layer'], form['region'], none)
+        if stroke:
+            uses = (form['path'] if form['type'] == 'path' else
+                    [use for c in (form['region']['outer'], *form['region'].get('holes', []))
+                     for use in c])
+            tracks += [{'key': key, 'points': use_points(use), 'layer': names.get(g['layer']),
+                        'width': stroke['width'], **net(none)} for use in uses]
     silk = {i: layer['side'] for i, layer in board['layers'].items()
             if layer['kind'] == 'silkscreen'}
     if any(board['layers'][layer]['kind'] == 'paste'

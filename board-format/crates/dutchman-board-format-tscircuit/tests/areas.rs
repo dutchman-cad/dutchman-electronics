@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 #[path = "support/areas_board.rs"]
 mod areas_board;
-use areas_board::{circle, document, line, rectangle, value};
+use areas_board::{arc, circle, document, line, rectangle, value};
 
 fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
     let mut v = value();
@@ -589,4 +589,86 @@ fn a_ring_is_measured_on_its_arc_to_a_thousandth() {
         );
         assert_eq!(said, past, "{reach}");
     }
+}
+
+/// Drawings on copper are on no net. Lines and arcs become traces, and filled shapes pours.
+#[test]
+fn drawings_on_copper_become_traces_and_pours_on_no_net() {
+    let path = |segments: Value| json!({"type":"path","path":segments});
+    let area = |region: Value| json!({"type":"area","region":region});
+    let stroked = |layer: &str, geometry: Value| json!({"layer":layer,"geometry":geometry,"stroke":{"width":0.3},"filled":false});
+    let square = || json!({"outer":rectangle(2.0, -16.0, 4.0, -14.0, false)});
+    let (elements, notes) = written(|board| {
+        let mut dashed = stroked("top", path(json!([line((6.0, -16.0), (8.0, -16.0))])));
+        dashed["stroke"]["style"] = "dashed".into();
+        let mut owned = stroked("top", path(json!([line((9.0, -16.0), (10.0, -16.0))])));
+        owned["owner"] = json!({"kind":"component","id":"c"});
+        let plate = json!({"outer":rectangle(10.0, -16.0, 14.0, -12.0, false),
+            "holes":[rectangle(11.0, -15.0, 13.0, -13.0, true)]});
+        board["graphics"] = json!({
+            "bend": stroked("top", path(json!([
+                line((-8.0, -16.0), (-4.0, -16.0)), arc((-4.0, -14.0), 2.0, -90.0, 90.0)]))),
+            "apart": stroked("bottom", path(json!([
+                line((-1.0, -16.0), (0.0, -16.0)), line((0.0, -14.0), (1.0, -14.0))]))),
+            "plate": {"layer":"z","geometry":area(plate),"filled":true,
+                "owner":{"kind":"component","id":"c"}},
+            "rim": {"layer":"bottom","geometry":area(square()),"stroke":{"width":0.2},"filled":true},
+            "dashed": dashed,
+            "owned": owned,
+            "bare": {"layer":"top","geometry":path(json!([line((15.0, -16.0), (16.0, -16.0))]))},
+        });
+    });
+    let trace = |id: &str| {
+        let id = format!("/boards/b/graphics/{id}");
+        element(&elements, "pcb_trace_id", &id)
+    };
+    let bend = trace("bend").unwrap();
+    assert!(bend.get("source_trace_id").is_none());
+    assert!(bend.get("pcb_component_id").is_none());
+    let route = bend["route"].as_array().unwrap();
+    near(&route[0]["x"], -8.0);
+    near(&route[1]["x"], -4.0);
+    near(&route[0]["width"], 0.3);
+    assert_eq!(route[0]["layer"], "top");
+    near(&route.last().unwrap()["x"], -2.0);
+    near(&route.last().unwrap()["y"], -14.0);
+    // Two lines that lie apart are two traces, with no copper between them.
+    for id in ["apart", "apart/1"] {
+        assert_eq!(
+            trace(id).unwrap()["route"].as_array().unwrap().len(),
+            2,
+            "{id}"
+        );
+    }
+    let plate = pour(&elements, "graphics/plate").unwrap();
+    assert_eq!(plate["layer"], "inner1");
+    assert_eq!(
+        plate["brep_shape"]["inner_rings"].as_array().unwrap().len(),
+        1
+    );
+    assert!(plate.get("source_net_id").is_none());
+    assert!(trace("plate").is_none());
+    assert!(lost(&notes, "graphics/plate/owner"));
+    // A filled shape with a stroke is both: the stroke widens the copper.
+    assert_eq!(pour(&elements, "graphics/rim").unwrap()["layer"], "bottom");
+    assert_eq!(trace("rim").unwrap()["route"].as_array().unwrap().len(), 5);
+    assert_eq!(trace("owned").unwrap()["pcb_component_id"], "b/c");
+    assert!(lost(&notes, "graphics/dashed/stroke/style"));
+    assert!(trace("bare").is_none());
+    assert!(lost(&notes, "graphics/bare"));
+    for id in ["bend", "apart", "rim", "owned"] {
+        assert!(!lost(&notes, &format!("graphics/{id}")), "{id}");
+    }
+}
+
+/// On a plane that is drawn negative, a shape is a gap and not copper.
+#[test]
+fn a_drawing_on_a_negative_plane_is_no_copper() {
+    let (elements, notes) = written(|board| {
+        board["layers"]["w"]["polarity"] = "negative".into();
+        board["graphics"] = json!({"gap": {"layer":"w","filled":true,
+            "geometry":{"type":"area","region":{"outer":rectangle(2.0, -16.0, 4.0, -14.0, false)}}}});
+    });
+    assert!(pour(&elements, "graphics/gap").is_none());
+    assert!(lost(&notes, "graphics/gap"));
 }

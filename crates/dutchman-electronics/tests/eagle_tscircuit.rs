@@ -739,3 +739,99 @@ fn via_rings() {
         );
     }
 }
+
+/// The f02 board with copper that is in no signal: on the board, and in a part that is turned and
+/// on the bottom. The element shapes are those of our boards.
+#[test]
+fn copper_outside_signals_reaches_the_file() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../eagle-brd/tests/boards/fusion/f02-track-via/f02-track-via.brd");
+    let plain = concat!(
+        r#"<wire x1="2" y1="16" x2="6" y2="16" width="0.3" layer="1"/>"#,
+        r#"<rectangle x1="2" y1="18" x2="6" y2="20" layer="1"/>"#,
+        r#"<circle x="12" y="20" radius="1" width="0.2" layer="16"/>"#,
+        r#"<polygon width="0.2" layer="1"><vertex x="14" y="18"/><vertex x="18" y="18"/>"#,
+        r#"<vertex x="14" y="22"/></polygon>"#,
+        r#"<polygon width="0" layer="1" pour="cutout"><vertex x="30" y="2"/>"#,
+        r#"<vertex x="32" y="2"/><vertex x="30" y="4"/></polygon>"#,
+    );
+    let library = concat!(
+        r#"<library name="L"><packages><package name="P">"#,
+        r#"<wire x1="1" y1="2" x2="3" y2="2" width="0.2" layer="1"/>"#,
+        r#"<rectangle x1="1" y1="4" x2="2" y2="5" layer="1"/>"#,
+        r#"<circle x="6" y="0" radius="0.5" width="0" layer="1"/>"#,
+        r#"</package></packages></library>"#,
+    );
+    let element =
+        r#"<element name="U1" library="L" package="P" value="v" x="30" y="20" rot="MR90"/>"#;
+    let xml = std::fs::read_to_string(path)
+        .unwrap()
+        .replacen("<plain>", &format!("<plain>{plain}"), 1)
+        .replacen("<libraries>", &format!("<libraries>{library}"), 1)
+        .replacen("<elements>", &format!("<elements>{element}"), 1);
+    let read = eagle_brd::Eagle.read(xml.as_bytes()).unwrap();
+    assert!(read
+        .notes
+        .iter()
+        .any(|n| n.message.contains("cut out a pour omitted")));
+    let document = board_neutral::convert_read(&read).unwrap();
+    let written =
+        dutchman_board_format_tscircuit::encode(&document, &Budget::default(), false).unwrap();
+    let json: Vec<serde_json::Value> = serde_json::from_slice(&written.bytes).unwrap();
+    let drawn = |kind: &str| {
+        let key = format!("{kind}_id");
+        json.iter()
+            .filter(|e| e["type"] == kind)
+            .filter(|e| e[&key].as_str().unwrap().contains("/graphics/"))
+            .collect::<Vec<_>>()
+    };
+    // The box of the points of one element: left, bottom, right, top.
+    let extent = |points: &serde_json::Value| {
+        let mut found = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for p in points.as_array().unwrap() {
+            let (x, y) = (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap());
+            found = [
+                found[0].min(x),
+                found[1].min(y),
+                found[2].max(x),
+                found[3].max(y),
+            ];
+        }
+        found
+    };
+    let boxed = |found: [f64; 4], wanted: [f64; 4]| (0..4).all(|i| near(found[i], wanted[i]));
+
+    let traces = drawn("pcb_trace");
+    assert_eq!(traces.len(), 4, "{traces:?}");
+    for (layer, wanted) in [
+        ("top", [2.0, 16.0, 6.0, 16.0]),
+        ("top", [14.0, 18.0, 18.0, 22.0]),
+        ("bottom", [11.0, 19.0, 13.0, 21.0]),
+        // R90 then mirrored X: (1, 2) goes to (32, 21), and (3, 2) to (32, 23).
+        ("bottom", [32.0, 21.0, 32.0, 23.0]),
+    ] {
+        let found = traces
+            .iter()
+            .filter(|e| e["route"][0]["layer"] == layer && boxed(extent(&e["route"]), wanted));
+        assert_eq!(found.count(), 1, "{wanted:?}: {traces:?}");
+    }
+    let pours = drawn("pcb_copper_pour");
+    assert_eq!(pours.len(), 4, "{pours:?}");
+    for (layer, wanted) in [
+        ("top", [2.0, 18.0, 6.0, 20.0]),
+        ("top", [14.0, 18.0, 18.0, 22.0]),
+        ("bottom", [34.0, 21.0, 35.0, 22.0]),
+        // The filled circle of the part, at (30, 26).
+        ("bottom", [29.5, 25.5, 30.5, 26.5]),
+    ] {
+        let found = pours.iter().filter(|e| {
+            let points = if e["shape"] == "polygon" {
+                &e["points"]
+            } else {
+                &e["brep_shape"]["outer_ring"]["vertices"]
+            };
+            e["layer"] == layer && boxed(extent(points), wanted)
+        });
+        assert_eq!(found.count(), 1, "{wanted:?}: {pours:?}");
+    }
+}

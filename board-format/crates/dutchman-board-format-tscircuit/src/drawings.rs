@@ -175,7 +175,11 @@ impl Sink<'_, '_> {
 
     /// The chords of an arc or a whole circle, or `None` for another curve and for one with too
     /// many chords.
-    fn piece(&mut self, s: &CurveUse, path: &str) -> Result<Option<Vec<Point>>, Refusal> {
+    pub(super) fn piece(
+        &mut self,
+        s: &CurveUse,
+        path: &str,
+    ) -> Result<Option<Vec<Point>>, Refusal> {
         let (arc, radius, sweep) = match s.curve {
             Curve::Line { .. } => return Ok(s.endpoints().map(|(a, b)| vec![a, b])),
             Curve::Arc { radius, sweep, .. } => (s.clone(), radius, sweep),

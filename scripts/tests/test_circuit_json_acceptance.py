@@ -542,6 +542,31 @@ class TrackTests(unittest.TestCase):
         board['board']['copper'] += board['board']['copper'][-2:]
         self.assertEqual(cells(board, elements + [elements[-1]])['tracks']['result'], 'right')
 
+    def test_drawings_on_copper_are_tracks_and_areas_on_no_net(self):
+        # CC0: this original test board is dedicated to the public domain.
+        # A 3 mm line, 0.5 mm wide, and a 2 x 2 mm square, both drawn on the top.
+        def drawn():
+            board, elements = source(), written()
+            board['board']['graphics'] = [
+                {'Line': {'layer': 1, 'from': {'x': 1, 'y': 2}, 'to': {'x': 4, 'y': 2},
+                          'width': 0.5, 'owner': None}},
+                {'Area': {'layer': 1, 'contour': lines(corners(36, 1, 38, 3)), 'holes': [],
+                          'owner': None}}]
+            elements.append({'type': 'pcb_trace', 'route': [
+                {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+                for x in (1, 4)]})
+            elements.append({'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'g',
+                             'shape': 'polygon', 'layer': 'top',
+                             'points': points(corners(36, 1, 38, 3))})
+            return board, elements
+
+        board, elements = drawn()
+        found = cells(board, elements)
+        self.assertEqual(found['tracks']['result'], 'right')
+        self.assertEqual(found['areas']['result'], 'right')
+        self.assertEqual(cells(board, elements[:-2] + elements[-1:])['tracks']['result'], 'wrong')
+        self.assertEqual(cells(board, elements[:-1])['areas']['result'], 'wrong')
+
     def test_arc_chords_and_missing_chord(self):
         board, elements = self.fixture()
         board['board']['copper'] = board['board']['copper'][:-2] + [{'TrackArc': {
