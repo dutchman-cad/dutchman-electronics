@@ -512,6 +512,9 @@ corresponding property; absence leaves it unknown. Covering remains unknown.
   both). Each is an opening of the stencil. Against the source boards' `.kicad_pcb` pads on
   `F.Paste` and `B.Paste`, each center and size agrees within 0.001 mm. A line, arc, or surface there
   is in no export, so it is counted, not read.
+- A line (`L`) or a surface (`S`) on a mask or paste layer is what KiCad writes for a drawing
+  there (`tests/cases/k10-fab-cases`: a 0.5 line on `b.mask`, a filled triangle on `f.mask` and on
+  `f.paste`). The line is an opening with round ends, the surface an opening with its holes.
 - The reader puts each opening on a paste layer of the board as a filled area. The command leaves
   these out of the package, which draws paste only when a layer mapping asks for it, and a note
   counts them.
@@ -569,14 +572,14 @@ directions, so a new kind or a stale row requires review.
 | `matrix` | `DIELECTRIC` | read in part | `stack::read`; electrical properties are counted |
 | `matrix` | `COMPONENT` | read in part | `parts::read`; no body data is available |
 | `matrix` | `DOCUMENT` | read in part | `outline::parse_edges`, `protection::read`; `Job::not_read` counts other documentation |
-| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
+| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads and lines; `Job::not_read` counts documentation |
 | `record` | `A` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
 | `record` | `P` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
-| `record` | `S` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `OB` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `OS` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `OE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `SE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `record` | `S` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `OB` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `OS` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `OE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `SE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
 | `symbol` | `r` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
 | `symbol` | `rect` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
 | `symbol` | `oval` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |

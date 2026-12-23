@@ -679,7 +679,7 @@ pub(super) fn parse_nets(bytes: &[u8]) -> Result<Nets, ReadError> {
     Ok(nets)
 }
 
-fn contour(points: &[Point]) -> Contour {
+pub(super) fn contour(points: &[Point]) -> Contour {
     Contour {
         segments: points
             .windows(2)

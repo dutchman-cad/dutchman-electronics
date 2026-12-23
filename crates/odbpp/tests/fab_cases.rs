@@ -1,6 +1,6 @@
 //! What a board of real size holds, on our own export (`tests/cases/k10-fab-cases.README.txt`).
 
-use board_model::{CopperItem, Hole, LayerKind, PadShape, ReadError};
+use board_model::{CopperItem, Hole, LayerKind, PadShape, ReadError, Segment, Side};
 use odbpp::{read_job, Tree, INFO_PATH, MATRIX_PATH};
 use std::path::PathBuf;
 
@@ -108,5 +108,48 @@ fn turned_pads_drills_and_slots_are_read() -> Result<(), Box<dyn std::error::Err
         .notes
         .iter()
         .any(|n| n.message.contains("drill record") || n.message.contains("symbol")));
+    Ok(())
+}
+
+#[test]
+fn drawings_on_the_mask_are_openings() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Folder(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/cases/k10-fab-cases"));
+    let job = read_job(
+        &std::fs::read(root.0.join(INFO_PATH))?,
+        &std::fs::read(root.0.join(MATRIX_PATH))?,
+    )?;
+    let out = job.read(&root)?;
+    // The bounds of each opening's straight sides: the triangle in front, the line behind.
+    let bounds = |side: Side| {
+        out.board
+            .mask_openings
+            .iter()
+            .filter(|o| o.side == side)
+            .map(|o| {
+                let mut b = [f64::MAX, f64::MIN, f64::MAX, f64::MIN];
+                for segment in &o.contour.segments {
+                    if let Segment::Line { from, to } = segment {
+                        for p in [from, to] {
+                            b = [b[0].min(p.x), b[1].max(p.x), b[2].min(p.y), b[3].max(p.y)];
+                        }
+                    }
+                }
+                b
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(bounds(Side::Top).iter().any(|b| close(b[0], 110.0)
+        && close(b[1], 116.0)
+        && close(b[2], -107.0)
+        && close(b[3], -104.0)));
+    assert!(bounds(Side::Bottom).iter().any(|b| close(b[0], 130.0)
+        && close(b[1], 136.0)
+        && close(b[2], -105.25)
+        && close(b[3], -104.75)));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("solder mask record")
+            || n.message.contains("solder paste record")));
     Ok(())
 }

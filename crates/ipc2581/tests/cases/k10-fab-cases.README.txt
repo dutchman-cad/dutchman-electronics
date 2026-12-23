@@ -11,14 +11,16 @@ with no nets. Positions are KiCad's (the exports write Y negated):
       apart; then an unplated oval hole 1.8 x 0.8 turned 45 at (138,110).
   R1  at (112,118): SMD pads 1.6 x 1.0, 3 mm apart: rounded rectangles (ratio 0.25) turned 0, 30
       and 90, an oval turned 30 and a rectangle turned 30.
+  A filled triangle on F.Mask (110 to 116, 104 to 107) and one on F.Paste (120 to 126), and a 0.5 wide
+  line on B.Mask from (130,105) to (136,105).
   Two parts both named REF**, at (132,118) and (136,118), one round 1.0 pad each.
   F.SilkS triangles and a pentagon: filled with no stroke, filled with a 0.2 stroke, outline only
   (0.15), and one filled with no stroke on B.SilkS; the text "Ab8" in the DejaVu Sans outline font.
 
 Source:   k10-fab-cases.kicad_pcb
-Source SHA-256: 3b98b59079f81d5579a4c3a7b0bb5d16106fc44741f9b351899e04166e1e3ab4
-Output:   k10-fab-cases.xml (102652 bytes)
-Output SHA-256: f40a72a346f2d7b5b2a778d9a4eeb531da598f63f47837e79781627f2e83d04d
+Source SHA-256: b0895f96c1758c6b6b198896c7ab70006604e3d986671c9db064567f914b375f
+Output:   k10-fab-cases.xml (104736 bytes)
+Output SHA-256: 63ada8b756b9a25d9f664ab7205cdb322533bdb7cde7d14c1d10e57039116780
 
 Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
 Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-fab-cases.xml k10-fab-cases.kicad_pcb
