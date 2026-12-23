@@ -378,7 +378,7 @@ impl Writer<'_> {
             self.dropped(
                 path,
                 "The outline of this zone has a curve KiCad cannot draw, or is too complex, so \
-                 the zone is missing from the new file. Draw it there again",
+                 there is no KiCad zone for it in the new file. Draw it there again",
             );
             if zone.net != NetRef::Unconnected && self.net_name(&zone.net).is_none() {
                 self.dropped(&format!("{path}/net"), UNKNOWN);

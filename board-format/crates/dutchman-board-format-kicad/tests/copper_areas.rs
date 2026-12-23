@@ -1248,6 +1248,16 @@ fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
     let (text, encoded) = write(&value);
     assert!(dropped(&encoded, "zones/plain"));
     assert_areas(&text, "gr_poly", &[800.0]);
+    // The zone's copper is there, so the note does not call it missing.
+    let notes = encoded.notes.iter().map(|n| n.message.as_str());
+    let note: Vec<_> = notes
+        .filter(|m| m.contains("The outline of this zone"))
+        .collect();
+    assert_eq!(note.len(), 1, "{note:?}");
+    assert!(
+        note[0].contains("there is no KiCad zone for it"),
+        "{note:?}"
+    );
 }
 
 /// A refill with KiCad's own values would open connections, so a zone with a saved fill and an
@@ -1570,6 +1580,39 @@ fn the_saved_copper_of_a_zone_is_not_named() {
     let (text, _) = write(&value);
     assert!(text.contains("(filled_polygon "));
     assert!(lone(&value).is_empty());
+}
+
+#[test]
+fn each_of_many_nets_is_counted_by_its_own_pours() {
+    let mut value = only("copper_regions");
+    let board = &mut value["boards"]["b1"];
+    board["copper_regions"] = json!({});
+    for i in 0..300 {
+        let id = format!("lone{i:03}");
+        board["nets"][&id] = json!({"net_name": format!("N \"{i}\"")});
+        let x = 5.0 + 10.0 * f64::from(i);
+        for (end, layer) in [("a", "top_cu"), ("b", "bot_cu")] {
+            let mut region = pour(x, 100.0);
+            region["net"] = json!({"state": "net", "id": id});
+            region["layer"] = json!(layer);
+            board["copper_regions"][format!("{id}{end}")] = region;
+        }
+    }
+    let (_, encoded) = write(&value);
+    let found: Vec<_> = encoded
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("touch no pad, via, or track"))
+        .collect();
+    assert_eq!(found.len(), 300);
+    for note in found {
+        assert_eq!(note.count, 1);
+        assert_eq!(note.field_paths.len(), 2);
+        let id = note.field_paths[0].rsplit('/').next().unwrap();
+        let number: u32 = id[4..7].parse().unwrap();
+        let name = format!("on net N \"{number}\" touch");
+        assert!(note.message.contains(&name), "{}", note.message);
+    }
 }
 
 /// The corners of each `gr_poly`, as written.

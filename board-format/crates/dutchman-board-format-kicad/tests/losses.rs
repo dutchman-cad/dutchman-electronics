@@ -91,6 +91,22 @@ fn a_board_with_nothing_to_lose_has_no_note() {
 }
 
 #[test]
+fn a_shown_name_that_is_a_layer_of_kicad_adds_no_stack_line() {
+    let (text, notes) = changed(|board| {
+        board["layers"].as_object_mut().unwrap().remove("silk");
+        board["footprints"] = json!({});
+        board["components"] = json!({});
+        board["layers"]["top"]["attributes"] = json!({"shown_name":"F.SilkS"});
+    });
+    assert!(text.contains("(0 \"F.Cu\" signal) "), "{text}");
+    assert!(!text.contains("F.SilkS"), "{text}");
+    assert!(
+        paths(&notes).contains(&"/boards/b/layers/top/attributes"),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn the_name_of_the_board_is_its_title() {
     let (text, notes) = changed(|board| board["name"] = "Demo \"A\"".into());
     assert!(notes.is_empty(), "{notes:?}");
@@ -404,4 +420,40 @@ fn a_stack_without_sheets_is_one_note() {
     assert!(!text.contains("(stackup"));
     assert_eq!(paths(&notes), ["/boards/b/stackup"]);
     assert!(message(&notes, "stackup").ends_with("a sheet has no known thickness"));
+}
+
+#[test]
+fn a_stated_order_of_a_paste_margin_and_its_ratio_is_noted() {
+    let path = "/boards/b/footprints/f/pads/p/padstack/margins/paste/order";
+    for (ratio, noted) in [(-0.1, true), (0.0, false)] {
+        let (_, notes) = changed(|board| {
+            board["layers"]["paste"] = json!({"kind":"paste","side":"top"});
+            board["footprints"]["f"]["pads"]["p"] = json!({"number":"1",
+                "position":{"x":0,"y":0},"padstack":{
+                    "margins":{"paste":{"absolute":-0.05,"ratio":ratio,
+                        "order":"ratio_then_absolute"}},
+                    "layers":{"top":{"state":"shape",
+                        "shape":{"type":"rectangle","width":1,"height":1}}}}});
+        });
+        assert_eq!(paths(&notes).contains(&path), noted, "{notes:?}");
+    }
+}
+
+#[test]
+fn a_lock_that_is_not_written_is_not_called_impossible() {
+    let (_, notes) = changed(|board| board["components"]["c"]["locked"] = true.into());
+    assert_eq!(
+        message(&notes, "components/c/locked"),
+        "The new file does not keep that this part is locked"
+    );
+}
+
+#[test]
+fn a_nul_in_a_name_does_not_cut_it_off() {
+    let (text, notes) = changed(|board| board["nets"]["n"]["net_name"] = json!("G\u{0}D"));
+    assert!(!text.contains('\0'), "{text}");
+    assert!(text.contains("(net \"G\u{fffd}D\")"), "{text}");
+    let note = notes.iter().find(|n| n.message.contains("NUL character"));
+    // One on the track and one on the via.
+    assert_eq!(note.map(|n| n.count), Some(2), "{notes:?}");
 }

@@ -48,6 +48,9 @@ pub(super) struct Models {
     names: BTreeMap<String, String>,
     /// The names that are taken, in small letters.
     taken: BTreeSet<String>,
+    /// Why the data of a resource is not a file we write, so that it is decoded once however
+    /// many parts name it.
+    refused: BTreeMap<Id, String>,
     /// The resources that are written, or counted as withheld.
     used: BTreeSet<Id>,
     files: Vec<ModelFile>,
@@ -62,6 +65,7 @@ impl Models {
             take,
             names: BTreeMap::new(),
             taken: BTreeSet::new(),
+            refused: BTreeMap::new(),
             used: BTreeSet::new(),
             files: Vec::new(),
             total: 0,
@@ -164,6 +168,9 @@ impl Models {
             self.used.insert(id.clone());
             return Ok(Ok(name.clone()));
         }
+        if let Some(why) = self.refused.get(id) {
+            return Ok(Err(why.clone()));
+        }
         let ResourceData::Embedded { base64 } = &resource.data else {
             return Ok(Err(
                 "The board only links to the file of this 3D model, so it is missing from the new \
@@ -182,14 +189,19 @@ impl Models {
                 "A board takes at most {MAX_FILES} model files with {MAX_TOTAL} bytes in all"
             )));
         }
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(base64) else {
-            return Ok(Err(
-                "The file of this 3D model is damaged, so it is missing from the new file".into(),
-            ));
+        let decoded = base64::engine::general_purpose::STANDARD.decode(base64);
+        let bytes = match decoded {
+            Ok(bytes) if is_step(&bytes) => bytes,
+            refused => {
+                let why = if refused.is_ok() {
+                    "Only a STEP model is written"
+                } else {
+                    "The file of this 3D model is damaged, so it is missing from the new file"
+                };
+                self.refused.insert(id.clone(), why.to_string());
+                return Ok(Err(why.to_string()));
+            }
         };
-        if !is_step(&bytes) {
-            return Ok(Err("Only a STEP model is written".into()));
-        }
         growth.budget.check(
             "max_output_bytes",
             growth.budget.max_output_bytes,
@@ -337,4 +349,41 @@ fn stands(model: &ModelInstance) -> Option<Stands> {
         scale: scale.map(round),
         rotate: [about_x, about_y, about_z].map(|a| -round(a.to_degrees())),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dutchman_board_core::{Budget, NoteMeter};
+    use serde_json::json;
+
+    /// A document whose one resource has this data.
+    fn document(base64: &str) -> serde_json::Result<Document> {
+        let mut document = Document::new("p");
+        let resource = serde_json::from_value(json!({"media_type": "model/step",
+            "byte_length": 5, "sha256": "00",
+            "data": {"storage": "embedded", "base64": base64}}))?;
+        document.resources.insert("m".into(), resource);
+        Ok(document)
+    }
+
+    #[test]
+    fn a_file_that_is_refused_is_decoded_once() -> serde_json::Result<()> {
+        let budget = Budget::default();
+        let growth = Growth {
+            budget: &budget,
+            notes: NoteMeter::default(),
+            sizes: crate::sizes::Sizes::default(),
+            held: Vec::new(),
+        };
+        let id: Id = "m".into();
+        let mut models = Models::new(true);
+        // `solid` in base64, which is no STEP file, and then one: the answer is remembered.
+        for base64 in ["c29saWQ=", "SVNPLTEwMzAzLTIxOw=="] {
+            let answer = models.file(&document(base64)?, &id, &growth, 0);
+            let wanted = Err("Only a STEP model is written".to_string());
+            assert!(matches!(answer, Ok(found) if found == wanted), "{base64}");
+        }
+        Ok(())
+    }
 }
