@@ -16,8 +16,12 @@ const BASE: &str = "< Default >";
 pub(super) const NOT_A_PART: [&str; 3] =
     ["board_only", "exclude_from_pos_files", "exclude_from_bom"];
 
-/// The fields that the designator and the value fill.
-const OWN_FIELDS: [&str; 2] = ["Reference", "Value"];
+/// The names a data field cannot take, in lower case: the fields that the designator and the
+/// value fill, and `Footprint`, which KiCad keeps for the footprint's own name.
+const OWN_FIELDS: [&str; 3] = ["reference", "value", "footprint"];
+
+/// KiCad's own fields for a data sheet and a description, in its spelling.
+const KICAD_FIELDS: [&str; 2] = ["Datasheet", "Description"];
 
 fn dropped(notes: &mut Vec<Note>, path: &str, message: &str) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
@@ -160,6 +164,10 @@ pub(super) fn part(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
+    // KiCad's names are compared without case here: a number costs little, and a name that
+    // KiCad took for another field would lose one of the two.
+    let mut taken: BTreeSet<String> = OWN_FIELDS.map(String::from).into();
+    let mut numbers = BTreeMap::<String, usize>::new();
     for (name, text) in &component.properties {
         growth.check(output, notes)?;
         // A JSON pointer escapes these two characters, which an ID rarely has and a name may.
@@ -169,20 +177,35 @@ pub(super) fn part(
             dropped(notes, &field, "A data field with no name is missing from the new file, because KiCad needs a name");
             continue;
         }
-        if OWN_FIELDS.contains(&name.as_str()) {
-            dropped(
-                notes,
-                &field,
-                "KiCad uses this field name for the part's label or value, so your data field \
-                 of that name is left out",
+        let spelled = KICAD_FIELDS
+            .into_iter()
+            .find(|own| own.eq_ignore_ascii_case(name))
+            .unwrap_or(name);
+        let lower = spelled.to_lowercase();
+        let mut written = spelled.to_string();
+        if !taken.insert(lower.clone()) {
+            // Each number of a name is tried once, so this ends.
+            let number = numbers.entry(lower).or_insert(2);
+            written = format!("{spelled}_{number}");
+            while !taken.insert(written.to_lowercase()) {
+                *number = number.saturating_add(1);
+                written = format!("{spelled}_{number}");
+            }
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "KiCad already has a field of this name, so your data field has a number \
+                     after its name",
+                )
+                .with_path(&field),
             );
-            continue;
         }
         if text.contains("${") {
             dropped(notes, &field, "KiCad reads part of this text as a variable, so it can show other words. Check it \
              there");
         }
-        output.push_str(&hidden_field(name, text, "Fab", &component.placement));
+        output.push_str(&hidden_field(&written, text, "Fab", &component.placement));
     }
     let mut words: Vec<&str> = mounting(footprint).into_iter().collect();
     let holds = if component.holds_only_pads_of_no_part(Some(footprint)) {

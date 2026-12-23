@@ -7,8 +7,11 @@ use serde_json::{json, Map, Value};
 
 /// The component property that names the kind of part, such as `simple_resistor`.
 const KIND: &str = "source_kind";
-/// The component property that states a manufacturer part number as such.
+/// The field of a `source_component` for a manufacturer part number.
 const PART_NUMBER: &str = "manufacturer_part_number";
+/// The component properties whose names state a manufacturer part number as such, the first
+/// that holds text winning: the field's own name, and the names CAD libraries give it.
+const PART_NUMBER_NAMES: [&str; 3] = [PART_NUMBER, "MANUFACTURER_PART_NUMBER", "MPN"];
 /// A longer text is not a quantity we read.
 const QUANTITY_BYTES: usize = 32;
 /// A longer footprint name is not written.
@@ -106,9 +109,13 @@ pub(super) fn describe(component: &Component, element: &mut Value) -> Vec<&'stat
     if let Some(text) = component.value.as_deref() {
         fields.insert("display_value".into(), json!(text));
     }
-    if let Some(number) = component.properties.get(PART_NUMBER) {
+    let stated = PART_NUMBER_NAMES.into_iter().find_map(|name| {
+        let number = component.properties.get(name)?;
+        (!number.is_empty()).then_some((name, number))
+    });
+    if let Some((name, number)) = stated {
         fields.insert(PART_NUMBER.into(), json!(number));
-        written.push(PART_NUMBER);
+        written.push(name);
     }
     if typed(component, fields) {
         written.push(KIND);

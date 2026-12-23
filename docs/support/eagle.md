@@ -90,8 +90,14 @@ limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
 
 What reaches Circuit JSON, element by element, is in
-[the Circuit JSON table](../neutral-format/eagle-to-tscircuit.md). A part keeps its name, value,
-and package; the values of its other attributes are counted in a Dropped note.
+[the Circuit JSON table](../neutral-format/eagle-to-tscircuit.md). Each other attribute of
+a part is kept as a data field of the part, by name and value, also when the value is empty.
+`display` rules its silkscreen text alone, so a shown attribute is drawn once. In KiCad the field
+is hidden; in Circuit JSON only a manufacturer part number has a place
+([KiCad writer](../neutral-format/kicad-writer.md#fitted-state-properties-and-variants),
+[Circuit JSON writer](../neutral-format/tscircuit-writer.md#values-and-footprint-names)). A name
+that a part has already, with another value, takes a number. An attribute without a name, with a
+name over 256 bytes, or past the first 256 of its part is counted in a Dropped note.
 
 ## Signal polygon pours
 

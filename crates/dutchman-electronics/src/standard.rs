@@ -2361,6 +2361,7 @@ pub(crate) mod tests {
                 comment: String::new(),
                 fitted: true,
                 height: None,
+                properties: Default::default(),
             }],
             copper: (0..20_000)
                 .map(|i| CopperItem::Pad {

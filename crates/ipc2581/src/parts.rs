@@ -196,6 +196,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             comment,
             fitted,
             height: None,
+            properties: Default::default(),
         });
     }
     for kind in kinds {

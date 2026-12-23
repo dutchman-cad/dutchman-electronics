@@ -103,6 +103,7 @@ pub(super) fn read(
                         comment: String::new(),
                         fitted: true,
                         height: None,
+                        properties: Default::default(),
                     });
                 }
                 Some("PRP") if word(&w, 1)? == "Value" => {

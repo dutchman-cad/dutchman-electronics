@@ -687,3 +687,14 @@ on we give it the inner rule, because both of its ends are on inner layers.
 
 The model holds one diameter per via. We store the outer ring and add a counted
 warning when the inner ring differs.
+
+## Part attributes
+
+An `element` holds `attribute` children with `name` and, mostly, `value`; our Fusion boards write
+eight with an empty `value` on each part ([fixtures](fixtures.md)), and openly licensed boards
+fill them. `NAME` and `VALUE` place the part's name and value. Each other one is kept as a data
+field of the part (`Placement::properties`), and `display` rules its silkscreen text alone. We
+have seen no name twice on one part; a second value under a name takes a number. Attributes of
+a library's device sets are not in a board file, and `variant` children of an `element` are not
+read.
+

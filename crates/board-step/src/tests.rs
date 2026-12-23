@@ -2532,6 +2532,7 @@ fn part_designator_step_names_round_trip() {
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     });
     let name = &board.components[0].designator;
     let encoded = "'R''\\X2\\00E9\\X0\\\\\\\\X4\\00010400\\X0\\'";

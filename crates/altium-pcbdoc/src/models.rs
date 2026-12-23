@@ -170,6 +170,7 @@ fn board_frame() -> Placement {
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     }
 }
 
@@ -1113,6 +1114,7 @@ mod tests {
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         }
     }
 

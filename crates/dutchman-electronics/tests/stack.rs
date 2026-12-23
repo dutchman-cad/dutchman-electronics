@@ -42,6 +42,7 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
                     scale: [1.0; 3],
                     opacity: None,
                 }],
+                properties: Default::default(),
             });
         }
         // We check component planes through packaging, and both mask modes directly below.

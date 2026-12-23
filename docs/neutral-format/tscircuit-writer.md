@@ -225,7 +225,7 @@ The fields come from the vendored `src/source/base/source_component_base.ts`,
 | Neutral content | Circuit JSON output | Definition |
 | --- | --- | --- |
 | Value of any part | `display_value`, the text unchanged | Base line 32, `display_value: z.string().optional(),` |
-| Property `manufacturer_part_number` | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
+| Property `manufacturer_part_number`, `MANUFACTURER_PART_NUMBER`, or `MPN`, the first of these that holds text | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
 | Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value also in `display_resistance` | Resistor lines 11 and 12, `resistance,` and `display_resistance: z.string().optional(),` |
 | Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value also in `display_capacitance` | Capacitor lines 11 and 13, `capacitance,` and `display_capacitance: z.string().optional(),` |
 | Property `source_kind` of `simple_inductor`, and a value that is an inductance | That `ftype`, with `inductance` in henries and the value also in `display_inductance` | Inductor, `inductance,` and `display_inductance: z.string().optional(),` |
@@ -239,7 +239,8 @@ R1 at z 0.8 on a 1.6 mm board, C1 turned 90 degrees, and R2 on the bottom at z -
 degrees about Y.
 
 We never guess a kind from a designator, and we write a part number only where the document
-states one under that name. A typed value must be a quantity from end to end: digits with at most
+states one under a name that says it plainly. `supplier_part_numbers` is keyed by supplier names
+that the vendored definitions import and do not include, so we do not write it. A typed value must be a quantity from end to end: digits with at most
 one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, a capacitance
 must end in `F`, and an inductance in `H`. A value over 32 bytes is not read as a quantity. Every other part stays a
 `simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.

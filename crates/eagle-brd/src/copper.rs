@@ -1,5 +1,6 @@
 //! Copper observed in the pinned SparkFun boards; see docs/eagle/format-notes.md.
 use super::*;
+use std::collections::btree_map::Entry;
 pub(super) type Attrs = BTreeMap<String, String>;
 type PackageShape = (String, Attrs, Vec<Attrs>);
 const LIMIT: usize = 200_000;
@@ -49,6 +50,53 @@ fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadErro
     Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
 }
 /// A full circle as two arcs. `pour.rs` reads a pad's inner ring back from the first one.
+/// The most data fields one part keeps, and the longest name of one, in bytes. A value is bounded
+/// as every XML attribute value is.
+const PART_ATTRIBUTES: usize = 256;
+const ATTRIBUTE_NAME_BYTES: usize = 256;
+
+/// The data fields of a part, from its saved attributes. `NAME` and `VALUE` only place the part's
+/// name and value on the board. Whether an attribute shows, `display`, stays with its text in
+/// `silk.rs`, so a field never draws anything. A name that comes again with another value takes a
+/// number.
+fn part_properties(
+    attributes: &[Attrs],
+    omitted: &mut usize,
+    renamed: &mut usize,
+) -> BTreeMap<String, String> {
+    let mut kept = BTreeMap::<String, String>::new();
+    let mut numbers = BTreeMap::<&str, usize>::new();
+    for a in attributes {
+        let name = a.get("name").map(String::as_str).unwrap_or_default();
+        if matches!(name, "NAME" | "VALUE") {
+            continue;
+        }
+        let value = a.get("value").cloned().unwrap_or_default();
+        // The same field said twice says nothing new.
+        if kept.get(name) == Some(&value) {
+            continue;
+        }
+        if name.is_empty() || name.len() > ATTRIBUTE_NAME_BYTES || kept.len() >= PART_ATTRIBUTES {
+            *omitted = omitted.saturating_add(1);
+            continue;
+        }
+        if let Entry::Vacant(free) = kept.entry(name.to_string()) {
+            free.insert(value);
+            continue;
+        }
+        // At most `PART_ATTRIBUTES` names are taken, and each number is tried once.
+        let number = numbers.entry(name).or_insert(2);
+        let mut candidate = format!("{name}_{number}");
+        while kept.contains_key(&candidate) {
+            *number = number.saturating_add(1);
+            candidate = format!("{name}_{number}");
+        }
+        kept.insert(candidate, value);
+        *renamed = renamed.saturating_add(1);
+    }
+    kept
+}
+
 fn circle(center: Point, radius: f64) -> Contour {
     let half = |start_deg| Segment::Arc {
         center,
@@ -301,25 +349,6 @@ impl Saved {
                     format!("{count} {message}"),
                 );
             }
-        }
-        // NAME and VALUE become the part's name and value. No other attribute has a field.
-        let values = self
-            .attributes
-            .values()
-            .flatten()
-            .filter(|a| {
-                !matches!(a.get("name").map(String::as_str), Some("NAME" | "VALUE"))
-                    && a.get("value").is_some_and(|v| !v.is_empty())
-            })
-            .count();
-        if values > 0 {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!(
-                    "{values} part attribute values omitted as part data: a part keeps its name, value, and package, and a shown attribute stays as silkscreen text only"
-                ),
-            );
         }
         let mask = super::mask::Rules::new(rules, out);
         super::silk::draw(
@@ -586,7 +615,9 @@ impl Saved {
         let mut rings = 0usize;
         // Counted per kind and reason, one note each after the loop.
         let mut dropped = BTreeMap::<String, usize>::new();
-        for el in self.elements {
+        let mut omitted_attributes = 0usize;
+        let mut renamed_attributes = 0usize;
+        for (index, el) in self.elements.into_iter().enumerate() {
             let parsed = (|| {
                 Ok::<_, ReadError>((
                     get(&el, "name")?.to_string(),
@@ -608,6 +639,14 @@ impl Saved {
                 continue;
             };
             *names.entry(owner.clone()).or_default() += 1;
+            // `capture` files an attribute under the number of elements read by then.
+            let properties = self
+                .attributes
+                .get(&index.saturating_add(1))
+                .map(|attributes| {
+                    part_properties(attributes, &mut omitted_attributes, &mut renamed_attributes)
+                })
+                .unwrap_or_default();
             for field in el.keys().filter(|k| {
                 if k.as_str() == "smashed"
                     && el
@@ -652,6 +691,7 @@ impl Saved {
                 comment: el.get("value").cloned().unwrap_or_default(),
                 fitted: true,
                 height: None,
+                properties,
             });
             let Some(pads) = self.packages.get(&key) else {
                 note(
@@ -970,6 +1010,24 @@ impl Saved {
                 Severity::Warning,
                 format!(
                     "{unruled} through pad inner rings omitted: the inner annulus rules are missing or unreadable, so these pads have their outer shape on inner layers too"
+                ),
+            );
+        }
+        if omitted_attributes > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!(
+                    "{omitted_attributes} part attribute(s) omitted: without a name, with a name over {ATTRIBUTE_NAME_BYTES} bytes, or past the first {PART_ATTRIBUTES} of one part"
+                ),
+            );
+        }
+        if renamed_attributes > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{renamed_attributes} part attribute(s) numbered: their part has the name already, with another value"
                 ),
             );
         }

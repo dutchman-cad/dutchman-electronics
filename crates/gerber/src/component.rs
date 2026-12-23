@@ -155,6 +155,7 @@ pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) 
             // A component layer lists the parts to place.
             fitted: true,
             height,
+            properties: Default::default(),
         });
     }
     parts
@@ -556,6 +557,7 @@ pub(crate) fn from_pads(pads: &BTreeMap<String, (Side, Bounds)>) -> Vec<Placemen
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         })
         .collect()
 }

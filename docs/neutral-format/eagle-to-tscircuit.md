@@ -69,7 +69,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `element` `library`, `library_urn`; `library` `name` | C | - | - | Used to find the package. No note |
 | Other `element` fields | C | - | - | "attributes not interpreted" |
 | `attribute` `NAME`, `VALUE` of a part | C, S | Text | `pcb_silkscreen_text`, W | - |
-| Other `attribute` `value` of a part | C, S | Text where shown | The text where shown | "part attribute values omitted as part data" |
+| Other `attribute` `name` and `value` of a part | C, S | A data field of the part (`properties`), and text where shown | `manufacturer_part_number` from `MANUFACTURER_PART_NUMBER` or `MPN`; the text where shown | Writer note for every other field |
 | `description` | - | - | - | Counted as omitted |
 | `package3d`, `packageinstance`, `package3d_urn` | C | - | - | Cloud or missing 3D package notes |
 | `variantdefs` | L | - | - | The empty container has no design data |
