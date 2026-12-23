@@ -351,8 +351,41 @@ fn upright_angle(angle: f64) -> f64 {
 /// version, for a track or via without the token, or for a shape drawn in a footprint.
 const STATED_NETS_VERSION: &str = "20260206";
 
+/// What KiCad 10 draws for a width of 0 on a custom pad primitive that it does not fill: its own
+/// gerber export of `k10-pad-strokes` (see its README.txt).
+const PAD_ZERO_WIDTH: f64 = 0.1;
+
+const PAD_PIECES_FULL: &str =
+    "custom pad primitive(s) past 4096 contours in one pad (omitted from the pad)";
+
 /// The most corners that widening the old zone fills of one board may make.
 const MAX_GROWN_CORNERS: usize = 10_000_000;
+
+/// The most straight pieces that the curves of one board may become. A curve of a hundred bytes
+/// can become 4096 of them.
+const MAX_CURVE_PIECES: usize = 4_000_000;
+const CURVES_FULL: &str =
+    "curve(s) past the 4,000,000 straight pieces we draw for one board (omitted)";
+
+/// The curve that `draw` makes, its pieces taken from `left`. `None` when they do not fit; after
+/// that nothing more is drawn, so that a file full of curves costs no more work.
+fn with_room(left: &mut usize, draw: impl FnOnce() -> Option<Contour>) -> Option<Option<Contour>> {
+    if *left == 0 {
+        return None;
+    }
+    let drawn = draw();
+    let pieces = drawn.as_ref().map_or(0, |c| c.segments.len());
+    match left.checked_sub(pieces) {
+        Some(rest) => {
+            *left = rest;
+            Some(drawn)
+        }
+        None => {
+            *left = 0;
+            None
+        }
+    }
+}
 
 struct Reader {
     /// What the footprints' data fields could not keep as it is.
@@ -365,6 +398,8 @@ struct Reader {
     old: bool,
     /// What is left of [`MAX_GROWN_CORNERS`].
     grow_budget: usize,
+    /// What is left of [`MAX_CURVE_PIECES`].
+    curve_budget: usize,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -723,7 +758,7 @@ impl Reader {
                 let [a, b, c, d] = points.as_slice() else {
                     return None;
                 };
-                let contour = crate::geom::bezier(*a, *b, *c, *d)?;
+                let contour = self.curve(|| crate::geom::bezier(*a, *b, *c, *d))?;
                 self.tally.add(
                     Severity::Info,
                     "Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound)",
@@ -732,6 +767,15 @@ impl Reader {
             }
             _ => None,
         }
+    }
+
+    /// The straight pieces that `draw` makes of a curve, while the board has room for them.
+    fn curve(&mut self, draw: impl FnOnce() -> Option<Contour>) -> Option<Contour> {
+        let drawn = with_room(&mut self.curve_budget, draw);
+        if drawn.is_none() {
+            self.tally.add(Severity::Dropped, CURVES_FULL);
+        }
+        drawn.flatten()
     }
 
     /// The line width of an item: 0 when it names none, `None` when it names one that cannot be
@@ -3156,11 +3200,15 @@ impl Reader {
     }
 
     /// The contours of a custom pad, in the pad's frame: its anchor (a rectangle of the pad's
-    /// size, or a circle of its width) and the filled primitives. Strokes become capsules; what
-    /// cannot be drawn exactly is named in a note.
+    /// size, or a circle of its width) and what its primitives draw. A stroke is a band with round
+    /// ends along each piece of its shape, and a filled shape with a width is the shape and that
+    /// band round its edge. The copper is the union of the contours. What KiCad draws for each
+    /// primitive is measured on `k10-pad-strokes` (see its README.txt).
     fn custom_pad(&mut self, pad: &Node, sx: f64, sy: f64) -> Vec<Contour> {
         /// The most primitives read from one pad.
         const MAX_PRIMITIVES: usize = 256;
+        /// The most contours the primitives of one pad may become.
+        const MAX_PIECES: usize = 4096;
         let mut out: Vec<Contour> = Vec::new();
         let anchor = pad
             .child("options")
@@ -3178,7 +3226,6 @@ impl Reader {
                 Point { x: -hx, y: hy },
             ]));
         }
-        let local = |n: &Node| n.pair().map(|(x, y)| Point { x, y: -y });
         let prims = pad.child("primitives");
         let all = prims.map(Node::args).unwrap_or(&[]);
         if all.len() > MAX_PRIMITIVES {
@@ -3187,92 +3234,126 @@ impl Reader {
                 "custom pad primitive(s) past the 256 read for each pad",
             );
         }
+        let mut room = MAX_PIECES;
         for prim in all.iter().take(MAX_PRIMITIVES) {
-            let width = prim
-                .child("width")
-                .and_then(|w| w.num(0))
-                .or_else(|| {
-                    prim.child("stroke")
-                        .and_then(|s| s.child("width"))
-                        .and_then(|w| w.num(0))
-                })
-                .unwrap_or(0.0)
-                .max(0.0);
-            let filled = prim
-                .child("fill")
-                .and_then(|f| f.str_at(0))
-                .is_some_and(|f| f == "yes" || f == "solid");
-            let shape: Option<Contour> = match prim.head() {
-                Some("gr_poly") => prim.child("pts").and_then(padshape::pts_contour),
-                Some("gr_rect") => prim
-                    .child("start")
-                    .and_then(local)
-                    .zip(prim.child("end").and_then(local))
-                    .map(|(a, b)| {
-                        padshape::polygon(&[
-                            a,
-                            Point { x: b.x, y: a.y },
-                            b,
-                            Point { x: a.x, y: b.y },
-                        ])
-                    }),
-                Some("gr_circle") => {
-                    let c = prim.child("center").and_then(local);
-                    let e = prim.child("end").and_then(local);
-                    c.zip(e)
-                        .map(|(c, e)| (c, (e.x - c.x).hypot(e.y - c.y)))
-                        .filter(|(_, r)| *r > 0.0 && r.is_finite())
-                        .map(|(c, r)| padshape::circle(c, r))
-                }
-                Some("gr_arc") => {
-                    let pts = (
-                        prim.child("start").and_then(local),
-                        prim.child("mid").and_then(local),
-                        prim.child("end").and_then(local),
-                    );
-                    match pts {
-                        (Some(s), Some(m), Some(e)) => Some(Contour {
-                            // Points on one line are a straight stroke.
-                            segments: vec![crate::geom::arc_through(s, m, e)
-                                .map_or(Segment::Line { from: s, to: e }, |a| a.segment())],
-                        }),
-                        _ => None,
-                    }
-                }
-                Some("gr_line") => {
-                    let a = prim.child("start").and_then(local);
-                    let b = prim.child("end").and_then(local);
-                    a.zip(b).map(|(a, b)| Contour {
-                        segments: vec![Segment::Line { from: a, to: b }],
-                    })
-                }
-                _ => None,
-            };
-            let closed = matches!(prim.head(), Some("gr_poly" | "gr_rect" | "gr_circle"));
-            let mut drawn = false;
-            if let Some(shape) = shape.filter(|c| !c.segments.is_empty()) {
-                if closed && filled {
-                    out.push(shape);
-                    drawn = true;
-                    if width > 0.0 {
-                        self.tally.add(
-                            Severity::Warning,
-                            "custom pad primitive(s) with a stroke width were drawn without the half-width the stroke adds",
-                        );
-                    }
-                } else if width > 0.0 {
-                    out.extend(padshape::stroke(&shape, width));
-                    drawn = true;
-                }
+            if room == 0 {
+                self.tally.add(Severity::Dropped, PAD_PIECES_FULL);
+                continue;
             }
-            if !drawn {
+            let Some(drawn) = self.pad_primitive(prim, room) else {
                 self.tally.add(
                     Severity::Dropped,
-                    "custom pad primitive(s) that are curves, strokes without width, or unreadable (omitted from the pad)",
+                    "custom pad primitive(s) that are unreadable or no copper shape (omitted from the pad)",
                 );
-            }
+                continue;
+            };
+            room = room.saturating_sub(drawn.len());
+            out.extend(drawn);
         }
         out
+    }
+
+    /// The contours one primitive of a custom pad draws, in the pad's frame, at most `room`
+    /// (at least 1) of them; what does not fit is named in a note. `None` when it cannot be read
+    /// or is not a shape that KiCad draws as copper.
+    fn pad_primitive(&mut self, prim: &Node, room: usize) -> Option<Vec<Contour>> {
+        /// How far the chords of a curve may lie from it (see [`crate::geom::bezier_bounded`]).
+        const CURVE_ERROR: f64 = 0.001;
+        let head = prim.head()?;
+        // A width a nanometer below zero is none (as for drawings); another is unreadable.
+        let width =
+            Self::stroke_width(prim).or_else(|| Self::width_is_rounding(prim).then_some(0.0))?;
+        let local = |n: &Node| n.pair().map(|(x, y)| Point { x, y: -y });
+        let area = matches!(head, "gr_poly" | "gr_rect" | "gr_circle");
+        // Without a `fill` token a polygon is filled, and so is a rectangle or circle of width 0.
+        let filled = area
+            && match prim.child("fill") {
+                Some(f) => matches!(f.str_at(0), Some("yes" | "solid")),
+                None => head == "gr_poly" || width == 0.0,
+            };
+        let mut curve = false;
+        let shape: Option<Contour> = match head {
+            "gr_poly" => prim.child("pts").and_then(padshape::pts_contour),
+            "gr_line" | "gr_arc" | "gr_circle" | "gr_rect" => {
+                let kind = head.trim_start_matches("gr_");
+                self.shape(kind, prim, &Frame::IDENTITY)
+                    .and_then(|s| match s {
+                        Shape::Line(from, to) => Some(Contour {
+                            segments: vec![Segment::Line { from, to }],
+                        }),
+                        Shape::Arc(a) => Some(Contour {
+                            segments: vec![a.segment()],
+                        }),
+                        Shape::Circle(c, r) => r.is_finite().then(|| padshape::circle(c, r)),
+                        Shape::Poly(c) | Shape::Open(c) => Some(c),
+                    })
+            }
+            "gr_curve" => {
+                curve = true;
+                let points: Vec<Point> = prim
+                    .child("pts")
+                    .into_iter()
+                    .flat_map(|p| p.children("xy"))
+                    .take(5)
+                    .filter_map(local)
+                    .collect();
+                match points.as_slice() {
+                    [a, b, c, d] => self.curve(|| crate::geom::bezier_bounded(*a, *b, *c, *d)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let shape = shape.filter(|c| !c.segments.is_empty())?;
+        // KiCad draws an outline or a path of width 0 with a width of its own.
+        let width = if width == 0.0 && !filled {
+            PAD_ZERO_WIDTH
+        } else {
+            width
+        };
+        if filled && width == 0.0 {
+            return Some(vec![shape]);
+        }
+        // A filled circle grown by half its width is a circle.
+        if let (true, "gr_circle", [Segment::Arc { center, radius, .. }]) =
+            (filled, head, shape.segments.as_slice())
+        {
+            return Some(vec![padshape::circle(*center, radius + width / 2.0)]);
+        }
+        // The chords of a curve are widened by their error, so that none of its copper is lost.
+        let width = if curve {
+            width + 2.0 * CURVE_ERROR
+        } else {
+            width
+        };
+        // A filled shape itself takes one of the contours.
+        let left = room.saturating_sub(usize::from(filled));
+        let mut pieces = if shape.segments.len() <= left {
+            padshape::stroke(&shape, width)
+        } else {
+            Vec::new()
+        };
+        if pieces.is_empty() || pieces.len() > left {
+            // The inside of a filled shape is copper whatever its edge costs.
+            self.tally.add(
+                Severity::Dropped,
+                if filled {
+                    "stroke width(s) of filled custom pad shapes past 4096 contours in one pad (omitted)"
+                } else {
+                    PAD_PIECES_FULL
+                },
+            );
+            pieces.clear();
+        } else if curve {
+            self.tally.add(
+                Severity::Info,
+                "custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's",
+            );
+        }
+        if filled {
+            pieces.insert(0, shape);
+        }
+        Some(pieces)
     }
 
     /// A pad's shape from `node` (the pad, or one layer of its pad stack): the plain shape, and its
@@ -4410,6 +4491,7 @@ pub(crate) fn read(
         design,
         old: old.is_some(),
         grow_budget: MAX_GROWN_CORNERS,
+        curve_budget: MAX_CURVE_PIECES,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
@@ -4904,5 +4986,36 @@ mod upright_tests {
             assert!((got - drawn).abs() < 1e-9, "{stored}: {got} != {drawn}");
         }
         assert!(upright_angle(f64::NAN).is_nan());
+    }
+}
+
+#[cfg(test)]
+mod curve_room {
+    use super::*;
+
+    #[test]
+    fn a_board_draws_only_as_many_curve_pieces_as_it_has_room_for() {
+        let end = Point { x: 1.0, y: 0.0 };
+        let piece = Segment::Line {
+            from: Point::default(),
+            to: end,
+        };
+        let three = || {
+            Some(Contour {
+                segments: vec![piece.clone(); 3],
+            })
+        };
+        let mut left = 7;
+        assert_eq!(with_room(&mut left, three), Some(three()));
+        assert_eq!(with_room(&mut left, || None), Some(None));
+        assert_eq!(with_room(&mut left, three), Some(three()));
+        assert_eq!(left, 1);
+        assert_eq!(with_room(&mut left, three), None);
+        let mut drawn = false;
+        let after = with_room(&mut left, || {
+            drawn = true;
+            three()
+        });
+        assert_eq!((after, drawn), (None, false));
     }
 }

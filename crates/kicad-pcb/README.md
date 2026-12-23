@@ -108,14 +108,16 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   the whole board. KiCad 10.0.9 saves the word `buried`; see
   [the board with one via of each kind](tests/boards/k10-buried-via.README.txt). When the named layers
   are not two different copper layers, the via is read as a through via, with a warning.
-- Custom pads: the anchor (rectangle of the pad's size, or circle of its width) plus filled
-  `gr_poly`, `gr_rect`, and `gr_circle` primitives, and `gr_line`, `gr_arc`, and unfilled polygons,
-  rectangles, and circles drawn with their width as round-ended strokes (an unfilled circle is a ring
-  of that width). An arc inside a `gr_poly`'s points and a `gr_arc` stroke are kept as exact arcs in
-  the pad's contour, so the outline tessellates them as it does every other arc.
-  Unsupported custom-pad curves and strokes without width are left out with a note;
-  a stroke width on a filled primitive
-  is not added to it (a warning). A pad with a chamfer keeps the rounding of its other corners
+- Custom pads: the anchor (rectangle of the pad's size, or circle of its width) plus every
+  `gr_line`, `gr_arc`, `gr_circle`, `gr_rect` (with its corner `radius`), `gr_poly`, and `gr_curve`
+  primitive, as KiCad 10.0.9 draws it ([the board with one of
+  each](tests/boards/k10-pad-strokes.README.txt)). A width is drawn with round ends and round
+  corners: a filled polygon, rectangle, or circle grows by half of it, and any other primitive is
+  its stroke alone, 0.1 mm wide when the file says 0. Without a `fill` token a polygon is filled,
+  and a rectangle or circle is filled when its width is 0. Arcs stay exact; a curve becomes chords,
+  with copper at most 0.002 mm outside it (noted). A `gr_bbox` or `gr_vector` draws no copper and
+  is named in a note. One pad's primitives become at most 4096 contours; what is past that is noted.
+  A pad with a chamfer keeps the rounding of its other corners
   (`roundrect_rratio`), as KiCad's own Gerber export shows. Corners of trapezoid, chamfered, and custom
   pads are checked against that export (`tests/gerber`) for pads turned, in turned footprints, and on
   the bottom; the arcs of the `pad-arcs` board are checked against it too.

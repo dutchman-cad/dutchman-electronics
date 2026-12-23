@@ -620,7 +620,7 @@ pub fn bezier(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
 
 /// Subdivide a cubic using its control hull as a 0.001 mm chord-error bound.
 /// At most 4096 chords; reject a curve that cannot meet the bound at that depth.
-fn bezier_bounded(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
+pub(crate) fn bezier_bounded(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
     fn midpoint(a: Point, b: Point) -> Point {
         Point {
             x: (a.x + b.x) / 2.0,
