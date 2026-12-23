@@ -1,0 +1,20 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Made with KiCad 10.0.9 by fixtures/kicad/build_k10_zone_layers.py, which fills every zone. Coordinates
+are millimeters from the board's top left corner at page (100, 100), with Y down as KiCad shows it.
+The board is 60 x 40 mm with 2 copper layers and nets GND and A.
+
+Zones, each with clearance 0.3 and minimum width 0.2, as rectangles from one corner to the other:
+
+- "both": net GND, F.Cu and B.Cu, (5, 5) to (35, 35), priority 1. KiCad saves it once, as
+  (layers "F.Cu" "B.Cu"), with a filled_polygon for each layer: 554.343 mm2 on F.Cu and 869.737 mm2
+  on B.Cu.
+- "over": net A, F.Cu, (20, 10) to (50, 30), priority 2: it takes the area that it shares with
+  "both". Filled: 594.737 mm2.
+- "under": net A, B.Cu, (25, 15) to (55, 35), priority 0: "both" takes the area that they share.
+  Filled: 388.626 mm2.
+- "area": a rule area on F.Cu and B.Cu, (10, 10) to (15, 15), which keeps tracks, vias, and zone
+  fill out. KiCad saves it once.
+
+2 x 2 pads: P1 at (8, 20), net GND, F.Cu; P2 at (8, 25), net GND, B.Cu; P3 at (45, 20), net A, F.Cu;
+P4 at (50, 25), net A, B.Cu. With no via, KiCad counts 2 open connections, one for each net.

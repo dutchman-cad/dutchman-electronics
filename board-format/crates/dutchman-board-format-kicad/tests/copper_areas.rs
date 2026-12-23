@@ -307,23 +307,56 @@ fn only_a_current_fill_is_saved() {
 }
 
 #[test]
-fn several_layers_become_one_area_each() {
+fn several_layers_stay_one_zone_and_one_rule_area() {
     let mut value = example();
     let board = &mut value["boards"]["b1"];
     board["zones"].as_object_mut().unwrap().remove("with_hole");
     board["zones"]["plain"]["layers"] = json!(["bot_cu", "top_cu"]);
     board["keepouts"]["quiet"]["layers"] = json!([]);
     let (text, encoded) = write(&value);
-    assert_eq!(text.matches("(zone (net \"GND\") (layer ").count(), 2);
+    // The layers are listed from the front to the back.
+    let both = "(layers \"F.Cu\" \"B.Cu\")";
+    assert_eq!(text.matches("(zone (net \"GND\") ").count(), 1);
+    assert!(text.contains(&format!("(zone (net \"GND\") {both} (hatch edge 0.5) ")));
     // Only the layer with a saved fill gets one.
     assert_areas(&text, "filled_polygon", &[800.0]);
-    assert!(flattened(&encoded, "zones/plain/layers"));
-    for layer in ["F.Cu", "B.Cu"] {
-        let rule_area = format!("(zone (layer \"{layer}\") (hatch edge 0.5) (keepout ");
-        assert_eq!(text.matches(&rule_area).count(), 1);
-    }
-    assert!(flattened(&encoded, "keepouts/quiet"));
+    assert!(text.contains("(filled_polygon (layer \"B.Cu\")"));
+    assert!(!flattened(&encoded, "zones/plain/layers"));
+    let rule_area = format!("(zone {both} (hatch edge 0.5) (keepout ");
+    assert_eq!(text.matches(&rule_area).count(), 1, "{text}");
+    assert!(!flattened(&encoded, "keepouts/quiet"));
     assert!(dropped(&encoded, "keepouts/quiet/layers"));
+}
+
+#[test]
+fn a_fill_on_each_layer_goes_into_the_one_zone() {
+    let mut value = only("zones");
+    let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+    zones.remove("with_hole");
+    zones["plain"]["layers"] = json!(["bot_cu", "top_cu"]);
+    let fill = zones["plain"]["fill"]["regions"]["bot_cu"].clone();
+    zones["plain"]["fill"]["regions"]["top_cu"] = fill;
+    let (text, _) = write(&value);
+    assert_eq!(text.matches("(zone ").count(), 1, "{text}");
+    assert_areas(&text, "filled_polygon", &[800.0, 800.0]);
+    let front = text.find("(filled_polygon (layer \"F.Cu\")").unwrap();
+    let back = text.find("(filled_polygon (layer \"B.Cu\")").unwrap();
+    assert!(front < back);
+}
+
+#[test]
+fn a_rule_area_for_each_area_of_a_keepout() {
+    let mut value = only("keepouts");
+    let keepout = &mut value["boards"]["b1"]["keepouts"]["quiet"];
+    keepout["layers"] = json!(["bot_cu", "top_cu"]);
+    keepout["regions"] = json!([
+        rectangle(5.0, 5.0, 15.0, 15.0),
+        rectangle(25.0, 5.0, 37.0, 15.0)
+    ]);
+    let (text, encoded) = write(&value);
+    let rule_area = "(zone (layers \"F.Cu\" \"B.Cu\") (hatch edge 0.5) (keepout ";
+    assert_eq!(text.matches(rule_area).count(), 2, "{text}");
+    assert!(flattened(&encoded, "keepouts/quiet"));
 }
 
 #[test]
@@ -1646,4 +1679,45 @@ fn a_copper_area_at_the_limit_stays_one_shape() {
         .notes
         .iter()
         .any(|n| n.message.contains("pieces that share their edges")));
+}
+
+#[test]
+fn a_zone_on_two_layers_gets_the_fill_rules_of_each() {
+    // A board of 10 by 10 whose zone fill stays 1 mm from the edge on the front and 2 mm on the
+    // back, with a project that allows copper closer to the edge than KiCad's 0.5 mm.
+    let edge: String = [
+        ((0, 0), (10, 0)),
+        ((10, 0), (10, 10)),
+        ((10, 10), (0, 10)),
+        ((0, 10), (0, 0)),
+    ]
+    .iter()
+    .map(|((a, b), (c, d))| {
+        format!("(gr_line (start {a} {b}) (end {c} {d}) (layer \"Edge.Cuts\"))\n")
+    })
+    .collect();
+    let board = format!(
+        "(kicad_pcb\n{edge}(zone (layers \"F.Cu\" \"B.Cu\") (connect_pads (clearance 0.3))\n\
+         (filled_polygon (layer \"F.Cu\") (pts (xy 1 1) (xy 9 1) (xy 9 9) (xy 1 9)))\n\
+         (filled_polygon (layer \"B.Cu\") (pts (xy 2 2) (xy 8 2) (xy 8 8) (xy 2 8)))\n)\n)\n"
+    );
+    let project = json!({"board":{"design_settings":{"rules":{"min_copper_edge_clearance":0.1}}}});
+    let file = |bytes: String| Encoded {
+        bytes: bytes.into_bytes(),
+        notes: Vec::new(),
+    };
+    let doc: Document = serde_json::from_value(example()).unwrap();
+    let rules = dutchman_board_format_kicad::encode_zone_rules(
+        &doc,
+        &file(board),
+        &file(project.to_string()),
+        &Budget::default(),
+    )
+    .unwrap()
+    .unwrap();
+    let rules = String::from_utf8(rules.bytes).unwrap();
+    for layer in ["F.Cu", "B.Cu"] {
+        let rule = format!("(rule \"zones keep from the edge on {layer}\"");
+        assert!(rules.contains(&rule), "{rules}");
+    }
 }

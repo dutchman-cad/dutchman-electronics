@@ -238,7 +238,8 @@ class JobAndBoardTests(unittest.TestCase):
     def test_reads_zones_without_rule_areas(self):
         text = r'''(kicad_pcb (zone (net "A \"(1)\"")) (zone (keepout)) (zone (layer "F.Cu"))
             (footprint "f" (zone (net "B"))))'''
-        self.assertEqual(check.zone_nets(check.parse_board(text)), ['A "(1)"', ''])
+        self.assertEqual(check.zone_layers(check.parse_board(text)),
+                         [('A "(1)"', None), ('', 'F.Cu')])
         self.assertEqual(check.parse_board(r'(kicad_pcb "a\r\nb\\n")')[1], 'a\r\nb\\n')
         for bad in ['', '(kicad_pcb', '(kicad_pcb))', '(other)', '(kicad_pcb "x)']:
             with self.subTest(bad=bad), self.assertRaises(check.ParseError):
@@ -411,7 +412,9 @@ class CompareTests(unittest.TestCase):
 
     def test_zones(self):
         data = board()
-        compare = lambda nets: check.compare_zones('b', data, nets, [], losses()).result()['text']
+        on = lambda nets: [(net, None) for net in nets]
+        compare = lambda nets: check.compare_zones(
+            'b', data, on(nets), [], losses()).result()['text']
         self.assertEqual(compare([]), 'right')
         data['zones'] = {'z': {'net': {'state': 'net', 'id': 'n1'}}}
         self.assertEqual(compare([]), 'wrong: zone z on sig is missing')
@@ -420,10 +423,26 @@ class CompareTests(unittest.TestCase):
                          'wrong: zone z on sig is missing; a zone on GND is extra')
         # A zone of several boundary regions may be several zones, on its own net only.
         noted = losses('/boards/b/zones/z/boundary')
-        split = lambda nets: check.compare_zones('b', data, nets, [], noted).result()['text']
+        split = lambda nets: check.compare_zones('b', data, on(nets), [], noted).result()['text']
         self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
         self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
         self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
+
+    def test_zones_count_each_layer(self):
+        data = board()
+        data['zones'] = {'z': {'net': {'state': 'net', 'id': 'n1'}, 'layers': ['top', 'bottom']}}
+
+        def compare(layers, *paths):
+            text = f'(kicad_pcb (zone (net "sig") {layers}))'
+            written = check.zone_layers(check.parse_board(text))
+            return check.compare_zones('b', data, written, [], losses(*paths)).result()['text']
+
+        self.assertEqual(compare('(layers "F.Cu" "B.Cu")'), 'right')
+        lost = 'zone z on sig is missing on B.Cu'
+        self.assertEqual(compare('(layer "F.Cu")'), f'wrong: {lost}')
+        self.assertEqual(compare('(layer "F.Cu")', '/boards/b/zones/z/layers/1'), f'noted: {lost}')
+        self.assertEqual(compare('(layers "F.Cu" "B.Cu" "In1.Cu")'),
+                         'wrong: a zone on sig is extra on In1.Cu')
 
     # A 10 by 8 plate at (30, 20) with a round hole of radius 1 at (35, 24), and a half disc of
     # radius 2 on net GND: 80 - pi and 2 pi mm2. KiCad's file has Y down.
@@ -516,7 +535,7 @@ class CompareTests(unittest.TestCase):
 
     def test_zone_fills(self):
         data = {**board(), 'copper_regions': {}, 'zones': {'z': {
-            'net': {'state': 'net', 'id': 'n2'},
+            'net': {'state': 'net', 'id': 'n2'}, 'layers': ['bottom'],
             'fill': {'validity': 'current', 'regions': {'bottom': self.COPPER['half']['regions']}},
         }}}
         fill = self.HALF.replace('gr_poly', 'filled_polygon').replace('(fill yes) ', '') \
@@ -524,7 +543,7 @@ class CompareTests(unittest.TestCase):
         def compare(text, net='GND'):
             written = check.parse_board(f'(kicad_pcb (zone (net "{net}") (layer "B.Cu") {text}))')
             found = check.zone_fills(written)
-            return check.compare_zones('b', data, check.zone_nets(written), found,
+            return check.compare_zones('b', data, check.zone_layers(written), found,
                                        losses()).result()
         right = compare(fill)
         self.assertEqual((right['text'], right['compared']), ('right', 2))
@@ -2019,7 +2038,8 @@ class UnseenLossTests(unittest.TestCase):
         def found(layer='F.Cu', right=4, clearance=0.25):
             zone = (f'(zone (net "GND") (layer "{layer}") (connect_pads (clearance {clearance}))'
                     f' (polygon (pts (xy 1 -1) (xy {right} -1) (xy {right} -4) (xy 1 -4))))')
-            return check.compare_zones('b', data, ['GND'], [], losses(), kicad(zone)).result()
+            written = [('GND', 'F.Cu')]
+            return check.compare_zones('b', data, written, [], losses(), kicad(zone)).result()
         data['nets']['n2']['net_name'] = 'GND'
         self.assertEqual(found()['result'], 'right', found())
         for changes in ({'layer': 'B.Cu'}, {'right': 4.3}, {'clearance': 0.15}):

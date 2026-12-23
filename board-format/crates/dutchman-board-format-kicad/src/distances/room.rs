@@ -35,14 +35,23 @@ pub(crate) fn measure(
     forms(board, |form| {
         meter.spend(1)?;
         if word(form, 0) == Some("zone") && find(form, "keepout").is_none() {
-            if let Some(name) = find(form, "layer").and_then(|l| word(l, 1)) {
+            // A zone on several layers names them all, and saves a fill for each.
+            let named = find(form, "layer").or_else(|| find(form, "layers"));
+            let clearance = find(form, "connect_pads").and_then(|c| value(c, "clearance"));
+            for name in named
+                .into_iter()
+                .flat_map(|list| (1..list.len()).filter_map(|i| word(list, i)))
+            {
+                meter.spend(form.len() as u64)?;
                 let layer = zones.entry(name.to_string()).or_insert(Layer {
                     clearance: 0.0,
                     filled: true,
                 });
-                let clearance = find(form, "connect_pads").and_then(|c| value(c, "clearance"));
                 layer.clearance = layer.clearance.max(clearance.unwrap_or(0.0));
-                layer.filled &= find(form, "filled_polygon").is_some();
+                layer.filled &= lists(form).any(|list| {
+                    word(list, 0) == Some("filled_polygon")
+                        && find(list, "layer").and_then(|l| word(l, 1)) == Some(name)
+                });
             }
         }
         parts.add(form);
