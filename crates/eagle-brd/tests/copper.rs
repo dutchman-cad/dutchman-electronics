@@ -651,8 +651,8 @@ fn cutout_pour_is_explicitly_omitted() {
         .unwrap();
     assert_eq!(pour_area(&r), 0.0);
     assert!(r.notes.iter().any(|n| {
-        n.severity == board_model::Severity::Warning
-            && n.message.contains("Polygon cutout on layer 1 not applied")
+        n.severity == board_model::Severity::Dropped
+            && n.message.contains("Polygon cutout on layer 1 omitted")
     }));
     assert!(!r.notes.iter().any(|n| n.message.contains("fixed copper")));
 }

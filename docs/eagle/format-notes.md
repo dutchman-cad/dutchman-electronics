@@ -353,7 +353,7 @@ Attribute handling and the limits of this reconstruction:
   identifying the missing grid orientation and origin evidence. The spacing
   attribute alone does not settle those choices. A `cutout` polygon is not
   applied: none of our test boards shows what Fusion removes for one, so a
-  Warning says that a pour may cover the area that it should leave free. Other
+  Dropped note says that a pour may cover the area that it should leave free. Other
   pour styles are omitted with a Dropped note.
 - `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
   establish any spoke geometry (see the fixture audit below). We connect

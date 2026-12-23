@@ -620,8 +620,8 @@ fn fill(
             "cutout" => {
                 note(
                     &mut out.notes,
-                    Severity::Warning,
-                    format!("Polygon cutout on layer {id} not applied: a pour may cover the area that it should leave free"),
+                    Severity::Dropped,
+                    format!("Polygon cutout on layer {id} omitted: a pour may cover the area that it should leave free"),
                 );
                 continue;
             }
