@@ -78,6 +78,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
 | `crates/eagle-brd/src/silk.rs:398` | {n} {kind} omitted: unsupported layer, font, or invalid geometry |
+| `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
+| `crates/eagle-brd/src/mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
+| `crates/eagle-brd/src/lib.rs` | Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made |
 | `crates/ipc2581/src/copper.rs:489` | unsupported {} shape ({}) |
 | `crates/odbpp/src/copper.rs:758` | ODB++: {unplaced} copper record(s) are on layers that have no place in the  stack, and are not read |
 | `crates/odbpp/src/copper.rs:776` | ODB++: {n} copper record(s) are not read: {why}{shown} |
@@ -249,6 +252,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/eagle-brd/src/copper.rs` | {holed} pad(s) with a hole: whether they get solder paste is not read, and no paste opening is drawn for them |
 | `crates/altium-pcbdoc/src/copper.rs` | {} {what} that are keepouts read as keepout areas, not copper; Altium's  settings for what they keep out are not read |
 | `crates/altium-pcbdoc/src/appearance.rs:58` | the layer stack (V9_STACKCUSTOMDATA) could not be unpacked; no surface  finish was read |
 | `crates/altium-pcbdoc/src/board.rs:188` | {unknown} edge(s) of {what} have an unknown KIND (not 0 or 1); read as straight  lines |

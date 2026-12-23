@@ -236,6 +236,51 @@ fn setup_layers(setup: &str) -> BTreeSet<u8> {
         .collect()
 }
 
+/// What each dielectric of a `layerSetup` rule is, from the top down: `*` between two copper
+/// layers is a core and `+` a prepreg, as our Fusion boards save them. `None` when the rule does
+/// not name exactly the layers of the stack with one of the two between each pair, or when it
+/// writes two cores around one copper layer, which no board can be built as.
+fn dielectric_kinds(setup: &str, ids: &[u8]) -> Option<Vec<&'static str>> {
+    let mut layers = Vec::new();
+    let mut kinds: Vec<&'static str> = Vec::new();
+    let mut chars = setup.chars().filter(|c| !c.is_whitespace()).peekable();
+    let mut opened = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '0'..='9' => {
+                let mut number = String::from(c);
+                while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                    number.push(digit);
+                }
+                // In `[2:` the number says where the blind vias of a span end; it is no layer
+                // of the build here.
+                if opened && chars.next_if_eq(&':').is_some() {
+                    opened = false;
+                    continue;
+                }
+                if layers.len() != kinds.len() {
+                    return None;
+                }
+                layers.push(number.parse::<u8>().ok()?);
+            }
+            // `:15]` closes a blind span.
+            ':' => while chars.next_if(char::is_ascii_digit).is_some() {},
+            '*' | '+' => {
+                if layers.len() != kinds.len().saturating_add(1) {
+                    return None;
+                }
+                kinds.push(if c == '*' { "core" } else { "prepreg" });
+            }
+            '(' | ')' | '[' | ']' => {}
+            _ => return None,
+        }
+        opened = c == '[';
+    }
+    let cores_touch = kinds.windows(2).any(|pair| pair == ["core", "core"]);
+    (layers == ids && kinds.len().checked_add(1) == Some(ids.len()) && !cores_touch)
+        .then_some(kinds)
+}
+
 /// The sheets of the stack from the top down: each copper layer and the dielectric below it, by
 /// the design rules' `mtIsolate` entry for that layer's number. Empty when a sheet has no
 /// thickness, or when the file has no dielectric array.
@@ -411,6 +456,9 @@ fn read_with_map(
                             | "mlMinStopFrame"
                             | "mlMaxStopFrame"
                             | "mlViaStopLimit"
+                            | "mvCreamFrame"
+                            | "mlMinCreamFrame"
+                            | "mlMaxCreamFrame"
                     ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
@@ -776,6 +824,30 @@ fn read_with_map(
             &ids,
             isolate.as_deref().filter(|_| copper.is_some()),
         );
+        let setup = rules
+            .get("layerSetup")
+            .filter(|_| !out.board.strata.is_empty());
+        if let Some(setup) = setup {
+            match dielectric_kinds(setup, &ids) {
+                Some(kinds) => {
+                    let dielectrics = out
+                        .board
+                        .strata
+                        .iter_mut()
+                        .filter(|s| s.kind == StratumKind::Dielectric);
+                    for (sheet, kind) in dielectrics.zip(kinds) {
+                        sheet.dielectric_type = Some(kind.into());
+                    }
+                }
+                None => note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!(
+                        "Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made"
+                    ),
+                ),
+            }
+        }
         out.board.nets_stated = saved_copper.nets_stated();
     }
     let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;

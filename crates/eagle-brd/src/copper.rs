@@ -529,6 +529,8 @@ impl Saved {
         let mut assumed = 0usize;
         let mut bad_holes = 0usize;
         let mut bad_package_holes = 0usize;
+        let mut holed = 0usize;
+        let mut unframed = 0usize;
         // Through-hole pads go on one layer that stands for all copper, as in the other readers.
         let mut all_copper: Option<usize> = None;
         for a in self.holes {
@@ -841,41 +843,60 @@ impl Saved {
                             mask_expansion: [None; 2],
                         }
                     };
-                    if !through && !a.get("cream").is_some_and(|v| v == "no") {
-                        let side = out.board.layers.get(layer).and_then(|l| l.side);
-                        if let Some(side) = side {
-                            let mut attrs = Attrs::new();
-                            attrs.insert(
-                                "layer".into(),
-                                if side == Side::Top { "31" } else { "32" }.into(),
-                            );
-                            let paste_layer = match super::silk::layer(&attrs, false, ids, out) {
-                                Ok(layer) => layer,
-                                Err(_) => {
-                                    *dropped
-                                        .entry("SMD paste openings on omitted layers".into())
-                                        .or_default() += 1;
-                                    out.board.copper.push(item);
-                                    continue;
+                    // The place the pad gets in `copper`, by which its paste is kept.
+                    let index = out.board.copper.len();
+                    if through {
+                        holed += 1;
+                    } else if a.get("cream").is_some_and(|v| v == "no") {
+                        out.board.pad_paste.insert(index, PadPaste::Off);
+                    } else if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
+                        let mut attrs = Attrs::new();
+                        attrs.insert(
+                            "layer".into(),
+                            if side == Side::Top { "31" } else { "32" }.into(),
+                        );
+                        match super::silk::layer(&attrs, false, ids, out) {
+                            Ok(paste_layer) => {
+                                // A layer map may send the cream layer to another role; the
+                                // opening is then drawn there.
+                                let on_paste = out.board.layers.get(paste_layer).is_some_and(|l| {
+                                    l.kind == LayerKind::Paste && l.side == Some(side)
+                                });
+                                match mask.paste() {
+                                    Some(expansion) if on_paste => {
+                                        out.board
+                                            .pad_paste
+                                            .insert(index, PadPaste::Rule(expansion));
+                                    }
+                                    rule => {
+                                        if rule.is_none() {
+                                            unframed += 1;
+                                        }
+                                        let radius = match shape {
+                                            PadShape::RoundedRectangle { radius_ratio } => {
+                                                sx.min(sy) * radius_ratio
+                                            }
+                                            _ => 0.0,
+                                        };
+                                        out.board.graphics.push(Graphic::Area {
+                                            layer: paste_layer,
+                                            contour: paste_contour(at, sx, sy, radius, rotation),
+                                            holes: Vec::new(),
+                                            owner: Some(owner.clone()),
+                                        });
+                                    }
                                 }
-                            };
-                            let radius = match shape {
-                                PadShape::RoundedRectangle { radius_ratio } => {
-                                    sx.min(sy) * radius_ratio
-                                }
-                                _ => 0.0,
-                            };
-                            out.board.graphics.push(Graphic::Area {
-                                layer: paste_layer,
-                                contour: paste_contour(at, sx, sy, radius, rotation),
-                                holes: Vec::new(),
-                                owner: Some(owner.clone()),
-                            });
-                        } else {
-                            *dropped
-                                .entry("SMD paste openings without a layer side".into())
-                                .or_default() += 1;
+                            }
+                            Err(_) => {
+                                *dropped
+                                    .entry("SMD paste openings on omitted layers".into())
+                                    .or_default() += 1;
+                            }
                         }
+                    } else {
+                        *dropped
+                            .entry("SMD paste openings without a layer side".into())
+                            .or_default() += 1;
                     }
                     out.board.copper.push(item);
                 }
@@ -917,6 +938,24 @@ impl Saved {
                 Severity::Info,
                 format!(
                     "{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"
+                ),
+            );
+        }
+        if unframed > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!(
+                    "{unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted"
+                ),
+            );
+        }
+        if holed > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{holed} pad(s) with a hole: whether they get solder paste is not read, and no paste opening is drawn for them"
                 ),
             );
         }

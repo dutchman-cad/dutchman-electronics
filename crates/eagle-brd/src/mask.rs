@@ -3,6 +3,8 @@ use super::*;
 use copper::Attrs;
 pub(super) struct Rules {
     limit: Option<f64>,
+    /// How far a paste opening extends beyond its pad, when the cream frame rules decide it.
+    paste: Option<f64>,
 }
 impl Rules {
     pub(super) fn new(a: &Attrs, out: &mut ReadOutcome) -> Self {
@@ -25,7 +27,15 @@ impl Rules {
                 "1 missing or invalid via-stop limit; via tenting unknown",
             );
         }
-        Self { limit }
+        // A minimum and a maximum of zero give no frame, whatever `mvCreamFrame` multiplies.
+        // Our test boards show no other frame, so its size and sign are not known.
+        let paste = (length("mlMinCreamFrame") == Some(0.0)
+            && length("mlMaxCreamFrame") == Some(0.0))
+        .then_some(0.0);
+        Self { limit, paste }
+    }
+    pub(super) fn paste(&self) -> Option<f64> {
+        self.paste
     }
     pub(super) fn via(&self, drill: f64) -> Option<bool> {
         self.limit.map(|limit| drill <= limit)
