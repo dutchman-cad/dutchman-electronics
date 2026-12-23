@@ -431,6 +431,7 @@ mod tests {
             enabled: true,
             priority,
             constraint: None,
+            least_clearance: None,
             fields: BTreeMap::new(),
         }
     }
