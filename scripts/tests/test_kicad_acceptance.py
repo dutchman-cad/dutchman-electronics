@@ -1,5 +1,6 @@
 """We check the KiCad acceptance script on small hand-written samples, without KiCad."""
 
+import math
 import contextlib
 import importlib.util
 import io
@@ -1551,6 +1552,12 @@ class OpeningTests(unittest.TestCase):
             self.assertEqual(opening(0.0, **corners), (0.7, 1.1))
             # A ratio adds its share of each side at both ends: 0.6 * 0.8 and 1.0 * 0.8.
             self.assertEqual(opening(-0.1, **corners), (0.58, 0.9))
+        # On a square pad the two margins are equal, and the radius shrinks by the margin:
+        # 0.4 - 0.2 on a side of 2 - 2 * 0.2.
+        shape = {'type': 'rounded_rectangle', 'width': 2.0, 'height': 2.0,
+                 'corner_radius_ratio': 0.2}
+        found = check.wanted_opening({'shape': shape}, lambda x, y: (x, y), 0.0, -0.1)
+        self.assertAlmostEqual(found['area'][0], 1.6 * 1.6 - (4 - math.pi) * 0.2 * 0.2, 2)
 
     VIA_PATH = '/boards/b/vias/v'
     PAD = '/boards/b/components/c/pads/p'

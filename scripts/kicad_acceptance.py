@@ -2457,7 +2457,9 @@ ROUND_FAMILY = ('circle', 'oval', 'rectangle', 'rounded_rectangle')
 def wanted_opening(layer_shape, place, margin, ratio=0.0):
     """The opening a margin around one copper shape makes: every point within the margin of the
     copper, or, for a negative one, every point that far inside it. A ratio adds that share of the
-    shape's size along each axis, and keeps the corners' ratio, as KiCad 10.0.9 plots its paste.
+    shape's size along each axis. Where that makes the two margins differ, the corners keep their
+    ratio; where they are equal, as on a square pad, the corner radius grows or shrinks by the
+    margin, as KiCad 10.0.9 plots its paste.
     None when we cannot say, and an empty dictionary when nothing is left."""
     outlines = shape_outlines(layer_shape, place)
     if not outlines:
@@ -2484,15 +2486,17 @@ def wanted_opening(layer_shape, place, margin, ratio=0.0):
                 radius = shape.get('corner_radius') if share is None else share * short
                 if radius is None:
                     return None
+            # The margin of both axes, which a square shape has: see below for the others.
+            total = margin + ratio * width
             round_by = {}
             for name in CORNERS:
                 own = radius if shape.get('corners') is None or name in shape['corners'] else 0.0
-                round_by[name] = max(own + margin, 0.0) if own > 0 or margin > 0 else 0.0
+                round_by[name] = max(own + total, 0.0) if own > 0 or total > 0 else 0.0
             width = width * (1 + 2 * ratio) + 2 * margin
             height = height * (1 + 2 * ratio) + 2 * margin
             if min(width, height) <= NOTHING:
                 return {}
-            if ratio and short > 0:
+            if ratio and short > 0 and not near(shape['width'], shape['height']):
                 share = min(width, height) / short
                 round_by = {name: radius * share if shape.get('corners') is None
                             or name in shape['corners'] else 0.0 for name in CORNERS}
