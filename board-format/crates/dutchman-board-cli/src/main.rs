@@ -278,7 +278,7 @@ fn write_files(files: &[(&str, &[u8])], overwrite: bool) -> Result<(), Refusal> 
     });
     clean();
     placed.map_err(|failed| {
-        let path = plan.get(failed.at).map_or("", |(path, ..)| path);
+        let path = plan.get(failed.at).map_or("", |(path, ..)| *path);
         Refusal::new(
             RefusalKind::Io,
             "io.write",

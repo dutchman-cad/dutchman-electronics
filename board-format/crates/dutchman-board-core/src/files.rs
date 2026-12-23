@@ -47,7 +47,7 @@ pub fn put_in_place(
     // For each destination reached: what it held, and whether the new file is there.
     let mut done: Vec<(&Path, Option<Kept>, bool)> = Vec::new();
     let mut failed = None;
-    for (at, (staged, target)) in files.iter().enumerate() {
+    for (at, &(staged, target)) in files.iter().enumerate() {
         let kept = match replace.then(|| keep(target)).transpose() {
             Ok(kept) => kept.flatten(),
             Err(error) => {

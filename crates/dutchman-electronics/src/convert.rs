@@ -1579,6 +1579,15 @@ mod tests {
                 width: 0.2,
                 net: Some("/IN".into()),
             }],
+            layers: vec![board_model::Layer {
+                name: "Top".into(),
+                kind: board_model::LayerKind::Copper,
+                side: Some(board_model::Side::Top),
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            }],
             ..Default::default()
         };
         let document = board_neutral::convert(&board, &[]).unwrap();
