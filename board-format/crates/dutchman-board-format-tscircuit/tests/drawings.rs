@@ -363,3 +363,21 @@ fn a_hidden_text_is_left_out_with_a_note() {
         }
     }
 }
+
+#[test]
+fn the_name_of_a_layer_with_nothing_written_has_a_note() {
+    let name = "/boards/b/layers/mech/name";
+    // A line without a width is left out.
+    let mut bare = stroked("mech", (0.0, 0.0), (1.0, 0.0));
+    bare.as_object_mut().unwrap().remove("stroke");
+    for (written_too, lost) in [(false, true), (true, false)] {
+        let (_, notes) = written(|board| {
+            board["graphics"]["bare"] = bare.clone();
+            if written_too {
+                board["graphics"]["line"] = stroked("mech", (0.0, 1.0), (1.0, 1.0));
+            }
+        });
+        assert!(noted(&notes, "/boards/b/graphics/bare"));
+        assert_eq!(noted(&notes, name), lost, "{notes:?}");
+    }
+}

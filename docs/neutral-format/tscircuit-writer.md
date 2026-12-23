@@ -754,7 +754,8 @@ Left out, with a note: a courtyard drawing without a written part, a drawing wit
 element can fill, an area with holes, a spline or an ellipse, a note text anchored at the middle of a side,
 and anything on a layer on neither the top nor the bottom. We choose no side for such a layer. A courtyard
 has no pen width, a `pcb_note_text` has no turn, and a `pcb_fabrication_note_text` has no mirroring.
-A `pcb_note_*` element holds the name of its mechanical layer in `name`; the definitions do not say what
+A `pcb_note_*` element holds the name of its mechanical layer in `name`, and when none of the drawings
+and texts of such a layer is written, the name has a note; the definitions do not say what
 `name` means.
 
 An area with a stroke that does not say whether it is filled is written as not filled, with a note at its

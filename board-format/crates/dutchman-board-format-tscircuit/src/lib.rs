@@ -1427,6 +1427,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         connectivity(b, bid, tally.gone, &elements, &mut out, &mut notes, limits)?;
         let parts = (bp.as_str(), &parts);
         text_elements(b, parts, &mut out, &mut notes, &mut growth, &mut counted)?;
+        envelope::note_names(b, &bp, &out, &mut notes, &mut growth)?;
         counted.notes(b, &mut notes);
         areas::missing_holes(b, &bp, &out, &mut notes);
         growth.check(&out, &notes)?;
