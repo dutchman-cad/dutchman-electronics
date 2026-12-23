@@ -1828,18 +1828,29 @@ impl Trip {
             (Target::Circuit, Some(Hole::Square { .. })) => false,
             (Target::Circuit, Some(_)) => straight && all && *plated,
         };
-        // A drawing that is exactly a plain shape comes back as that shape.
+        // A drawing that is exactly a plain shape comes back as that shape. KiCad also holds a
+        // plain shape of its own on the back.
         let plainly = !found
             && inner.is_empty()
-            && bottom.is_none()
+            && (bottom.is_none() || !circuit)
             && take(left, |b| {
                 matches!(b, CopperItem::Pad {
                     number: name, net: n, inner: more, layer: l, at: p, shape, size_x, size_y,
                     bottom: other, rotation_deg, hole: h, plated: metal, owner: o, ..
                 } if (self.same_number(name, number) || (circuit && number.is_none() && net.is_some()))
                     && n == net
-                    && more.is_empty()
-                    && other.is_none()
+                    && match (bottom, other) {
+                        (None, None) => more.is_empty(),
+                        // An inner layer KiCad names repeats the front shape.
+                        (Some(back), Some((s, x, y))) => {
+                            more.iter().all(|(_, own)| drawn_as(shapes, own))
+                                && matches!(back.as_slice(), [only] if same_contour(
+                                    only,
+                                    &plain_contour(*s, *x, *y, *p, *rotation_deg),
+                                ))
+                        }
+                        _ => false,
+                    }
                     && self.on_pad_layer(*layer, *l)
                     && same_hole(*hole, 0.0, *h, *rotation_deg)
                     && metal == plated

@@ -806,6 +806,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         lands: &layer_lands,
         openings: component::Exposure::new(&openings, Vec::new()),
         copper_index: &copper_index,
+        layers: &board.layers,
         count,
         drills_layer,
         tolerance,
