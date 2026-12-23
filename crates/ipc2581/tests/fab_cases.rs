@@ -95,5 +95,5 @@ fn slots_and_filled_shapes_are_read() {
     };
     assert_eq!(silk(Side::Top), (5, vec![0.15, 0.2]));
     assert_eq!(silk(Side::Bottom), (1, vec![]));
-    assert!(!out.notes.iter().any(|n| n.message.contains("no width")));
+    assert!(!out.notes.iter().any(|n| n.message.contains("zero width")));
 }

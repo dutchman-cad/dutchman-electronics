@@ -50,6 +50,13 @@ impl Slot {
         Hole::slot(self.width, self.length, self.turn - pad_turn).0
     }
 }
+/// What a line without a width is, in the words of the note that counts it.
+fn no_width(board: &board_model::Board, layer: Option<usize>) -> String {
+    let name = layer
+        .and_then(|i| board.layers.get(i))
+        .map_or("", |l| l.name.as_str());
+    format!("line(s) of zero width on the layer {name:?} (they draw nothing)")
+}
 #[derive(Default)]
 struct Pad {
     number: Option<String>,
@@ -403,7 +410,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         } else if width <= 0.0 && (line.is_some() || !polyline.is_empty()) {
                             line = None;
                             polyline.clear();
-                            *losses.entry("features with no width".into()).or_default() += 1;
+                            *losses.entry(no_width(&out.board, layer)).or_default() += 1;
                         } else if let Some((kind, b)) = line.take() {
                             emit_line(
                                 &kind,
@@ -496,7 +503,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let (kind, b) = line.take().ok_or_else(|| bad("missing line"))?;
                         let width = width_of(&a)?;
                         if width <= 0.0 {
-                            *losses.entry("features with no width".into()).or_default() += 1;
+                            *losses.entry(no_width(&out.board, layer)).or_default() += 1;
                             if !empty {
                                 path.push(name);
                             }
@@ -634,7 +641,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     b"Line" | b"Arc" if line.is_some() => {
                         line = None;
-                        *losses.entry("features with no width".into()).or_default() += 1;
+                        *losses.entry(no_width(&out.board, layer)).or_default() += 1;
                     }
                     b"Pad" => {
                         if let Some(p) = pad.take() {

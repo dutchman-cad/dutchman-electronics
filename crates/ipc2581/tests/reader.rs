@@ -1530,3 +1530,18 @@ fn a_filled_area_on_a_mask_layer_is_a_drawing() {
     assert!(board.graphics.iter().any(|g| matches!(g,
         board_model::Graphic::Area { layer, .. } if *layer == mask)));
 }
+
+/// Lines of zero width draw nothing: the note says so, and on which layer.
+#[test]
+fn lines_of_zero_width_are_named_with_their_layer() {
+    let source = include_str!("boards/k10-silkscreen.xml");
+    let xml = source.replace("lineWidth=\"0.150\"", "lineWidth=\"0.0\"");
+    assert_ne!(xml, source);
+    let notes = Ipc2581.read(xml.as_bytes()).unwrap().notes;
+    assert!(
+        notes.iter().any(|n| n.message.contains(
+            "line(s) of zero width on the layer \"F.Silkscreen\" (they draw nothing) omitted"
+        )),
+        "{notes:?}"
+    );
+}
