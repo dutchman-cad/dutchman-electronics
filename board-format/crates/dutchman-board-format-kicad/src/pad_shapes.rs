@@ -420,6 +420,15 @@ pub(super) fn write_pads(
                  other layers is not checked for connections",
             );
         }
+        if parts.iter().any(|built| built.half.is_some()) {
+            note(
+                notes,
+                "target.intent_flattened",
+                &format!("{path}/padstack/layers"),
+                "This unplated pad's back ring is a pad of its own in the new file. KiCad lists \
+                 an open connection between the two, which the hole does not join",
+            );
+        }
         if parts.iter().any(|built| built.unknown_copper) {
             note(
                 notes,
@@ -786,6 +795,20 @@ fn bore(board: &Board, drill: &Drill) -> Result<Bore, &'static str> {
     }
 }
 
+/// Whether this copper is a circle or an oval about the hole's middle and no wider than the
+/// hole, so that drilling leaves nothing of it.
+fn within_hole(shape: &LayerShape, hole: Point, bore: &Bore) -> bool {
+    let Some((shape, offset, _)) = parts(shape) else {
+        return true;
+    };
+    let across = match shape {
+        Shape::Circle { diameter } => *diameter,
+        Shape::Oval { width, height } => width.max(*height),
+        _ => return false,
+    };
+    length(sub(offset, hole)) <= SAME && across <= bore.wide + SAME
+}
+
 /// An unplated hole without copper: KiCad gives such a pad the size of its hole.
 fn bare_hole(bore: &Bore) -> (Copper, f64) {
     let copper = Copper {
@@ -835,6 +858,9 @@ struct Built<'a> {
     /// Whether the pad is an unplated one that names two or more of its copper layers one by
     /// one, because others have no copper.
     listed: bool,
+    /// For one of the two pads that stand for an unplated pad with a ring on the back, its
+    /// footprint-local side: it writes the mask and paste of that side only.
+    half: Option<Side>,
 }
 
 /// The tokens that keep KiCad from drawing a ring on any layer.
@@ -934,6 +960,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
             unknown_copper: physical().any(|s| s.is_none()),
             approximated: Vec::new(),
             listed: false,
+            half: None,
         }]);
     }
     // A plated pad may lack copper only on inner layers. An unplated one may lack it on any layer
@@ -979,15 +1006,25 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     let mut groups = [members(front), members(Side::Internal), members(far)];
     // KiCad writes `*.Cu` for an unplated pad on `F&B.Cu` when it saves the board, and then draws
     // the ring on the inner layers too. Where those have copper the ring would short it, so the
-    // back gets a pad of its own without a hole.
-    let apart = if outer_only && layers.inner_copper() {
-        std::mem::take(&mut groups[2])
+    // back gets a pad of its own without a hole. Copper inside the hole is drilled away: without
+    // a ring past it there is nothing to keep off the inner layers.
+    let past = |group: &[Member<'_>]| {
+        group
             .first()
-            .map(|&(_, shape)| shape)
-    } else {
-        None
+            .is_some_and(|&(_, shape)| !within_hole(shape, drill.offset, &bore))
     };
-    let named = if some_layers || apart.is_some() {
+    let split = outer_only && layers.inner_copper() && (past(&groups[0]) || past(&groups[2]));
+    let mut apart = None;
+    if split {
+        let ringed = past(&groups[2]);
+        apart = std::mem::take(&mut groups[2])
+            .first()
+            .filter(|_| ringed)
+            .map(|&(_, shape)| shape);
+    }
+    // The front-local side of each pad of a split pair, which each write their own mask and paste.
+    let halves = apart.map(|_| (front, far));
+    let named = if some_layers || split {
         Some(layers.named(pad, flip, &groups)?)
     } else {
         None
@@ -1046,9 +1083,12 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         bare: false,
         unknown_copper: outer_only && inner.iter().any(Option::is_none),
         approximated,
+        half: halves.map(|(front, _)| front),
     }];
     if let Some(shape) = apart {
-        built.push(surface_pad(shape, far, flip)?);
+        let mut other = surface_pad(shape, far, flip)?;
+        other.half = halves.map(|(_, back)| back);
+        built.push(other);
     }
     Ok(built)
 }
@@ -1346,6 +1386,7 @@ fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &
         unknown_copper: false,
         approximated: Vec::new(),
         listed: false,
+        half: None,
     })
 }
 
@@ -1801,10 +1842,10 @@ fn openings(
 ) -> Openings {
     let mut out = Openings::default();
     let drilled = built.kind != "smd";
-    let sides = if drilled || built.layers == ALL_COPPER {
-        vec![Side::Top, Side::Bottom]
-    } else {
-        vec![built.face]
+    let sides = match built.half {
+        Some(side) => vec![side],
+        None if drilled || built.layers == ALL_COPPER => vec![Side::Top, Side::Bottom],
+        None => vec![built.face],
     };
     let mut open = Vec::new();
     let mut margins: Vec<(String, Option<f64>)> = Vec::new();
@@ -1867,7 +1908,7 @@ fn openings(
             );
         }
     }
-    if drilled {
+    if drilled || built.half.is_some() {
         holed_paste(layers, pad, flip, built, &mut out, notes, path);
     } else {
         // A pad with copper on both faces has a KiCad pad for the settings of each.
@@ -2074,7 +2115,11 @@ fn holed_paste(
     let mut common = None;
     // Whether the front and the back of the board name their paste layer.
     let mut named = [false; 2];
-    for side in [Side::Top, Side::Bottom] {
+    let sides = [Side::Top, Side::Bottom];
+    for side in sides
+        .into_iter()
+        .filter(|&side| built.half.is_none_or(|half| half == side))
+    {
         let stated = layers
             .paste
             .iter()

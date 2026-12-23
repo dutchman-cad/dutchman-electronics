@@ -989,6 +989,8 @@ def file_pad(pad, stack, on_board, joining=None):
     for name in children(pad, 'layers')[0][1:]:
         if name == '*.Cu':
             layers.update(stack)
+        elif name == 'F&B.Cu':
+            layers.update(('F.Cu', 'B.Cu'))
         elif name in ('*.Mask', '*.Paste'):
             layers.update(side + name[1:] for side in 'FB')
         elif name in stack or name in ('F.Mask', 'B.Mask', 'F.Paste', 'B.Paste'):
@@ -1030,10 +1032,15 @@ def file_pad(pad, stack, on_board, joining=None):
                    if under_plane(joining.get((layer, value(pad, 'net', '')), []),
                                   min(hole) / 2, outlines)}
     return {'number': number, 'at': at, 'copper': copper, 'open': layers - set(stack),
+            'kind': kind, 'drilled': bool(hole),
             'net': value(pad, 'net', ''),
             'covered': covered, 'unjoined': unjoined,
             # An unplated pad as large as its hole is how KiCad says a hole without copper.
             'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
+            # A round pad no wider than its unplated hole: the drill leaves nothing of it.
+            'inside_hole': (kind == 'np_thru_hole' and shape in ('circle', 'oval') and bool(hole)
+                            and max(size) <= min(hole) + HOLE_TOUCH and not (dx or dy)
+                            and not children(pad, 'padstack')),
             'paste_margin': float(value(pad, 'solder_paste_margin', 0)),
             'paste_ratio': float(value(pad, 'solder_paste_margin_ratio', 0))}
 
@@ -1141,9 +1148,10 @@ def compare_net_name(cell, item, read, label, losses):
         cell.differ(losses, f'{item["path"]}/net', f'{label}: net {got}, expected {want}')
 
 
-def neutral_points(board_id, board):
+def neutral_points(board_id, board, apart=()):
     """What the netlist should say for each pad and via. A pad with copper on both faces and no hole
-    becomes two KiCad pads, so it is there twice."""
+    becomes two KiCad pads, so it is there twice, and so is an unplated pad that the file holds as
+    two (`apart`, by path)."""
     points = []
     for path, component, pad_id, pad in pads(board_id, board):
         x, y = placed(component['placement'], pad['position']['x'], pad['position']['y'])
@@ -1153,7 +1161,8 @@ def neutral_points(board_id, board):
         point = {'path': path, 'ref': net_key(component['designator'])[:6],
                  'label': f'{component["designator"]} {pad_id}', 'pin': pad.get('number'),
                  'state': state, 'net': net, 'x': x, 'y': y, 'there': bool(faces or pad['drills'])}
-        points.extend([point] * (2 if len(faces) == 2 and not pad['drills'] else 1))
+        twice = path in apart or (len(faces) == 2 and not pad['drills'])
+        points.extend([point] * (2 if twice else 1))
     for via_id, via in board.get('vias', {}).items():
         state, net = net_of(board, via.get('net'))
         points.append({'path': f'/boards/{board_id}/vias/{via_id}', 'ref': 'VIA',
@@ -2183,8 +2192,45 @@ def opening_difference(layer, said, pad, read):
     return None
 
 
+def split_pads(expected, actual):
+    """The unplated pads with copper on the two outer faces that the file holds as two: the hole
+    with the front copper, and a pad without a hole on the back with the same part, number, net,
+    and copper as the document's. As (pad, the hole's pad, the back pad)."""
+    found, used = [], set()
+    holes, backs = {}, {}
+    for read in actual:
+        if read['kind'] == 'np_thru_hole' and set(read['copper']) == {'F.Cu'}:
+            holes.setdefault(read['ref'], []).append(read)
+        elif read['kind'] == 'smd' and not read['drilled'] and set(read['copper']) == {'B.Cu'}:
+            backs.setdefault(read['ref'], []).append(read)
+    for pad in expected:
+        shaped = {name for name, said in pad['copper'].items() if said['state'] != 'none'}
+        if not (pad['bare'] and pad['drilled'] and shaped == {'F.Cu', 'B.Cu'}):
+            continue
+        number = pad['number'] or ''
+        # KiCad's own saved copy has no number on the hole.
+        for hole in holes.get(pad['ref'], []):
+            if id(hole) in used or hole['number'] not in ('', number) \
+                    or math.dist(hole['at'], pad['hole']) > TOLERANCE:
+                continue
+            back = next((read for read in backs.get(pad['ref'], [])
+                         if id(read) not in used and read['number'] == number
+                         and read['net'] == hole['net']
+                         and not copper_differences({'B.Cu': pad['copper']['B.Cu']},
+                                                    read['copper'])), None)
+            if back:
+                used.update((id(hole), id(back)))
+                found.append((pad, hole, back))
+                break
+    return found
+
+
 def compare_pads(expected, actual, losses):
     cell = Cell(len(expected))
+    for _, hole, back in split_pads(expected, actual):
+        hole.update(copper={**hole['copper'], **back['copper']}, open=hole['open'] | back['open'],
+                    number=back['number'], back=back)
+        actual = [read for read in actual if read is not back]
 
     def spot(copper, hole):
         """The middle of the top copper. Without copper, the hole."""
@@ -2225,12 +2271,18 @@ def compare_pads(expected, actual, losses):
             cell.differ(losses, f'{path}/position', f'{label}: its center is at '
                                                     f'{where(*read["at"])}')
         drawn = without_plane_rings(pad['copper'], read)
+        if pad['bare'] and read['inside_hole']:
+            # KiCad's saved copy puts such a pad on every layer, where it is drilled away too.
+            drawn = {layer: outlines for layer, outlines in drawn.items()
+                     if pad['copper'].get(layer, {}).get('state') != 'none'}
         for field, text in copper_differences(pad['copper'], drawn):
             cell.differ(losses, f'{path}/padstack/{field}', f'{label}: {text}')
         for layer in unjoined_layers(pad['copper'], read):
             cell.wrong.append(f'{label}: not joined to copper on {layer}')
         for layer, said in pad['openings'].items():
-            difference = opening_difference(layer, said, pad, read)
+            # A pad written as two keeps the back's own margins on the back.
+            face = read.get('back', read) if layer.startswith('B.') else read
+            difference = opening_difference(layer, said, pad, face)
             if difference:
                 cell.differ(losses, f'{path}/padstack/{difference[0]}', f'{label}: {difference[1]}')
     for pad in missing:
@@ -3581,12 +3633,12 @@ def front_copper(stack, rings):
     return [ring for ring in rings if ring[0] == first]
 
 
-def source_nodes(board_id, board, fills=(), loose=None, front_only=False):
+def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=()):
     """The pieces of copper of each net of the document, by net name. `fills` are the zone fills
     of the written file. `loose`, when given, gets the pieces that have no net and through which
     KiCad joins others: tracks, vias, and filled shapes, but no pads and no zone fill.
     `front_only` gives an unplated pad its copper on the front-most layer only, as KiCad joins
-    it."""
+    it, unless the file holds its back as a pad of its own (`apart`, by path)."""
     found = {}
 
     def add(reference, node, pad=False):
@@ -3609,7 +3661,7 @@ def source_nodes(board_id, board, fills=(), loose=None, front_only=False):
                 for piece in pieces:
                     arc_through(line, *piece)
             add(route.get('net'), [(layer, Shape(line.chords, width / 2))])
-    for _, component, pad_id, pad in pads(board_id, board):
+    for path, component, pad_id, pad in pads(board_id, board):
         placement = component['placement']
         bottom = placement['side'] == 'bottom'
 
@@ -3626,7 +3678,9 @@ def source_nodes(board_id, board, fills=(), loose=None, front_only=False):
                 drill.get('plating') == 'unplated' for drill in pad.get('drills', [])):
             # KiCad 10.0.9 joins copper to such a pad on its front-most copper layer only, and
             # asks for no connection to the rest; the writer notes it.
-            nodes = [front_copper(stack_names(board), rings)]
+            front = front_copper(stack_names(board), rings)
+            back = [ring for ring in rings if ring not in front]
+            nodes = [front, back] if path in apart and back else [front]
         for node in nodes:
             add(component.get('pad_nets', {}).get(pad_id), node, pad=True)
     for via in board.get('vias', {}).values():
@@ -3705,14 +3759,16 @@ def copper_groups(nodes, names=None):
             if not all(shape.zone_fill for i in group for _, shape in nodes[i])]
 
 
-def source_connections(board_id, board, fills=(), kicad=True):
+def source_connections(board_id, board, fills=(), kicad=True, apart=()):
     """The connections that each net of the document still needs, by net name. `fills` are the
     zone fills of the written file: a lone piece of copper needs a connection when it is written
     as a filled shape, and none when it is part of a zone. With `kicad`, copper joins as KiCad
     has it: copper without a net joins what it touches, and an unplated pad counts on its
-    front-most layer."""
+    front-most layer, but for those the file holds as two (`apart`, by path): the hole does not
+    join their faces."""
     loose = []
-    found = source_nodes(board_id, board, fills, loose if kicad else None, front_only=kicad)
+    found = source_nodes(board_id, board, fills, loose if kicad else None, front_only=kicad,
+                         apart=apart)
     nodes = [node for own in found.values() for node in own] + loose
     names = [name for name, own in found.items() for _ in own] + [None] * len(loose)
     groups = dict.fromkeys(found, 0)
@@ -4551,10 +4607,15 @@ def check_board(kicad, name, source, work):
 
     kept = parse_board(saved.read_text(encoding='utf-8'))
 
+    def apart():
+        """The paths of the pads that the file holds as two."""
+        return {pad['path'] for pad, *_ in split_pads(neutral_pads(board_id, board),
+                                                      file_pads(written))}
+
     def nets():
         output = work / 'netlist.d356'
         kicad.make(output, 'pcb', 'export', 'ipcd356', '-o', str(output), str(pcb))
-        cell = compare_nets(neutral_points(board_id, board),
+        cell = compare_nets(neutral_points(board_id, board, apart()),
                             parse_ipcd356(output.read_text(encoding='utf-8')), losses)
         cell.wrong += misnamed
         return cell
@@ -4669,7 +4730,7 @@ def check_board(kicad, name, source, work):
 
     def connections():
         fills = zone_fills(written)
-        wanted = source_connections(board_id, board, fills)
+        wanted = source_connections(board_id, board, fills, apart=apart())
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
                                    source_lone(board_id, board, fills), notes['kicad'])
 

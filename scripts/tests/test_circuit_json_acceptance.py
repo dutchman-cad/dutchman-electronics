@@ -367,17 +367,35 @@ class ComparisonTests(unittest.TestCase):
         faces = [{'type': 'pcb_smtpad', 'pcb_smtpad_id': side, 'shape': 'rotated_pill', 'x': 8,
                   'y': 10, 'width': 3, 'height': 1.6, 'radius': 0.8, 'ccw_rotation': 0,
                   'layer': side, 'pcb_component_id': 'p', 'pcb_port_id': 'p2',
-                  'port_hints': ['2']} for side in ('top', 'inner1', 'bottom')]
+                  'port_hints': ['2']} for side in ('top', 'bottom', 'inner1')]
         elements = [e for e in elements if e['type'] != 'pcb_plated_hole'] + [hole]
         ring = pad('2', 8.0, 10.0, 'Oval', 3.0, 1.6, 3, hole=slot)
         board['board']['copper'][2] = ring
-        found = self.results(board, elements + faces)
+        # inner1 is a plane, where the pad has no ring.
+        found = self.results(board, elements + faces[:2])
         self.assertEqual((found['drills'], found['pads'], found['nets']), ('right',) * 3)
-        self.assertEqual(self.results(board, elements + faces[:2])['pads'], 'wrong')
+        self.assertEqual(self.results(board, elements + faces[:1])['pads'], 'wrong')
+        self.assertEqual(self.results(board, elements + faces)['pads'], 'wrong')
         # A slot of the size of its pad leaves no copper.
         ring['Pad'].update(size_x=2.2, size_y=0.8)
         found = self.results(board, elements)
         self.assertEqual((found['drills'], found['pads']), ('right', 'right'))
+
+    def test_no_pad_with_a_hole_has_a_ring_on_a_plane(self):
+        layers = source()['board']['layers']
+        order = check.layer_order(layers)
+        names = check.layer_names(order)
+
+        def copper(**more):
+            item = pad('3', 12.0, 10.0, 'Round', 2.0, 2.0, 3,
+                       hole={'Round': {'diameter': 1.0}}, **more)['Pad']
+            return set(check.source_pad(item, True, layers, order, names, {0})['copper'])
+
+        for plated in (False, True):
+            self.assertEqual(copper(plated=plated), {'top', 'bottom'}, plated)
+            # Copper that the source draws on the plane layer stays.
+            own = [[0, [lines(corners(11, 9, 13, 11))]]]
+            self.assertIn(names[0], copper(plated=plated, inner=own), plated)
 
     def test_a_polygon_pad_turns_with_its_hole(self):
         # A slot at 30 degrees in a square of 3 mm. The outline is turned back by 30 degrees.

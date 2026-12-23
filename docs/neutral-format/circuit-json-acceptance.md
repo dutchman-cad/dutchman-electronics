@@ -113,6 +113,7 @@ Holes, or vias, at one place are paired by their layers too, so that stacked bli
 compared with their own.
 
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
+A pad with a hole, plated or not, has no ring on a plane unless the source draws copper there.
 
 A plated pad may have more copper on some layers than on others, and a `pcb_plated_hole` has one shape
 for all of them. Where one of the shapes lies inside all the others, we write it as the plated hole and

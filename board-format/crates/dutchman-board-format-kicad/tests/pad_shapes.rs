@@ -440,6 +440,59 @@ fn an_unplated_hole_with_rings_on_the_outer_layers_keeps_them() {
     );
 }
 
+/// An unplated pad with rings of `across` on the outer layers of a board of four copper layers
+/// with a track on an inner one, open on both faces, around a hole of 1 mm.
+fn unplated_over_inner_copper(across: f64) -> Document {
+    let none = json!({"state": "no_copper"});
+    let copper = [circle(across), none.clone(), none, circle(across)];
+    let mut doc = serde_json::to_value(four_layers(copper, hole())).unwrap();
+    let board = &mut doc["boards"]["b"];
+    let pad = &mut board["footprints"]["f"]["pads"]["p"];
+    pad["drills"][0]["plating"] = json!("unplated");
+    pad["padstack"]["margins"] =
+        json!({"top_mask": {"absolute": 0.1}, "bottom_mask": {"absolute": 0.1}});
+    let end = |x: f64| json!({"x": x, "y": 5});
+    board["routes"] = json!({"r": {"net": {"state": "unconnected"}, "layer": "in1",
+        "width": {"type": "fixed", "width": 0.2},
+        "path": [{"curve": {"type": "line", "start": end(5.0), "end": end(8.0)}}]}});
+    serde_json::from_value(doc).unwrap()
+}
+
+fn pad_lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.starts_with("(pad ")).collect()
+}
+
+/// KiCad writes `*.Cu` for `F&B.Cu` when it saves, so the back ring is a pad of its own, and
+/// each of the two opens the mask of its own face only.
+#[test]
+fn an_unplated_ring_over_inner_copper_is_one_pad_for_each_face() {
+    let (text, result) = write(&unplated_over_inner_copper(1.7));
+    let lines = pad_lines(&text);
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_has(
+        lines[0],
+        "np_thru_hole circle (size 1.7 1.7) (layers \"F.Cu\" \"F.Mask\")",
+    );
+    assert_has(
+        lines[1],
+        "smd circle (size 1.7 1.7) (layers \"B.Cu\" \"B.Mask\")",
+    );
+    assert!(!lines.iter().any(|l| l.contains("Paste")), "{text}");
+    let layers = codes(&result, &format!("{PAD}/padstack/layers"));
+    assert_eq!(layers, ["target.intent_flattened"]);
+}
+
+/// Copper no wider than the hole is drilled away: there is no ring to keep off the inner layers.
+#[test]
+fn an_unplated_pad_inside_its_hole_stays_one_pad() {
+    for across in [0.5, 1.0] {
+        let (text, _) = write(&unplated_over_inner_copper(across));
+        let lines = pad_lines(&text);
+        assert_eq!(lines.len(), 1, "{text}");
+        assert_has(lines[0], "(layers \"F&B.Cu\" \"*.Mask\")");
+    }
+}
+
 /// KiCad 10.0.9 saved every numbered unplated pad of our Altium board `outline-with-hole` (hole
 /// of 3 mm at (10, 15)) without its number.
 #[test]
