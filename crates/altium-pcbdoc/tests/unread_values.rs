@@ -229,3 +229,25 @@ fn a_text_of_an_unknown_kind_is_noted() {
     });
     note(&out, "neither stroke nor TrueType");
 }
+
+/// The first two pads of `pad-shapes-custom` moved to Multi-Layer; their shapes stay on layer 1.
+#[test]
+fn a_pad_whose_custom_shape_is_on_another_layer_is_noted() {
+    let out = changed("pad-shapes-custom.PcbDoc", &["/Pads6/Data"], |_, data| {
+        let mut at = 0;
+        for _ in 0..2 {
+            at += 1;
+            for block in 0..6 {
+                let len = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+                if block == 4 {
+                    data[at + 4] = 74;
+                }
+                at += 4 + len;
+            }
+        }
+    });
+    note(
+        &out,
+        "2 pad(s) are named by a copper region on a layer other than their own",
+    );
+}

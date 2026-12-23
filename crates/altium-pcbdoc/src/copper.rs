@@ -1340,6 +1340,7 @@ pub(crate) fn pads(
     let mut inner_outlines = 0usize;
     let mut bottom_unread = 0usize;
     let mut bottom_in_table = 0usize;
+    let mut shapes_elsewhere = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
@@ -1513,6 +1514,12 @@ pub(crate) fn pads(
                 None => middle_own += 1,
             }
         }
+        // Copper that names this pad from another layer is not joined to it.
+        shapes_elsewhere += usize::from(
+            regions_of
+                .range((count, 0)..=(count, u8::MAX))
+                .any(|(&(_, of), _)| of != layer_number && layers.copper_index(of).is_some()),
+        );
         // A chamfered or custom pad: its copper is the regions that name this pad.
         if let Some(own_regions) = regions_of.get(&(count, layer_number)) {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
@@ -1654,6 +1661,16 @@ pub(crate) fn pads(
                 "{bottom_in_table} rounded pad(s) have a last layer shape or corner radius that \
                  differs from the first, likely a bottom shape of their own; it is omitted and \
                  the bottom is drawn like the top"
+            ),
+        });
+    }
+    if shapes_elsewhere > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{shapes_elsewhere} pad(s) are named by a copper region on a layer other than \
+                 their own; the joining is omitted: the pad keeps its plain size and the region \
+                 is read as copper on its own"
             ),
         });
     }
