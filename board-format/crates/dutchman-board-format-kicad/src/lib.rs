@@ -25,7 +25,7 @@ mod zone_rules;
 pub use dutchman_board_model::{ModelFile, MODEL_FOLDER};
 pub use project::{
     combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
-    CLASS_PRIORITY, DESIGN_RULES,
+    CLASS_PRIORITY, DESIGN_RULES, EXTERNAL_FILLETS,
 };
 pub use zone_rules::encode_zone_rules;
 

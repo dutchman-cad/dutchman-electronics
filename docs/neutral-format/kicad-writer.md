@@ -1559,6 +1559,7 @@ file named with `--project` that is missing, broken, or too large stops the comm
 | `board.design_settings.rules`: `min_clearance`, `min_track_width`, and `min_through_hole_diameter` | A rule for the whole board each, when above zero | The key, as saved |
 | All `min_*` keys and `solder_mask_to_copper_clearance` | The extension `kicad.design_rules` | The keys of `k10-net-rules.kicad_pro`, as saved |
 | `board.design_settings.rule_severities` | The extension `kicad.design_rules` | The same |
+| `board.design_settings.zones_allow_external_fillets` | The extension `kicad.design_rules` | `k10-external-fillets`, as KiCad fills it: without the setting a zone with fillets has less copper |
 | `drc_exclusions` | A note | Not written |
 | Custom rules, in the `.kicad_dru` of the board's name | A note | Not written |
 

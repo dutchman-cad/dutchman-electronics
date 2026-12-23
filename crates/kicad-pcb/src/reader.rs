@@ -4120,20 +4120,22 @@ impl Reader {
             && own_paste.margin.is_none()
             && own_paste.ratio.is_none()
             && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
-        // KiCad opens the solder mask on a side only where the pad names that side's mask layer:
-        // our export of a pad on `F.Cu` alone, or with `B.Mask` only, has no opening in the
-        // front mask.
-        let [front_open, back_open] = Self::mask_faces(pad);
+        // KiCad opens the solder mask over a pad only on the faces whose mask the pad names
+        // (`k10-mask-faces`). A drilled pad has both faces, a surface pad the one it lies on.
+        let [top_named, bottom_named] = Self::mask_faces(pad);
         for (nth, &layer) in targets.iter().enumerate() {
             if nth > 0 {
                 self.further_layers.insert(self.copper.len());
             }
             let side = self.layers.get(layer).and_then(|l| l.side);
-            // Only a side with copper has a pad to cover.
-            let tented =
-                [(Side::Top, front_open), (Side::Bottom, back_open)].map(|(face, open)| {
-                    (!open && (Some(layer) == all || side == Some(face))).then_some(true)
-                });
+            let through = drill.is_some() || Some(layer) == all;
+            let covered = |face: Side, named: bool| {
+                ((through || side == Some(face)) && !named).then_some(true)
+            };
+            let tented = [
+                covered(Side::Top, top_named),
+                covered(Side::Bottom, bottom_named),
+            ];
             self.record_paste(layer, drill.is_some(), paste);
             // Where the next copper item gets its settings from.
             if margin_of_footprint {
@@ -4214,7 +4216,7 @@ impl Reader {
                 (plain, ratio),
                 (sx, sy),
                 place,
-                [front_open, back_open],
+                [top_named, bottom_named],
                 grown,
             );
             self.far_paste(&targets, (plain, ratio), (sx, sy), place, owner, paste);
@@ -4306,7 +4308,7 @@ impl Reader {
                 .unwrap_or(&[])
                 .iter()
                 .filter_map(Node::text)
-                .any(|l| l == side || l == "*.Mask")
+                .any(|l| l == side || l == "*.Mask" || l == "F&B.Mask")
         })
     }
 

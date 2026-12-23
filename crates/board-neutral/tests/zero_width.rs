@@ -13,7 +13,7 @@ use board_model::{
 };
 use board_neutral::convert;
 use dutchman_board_core::{Budget, Disposition, Note};
-use dutchman_board_model::{validate, Document, GraphicGeometry};
+use dutchman_board_model::{validate, Curve, CurveUse, Document, GraphicGeometry, NetRef};
 
 fn p(x: f64, y: f64) -> Point {
     Point { x, y }
@@ -234,6 +234,61 @@ fn a_copper_track_of_width_zero_is_left_out_in_plain_words() {
             assert!(note.message.contains(words), "{words}: {}", note.message);
         }
     }
+}
+
+#[test]
+fn a_line_or_a_track_of_no_length_is_a_dot_as_wide_as_its_pen() {
+    let still = |layer: usize, width: f64| Graphic::Line {
+        layer,
+        from: p(4.0, 6.0),
+        to: p(4.0, 6.0),
+        width,
+        owner: None,
+    };
+    let track = |width: f64| CopperItem::Track {
+        layer: COPPER,
+        from: p(7.0, 8.0),
+        to: p(7.0, 8.0),
+        width,
+        net: Some("GND".into()),
+    };
+    let doc = converted(&board(
+        vec![still(SILK, 0.3), still(SILK, 0.0)],
+        vec![track(0.5), track(0.0)],
+    ));
+    let out = &doc.boards["board"];
+    let dot = &out.graphics["graphic-0"];
+    assert!(dot.stroke.is_none());
+    assert_eq!(dot.filled, Some(true));
+    let GraphicGeometry::Area { region } = &dot.geometry else {
+        panic!("not an area: {:?}", dot.geometry)
+    };
+    assert_eq!(radius(&region.outer), 0.15);
+    let copper = &out.copper_regions["copper-0"];
+    assert!(matches!(&copper.net, NetRef::Net { id } if id == "net-GND"));
+    assert_eq!(radius(&copper.regions[0].outer), 0.25);
+    assert!(out.routes.is_empty());
+    let note = at(&doc, "/graphics/0");
+    assert_eq!(note.code, "target.intent_flattened");
+    assert_eq!(note.field_paths, ["/graphics/0", "/copper/0"]);
+    for path in ["/graphics/1", "/copper/1"] {
+        assert!(at(&doc, path).message.contains("omitted"), "{path}");
+    }
+    assert_eq!(out.graphics.len(), 1);
+    assert_eq!(out.copper_regions.len(), 1);
+}
+
+/// The radius of a path that goes round one circle.
+fn radius(path: &[CurveUse]) -> f64 {
+    let all: Vec<f64> = path
+        .iter()
+        .map(|used| match used.curve {
+            Curve::Circle { radius, .. } | Curve::Arc { radius, .. } => radius,
+            _ => panic!("not round: {used:?}"),
+        })
+        .collect();
+    assert!(all.windows(2).all(|two| two[0] == two[1]), "{path:?}");
+    *all.first().unwrap()
 }
 
 #[test]

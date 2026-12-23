@@ -168,3 +168,11 @@ fn a_value_we_cannot_take_is_named() {
         );
     }
 }
+
+#[test]
+fn a_project_says_whether_fillets_may_leave_a_zone() {
+    let fillets = include_bytes!("boards/k10-external-fillets.kicad_pro");
+    let nets = BTreeSet::from(["GND"]);
+    assert!(project_rules(fillets, &nets).unwrap().external_fillets);
+    assert!(!project_rules(PROJECT, &nets).unwrap().external_fillets);
+}

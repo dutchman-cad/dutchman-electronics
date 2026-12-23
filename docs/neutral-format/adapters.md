@@ -801,8 +801,9 @@ Our reader leaves out solder paste, fabrication notes, and courtyards, and count
 notes, which stay on the converted document. The board that holds the panel is left out as well: each
 board of a panel is converted on its own and keeps its place.
 
-A stroke or a trace that ends where it starts has no length, so it is left out with a note.
-tscircuit's glyphs for `<` and `>` hold such strokes.
+A stroke or a trace that ends where it starts has no length. It is a dot as wide as its pen or
+trace, so it is written as a filled circle of that size, with a note. One without a width draws
+nothing and is left out with a note. tscircuit's glyphs for `<` and `>` hold such strokes.
 
 A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`: Circuit
 JSON does not say whether such copper is on no net.

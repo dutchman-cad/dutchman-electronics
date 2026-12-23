@@ -28,7 +28,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `signal` `name` | C | Net | `source_net`, `source_trace`, W | A signal with no copper and no connected pad gets no net. No note |
 | `signal` `class` | L, R | Net class, NC | - | Class note of the writer |
 | `signal` `airwireshidden` | - | - | - | Editor setting. No note |
-| `wire` `x1`, `y1`, `x2`, `y2`, `width`, `layer` | C | Route | `pcb_trace` wire points, W | Unstacked layer: reader note. Zero length: "A track that ends where it starts is left out" |
+| `wire` `x1`, `y1`, `x2`, `y2`, `width`, `layer` | C | Route | `pcb_trace` wire points, W | Unstacked layer: reader note. Zero length: written as a filled circle of the width, with a note |
 | `wire` `curve` | C | Route arc | Chords within 0.0001 mm, W | `geometry.approximated` |
 | `wire` `cap` | - | - | - | Ends are round; Circuit JSON has no field. No note |
 | `contactref` `element`, `pad` | C | Pad net | `source_port`, `pcb_port`, W | A pad in two signals has no net: reader warning |
