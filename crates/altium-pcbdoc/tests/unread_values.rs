@@ -110,3 +110,20 @@ fn a_via_that_ends_on_a_plane_keeps_its_span() {
         .iter()
         .any(|n| n.message.contains("not a copper layer of the stack")));
 }
+
+/// `four-layer-planes` states `DIELTYPE=2` and a loss tangent of 0.020 for its prepregs.
+#[test]
+fn the_stack_keeps_the_prepregs_and_their_loss_tangent() {
+    let out = changed("four-layer-planes.PcbDoc", &[], |_, _| {});
+    let prepregs: Vec<_> = out
+        .board
+        .strata
+        .iter()
+        .filter(|s| s.dielectric_type.as_deref() == Some("prepreg"))
+        .collect();
+    assert!(!prepregs.is_empty());
+    assert!(
+        prepregs.iter().any(|s| s.loss_tangent == Some(0.02)),
+        "{prepregs:?}"
+    );
+}

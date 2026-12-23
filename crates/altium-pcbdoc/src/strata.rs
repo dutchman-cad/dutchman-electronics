@@ -11,6 +11,8 @@
 //!   `rigid-flex`, and 2 on the prepregs of `four-layer-planes`.
 //! - `DIELMATERIAL` is the material: `FR-4` on Dielectric 1, `Core-009` on the core of
 //!   `rigid-flex`.
+//!   So 1 is read as a core and 2 as a prepreg; 0 says neither.
+//! - `DIELLOSSTANGENT` is the loss tangent: `0.020` on the prepregs of `four-layer-planes`.
 //! - `DIELCONST` is the dielectric constant, without a unit: `4.800` where README.txt has Dk 4.8.
 //! - `LAYERID` is the layer's number (see `layer_number.rs`). It says which copper layer a sheet
 //!   is, and which records are overlays, paste, and solder masks. The name is only shown.
@@ -28,6 +30,9 @@ use crate::layer_number::{of_stack_record, overlay_side, paste_side, solder_mask
 
 /// The `DIELTYPE` of a solder mask.
 const SOLDER_MASK: &str = "3";
+/// The `DIELTYPE` of a core (`rigid-flex`) and of a prepreg (`four-layer-planes`).
+const CORE: &str = "1";
+const PREPREG: &str = "2";
 
 /// The sheets of sub-stack `stack` (`None` for every stack layer), top to bottom. Empty, with a
 /// note, when one of them has no usable thickness or is not one known sheet. `layers` are the
@@ -38,8 +43,8 @@ pub(crate) fn read(
     layers: &CopperLayers,
     notes: &mut Vec<Note>,
 ) -> Vec<Stratum> {
-    let mut constants = 0usize;
-    match sheets(board, stack, layers, &mut constants) {
+    let (mut constants, mut tangents) = (0usize, 0usize);
+    match sheets(board, stack, layers, &mut constants, &mut tangents) {
         Ok(strata) => {
             if constants > 0 {
                 notes.push(Note {
@@ -47,6 +52,15 @@ pub(crate) fn read(
                     message: format!(
                         "{constants} stack layer(s) have a dielectric constant that is not a \
                          number of at least 1; the constant was omitted"
+                    ),
+                });
+            }
+            if tangents > 0 {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!(
+                        "{tangents} stack layer(s) have a loss tangent that is not a number of \
+                         at least 0; the loss tangent was omitted"
                     ),
                 });
             }
@@ -63,12 +77,13 @@ pub(crate) fn read(
 }
 
 /// [`read`] without its notes: the reason when the sheets cannot be given. `constants` counts
-/// the dielectric constants that are not usable.
+/// the dielectric constants that are not usable, and `tangents` the loss tangents.
 fn sheets(
     board: &Properties,
     stack: Option<&str>,
     layers: &CopperLayers,
     constants: &mut usize,
+    tangents: &mut usize,
 ) -> Result<Vec<Stratum>, String> {
     let mut strata: Vec<Stratum> = Vec::new();
     for n in 0..MAX_STACK_LAYERS {
@@ -119,7 +134,21 @@ fn sheets(
         };
         let mask = text("DIELTYPE") == Some(SOLDER_MASK) || is_on(solder_mask_side);
         let mut dielectric_constant = None;
+        let mut loss_tangent = None;
+        let mut dielectric_type = None;
         if layer.is_none() {
+            dielectric_type = match text("DIELTYPE") {
+                Some(CORE) => Some("core".to_string()),
+                Some(PREPREG) => Some("prepreg".to_string()),
+                _ => None,
+            };
+            if let Some(value) = text("DIELLOSSTANGENT") {
+                loss_tangent = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|df| df.is_finite() && *df >= 0.0);
+                *tangents += usize::from(loss_tangent.is_none());
+            }
             if let Some(value) = text("DIELCONST") {
                 dielectric_constant = value
                     .parse::<f64>()
@@ -143,9 +172,9 @@ fn sheets(
             material: text("DIELMATERIAL")
                 .filter(|_| layer.is_none())
                 .map(str::to_string),
-            dielectric_type: None,
+            dielectric_type,
             dielectric_constant,
-            loss_tangent: None,
+            loss_tangent,
             finish: None,
         });
     }
