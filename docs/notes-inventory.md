@@ -43,6 +43,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/fonts.rs:67` | embedded file(s) that are neither fonts nor 3D models were not read |
 | `crates/kicad-pcb/src/reader.rs:778` | arc(s) on a mask layer whose stroke is wider than their diameter (not read) |
 | `crates/kicad-pcb/src/reader.rs:985` | barcode(s) on an unsupported layer |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) omitted: the board's barcodes take more work than we allow |
 | `crates/kicad-pcb/src/reader.rs:1382` | text box border(s) on an unsupported layer |
 | `crates/kicad-pcb/src/reader.rs:1470` | track(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:1505` | track arc(s) with unreadable numbers |

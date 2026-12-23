@@ -277,6 +277,8 @@ struct Reader {
     old: bool,
     /// What is left for widening the zone fills of an old board.
     widening: crate::kicad5::Widening,
+    /// What is left of [`crate::barcode::MAX_WORK`].
+    barcode_work: u64,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -1360,7 +1362,7 @@ impl Reader {
             .layers
             .get(layer)
             .is_some_and(|l| l.side == Some(Side::Bottom));
-        let barcode = match crate::barcode::read(node, mirrored) {
+        let barcode = match crate::barcode::read(node, mirrored, &mut self.barcode_work) {
             Ok(b) => b,
             Err(message) => {
                 self.tally.add(Severity::Dropped, message);
@@ -4003,6 +4005,7 @@ pub(crate) fn read(
         step,
         old: old.is_some(),
         widening: Default::default(),
+        barcode_work: crate::barcode::MAX_WORK,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
