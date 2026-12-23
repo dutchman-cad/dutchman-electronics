@@ -290,6 +290,7 @@ impl Altium {
             }
         }
         let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
+        board::note_stack_gap(&record, &mut notes);
         let appearance = appearance::read(&record, &mut notes);
         let board_regions = board_regions
             .map(|data| flex::read(&data, &mut notes))
