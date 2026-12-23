@@ -14,7 +14,7 @@ every Altium test board, shows the table in the job summary, and keeps the table
 the converted boards as the `written-boards` artifact. By hand, with Podman:
 
 ```sh
-cargo build -p board-neutral --example board_to_targets
+cargo build -p dutchman-electronics --example board_to_targets
 mkdir -p output/converted
 find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' \
   -exec target/debug/examples/board_to_targets {} output/converted \;
@@ -23,10 +23,20 @@ podman run --rm --network none --user 0 -v "$PWD/scripts:/scripts:ro,z" -v "$PWD
   python3 /scripts/kicad_acceptance.py /output/converted /output
 ```
 
-A board that a project file (`.PrjPcb`) in its folder lists is converted with that project's
-assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.circuit.json`, `NAME.neutral.json`,
-`NAME.source.json`, and `NAME.notes.json`. The notes file lists the notes of reading and adapting the source
-(`document`), of the KiCad writer (`kicad`), and of the Circuit JSON writer (`circuit_json`).
+The example runs the `convert` command itself, with `--notes`, so the files we check are those a
+user gets: the board with its framed texts broken into lines and its Altium texts moved, the project
+file, the 3D models in `3dmodels/`, and the command's own notes files. A board that a project file
+(`.PrjPcb`) in its folder lists is converted with `--project`, so that project's assembly variants
+go with it.
+
+For each board the example also writes `NAME.source.json`, the board as our reader read it, with the
+lines of each framed text; `NAME.neutral.json`, the neutral document as the KiCad writer got it; and
+`NAME.notes.json`. The notes file lists the notes of the document as each writer got it
+(`kicad_document` for KiCad, `document` for Circuit JSON) and of each writer (`kicad` and
+`circuit_json`).
+
+That the command's printed report has every note of the document and of the writer is tested in
+`crates/dutchman-electronics/tests/convert_report.rs` and `src/convert.rs`, not in this table.
 
 ## What each column compares
 
@@ -44,9 +54,9 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | paste | `pcb export gerbers` of `F.Paste` and `B.Paste`, and the saved copy | [Every opening](#mask-and-paste) over a pad, and the drawings on the paste layers |
 | zones | The saved copy | Number of copper zones and the net of each, [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
 | refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces |
-| texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
+| texts | The saved copy, and KiCad's Python module for the ink | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part. Also [against the source board](#texts-against-the-source): the letters, the lines of a frame, and where the letters start |
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
-| parts | The saved copy | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files |
+| parts | The saved copy, and the files beside the board | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files. For each 3D model of the source part, [a `model` line and its STEP file](#3d-models), or a note that says why not |
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | notes | Nothing | Number of notes from reading and from writing |
 
@@ -172,6 +182,45 @@ compares it with the numbers written down for that board or with KiCad's own plo
 
 A token or shape outside this table stops the check instead of being guessed.
 
+## Texts against the source
+
+The neutral document is what the command changed last, so a mistake in that change is in both the
+document and the board. We therefore also compare each text of the board with the text of the source
+board that it came from:
+
+- **Letters.** The string is the source's. A framed text holds the lines that its frame breaks it
+  into, and those lines hold every letter of the source. The lines are those that our package draws
+  for the frame, which we [compare with Altium's Gerber files](../altium-text-frames.md); we do not
+  work out the breaks a second time.
+- **Where the letters start.** KiCad's Python module gives the box of the ink that KiCad draws for
+  each text, turned and mirrored back into the text's own frame. A stroke font's pen line is that box
+  less half the pen.
+
+| Source text | Across | Up |
+|---|---|---|
+| Stroke font, on its baseline, its left end at the position | The pen starts at the position | The first baseline is at the position |
+| Stroke font in a frame | The left or right end of the pen lines is one pen width inside the frame's edge, or their middle is the frame's middle, with what a long word adds to the frame's width | The last baseline is one pen width above the bottom, the capitals' top one pen width below the top, or the two are centered |
+| TrueType font in a frame | The left end, right end, or middle of the ink is that of the frame | The bottom, top, or middle of the ink is that of the frame |
+
+The rules are those of [Altium's frames](../altium-text-frames.md) and
+[KiCad's text metrics](../kicad-text-metrics.md). The height of a stroke text is compared only when
+its lines hold nothing but capitals (without J and Q), digits, and spaces, whose ink stands on the
+baseline and reaches the capital height. A stroke text must agree within 0.002 mm, the residual of
+the measured rules, and a TrueType text within 0.003 mm, because KiCad centers a line on its letters'
+advances and not on its ink.
+
+We compare no place, only the letters, for a knockout text, a stroke text without a frame that is not
+on its baseline and left-justified, a TrueType text without a frame, a text in a KiCad font, and a
+frame whose letter widths we do not have. A text that the document holds as an expression is compared
+with the document alone. A difference is `noted` when a note stands at the text's string or position.
+
+## 3D models
+
+For each 3D model of a source part, the part in KiCad's copy has a `model` line, its path starts with
+`${KIPRJMOD}/`, and the file it names lies beside the board and starts as a STEP file does. A model
+without a line is `noted` when a note says why: at the model, or at the part for a body that has no
+file or is hidden. Otherwise the cell is `wrong`. We do not compare where the model stands.
+
 ## Mask and paste
 
 These two columns take the openings from KiCad's own plots, not from the tokens in the file. We
@@ -243,7 +292,7 @@ lies on the circle.
 | tracks | Right on all: 410 lines and arcs |
 | vias | Right on all: 117 vias, 4 of them blind or buried |
 | pads | Right on 108 boards and `noted` on 4, with 393 pads |
-| texts | Right on all: 275 texts |
+| texts | The saved copy, and KiCad's Python module for the ink | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part. Also [against the source board](#texts-against-the-source): the letters, the lines of a frame, and where the letters start |
 | drawings | Right on all: 152 lines, arcs, and filled shapes |
 
 One difference had no note, and the writer was at fault: KiCad saves an unplated pad without its

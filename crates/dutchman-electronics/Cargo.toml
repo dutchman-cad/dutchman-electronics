@@ -97,6 +97,11 @@ required-features = ["altium"]
 name = "stress"
 test = true
 
+# Converts the boards that the scripts checking our written files read.
+[[example]]
+name = "board_to_targets"
+required-features = ["altium", "eagle", "kicad", "tscircuit"]
+
 # Checks local links and anchors across the repository's Markdown.
 [[test]]
 name = "doc_links"

@@ -65,6 +65,15 @@ fn rows(text: &Text, fonts: &[EmbeddedFont]) -> Option<Rows> {
     }
 }
 
+/// The lines of a framed text as its frame breaks them, and how far a stroke frame reaches past
+/// its stored width to hold its longest word, in mm. `None` for a text without a frame, and when
+/// we do not have the widths of its letters. These are the lines of the package's silkscreen,
+/// which we compare with Altium's Gerber files (`docs/altium-text-frames.md`).
+pub fn frame_layout(text: &Text, fonts: &[EmbeddedFont]) -> Option<(Vec<String>, f64)> {
+    text.wrap_width?;
+    rows(text, fonts).map(|rows| (rows.lines, rows.extension))
+}
+
 /// How far to move a stroke text in its own frame (x toward its end, y up) for KiCad.
 fn stroke_shift(text: &Text, width: f64, lines: &[String], extension: f64) -> Option<(f64, f64)> {
     let framed = text.wrap_width.is_some();
