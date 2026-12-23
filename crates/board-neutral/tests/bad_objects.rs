@@ -8,8 +8,9 @@
     clippy::unreachable
 )]
 use board_model::{
-    Board, Contour, CopperItem, DesignRule, Graphic, Hole, Layer, LayerKind, Outline, PadShape,
-    Placement, Point, RuleConstraint, Segment, Side, StackPosition, Variant, ViaProtection,
+    Board, Contour, CopperItem, DesignRule, Graphic, Hole, Layer, LayerKind, Outline, PadPaste,
+    PadShape, Placement, Point, RuleConstraint, Segment, Side, StackPosition, Variant,
+    ViaProtection,
 };
 use board_neutral::{convert, convert_within, SOURCE_RULES};
 use dutchman_board_core::{Budget, Note};
@@ -666,6 +667,46 @@ fn copper_of_zero_thickness_has_an_unknown_thickness() {
     says(&doc, path, DROPPED, &["\"Top\"", "0 mm", "unknown"]);
     let kicad = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false);
     assert!(kicad.is_ok());
+}
+
+/// A cutout needs an outline to cut.
+#[test]
+fn cutouts_without_an_outline_are_noted() {
+    let mut source = board(vec![track(0, 0.2)]);
+    source.outline.outer = Contour {
+        segments: Vec::new(),
+    };
+    source.outline.cutouts = vec![rectangle(2.0, 2.0, 4.0, 4.0)];
+    let doc = converted(&source);
+    assert!(doc.boards["board"].boundary.is_empty());
+    says(&doc, "/outline/cutouts", DROPPED, &["1 cutout(s)"]);
+}
+
+/// The first contours for a layer count, and others for it are not lost in silence.
+#[test]
+fn a_second_shape_for_one_inner_layer_is_noted() {
+    let mut twice = pad(1.5, 1.5);
+    if let CopperItem::Pad { inner, .. } = &mut twice {
+        *inner = vec![
+            (1, vec![rectangle(3.0, 5.0, 5.0, 7.0)]),
+            (1, vec![rectangle(3.0, 5.0, 5.0, 7.0)]),
+            (1, vec![rectangle(3.5, 5.5, 4.5, 6.5)]),
+        ];
+    }
+    let mut source = board(vec![twice]);
+    source.components = vec![part(4.0)];
+    let doc = converted(&source);
+    says(&doc, "/copper/0/inner", DROPPED, &["1 more shape(s)"]);
+}
+
+/// Paste belongs to the face its pad is on. A pad on all copper has no such face.
+#[test]
+fn paste_without_a_face_is_noted() {
+    let mut source = board(vec![pad(1.5, 1.5)]);
+    source.components = vec![part(4.0)];
+    source.pad_paste.insert(0, PadPaste::Own(0.1));
+    let doc = converted(&source);
+    says(&doc, "/pad_paste", DROPPED, &["1 pad(s)"]);
 }
 
 #[test]
