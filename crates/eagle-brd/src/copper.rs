@@ -322,10 +322,94 @@ impl Saved {
             );
         }
         let mask = super::mask::Rules::new(rules, out);
+        // The parts come before all drawing, so that what a part draws can name it. For each
+        // element: the index of its part, when it can be placed.
+        let mut names = BTreeMap::<String, usize>::new();
+        // Counted per kind and reason, one note each after the pads.
+        let mut dropped = BTreeMap::<String, usize>::new();
+        let mut placed = Vec::new();
+        for el in &self.elements {
+            let parsed = (|| {
+                Ok::<_, ReadError>((
+                    get(el, "name")?.to_string(),
+                    point(el)?,
+                    rot(el)?,
+                    (
+                        {
+                            get(el, "library")?;
+                            crate::library_key(el, "library", "library_urn")
+                        },
+                        get(el, "package")?.to_string(),
+                    ),
+                ))
+            })();
+            let Ok((owner, origin, (mirror, angle), key)) = parsed else {
+                *dropped
+                    .entry("invalid elements omitted".into())
+                    .or_default() += 1;
+                placed.push(None);
+                continue;
+            };
+            *names.entry(owner.clone()).or_default() += 1;
+            for field in el.keys().filter(|k| {
+                if k.as_str() == "smashed"
+                    && el
+                        .get(*k)
+                        .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
+                {
+                    return false;
+                }
+                !matches!(
+                    k.as_str(),
+                    "name"
+                        | "library"
+                        | "library_urn"
+                        | "package"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "rot"
+                        | "package3d_urn"
+                )
+            }) {
+                *dropped
+                    .entry(format!("element {field} attributes not interpreted"))
+                    .or_default() += 1;
+            }
+            out.board.components.push(Placement {
+                designator: owner.clone(),
+                footprint: key.1.clone(),
+                at: origin,
+                // The model turns a bottom part's frame, then flips it about its X axis (y to -y).
+                // Eagle turns by `angle`, then mirrors X: the same as turning by 180 - angle, then
+                // flipping y.
+                rotation_deg: if mirror {
+                    (180.0 - angle).rem_euclid(360.0)
+                } else {
+                    angle
+                },
+                side: if mirror { Side::Bottom } else { Side::Top },
+                models: Vec::new(),
+                models_hidden: false,
+                source_kind: String::new(),
+                comment: el.get("value").cloned().unwrap_or_default(),
+                fitted: true,
+                height: None,
+            });
+            placed.push(Some((
+                out.board.components.len().saturating_sub(1),
+                (owner, origin, (mirror, angle), key),
+            )));
+        }
+        let owners: Vec<Option<usize>> = placed
+            .iter()
+            .map(|p| p.as_ref().map(|(index, _)| *index))
+            .collect();
         super::silk::draw(
             &self.plain,
             &self.packages,
             &self.elements,
+            &owners,
             &self.attributes,
             legend_ids,
             out,
@@ -580,79 +664,10 @@ impl Saved {
                 .filter(|v| (0.0..=1000.0).contains(v))
                 .unwrap_or(100.0)
                 / 100.0;
-        let mut names = BTreeMap::<String, usize>::new();
         // Through pads left with their outer shape inside, and the inner rings made.
         let mut unruled = 0usize;
         let mut rings = 0usize;
-        // Counted per kind and reason, one note each after the loop.
-        let mut dropped = BTreeMap::<String, usize>::new();
-        for el in self.elements {
-            let parsed = (|| {
-                Ok::<_, ReadError>((
-                    get(&el, "name")?.to_string(),
-                    point(&el)?,
-                    rot(&el)?,
-                    (
-                        {
-                            get(&el, "library")?;
-                            crate::library_key(&el, "library", "library_urn")
-                        },
-                        get(&el, "package")?.to_string(),
-                    ),
-                ))
-            })();
-            let Ok((owner, origin, (mirror, angle), key)) = parsed else {
-                *dropped
-                    .entry("invalid elements omitted".into())
-                    .or_default() += 1;
-                continue;
-            };
-            *names.entry(owner.clone()).or_default() += 1;
-            for field in el.keys().filter(|k| {
-                if k.as_str() == "smashed"
-                    && el
-                        .get(*k)
-                        .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
-                {
-                    return false;
-                }
-                !matches!(
-                    k.as_str(),
-                    "name"
-                        | "library"
-                        | "library_urn"
-                        | "package"
-                        | "value"
-                        | "x"
-                        | "y"
-                        | "rot"
-                        | "package3d_urn"
-                )
-            }) {
-                *dropped
-                    .entry(format!("element {field} attributes not interpreted"))
-                    .or_default() += 1;
-            }
-            out.board.components.push(Placement {
-                designator: owner.clone(),
-                footprint: key.1.clone(),
-                at: origin,
-                // The model turns a bottom part's frame, then flips it about its X axis (y to -y).
-                // Eagle turns by `angle`, then mirrors X: the same as turning by 180 - angle, then
-                // flipping y.
-                rotation_deg: if mirror {
-                    (180.0 - angle).rem_euclid(360.0)
-                } else {
-                    angle
-                },
-                side: if mirror { Side::Bottom } else { Side::Top },
-                models: Vec::new(),
-                models_hidden: false,
-                source_kind: String::new(),
-                comment: el.get("value").cloned().unwrap_or_default(),
-                fitted: true,
-                height: None,
-            });
+        for (_, (owner, origin, (mirror, angle), key)) in placed.into_iter().flatten() {
             let Some(pads) = self.packages.get(&key) else {
                 note(
                     &mut out.notes,
