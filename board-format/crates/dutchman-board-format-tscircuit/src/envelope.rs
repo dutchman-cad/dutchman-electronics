@@ -368,6 +368,11 @@ impl<'a> Fields<'a> {
                 (named(&sheet.name).is_some(), "name", "name"),
                 (material.is_some(), "material", "material"),
                 (
+                    sheet.dielectric_type.is_some(),
+                    "dielectric_type",
+                    "core or prepreg",
+                ),
+                (
                     sheet.dielectric_constant.is_some(),
                     "dielectric_constant",
                     "dielectric constant",

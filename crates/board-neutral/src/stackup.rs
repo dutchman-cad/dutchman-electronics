@@ -29,6 +29,75 @@ pub(crate) fn write(
     Ok(())
 }
 
+/// Writes each color of the solder mask and silkscreen that the source names, with its word.
+/// Returns whether nothing else of the look is left to keep.
+pub(crate) fn colors(board: &b::Board, out: &mut n::Board) -> bool {
+    let look = &board.appearance;
+    let words = &look.color_words;
+    if words.is_empty() {
+        return *look == b::Appearance::default();
+    }
+    for (side, word, color) in [
+        (n::Side::Top, &words.top_solder_mask, look.top_solder_mask),
+        (
+            n::Side::Bottom,
+            &words.bottom_solder_mask,
+            look.bottom_solder_mask,
+        ),
+    ] {
+        if let Some(word) = word {
+            out.appearance.solder_mask.insert(side, stated(word, color));
+        }
+    }
+    for (side, word, color) in [
+        (n::Side::Top, &words.top_silkscreen, look.top_silkscreen),
+        (
+            n::Side::Bottom,
+            &words.bottom_silkscreen,
+            look.bottom_silkscreen,
+        ),
+    ] {
+        if let Some(word) = word {
+            out.appearance.silkscreen.insert(side, stated(word, color));
+        }
+    }
+    // A color without a word is the reader's default, and the finish stands in the stack.
+    let mut rest = look.clone();
+    rest.color_words = Default::default();
+    rest.top_solder_mask = None;
+    rest.bottom_solder_mask = None;
+    rest.top_silkscreen = None;
+    rest.bottom_silkscreen = None;
+    for finish in [&mut rest.top_finish, &mut rest.bottom_finish] {
+        let kept = finish.as_ref().is_some_and(|f| {
+            f.color.is_none()
+                && f.thickness.is_none()
+                && board
+                    .strata
+                    .iter()
+                    .any(|s| s.finish.as_ref() == Some(&f.material))
+        });
+        if kept && out.stackup.is_some() {
+            *finish = None;
+        }
+    }
+    rest == b::Appearance::default()
+}
+
+fn stated(word: &str, color: Option<b::Color>) -> n::Color {
+    n::Color {
+        source: Some(word.to_string()),
+        rgba: color.map(|c| {
+            [
+                f64::from(c.r) / 255.0,
+                f64::from(c.g) / 255.0,
+                f64::from(c.b) / 255.0,
+                c.opacity.unwrap_or(1.0),
+            ]
+        }),
+    }
+}
+
 /// Whether the board lists its sheets and they fill its thickness. A document whose sheets and
 /// thickness disagree is not valid, and nothing says which of the two is right.
 fn whole(board: &b::Board, doc: &mut n::Document) -> bool {
@@ -115,6 +184,7 @@ fn sheets(
             z_bottom: Some(0.0 - bottom),
             thickness: Some(sheet.thickness),
             material: sheet.material.clone(),
+            dielectric_type: sheet.dielectric_type.clone(),
             dielectric_constant: sheet.dielectric_constant,
             loss_tangent: sheet.loss_tangent,
             copper_weight_oz: None,

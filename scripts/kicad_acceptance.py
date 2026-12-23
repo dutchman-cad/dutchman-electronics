@@ -2108,7 +2108,8 @@ def saved_dielectrics(board):
                 sheets.append({})
                 for field in layer[2:]:
                     if field == 'addsublayer':
-                        sheets.append({})
+                        # The layer states its type once, for all of its sheets.
+                        sheets.append({k: v for k, v in sheets[-1].items() if k == 'type'})
                     elif isinstance(field, list) and len(field) > 1:
                         sheets[-1][field[0]] = field[1]
     return sheets
@@ -2120,6 +2121,10 @@ def compare_materials(cell, path, label, stratum, sheet, losses):
     if material and sheet.get('material') != material:
         cell.differ(losses, path + '/material',
                     f'{label} is of {sheet.get("material")}, expected {material}')
+    kind = stratum.get('dielectric_type')
+    if kind and sheet.get('type') != kind:
+        cell.differ(losses, path + '/dielectric_type',
+                    f'{label} is a {sheet.get("type")}, expected {kind}')
     for field, token in (('dielectric_constant', 'epsilon_r'), ('loss_tangent', 'loss_tangent')):
         wanted = stratum.get(field)
         if wanted is None:
@@ -2128,6 +2133,33 @@ def compare_materials(cell, path, label, stratum, sheet, losses):
         if found is None or abs(float(found) - wanted) > 1e-6:
             cell.differ(losses, f'{path}/{field}',
                         f'{label} has {token} {found}, expected {wanted:g}')
+
+
+def saved_colors(board):
+    """The color word of each layer of a board file's stack that has one."""
+    colors = {}
+    for setup in children(board, 'setup'):
+        for stack in children(setup, 'stackup'):
+            for layer in children(stack, 'layer'):
+                for color in children(layer, 'color'):
+                    colors[str(layer[1])] = color[1]
+    return colors
+
+
+def compare_colors(cell, board_id, board, saved, losses):
+    """The color words of the solder mask and silkscreen, against what KiCad saved."""
+    found = saved_colors(saved)
+    appearance = board.get('appearance') or {}
+    for key, kind in (('solder_mask', 'Mask'), ('silkscreen', 'SilkS')):
+        for side, prefix in (('top', 'F'), ('bottom', 'B')):
+            word = ((appearance.get(key) or {}).get(side) or {}).get('source')
+            if not word:
+                continue
+            cell.compared += 1
+            name = f'{prefix}.{kind}'
+            if found.get(name) != word:
+                cell.differ(losses, f'/boards/{board_id}/appearance/{key}/{side}',
+                            f'{name} has the color {found.get(name)}, expected {word}')
 
 
 def compare_stackup(board_id, board, job, written, losses, saved=None):
@@ -2160,6 +2192,8 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
             name = 'F.Cu' if n == 0 else 'B.Cu' if n + 1 == len(copper) else f'In{n}.Cu'
         expected.append((i, path, kinds[kind], name, stratum.get('thickness')))
     cell.compared += len(expected)
+    if saved:
+        compare_colors(cell, board_id, board, saved, losses)
     if job['copper_layers'] != len(copper):
         cell.wrong.append(f'{job["copper_layers"]} copper layers, expected {len(copper)}')
     kinds_written = [layer['type'] for layer in job['layers']]

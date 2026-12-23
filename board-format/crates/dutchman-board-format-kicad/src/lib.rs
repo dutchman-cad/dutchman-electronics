@@ -4,6 +4,7 @@ use dutchman_board_model::{check, copper_outside_stack, Curve, CurveUse, Documen
 use serde_json::Value;
 
 mod annotations;
+mod colors;
 mod copper_areas;
 mod distances;
 mod fit;
@@ -266,15 +267,23 @@ fn stack(
         out.push_str("(setup (stackup\n");
         for Sheet { name, strata } in sheets {
             out.push_str(&format!("(layer \"{name}\""));
-            // The neutral model does not distinguish core from prepreg. Leave type absent.
+            // A dielectric has one type for all of its sublayers: the first one's.
+            let kind = strata
+                .first()
+                .filter(|_| name.starts_with("dielectric "))
+                .and_then(|&(_, _, stratum)| stratum.dielectric_type.as_deref())
+                .filter(|kind| matches!(*kind, "core" | "prepreg"));
             if name.ends_with(".Cu") {
                 out.push_str(" (type \"copper\")");
+            }
+            if let Some(kind) = kind {
+                out.push_str(&format!(" (type \"{kind}\")"));
             }
             // Each further dielectric that touches the first one follows it as a sublayer.
             let mut between = "";
             for (i, thickness, stratum) in strata {
                 let further = !between.is_empty();
-                let values = losses::sheet(&name, further, i, stratum, path, notes)?;
+                let values = losses::sheet(&name, further, kind, i, stratum, path, notes)?;
                 out.push_str(&format!("{between} (thickness {thickness}){values}"));
                 between = " addsublayer";
                 growth.report(notes)?;
@@ -874,7 +883,11 @@ fn write_board(
     )?;
     annotations.board(&mut output, &mut notes)?;
     annotations.list_layers(&mut output);
+    if stack_written {
+        colors::list_layers(board, &mut output);
+    }
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     // All copper is written, so we know what needs the named rings.
     let mut meter = WorkMeter::new(budget);
     let settled = distances::settle(&mut output, &growth.held, &mut notes, &mut meter)?;

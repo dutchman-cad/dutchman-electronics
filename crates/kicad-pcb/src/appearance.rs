@@ -1,5 +1,5 @@
 //! Stack-up appearance from our own boards; observed colors are in docs/kicad-colors.md.
-use board_model::{Appearance, Color, Note, Severity, SurfaceFinish};
+use board_model::{Appearance, Color, ColorWords, Note, Severity, SurfaceFinish};
 
 use crate::sexpr::Node;
 
@@ -86,13 +86,14 @@ fn color(value: Option<&str>, mask: bool, notes: &mut Vec<Note>) -> Color {
 
 pub fn read(root: &Node, notes: &mut Vec<Note>) -> Appearance {
     let stackup = root.child("setup").and_then(|s| s.child("stackup"));
-    let layer_color = |name, mask, notes: &mut Vec<Note>| {
-        let value = stackup
+    let word = |name| {
+        stackup
             .and_then(|s| s.children("layer").find(|l| l.str_at(0) == Some(name)))
             .and_then(|l| l.child("color"))
-            .and_then(|c| c.str_at(0));
-        Some(color(value, mask, notes))
+            .and_then(|c| c.str_at(0))
     };
+    let layer_color = |name, mask, notes: &mut Vec<Note>| Some(color(word(name), mask, notes));
+    let stated = |name| word(name).filter(|w| !w.is_empty()).map(str::to_string);
     let finish = stackup
         .and_then(|s| s.child("copper_finish"))
         .and_then(|f| f.str_at(0))
@@ -121,6 +122,12 @@ pub fn read(root: &Node, notes: &mut Vec<Note>) -> Appearance {
             }
         });
     Appearance {
+        color_words: ColorWords {
+            top_solder_mask: stated("F.Mask"),
+            bottom_solder_mask: stated("B.Mask"),
+            top_silkscreen: stated("F.SilkS"),
+            bottom_silkscreen: stated("B.SilkS"),
+        },
         top_solder_mask: layer_color("F.Mask", true, notes),
         bottom_solder_mask: layer_color("B.Mask", true, notes),
         top_silkscreen: layer_color("F.SilkS", false, notes),

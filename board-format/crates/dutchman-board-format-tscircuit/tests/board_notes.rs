@@ -300,3 +300,13 @@ fn without_an_outline_the_board_fields_are_named() {
         ]
     );
 }
+
+#[test]
+fn the_type_of_a_dielectric_is_noted() {
+    let (_, notes) = written(|document| {
+        document["boards"]["b"]["stackup"] = json!({"nominal_thickness":1.6,
+            "strata":[{"id":"core","dielectric_type":"core"}]});
+    });
+    let path = "/boards/b/stackup/strata/0/dielectric_type";
+    assert!(message(&notes, path).contains("core or prepreg"));
+}

@@ -89,7 +89,8 @@ The stack is an ordered top-to-bottom list of physical strata with layer links,
 Z bounds, thickness, material name, optional dielectric constant/loss tangent,
 copper weight, and finish. Unknown fields stay absent. Preserve nominal board
 thickness and measured/declared stratum totals separately; disagreement produces
-a finding. Dielectric core/prepreg subdivisions remain data. Do not invent an
+a finding. A dielectric stratum keeps whether the source calls it a core or a prepreg
+(`dielectric_type`). Do not invent an
 evenly spaced stack and label it source data. Rendering may derive one with a note.
 
 Board appearance is separate from stack materials: per-side solder mask color

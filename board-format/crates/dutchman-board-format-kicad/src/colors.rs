@@ -1,0 +1,211 @@
+//! The colors of the solder mask and silkscreen, as words in the physical stack.
+//!
+//! A word is written when KiCad reads it as the color that the document states, so a word from
+//! another program never changes the board's look without a note. The colors of the words are
+//! those that we observed from KiCad 10, in `docs/kicad-colors.md`.
+use super::{annotations, quoted};
+use dutchman_board_core::{Note, Stage};
+use dutchman_board_model::{Board, Color, LayerKind, Side};
+
+/// How far a stated channel may be from KiCad's color, in parts of one: half of one 8-bit step.
+const SAME_CHANNEL: f64 = 0.5 / 255.0;
+
+/// The layer table entries of the two silkscreens, as our KiCad 10 boards list them.
+const SILK: [(Side, &str, &str); 2] = [
+    (
+        Side::Top,
+        "F.SilkS",
+        "(5 \"F.SilkS\" user \"F.Silkscreen\")",
+    ),
+    (
+        Side::Bottom,
+        "B.SilkS",
+        "(7 \"B.SilkS\" user \"B.Silkscreen\")",
+    ),
+];
+
+/// The color of a `#RRGGBB` or `#RRGGBBAA` word: KiCad takes a channel as linear light, scales
+/// it (0.8 on a solder mask), and shows its sRGB encoding.
+fn custom(word: &str, mask: bool) -> Option<[f64; 4]> {
+    let hex = word.strip_prefix('#')?;
+    if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |start: usize| {
+        let pair = hex.get(start..start.saturating_add(2))?;
+        u8::from_str_radix(pair, 16).ok()
+    };
+    let scale = if mask { 0.8 } else { 1.0 };
+    let encoded = |v: u8| {
+        let x = f64::from(v) / 255.0 * scale;
+        let s = if x <= 0.003_130_8 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round().clamp(0.0, 255.0) / 255.0
+    };
+    let alpha = if hex.len() == 8 {
+        f64::from(byte(6)?) / 255.0
+    } else {
+        1.0
+    };
+    Some([
+        encoded(byte(0)?),
+        encoded(byte(2)?),
+        encoded(byte(4)?),
+        alpha,
+    ])
+}
+
+/// How KiCad shows a color word. A word it does not know gets its default color.
+fn shown(word: &str, mask: bool) -> [f64; 4] {
+    if let Some(color) = custom(word, mask) {
+        return color;
+    }
+    let key = word.to_ascii_lowercase();
+    let [r, g, b]: [u8; 3] = if mask {
+        match key.as_str() {
+            "green" => [0x47, 0x6f, 0x5e],
+            "red" => [0xc6, 0x45, 0x49],
+            "blue" => [0x12, 0x77, 0xbd],
+            "black" => [0x34; 3],
+            "white" => [0xe3; 3],
+            "purple" => [0x59, 0x12, 0x71],
+            "yellow" => [0xcd, 0xcd, 0],
+            _ => [0x50, 0x7c, 0x69],
+        }
+    } else {
+        match key.as_str() {
+            "white" => [0xfb; 3],
+            "black" => [0x3b; 3],
+            "yellow" => [0xe2, 0xe3, 0],
+            "red" => [0xdb, 0x4d, 0x51],
+            "green" => [0x4f, 0x7c, 0x69],
+            "blue" => [0x16, 0x84, 0xd1],
+            _ => [0xff; 3],
+        }
+    };
+    [
+        f64::from(r) / 255.0,
+        f64::from(g) / 255.0,
+        f64::from(b) / 255.0,
+        1.0,
+    ]
+}
+
+/// The word to write for a color, when it has one that KiCad reads as that color.
+fn word(color: &Color, mask: bool) -> Option<&str> {
+    let word = color.source.as_deref().filter(|w| !w.is_empty())?;
+    let same = color.rgba.is_none_or(|rgba| {
+        rgba.iter()
+            .zip(shown(word, mask))
+            .all(|(a, b)| (a - b).abs() <= SAME_CHANNEL)
+    });
+    same.then_some(word)
+}
+
+/// Lists a silkscreen that has a color and a layer in the document, though nothing is drawn on
+/// it: its color stands on its line of the stack.
+pub(super) fn list_layers(board: &Board, output: &mut String) {
+    for (side, name, entry) in SILK {
+        let colored = board
+            .appearance
+            .silkscreen
+            .get(&side)
+            .is_some_and(|c| word(c, false).is_some());
+        let layered = board
+            .layers
+            .values()
+            .any(|l| l.kind == LayerKind::Silkscreen && l.side == side);
+        if colored && layered && !output.contains(&format!("\"{name}\" user")) {
+            if let Some(at) = output.find(annotations::LAST_LAYER) {
+                output.insert_str(at, &format!("{entry} "));
+            }
+        }
+    }
+}
+
+/// Adds a color to the line of its layer, after the type. False when the stack has no such line.
+fn insert(output: &mut String, name: &str, word: &str) -> bool {
+    let Some(start) = output.find(annotations::STACK_START) else {
+        return false;
+    };
+    let stack = output.get(start..).unwrap_or_default();
+    let Some(end) = stack.find(annotations::STACK_END) else {
+        return false;
+    };
+    let line = format!("\n(layer \"{name}\"");
+    let Some(found) = stack.get(..end).and_then(|sheets| sheets.find(&line)) else {
+        return false;
+    };
+    let mut at = found.saturating_add(line.len());
+    let rest = stack.get(at..).unwrap_or_default();
+    if rest.starts_with(" (type \"") {
+        if let Some(close) = rest.find("\")") {
+            at = at.saturating_add(close).saturating_add(2);
+        }
+    }
+    output.insert_str(
+        start.saturating_add(at),
+        &format!(" (color {})", quoted(word)),
+    );
+    true
+}
+
+/// Writes the colors into the stack, with a note for each color of the look that is not written.
+pub(super) fn write(board: &Board, output: &mut String, notes: &mut Vec<Note>, path: &str) {
+    let look = &board.appearance;
+    let mut lost = |field: String, message: &str| {
+        notes.push(
+            Note::new("target.feature_dropped", Stage::Encode, message)
+                .with_path(format!("{path}/appearance/{field}")),
+        );
+    };
+    for (field, colors, suffix) in [
+        ("solder_mask", &look.solder_mask, "Mask"),
+        ("silkscreen", &look.silkscreen, "SilkS"),
+    ] {
+        for (side, color) in colors {
+            if color.source.is_none() && color.rgba.is_none() {
+                continue;
+            }
+            let (place, prefix) = match side {
+                Side::Top => ("top", Some("F")),
+                Side::Bottom => ("bottom", Some("B")),
+                Side::Internal => ("internal", None),
+                Side::None => ("none", None),
+            };
+            let field = format!("{field}/{place}");
+            let Some(word) = word(color, suffix == "Mask") else {
+                lost(
+                    field,
+                    "KiCad holds this color as a word, and there is none that it reads as this \
+                     color, so it is not written",
+                );
+                continue;
+            };
+            let written = prefix.is_some_and(|p| insert(output, &format!("{p}.{suffix}"), word));
+            if !written {
+                lost(
+                    field,
+                    "The written stack has no layer for this color, so it is not written",
+                );
+            }
+        }
+    }
+    for (field, color) in [
+        ("surface_finish", &look.surface_finish),
+        ("board_edge", &look.board_edge),
+    ] {
+        let stated = color
+            .as_ref()
+            .is_some_and(|c| c.source.is_some() || c.rgba.is_some());
+        if stated {
+            lost(
+                field.to_string(),
+                "A KiCad board file has no color for this, so it is not written",
+            );
+        }
+    }
+}
