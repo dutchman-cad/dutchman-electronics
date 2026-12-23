@@ -1652,6 +1652,98 @@ print('OPEN {count}')
 '''
 
 
+class SplitPadTests(unittest.TestCase):
+    """An unplated pad with a ring on each face, which the file holds as two pads."""
+    FRONT = ('(pad "1" np_thru_hole circle (at 0 0) (size 4 4) (drill 3) '
+             '(layers "F.Cu" "F.Mask") (solder_mask_margin 0.1) (net "sig"))')
+    BACK = ('(pad "1" smd circle (at 0 0) (size 4 4) (layers "B.Cu" "B.Mask") '
+            '(solder_mask_margin 0.1) (net "sig"))')
+
+    def board(self):
+        ring = shape('circle', diameter=4.0)
+        opened = {'absolute': 0.1}
+        drill = {'profile': {'type': 'round', 'diameter': 3.0}, 'plating': 'unplated',
+                 'span': {'type': 'through'}}
+        data = board()
+        data['vias'], data['nets'] = {}, {'n': {'net_name': 'sig'}}
+        data['footprints']['f']['pads'] = {'p': {
+            'number': '1', 'position': {'x': 0, 'y': 0}, 'drills': [drill], 'padstack': {
+                'layers': {'top': ring, 'bottom': ring},
+                'margins': {'mask': opened, 'low_mask': opened}}}}
+        data['components'] = {'c': {
+            'footprint': 'f', 'designator': 'R1', 'pad_nets': {'p': {'state': 'net', 'id': 'n'}},
+            'placement': {'position': {'x': 30, 'y': 20}, 'side': 'top'}}}
+        return data
+
+    def written(self, *pads):
+        return parsed('(footprint "f" (layer "F.Cu") (at 30 -20) (property "Reference" "R1") '
+                      + ' '.join(pads) + ')')
+
+    def pads(self, *pads):
+        return check.compare_pads(check.neutral_pads('b', self.board()),
+                                  check.file_pads(self.written(*pads)), losses()).result()
+
+    def apart(self, *pads):
+        found = check.split_pads(check.neutral_pads('b', self.board()),
+                                 check.file_pads(self.written(*pads)))
+        return {pad['path'] for pad, *_ in found}
+
+    def test_the_two_pads_are_one(self):
+        self.assertEqual(self.pads(self.FRONT, self.BACK)['text'], 'right')
+        self.assertEqual(len(self.apart(self.FRONT, self.BACK)), 1)
+        # KiCad's saved copy has no number on the hole.
+        saved = self.FRONT.replace('(pad "1"', '(pad ""')
+        self.assertEqual(self.pads(saved, self.BACK)['text'], 'right')
+
+    def test_another_pad_is_not_the_back(self):
+        for old, new in [('(pad "1"', '(pad "2"'), ('(net "sig")', '(net "other")'),
+                         ('(at 0 0)', '(at 0.5 0)'), ('(size 4 4)', '(size 3.5 3.5)'),
+                         ('"B.Cu" "B.Mask"', '"F.Cu" "F.Mask"')]:
+            back = self.BACK.replace(old, new)
+            self.assertEqual(self.apart(self.FRONT, back), set(), new)
+            self.assertIn('is extra', ' '.join(self.pads(self.FRONT, back)['wrong']), new)
+        # A second back pad is extra, and so is one without the hole's pad.
+        for pads in ((self.FRONT, self.BACK, self.BACK), (self.BACK,)):
+            self.assertEqual(self.pads(*pads)['result'], 'wrong', pads)
+
+    def test_the_outer_layers_by_one_name(self):
+        both = self.FRONT.replace('"F.Cu" "F.Mask"', '"F&B.Cu" "*.Mask"')
+        [read] = check.file_pads(self.written(both))
+        self.assertEqual(set(read['copper']), {'F.Cu', 'B.Cu'})
+        self.assertEqual(self.pads(both)['text'], 'right')
+
+    def test_copper_inside_the_hole_is_drilled_away_on_every_layer(self):
+        data = self.board()
+        data['layers']['in1'] = {'kind': 'copper', 'side': 'internal'}
+        data['stackup']['strata'].insert(1, {'id': 'i', 'layer': 'in1', 'thickness': 0.035})
+        stack = data['footprints']['f']['pads']['p']['padstack']['layers']
+        stack.update(top=shape('circle', diameter=2.0), bottom=shape('circle', diameter=2.0),
+                     in1={'state': 'no_copper'})
+
+        def pads(size):
+            text = (f'(footprint "f" (layer "F.Cu") (at 30 -20) (property "Reference" "R1") '
+                    f'(pad "1" np_thru_hole circle (at 0 0) (size {size} {size}) (drill 3) '
+                    '(layers "*.Cu" "*.Mask") (solder_mask_margin 0.1) (net "sig")))')
+            board_file = check.parse_board(
+                '(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal) '
+                f'(1 "F.Mask" user) (3 "B.Mask" user)) {text})')
+            return check.compare_pads(check.neutral_pads('b', data), check.file_pads(board_file),
+                                      losses()).result()
+
+        self.assertEqual(pads(2)['text'], 'right')
+        # A ring past the hole on the inner layer is real copper.
+        for layer in ('top', 'bottom'):
+            stack[layer] = shape('circle', diameter=4.0)
+        self.assertIn('copper on In1.Cu, expected none', pads(4)['wrong'][0])
+
+    def test_the_netlist_has_both_and_the_faces_are_not_joined(self):
+        data, apart = self.board(), self.apart(self.FRONT, self.BACK)
+        self.assertEqual(len(check.neutral_points('b', data)), 1)
+        self.assertEqual(len(check.neutral_points('b', data, apart)), 2)
+        self.assertEqual(check.source_connections('b', data), {'sig': 0})
+        self.assertEqual(check.source_connections('b', data, apart=apart), {'sig': 1})
+
+
 class ConnectionTests(unittest.TestCase):
     """Copper with known gaps, on a board of two copper layers."""
 

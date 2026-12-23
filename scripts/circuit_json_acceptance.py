@@ -851,8 +851,8 @@ def source_pad(c, plain, layers, order, names, planes):
     for layer in order if everywhere else [c['layer']]:
         if layer in own:
             shape = drawn(own[layer])
-        elif layer in planes and c['plated'] and everywhere:
-            # The plane is the copper there. It has no ring of the pad.
+        elif layer in planes and hole and everywhere:
+            # The plane is the copper there. A pad with a hole, plated or not, has no ring.
             shape = None
         elif plain:
             size = c['shape'], c['size_x'], c['size_y']

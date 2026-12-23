@@ -110,7 +110,9 @@ Two rules follow what KiCad 10.0.9 does with a board written by hand:
 - A track, a via, or a filled shape without a net joins the copper it touches, because KiCad gives
   it that copper's net. A pad or a zone without a net joins nothing.
 - A pad on an unplated hole is one item to KiCad. It joins copper on the front-most copper layer the
-  pad has and asks for no connection to the pad's copper on other layers. We count that layer only.
+  pad has and asks for no connection to the pad's copper on other layers. We count that layer only,
+  unless the file holds the back ring as a [pad of its own](#pads): then the two faces are counted
+  apart, as the document has them, for the hole does not join them.
 
 For KiCad we load the file with its Python module and collect the items that it says are connected.
 We do not read this from the report of `pcb drc`, which stops at 499 open connections. The total
@@ -224,8 +226,15 @@ hole. We do not compare the angle itself, so a square turned by 90 degrees is th
 - **Two pads for one.** A pad with copper on both faces and no hole may become two KiCad pads. That
   is `noted`, and each of the two is compared. One KiCad surface pad on all copper layers is one
   pad; its copper and openings are compared face by face.
+- **An unplated pad written as two.** An unplated pad with copper on both faces may be the hole with
+  the front copper and a surface pad on the back. The two count as the one pad only when the hole
+  has front copper alone, and the surface pad has the same part, number, and net, and on `B.Cu`
+  alone exactly the back copper of the document. The netlist then lists the pad twice. The mask
+  and paste of each face are compared with the pad of that face, and every other surface pad at the
+  place is extra.
 - **Holes without copper.** An unplated pad as large as its hole is a hole alone, also when it
-  belongs to no part.
+  belongs to no part. A round pad no wider than its unplated hole may stand on a layer where the
+  document has none, as KiCad saves `F&B.Cu`: the drill leaves nothing of it.
 - **Mask and paste.** We compare an opening only when the document says something about it, and only on
   a side where the pad has copper, a hole, or an opening of its own shape. The layer must be open or
   closed as stated, and the margin must agree. An opening of its own shape must be drawn in the same
