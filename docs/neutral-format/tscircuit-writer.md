@@ -192,6 +192,12 @@ the unplated holes, we write them too, and a surface pad for the copper of each 
 and `oval` hole shapes: the definitions replace the first with `rect`, and they do not say how
 an oval differs from a pill.
 
+An unplated hole is written even when we can write none of the pad's copper: a pad that states copper
+on no layer, or only on a layer that the file cannot name. Each copper shape gets a note. A hole that
+is not stated to be plated and has no `pcb_hole` in the file gets a note of its own, at the drill,
+whatever left it out: its shape, its span, or a part that we leave out. A board made from the file
+would lack that hole.
+
 Tests write one six-layer board with known numbers
 (`board-format/crates/dutchman-board-format-tscircuit/tests/support/areas_board.rs`) and read
 it back with our reader, comparing position, area, layer, and net within 0.001 mm.

@@ -319,7 +319,10 @@ fn pads<'a>(
         // A plated hole without copper still has its wall.
         let walled = ls.is_empty() && plated::without_copper(copper, &p.padstack);
         if ls.is_empty() && !(walled && drill(&p.drills).is_some()) {
-            loss(notes, &path);
+            // No copper we can write, but a hole without plating is still drilled.
+            if !areas::lost_copper_pad(copper, p, place, (owner, path.as_str()), out, notes) {
+                loss(notes, &path);
+            }
             continue;
         }
         let bottom = place.side == Side::Bottom;
@@ -1354,6 +1357,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let parts = (bp.as_str(), &parts);
         text_elements(b, parts, &mut out, &mut notes, &mut growth, &mut counted)?;
         counted.notes(b, &mut notes);
+        areas::missing_holes(b, &bp, &out, &mut notes);
         growth.check(&out, &notes)?;
     }
     if strict
