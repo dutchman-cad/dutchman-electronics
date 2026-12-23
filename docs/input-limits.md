@@ -28,6 +28,11 @@ README files and the Altium package checksum manifest are unchanged.
 | Previously unbounded resource | Guard and failure behavior | Regression input |
 |---|---|---|
 | Altium substitution output and repeated diagnostic copies | `MAX_EXPANDED_TEXT` per text and `MAX_INPUT_BYTES` across successful substitutions; borrow parameter values, check before appending, retain original text with a warning on excess; remove unused whole-text copies from unknown-name bookkeeping | Two repeated quoted references, one prefixed unquoted reference, two texts sharing a small budget, and one oversized value |
+| KiCad text variables looked up without the text growing | `TEXT_WORK` per text and `BOARD_WORK` over all texts; the text stays as stored, with a counted note | Six values that each use the next one forty times, and an empty last one |
+| Crossings and crowded places when a KiCad 5 zone fill is widened | `MAX_CROSSINGS`, `MAX_CROWD`, and `MAX_PLACES` in `Widening`, spent before the outline is widened; the fill is kept as saved, with a warning | A star of 1,001 points, and 2,000 spokes that meet at one place |
+| Crossings of a letter's outline before it is united | `MAX_UNION_CROSSINGS`; the letter is left out and counted | A star of 301 points |
+| KiCad layer table entries | `MAX_LAYERS`; `ReadError` | 257 layers |
+| KiCad QR codes | `barcode::MAX_WORK` over all barcodes of a board; the barcode is omitted, with a counted note | A text of 4,000 letters with a budget for less |
 | Privacy scan aggregate declared compound-stream bytes | Checked sum before opening any stream; `ReadError::Invalid` on overflow or aggregate excess | Two inline eight-byte streams with a fifteen-byte budget |
 | KiCad token accumulation | `MAX_TOKEN_BYTES`; check UTF-8 bytes before every append, including the first character and escapes; parse error becomes `ReadError` | Atoms, quoted strings, pipe data, and multibyte characters with a three-byte budget |
 | Gerber inventory and mapped-read entry points | Shared `MAX_SET_FILES` and aggregate `MAX_INPUT_BYTES`, including names, checked before parsing or cloning | Excessive inline file list through all set entry points, and a small combined name/content byte budget |

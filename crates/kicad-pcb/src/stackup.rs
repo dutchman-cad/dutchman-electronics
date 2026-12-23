@@ -40,7 +40,7 @@ fn fields<'a>(
     nodes: impl Iterator<Item = &'a Node>,
     name: &str,
     physical: bool,
-    colors: &mut BTreeSet<String>,
+    mut color_seen: bool,
     tally: &mut Tally,
 ) {
     for field in nodes {
@@ -53,7 +53,8 @@ fn fields<'a>(
                 "stack-up sublayer(s) written as a list, which KiCad does not keep; left out",
             ),
             Some("color") if matches!(name, "F.Mask" | "B.Mask" | "F.SilkS" | "B.SilkS") => {
-                if !colors.insert(name.into()) || field.str_at(0).is_none_or(str::is_empty) {
+                let again = std::mem::replace(&mut color_seen, true);
+                if again || field.str_at(0).is_none_or(str::is_empty) {
                     tally.field(
                         "stack-up field(s) with unused appearance data",
                         format!("{name}: read {}", value(field)),
@@ -209,7 +210,6 @@ pub fn read(root: &Node, tally: &mut Tally) {
             let physical =
                 name.ends_with(".Cu") || name.ends_with(".Mask") || name.starts_with("dielectric");
             // Appearance uses only the first entry for a given layer, even if it has no color.
-            let mut entry_colors = colors.clone();
             fields(
                 entry
                     .args()
@@ -217,10 +217,10 @@ pub fn read(root: &Node, tally: &mut Tally) {
                     .skip(usize::from(entry.str_at(0).is_some())),
                 name,
                 physical,
-                &mut entry_colors,
+                colors.contains(name),
                 tally,
             );
-            colors.insert(name.into());
+            colors.insert(name);
         } else {
             unused(entry, "fabrication", tally);
         }

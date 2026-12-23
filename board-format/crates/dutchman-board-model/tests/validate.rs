@@ -331,6 +331,20 @@ fn a_hole_is_judged_by_its_shape_and_not_by_its_first_point() {
 }
 
 #[test]
+fn a_small_hole_between_a_large_arc_and_its_chord_is_inside() {
+    // At a radius of 100 mm the middle of each of the 24 chords is 0.86 mm inside the arc.
+    let disc = || circle(0.0, 100.0, 360.0);
+    let turn = 7.5_f64.to_radians();
+    let hole = |away: f64| {
+        json!([{"curve":{"type":"arc",
+            "center":{"x":away * turn.cos(),"y":away * turn.sin()},
+            "radius":0.05,"start_angle":0.0,"sweep":-360.0}}])
+    };
+    assert!(hole_codes(disc(), hole(99.7)).is_empty());
+    assert_eq!(hole_codes(disc(), hole(100.2)), ["region.hole_outside"]);
+}
+
+#[test]
 fn a_curved_hole_is_judged_by_its_curve() {
     let disc = || circle(0.0, 5.0, 360.0);
     assert!(hole_codes(disc(), circle(5.0, 2.0, -360.0)).is_empty());

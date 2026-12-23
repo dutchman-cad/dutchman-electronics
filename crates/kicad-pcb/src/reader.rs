@@ -10,7 +10,7 @@
 //! the pad's x axis and its WIDTH along its y axis; a drill offset leaves the hole at the pad's
 //! position and moves the copper. Both are checked against KiCad on `k10-oval-drills`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
@@ -271,20 +271,19 @@ fn upright_angle(angle: f64) -> f64 {
 /// version, for a track or via without the token, or for a shape drawn in a footprint.
 const STATED_NETS_VERSION: &str = "20260206";
 
-/// The most corners that widening the old zone fills of one board may make.
-const MAX_GROWN_CORNERS: usize = 10_000_000;
-
 struct Reader {
     step: bool,
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
-    /// What is left of [`MAX_GROWN_CORNERS`].
-    grow_budget: usize,
+    /// What is left for widening the zone fills of an old board.
+    widening: crate::kicad5::Widening,
+    /// What is left of [`crate::barcode::MAX_WORK`].
+    barcode_work: u64,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
-    mapped_layers: std::collections::HashSet<usize>,
+    mapped_layers: HashSet<usize>,
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
@@ -1363,7 +1362,7 @@ impl Reader {
             .layers
             .get(layer)
             .is_some_and(|l| l.side == Some(Side::Bottom));
-        let barcode = match crate::barcode::read(node, mirrored) {
+        let barcode = match crate::barcode::read(node, mirrored, &mut self.barcode_work) {
             Ok(b) => b,
             Err(message) => {
                 self.tally.add(Severity::Dropped, message);
@@ -2287,13 +2286,10 @@ impl Reader {
             .child("min_thickness")
             .and_then(|t| t.num(0))
             .map(|t| t / 2.0);
-        let corners = piece.holes.iter().fold(piece.outer.segments.len(), |n, h| {
-            n.saturating_add(h.segments.len())
-        });
         let grown = half.filter(|_| !whole).and_then(|half| {
-            let made = crate::kicad5::grown_corners(corners, half)?;
-            self.grow_budget = self.grow_budget.checked_sub(made)?;
-            crate::kicad5::grow(&piece.outer, &piece.holes, half)
+            self.widening
+                .allows(&piece.outer, &piece.holes, half)
+                .then(|| crate::kicad5::grow(&piece.outer, &piece.holes, half))?
         });
         match grown {
             Some(pieces) => pieces,
@@ -3857,13 +3853,18 @@ fn read_stack(
 /// part is never in both lists: when two entries of one variant disagree, the first is kept.
 fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) -> Vec<Variant> {
     let mut variants: Vec<Variant> = Vec::new();
+    // The place of each name, and the parts each variant fits and leaves out so far.
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut fitted: HashSet<(usize, &str)> = HashSet::new();
+    let mut not_fitted: HashSet<(usize, &str)> = HashSet::new();
     for v in root
         .child("variants")
         .into_iter()
         .flat_map(|v| v.children("variant"))
     {
         match v.child("name").and_then(|n| n.str_at(0)) {
-            Some(name) if !variants.iter().any(|seen| seen.name == name) => {
+            Some(name) if !places.contains_key(name) => {
+                places.insert(name, variants.len());
                 variants.push(Variant {
                     name: name.to_string(),
                     ..Variant::default()
@@ -3880,7 +3881,8 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
         }
     }
     for e in entries {
-        let Some(variant) = variants.iter_mut().find(|v| v.name == e.variant) else {
+        let place = places.get(e.variant.as_str()).copied();
+        let Some((place, variant)) = place.and_then(|i| Some((i, variants.get_mut(i)?))) else {
             tally.add(
                 Severity::Warning,
                 format!(
@@ -3899,16 +3901,15 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
                 e.variant
             )
         };
+        let part = (place, d.as_str());
         match e.dnp {
-            Some(true) if variant.fitted.contains(d) => tally.add(Severity::Warning, both()),
-            Some(true) if !variant.not_fitted.contains(d) => variant.not_fitted.push(d.clone()),
+            Some(true) if fitted.contains(&part) => tally.add(Severity::Warning, both()),
+            Some(true) if not_fitted.insert(part) => variant.not_fitted.push(d.clone()),
             // Fitting a part the board fits changes nothing; only a DNP part is listed.
-            Some(false) if e.board_dnp && variant.not_fitted.contains(d) => {
+            Some(false) if e.board_dnp && not_fitted.contains(&part) => {
                 tally.add(Severity::Warning, both());
             }
-            Some(false) if e.board_dnp && !variant.fitted.contains(d) => {
-                variant.fitted.push(d.clone());
-            }
+            Some(false) if e.board_dnp && fitted.insert(part) => variant.fitted.push(d.clone()),
             _ => {}
         }
         if let Some(comment) = &e.value {
@@ -4003,7 +4004,8 @@ pub(crate) fn read(
         footprint_pours: 0,
         step,
         old: old.is_some(),
-        grow_budget: MAX_GROWN_CORNERS,
+        widening: Default::default(),
+        barcode_work: crate::barcode::MAX_WORK,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
@@ -4295,8 +4297,8 @@ pub(crate) fn read(
         pour_notes.push(pour_note(
             Severity::Info,
             format!(
-                "{unfilled} zone(s) saved without a fill are written without one; fill them in \
-                 the program that opens the result"
+                "{unfilled} zone(s) were saved without a fill, so they bring no copper; fill the \
+                 zones in the program that opens the result"
             ),
         ));
     }

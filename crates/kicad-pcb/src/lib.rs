@@ -57,6 +57,10 @@ fn starts_like_a_board(head: &[u8]) -> bool {
         .is_none_or(|b| b.is_ascii_whitespace() || *b == b'(' || *b == b')')
 }
 
+/// The most layers of a board. A real one lists a few dozen, and the check for connected copper
+/// takes no more than this either.
+const MAX_LAYERS: usize = 256;
+
 impl InputFormat for KiCad {
     fn id(&self) -> &'static str {
         "kicad_pcb"
@@ -189,6 +193,15 @@ fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
     if !supported {
         return Ok(Parsed::Unsupported(format!(
             "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10, and the KiCad 4 and 5 versions 4, 20160815, 20170123, 20170920, 20171114, and 20171130). Open it in KiCad 6 or newer, save it, and convert again."
+        )));
+    }
+    // Every layer is compared with every other one, and an item on `*.Cu` lies on each.
+    if root
+        .child("layers")
+        .is_some_and(|l| l.args().len() > MAX_LAYERS)
+    {
+        return Err(ReadError::Invalid(format!(
+            "the board lists more than {MAX_LAYERS} layers"
         )));
     }
     let old = old.then(|| kicad5::upgrade(&mut root));

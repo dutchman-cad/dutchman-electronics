@@ -20,7 +20,7 @@ pub(crate) fn write(
     let strata = if whole(board, doc) {
         sheets(board, out, doc)?
     } else {
-        copper_only(board)?
+        copper_only(board, doc)?
     };
     out.stackup = Some(n::Stackup {
         nominal_thickness: board.thickness,
@@ -121,6 +121,23 @@ fn whole(board: &b::Board, doc: &mut n::Document) -> bool {
     }
 }
 
+/// The thickness of copper as the document takes it. No copper is 0 mm thick, so such a number says
+/// that the source does not know: the document leaves it open, with a note.
+fn known(doc: &mut n::Document, path: &str, name: &str, thickness: f64) -> Option<f64> {
+    if thickness != 0.0 {
+        return Some(thickness);
+    }
+    dropped(
+        doc,
+        path,
+        format!(
+            "The source gives the copper layer {name:?} a thickness of 0 mm, so its \
+             thickness is unknown in the new file. Set it in the layer stack there."
+        ),
+    );
+    None
+}
+
 /// Every sheet, each touching the next.
 fn sheets(
     board: &b::Board,
@@ -197,11 +214,14 @@ fn sheets(
 }
 
 /// The copper with a known place, and one sheet of unknown thickness for all the rest.
-fn copper_only(board: &b::Board) -> Result<Vec<n::Stratum>, Refusal> {
+fn copper_only(board: &b::Board, doc: &mut n::Document) -> Result<Vec<n::Stratum>, Refusal> {
     let mut strata: Vec<n::Stratum> = Vec::new();
     for (i, l) in board.layers.iter().enumerate() {
         if let Some(p) = l.position {
-            strata.push(serde_json::from_value(json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}"),"z_top":-p.depth,"z_bottom":-p.depth-p.thickness,"thickness":p.thickness})).map_err(invalid)?);
+            let path = format!("/layers/{i}/position/thickness");
+            let thickness = known(doc, &path, &l.name, p.thickness);
+            let bottom = thickness.map(|t| -p.depth - t);
+            strata.push(serde_json::from_value(json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}"),"z_top":-p.depth,"z_bottom":bottom,"thickness":thickness})).map_err(invalid)?);
         }
     }
     if !strata.is_empty() {
