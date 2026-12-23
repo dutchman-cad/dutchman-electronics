@@ -12,6 +12,11 @@
 //! by `TF.FileFunction` or Altium's `;TYPE=` comment. Plain artwork falls back to the
 //! observed file names documented in docs/gerber-sources.md, with a Degraded note.
 //!
+//! A set where no file can be told to be copper, though some file's role is unknown, is refused
+//! with the endings to rename to. When no copper layer states `.N`, each island of touching
+//! copper with a pad, via, or hole is a net (`Net-1` and on). Flashes under a mask opening are
+//! pads, and without component layers the `.P` attributes give the parts.
+//!
 //! What is read: the outline from the profile; each copper layer as filled areas
 //! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
 //! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,

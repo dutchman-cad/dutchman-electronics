@@ -131,6 +131,12 @@ pub(crate) struct LayerFile {
     /// The net names the file's objects carry in `.N` (5.6.13), `N/C` and empty names left out:
     /// connectivity the board model has no place for yet. At most [`MAX_NETS`] are kept.
     pub nets: std::collections::BTreeSet<String>,
+    /// The file states `.N` on some object, a net name or not: without one anywhere, nets come
+    /// from the copper that touches.
+    pub net_attributes: bool,
+    /// The flashes without a `.P` attribute, drawn dark outside blocks and step and repeat: each
+    /// may be a pad of no part, where the solder mask opens over it.
+    pub flashes: Vec<BareFlash>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
     /// What the file said that the board model has no place for (not a fault of the file).
@@ -160,6 +166,15 @@ pub(crate) struct PadFlash {
     /// All fields of the `.P` in force: the component, the pad number, and perhaps a function.
     pub pin: Option<Fields>,
     pub function: Option<Fields>,
+}
+
+/// A flash without a `.P`: the object it made (an index into [`LayerFile::objects`]), where it
+/// is, and whether its aperture is a `ViaPad` (5.6.10).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BareFlash {
+    pub object: usize,
+    pub at: Point,
+    pub via: bool,
 }
 
 /// A flash of a rectangle aperture: its center, its sides along its own x and y (mm), and how
@@ -781,6 +796,7 @@ impl Reader {
             }
         }
         if !aperture && name == ".N" {
+            self.out.net_attributes = true;
             for net in &values {
                 if !net.is_empty() && net != "N/C" && self.out.nets.len() < MAX_NETS {
                     self.out.nets.insert(net.clone());
@@ -1284,6 +1300,14 @@ impl Reader {
             }
             return Ok(());
         }
+        let bare = (owner.is_none() && self.dark && self.frames.is_empty()).then(|| BareFlash {
+            object: self.objects.len(),
+            at,
+            via: function
+                .as_ref()
+                .and_then(|f| f.first())
+                .is_some_and(|f| f == "ViaPad"),
+        });
         let pad = match owner {
             Some(refdes) if self.dark && self.frames.is_empty() => Some(PadFlash {
                 object: self.objects.len(),
@@ -1312,6 +1336,9 @@ impl Reader {
         })?;
         if let Some(pad) = pad {
             self.out.pads.push(pad);
+        }
+        if let Some(bare) = bare {
+            self.out.flashes.push(bare);
         }
         if let Aperture::Rectangle { x, y, hole: None } = ap {
             if self.dark && self.frames.is_empty() {

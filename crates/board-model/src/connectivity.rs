@@ -74,6 +74,8 @@ pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
 struct Budget {
     vertices: usize,
     work: usize,
+    max_vertices: usize,
+    max_work: usize,
 }
 impl Budget {
     fn work(&mut self, amount: usize) -> Result<(), &'static str> {
@@ -81,7 +83,7 @@ impl Budget {
             .work
             .checked_add(amount)
             .ok_or("more than 20,000,000 contact work units")?;
-        if self.work > MAX_WORK {
+        if self.work > self.max_work {
             return Err("more than 20,000,000 contact work units");
         }
         Ok(())
@@ -135,7 +137,7 @@ impl Budget {
                     .vertices
                     .checked_add(1)
                     .ok_or("more than 1,000,000 curve points")?;
-                if self.vertices > MAX_VERTICES {
+                if self.vertices > self.max_vertices {
                     return Err("more than 1,000,000 curve points");
                 }
                 if !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1e7 || p.y.abs() > 1e7 {
@@ -267,7 +269,52 @@ fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
     parents.insert(a.max(b), a.min(b));
 }
 
-fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
+/// The islands of touching copper, by the same geometry [`check`] uses, whatever nets the
+/// items name: each island the indexes into [`Board::copper`] of its items, islands in the order
+/// of their first item. An item with no copper on any layer is in none, and an item's pieces are
+/// one island. A reader uses this for a source that names no nets, so the limits on vertices and
+/// work are higher than the check's: it reads a whole copper image.
+pub fn islands(board: &Board) -> Result<Vec<Vec<usize>>, &'static str> {
+    let mut found = contacts(
+        board,
+        MAX_VERTICES.saturating_mul(8),
+        MAX_WORK.saturating_mul(10),
+    )?;
+    let mut first = BTreeMap::new();
+    for (piece, &item) in found.items.iter().enumerate() {
+        match first.get(&item) {
+            Some(&other) => join(&mut found.parents, other, piece),
+            None => {
+                first.insert(item, piece);
+            }
+        }
+    }
+    let mut islands: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (piece, &item) in found.items.iter().enumerate() {
+        islands
+            .entry(root(&mut found.parents, piece))
+            .or_default()
+            .insert(item);
+    }
+    Ok(islands
+        .into_values()
+        .map(|items| items.into_iter().collect())
+        .collect())
+}
+
+/// Which pieces of copper touch: a union of piece numbers, with each piece's net, whether it is
+/// more than region copper, and the item it came from.
+struct Contacts<'a> {
+    parents: BTreeMap<usize, usize>,
+    labels: Vec<(Option<&'a str>, bool)>,
+    items: Vec<usize>,
+}
+
+fn contacts(
+    board: &Board,
+    max_vertices: usize,
+    max_work: usize,
+) -> Result<Contacts<'_>, &'static str> {
     if board.copper.len() > MAX_ITEMS {
         return Err("more than 200,000 source items");
     }
@@ -281,7 +328,7 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             source_vertices = source_vertices
                 .checked_add(c.segments.len().max(1))
                 .ok_or("more than 1,000,000 source segments")?;
-            if source_vertices > MAX_VERTICES {
+            if source_vertices > max_vertices {
                 return Err("more than 1,000,000 source segments");
             }
             Ok(())
@@ -354,14 +401,17 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
     // an Eagle board lists about a hundred layers, nearly all of them drawings.
     if source_vertices
         .checked_mul(layers.len().max(1))
-        .is_none_or(|n| n > MAX_VERTICES)
+        .is_none_or(|n| n > max_vertices)
     {
         return Err("more than 1,000,000 source segments expanded by layer");
     }
     let mut budget = Budget {
         vertices: 0,
         work: 0,
+        max_vertices,
+        max_work,
     };
+    let mut items = Vec::new();
     let mut parents = BTreeMap::new();
     let mut trees: BTreeMap<usize, RTree<Piece>> = BTreeMap::new();
     let mut labels = Vec::new();
@@ -438,6 +488,7 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 return Err("more than 200,000 expanded copper pieces");
             }
             labels.push((item.net(), !matches!(item, CopperItem::Region { .. })));
+            items.push(item_id);
             parents.insert(id, id);
             let piece = Piece {
                 shape: Shape::new(polygon),
@@ -479,6 +530,19 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             tree.insert(piece);
         }
     }
+    Ok(Contacts {
+        parents,
+        labels,
+        items,
+    })
+}
+
+fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
+    let Contacts {
+        mut parents,
+        labels,
+        ..
+    } = contacts(board, MAX_VERTICES, MAX_WORK)?;
     // Per island: its named nets, and whether it holds anything but region copper.
     let mut islands: BTreeMap<usize, (BTreeSet<String>, bool)> = BTreeMap::new();
     for (id, (net, joins)) in labels.into_iter().enumerate() {
@@ -1201,6 +1265,8 @@ mod contact_tests {
         let mut budget = Budget {
             vertices: MAX_VERTICES,
             work: MAX_WORK,
+            max_vertices: MAX_VERTICES,
+            max_work: MAX_WORK,
         };
         assert_eq!(
             budget.work(1),
