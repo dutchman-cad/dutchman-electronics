@@ -876,6 +876,9 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
                     | "mdPadPad"
                     | "mdPadVia"
                     | "mdViaVia"
+                    | "mdSmdPad"
+                    | "mdSmdVia"
+                    | "mdSmdSmd"
                     | "mdCopperDimension"
             )
         }) {

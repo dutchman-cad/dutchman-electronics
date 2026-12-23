@@ -340,3 +340,52 @@ fn a_margin_on_paste_of_neither_side_of_a_pad_with_a_hole_is_noted() {
     let margin = "/boards/b/components/c/pads/plated/padstack/margins/inner_paste";
     assert!(noted(&notes, DROPPED, margin), "{notes:?}");
 }
+
+#[test]
+fn a_drawing_on_a_paste_layer_is_written_as_solder_paste() {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-connectivity.json"
+    ))
+    .unwrap();
+    let board = &mut value["boards"]["b"];
+    board["layers"]["top_paste"] = json!({"kind":"paste","side":"top"});
+    let line = |from: (f64, f64), to: (f64, f64)| json!({"curve":{"type":"line","start":{"x":from.0,"y":from.1},"end":{"x":to.0,"y":to.1}}});
+    let area = [
+        line((1.0, 1.0), (3.0, 1.0)),
+        line((3.0, 1.0), (3.0, 2.0)),
+        line((3.0, 2.0), (1.0, 2.0)),
+        line((1.0, 2.0), (1.0, 1.0)),
+    ];
+    board["graphics"]["a"] = json!({"layer":"top_paste","filled":true,
+        "geometry":{"type":"area","region":{"outer":area}}});
+    board["graphics"]["l"] = json!({"layer":"top_paste","stroke":{"width":0.2},
+        "geometry":{"type":"path","path":[line((0.0, 0.0), (0.0, 2.0))]}});
+    let document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let paste = |id: &str| {
+        elements
+            .iter()
+            .find(|e| e["pcb_solder_paste_id"] == format!("/boards/b/graphics/{id}"))
+            .unwrap()
+    };
+    let rect = paste("a");
+    assert_eq!(rect["shape"], "rect");
+    assert_eq!(rect["layer"], "top");
+    for (key, want) in [("x", 2.0), ("y", 1.5), ("width", 2.0), ("height", 1.0)] {
+        assert_eq!(rect[key].as_f64(), Some(want), "{key}");
+    }
+    let pill = paste("l");
+    assert_eq!(pill["shape"], "rotated_pill");
+    for (key, want) in [
+        ("x", 0.0),
+        ("y", 1.0),
+        ("width", 2.2),
+        ("height", 0.2),
+        ("radius", 0.1),
+        ("ccw_rotation", 90.0),
+    ] {
+        let got = pill[key].as_f64().unwrap();
+        assert!((got - want).abs() < 1e-9, "{key}: {got}");
+    }
+}

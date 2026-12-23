@@ -1470,6 +1470,11 @@ pub struct Board {
     /// It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub outline_width: Option<f64>,
+    /// The line width of each outline segment, in mm, when the source draws them with more than
+    /// one: the outer contour's in the order of its segments, then each cutout's. Empty otherwise.
+    /// It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub outline_segment_widths: Vec<Vec<f64>>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

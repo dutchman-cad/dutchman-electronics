@@ -373,6 +373,14 @@ A plated pad with a hole (pin in paste) gets a `pcb_solder_paste` on each side t
 the same shapes, around that side's copper. It has the ID of the pad, `/paste/`, and the side, names
 the pad's part in `pcb_component_id`, and has no `pcb_smtpad_id`, which is for surface pads.
 
+**Drawings on paste.** A drawing of the top or bottom paste layer gets a `pcb_solder_paste` with the
+drawing's path as its ID, and its part in `pcb_component_id` when it has one. A filled circle or
+rectangle is a `circle`, `rect`, or `rotated_rect`, grown by half its stroke width, with
+`corner_radius` where a stroke rounds a rectangle's corners. A filled area without a stroke of any
+other shape is a `polygon`, with its `holes`, and arcs as chords with a `geometry.approximated` note.
+One stroked straight line is a `rotated_pill`. Every other paste drawing, and every paste text, is
+left out with a note. This is how pads that are only paste arrive.
+
 **What a margin does.** The neutral model says that a positive margin grows the opening. We move
 every edge of the pad by the margin, outward or, for a negative one, inward. A rounded corner's
 radius changes by the margin and does not go below zero. A sharp corner stays sharp: its new corner
@@ -716,8 +724,8 @@ A `pcb_note_*` element holds the name of its mechanical layer in `name`; the def
 
 Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
 for each layer and reason, with drawings and texts apart. It names the layer, the count, and which of the
-two they are, and lists the first ten paths. Drawn solder mask and paste
-openings, and drawings on copper, outline, and unclassified layers, are counted the same way.
+two they are, and lists the first ten paths. Drawn solder mask openings,
+paste drawings that no shape holds, and drawings on copper, outline, and unclassified layers, are counted the same way.
 
 Our own reader reads courtyard elements when a layer mapping asks for them, including an outline of two
 points. It does not read `pcb_fabrication_note_*` or `pcb_note_*` elements and counts them as not read, so

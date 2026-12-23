@@ -136,6 +136,8 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                 if matches!(head, Some("pad" | "footprint" | "module" | "connect_pads")) => {}
             Some("thermal_bridge_angle" | "thermal_gap")
                 if matches!(head, Some("pad" | "fill")) => {}
+            Some("solder_paste_margin_ratio")
+                if matches!(head, Some("pad" | "footprint" | "module")) => {}
             Some(
                 "thermal_bridge_angle"
                 | "pinfunction"
@@ -290,8 +292,9 @@ struct Reader {
     graphics: Vec<Graphic>,
     texts: Vec<Text>,
     components: Vec<Placement>,
-    edge_open: Vec<Segment>,
-    edge_closed: Vec<Contour>,
+    /// Each outline piece with the line width of its drawing, in mm; 0 when it states none.
+    edge_open: Vec<(Segment, f64)>,
+    edge_closed: Vec<(Contour, f64)>,
     /// How many outline drawings have each stroke width, in nanometers.
     edge_widths: BTreeMap<i64, usize>,
     /// Which sides' vias the board covers with solder mask unless a via says otherwise
@@ -664,6 +667,7 @@ impl Reader {
             );
         }
         if layer_name == "Edge.Cuts" {
+            let own_width = Self::stroke_width(n).unwrap_or(0.0);
             if let Some(width) = Self::stroke_width(n).filter(|w| *w > 0.0) {
                 // In whole nanometers, KiCad's own unit, so that equal widths are one.
                 let count = self
@@ -673,13 +677,15 @@ impl Reader {
                 *count = count.saturating_add(1);
             }
             match shape {
-                Shape::Line(a, b) => self.edge_open.push(Segment::Line { from: a, to: b }),
-                Shape::Arc(a) => self.edge_open.push(a.segment()),
-                Shape::Circle(c, r) => self.edge_closed.push(Contour {
-                    segments: vec![circle_segment(c, r)],
-                }),
-                Shape::Poly(c) => self.edge_closed.push(c),
-                Shape::Open(c) => self.edge_open.extend(c.segments),
+                Shape::Line(a, b) => self
+                    .edge_open
+                    .push((Segment::Line { from: a, to: b }, own_width)),
+                Shape::Arc(a) => self.edge_open.push((a.segment(), own_width)),
+                Shape::Circle(c, r) => self.edge_closed.push((circle_contour(c, r), own_width)),
+                Shape::Poly(c) => self.edge_closed.push((c, own_width)),
+                Shape::Open(c) => self
+                    .edge_open
+                    .extend(c.segments.into_iter().map(|s| (s, own_width))),
             }
             return;
         }
@@ -750,6 +756,93 @@ impl Reader {
                 Severity::Dropped,
                 format!("drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read)"),
             ),
+        }
+    }
+
+    /// An alignment target, as KiCad 10.0.9 plots it (`k10-targets`): a circle and two lines of
+    /// the target's line width. A `plus` has lines along the axes as long as its size, and a circle
+    /// of a third of its size in radius; an `x` has the diagonals of the square of its size, and a
+    /// circle of half its size in radius. KiCad's board outline does not include a target on
+    /// `Edge.Cuts`: its STEP export cuts nothing there.
+    fn target(&mut self, n: &Node) {
+        let plus = match n.str_at(0) {
+            Some("plus") => Some(true),
+            Some("x") => Some(false),
+            _ => None,
+        };
+        let value = |name: &str| {
+            n.child(name)
+                .and_then(|c| c.num(0))
+                .filter(|v| *v > 0.0 && *v <= 10_000.0)
+        };
+        let center = n.child("at").and_then(|at| place(&Frame::IDENTITY, at));
+        let (Some(plus), Some(center), Some(size), Some(width)) =
+            (plus, center, value("size"), value("width"))
+        else {
+            self.tally
+                .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
+            return;
+        };
+        let Some(layer_name) = n.child("layer").and_then(|l| l.str_at(0)) else {
+            self.tally
+                .add(Severity::Dropped, "drawing item(s) without a layer");
+            return;
+        };
+        if layer_name == "Edge.Cuts" {
+            self.tally.add(
+                Severity::Dropped,
+                "target(s) on Edge.Cuts were omitted from the outline: KiCad 10 draws them but cuts nothing along them",
+            );
+            return;
+        }
+        let Some(layer) = self.layer_index(layer_name) else {
+            self.tally.add(
+                Severity::Dropped,
+                "drawing item(s) on a layer the board does not list",
+            );
+            return;
+        };
+        let half = size / 2.0;
+        let point = |x: f64, y: f64| Point {
+            x: center.x + x,
+            y: center.y + y,
+        };
+        let (radius, ends) = if plus {
+            (
+                size / 3.0,
+                [
+                    (point(-half, 0.0), point(half, 0.0)),
+                    (point(0.0, -half), point(0.0, half)),
+                ],
+            )
+        } else {
+            (
+                half,
+                [
+                    (point(-half, -half), point(half, half)),
+                    (point(-half, half), point(half, -half)),
+                ],
+            )
+        };
+        let mut shapes = vec![Shape::Circle(center, radius)];
+        shapes.extend(ends.map(|(a, b)| Shape::Line(a, b)));
+        for shape in shapes {
+            match self.layers.get(layer).map(|l| (l.kind, l.side)) {
+                Some((LayerKind::Silkscreen | LayerKind::Paste, _)) => {
+                    self.silk_shape(layer, shape, width, None)
+                }
+                Some((LayerKind::Copper, _)) => self.copper_shape(layer, shape, width, false, None),
+                Some((LayerKind::SolderMask, Some(side))) => {
+                    self.mask_shape(side, shape, width, false)
+                }
+                _ => {
+                    self.tally.add(
+                        Severity::Dropped,
+                        format!("drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read)"),
+                    );
+                    return;
+                }
+            }
         }
     }
 
@@ -1118,14 +1211,13 @@ impl Reader {
             );
             return;
         };
-        let supported = matches!(
-            self.layers.get(layer).map(|l| l.kind),
-            Some(LayerKind::Silkscreen | LayerKind::Copper | LayerKind::SolderMask)
-        ) || (self.mapped_layers.contains(&layer)
-            && matches!(
-                self.layers.get(layer).map(|l| l.kind),
-                Some(LayerKind::Paste | LayerKind::SolderMask)
-            ));
+        // As with drawings, a read for a package or a picture takes paste only when a layer
+        // mapping asks for it.
+        let supported = match self.layers.get(layer).map(|l| l.kind) {
+            Some(LayerKind::Silkscreen | LayerKind::Copper | LayerKind::SolderMask) => true,
+            Some(LayerKind::Paste) => !self.step || self.mapped_layers.contains(&layer),
+            _ => false,
+        };
         if !supported {
             self.tally.add(
                 Severity::Dropped,
@@ -3080,7 +3172,7 @@ impl Reader {
         let back_copper = self.layer_index("B.Cu");
         let net = self.stated_net(pad, true);
         let paste = self.paste_faces(pad, footprint_paste);
-        for layer in targets {
+        for &layer in &targets {
             self.record_paste(layer, drill.is_some(), paste);
             // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
             // B.Cu alone is the back shape.
@@ -3137,6 +3229,18 @@ impl Reader {
                 tented: [None, None],
                 mask_expansion: [margin, margin],
             });
+        }
+        if drill.is_none() && !hole_only_note {
+            // A padstack may give the other face a shape of its own, which we have not measured.
+            let plain = stack.is_none().then_some(&front);
+            let ratio = (shape_name == "roundrect").then(|| {
+                pad.child("roundrect_rratio")
+                    .and_then(|r| r.num(0))
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 0.5)
+            });
+            let place = (copper_center, rotation_deg);
+            self.far_paste(&targets, (plain, ratio), (sx, sy), place, owner, paste);
         }
         if hole_only_note && !self.bare_openings(pad, &front, copper_center, rotation_deg, owner) {
             self.tally
@@ -3217,6 +3321,61 @@ impl Reader {
         whole
     }
 
+    /// Draws the paste a surface pad names on a side where it has no copper. KiCad 10.0.9 plots it
+    /// there with the pad's margins (`k10-far-paste`). `copper` are the layers of the pad's copper.
+    /// `plain` is `None` when the other face may have another shape, and `roundrect` is the corner
+    /// ratio of a `roundrect` pad.
+    fn far_paste(
+        &mut self,
+        copper: &[usize],
+        (plain, roundrect): (Option<&PadBack>, Option<f64>),
+        (sx, sy): (f64, f64),
+        (at, rotation_deg): (Point, f64),
+        owner: Option<&str>,
+        faces: [(bool, Option<PadPaste>); 2],
+    ) {
+        let [(top, on_top), (bottom, on_bottom)] = faces;
+        for (named, stated, side, name) in [
+            (top, on_top, Side::Top, "F.Paste"),
+            (bottom, on_bottom, Side::Bottom, "B.Paste"),
+        ] {
+            if !named {
+                continue;
+            }
+            // Copper on this side has the paste itself; copper without a side has a note.
+            let taken = |i: &usize| {
+                self.layers
+                    .get(*i)
+                    .and_then(|l| l.side)
+                    .is_none_or(|s| s == side)
+            };
+            if copper.iter().any(taken) {
+                continue;
+            }
+            let layer = self
+                .layer_index(name)
+                .filter(|i| !self.step || self.mapped_layers.contains(i));
+            let contours = plain
+                .zip(stated)
+                .and_then(|(pad, paste)| far_outline(pad, roundrect, (sx, sy), paste));
+            let (Some(layer), Some(contours)) = (layer, contours) else {
+                self.tally.add(
+                    Severity::Dropped,
+                    "pad(s) with solder paste on the side without their copper: that paste was omitted",
+                );
+                continue;
+            };
+            for contour in contours {
+                self.graphics.push(Graphic::Area {
+                    layer,
+                    contour: padshape::placed(&contour, at, rotation_deg),
+                    holes: Vec::new(),
+                    owner: owner.map(str::to_string),
+                });
+            }
+        }
+    }
+
     /// Whether a pad names the paste layer of the top and of the bottom, and if it does, how much
     /// paste it gets there; `None` inside when that is not known.
     fn paste_faces(
@@ -3276,9 +3435,10 @@ impl Reader {
             }
             return;
         }
-        let ((named, stated), other) = match self.layers.get(layer).and_then(|l| l.side) {
-            Some(Side::Top) => ((top, on_top), bottom),
-            Some(Side::Bottom) => ((bottom, on_bottom), top),
+        // Paste of the other side is not of this item: `far_paste` draws it.
+        let (named, stated) = match self.layers.get(layer).and_then(|l| l.side) {
+            Some(Side::Top) => (top, on_top),
+            Some(Side::Bottom) => (bottom, on_bottom),
             _ => {
                 if top || bottom {
                     self.tally.add(
@@ -3289,13 +3449,6 @@ impl Reader {
                 return;
             }
         };
-        // A paste layer of the other side without copper there has no place on this item.
-        if other && !named {
-            self.tally.add(
-                Severity::Dropped,
-                "pad(s) with solder paste on the side without their copper: that paste was omitted",
-            );
-        }
         if let Some(paste) = if named { stated } else { Some(PadPaste::Off) } {
             self.pad_paste.insert(at, paste);
         }
@@ -3329,6 +3482,47 @@ fn plain_outline(shape: PadShape, w: f64, h: f64) -> Contour {
         }
         _ => padshape::rounded_chamfered_rect(w, h, 0.0, 0.0, none),
     }
+}
+
+/// The paste outline, in the pad's frame, of a surface pad on the side where it has no copper, as
+/// KiCad 10.0.9 plots it (`k10-far-paste`). Each axis grows by the margin plus the ratio of the
+/// pad's size along it, and paste that shrinks to nothing is no outline. A rectangle gets corners
+/// of the X margin when that is positive. A `roundrect` whose two margins are equal grows its
+/// radius by the margin, and keeps its corner ratio otherwise. `None` for a pad with its own
+/// outline and a margin, which we do not work out.
+fn far_outline(
+    pad: &PadBack,
+    roundrect: Option<f64>,
+    (sx, sy): (f64, f64),
+    paste: PadPaste,
+) -> Option<Vec<Contour>> {
+    let (margin, ratio) = match paste {
+        PadPaste::Rule(margin) | PadPaste::Own(margin) => (margin, 0.0),
+        PadPaste::Scaled {
+            expansion, ratio, ..
+        } => (expansion, ratio),
+        PadPaste::Off => return Some(Vec::new()),
+    };
+    let (mx, my) = (margin + ratio * sx, margin + ratio * sy);
+    if mx == 0.0 && my == 0.0 {
+        return Some(pad.contours());
+    }
+    if pad.polygon.is_some() {
+        return None;
+    }
+    let (w, h) = (sx + 2.0 * mx, sy + 2.0 * my);
+    if !(w > 0.0 && h > 0.0) {
+        return Some(Vec::new());
+    }
+    let none = padshape::Corners::default();
+    let rounded = |r: f64| padshape::rounded_chamfered_rect(w, h, r, 0.0, none);
+    Some(vec![match (pad.shape, roundrect) {
+        (PadShape::Round, _) => padshape::circle(Point { x: 0.0, y: 0.0 }, w / 2.0),
+        (PadShape::Oval, _) => rounded(w.min(h) / 2.0),
+        (_, Some(corner)) if (mx - my).abs() < 1e-9 => rounded(corner * sx.min(sy) + mx),
+        (_, Some(corner)) => rounded(corner * w.min(h)),
+        _ => rounded(mx.max(0.0)),
+    }])
 }
 
 /// The names KiCad shows for the layers (`F.SilkS` shows as `F.Silkscreen`): the user name the
@@ -3877,8 +4071,9 @@ pub(crate) fn read(
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
             | "property" | "variants" | "group" => {}
             "footprint" | "module" => r.footprint(item),
+            "target" if !step => r.target(item),
             "dimension" if !step => r.dimension(item),
-            "dimension" | "image" => r.tally.add(
+            "dimension" | "image" | "target" => r.tally.add(
                 Severity::Info,
                 format!("board item(s) of kind \"{head}\" were omitted; KiCad 10 STEP export leaves them out too"),
             ),
@@ -4121,18 +4316,28 @@ pub(crate) fn read(
             Some((l.name.clone(), own.clone()))
         })
         .collect();
-    // The outline is one shape to us, so it gets one width: the one most drawings have.
+    // The width most outline drawings have, for a writer that gives the outline one width.
     let outline_width = r
         .edge_widths
         .iter()
         .max_by_key(|(width, count)| (**count, std::cmp::Reverse(**width)))
         .map(|(width, _)| *width as f64 / 1e6);
-    if r.edge_widths.len() > 1 {
-        r.tally.add(
-            Severity::Info,
-            "Edge.Cuts drawings have more than one line width; the whole outline gets the one that most of them have",
-        );
-    }
+    // Drawings of one width need no list. A drawing that states none gets the commonest one.
+    let outline_segment_widths: Vec<Vec<f64>> = if r.edge_widths.len() > 1 {
+        let common = outline_width.unwrap_or(0.0);
+        joined
+            .widths
+            .into_iter()
+            .map(|contour| {
+                contour
+                    .into_iter()
+                    .map(|w| if w > 0.0 { w } else { common })
+                    .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
@@ -4179,6 +4384,7 @@ pub(crate) fn read(
             },
             shown_names,
             outline_width,
+            outline_segment_widths,
         },
         notes,
         models: r.models_used,

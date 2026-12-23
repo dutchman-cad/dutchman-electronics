@@ -222,6 +222,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-far-paste.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-feature-sweep.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -379,6 +385,12 @@
     "shorts": []
   },
   "k10-silkscreen.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-targets.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

@@ -135,7 +135,7 @@ fn the_copper_name_and_the_outline_width_are_kept() {
 }
 
 #[test]
-fn outline_drawings_of_several_widths_get_the_commonest() {
+fn outline_drawings_of_several_widths_keep_their_own() {
     let text = br#"(kicad_pcb (version 20241229)
         (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
         (gr_line (start 0 0) (end 10 0) (stroke (width 0.2) (type default)) (layer "Edge.Cuts"))
@@ -144,8 +144,6 @@ fn outline_drawings_of_several_widths_get_the_commonest() {
         (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts")))"#;
     let o = KiCad.read(text).unwrap();
     assert_eq!(o.board.outline_width, Some(0.05));
-    assert!(o
-        .notes
-        .iter()
-        .any(|n| n.message.contains("more than one line width")));
+    // Each segment keeps its drawing's width.
+    assert_eq!(o.board.outline_segment_widths, [[0.2, 0.05, 0.05, 0.05]]);
 }
