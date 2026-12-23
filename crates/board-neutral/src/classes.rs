@@ -1,4 +1,4 @@
-//! The designer's net classes. A class has its name and its nets. It gets no width or clearance:
+//! The designer's net classes and differential pairs. A class has its name and its nets. It gets no width or clearance:
 //! no reader says which class a rule is for, and we never guess a value.
 use crate::{Limits, MAX_NAMED_RULES};
 use board_model as b;
@@ -17,21 +17,7 @@ pub(crate) fn net_classes(
         limits.check(class.nets.len().saturating_add(1), doc)?;
         let id = format!("netclass-{i}");
         for name in &class.nets {
-            let net = out
-                .nets
-                .entry(format!("net-{name}"))
-                .or_insert_with(|| n::Net {
-                    name: None,
-                    attributes: Default::default(),
-                    source_ref: None,
-                    locked: None,
-                    net_name: name.clone(),
-                    aliases: Default::default(),
-                    pins: Default::default(),
-                    ties: Default::default(),
-                    classes: Default::default(),
-                });
-            net.classes.insert(id.clone());
+            net(out, name).classes.insert(id.clone());
         }
         out.netclasses.insert(
             id,
@@ -72,6 +58,50 @@ pub(crate) fn net_classes(
         doc.notes.push(note);
     }
     limits.check(0, doc)
+}
+
+/// Writes the differential pairs, and the nets of theirs that no copper is on.
+pub(crate) fn differential_pairs(
+    board: &b::Board,
+    out: &mut n::Board,
+    doc: &n::Document,
+    limits: &mut Limits,
+) -> Result<(), BudgetExceeded> {
+    for (i, pair) in board.differential_pairs.iter().enumerate() {
+        limits.check(3, doc)?;
+        for name in [&pair.positive, &pair.negative] {
+            net(out, name);
+        }
+        out.differential_pairs.insert(
+            format!("diffpair-{i}"),
+            n::DifferentialPair {
+                name: Some(pair.name.clone()),
+                attributes: Default::default(),
+                source_ref: None,
+                locked: None,
+                positive: format!("net-{}", pair.positive),
+                negative: format!("net-{}", pair.negative),
+            },
+        );
+    }
+    limits.check(0, doc)
+}
+
+/// The net of this name, added when the document does not have it yet.
+fn net<'a>(out: &'a mut n::Board, name: &str) -> &'a mut n::Net {
+    out.nets
+        .entry(format!("net-{name}"))
+        .or_insert_with(|| n::Net {
+            name: None,
+            attributes: Default::default(),
+            source_ref: None,
+            locked: None,
+            net_name: name.to_string(),
+            aliases: Default::default(),
+            pins: Default::default(),
+            ties: Default::default(),
+            classes: Default::default(),
+        })
 }
 
 /// Every name in single quotes in the scope of a rule that is on.

@@ -1213,6 +1213,14 @@ pub struct NetClass {
     pub nets: std::collections::BTreeSet<String>,
 }
 
+/// Two nets that the designer said carry one differential signal, by their names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DifferentialPair {
+    pub name: String,
+    pub positive: String,
+    pub negative: String,
+}
+
 /// A designed copper pour: the boundary the designer drew, and the copper saved for it.
 ///
 /// The copper stays in [`Board::copper`], so everything that draws or checks copper sees the same
@@ -1433,6 +1441,10 @@ pub struct Board {
     /// written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub net_classes: Vec<NetClass>,
+    /// The differential pairs the file states, in its order; empty when the reader reads none.
+    /// Pairs are never worked out from net names. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub differential_pairs: Vec<DifferentialPair>,
     /// True when the file says of every piece of copper which net it is on, so that a net of
     /// `None` means no net. False (the default) when the net of at least one piece is not known;
     /// `None` then means only that the file does not say. It is not written to JSON.

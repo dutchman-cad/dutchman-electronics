@@ -25,10 +25,8 @@
 //! Every other kind, scope, and value keeps its record as written, and [`DesignRule::constraint`]
 //! or [`DesignRule::board_wide`] says that it was not read. We add no note here: the rules are
 //! handed over whole, and whoever converts them says what the target cannot hold.
-//!
-//! `/DifferentialPairs6/Data` is empty on every test board, so its records are not read.
 
-use board_model::{DesignRule, LeastClearance, Note, RuleConstraint, Severity};
+use board_model::{DesignRule, LeastClearance, RuleConstraint};
 use std::collections::BTreeSet;
 
 use crate::board::Properties;
@@ -182,29 +180,6 @@ fn least_clearance(record: &Properties) -> Option<LeastClearance> {
     Some(match stated.filter(|&mm| pairs && mm > 0.0) {
         Some(mm) => LeastClearance::Stated(mm),
         None => LeastClearance::Unknown,
-    })
-}
-
-/// The note for differential pairs, or `None` when the file has none. A `Header` stream is a
-/// `u32`, the number of records in the `Data` beside it: so it is for the rules, nets, classes,
-/// polygons, and components of every test board, and it is 0 beside their empty pairs.
-pub(crate) fn pairs_note(header: Option<&[u8]>, data_len: u64) -> Option<Note> {
-    let count = header
-        .and_then(|h| <[u8; 4]>::try_from(h).ok())
-        .map(u32::from_le_bytes)
-        .filter(|&n| n > 0);
-    let pairs = match count {
-        Some(1) => "1 differential pair".to_string(),
-        Some(n) => format!("{n} differential pairs"),
-        None if data_len == 0 => return None,
-        None => "an unknown number of differential pairs".to_string(),
-    };
-    Some(Note {
-        severity: Severity::Dropped,
-        message: format!(
-            "{pairs} omitted: the records in /DifferentialPairs6/Data ({data_len} bytes) are not \
-             read yet"
-        ),
     })
 }
 
@@ -382,20 +357,5 @@ mod tests {
         assert_eq!(read(None, &BTreeSet::new()), Ok(Vec::new()));
         assert!(read(Some(&[2, 0, 255, 255, 255, 255]), &BTreeSet::new()).is_err());
         assert!(read(Some(&[2]), &BTreeSet::new()).is_err());
-    }
-
-    #[test]
-    fn pairs_are_counted() {
-        let message = |header: Option<&[u8]>, len| pairs_note(header, len).map(|n| n.message);
-        assert_eq!(message(None, 0), None);
-        assert_eq!(message(Some(&[0; 4]), 0), None);
-        for (header, len, start) in [
-            (Some(&[1, 0, 0, 0][..]), 200, "1 differential pair omitted"),
-            (Some(&[2, 0, 0, 0][..]), 0, "2 differential pairs omitted"),
-            (Some(&[2][..]), 9, "an unknown number of differential pairs"),
-            (None, 9, "an unknown number of differential pairs"),
-        ] {
-            assert!(message(header, len).is_some_and(|m| m.starts_with(start)));
-        }
     }
 }

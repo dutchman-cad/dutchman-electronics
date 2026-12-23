@@ -131,9 +131,25 @@ note says so, and the rule stays in the source records.
 
 ## Differential pairs
 
-`/DifferentialPairs6/Data` is empty on every test board, and its header counts 0. We do not know
-its records. When a board has some, the reader adds a `Dropped` note with the count from the
-header.
+`/DifferentialPairs6/Data` is a run of records in the form of the classes, one for each pair: a
+`u32` length, and text of `|KEY=VALUE` pairs with a closing 0. Its header counts the records. It is
+empty on every test board, so the evidence is from openly licensed boards.
+
+| Field | What the boards show |
+|---|---|
+| `NAME` | The name of the pair. No two pairs of a board have one name |
+| `POSITIVENETNAME` and `NEGATIVENETNAME` | The names of its two nets. On every record both are nets in `Nets6`, they differ, and no net is in two pairs. Where the names end in `P` and `N`, the positive one has the `P` |
+
+The other fields (`SELECTION`, `LAYER`, `LOCKED`, `POLYGONOUTLINE`, `USERROUTED`, `KEEPOUT`,
+`UNIONINDEX`, `GATHERCONTROL`, and `UNIQUEID`) do not describe the pair, and we do not read them.
+A record without a name or two different nets of the board is counted in a `Dropped` note, as are
+records that the header counts and the stream does not hold. The classes of differential pairs
+(`KIND` 6) are still left out, with their note.
+
+The neutral document holds each pair with its name. KiCad has no list of pairs: it finds them by the
+net names. KiCad 10.0.9, run as a program, took two nets as a pair when their names differ only by
+`P` and `N`, or `+` and `-`, before any digits and underscores at the end, and not for `p` and `n`.
+The KiCad writer adds a note for each pair whose names are not of this form.
 
 ## Test boards needed
 
@@ -143,7 +159,7 @@ Each is a copy of `empty-outline` with one change, and its numbers go in `README
 |---|---|---|
 | `rule-routing-vias` | Routing Via Style: diameter 0.500, 0.600, and 0.800, hole 0.200, 0.300, and 0.400 (minimum, preferred, and maximum) | `RoutingVias`: `MINWIDTH`, `WIDTH`, `MAXWIDTH`, `MINHOLEWIDTH`, `HOLEWIDTH`, and `MAXHOLEWIDTH` |
 | `rule-diff-pairs` | Differential Pairs Routing: width 0.110, 0.120, and 0.130, gap 0.140, 0.150, and 0.160 (minimum, preferred, and maximum), uncoupled length 5.000 | `DiffPairsRouting` |
-| `one-diff-pair` | Nets `USB_P`, `USB_N`, and `GND`; one pair `USB` with `USB_P` positive and `USB_N` negative | `DifferentialPairs6`: the pair's name and its two nets |
+| `one-diff-pair` | Nets `USB_P`, `USB_N`, and `GND`; one pair `USB` with `USB_P` positive and `USB_N` negative | `DifferentialPairs6` on a board of our own: the pair's name and its two nets |
 | `rule-clearance-split` | Clearance 0.200 for all objects, then 0.300 for track to via only | `GAP`, `GENERICCLEARANCE`, and `OBJECTCLEARANCES` |
 | `rule-scopes` | Net `GND`; net class `POWER` holding it; clearance 0.300 for the net, 0.400 for the class, and 0.200 for all | The net and net class scopes, and the members in `Classes6` |
 | `net-classes` | Nets `GND`, `VCC`, `SIG`, and `SPARE`; tracks 0.400 wide on `GND`, 0.500 on `VCC`, and 0.250 on `SIG`; net class `POWER` with `GND`, `VCC`, and `SPARE`; net class `FAST` with `SIG` and `GND`; net class `EMPTY` without nets; width 0.300, 0.500, and 0.700 (minimum, preferred, and maximum) for `POWER`, and 0.150, 0.250, and 0.900 for all | A net class of the designer's with its kind and members, a net in two classes, and a net without copper. Also the scope of a width rule by net class |

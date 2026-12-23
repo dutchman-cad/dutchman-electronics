@@ -25,6 +25,7 @@ mod layer_number;
 mod legacy_stack;
 mod mask;
 mod models;
+mod pairs;
 mod planes;
 mod pours;
 pub mod privacy;
@@ -583,11 +584,13 @@ impl Altium {
             }
         }
         let pairs_header = read_stream(&mut container, "/DifferentialPairs6/Header")?;
-        let pairs_len = streams
-            .iter()
-            .find(|s| s.path == "/DifferentialPairs6/Data")
-            .map_or(0, |s| s.len);
-        notes.extend(rules::pairs_note(pairs_header.as_deref(), pairs_len));
+        let pairs6 = read_stream(&mut container, "/DifferentialPairs6/Data")?;
+        let differential_pairs = pairs::read(
+            pairs_header.as_deref(),
+            pairs6.as_deref(),
+            &layers.nets,
+            &mut notes,
+        );
         // Copper mapped from another layer (artwork) has no net of its own.
         let nets_stated = mapping.0.is_empty() && layers.nets_stated();
         Ok(ReadOutcome {
@@ -607,6 +610,7 @@ impl Altium {
                 solder_mask_expansion,
                 design_rules,
                 net_classes,
+                differential_pairs,
                 nets_stated,
                 strata,
                 pad_paste,
