@@ -2171,6 +2171,8 @@ pub(crate) fn fills(
             continue;
         };
         layers.check_record_net(body);
+        // As for arcs: no board of ours has a fill of a pour.
+        skipped.unread_polygon += usize::from(polygon_of(body).is_some());
         items.push(CopperItem::Region {
             layer,
             contour: closed(&corners),
@@ -3082,6 +3084,32 @@ mod tests {
         // The arc that starts at 45 degrees gets no note about its start (`one-overlay-arc`).
         assert!(
             !notes.iter().any(|n| n.message.contains("start")),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn a_fill_that_names_a_polygon_is_noted() {
+        let data = record(FILL_RECORD, 46, |b| {
+            b[0] = 1;
+            b[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+            b[5..7].copy_from_slice(&0u16.to_le_bytes());
+        });
+        let (mut graphics, mut openings, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+        let items = fills(
+            &data,
+            &mut top_only(),
+            &Components::default(),
+            &mut graphics,
+            &mut openings,
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.message.contains("belong to a polygon")),
             "{notes:?}"
         );
     }
