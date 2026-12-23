@@ -21,7 +21,16 @@ pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, 
             let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
                 continue;
             };
-            let lines = text_lines(&bytes, MAX_FEATURE_BYTES, "feature attributes")?;
+            let Ok(lines) = text_lines(&bytes, MAX_FEATURE_BYTES, "feature attributes") else {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!(
+                        "ODB++: the feature attributes on {} ({file}) cannot be counted and are omitted",
+                        shown(&layer.name)
+                    ),
+                });
+                continue;
+            };
             let mut names = BTreeMap::new();
             let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
             for line in &lines {

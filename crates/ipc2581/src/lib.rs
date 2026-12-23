@@ -442,12 +442,18 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         definition = get(&a, "id")?.into();
                     }
                     "Circle" if path.iter().any(|s| s == "EntryUser") => {
-                        let radius = num(get(&a, "diameter")?)? / 2.0;
-                        if radius <= 0.0
-                            || circle_defs.len() >= 100_000
-                            || circle_defs.insert(definition.clone(), radius).is_some()
-                        {
-                            return Err(bad("invalid or duplicate circle definition"));
+                        // An unusable size is counted with the dictionary shapes, in `copper`.
+                        let radius = a
+                            .get("diameter")
+                            .and_then(|d| num(d).ok())
+                            .map(|d| d / 2.0)
+                            .filter(|r| *r > 0.0);
+                        if let Some(radius) = radius {
+                            if circle_defs.len() >= 100_000
+                                || circle_defs.insert(definition.clone(), radius).is_some()
+                            {
+                                return Err(bad("excessive or duplicate circle definition"));
+                            }
                         }
                     }
                     "Location" if edge_layer => {
@@ -956,8 +962,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             message: format!("{count} {kind} omitted"),
         });
     }
-    parts::read(bytes, &mut out)?;
-    copper::read(bytes, &mut out)?;
+    let left_out = parts::read(bytes, &mut out)?;
+    copper::read(bytes, &mut out, &left_out)?;
     if out
         .board
         .copper

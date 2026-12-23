@@ -32,7 +32,9 @@ pads (round, rectangle, and oval symbols, turned by multiples of 90 degrees), th
 (surfaces, with holes), and the net names of tracks, arcs, pads, vias, and pours from `eda/data`. `layers` gives
 each copper layer's counts. A record we cannot place (an unknown symbol, a negative polarity, an
 arc that is not `Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in
-a note.
+a note. So are a surface with a contour inside another, a component or pin record we cannot read,
+and a cadnet netlist or a document layer's attributes that cannot be counted; none of them
+refuses the job.
 
 We read round finished drill holes, their plating, and via spans from the drill layers and
 their tools, using the export coordinates and finished sizes, as for the IPC-2581 holes. A hole
@@ -40,7 +42,11 @@ at a through pad's center gives that pad its hole and plating; a via takes its r
 from the via pads at its center; a hole with no copper pad becomes a round pad of the hole's
 size. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
 and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
-records are counted in notes.
+records are counted in notes. A drill tool with unequal finish and drill
+sizes, an unreadable size, or another second type is not used: its hits are left out and counted,
+as are hits that match no one tool. Tolerances, bit names, and other tool header lines are counted
+and left out. A note about a left-out hit says that it can open a net. A missing drill file or
+span still refuses the job.
 
 `read` also reads the silkscreen of the top and bottom silkscreen layers: lines, exact arcs,
 circles (ring symbols), pads and surfaces, as drawings on the layer (the layer's side comes from its

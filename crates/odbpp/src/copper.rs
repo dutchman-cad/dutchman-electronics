@@ -325,8 +325,12 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
         if let Some(s) = surface.as_mut() {
             match tag {
                 "OB" => {
-                    if s.current.is_some() || s.done.len() >= MAX_CONTOURS {
-                        return Err(bad("a copper surface has a misplaced or too many contours"));
+                    if s.done.len() >= MAX_CONTOURS {
+                        return Err(bad("a copper surface has too many contours"));
+                    }
+                    // A contour inside a contour: the surface is counted and omitted.
+                    if s.current.is_some() {
+                        s.ok = false;
                     }
                     let island = rest.get(2).copied() == Some("I");
                     let hole = rest.get(2).copied() == Some("H");

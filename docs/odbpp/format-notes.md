@@ -292,7 +292,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   zero tolerances, empty BIT, and equal `FINISH_SIZE=0.40`, `DRILL_SIZE=0.40`.
   We match round symbol diameter (in thousandths of mm) to a unique finished tool size;
   we do not infer a symbol-to-tool index relationship. We use finished sizes, which equal
-  the hole diameters our IPC-2581 reader reads for these boards; unequal sizes are unmeasured and refused.
+  the hole diameters our IPC-2581 reader reads for these boards; unequal sizes are unmeasured, so such a tool is not used and its hits are counted.
 - `k10-via-tenting-spans/matrix/matrix` and `steps/pcb/layers/drill_plated_*/features`
   separate five through hits (x=105 through 125, y=-115), one F.CU–IN1.CU hit at x=130,
   and one IN1.CU–IN2.CU hit at x=135. All three `tools` files use VIA and 0.40 mm.
