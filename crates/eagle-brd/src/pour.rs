@@ -1,5 +1,6 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
 use super::{copper::Attrs, *};
+use board_model::source_shorts::printable;
 use geo::buffer::{BufferStyle, LineJoin};
 use geo::Area as _;
 use geo::{
@@ -2069,16 +2070,26 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
             "Zone priorities follow the polygon ranks, with a smaller rank filled first, as in our fill; no test board of ours shows the order of ranks",
         );
     }
-    note(
-        &mut out.board.pour_notes,
-        Severity::Info,
-        format!("{count} pour zone(s) take the polygon's edge width as their minimum width; a program that fills them again computes its own copper, and KiCad leaves out copper narrower than that width, which the saved fill keeps"),
-    );
     // Highest first: the smaller rank, then the smaller outline, so that no two are equal.
     zones.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut priority = i32::try_from(count).unwrap_or(i32::MAX);
     for (_, _, outline, d) in zones {
         priority = priority.saturating_sub(1);
+        let on = out
+            .board
+            .layers
+            .get(d.layer)
+            .map_or("", |l| l.name.as_str());
+        let refill = refill_words(&d.net, on, d.width);
+        note(
+            out.board
+                .zone_settings
+                .notes
+                .entry(out.board.pours.len())
+                .or_default(),
+            Severity::Info,
+            refill,
+        );
         out.board.pours.push(Pour {
             outline,
             layers: BTreeSet::from([d.layer]),
@@ -2096,6 +2107,16 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
             priority: Some(priority),
         });
     }
+}
+
+/// What a refill does to the zones of one net on one layer. `scripts/kicad_acceptance.py` finds
+/// the note by the words about KiCad.
+fn refill_words(net: &str, layer: &str, width: f64) -> String {
+    format!(
+        "The copper zone(s) of net {} on {} take the polygon's edge width, {width:.3} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the saved fill keeps it",
+        printable(net),
+        printable(layer)
+    )
 }
 
 /// The area of the box around a shape, to order outlines by size.

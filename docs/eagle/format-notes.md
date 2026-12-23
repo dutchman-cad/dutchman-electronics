@@ -547,7 +547,9 @@ custom rules file written beside the board (see
 [Zones that are filled again](../neutral-format/kicad-writer.md#zones-that-are-filled-again)).
 It still leaves out copper narrower than the minimum width, which our fill keeps: our fill is the
 polygon less its obstacles, with no least width. None of our test boards shows what Fusion does with
-such a neck, so we keep both and the zones' note says so.
+such a neck, so we keep both and say so: one note for each net and layer, with the width, and with
+the path of each zone in the `--notes` file. The note names every zone that a refill may change this
+way; it does not work out which of them have such a neck.
 
 ### Thermal and hatch evidence audit
 

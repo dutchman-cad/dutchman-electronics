@@ -98,6 +98,22 @@ fn the_measured_pour_is_listed_with_its_outer_edge() {
         .pour_notes
         .iter()
         .any(|n| n.message.contains("thermal reliefs")));
+    // The note is of this pour, with its net, layer, and width. The words about KiCad are those
+    // that `REFILL_NOTE` of scripts/kicad_acceptance.py looks for.
+    let notes: Vec<_> = out.board.zone_settings.notes.iter().collect();
+    let [(0, notes)] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
+    let [note] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
+    for words in [
+        "net GND on Top",
+        "0.200 mm",
+        "KiCad leaves out copper narrower than that when it fills them again",
+    ] {
+        assert!(note.message.contains(words), "{words}: {}", note.message);
+    }
 }
 
 #[test]
@@ -108,6 +124,7 @@ fn a_mapping_keeps_the_pour_only_while_the_copper_stays() {
     let away = LayerMap::parse("Bottom=silkscreen-bottom").unwrap();
     let out = Eagle.read_mapped(F06, &away).unwrap();
     assert!(out.board.pours.is_empty());
+    assert!(out.board.zone_settings.notes.is_empty());
     assert!(said(&out, "a layer mapping changes the copper"));
 }
 

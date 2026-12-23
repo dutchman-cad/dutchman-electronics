@@ -3,7 +3,7 @@
 //!
 //! The fill is current because it is the copper that the source file holds, the copper that the
 //! source program shows and plots from that file.
-use super::{copper, pour_order, region};
+use super::{copper, pour_order, reader_note, region};
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, Note, Stage, WorkMeter};
 use dutchman_board_model as n;
@@ -179,6 +179,25 @@ impl<'a> Zones<'a> {
             );
         }
     }
+}
+
+/// The reader's notes about single pours, each with the path of its zone. They go in after the
+/// document is repaired: a pour that is no zone of it has nothing to fill again.
+pub(crate) fn notes(board: &b::Board, doc: &mut n::Document) {
+    let Some(out) = doc.boards.get("board") else {
+        return;
+    };
+    let named: Vec<Note> = (board.zone_settings.notes.iter())
+        .map(|(&k, notes)| (zone_id(k), notes))
+        .filter(|(id, _)| out.zones.contains_key(id))
+        .flat_map(|(id, notes)| {
+            let path = format!("/boards/board/zones/{id}");
+            notes
+                .iter()
+                .map(move |note| reader_note(note).with_path(path.clone()))
+        })
+        .collect();
+    doc.notes.extend(named);
 }
 
 /// Says which priorities were worked out, and which pairs have none.

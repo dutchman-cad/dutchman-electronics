@@ -259,6 +259,34 @@ class CompareTests(unittest.TestCase):
         points = check.neutral_points('b', data or board())
         return check.compare_nets(points, records, losses(*paths)).result()
 
+    def test_a_via_on_copper_of_another_net_needs_the_note_of_the_short(self):
+        data = board()
+        records = [record('GND', 'VIA', '', 10, 20), record('GND', 'R1', '2', 30, 21)]
+        points = check.neutral_points('b', data)
+        words = 'Nets GND and sig touch on Top at (10.000, 20.000) mm in the source file itself'
+
+        def compare(*paths, message=words, found=records):
+            notes = [{'message': message, 'paths': list(paths)}]
+            return check.compare_nets(points, found, check.Losses(notes),
+                                      check.short_nets('b', data, notes)).result()
+
+        noted = compare(self.VIA, self.PAD)
+        self.assertEqual((noted['result'], noted['wrong']), ('noted', []))
+        self.assertIn('via v at (10, 20): net GND, expected SIG', noted['noted'][0])
+        # Without the note, with the via not named, or with no copper of the other net named.
+        for paths in [(), (self.PAD,), (self.VIA,)]:
+            self.assertEqual(compare(*paths)['result'], 'wrong', paths)
+        self.assertEqual(compare(self.VIA, self.PAD, message='other')['result'], 'wrong')
+        # A third net is no part of the short, and neither is a via without a net.
+        for net in ('OTHER', None):
+            found = [record(net, 'VIA', '', 10, 20), records[1]]
+            self.assertEqual(compare(self.VIA, self.PAD, found=found)['result'], 'wrong', net)
+        # We never saw KiCad give a pad another net.
+        found = [record('SIG', 'VIA', '', 10, 20), record('SIG', 'R1', '2', 30, 21)]
+        self.assertEqual(compare(self.VIA, self.PAD, found=found)['result'], 'wrong')
+        # The note covers no other difference: the via is missing.
+        self.assertEqual(compare(self.VIA, self.PAD, found=records[1:])['result'], 'wrong')
+
     def drills(self, holes, *paths):
         expected = check.neutral_holes('b', board())
         return check.compare_drills(expected, holes, losses(*paths)).result()
@@ -619,13 +647,15 @@ class CompareTests(unittest.TestCase):
                 f'(pts (xy 0 0) (xy {width} 0) (xy {width} 10) (xy 0 10)))))')
 
         def compare(again, finer):
-            return check.compare_refill(filled(10), again, lambda: finer).result()
+            return check.compare_refill(filled(10), again, lambda: finer,
+                                        named={('F.Cu', 'GND'): ['z']}).result()
 
         # The copper that a refill loses is back with a finer width and arc: a note.
         noted = compare(filled(9), filled(9.999))
         self.assertEqual((noted['result'], noted['wrong']), ('noted', []))
         self.assertIn('90.000 mm2 in 1 piece(s), saved 100.000', noted['noted'][0])
         self.assertIn('minimum width', noted['noted'][0])
+        self.assertTrue(noted['noted'][0].endswith('a note names z'))
         # Copper that stays lost, or a probe with copper to spare, has another cause.
         self.assertEqual(compare(filled(9), filled(9.5))['result'], 'wrong')
         self.assertEqual(compare(filled(9), filled(11))['result'], 'wrong')
@@ -645,6 +675,56 @@ class CompareTests(unittest.TestCase):
         # Nothing differs, so nothing is asked.
         same = check.compare_refill(filled(10), filled(10), unasked).result()
         self.assertEqual(same['result'], 'right')
+
+    def test_a_refill_needs_a_note_that_names_the_zones(self):
+        def filled(width):
+            return check.parse_board(
+                f'(kicad_pcb (zone (net "GND") (layer "F.Cu") (filled_polygon (layer "F.Cu") '
+                f'(pts (xy 0 0) (xy {width} 0) (xy {width} 10) (xy 0 10)))))')
+
+        def zone(net, layer, **more):
+            return {'net': {'state': 'net', 'id': net}, 'layers': [layer], 'fill': {}, **more}
+
+        data = board()
+        data['zones'] = {'z': zone('n2', 'top')}
+        words = ('The copper zone(s) of net GND on Top take the polygon\'s edge width, 0.300 mm, '
+                 f'as minimum width; {check.REFILL_NOTE}, and the saved fill keeps it')
+
+        def note(*zones):
+            return {'message': words, 'paths': [f'/boards/b/zones/{zone}' for zone in zones]}
+
+        def compare(*notes, again=9, opened=frozenset()):
+            return check.compare_refill(
+                filled(10), filled(again), lambda: filled(10), None,
+                check.refill_zones('b', data, notes), lambda: opened).result()
+
+        # Named: less copper, at places too narrow for the minimum width.
+        named = compare(note('z'))
+        self.assertEqual((named['result'], named['wrong']), ('noted', []))
+        self.assertIn('GND on F.Cu', named['noted'][0])
+        # Without the note, with one on another zone, or with one that names no zone.
+        for notes in [(), (note('other'),), (note(),), ({**note('z'), 'message': 'other'},)]:
+            unnamed = compare(*notes)
+            self.assertEqual((unnamed['result'], unnamed['noted']), ('wrong', []))
+            self.assertIn('no note names this area', unnamed['wrong'][0])
+        # Disconnected: the note explains no connection that a refill loses.
+        cut = compare(note('z'), opened={'GND'})
+        self.assertEqual((cut['result'], cut['noted']), ('wrong', []))
+        self.assertIn('loses a connection', cut['wrong'][0])
+        self.assertEqual(compare(note('z'), opened={'sig'})['result'], 'noted')
+        # The note explains no copper that a refill adds.
+        self.assertEqual(compare(note('z'), again=11)['result'], 'wrong')
+        # Every filled zone of the net on the layer needs its name.
+        data['zones'].update(y=zone('n2', 'top'), x=zone('n2', 'bottom'), w=zone('n1', 'top'))
+        self.assertEqual(compare(note('z'))['result'], 'wrong')
+        self.assertEqual(compare(note('z'), note('y'))['result'], 'noted')
+        # The note covers no other difference of the zone.
+        self.assertEqual(check.Losses([note('z')]).paths, set())
+
+    def test_the_nets_that_a_refill_opens(self):
+        self.assertEqual(check.opened_nets({'nets': {'a': 1, 'b': 2}},
+                                           {'nets': {'a': 1, 'b': 3, 'c': 1, 'd': 0}}),
+                         {'b', 'c'})
 
     def test_probe_files(self):
         text = '(kicad_pcb (zone (connect_pads yes (clearance 0.2)) (min_thickness 0.254)))'

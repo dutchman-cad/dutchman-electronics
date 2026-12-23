@@ -917,6 +917,7 @@ fn read_with_map(
         if before != out.board.copper && !out.board.pours.is_empty() {
             let lost = std::mem::take(&mut out.board.pours).len();
             out.board.pour_notes.clear();
+            out.board.zone_settings.notes.clear();
             note(
                 &mut out.notes,
                 Severity::Info,

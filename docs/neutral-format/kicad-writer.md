@@ -562,9 +562,10 @@ Keeping small islands is not a cause: the zones already say which to keep
 
 We write neither a smaller minimum width than the source states nor a `max_error`, which no source
 states. [The acceptance check](kicad-acceptance.md) takes a difference as `noted` for this reason
-only: the refill adds no copper, and a second refill with the minimum width and `max_error` at
-0.001 mm has the saved area within the same 0.1 percent. Lost connections are a column of their
-own and stay `wrong`.
+only: the refill adds no copper, a second refill with the minimum width and `max_error` at
+0.001 mm has the saved area within the same 0.1 percent, a note of the reader names every filled
+zone of that net on that layer, and the net loses no connection. Lost connections are a column of
+their own too, and stay `wrong` there.
 
 Some differences stay `wrong`, because neither setting explains them. Among them:
 

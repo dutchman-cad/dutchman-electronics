@@ -5,7 +5,7 @@
 use board_model as b;
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model as n;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn group_id(group: usize) -> n::Id {
     format!("group-{group:05}")
@@ -156,4 +156,63 @@ fn objects(out: &n::Board, item: b::MarkedItem) -> Vec<n::ObjectRef> {
         })
         .map(|(kind, id)| n::ObjectRef { kind, id })
         .collect()
+}
+
+/// Where the copper of the reader's board is in the document.
+pub struct CopperPaths<'a> {
+    out: Option<&'a n::Board>,
+    /// The component that holds each pad, by the pad's ID.
+    pads: BTreeMap<&'a str, &'a str>,
+    /// The pour that each item of copper fills.
+    pours: BTreeMap<usize, usize>,
+}
+
+impl<'a> CopperPaths<'a> {
+    /// `doc` is the document made from `board`.
+    pub fn new(board: &b::Board, doc: &'a n::Document) -> CopperPaths<'a> {
+        let out = doc.boards.get("board");
+        CopperPaths {
+            out,
+            pads: (out.into_iter())
+                .flat_map(|out| &out.components)
+                .flat_map(|(id, part)| {
+                    part.pad_nets
+                        .keys()
+                        .map(move |pad| (pad.as_str(), id.as_str()))
+                })
+                .collect(),
+            pours: (board.pours.iter().enumerate())
+                .flat_map(|(k, pour)| pour.copper.iter().map(move |&i| (i, k)))
+                .collect(),
+        }
+    }
+
+    /// The path of the object that holds this copper, or `None` when no object of the document
+    /// does.
+    pub fn of(&self, item: b::MarkedItem) -> Option<String> {
+        let out = self.out?;
+        if let b::MarkedItem::Copper(i) = item {
+            let pad = format!("pad-{i}");
+            if let Some(part) = self.pads.get(pad.as_str()) {
+                return Some(format!("/boards/board/components/{part}/pads/{pad}"));
+            }
+        }
+        let own = objects(out, item).into_iter().next();
+        let object = own.or_else(|| match item {
+            b::MarkedItem::Copper(i) => {
+                let pour = b::MarkedItem::Pour(*self.pours.get(&i)?);
+                objects(out, pour).into_iter().next()
+            }
+            _ => None,
+        })?;
+        let family = match object.kind {
+            n::ObjectKind::Route => "routes",
+            n::ObjectKind::Via => "vias",
+            n::ObjectKind::CopperRegion => "copper_regions",
+            n::ObjectKind::Graphic => "graphics",
+            n::ObjectKind::Zone => "zones",
+            _ => return None,
+        };
+        Some(format!("/boards/board/{family}/{}", object.id))
+    }
 }
