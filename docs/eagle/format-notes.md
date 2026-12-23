@@ -397,11 +397,17 @@ Attribute handling and the limits of this reconstruction:
   islands without a same-net copper intersection only for explicit
   `orphans="no"`. These policies are covered by synthetic XML tests; the
   existing Fusion boards do not independently measure either attribute.
-  Equal ranks retain their boundaries; no tie-breaking clearance is invented.
-  A Warning names each pair of polygons of one rank and different nets whose fills
-  overlap, which shorts the two nets, or come closer than the clearance that one of
-  them states, and says whether their outlines overlap. None of our test boards shows
-  which of the two Fusion lets give way.
+  Equal ranks retain their boundaries; no tie-breaking order is invented.
+  Where the fills of two such polygons overlap or touch, the copper would short the two
+  nets, so each fill loses everything within the larger of the two clearances of the
+  other, both measured before either is cut. Neither gives way to the other. A Warning
+  names the nets, the layer, the place, the gap, and the copper taken out, and asks to
+  check the place before making the board. Where the gap cuts a net's tracks, vias, or
+  pads apart, a second Warning names the net and a place. An island that the cut leaves
+  without a connection is dropped when the polygon says `orphans="no"`. Such polygons are
+  fixed copper, not zones, as their outlines meet, so a refill in KiCad does not change
+  them. Fills that only come closer than the clearance keep their copper, with a Warning.
+  None of our test boards shows which of the two Fusion lets give way.
 
 These are reconstruction policies with the observations identified above,
 not a claim of complete Eagle rule-engine equivalence. No installation DTD,

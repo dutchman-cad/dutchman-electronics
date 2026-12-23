@@ -219,13 +219,6 @@ fn fills_of_two_nets_with_one_rank_that_come_too_close_are_noted() {
     assert_eq!(count(&out, "do not overlap in the source file"), 1);
     assert_eq!(count(&out, "Polygon nets A and B on layer 1"), 1);
     assert_eq!(count(&out, "shorts"), 0);
-    // Outlines that overlap give copper of two nets in one place.
-    let out = neighbors(9.0, "1");
-    assert_eq!(count(&out, "their copper overlaps, which shorts them"), 1);
-    assert_eq!(
-        count(&out, "and their outlines overlap in the source file"),
-        1
-    );
     // Far enough, or with ranks that say which gives way, there is nothing to say.
     for out in [neighbors(10.8, "1"), neighbors(10.6, "2")] {
         assert_eq!(
@@ -235,4 +228,160 @@ fn fills_of_two_nets_with_one_rank_that_come_too_close_are_noted() {
             out.notes
         );
     }
+}
+
+/// A rectangle polygon of rank 1 with a pen of 0.2 mm.
+fn rectangle(low: (f64, f64), high: (f64, f64), isolate: f64) -> String {
+    let ((x0, y0), (x1, y1)) = (low, high);
+    format!(
+        r#"<polygon layer="1" width="0.2" isolate="{isolate}" rank="1"><vertex x="{x0}" y="{y0}"/><vertex x="{x1}" y="{y0}"/><vertex x="{x1}" y="{y1}"/><vertex x="{x0}" y="{y1}"/></polygon>"#
+    )
+}
+
+fn via(x: f64, y: f64) -> String {
+    format!(r#"<via x="{x}" y="{y}" extent="1-16" drill="0.3" diameter="0.6"/>"#)
+}
+
+/// The outlines of the filled copper of a net.
+fn copper_of<'a>(out: &'a ReadOutcome, net: &str) -> Vec<&'a Contour> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Region {
+                contour, net: of, ..
+            } if of.as_deref() == Some(net) => Some(contour),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The ends of the straight edges of a contour.
+fn edges(contour: &Contour) -> Vec<((f64, f64), (f64, f64))> {
+    contour
+        .segments
+        .iter()
+        .map(|segment| match *segment {
+            Segment::Line { from, to } => ((from.x, from.y), (to.x, to.y)),
+            _ => panic!("{segment:?}"),
+        })
+        .collect()
+}
+
+fn off(p: (f64, f64), (a, b): ((f64, f64), (f64, f64))) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx * dx + dy * dy;
+    let along = if length > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.0 - a.0 - along * dx).hypot(p.1 - a.1 - along * dy)
+}
+
+/// Whether a point lies inside a contour.
+fn holds(contour: &Contour, p: (f64, f64)) -> bool {
+    edges(contour)
+        .iter()
+        .filter(|((ax, ay), (bx, by))| {
+            (*ay > p.1) != (*by > p.1) && p.0 < ax + (p.1 - ay) * (bx - ax) / (by - ay)
+        })
+        .count()
+        % 2
+        == 1
+}
+
+/// The least distance between the copper of two nets, zero where one lies in the other. The
+/// copper of these boards has no holes.
+fn gap(out: &ReadOutcome, a: &str, b: &str) -> f64 {
+    let mut least = f64::INFINITY;
+    for one in copper_of(out, a) {
+        for other in copper_of(out, b) {
+            for first in edges(one) {
+                if holds(other, first.0) {
+                    return 0.0;
+                }
+                for second in edges(other) {
+                    if holds(one, second.0) {
+                        return 0.0;
+                    }
+                    // Edges that cross would put a corner of one inside the other here.
+                    least = least.min(off(first.0, second)).min(off(second.0, first));
+                }
+            }
+        }
+    }
+    least
+}
+
+fn warned(out: &ReadOutcome, words: &str) -> usize {
+    out.notes
+        .iter()
+        .filter(|n| n.message.contains(words))
+        .count()
+}
+
+const GAP_LEFT: &str = "these two areas overlap in the source file. We left a gap of at least";
+
+#[test]
+fn fills_of_one_rank_that_overlap_keep_the_clearance_apart() {
+    let a = rectangle((0.0, 0.0), (10.0, 10.0), 0.5);
+    let b = rectangle((9.0, 0.0), (19.0, 10.0), 0.3);
+    let (via_a, via_b) = (via(2.0, 5.0), via(17.0, 5.0));
+    let out = board(&format!(
+        r#"<signal name="A">{a}{via_a}</signal><signal name="B">{b}{via_b}</signal>"#
+    ));
+    assert!(!copper_of(&out, "A").is_empty() && !copper_of(&out, "B").is_empty());
+    let apart = gap(&out, "A", "B");
+    // Each pen reaches 0.1 mm past its outline, so the fills shared 8.9 to 10.1. Each loses what
+    // is within 0.5 mm of the other: A ends at 8.4 and B starts at 10.6.
+    assert!((apart - 2.2).abs() < 0.02, "{apart}");
+    assert_eq!(warned(&out, GAP_LEFT), 1, "{:?}", out.notes);
+    assert_eq!(
+        warned(&out, "a gap of at least 0.5 mm between them near (9.500, "),
+        1,
+        "{:?}",
+        out.notes
+    );
+    assert_eq!(warned(&out, "cuts off"), 0, "{:?}", out.notes);
+}
+
+#[test]
+fn a_gap_that_cuts_a_net_apart_names_the_net_and_the_place() {
+    // B crosses the middle of A, between two vias of A.
+    let a = rectangle((0.0, 0.0), (20.0, 4.0), 0.5);
+    let b = rectangle((9.0, -3.0), (11.0, 7.0), 0.5);
+    let (left, right) = (via(2.0, 2.0), via(18.0, 2.0));
+    let out = board(&format!(
+        r#"<signal name="A">{a}{left}{right}</signal><signal name="B">{b}</signal>"#
+    ));
+    assert_eq!(
+        warned(&out, "Polygon net A: the gap cuts off 1 part(s)"),
+        1,
+        "{:?}",
+        out.notes
+    );
+    assert_eq!(
+        warned(&out, ", 2.000) mm; connect them"),
+        1,
+        "{:?}",
+        out.notes
+    );
+    assert!(gap(&out, "A", "B") >= 0.5);
+}
+
+#[test]
+fn three_pours_in_one_place_all_keep_apart() {
+    let a = rectangle((0.0, 0.0), (10.0, 10.0), 0.5);
+    let b = rectangle((8.0, 0.0), (18.0, 10.0), 0.5);
+    let c = rectangle((4.0, 8.0), (14.0, 18.0), 0.5);
+    let out = board(&format!(
+        r#"<signal name="A">{a}</signal><signal name="B">{b}</signal><signal name="C">{c}</signal>"#
+    ));
+    for (one, other) in [("A", "B"), ("A", "C"), ("B", "C")] {
+        let apart = gap(&out, one, other);
+        assert!(apart >= 0.5, "{one} {other}: {apart}");
+    }
+    assert_eq!(warned(&out, GAP_LEFT), 3, "{:?}", out.notes);
+    assert!(out.board.pours.is_empty(), "{:?}", out.board.pours);
 }
