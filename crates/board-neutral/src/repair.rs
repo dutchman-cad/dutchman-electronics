@@ -265,6 +265,7 @@ fn mend(
     let mut repair = Repair {
         crossing: BTreeSet::new(),
         empty: BTreeSet::new(),
+        outside: BTreeSet::new(),
         outline: matches!(object, Object::Outline(_)),
         added: match object {
             Object::Graphic(_) => "the drawing is filled there",
@@ -281,12 +282,17 @@ fn mend(
         match finding.code.as_str() {
             CROSSES => repair.crossing.insert(finding.path.clone()),
             "region.winding" | "path.empty" => repair.empty.insert(finding.path.clone()),
-            // A crossing contour can be the reason; the next validation tells.
-            "region.hole_outside" => false,
+            // A cutout of the board outside its outline cuts nothing. In any other object a
+            // crossing contour can be the reason; the next validation tells.
+            "region.hole_outside" => repair.outline && repair.outside.insert(finding.path.clone()),
             _ => return Ok(Err(None)),
         };
     }
-    if repair.crossing.is_empty() && repair.empty.is_empty() {
+    // A crossing outline can be why a cutout seems to be outside it, so that comes first.
+    if !repair.crossing.is_empty() {
+        repair.outside.clear();
+    }
+    if repair.crossing.is_empty() && repair.empty.is_empty() && repair.outside.is_empty() {
         return Ok(Err(None));
     }
     let Some(board) = doc.boards.get_mut("board") else {
@@ -325,6 +331,8 @@ struct Repair<'a> {
     crossing: BTreeSet<String>,
     /// Paths of contours without an area.
     empty: BTreeSet<String>,
+    /// Paths of cutouts of the board that lie wholly outside its outline.
+    outside: BTreeSet<String>,
     /// The board outline stays one contour, and no cutout of it is left out unless it cuts
     /// nothing.
     outline: bool,
@@ -521,6 +529,17 @@ impl Repair<'_> {
                     Ok(cut) => holes.extend(cut),
                     Err(stuck) => return Ok(Err(stuck)),
                 }
+            } else if self.outside.contains(path.as_str()) {
+                let place = self
+                    .sampled(hole)?
+                    .first()
+                    .map(|p| b::Point { x: p.x, y: p.y });
+                let message = format!(
+                    "A cutout{} lies wholly outside the board outline, so it cuts nothing and \
+                     was left out.",
+                    near(place)
+                );
+                self.left_out(&path, message);
             } else if self.empty.contains(path.as_str()) {
                 let message = "This hole encloses nothing, so it was left out. It cut nothing.";
                 self.left_out(&path, message.to_string());

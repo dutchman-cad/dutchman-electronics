@@ -507,6 +507,28 @@ fn a_step_back_of_rounding_in_the_outline_is_repaired() {
 }
 
 #[test]
+fn a_cutout_outside_the_board_is_left_out() {
+    // A 20 mm by 10 mm board, one 1 mm square cutout to its right and one inside it.
+    let mut source = board(Vec::new());
+    source.outline.cutouts = vec![
+        rectangle(30.0, 2.0, 31.0, 3.0),
+        rectangle(4.0, 4.0, 5.0, 5.0),
+    ];
+    let doc = converted(&source);
+    let (outer, holes) = areas(&doc.boards["board"].boundary[0]);
+    near(outer, 200.0);
+    assert_eq!(holes.len(), 1);
+    near(holes[0], 1.0);
+    let path = "/boards/board/boundary/0/holes/0";
+    says(
+        &doc,
+        path,
+        DROPPED,
+        &["outside the board outline", "cuts nothing"],
+    );
+}
+
+#[test]
 fn an_outline_that_is_not_certain_refuses_and_says_where_it_crosses() {
     let mut hourglass = board(Vec::new());
     hourglass.outline.outer = polygon(&[(0.0, 0.0), (20.0, 10.0), (20.0, 0.0), (0.0, 10.0)]);

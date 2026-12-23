@@ -304,6 +304,9 @@ and the note says that copper was added there.
 The board outline must stay one contour. When it does not, or when a cutout is not certain, we
 refuse the board, and the message says where the crossing is, in millimeters.
 
+A cutout that lies wholly outside the outline cuts nothing. We leave it out, with a note. A part
+that waits beside the board can bring such a cutout with it.
+
 `crates/board-neutral/tests/bad_objects.rs` builds a small board in code for each of these cases.
 None of our test boards from a design program has such an object.
 

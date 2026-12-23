@@ -22,6 +22,7 @@ mod flex;
 mod fonts;
 mod keepouts;
 mod layer_number;
+mod legacy_stack;
 mod mask;
 mod models;
 mod planes;

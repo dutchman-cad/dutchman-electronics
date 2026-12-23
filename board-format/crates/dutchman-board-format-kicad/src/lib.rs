@@ -16,6 +16,7 @@ mod models;
 mod pad_shapes;
 mod project;
 mod sizes;
+mod track_ends;
 mod unused_layers;
 pub use models::{ModelFile, MODEL_FOLDER};
 pub use project::{
@@ -191,15 +192,26 @@ fn point(p: Point) -> String {
     )
 }
 fn curve(c: &CurveUse) -> Option<Vec<String>> {
+    curve_with_ends(c, &mut |a, b| (a, b))
+}
+
+/// `curve`, with the ends of each line and arc as `ends` gives them.
+fn curve_with_ends(
+    c: &CurveUse,
+    ends: &mut dyn FnMut(Point, Point) -> (Point, Point),
+) -> Option<Vec<String>> {
     let (a, b) = c.effective_interval()?;
     let start = c.curve.point_at(a)?;
     let end = c.curve.point_at(b)?;
     match &c.curve {
-        Curve::Line { .. } => Some(vec![format!(
-            "(gr_line (start {}) (end {})",
-            point(start),
-            point(end)
-        )]),
+        Curve::Line { .. } => {
+            let (start, end) = ends(start, end);
+            Some(vec![format!(
+                "(gr_line (start {}) (end {})",
+                point(start),
+                point(end)
+            )])
+        }
         Curve::Circle { center, radius } if c.interval.is_none() => Some(vec![format!(
             "(gr_circle (center {}) (end {})",
             point(*center),
@@ -216,11 +228,12 @@ fn curve(c: &CurveUse) -> Option<Vec<String>> {
             for i in 0..parts {
                 let t = a + (b - a) * f64::from(i) / f64::from(parts);
                 let u = a + (b - a) * f64::from(i + 1) / f64::from(parts);
+                let (start, end) = ends(c.curve.point_at(t)?, c.curve.point_at(u)?);
                 out.push(format!(
                     "(gr_arc (start {}) (mid {}) (end {})",
-                    point(c.curve.point_at(t)?),
+                    point(start),
                     point(c.curve.point_at((t + u) / 2.0)?),
-                    point(c.curve.point_at(u)?)
+                    point(end)
                 ));
             }
             Some(out)
@@ -517,6 +530,7 @@ fn routes(
     use dutchman_board_model::{LayerKind, Side, Width};
     // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
     // refuses a file with a `net` line of its own.
+    let mut met = std::collections::BTreeMap::<(String, String), track_ends::TrackEnds>::new();
     for (id, route) in &board.routes {
         growth.report(notes)?;
         let field = format!("{path}/routes/{id}");
@@ -539,13 +553,22 @@ fn routes(
         };
         let mut geometry = Vec::new();
         let mut supported = true;
+        // The token also tells which net the track is on; notes about it come below.
+        let key = (name.clone(), format!("{:?}", route.net));
+        let met = met.entry(key).or_default();
+        let mut moved = false;
+        let mut ends = |a: Point, b: Point| {
+            let (c, d) = met.piece(a, b);
+            moved |= c != a || d != b;
+            (c, d)
+        };
         for c in &route.path {
             // Full circles use two exact arcs rather than a drawing circle.
             let mut c = c.clone();
             if matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
                 c.interval = Some([0.0, 1.0]);
             }
-            match curve(&c) {
+            match curve_with_ends(&c, &mut ends) {
                 Some(parts) => geometry.extend(parts),
                 None => supported = false,
             }
@@ -558,6 +581,15 @@ fn routes(
             dropped(notes, &field);
             continue;
         };
+        if moved {
+            let message = "KiCad joins two tracks only where their ends are the same point, so \
+                           an end less than 0.001 mm from another of its net is written there";
+            let mut note = Note::new("geometry.approximated", Stage::Encode, message)
+                .with_path(format!("{field}/path"));
+            note.method = Some("Joined track ends".into());
+            note.error_bound = Some(0.001);
+            notes.push(note);
+        }
         growth.sizes.track(*width);
         for part in geometry {
             let part = part

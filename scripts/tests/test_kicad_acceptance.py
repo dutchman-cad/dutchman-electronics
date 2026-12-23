@@ -1013,6 +1013,28 @@ class ObjectTests(unittest.TestCase):
                                  '/boards/b/graphics/a2', '/boards/b/graphics/l',
                                  '/boards/b/graphics/l2').startswith('noted'))
 
+    def test_an_area_that_its_hole_cuts_apart(self):
+        def ring(*corners):
+            return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+        # A square of 4 mm whose hole reaches from its bottom edge to its top edge.
+        region = {'outer': ring((0, 0), (4, 0), (4, 4), (0, 4)),
+                  'holes': [ring((1, 0), (1, 4), (3, 4), (3, 0))]}
+        data = {**board(), 'graphics': {'a': {'layer': 'mask', 'filled': True,
+                                              'geometry': {'type': 'area', 'region': region}}}}
+
+        def piece(x0, x1):
+            return (f'(gr_poly (pts (xy {x0} 0) (xy {x1} 0) (xy {x1} -4) (xy {x0} -4)) '
+                    f'(stroke (width 0)) (fill yes) (layer "F.Mask"))')
+
+        def drawings(*pieces):
+            return check.compare_drawings(
+                check.neutral_drawings('b', data),
+                check.file_drawings(parsed(''.join(pieces))), losses()).result()['text']
+        self.assertEqual(drawings(piece(0, 1), piece(3, 4)), 'right')
+        for wrong in [(piece(0, 1),), (piece(0, 1), piece(2.9, 4))]:
+            with self.subTest(wrong=wrong):
+                self.assertIn('drawing a on F.Mask at (0, 0) is missing', drawings(*wrong))
+
     def test_texts_and_drawings_of_a_part(self):
         data = board()
         part, item = next(iter(data['components'].items()))
@@ -1164,6 +1186,16 @@ class OpeningTests(unittest.TestCase):
         cell = self.cells(unknown, self.PAD_FLASH + self.via(0.8), self.PAD_FLASH)
         self.assertEqual(cell['text'],
                          'wrong: via v on F.Mask at (10, 20): the margin is unknown')
+
+    def test_two_openings_of_one_filled_drawing_are_not_extra(self):
+        front = ['%ADD10O,2.200000X4.200000*%', 'D10*', 'X5000000Y5000000D03*',
+                 'X5000000Y5000000D03*']
+        plotted = {'F.Mask': check.parse_gerber(gerber(*front))}
+        bounds = plotted['F.Mask'][0]['bounds']
+        drawing = mock.Mock(bounds=mock.Mock(return_value=bounds))
+        cell = check.compare_openings([], [], plotted, check.Cell(), [('F.Mask', drawing)],
+                                      set(), losses()).result()
+        self.assertNotIn('extra', cell['text'])
 
     def test_a_margin_rounds_the_corners_of_a_rectangle(self):
         data = self.data(margin=None)
