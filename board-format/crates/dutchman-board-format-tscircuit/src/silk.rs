@@ -603,7 +603,7 @@ fn cut(
                     from + step * f64::from(n + 1)
                 };
                 let middle = (bottom + top) / 2.0;
-                while let Some(side) = waiting.next_if(|side| side.0.y < middle) {
+                while let Some(side) = waiting.next_if(|side| side.0.y <= middle) {
                     active.push(side);
                 }
                 active.retain(|side| side.1.y > middle);
