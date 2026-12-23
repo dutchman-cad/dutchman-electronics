@@ -1454,3 +1454,67 @@ fn a_display_value_is_the_value_before_a_typed_display_field() {
     assert_eq!(read("simple_resistor", both), "10k 1%");
     assert_eq!(read("simple_chip", r#","display_resistance":"10k""#), "");
 }
+
+/// The outline is drawn as the rectangle of the board's size only when the file says nothing
+/// else, or with a note.
+#[test]
+fn an_outline_that_cannot_be_read_is_named() {
+    let read = |outline: &str| {
+        read_json(&format!(
+            r#"[{{"type":"pcb_board","width":40,"height":40,"num_layers":2{outline}}}]"#
+        ))
+    };
+    for outline in [
+        r#","outline":[{"x":-20,"y":-20},{"x":20,"y":"oops"},{"x":20,"y":20},{"x":-20,"y":20}]"#,
+        r#","outline":[{"x":-20,"y":-20},{"x":20,"y":-20}]"#,
+        r#","outline":"L""#,
+    ] {
+        let o = read(outline);
+        assert_eq!(corners(&o.board.outline.outer).len(), 4);
+        assert!(has_note(&o, "1 board outline(s) omitted"), "{outline}");
+    }
+    for outline in ["", r#","outline":null"#, r#","outline":[]"#] {
+        assert!(!has_note(&read(outline), "board outline(s)"), "{outline}");
+    }
+}
+
+/// Each route loses a track: at a via to a layer that the board does not have, and at a pad
+/// that it passes through on such a layer or on another one than the track.
+#[test]
+fn tracks_lost_at_a_missing_layer_are_named() {
+    let layer_of = |name: Option<&str>| ["top", "bottom"].iter().position(|l| Some(*l) == name);
+    let read = |points: &str| {
+        let e: Value = serde_json::from_str(&format!(r#"{{"route":[{points}]}}"#)).unwrap();
+        traces(&e, &Value::Null, &layer_of).unwrap()
+    };
+    let start = r#"{"route_type":"wire","x":0,"y":0,"width":0.2,"layer":"top"}"#;
+    let via = |to: &str| {
+        format!(r#"{{"route_type":"via","x":5,"y":0,"from_layer":"top","to_layer":"{to}"}}"#)
+    };
+    let end = r#"{"route_type":"wire","x":10,"y":0,"width":0.2,"layer":"bottom"}"#;
+    let pad = |from: &str, to: &str| {
+        format!(
+            r#"{{"route_type":"through_pad","start":{{"x":5,"y":0}},"end":{{"x":6,"y":0}},"width":0.2,"start_layer":"{from}","end_layer":"{to}"}}"#
+        )
+    };
+    let whole = read(&format!("{start},{},{end}", via("bottom")));
+    assert_eq!((whole.tracks.len(), whole.lost.len()), (2, 0));
+    let cut = read(&format!("{start},{},{end}", via("inner9")));
+    assert_eq!(cut.tracks.len(), 1);
+    assert_eq!(cut.lost.len(), 1);
+    assert!(cut.lost[0].contains("go on to no layer of the board"));
+    // At its end a route loses nothing.
+    assert!(read(&format!("{start},{}", via("inner9"))).lost.is_empty());
+
+    assert!(read(&format!("{start},{},{end}", pad("top", "bottom")))
+        .lost
+        .is_empty());
+    assert_eq!(
+        read(&format!("{start},{},{end}", pad("inner9", "bottom"))).lost,
+        [NO_LAYER]
+    );
+    assert_eq!(
+        read(&format!("{start},{},{end}", pad("bottom", "bottom"))).lost,
+        [NO_VIA]
+    );
+}

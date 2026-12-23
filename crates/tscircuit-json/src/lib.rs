@@ -592,7 +592,14 @@ impl Reader {
                 let width = length(board, "width");
                 let height = length(board, "height");
                 match (width, height) {
-                    (Some(w), Some(h)) if w > 0.0 && h > 0.0 => rect(center, w, h, 0.0, 0.0),
+                    (Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
+                        if given(board, "outline")
+                            .is_some_and(|v| v.as_array().is_none_or(|list| !list.is_empty()))
+                        {
+                            self.assume("board outline(s) omitted, with fewer than three points or a point that cannot be read: the board is drawn as the rectangle of its width and height");
+                        }
+                        rect(center, w, h, 0.0, 0.0)
+                    }
                     _ => {
                         return Err(ReadError::Invalid(
                             "the board has neither an outline nor a width and height".into(),
@@ -2452,6 +2459,12 @@ struct Route {
     lost: Vec<&'static str>,
 }
 
+/// What a route loses at a point whose layer the board does not have.
+const NO_LAYER: &str =
+    "trace route point(s) on no layer of the board: the tracks to and from them are omitted";
+/// What a route loses between points on two layers with no via between them.
+const NO_VIA: &str = "trace segment(s) that change layer without a via: omitted";
+
 /// A trace's route: wire points on one layer become tracks between them; via points become
 /// vias (tscircuit's default via size when the point gives none), and the route goes on from a
 /// via on its `to_layer`. A `through_pad` point runs from its `start` to its `end` through a
@@ -2488,7 +2501,7 @@ fn traces(
             .and_then(|v| v.as_str().or_else(|| text(v, "name")))
             .and_then(|n| layer_of(Some(n)))
     };
-    for p in route {
+    for (i, p) in route.iter().enumerate() {
         match text(p, "route_type") {
             Some("via") => {
                 let at = xy(p)?;
@@ -2513,15 +2526,28 @@ fn traces(
                     mask_expansion: [None, None],
                     layers: None,
                 });
-                previous = named(p, "to_layer").map(|l| (at, Some(l), width));
+                let to = named(p, "to_layer");
+                // The track after the via, unless the route ends or stays there.
+                let next = route
+                    .get(i.saturating_add(1))
+                    .and_then(|n| point(n, "start").or_else(|| xy(n)));
+                if to.is_none() && next.is_some_and(|n| n != at) {
+                    lost.push("trace route via(s) that go on to no layer of the board: the track after them is omitted");
+                }
+                previous = to.map(|l| (at, Some(l), width));
             }
             Some("through_pad") => {
                 let (start, end) = (point(p, "start")?, point(p, "end")?);
                 let (first, last) = (named(p, "start_layer"), named(p, "end_layer"));
                 let width = length(p, "width").unwrap_or(0.15);
+                if first.is_none() || last.is_none() {
+                    lost.push(NO_LAYER);
+                }
                 if let Some((from, layer, prev_width)) = previous {
                     if let (Some(l), true) = (layer, layer == first) {
                         run(from, start, l, prev_width);
+                    } else if layer.is_some() && first.is_some() && from != start {
+                        lost.push(NO_VIA);
                     }
                 }
                 if let (Some(l), true) = (first, first == last) {
@@ -2533,7 +2559,7 @@ fn traces(
                 let at = xy(p)?;
                 let layer = named(p, "layer");
                 if layer.is_none() {
-                    lost.push("trace route point(s) on no layer of the board: the tracks to and from them are omitted");
+                    lost.push(NO_LAYER);
                 }
                 let width = length(p, "width").unwrap_or(0.15);
                 if length(p, "end_width").is_some_and(|end| (end - width).abs() > 1e-9) {
@@ -2543,7 +2569,7 @@ fn traces(
                     if let (Some(l), true) = (layer, prev_layer == layer) {
                         run(from, at, l, prev_width);
                     } else if layer.is_some() && prev_layer.is_some() && from != at {
-                        lost.push("trace segment(s) that change layer without a via: omitted");
+                        lost.push(NO_VIA);
                     }
                 }
                 previous = Some((at, layer, width));
