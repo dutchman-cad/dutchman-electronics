@@ -294,6 +294,9 @@ const MAX_GLYPH_CONTOURS: usize = 64;
 /// The most points a glyph may have to be united: past it the glyph is not drawn, so a hostile
 /// glyph cannot make the union slow.
 const MAX_UNION_POINTS: usize = 5_000;
+/// The most crossings of a glyph's edges to be united. A letter drawn from overlapping parts has a
+/// few dozen; a hostile outline of 5,000 points can have millions, and the union takes minutes.
+const MAX_UNION_CROSSINGS: usize = 5_000;
 /// The most levels of composite glyphs inside composite glyphs a glyph may have. The font
 /// library follows these without a limit on how many components each level has, so the
 /// structure is checked before any glyph is outlined. This is harfbuzz/ttf-parser#220
@@ -327,8 +330,9 @@ pub struct Outlined {
     pub cut: usize,
     /// Glyphs left out because the budget was used up.
     pub over_budget: usize,
-    /// Glyphs left out because they are too complex (past [`MAX_GLYPH_POINTS`] or
-    /// [`MAX_GLYPH_CONTOURS`]), reach beyond the overlay limit or could not be built.
+    /// Glyphs left out because they are too complex (past [`MAX_GLYPH_POINTS`],
+    /// [`MAX_GLYPH_CONTOURS`], or [`MAX_UNION_CROSSINGS`]), reach beyond the overlay limit, or could
+    /// not be built.
     pub failed: usize,
 }
 
@@ -501,6 +505,33 @@ fn twice_area(ring: &[Coord]) -> f64 {
         .sum()
 }
 
+/// Whether the edges of these rings cross each other more than `most` times. Looks at each pair of
+/// edges once at most, so [`MAX_UNION_POINTS`] bounds the work.
+fn crosses_more_than(rings: &[Vec<Coord>], most: usize) -> bool {
+    let mut edges: Vec<(Coord, Coord)> = rings
+        .iter()
+        .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+        .map(|(&a, &b)| if a.x <= b.x { (a, b) } else { (b, a) })
+        .collect();
+    edges.sort_by(|p, q| p.0.x.total_cmp(&q.0.x));
+    let side = |p: Coord, q: Coord, r: Coord| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    let mut found = 0usize;
+    for (i, &(a, b)) in edges.iter().enumerate() {
+        for &(c, d) in edges.iter().skip(i.saturating_add(1)) {
+            if c.x > b.x {
+                break;
+            }
+            if side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0 {
+                found = found.saturating_add(1);
+                if found > most {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// One glyph's rings as filled areas, by the non-zero winding rule the font format uses: a point
 /// is inside when the rings wind round it a net number of times other than zero, so a ring of
 /// the opposite winding inside another is a hole, and two separate rings of opposite winding are
@@ -510,7 +541,10 @@ fn twice_area(ring: &[Coord]) -> f64 {
 /// union fails.
 fn glyph_areas(rings: &[Vec<Coord>], place: &dyn Fn(Coord) -> Coord) -> Option<Vec<Polygon>> {
     let points = rings.iter().fold(0usize, |n, r| n.saturating_add(r.len()));
-    if rings.len() > MAX_GLYPH_CONTOURS || points > MAX_UNION_POINTS {
+    if rings.len() > MAX_GLYPH_CONTOURS
+        || points > MAX_UNION_POINTS
+        || crosses_more_than(rings, MAX_UNION_CROSSINGS)
+    {
         return None;
     }
     let mut polygons = Vec::new();
@@ -1465,6 +1499,32 @@ mod tests {
             })
             .collect();
         assert!(glyph_areas(&[big], &|c| c).is_none());
+    }
+
+    #[test]
+    fn a_glyph_that_crosses_itself_everywhere_is_not_united() {
+        // A star of `count` points, each edge across nearly half of the others.
+        let star = |count: usize| -> Vec<Coord> {
+            (0..count)
+                .map(|i| {
+                    let place = i * (count / 2) % count;
+                    let turn = std::f64::consts::TAU * place as f64 / count as f64;
+                    Coord {
+                        x: turn.cos(),
+                        y: turn.sin(),
+                    }
+                })
+                .collect()
+        };
+        // An edge of a star of 2n + 1 points crosses 2n - 2 others.
+        assert!(!crosses_more_than(&[star(5)], 5));
+        assert!(crosses_more_than(&[star(5)], 4));
+        assert!(glyph_areas(&[star(5)], &|c| c).is_some());
+        assert!(glyph_areas(&[star(301)], &|c| c).is_none());
+        // Two overlapping parts, as some letters are drawn, stay one area.
+        let bar = |x: f64, y: f64| ring(&[(-x, -y), (x, -y), (x, y), (-x, y)]);
+        let plus = glyph_areas(&[bar(3.0, 1.0), bar(1.0, 3.0)], &|c| c).unwrap();
+        assert_eq!(plus.len(), 1);
     }
 
     /// A composite glyph from records of (flags, part, bytes after the part number).
