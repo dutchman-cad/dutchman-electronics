@@ -864,6 +864,9 @@ fn remove(board: &mut n::Board, object: &Object) {
             for variant in board.variants.values_mut() {
                 variant.overrides.remove(id);
             }
+            for group in board.groups.values_mut() {
+                (group.members).retain(|m| m.kind != n::ObjectKind::Component || m.id != *id);
+            }
         }
     }
 }

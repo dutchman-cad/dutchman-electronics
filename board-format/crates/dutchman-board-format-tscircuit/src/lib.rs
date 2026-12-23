@@ -1152,8 +1152,10 @@ fn write(
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
         let mut elements = ports::Elements::default();
+        let mut said = serialized(b);
+        envelope::component_classes(b, &bp, &mut said, &mut notes, &mut growth)?;
         extras(
-            &serialized(b),
+            &said,
             &[
                 "boundary",
                 "stackup",

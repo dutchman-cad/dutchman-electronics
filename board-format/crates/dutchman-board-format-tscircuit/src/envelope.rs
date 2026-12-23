@@ -69,6 +69,46 @@ pub(super) fn document(
     Ok(())
 }
 
+/// The most component classes one note names; it counts the rest.
+const NAMED_CLASSES: usize = 8;
+
+/// One note for the component classes, which the file has no place for. Takes their groups out
+/// of `said`, the board as a value, so that they get no second note as groups.
+pub(super) fn component_classes(
+    board: &Board,
+    path: &str,
+    said: &mut Value,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    let classes: Vec<(&str, &str)> = (board.groups.iter())
+        .filter_map(|(id, group)| Some((id.as_str(), group.component_class()?)))
+        .collect();
+    if classes.is_empty() {
+        return Ok(());
+    }
+    if let Some(groups) = said.get_mut("groups").and_then(Value::as_object_mut) {
+        for (id, _) in &classes {
+            groups.remove(*id);
+        }
+    }
+    let mut names: Vec<String> = (classes.iter().take(NAMED_CLASSES))
+        .map(|(_, name)| format!("{name:?}"))
+        .collect();
+    let more = classes.len().saturating_sub(names.len());
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    let message = format!(
+        "Circuit JSON has no component classes, so these are not in the file: {}",
+        listed(&names)
+    );
+    let paths = classes
+        .iter()
+        .map(|(id, _)| format!("{path}/groups/{}", step(id)));
+    lost(notes, growth, paths, message)
+}
+
 /// A color as the file writes it: `#rrggbb` or `#rrggbbaa`, or else the source's own word for it.
 fn color_text(color: &Color) -> Option<String> {
     let Some(rgba) = color.rgba else {

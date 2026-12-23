@@ -770,7 +770,7 @@ The document holds these, and we write no element or field for them. Each has a 
 | Courtyard texts, areas with holes, splines, and ellipses | No element: see [Other drawings](#other-drawings) |
 | Height of a part | No field takes a height |
 | A 3D model that the board only links to, is not STEP, is bent or stretched, or is hidden | See [3D models](#3d-models) |
-| Variants, free properties, and groups | No vendored element for them |
+| Variants, free properties, and groups | No vendored element for them. One note names the component classes |
 
 ## Drawings on copper
 

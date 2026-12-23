@@ -1704,6 +1704,7 @@ fn build(
     dimensions::extension(board, &out, &mut doc);
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
     classes::differential_pairs(board, &mut out, &doc, &mut limits)?;
+    classes::part_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
     let lost_look = stackup::colors(board, &mut out);
     if !lost_look.is_empty() {

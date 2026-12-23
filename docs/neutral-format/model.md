@@ -142,6 +142,11 @@ footprint's `net_tie_pad_groups` lists the pad numbers that it joins on purpose 
 nets differ. A copper region, a route, and a graphic may name the component whose footprint it is
 part of (`owner`). Such a route is a line or an arc that the footprint draws on copper, not a track.
 
+A component class (parts that a design rule may pick by one name) is a group of components with
+that name and the one attribute `kind` with the value `component_class`. A part may be in several.
+A group with that attribute that also has another one, a lock, no name, or a member that is no
+component is an ordinary group: a writer of classes would lose what it says.
+
 A board can have pads that belong to no part, such as a mounting hole drawn on its own, while
 a pad is always held by a footprint. A component that is there only to hold such pads has the
 attribute `holds` with the value `pads_of_no_part`. It is no part of the design: it states no

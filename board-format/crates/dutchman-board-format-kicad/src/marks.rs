@@ -2,7 +2,7 @@
 //! saved. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{quoted, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
-use dutchman_board_model::{Board, Id, ObjectKind, ObjectRef};
+use dutchman_board_model::{Board, Group, Id, ObjectKind, ObjectRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The `net_tie_pad_groups` line of a footprint.
@@ -64,6 +64,14 @@ fn closes(text: &str) -> Vec<usize> {
     found
 }
 
+/// The groups that are no component classes: the footprints hold those.
+fn ordinary(board: &Board) -> impl Iterator<Item = (&Id, &Group)> {
+    board
+        .groups
+        .iter()
+        .filter(|(_, group)| group.component_class().is_none())
+}
+
 /// The IDs of what is written for the objects that groups name.
 pub(super) struct Marks {
     /// The IDs of the written forms of each object that is in a group.
@@ -80,7 +88,7 @@ impl Marks {
             groups: BTreeMap::new(),
             issued: 0,
         };
-        for (id, group) in &board.groups {
+        for (id, group) in ordinary(board) {
             let written = marks.issue();
             marks.groups.insert(id.clone(), written);
             for member in &group.members {
@@ -150,7 +158,7 @@ impl Marks {
         let mut parents: BTreeMap<&Id, Vec<&Id>> = BTreeMap::new();
         let mut waiting: Vec<&Id> = Vec::new();
         let mut written: BTreeSet<&Id> = BTreeSet::new();
-        for (id, group) in &board.groups {
+        for (id, group) in ordinary(board) {
             for member in &group.members {
                 if member.kind == ObjectKind::Group {
                     parents.entry(&member.id).or_default().push(id);
@@ -170,7 +178,7 @@ impl Marks {
             }
         }
         let mut taken: BTreeSet<&str> = BTreeSet::new();
-        for (id, group) in &board.groups {
+        for (id, group) in ordinary(board) {
             growth.report(notes)?;
             let field = format!("{path}/groups/{id}");
             let Some(own) = self.groups.get(id).filter(|_| written.contains(id)) else {

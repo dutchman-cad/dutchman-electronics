@@ -15,9 +15,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use board_model::{
     Board, Contour, CopperItem, Dimension, EmbeddedFont, EmbeddedModel, Graphic, Hole,
     HorizontalAnchor, Layer, LayerKind, LineStyle, MarkedItem, MaskOpening, ModelRef, ModelSource,
-    NetClass, Note, PadPaste, PadShape, PadZone, PartFields, Placement, Point, Pour, PourFill,
-    PourSettings, ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont,
-    Variant, VariantValue, VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
+    NetClass, Note, PadPaste, PadShape, PadZone, PartClass, PartFields, Placement, Point, Pour,
+    PourFill, PourSettings, ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor,
+    TextFont, Variant, VariantValue, VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
@@ -38,6 +38,12 @@ const HIDDEN_HELD: &str =
      hides them";
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
+
+/// The most component classes read from one board, the most parts they hold together, and the
+/// longest name.
+const MAX_PART_CLASSES: usize = 10_000;
+const MAX_CLASS_MEMBERS: usize = 200_000;
+const MAX_CLASS_NAME_BYTES: usize = 1_024;
 
 /// What the reader counted and could not use, turned into notes at the end.
 #[derive(Default)]
@@ -467,6 +473,10 @@ struct Reader {
     board_mask: f64,
     /// See [`Board::via_rings`].
     via_rings: BTreeMap<usize, Vec<(usize, f64)>>,
+    /// The component classes by name, each with its parts as indexes into `components`.
+    part_classes: BTreeMap<String, BTreeSet<usize>>,
+    /// How many parts all classes hold together.
+    class_members: usize,
     /// The solder paste of pads, by index into `copper` (see [`Board::pad_paste`] and
     /// [`Board::hole_paste`]).
     pad_paste: std::collections::BTreeMap<usize, PadPaste>,
@@ -3049,6 +3059,12 @@ impl Reader {
         if holds_pads_of_no_part(fp) {
             // The footprint is there only to hold its pads, so they have no part.
             self.fields.pop();
+            if (fp.children("component_classes")).any(|c| c.child("class").is_some()) {
+                self.tally.add(
+                    Severity::Dropped,
+                    "component classes of a footprint that is no part are omitted",
+                );
+            }
             for pad in fp.children("pad") {
                 self.pad(pad, &frame, None, (footprint_margin, footprint_paste));
             }
@@ -3112,7 +3128,9 @@ impl Reader {
                         self.footprint_pours = self.footprint_pours.saturating_add(1);
                     }
                 }
-                "at"
+                // Read below, when the part has its place in `components`.
+                "component_classes"
+                | "at"
                 | "layer"
                 | "model"
                 | "attr"
@@ -3291,6 +3309,7 @@ impl Reader {
         }
         self.footprint_variants(fp, &designator, !fitted);
         let (properties, source_kind) = self.data_fields(fp);
+        self.footprint_classes(fp, footprint_index);
         let pos = frame.point(0.0, 0.0);
         self.components.push(Placement {
             designator,
@@ -3390,6 +3409,37 @@ impl Reader {
             }
             if let Some(model) = self.model(m, &local_models, index) {
                 self.free_models.push(model);
+            }
+        }
+    }
+
+    /// Keeps a footprint's `(component_classes (class "power") ...)`: the classes of the part at
+    /// `part` in `components`. KiCad 10.0.9 saves them in this form (`component-classes`).
+    fn footprint_classes(&mut self, fp: &Node, part: usize) {
+        for item in fp.children("component_classes").flat_map(|c| c.args()) {
+            let name = (item.head() == Some("class"))
+                .then(|| item.str_at(0))
+                .flatten()
+                .filter(|name| !name.is_empty() && name.len() <= MAX_CLASS_NAME_BYTES);
+            let Some(name) = name else {
+                self.tally.add(
+                    Severity::Dropped,
+                    "component class entries without a name we can read (omitted)",
+                );
+                continue;
+            };
+            let full = self.class_members >= MAX_CLASS_MEMBERS
+                || (self.part_classes.len() >= MAX_PART_CLASSES
+                    && !self.part_classes.contains_key(name));
+            if full {
+                self.tally.add(
+                    Severity::Dropped,
+                    "component class entries past the limit (omitted)",
+                );
+                continue;
+            }
+            if (self.part_classes.entry(name.to_string()).or_default()).insert(part) {
+                self.class_members = self.class_members.saturating_add(1);
             }
         }
     }
@@ -5092,6 +5142,8 @@ pub(crate) fn read(
         variant_entries: Vec::new(),
         board_mask: mask_expansion.unwrap_or(0.0),
         via_rings: BTreeMap::new(),
+        part_classes: BTreeMap::new(),
+        class_members: 0,
         board_paste: PasteSettings::read(
             root.child("setup"),
             "pad_to_paste_clearance",
@@ -5544,6 +5596,9 @@ pub(crate) fn read(
             design_rules: Vec::new(),
             net_classes,
             differential_pairs: Vec::new(),
+            part_classes: (r.part_classes.into_iter())
+                .map(|(name, parts)| PartClass { name, parts })
+                .collect(),
             nets_stated: r.nets_stated,
             strata,
             fabrication: crate::stackup::fabrication(root),

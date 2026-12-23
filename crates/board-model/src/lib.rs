@@ -1326,6 +1326,15 @@ pub struct DifferentialPair {
     pub negative: String,
 }
 
+/// Parts that the designer grouped under one name (a component class). The class itself has no
+/// settings here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartClass {
+    pub name: String,
+    /// Its parts, as indexes into [`Board::components`].
+    pub parts: std::collections::BTreeSet<usize>,
+}
+
 /// A designed copper pour: the boundary the designer drew, and the copper saved for it.
 ///
 /// The copper stays in [`Board::copper`], so everything that draws or checks copper sees the same
@@ -1619,6 +1628,11 @@ pub struct Board {
     /// Pairs are never worked out from net names. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub differential_pairs: Vec<DifferentialPair>,
+    /// The designer's component classes; empty when the reader reads none. A part may be in more
+    /// than one. A class the source program makes itself, such as one of all parts, is not among
+    /// them. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub part_classes: Vec<PartClass>,
     /// True when the file says of every piece of copper which net it is on, so that a net of
     /// `None` means no net. False (the default) when the net of at least one piece is not known;
     /// `None` then means only that the file does not say. It is not written to JSON.

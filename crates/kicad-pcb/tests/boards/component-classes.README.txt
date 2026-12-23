@@ -1,0 +1,18 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+component-classes: parts in component classes
+=============================================
+
+The board is 30 x 20 mm, 1.6 mm thick, with two copper layers and no nets. It has three parts on
+the top, each one 1 x 1 mm surface pad:
+
+- R1 at (5, 10), in the component classes "front panel" and "power"
+- R2 at (15, 10), in the component class "power"
+- R3 at (25, 10), in no class
+
+Positions are KiCad's own, from the top left corner, Y down.
+
+How it was made: our script wrote the board as text, with a `component_classes` entry in the
+footprints of R1 and R2. KiCad 10.0.9 loaded it and saved it (pcbnew.LoadBoard and
+pcbnew.SaveBoard); this file is what it saved. KiCad then read the classes back as
+"front panel,power" for R1, "power" for R2, and none for R3 (GetComponentClassAsString).
