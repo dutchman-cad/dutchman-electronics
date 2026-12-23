@@ -1502,6 +1502,10 @@ def neutral_pads(board_id, board):
 
 # --- Comparing ------------------------------------------------------------------------------
 
+# Words of the writer's note on a large area that it wrote as several shapes.
+IN_PIECES = 'pieces that share their edges'
+
+
 class Losses:
     """The writer's loss notes, by path.
 
@@ -1518,7 +1522,12 @@ class Losses:
         # A note on lone copper says how KiCad checks it, and no difference.
         self.paths = {path for note in notes for path in note['paths']
                       if not (LONE_NOTE.match(note.get('message', ''))
+                              or IN_PIECES in note.get('message', '')
                               or self.EVERY_VIA.fullmatch(path))}
+        # Large copper areas that were written as several shapes. That explains no difference of
+        # their union.
+        self.pieces = {path for note in notes if IN_PIECES in note.get('message', '')
+                       for path in note['paths']}
         self.bounds = chorded(notes)
 
     def cover(self, path):
@@ -2729,7 +2738,7 @@ def saved_copper(board_id, board):
 
 def compare_copper(cell, board_id, board, shapes, losses):
     """Every piece of copper of every area against the filled shapes of the file."""
-    remaining, matched = list(shapes), []
+    remaining, matched, cut_up = list(shapes), [], []
     for name, layer_id, net_of_area, path, net_path, pieces in saved_copper(board_id, board):
         layer = copper_name(board, layer_id)
         state = (net_of_area or {}).get('state', 'unknown')
@@ -2740,6 +2749,12 @@ def compare_copper(cell, board_id, board, shapes, losses):
             wanted = neutral_outline(piece)
             if wanted is None:
                 cell.differ(losses, f'{path}/{i}', f'{label}: a curve we cannot compare')
+                continue
+            # The note on a fill names the region within the fill's layer.
+            said = {f'{path}/{i}', f'{path}/regions/{i}'} & losses.pieces
+            if said:
+                bound = max((losses.bounds.get(p, 0.0) for p in said), default=0.0)
+                cut_up.append((label, layer, net, f'{path}/{i}', wanted, bound))
                 continue
             box = wanted.bounds()
             # The shape in the same place, if possible with the same net and outline.
@@ -2769,7 +2784,35 @@ def compare_copper(cell, board_id, board, shapes, losses):
                                                    f'expected {net or "none"}')
             if difference:
                 cell.differ(losses, f'{path}/{i}', f'{label}: {difference}')
+    # Last, so that another area inside a hole of a large one has its own shape already.
+    for label, layer, net, path, wanted, bound in cut_up:
+        remaining = take_pieces(cell, label, layer, net, path, wanted, bound, remaining, losses)
     return remaining
+
+
+def take_pieces(cell, label, layer, net, path, wanted, bound, shapes, losses):
+    """Judges the shapes within a large area as their union, which must be the area. Returns the
+    other shapes."""
+    left, bottom, right, top = wanted.bounds()
+    taken, others = [], []
+    for shape in shapes:
+        inside = False
+        if shape['layer'] == layer and shape['net'] == net:
+            box = shape['outline'].bounds()
+            inside = (box[0] >= left - TOLERANCE and box[1] >= bottom - TOLERANCE
+                      and box[2] <= right + TOLERANCE and box[3] <= top + TOLERANCE)
+        (taken if inside else others).append(shape)
+    if not taken:
+        cell.differ(losses, path, f'{label} at {where(left, bottom)} is missing')
+        return others
+    outlines = [shape['outline'] for shape in taken]
+    area, both = union_of([wanted])[0], union_of(outlines + [wanted])[0]
+    covered = union_of(outlines)[0]
+    limit = AREA_TOLERANCE + (GRID + bound) * wanted.length
+    if both - area > limit or both - covered > limit:
+        cell.wrong.append(f'{label}: its pieces cover {covered:.3f} mm2, {both - area:.3f} mm2 '
+                          f'of it outside, expected {area:.3f} mm2')
+    return others
 
 
 def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):

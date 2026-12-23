@@ -450,6 +450,25 @@ class CompareTests(unittest.TestCase):
         found = check.filled_copper(check.parse_board(f'(kicad_pcb {" ".join(shapes)})'))
         return check.compare_zones('b', data, [], found, losses(*paths)).result()
 
+    def test_an_area_in_pieces_is_judged_as_their_union(self):
+        square = {'outer': [line((0, 0), (4, 0)), line((4, 0), (4, 2)),
+                            line((4, 2), (0, 2)), line((0, 2), (0, 0))]}
+        data = {**board(), 'copper_regions': {
+            'r': {'layer': 'top', 'net': {'state': 'unconnected'}, 'regions': [square]}}}
+        noted = check.Losses([{'paths': ['/boards/b/copper_regions/r/regions/0'],
+                               'message': 'written as 2 pieces that share their edges'}])
+
+        def compare(*spans):
+            text = ' '.join(f'(gr_poly (pts (xy {a} 0) (xy {b} 0) (xy {b} -2) (xy {a} -2)) '
+                            '(fill yes) (layer "F.Cu"))' for a, b in spans)
+            found = check.filled_copper(check.parse_board(f'(kicad_pcb {text})'))
+            return check.compare_zones('b', data, [], found, noted).result()
+
+        self.assertEqual(compare((0, 1.5), (1.5, 4))['result'], 'right')
+        # A gap, and copper outside the area, are wrong and no note excuses them.
+        self.assertEqual(compare((0, 1.5), (1.6, 4))['result'], 'wrong')
+        self.assertEqual(compare((0, 2), (2, 4.1))['result'], 'wrong')
+
     def test_zone_fills(self):
         data = {**board(), 'copper_regions': {}, 'zones': {'z': {
             'net': {'state': 'net', 'id': 'n2'},

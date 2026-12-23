@@ -578,6 +578,48 @@ fn bridged(contour: &Contour, holes: &[Contour], c: &Contour) -> bool {
             .all(|part| follows(part, &edges))
 }
 
+/// Words of the writer's note on a large area that it wrote as several shapes.
+const IN_PIECES: &str = "pieces that share their edges";
+
+/// A point in the middle of each straight edge of a contour.
+fn midpoints(c: &Contour) -> impl Iterator<Item = Point> + '_ {
+    c.segments.iter().map(|s| match s {
+        Segment::Line { from, to } => Point {
+            x: (from.x + to.x) / 2.0,
+            y: (from.y + to.y) / 2.0,
+        },
+        Segment::Arc { .. } => panic!("a piece of a large area has no arc: {s:?}"),
+    })
+}
+
+/// Whether the union of the pieces is the area with its holes: their areas add up to its area,
+/// every edge of the area has a piece along it, and every edge of a piece runs along an edge of
+/// the area or along another edge of the pieces, where a neighbor or a bridge is.
+fn make_up(edges: &[&Segment], contour: &Contour, holes: &[Contour], pieces: &[Contour]) -> bool {
+    let own = area_and_edge(contour).0 - holes.iter().map(|h| area_and_edge(h).0).sum::<f64>();
+    let length: f64 = std::iter::once(contour)
+        .chain(holes)
+        .map(|c| area_and_edge(c).1)
+        .sum();
+    let covered: f64 = pieces.iter().map(|c| area_and_edge(c).0).sum();
+    if (covered - own).abs() > length * TOLERANCE {
+        return false;
+    }
+    let theirs = edges_of(pieces.iter());
+    let bordered = std::iter::once(contour)
+        .chain(holes)
+        .all(|part| follows(part, &theirs));
+    bordered
+        && pieces.iter().all(|piece| {
+            midpoints(piece).zip(&piece.segments).all(|(p, own)| {
+                edges.iter().any(|s| to_segment(p, s) <= TOLERANCE)
+                    || theirs
+                        .iter()
+                        .any(|s| !std::ptr::eq(*s, own) && to_segment(p, s) <= TOLERANCE)
+            })
+        })
+}
+
 /// A filled drawing, by the path of its notes.
 #[allow(dead_code)]
 struct Filled<'a> {
@@ -2178,12 +2220,51 @@ impl Trip {
                 }
                 bridged(contour, holes, c)
             });
+            // A large area comes back as the pieces its note tells of.
+            let region = format!("{path}/regions/{k}");
+            let in_pieces = !found
+                && self
+                    .notes
+                    .iter()
+                    .any(|n| n.message.contains(IN_PIECES) && n.field_paths.contains(&region))
+                && self.take_pieces(layer, contour, holes, left);
             assert!(
-                found,
+                found || in_pieces,
                 "{}: {path}/regions/{k} did not come back",
                 self.label
             );
         }
+    }
+
+    /// Takes the shapes that lie within a large area, when together they make it up.
+    fn take_pieces(
+        &self,
+        layer: usize,
+        contour: &Contour,
+        holes: &[Contour],
+        left: &mut Vec<CopperItem>,
+    ) -> bool {
+        let edges = edges_of(std::iter::once(contour).chain(holes));
+        let piece = |b: &CopperItem| match b {
+            CopperItem::Region {
+                layer: l,
+                contour: c,
+                holes: h,
+                ..
+            } if self.on_layer(layer, *l) && h.is_empty() => {
+                // Within the area, and not the copper of another shape inside one of its holes.
+                let inside = midpoints(c).all(|p| within(p, contour))
+                    && !holes.iter().any(|h| midpoints(c).all(|p| within(p, h)));
+                inside.then(|| c.clone())
+            }
+            _ => None,
+        };
+        let pieces: Vec<Contour> = left.iter().filter_map(piece).collect();
+        if !make_up(&edges, contour, holes, &pieces) {
+            return false;
+        }
+        left.retain(|b| piece(b).is_none());
+        true
     }
 
     /// Each drawing carries a note at its own path, or the written file has it. Exact shapes are

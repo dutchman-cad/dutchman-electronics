@@ -92,6 +92,33 @@ fn every_board_survives_kicad_or_says_what_it_lost() {
     );
 }
 
+/// A copper area with more points than we write in one shape comes back as pieces, which are
+/// judged as their union.
+#[test]
+fn a_large_copper_area_survives_kicad_in_pieces() {
+    let path = crates().join("kicad-pcb/tests/boards/k10-four-layer.kicad_pcb");
+    let text = std::fs::read_to_string(path).unwrap();
+    let teeth: String = (0..1500)
+        .rev()
+        .map(|i| {
+            let x = 200.0 + f64::from(i) * 0.04;
+            format!(" (xy {x:.2} {})", if i % 2 == 0 { 120 } else { 121 })
+        })
+        .collect();
+    let large = format!(
+        "{}(gr_poly (pts (xy 200 100) (xy 259.96 100){teeth}) (stroke (width 0) (type default)) \
+         (fill yes) (layer \"F.Cu\")))\n",
+        text.trim_end().strip_suffix(')').unwrap()
+    );
+    let read = kicad_pcb::KiCad.read(large.as_bytes()).unwrap();
+    let there = neutral_round_trip::trip("large area", read, Target::Kicad);
+    assert!(there
+        .notes
+        .iter()
+        .any(|n| n.message.contains("pieces that share their edges")));
+    there.check();
+}
+
 #[test]
 fn every_board_survives_circuit_json_or_says_what_it_lost() {
     every_board(Target::Circuit, &[("objects", Trip::check)]);
