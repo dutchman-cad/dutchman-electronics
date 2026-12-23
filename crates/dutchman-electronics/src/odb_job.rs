@@ -241,18 +241,39 @@ impl odbpp::Tree for DirTree {
 
 /// A job in a ZIP or tar as the files `odbpp` asks for. An entry the archive refused (too large,
 /// encrypted) is an error for a whole file and absent for a head.
+///
+/// All entries read whole may inflate to [`MAX_INPUT_BYTES`] together, as a tar may: a ZIP of
+/// small entries that each inflate to the limit of one would otherwise keep the reader busy for
+/// minutes. An entry read again is not counted again; the reader asks for a file a few times.
 struct ArchiveTree<'a> {
     archive: &'a crate::zip::Archive<'a>,
     prefix: String,
+    /// Each file entry by its name; the first of a name.
+    names: std::collections::BTreeMap<&'a str, &'a crate::zip::Entry>,
+    /// The bytes the entries not read yet may inflate to.
+    left: std::cell::Cell<usize>,
+    /// The entries read, by where their data begins in the archive.
+    seen: std::cell::RefCell<std::collections::BTreeSet<usize>>,
 }
 
-impl ArchiveTree<'_> {
-    fn entry(&self, rel: &str) -> Option<&crate::zip::Entry> {
+impl<'a> ArchiveTree<'a> {
+    fn new(archive: &'a crate::zip::Archive<'a>, prefix: String, most: usize) -> Self {
+        let mut names = std::collections::BTreeMap::new();
+        for entry in archive.entries.iter().filter(|e| !e.folder) {
+            names.entry(entry.name.as_str()).or_insert(entry);
+        }
+        Self {
+            archive,
+            prefix,
+            names,
+            left: std::cell::Cell::new(most),
+            seen: std::cell::RefCell::default(),
+        }
+    }
+
+    fn entry(&self, rel: &str) -> Option<&'a crate::zip::Entry> {
         let name = format!("{}{rel}", self.prefix);
-        self.archive
-            .entries
-            .iter()
-            .find(|e| e.name == name && !e.folder)
+        self.names.get(name.as_str()).copied()
     }
 }
 
@@ -264,13 +285,25 @@ impl odbpp::Tree for ArchiveTree<'_> {
         if let Some(why) = &entry.refused {
             return Err(io_error(rel, why));
         }
-        self.archive
-            .read(entry, most)
-            .map(Some)
-            .map_err(|e| match e {
-                crate::zip::Fail::TooLarge => board_model::ReadError::TooLarge { bytes: most },
-                crate::zip::Fail::Damaged(why) => io_error(rel, &why),
-            })
+        let first = !self.seen.borrow().contains(&entry.data.start);
+        let left = self.left.get();
+        let limit = if first { most.min(left) } else { most };
+        let read = self.archive.read(entry, limit);
+        if first {
+            // An entry that cannot be read may have been inflated up to the limit.
+            let used = read.as_ref().map_or(limit, Vec::len);
+            self.left.set(left.saturating_sub(used));
+            if read.is_ok() {
+                self.seen.borrow_mut().insert(entry.data.start);
+            }
+        }
+        read.map(Some).map_err(|e| match e {
+            crate::zip::Fail::TooLarge if limit < most => {
+                io_error(rel, "the archive's files are too large together")
+            }
+            crate::zip::Fail::TooLarge => board_model::ReadError::TooLarge { bytes: most },
+            crate::zip::Fail::Damaged(why) => io_error(rel, &why),
+        })
     }
 
     fn head(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
@@ -319,11 +352,7 @@ fn with_tree<T>(
     let Some((archive, prefix)) = archive_job(&bytes, odbpp::MAX_FEATURE_BYTES)? else {
         return Ok(None);
     };
-    f(&ArchiveTree {
-        archive: &archive,
-        prefix,
-    })
-    .map(Some)
+    f(&ArchiveTree::new(&archive, prefix, MAX_INPUT_BYTES)).map(Some)
 }
 
 /// Reads an archived job without touching the file system.
@@ -334,10 +363,7 @@ pub(crate) fn read_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutco
     let Some((archive, prefix)) = archive_job(bytes, odbpp::MAX_FEATURE_BYTES)? else {
         return Ok(None);
     };
-    let tree = ArchiveTree {
-        archive: &archive,
-        prefix,
-    };
+    let tree = ArchiveTree::new(&archive, prefix, MAX_INPUT_BYTES);
     read_job(&tree, Path::new("archive"))?
         .read(&tree)
         .map(Some)
@@ -535,5 +561,44 @@ mod tests {
         let link =
             crate::tar::tests::tar(&[("misc/info", INFO, b'0'), ("matrix/matrix", MATRIX, b'2')]);
         assert_eq!(archive_holds_job(&link), Ok(false));
+    }
+
+    #[test]
+    fn the_files_of_a_zip_are_bounded_together() -> Result<(), String> {
+        use odbpp::Tree;
+        let bytes = zip(&[
+            File::new("job/a", &[b'#'; 60]),
+            File::new("job/b", &[b'#'; 40]),
+            File::new("job/c", b"#"),
+            File::new("job/c", b"not the first"),
+        ]);
+        let archive = crate::zip::open(&bytes, MAX_ZIP_ENTRIES, 1000)?;
+        let tree = |most| ArchiveTree::new(&archive, "job/".into(), most);
+        let size = |tree: &ArchiveTree, name: &str| {
+            let read = tree.file(name, 1000).map_err(|e| e.to_string());
+            read.map(|bytes| bytes.map(|b| b.len()))
+        };
+        // Each file counts once, however often it is read.
+        let enough = tree(101);
+        for _ in 0..3 {
+            assert_eq!(size(&enough, "a"), Ok(Some(60)));
+            assert_eq!(size(&enough, "b"), Ok(Some(40)));
+            assert_eq!(size(&enough, "c"), Ok(Some(1)));
+        }
+        assert_eq!(size(&enough, "d"), Ok(None));
+        let short = tree(99);
+        assert_eq!(size(&short, "a"), Ok(Some(60)));
+        let refused = size(&short, "b");
+        assert!(
+            matches!(&refused, Err(e) if e.contains("too large together")),
+            "{refused:?}"
+        );
+        // Nothing is left now, and what was read already still is.
+        assert!(size(&short, "c").is_err());
+        assert_eq!(size(&short, "a"), Ok(Some(60)));
+        // A file over its own limit says so.
+        let own = tree(1000).file("a", 59);
+        assert!(matches!(own, Err(board_model::ReadError::TooLarge { .. })));
+        Ok(())
     }
 }

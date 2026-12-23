@@ -8,7 +8,8 @@ We run the published KiCad 10.0.9 container as a program; we never read KiCad's 
 ## Run it
 
 The `test` job of `.github/workflows/ci.yml` runs the check, so a pull request that writes a
-board KiCad cannot open cannot merge. It runs on `main` and on every pull request that touches
+board KiCad cannot open, or one of our test boards with wrong nets, pads, connections, or shorts,
+cannot merge. It runs on `main` and on every pull request that touches
 the board format, the adapter, the board model, the Altium reader, or the check. It converts
 every Altium test board, shows the table in the job summary, and keeps the table, the JSON, and
 the converted boards as the `written-boards` artifact. By hand, with Podman:
@@ -91,6 +92,17 @@ must agree within one step, 0.00254 mm.
 A note on a whole part or object explains that it is missing. It does not explain another net,
 number, position, layer, turn, size, or value of it: that takes a note at that field.
 
+Copper that is not in the file at all is `noted` only where a note says that it is left out
+(`target.feature_dropped` or `source.unsupported_dropped`). A note that says how a zone or area is
+written, such as "becomes fixed copper shapes", excuses neither a missing piece nor another shape
+of one; a note at the piece itself may excuse its shape. A zone may be several zones in the file
+only as far as a note on its boundary counts them.
+
+Where a note says that cut-outs are joined, the outline is still compared: every edge in the file
+is an edge of the document, and every edge of the document that no other cut-out covers is in the
+file. Each zone written as a zone joins pads as the document says (solid, by spokes, or not at
+all).
+
 A note on a whole collection of a board, such as `/boards/board/netclasses`, names no object, so
 it explains no single difference. The same holds for a note on the whole `padstack` or `drills` of
 a via.
@@ -98,8 +110,19 @@ A pad on no net is written without a net, and the cell is `right` when
 KiCad agrees. A pad whose net is unknown in the source is written the same way. That is not the
 same statement, so the cell is `noted`, not `right`.
 
-The check fails only when KiCad cannot load a board (exit code 1) or when the check itself breaks
-(exit code 2), for example on a line it does not know. Wrong cells are results.
+For our test boards the check fails (exit code 1) when KiCad cannot load a board or cannot export
+what a column needs, and when a `nets`, `pads`, `connections`, or `shorts` cell is `wrong`. A
+`wrong` cell of another column is a result: the table shows it. An expected difference of those
+four columns stands in `scripts/kicad-known.json`: a list of objects with `board`, `column`,
+`difference` as the JSON has it, and `reason`. One that no longer happens fails the check too, so
+the list stays true. Exit code 2 means that the check itself broke, for example on a line it does
+not know.
+
+The boards of the KiCad and Fusion readers are only opened: CI converts each to a KiCad board,
+and with `--opens FOLDER` the check fails when KiCad cannot load one of them.
+
+For real boards, which are only measured, add `--measure`: the check then fails only when KiCad
+cannot load a board or when the check breaks.
 
 ## Connections
 
@@ -311,7 +334,8 @@ For each 3D model of a source part, the part in KiCad's copy has a `model` line,
 of a KiCad source may also stay: the line is the link as the source has it, or its file name after
 `${KIPRJMOD}/`, and hidden models have their lines too. A model
 without a line is `noted` when a note says why: at the model, or at the part for a body that has no
-file or is hidden. Otherwise the cell is `wrong`. We do not compare where the model stands.
+file or is hidden. Otherwise the cell is `wrong`. Each line's `offset`, `scale`, and `rotate` must
+give the model's transform in the document, and its file must hold the document's bytes.
 
 ## Mask and paste
 
@@ -324,7 +348,7 @@ of lines and arcs, and rings for filled circles.
 | A margin around the copper of a pad or via | Every point within that margin of the copper, or of the hole when the pad has no copper |
 | An opening of its own shape | That shape |
 | A covered side, or a margin that leaves nothing | Nothing |
-| Nothing | Nothing. An unplated hole may open as large as the hole |
+| Nothing | Nothing. An unplated hole may open at most as large as the hole |
 
 KiCad plots an opening that a negative margin leaves nothing of as a flash or region 0.000001 mm
 wide, which we
@@ -335,7 +359,8 @@ whose edges may leave an arc by 0.005 mm.
 
 A margin that the document does not know is never `right`. A flash that no pad or via asks for is
 `wrong`. So is a region, unless the saved board has a filled drawing there, or the layer has texts
-or footprint drawings, which KiCad plots as regions too. A filled drawing of a footprint that is a
+or footprint drawings, which KiCad plots as regions too. Where only texts explain it, it is at
+most as large as a letter, twice the text's height, or for a knockout text as the text itself. A filled drawing of a footprint that is a
 drawing of the document, such as a source's paste artwork, also explains its plot. A difference is `noted` when a note
 stands at the margin, the tenting, or the opening's own layer, or at a copper shape that is
 already written in part.
@@ -447,8 +472,9 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 files are the right boards.
 
 The job also reads every written Circuit JSON file with `circuit-json`, the parser tscircuit
-publishes (ISC license), pinned in `scripts/circuit-json-check`. CI alone uses it; nothing we ship
-does. The job fails when the parser refuses an element. The parser drops a key it does not know
+publishes (ISC license), pinned in `scripts/circuit-json-check`. It brings `format-si-unit` (MIT, by
+the `LICENSE` file in its package; its package metadata names none). CI alone uses it; nothing we
+ship does. The job fails when the parser refuses an element. The parser drops a key it does not know
 without a word, so the table names such keys; tscircuit's own exports have some, so they are no
 failure. By hand, after the commands above:
 

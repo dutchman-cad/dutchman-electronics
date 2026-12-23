@@ -14,8 +14,8 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Custom pads and copper text | Approximated | We retain the file primitives instead of inventing the export's fitted circles. No measured bound now. |
 | Zones and thermal reliefs | Read in part | We read the saved filled copper with the zone's net name, including hatch holes and bridges, and the settings KiCad fills it again from; `convert --to kicad` writes such a zone as a zone. We do not recalculate fills. See [zones of a KiCad board](../neutral-format/kicad-writer.md#zones-of-a-kicad-board). No measured bound now. |
 | Footprint-owned zones in the STEP package | Noted and left out | We omit these to match KiCad STEP. The ordinary reader retains them. The [zone ownership probe][pads] describes the 100 mm² test fill in both paths. |
-| Vias and plated lining | Approximated | We retain layer spans; lining is clipped to the board body. Its endpoints are our geometry choice, with no measured worst difference from KiCad barrels. See [stack measurements][stack]. |
-| Solder mask | Approximated | We use planar faces at the heights the layer rules set (see [layer comparison][layers]). No measured bound now. |
+| Vias and plated lining | Approximated | We retain layer spans, and a conversion keeps the ring sizes a via's `padstack` gives by layer; a package draws each via at its top size, with a note. Unused rings that KiCad removes by connection are read as rings, with a note. Lining is clipped to the board body. Its endpoints are our geometry choice, with no measured worst difference from KiCad barrels. See [stack measurements][stack]. |
+| Solder mask | Approximated | We use planar faces at the heights the layer rules set (see [layer comparison][layers]). A pad is open in the mask of a side only where it names that side's mask layer (or `*.Mask`), as KiCad plots it; elsewhere it is covered. A surface pad that names the mask of a side without its copper gets an opening there, of its shape grown by its margin. A track, arc, or copper drawing saved with `(layers "F.Cu" "F.Mask")` keeps its copper and opens the mask over it, wider by its `solder_mask_margin` on each side, else by the board's. No measured bound now. |
 | Silkscreen graphics and stroke text | Approximated | We draw the saved graphics and newstroke text. No measured bound now. |
 | Embedded TrueType fonts | Approximated | We build glyph outlines by the rules in the [font follow-up][fonts]. No measured bound now. |
 | Named fonts not embedded | Approximated | We look for the family and style locally, then fall back to stroke text. No measured worst difference is documented for that fallback. See [font lookup](../../README.md#license). |
@@ -154,7 +154,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `generator_version` | Skipped | `read`: writer metadata. |
 | `general` | Read in part | `read_stack`: `thickness`. We do not use `legacy_teardrops`. |
 | `paper` | Skipped | `read`: page size. |
-| `title_block` | Read | `read` (title) and `title_block_variables` (text variables). |
+| `title_block` | Read in part | `read` (title) and `title_block_variables` (text variables). Revision, date, company, and comments are kept only where a text names them, and a note counts them. |
 | `layers` | Read | `read_layers`, `shown_layer_names`, and `layer_list.rs`. |
 | `setup` | Read in part | `read_stack`, `stackup.rs`, `appearance.rs`, `read` (`pad_to_mask_clearance`), and `tenting_sides`. Stack-up fields we do not use are noted. We skip plot settings, `zone_defaults`, via protection settings, and `allow_soldermask_bridges_in_footprints` without a note. |
 | `net` | Read | `read` and `Reader::net_name`: names by number. |

@@ -1,6 +1,6 @@
 # Reader note inventory
 
-We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations, and so were two IPC-2581 messages about holes without a pad. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
@@ -131,6 +131,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:638` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance |
 | `crates/tscircuit-json/src/lib.rs:1112` | {ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view |
 | `crates/tscircuit-json/src/lib.rs:1122` | {open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them |
+| `crates/tscircuit-json/src/lib.rs` | trace route via(s) that join an inner layer: read as through, since a route does not say how deep the hole goes |
+| `crates/tscircuit-json/src/lib.rs` | trace segment(s) without a width that can be read: drawn 0.15 mm wide |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) that name neither the top nor the bottom layer: drawn on the top |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) of a pcb_component without a named source component: drawn without an owner |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen field(s) is_filled, has_stroke, or is_stroke_dashed that are not true or false: read as absent |
@@ -355,6 +357,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:73` | {n} {what}{} |
 | `crates/kicad-pcb/src/reader.rs:77` | : {} |
 | `crates/kicad-pcb/src/reader.rs:395` | arc(s) with all three points on one line were read as lines |
+| `crates/kicad-pcb/src/reader.rs` | text(s) with an unreadable size were drawn 1 mm high |
 | `crates/kicad-pcb/src/reader.rs:475` | drawing item(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:498` | drawing item(s) on a layer the board does not list |
 | `crates/kicad-pcb/src/reader.rs:545` | drawing item(s) on layer {layer_name} (a mask layer of no side) |
@@ -530,6 +533,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/parts.rs:220` | {count} {label} |
 | `crates/odbpp/src/copper.rs:783` | ODB++: {unmarked} pad(s) are not marked surface-mount; any hole they have comes  with the drill layers |
 | `crates/odbpp/src/copper.rs:796` | ODB++: {unowned} copper pads have no established component ownership |
+| `crates/ipc2581/src/copper.rs:899` | {count} plated hole(s) match no copper pad; each is a round pad of the hole's size |
+| `crates/ipc2581/src/copper.rs:903` | {count} via hole(s) match no via pad; the ring of each is the hole's size |
 | `crates/odbpp/src/drills.rs:355` | ODB++: {bare_vias} via drill hit(s) match no round via pad; their ring diameter is the drill's, and tenting is unknown |
 | `crates/odbpp/src/drills.rs:412` | ODB++: {bare_plated} plated drill hit(s) match no copper pad; each is a pad of the hole's size and shape |
 | `crates/odbpp/src/lib.rs:341` | ODB++: the job has no {OUTLINE_LAYER} layer; the outline is the profile's  polygon, so any curved edge is made of straight segments |

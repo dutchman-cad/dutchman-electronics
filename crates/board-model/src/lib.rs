@@ -1686,6 +1686,14 @@ pub struct Board {
     /// Assembly marks, net ties, locks, and groups. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub marks: Marks,
+    /// The vias whose ring is not of the via's own size on every copper layer, by index into
+    /// `copper`: each such layer (an index into `layers`) with its ring's diameter. A diameter no
+    /// larger than the drill means the via has no ring on that layer.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub via_rings: std::collections::BTreeMap<usize, Vec<(usize, f64)>>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

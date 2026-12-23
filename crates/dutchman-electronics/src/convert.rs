@@ -7,14 +7,16 @@
 //! under a temporary name first, and an existing file is replaced only with `--force`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+#[cfg(feature = "gerber")]
+use std::io::Read;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use board_model::source_shorts::{self, Filled};
 use board_model::{english_list, Conjunction};
 use dutchman_board_core::{
-    Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal, RefusalKind, Severity,
-    Stage,
+    put_in_place, Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal,
+    RefusalKind, Severity, Stage,
 };
 use dutchman_board_model::{
     Board, Document, ModelFile, NetRef, FORMAT, FORMAT_VERSION, MODEL_FOLDER,
@@ -403,7 +405,7 @@ fn convert(
     files.push((request.out.clone(), encoded.bytes));
     if request.notes {
         let mut report = CommandReport::new("convert");
-        report.source = Some(format);
+        report.source = Some(format.clone());
         report.target = Some(request.target.identity());
         report.artifacts = files
             .iter()
@@ -422,6 +424,11 @@ fn convert(
         text.push(b'\n');
         // First in place, so a converted board never lacks the notes that were asked for.
         files.insert(0, (beside, text));
+    }
+    // Nothing is written yet: no destination may be a file that was read on the way here.
+    let read = ReadFiles::of(request, &input, &format);
+    for (path, _) in &files {
+        read.check(path)?;
     }
     let made = make_folder(models.folder.as_deref())?;
     if let Err(error) = publish(&files, request.force) {
@@ -741,13 +748,140 @@ fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Res
     Err(exists(&taken))
 }
 
+/// The files a conversion reads besides the ones named: what `--force` never writes over.
+#[derive(Default)]
+struct ReadFiles {
+    files: Vec<PathBuf>,
+    /// The folder whose Gerber and drill files are one set.
+    gerber: Option<PathBuf>,
+    /// The folder of an ODB++ job: everything in its subfolders is the job's.
+    job: Option<PathBuf>,
+    /// A tscircuit project whose imports could not be listed: no source file there is replaced.
+    code: Option<PathBuf>,
+}
+
+impl ReadFiles {
+    fn of(request: &Request, input: &package::Input, format: &str) -> Self {
+        let mut read = ReadFiles::default();
+        let folder = match input.path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        #[cfg(feature = "gerber")]
+        if format == board_model::InputFormat::name(&gerber::Gerber)
+            && !crate::is_archive(&input.bytes)
+        {
+            read.gerber = folder.canonicalize().ok();
+        }
+        #[cfg(feature = "odbpp")]
+        if let Ok(Some(root)) = crate::odb_job::locate_dir(&input.path) {
+            read.job = root.canonicalize().ok();
+        }
+        // A KiCad board's project and rules, and the projects that may name an Altium board.
+        if has_extension(&input.path, "kicad_pcb") {
+            read.files.push(input.path.with_extension("kicad_pro"));
+            read.files.push(input.path.with_extension("kicad_dru"));
+        }
+        if has_extension(&input.path, "pcbdoc") {
+            let beside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            let projects = beside.map(|entry| entry.path());
+            read.files
+                .extend(projects.filter(|path| has_extension(path, "prjpcb")));
+        }
+        #[cfg(feature = "tscircuit")]
+        if has_extension(&request.input, "tsx") {
+            read.tscircuit(&request.input);
+        }
+        #[cfg(not(feature = "tscircuit"))]
+        let _ = request;
+        let _ = format;
+        read
+    }
+
+    /// The saved build output of a `.tsx` entry, or the sources that its export compiles.
+    #[cfg(feature = "tscircuit")]
+    fn tscircuit(&mut self, entry: &Path) {
+        let Ok(root) = crate::source_inputs::project_root(entry) else {
+            return;
+        };
+        match crate::tsx::source(entry, None) {
+            Ok((_, Some(saved))) => self.files.push(saved),
+            _ => match crate::source_inputs::collect(entry) {
+                Ok(rows) => {
+                    let paths = rows.iter().filter_map(|row| row.get("path")?.as_str());
+                    self.files.extend(paths.map(|path| root.join(path)));
+                }
+                Err(_) => self.code = Some(root),
+            },
+        }
+    }
+
+    fn check(&self, path: &Path) -> Result<(), String> {
+        // A new file replaces nothing.
+        let Ok(target) = path.canonicalize() else {
+            return Ok(());
+        };
+        let held = self.files.iter().any(|file| same_file(file, &target));
+        #[cfg(feature = "gerber")]
+        let held = held
+            || self.gerber.as_ref().is_some_and(|folder| {
+                target.parent().is_some_and(|p| same_file(p, folder)) && is_gerber(&target)
+            });
+        let held = held
+            || self.job.as_ref().is_some_and(|root| {
+                target
+                    .strip_prefix(root)
+                    .is_ok_and(|rest| rest.components().count() > 1)
+            });
+        let held = held
+            || self.code.as_ref().is_some_and(|root| {
+                target.starts_with(root)
+                    && ["ts", "tsx", "js", "jsx"]
+                        .iter()
+                        .any(|e| has_extension(&target, e))
+            });
+        if held {
+            return Err(format!(
+                "{} is a file this conversion reads; choose another --out file",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Whether the file at `path` starts like one of a Gerber set.
+#[cfg(feature = "gerber")]
+fn is_gerber(path: &Path) -> bool {
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(4096).read_to_end(&mut head))
+        .is_ok_and(|_| gerber::is_set_file(&head))
+}
+
+/// Whether two paths lead to one file, also where the file system takes another spelling of the
+/// name for the same file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(x), Ok(y)) = (a.canonicalize(), b.canonicalize()) else {
+        return false;
+    };
+    if x == y {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino()));
+        matches!((id(&x), id(&y)), (Ok(x), Ok(y)) if x == y)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 /// Refuses to write over a file the conversion reads.
 fn check_source<'a>(path: &Path, sources: impl Iterator<Item = &'a Path>) -> Result<(), String> {
-    let Ok(target) = path.canonicalize() else {
-        return Ok(());
-    };
     for source in sources {
-        if source.canonicalize().is_ok_and(|s| s == target) {
+        if same_file(source, path) {
             return Err(format!(
                 "{} is the board to convert or its project; choose another --out file",
                 path.display()
@@ -771,27 +905,35 @@ fn exists(paths: &[&Path]) -> String {
 /// Writes every file whole under a temporary name, then puts them all in place.
 fn publish(files: &[(PathBuf, Vec<u8>)], force: bool) -> Result<(), String> {
     let mut staged: Vec<(PathBuf, &Path)> = Vec::new();
-    let mut placed: Vec<&Path> = Vec::new();
     let mut put = || -> Result<(), String> {
         for (path, bytes) in files {
             staged.push((stage(path, bytes)?, path.as_path()));
         }
-        for (partial, path) in &staged {
-            place(partial, path, force)?;
-            placed.push(*path);
-        }
-        Ok(())
+        let pairs: Vec<(&Path, &Path)> = staged
+            .iter()
+            .map(|(partial, path)| (partial.as_path(), *path))
+            .collect();
+        // A file that `--force` replaces comes back when a later one fails, and so do the notes:
+        // notes without the board they are about would mislead.
+        put_in_place(&pairs, force, |partial, path| place(partial, path, force)).map_err(|failed| {
+            let at = pairs
+                .get(failed.at)
+                .map_or(Path::new(""), |(_, path)| *path);
+            if !force && failed.error.kind() == ErrorKind::AlreadyExists {
+                return exists(&[at]);
+            }
+            format!(
+                "cannot write {}: {}{}",
+                at.display(),
+                failed.error,
+                failed.stranded_words()
+            )
+        })
     };
     let result = put();
     for (partial, _) in &staged {
         // Already gone when it was renamed into place.
         let _ = std::fs::remove_file(partial);
-    }
-    if result.is_err() {
-        // Notes without the board they are about would mislead.
-        for path in placed {
-            let _ = std::fs::remove_file(path);
-        }
     }
     result
 }
@@ -819,16 +961,18 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
 
 /// Puts a finished file in place. Without `force`, a link takes the name only while it is free;
 /// a rename would replace a file that appeared in the meantime.
-fn place(partial: &Path, path: &Path, force: bool) -> Result<(), String> {
+fn place(partial: &Path, path: &Path, force: bool) -> std::io::Result<()> {
     if !force {
         match std::fs::hard_link(partial, path) {
             Ok(()) => return Ok(()),
-            Err(_) if std::fs::symlink_metadata(path).is_ok() => return Err(exists(&[path])),
+            Err(_) if std::fs::symlink_metadata(path).is_ok() => {
+                return Err(ErrorKind::AlreadyExists.into())
+            }
             // Some file systems have no links.
             Err(_) => {}
         }
     }
-    std::fs::rename(partial, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    std::fs::rename(partial, path)
 }
 
 // ---- losses ----------------------------------------------------------------------------
@@ -852,6 +996,8 @@ struct Group {
     ids: BTreeSet<String>,
     /// Things counted by a note that names none of them.
     unnamed: u64,
+    /// Things past the end of a note's list of paths, which it only counts.
+    unlisted: u64,
     /// What those notes say, each once: the first of them, and every distinct one.
     said: Vec<String>,
     all_said: BTreeSet<String>,
@@ -886,6 +1032,7 @@ impl Group {
         u64::try_from(self.ids.len())
             .unwrap_or(u64::MAX)
             .saturating_add(self.unnamed)
+            .saturating_add(self.unlisted)
     }
 
     fn line(&self, kind: &str) -> String {
@@ -1045,15 +1192,25 @@ impl<'a> Finder<'a> {
         Some(shortened(&name.unwrap_or_default(), MOST_NAME))
     }
 
-    /// Splits `ID/field` where the ID may itself hold slashes, as KiCad's net names do.
-    fn split<'p>(&self, family: &str, tail: &'p str) -> (&'p str, &'p str) {
-        if self.name(family, tail).is_some() {
-            return (tail, "");
+    /// Splits `ID/field` where the ID may itself hold slashes, as KiCad's net names do: as
+    /// they are, or as a JSON pointer spells them (`~1`, and `~0` for `~`).
+    fn split<'p>(&self, family: &str, tail: &'p str) -> (String, &'p str) {
+        let known = |id: &str| {
+            let spelled = id.replace("~1", "/").replace("~0", "~");
+            [id.to_string(), spelled]
+                .into_iter()
+                .find(|id| self.name(family, id).is_some())
+        };
+        if let Some(id) = known(tail) {
+            return (id, "");
         }
         tail.rmatch_indices('/')
             .filter_map(|(at, _)| Some((tail.get(..at)?, tail.get(at.saturating_add(1)..)?)))
-            .find(|(id, _)| self.name(family, id).is_some())
-            .unwrap_or_else(|| tail.split_once('/').unwrap_or((tail, "")))
+            .find_map(|(id, field)| Some((known(id)?, field)))
+            .unwrap_or_else(|| {
+                let (id, field) = tail.split_once('/').unwrap_or((tail, ""));
+                (id.to_string(), field)
+            })
     }
 
     fn pad(&self, id: &str, field: &str) -> Found {
@@ -1123,7 +1280,7 @@ impl<'a> Finder<'a> {
                 let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
                 self.pad(pad, field)
             }
-            None => self.thing(family, id, field),
+            None => self.thing(family, &id, field),
         }
     }
 
@@ -1210,8 +1367,23 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             group.unnamed(note, note.count);
             continue;
         }
+        // A note that lists only the first of what it counts says how many more there are.
+        let mut unlisted = note.omitted_examples;
+        // A layer the target's stack lacks is named once, for all the copper on it.
+        let on_layer = match note.field_paths.as_slice() {
+            [path] if lost && note.count > 1 && !path.contains("/padstack/") => {
+                let mut parts = path.rsplit('/');
+                parts.next().is_some() && parts.next() == Some("layers")
+            }
+            _ => false,
+        };
         for path in &note.field_paths {
-            let found = finder.find(path);
+            let mut found = finder.find(path);
+            if on_layer {
+                found.kind = "objects on layers the target lacks".into();
+                found.whole = false;
+                unlisted = note.count.saturating_sub(1);
+            }
             // A writer's new name for a net or a net class, not a simpler one.
             let renamed = (path.contains("/nets/") && path.ends_with("/net_name"))
                 || (path.contains("/netclasses/") && path.ends_with("/name"));
@@ -1241,11 +1413,13 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             for (id, name) in found.things {
                 group.add(id, name);
             }
+            // Once for each note.
+            group.unlisted = group.unlisted.saturating_add(std::mem::take(&mut unlisted));
         }
     }
     // A thing that is left out has no details worth listing too.
     groups.retain(|kind, group| match gone.get(kind) {
-        Some(gone) => group.unnamed > 0 || !group.ids.is_subset(gone),
+        Some(gone) => group.unnamed > 0 || group.unlisted > 0 || !group.ids.is_subset(gone),
         None => group.count() > 0,
     });
     let label = request.target.label();
@@ -1449,6 +1623,39 @@ mod tests {
     }
 
     #[test]
+    fn a_net_with_a_slash_in_its_name_is_named() {
+        let board = board_model::Board {
+            thickness: Some(1.6),
+            copper: vec![board_model::CopperItem::Track {
+                layer: 0,
+                from: board_model::Point { x: 0.0, y: 0.0 },
+                to: board_model::Point { x: 1.0, y: 0.0 },
+                width: 0.2,
+                net: Some("/IN".into()),
+            }],
+            layers: vec![board_model::Layer {
+                name: "Top".into(),
+                kind: board_model::LayerKind::Copper,
+                side: Some(board_model::Side::Top),
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            }],
+            ..Default::default()
+        };
+        let document = board_neutral::convert(&board, &[]).unwrap();
+        let note = Note::new("target.intent_flattened", Stage::Encode, "x")
+            .with_path("/boards/board/nets/net-~1IN/net_name");
+        let said = summary(
+            &document,
+            &[note],
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        assert!(said.contains("(renamed): /IN"), "{said}");
+    }
+
+    #[test]
     fn losses_are_grouped_by_kind_with_the_first_names() {
         let mut board = board_model::Board {
             thickness: Some(1.6),
@@ -1489,6 +1696,31 @@ mod tests {
         assert_eq!(
             summary(&document, &[], &request),
             "No losses to report for KiCad."
+        );
+    }
+
+    #[test]
+    fn a_note_that_lists_a_few_of_many_counts_them_all() {
+        let document = board_neutral::convert(&board_model::Board::default(), &[]).unwrap();
+        let mut drawings = Note::new("target.feature_dropped", Stage::Encode, "x");
+        drawings.field_paths = (0..10)
+            .map(|i| format!("/boards/board/graphics/g{i}"))
+            .collect();
+        drawings.count = 500;
+        drawings.omitted_examples = 490;
+        let mut inner = Note::new("target.feature_dropped", Stage::Encode, "x")
+            .with_path("/boards/board/layers/In9");
+        inner.count = 300;
+        let said = summary(
+            &document,
+            &[drawings, inner],
+            &request(&["a", "--to", "tscircuit", "--out", "b"]),
+        );
+        assert!(said.starts_with("800 things"), "{said}");
+        assert!(said.contains("   500  drawings"), "{said}");
+        assert!(
+            said.contains("   300  objects on layers the target lacks"),
+            "{said}"
         );
     }
 
@@ -1561,6 +1793,32 @@ mod tests {
         assert!(result.unwrap_err().contains("already exists"));
         assert_eq!(left, ["taken"]);
         assert_eq!(kept, b"mine");
+    }
+
+    #[test]
+    fn a_failed_forced_write_keeps_every_old_file() {
+        let dir = std::env::temp_dir().join(format!("de-convert-force-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (notes, new, folder) = (dir.join("notes"), dir.join("new"), dir.join("folder"));
+        std::fs::write(&notes, b"mine").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        // The last file cannot be put in place, as a locked one cannot.
+        let files = [
+            (notes.clone(), b"a".to_vec()),
+            (new, b"b".to_vec()),
+            (folder, b"c".to_vec()),
+        ];
+        let result = publish(&files, true);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        let kept = std::fs::read(&notes);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.unwrap_err().contains("cannot write"));
+        assert_eq!(left, ["folder", "notes"]);
+        assert_eq!(kept.unwrap(), b"mine");
     }
 
     #[test]

@@ -220,7 +220,8 @@ board, so KiCad's 3D view shows the parts. A part that your board draws only as 
 with a height, or as a ball, gets such a file too, made by us. 3D bodies that belong to no part, such as a case,
 are there too, on an added stand-in part that is in no parts list; one that your board shows fully
 see-through is hidden. Keep that folder with the board.
-We replace a different file of the same name only with `--force`.
+We replace a different file of the same name only with `--force`. Even then we never replace a file
+that the conversion reads, and a conversion that fails leaves the old files as they were.
 
 A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
 folder, so keep them together. A tool has to be told that folder, or run in it, to load them.

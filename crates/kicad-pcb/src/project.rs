@@ -71,36 +71,82 @@ pub fn project_rules(bytes: &[u8], nets: &BTreeSet<&str>) -> Result<ProjectRules
     let settings = root
         .get("board")
         .and_then(|board| board.get("design_settings"));
-    if let Some(stated) = settings
-        .and_then(|settings| settings.get("rules"))
-        .and_then(Value::as_object)
-    {
+    if let Some(stated) = table(settings, "rules", &mut rules.problems) {
         for (key, value) in stated {
             let minimum = key.starts_with("min_") || key == "solder_mask_to_copper_clearance";
-            if minimum && value.is_number() {
+            if !minimum {
+                continue;
+            }
+            if value.is_number() {
                 rules.minimums.insert(key.clone(), value.clone());
+            } else {
+                rules.problems.push(format!(
+                    "The board minimum {key:?} is not a number, so it is left out"
+                ));
             }
         }
     }
-    if let Some(stated) = settings
-        .and_then(|settings| settings.get("rule_severities"))
-        .and_then(Value::as_object)
-    {
+    if let Some(stated) = table(settings, "rule_severities", &mut rules.problems) {
+        let mut unread: u64 = 0;
         for (check, severity) in stated {
-            if let Some(severity) = severity.as_str() {
-                rules.severities.insert(check.clone(), severity.to_string());
+            match severity.as_str() {
+                Some(severity) => {
+                    rules.severities.insert(check.clone(), severity.to_string());
+                }
+                None => unread = unread.saturating_add(1),
             }
+        }
+        if unread > 0 {
+            rules.problems.push(format!(
+                "{unread} check severity setting(s) are not words, so they are left out"
+            ));
         }
     }
     rules.exclusions = settings
         .and_then(|settings| settings.get("drc_exclusions"))
         .and_then(Value::as_array)
         .is_some_and(|excluded| !excluded.is_empty());
-    if let Some(settings) = root.get("net_settings").and_then(Value::as_object) {
+    if let Some(settings) = table(Some(&value), "net_settings", &mut rules.problems) {
         net_settings(settings, nets, &mut rules);
     }
     Ok(rules)
 }
+
+/// The table that `parent` holds at `key`. KiCad writes `null` for a table it has nothing in;
+/// anything else that is not a table is named.
+fn table<'a>(
+    parent: Option<&'a Value>,
+    key: &str,
+    problems: &mut Vec<String>,
+) -> Option<&'a Map<String, Value>> {
+    let value = parent.and_then(|parent| parent.get(key))?;
+    let table = value.as_object();
+    if table.is_none() && !value.is_null() {
+        problems.push(format!(
+            "The project's {key} is not a table of settings, so it is left out"
+        ));
+    }
+    table
+}
+
+/// The list at `key`, with the same care as [`table`].
+fn list<'a>(
+    settings: &'a Map<String, Value>,
+    key: &str,
+    problems: &mut Vec<String>,
+) -> Option<&'a Vec<Value>> {
+    let value = settings.get(key)?;
+    let list = value.as_array();
+    if list.is_none() && !value.is_null() {
+        problems.push(format!(
+            "The project's {key} is not a list, so it is left out"
+        ));
+    }
+    list
+}
+
+/// The settings of a net class that we have no place for.
+const UNKEPT: [&str; 3] = ["microvia_diameter", "microvia_drill", "diff_pair_via_gap"];
 
 /// A length of a class: a number that is zero or more.
 fn length(
@@ -124,7 +170,8 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
         .get("meta")
         .and_then(|meta| meta.get("version"))
         .and_then(Value::as_i64);
-    let stated = settings.get("classes").and_then(Value::as_array);
+    let stated = list(settings, "classes", &mut rules.problems);
+    let mut unkept: u64 = 0;
     let mut index: BTreeMap<&str, usize> = BTreeMap::new();
     for (position, class) in stated.into_iter().flatten().enumerate() {
         if rules.classes.len() >= MAX_CLASSES {
@@ -158,6 +205,9 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                 .and_then(|p| i32::try_from(p).ok())
                 .unwrap_or(UNSTATED_PRIORITY),
         });
+        if UNKEPT.iter().any(|key| class.contains_key(*key)) {
+            unkept = unkept.saturating_add(1);
+        }
         let problems = &mut rules.problems;
         let mut value = |key| length(class, key, name, problems);
         let mut read = ProjectClass {
@@ -186,11 +236,24 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
         rules.classes.push(read);
     }
 
+    if unkept > 0 {
+        rules.problems.push(format!(
+            "The microvia sizes and differential pair via gap of {unkept} net class(es) are left \
+             out"
+        ));
+    }
+
     // The classes that nets are put in and the project has no settings for, with those nets.
     let mut unknown: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let assigned = settings
-        .get("netclass_assignments")
-        .and_then(Value::as_object);
+    let stated = settings.get("netclass_assignments");
+    let assigned = stated.and_then(Value::as_object);
+    if assigned.is_none() && stated.is_some_and(|v| !v.is_null()) {
+        rules.problems.push(
+            "The project's netclass_assignments is not a table of nets and classes, so it is \
+             left out: no net is put in a class by name"
+                .to_string(),
+        );
+    }
     for (net, classes) in assigned.into_iter().flatten() {
         if !nets.contains(net.as_str()) {
             continue;
@@ -198,6 +261,14 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
         // A list of names, or one name.
         let listed = classes.as_array().map(Vec::as_slice);
         let names = listed.unwrap_or(std::slice::from_ref(classes));
+        if names
+            .iter()
+            .any(|name| !name.is_string() && !name.is_null())
+        {
+            rules.problems.push(format!(
+                "A class that the net {net:?} is put in is not named by text, so it is left out"
+            ));
+        }
         for name in names.iter().filter_map(Value::as_str) {
             match index.get(name).and_then(|i| rules.classes.get_mut(*i)) {
                 Some(class) => {
@@ -210,7 +281,7 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
         }
     }
 
-    let patterns = settings.get("netclass_patterns").and_then(Value::as_array);
+    let patterns = list(settings, "netclass_patterns", &mut rules.problems);
     // `None` once the steps are used up.
     let mut work = Some(MAX_MATCH_WORK);
     let mut unevaluated: u64 = 0;

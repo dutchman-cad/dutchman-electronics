@@ -591,14 +591,16 @@ def source_paste(pasted, holed, lands):
               for face, paste in zip(('top', 'bottom'), both) if paste is not None]
     for i, face, paste in faces:
         kind, margin = variant(paste)
-        if kind == 'Scaled':
-            # Our Circuit JSON writer does not write a margin by ratio, and notes it.
-            continue
         land = lands.get(f'/copper/{i}')
         if land is None:
             continue
         for layer, shape in land['copper'].items():
             if face not in (None, layer):
+                continue
+            if kind == 'Scaled':
+                # Our Circuit JSON writer does not write a margin by ratio, and must note it.
+                pastes.append({'key': land['key'], 'label': land['label'], 'layer': layer,
+                               'shape': None, 'known': False, 'id': None, 'ratio': True})
                 continue
             known, shape = (True, None) if kind == 'Off' else grown(shape, margin)
             pastes.append({'key': land['key'], 'label': land['label'], 'layer': layer,
@@ -2147,8 +2149,12 @@ def compare_areas(source, written, texts, written_texts, notes):
             if i < len(mine):
                 if area > slack:
                     whole = area_of(item['contours'])
+                    # An edge that moves by the noted bound takes no more area than this.
+                    bound = notes.bounds.get(item['key'])
                     cell.differ(notes.left_out(item['key'], '')
-                                or item['key'] in notes.bounds,
+                                or bound is not None
+                                and area <= length_of(item['contours']) * (bound + TOLERANCE)
+                                + CROSSING,
                                 f'{what}: {area:.3f} of {whole:.3f} mm2 missing')
                 elif not item['known']:
                     # An area of a zone has the note of the zone, whose fill it is.
@@ -2160,15 +2166,22 @@ def compare_areas(source, written, texts, written_texts, notes):
             if item['backward']:
                 cell.wrong.append(f'{what}: a ring runs the wrong way')
             if area > slack:
-                letters.append((layer, item, f'{what}: {area:.3f} mm2 extra'))
-    became = set()
-    for layer, item, what in letters:
+                letters.append((layer, item, area, f'{what}: {area:.3f} mm2 extra'))
+    became, room = set(), {}
+    for layer, item, area, what in letters:
         # Letters lie around the anchor of their text, no farther than their number allows.
         far = [(max(math.dist(corner, t['at']) for corner in item['contours'][0])
                 / ((len(t['text']) + 2) * t['height'] * 1.5), i)
                for i, t in enumerate(texts) if t['layer'] == layer and notes.on(t['key'], '')]
-        if not item['names'] and far and min(far)[0] <= 1:
-            became.add(min(far)[1])
+        near_one = min(far)[1] if not item['names'] and far and min(far)[0] <= 1 else None
+        if near_one is not None:
+            # A letter fills no more than a square of the text's height; a knockout text is a
+            # box of twice that around its letters.
+            t = texts[near_one]
+            most = (len(t['text']) + 2) * t['height'] ** 2 * (4 if t.get('knockout') else 1)
+            room[near_one] = room.get(near_one, most) - area
+        if near_one is not None and room[near_one] >= 0:
+            became.add(near_one)
         else:
             cell.wrong.append(what)
     for i, text in enumerate(texts):
@@ -2644,6 +2657,9 @@ def compare_paste(source, elements, notes):
                if e['type'] == 'pcb_solder_paste']
     cell = Cell(len(source))
     wanted = []
+    for paste in (p for p in source if p.get('ratio')):
+        cell.differ(notes.on(paste['key'], '/paste'),
+                    f'{paste["label"]} on {paste["layer"]}: paste by ratio is not written')
     for paste in (p for p in source if p['shape'] is not None):
         # A pad whose copper lies in pieces may have one element for each of them. They come first,
         # so that the piece in its middle is not taken for the whole pad. When one element has the

@@ -157,9 +157,7 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                 | "zone_connect"
                 | "thermal_width"
                 | "thermal_gap"
-                | "teardrops"
-                | "remove_unused_layers"
-                | "keep_end_layers",
+                | "teardrops",
             ) => tally.add(
                 Severity::Info,
                 format!(
@@ -167,6 +165,14 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                     item.head().unwrap_or_default()
                 ),
             ),
+            Some("remove_unused_layers")
+                if item.args().is_empty() || item.str_at(0) == Some("yes") =>
+            {
+                tally.add(
+                    Severity::Dropped,
+                    "via(s) and pad(s) that remove unused copper rings: the removal is omitted, so each is read with a ring on every layer it joins",
+                )
+            }
             Some("duplicate_pad_numbers_are_jumpers")
                 if matches!(node.head(), Some("footprint" | "module")) =>
             {
@@ -455,6 +461,10 @@ struct Reader {
     variant_entries: Vec<FootprintVariant>,
     /// The solder paste margin and ratio that the board's setup states.
     board_paste: PasteSettings,
+    /// The board's solder mask expansion, for an opening that is drawn here.
+    board_mask: f64,
+    /// See [`Board::via_rings`].
+    via_rings: BTreeMap<usize, Vec<(usize, f64)>>,
     /// The solder paste of pads, by index into `copper` (see [`Board::pad_paste`] and
     /// [`Board::hole_paste`]).
     pad_paste: std::collections::BTreeMap<usize, PadPaste>,
@@ -608,6 +618,7 @@ fn stands_in(fp: &Node, holds: &str, held: &str) -> bool {
 }
 
 /// What a drawn shape is, in Y-up board coordinates.
+#[derive(Clone)]
 enum Shape {
     Line(Point, Point),
     Arc(crate::geom::Arc3),
@@ -871,7 +882,7 @@ impl Reader {
             );
             return;
         }
-        let Some(layer_name) = n.child("layer").and_then(|l| l.str_at(0)) else {
+        let Some((layer_name, mask)) = Self::item_layers(n) else {
             self.tally
                 .add(Severity::Dropped, "drawing item(s) without a layer");
             return;
@@ -973,6 +984,7 @@ impl Reader {
                     Shape::Open(_) => None,
                     _ => self.stated_net(n, board_drawing),
                 };
+                self.open_over(n, mask, &shape, width, filled);
                 self.copper_shape(layer, shape, width, filled, net)
             }
             Some(LayerKind::SolderMask) => {
@@ -1506,11 +1518,15 @@ impl Reader {
         }
         let effects = node.child("effects");
         let font = effects.and_then(|e| e.child("font"));
-        let height = font
-            .and_then(|f| f.child("size"))
-            .and_then(|s| s.num(0))
-            .filter(|h| *h > 0.0)
-            .unwrap_or(1.0);
+        let size = font.and_then(|f| f.child("size"));
+        let stated_height = size.and_then(|s| s.num(0)).filter(|h| *h > 0.0);
+        if size.is_some() && stated_height.is_none() {
+            self.tally.add(
+                Severity::Warning,
+                "text(s) with an unreadable size were drawn 1 mm high",
+            );
+        }
+        let height = stated_height.unwrap_or(1.0);
         // `(size HEIGHT WIDTH)`: our board k10-text-width shows which is which.
         let width = font
             .and_then(|f| f.child("size"))
@@ -1606,7 +1622,10 @@ impl Reader {
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
             knockout_margin: None,
-            component: None,
+            // A footprint's text stays with its part in a conversion. A package keeps it loose:
+            // there a part that is not fitted takes its texts with it, and KiCad still prints
+            // the silkscreen of such a part.
+            component: owner.filter(|_| !self.step),
         });
         let shown = self
             .shown_layer_names
@@ -1614,6 +1633,13 @@ impl Reader {
             .cloned()
             .unwrap_or_else(|| layer_name.to_string());
         self.sources.push((content.to_string(), owner, shown));
+    }
+
+    fn lost_text(&mut self) {
+        self.tally.add(
+            Severity::Dropped,
+            "text(s) with an unreadable position or content (omitted)",
+        );
     }
 
     fn barcode(&mut self, node: &Node) {
@@ -1899,12 +1925,16 @@ impl Reader {
             let right = a.0.max(b.0);
             let top = a.1.min(b.1);
             let bottom = a.1.max(b.1);
-            for (x1, y1, x2, y2, external, horizontal) in [
+            // A cell that a merged one covers says `(span 0 0)`. KiCad 10.0.9 draws no line
+            // round it (a table of our own with two cells merged, exported to Gerber).
+            let covered = cell.child("span").and_then(Node::pair) == Some((0.0, 0.0));
+            let sides = [
                 (left, top, right, top, top == ymin, true),
                 (left, bottom, right, bottom, bottom == ymax, true),
                 (left, top, left, bottom, left == xmin, false),
                 (right, top, right, bottom, right == xmax, false),
-            ] {
+            ];
+            for (x1, y1, x2, y2, external, horizontal) in sides.into_iter().filter(|_| !covered) {
                 let header = !external
                     && horizontal
                     && header_y == Some(y1)
@@ -1952,41 +1982,36 @@ impl Reader {
                 ]);
                 self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
             }
-            let Some(content) = cell.str_at(0) else {
+            if cell.str_at(0).is_none() {
                 self.tally
                     .add(Severity::Dropped, "table cell(s) without readable text");
                 continue;
-            };
-            let margins = cell.child("margins");
-            let margin = |i| margins.and_then(|m| m.num(i)).unwrap_or(0.5);
-            let justify = cell.child("effects").and_then(|e| e.child("justify"));
-            let has = |w| justify.is_some_and(|j| j.has_flag(w));
-            let x = if has("left") {
-                left + margin(0)
-            } else if has("right") {
-                right - margin(2)
-            } else {
-                (left + margin(0) + right - margin(2)) / 2.0
-            };
-            let y = if has("top") {
-                top + margin(1)
-            } else if has("bottom") {
-                bottom - margin(3)
-            } else {
-                (top + margin(1) + bottom - margin(3)) / 2.0
-            };
-            let mut text_node = (*cell).clone();
-            if let Node::List(items) = &mut text_node {
+            }
+            // A cell is a text box without a border: it wraps and turns as one does.
+            let mut cell_node = (*cell).clone();
+            if let Node::List(items) = &mut cell_node {
                 items.retain(|n| n.head() != Some("layer"));
                 items.push(layer.clone());
+                if cell.child("margins").is_none() {
+                    let half = || Node::Atom("0.5".into());
+                    items.push(Node::List(vec![
+                        Node::Atom("margins".into()),
+                        half(),
+                        half(),
+                        half(),
+                        half(),
+                    ]));
+                }
             }
-            self.text(
-                content,
-                &text_node,
-                TextSpot { x, y, angle: 0.0 },
-                &Frame::IDENTITY,
-                None,
-            );
+            if self
+                .read_text_box(&cell_node, &Frame::IDENTITY, None, None)
+                .is_none()
+            {
+                self.tally.add(
+                    Severity::Dropped,
+                    "table cell(s) with invalid corners or margins (their text is omitted)",
+                );
+            }
         }
     }
 
@@ -2059,7 +2084,7 @@ impl Reader {
         owner: Option<usize>,
         name: Option<&str>,
     ) -> Option<()> {
-        let points: Vec<Point> = if let Some(pts) = n.child("pts") {
+        let mut points: Vec<Point> = if let Some(pts) = n.child("pts") {
             pts.children("xy")
                 .take(5)
                 .map(|p| place(f, p))
@@ -2071,6 +2096,24 @@ impl Reader {
                 .map(|(x, y)| f.point(x, y))
                 .to_vec()
         };
+        // `(start)` and `(end)` name the box before its text is turned: KiCad 10.0.9 keeps
+        // the box there and turns the text in it by `angle`, margins and all. A box at another
+        // angle is saved with its four `pts`.
+        if n.child("pts").is_none() {
+            let angle = match n.child("angle") {
+                Some(a) => a.num(0)?.rem_euclid(360.0),
+                None => 0.0,
+            };
+            let quarters = (angle / 90.0).round();
+            if (angle - quarters * 90.0).abs() > 1e-6 {
+                self.tally.add(
+                    Severity::Dropped,
+                    "text box(es) at an angle without the corners of that angle: the turn is omitted",
+                );
+            } else if points.len() == 4 {
+                points.rotate_right(quarters as usize % 4);
+            }
+        }
         let [a, b, c, d] = points.as_slice() else {
             return None;
         };
@@ -2222,11 +2265,48 @@ impl Reader {
     // Copper
     // -----------------------------------------------------------------------------------------
 
+    /// The layer of a track or drawing, and the sides where it also opens the solder mask.
+    /// KiCad saves such an item with `(layers "F.Cu" "F.Mask")` in place of `(layer ...)`.
+    fn item_layers(n: &Node) -> Option<(&str, [bool; 2])> {
+        if let Some(name) = n.child("layer").and_then(|l| l.str_at(0)) {
+            return Some((name, [false; 2]));
+        }
+        let names = n.child("layers")?.args();
+        let named = |side: &str| {
+            names
+                .iter()
+                .filter_map(Node::text)
+                .any(|l| l == side || l == "*.Mask")
+        };
+        let copper = names
+            .iter()
+            .filter_map(Node::text)
+            .find(|l| l.ends_with(".Cu"))?;
+        Some((copper, ["F.Mask", "B.Mask"].map(named)))
+    }
+
+    /// The mask openings over a track or a filled or stroked copper shape that names a mask
+    /// layer: KiCad 10.0.9 plots its shape wider by the item's `solder_mask_margin` on each
+    /// side, else by the board's (our own lines and arcs, exported to Gerber).
+    fn open_over(&mut self, n: &Node, faces: [bool; 2], shape: &Shape, width: f64, filled: bool) {
+        let margin = n
+            .child("solder_mask_margin")
+            .and_then(|m| m.num(0))
+            .filter(|m| m.is_finite())
+            .unwrap_or(self.board_mask);
+        let width = (width + 2.0 * margin).max(0.0);
+        for (open, side) in faces.into_iter().zip([Side::Top, Side::Bottom]) {
+            if open {
+                self.mask_shape(side, shape.clone(), width, filled);
+            }
+        }
+    }
+
     fn segment(&mut self, n: &Node) {
-        let (Some(a), Some(b), Some(layer_name)) = (
+        let (Some(a), Some(b), Some((layer_name, mask))) = (
             n.child("start").and_then(Node::pair),
             n.child("end").and_then(Node::pair),
-            n.child("layer").and_then(|l| l.str_at(0)),
+            Self::item_layers(n),
         ) else {
             self.tally
                 .add(Severity::Dropped, "track(s) with unreadable numbers");
@@ -2246,10 +2326,12 @@ impl Reader {
         };
         let f = Frame::IDENTITY;
         let net = self.stated_net(n, false);
+        let (from, to) = (f.point(a.0, a.1), f.point(b.0, b.1));
+        self.open_over(n, mask, &Shape::Line(from, to), width, false);
         self.copper.push(CopperItem::Track {
             layer,
-            from: f.point(a.0, a.1),
-            to: f.point(b.0, b.1),
+            from,
+            to,
             width,
             net,
         });
@@ -2261,9 +2343,9 @@ impl Reader {
             n.child("start").and_then(|c| place(&f, c)),
             n.child("mid").and_then(|c| place(&f, c)),
             n.child("end").and_then(|c| place(&f, c)),
-            n.child("layer").and_then(|l| l.str_at(0)),
+            Self::item_layers(n),
         );
-        let (Some(s), Some(m), Some(e), Some(layer_name)) = pts else {
+        let (Some(s), Some(m), Some(e), Some((layer_name, mask))) = pts else {
             self.tally
                 .add(Severity::Dropped, "track arc(s) with unreadable numbers");
             return;
@@ -2281,6 +2363,9 @@ impl Reader {
             return;
         };
         let net = self.stated_net(n, false);
+        let arc = arc_through(s, m, e);
+        let shape = arc.map_or(Shape::Line(s, e), Shape::Arc);
+        self.open_over(n, mask, &shape, width, false);
         match arc_through(s, m, e) {
             Some(a) => {
                 let (start_deg, end_deg) = a.ccw_angles();
@@ -2314,6 +2399,7 @@ impl Reader {
                 .add(Severity::Dropped, "via(s) with unreadable numbers");
             return;
         };
+        self.lost_machining(n);
         // A blind, buried, or micro via joins only the layers it names; any other via runs
         // through the whole board whatever it lists.
         let layers = layer_list::via_span(n, &self.layers);
@@ -2370,6 +2456,16 @@ impl Reader {
             covered: [None, None],
         };
         let net = self.stated_net(n, false);
+        let rings = self.rings_of(n, layers, size);
+        if !rings.is_empty() {
+            if self.step {
+                self.tally.add(
+                    Severity::Dropped,
+                    "via(s) with ring sizes of their own on some layers: those sizes are omitted, and each is drawn at its top size",
+                );
+            }
+            self.via_rings.insert(self.copper.len(), rings);
+        }
         self.copper.push(CopperItem::Via {
             protection,
             net,
@@ -2380,6 +2476,103 @@ impl Reader {
             mask_expansion: [None, None],
             layers,
         });
+    }
+
+    /// The copper layers where a via's `padstack` gives its ring a size other than `size`, the
+    /// via's own, which is the size on `F.Cu`. In the mode `front_inner_back` the entry `Inner`
+    /// stands for every inner layer; in the mode `custom` each entry names its layer. KiCad saves
+    /// both forms, and our writer gives `custom`, with the drill's size where there is no ring.
+    fn rings_of(
+        &mut self,
+        via: &Node,
+        span: Option<(usize, usize)>,
+        size: f64,
+    ) -> Vec<(usize, f64)> {
+        let Some(stack) = via.child("padstack") else {
+            return Vec::new();
+        };
+        let by_group = match stack.child("mode").and_then(|m| m.str_at(0)) {
+            Some("front_inner_back") => true,
+            Some("custom") => false,
+            _ => return Vec::new(),
+        };
+        let mut entries: BTreeMap<&str, f64> = BTreeMap::new();
+        for entry in stack.children("layer") {
+            let size = entry.child("size").and_then(|s| s.num(0));
+            match (entry.str_at(0), size.filter(|d| d.is_finite() && *d >= 0.0)) {
+                (Some(name), Some(size)) => {
+                    entries.insert(name, size);
+                }
+                _ => self.tally.add(
+                    Severity::Dropped,
+                    "via stack layer(s) with an unreadable size (omitted; the via's own size is used)",
+                ),
+            }
+        }
+        let mut rings: Vec<(usize, f64)> = self
+            .by_name
+            .iter()
+            .filter(|(name, _)| name.ends_with(".Cu") && *name != "F.Cu" && *name != ALL_COPPER)
+            .filter(|(_, layer)| span.is_none_or(|(a, z)| (a..=z).contains(*layer)))
+            .filter_map(|(name, &layer)| {
+                let key = if by_group && name != "B.Cu" {
+                    "Inner"
+                } else {
+                    name.as_str()
+                };
+                let own = *entries.get(key)?;
+                ((own - size).abs() > 1e-9).then_some((layer, own))
+            })
+            .collect();
+        rings.sort_by_key(|(layer, _)| *layer);
+        rings
+    }
+
+    /// What a pad states beside its copper, mask, and paste, and is not read: an offset in one
+    /// layer of its stack, and layers of other kinds that it names.
+    fn lost_pad_settings(&mut self, pad: &Node) {
+        let off = |entry: &Node| {
+            entry
+                .child("offset")
+                .and_then(Node::pair)
+                .is_some_and(|(x, y)| x.abs() > 1e-9 || y.abs() > 1e-9)
+        };
+        if pad
+            .child("padstack")
+            .is_some_and(|stack| stack.children("layer").any(off))
+        {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) with an offset in one layer of their stack (omitted: that layer is centered as the others)",
+            );
+        }
+        let other = |name: &str| {
+            !(name.ends_with(".Cu") || name.ends_with(".Mask") || name.ends_with(".Paste"))
+                && !self
+                    .layer_index(name)
+                    .is_some_and(|i| self.mapped_layers.contains(&i))
+        };
+        let named = pad.child("layers").map(Node::args).unwrap_or(&[]);
+        if named.iter().filter_map(Node::text).any(other) {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) that also name layers other than copper, mask, and paste (those layers are omitted)",
+            );
+        }
+    }
+
+    /// The second drilling that a via or a drilled pad states, which the board has no place for.
+    fn lost_machining(&mut self, n: &Node) {
+        for name in ["backdrill", "front_post_machining", "back_post_machining"] {
+            if n.child(name).is_some() {
+                self.tally.add(
+                    Severity::Dropped,
+                    format!(
+                        "hole(s) with a `{name}` setting (omitted: the hole is read without it)"
+                    ),
+                );
+            }
+        }
     }
 
     /// A rule area: its outline, its layers, and its five settings, as the file says.
@@ -2846,23 +3039,36 @@ impl Reader {
                     // Every field that is shown is a text, through the same path as any other;
                     // hidden fields retain their values for text resolution, without ink.
                     let hidden = item.has_flag("hide") || item.is_yes("hide");
-                    if let (Some(spot), Some(text), false) =
-                        (Self::text_spot(item), item.str_at(1), hidden)
-                    {
-                        self.text(text, item, spot, &frame, Some(fields_at));
+                    match (Self::text_spot(item), item.str_at(1)) {
+                        (Some(spot), Some(text)) if !hidden => {
+                            self.text(text, item, spot, &frame, Some(fields_at));
+                        }
+                        // A field without any position is data only, as KiCad 6 and 7 save some.
+                        (None, _) if !hidden && item.child("at").is_some() => self.lost_text(),
+                        _ => {}
                     }
                 }
-                "fp_text" => {
-                    if let (Some(spot), Some(text)) = (Self::text_spot(item), item.str_at(1)) {
+                "fp_text" => match (Self::text_spot(item), item.str_at(1)) {
+                    (Some(spot), Some(text)) => {
                         self.text(text, item, spot, &frame, Some(fields_at));
                     }
-                }
+                    _ if item.has_flag("hide") || item.is_yes("hide") => {}
+                    _ => self.lost_text(),
+                },
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
+                    let before = (self.copper.len(), self.mask_openings.len());
                     if kind == "text_box" {
                         self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
                         self.graphic_item(kind, item, &frame, owner, false);
+                    }
+                    // Copper and mask shapes of the board have no part of their own.
+                    if !self.step && (self.copper.len(), self.mask_openings.len()) != before {
+                        self.tally.add(
+                            Severity::Dropped,
+                            "footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them",
+                        );
                     }
                 }
                 // KiCad writes a footprint's zones, outline and fill, in board coordinates, as it
@@ -3650,6 +3856,23 @@ impl Reader {
             );
             return;
         }
+        if kind == "connect" {
+            self.tally.add(
+                Severity::Dropped,
+                "edge connector pad(s) (type `connect`) read as surface pads (their type is omitted)",
+            );
+        }
+        if pad
+            .children("property")
+            .any(|p| p.args().iter().any(|a| a.text().is_some()))
+        {
+            self.tally.add(
+                Severity::Dropped,
+                "pad mark(s) for fabrication, such as castellated or fiducial (omitted)",
+            );
+        }
+        self.lost_machining(pad);
+        self.lost_pad_settings(pad);
         let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
         let center = f.point(ax, ay);
         let (shape, polygon) = self.pad_outline(pad, shape_name, sx, sy);
@@ -3683,6 +3906,13 @@ impl Reader {
             ),
             None => (None, false),
         };
+        if hole.is_none() && matches!(kind, "thru_hole" | "np_thru_hole") {
+            // No size is known for the hole, and we make none up.
+            self.tally.add(
+                Severity::Dropped,
+                "drilled pad(s) with a drill size that is 0 or unreadable: their holes are omitted",
+            );
+        }
         if quarter {
             self.tally.add(
                 Severity::Info,
@@ -3812,10 +4042,20 @@ impl Reader {
             && own_paste.margin.is_none()
             && own_paste.ratio.is_none()
             && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
+        // KiCad opens the solder mask on a side only where the pad names that side's mask layer:
+        // our export of a pad on `F.Cu` alone, or with `B.Mask` only, has no opening in the
+        // front mask.
+        let [front_open, back_open] = Self::mask_faces(pad);
         for (nth, &layer) in targets.iter().enumerate() {
             if nth > 0 {
                 self.further_layers.insert(self.copper.len());
             }
+            let side = self.layers.get(layer).and_then(|l| l.side);
+            // Only a side with copper has a pad to cover.
+            let tented =
+                [(Side::Top, front_open), (Side::Bottom, back_open)].map(|(face, open)| {
+                    (!open && (Some(layer) == all || side == Some(face))).then_some(true)
+                });
             self.record_paste(layer, drill.is_some(), paste);
             // Where the next copper item gets its settings from.
             if margin_of_footprint {
@@ -3856,7 +4096,7 @@ impl Reader {
                     hole,
                     plated,
                     owner: owner.map(str::to_string),
-                    tented: [None, None],
+                    tented,
                     mask_expansion: [margin, margin],
                 });
                 continue;
@@ -3876,7 +4116,7 @@ impl Reader {
                 hole,
                 plated,
                 owner: owner.map(str::to_string),
-                tented: [None, None],
+                tented,
                 mask_expansion: [margin, margin],
             });
         }
@@ -3890,6 +4130,15 @@ impl Reader {
                     .clamp(0.0, 0.5)
             });
             let place = (copper_center, rotation_deg);
+            let grown = margin.unwrap_or(self.board_mask);
+            self.far_mask(
+                &targets,
+                (plain, ratio),
+                (sx, sy),
+                place,
+                [front_open, back_open],
+                grown,
+            );
             self.far_paste(&targets, (plain, ratio), (sx, sy), place, owner, paste);
         }
         if hole_only_note && !self.bare_openings(pad, &front, copper_center, rotation_deg, owner) {
@@ -3969,6 +4218,59 @@ impl Reader {
             );
         }
         whole
+    }
+
+    /// Whether a pad names the solder mask of the top and of the bottom.
+    fn mask_faces(pad: &Node) -> [bool; 2] {
+        ["F.Mask", "B.Mask"].map(|side| {
+            pad.child("layers")
+                .map(Node::args)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Node::text)
+                .any(|l| l == side || l == "*.Mask")
+        })
+    }
+
+    /// Opens the mask a surface pad names on a side where it has no copper. KiCad 10.0.9 plots the
+    /// opening there as on the copper's side: the pad's shape, grown by the pad's margin, else
+    /// by the board's (a pad on `F.Cu` and `*.Mask`, exported to Gerber).
+    fn far_mask(
+        &mut self,
+        copper: &[usize],
+        (plain, roundrect): (Option<&PadBack>, Option<f64>),
+        (sx, sy): (f64, f64),
+        (at, rotation_deg): (Point, f64),
+        faces: [bool; 2],
+        margin: f64,
+    ) {
+        for (named, side) in faces.into_iter().zip([Side::Top, Side::Bottom]) {
+            let taken = |i: &usize| {
+                self.layers
+                    .get(*i)
+                    .and_then(|l| l.side)
+                    .is_none_or(|s| s == side)
+            };
+            if !named || copper.iter().any(taken) {
+                continue;
+            }
+            let grown = PadPaste::Own(margin);
+            let contours = plain.and_then(|pad| far_outline(pad, roundrect, (sx, sy), grown));
+            let Some(contours) = contours else {
+                self.tally.add(
+                    Severity::Dropped,
+                    "pad(s) with a mask opening on the side without their copper: that opening was omitted",
+                );
+                continue;
+            };
+            for contour in contours {
+                self.mask_openings.push(MaskOpening {
+                    side,
+                    contour: padshape::placed(&contour, at, rotation_deg),
+                    holes: Vec::new(),
+                });
+            }
+        }
     }
 
     /// Draws the paste a surface pad names on a side where it has no copper. KiCad 10.0.9 plots it
@@ -4613,6 +4915,41 @@ pub(crate) fn read(
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
+    if let Some(block) = root.child("title_block") {
+        for (name, what) in [
+            ("rev", "revision"),
+            ("date", "date"),
+            ("company", "company"),
+            ("comment", "comment"),
+        ] {
+            // A comment has its number first.
+            let at = usize::from(name == "comment");
+            for field in block.children(name) {
+                if field.str_at(at).is_some_and(|v| !v.is_empty()) {
+                    tally.add(
+                        Severity::Dropped,
+                        format!("title block {what} field(s) (omitted)"),
+                    );
+                }
+            }
+        }
+    }
+    let table = root.child("layers").map(Node::args).unwrap_or(&[]);
+    for entry in table {
+        let Node::List(items) = entry else { continue };
+        let (Some(name), Some(kind)) = (
+            items.get(1).and_then(Node::text),
+            items.get(2).and_then(Node::text),
+        ) else {
+            continue;
+        };
+        if name.ends_with(".Cu") && matches!(kind, "power" | "mixed" | "jumper") {
+            tally.field(
+                "copper layer(s) of another type than signal (the type is omitted)",
+                format!("{name} {kind}"),
+            );
+        }
+    }
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
     let mut mapping_notes = Vec::new();
@@ -4659,8 +4996,19 @@ pub(crate) fn read(
         .child("setup")
         .and_then(|s| s.child("pad_to_mask_clearance"))
         .and_then(|c| c.num(0))
-        .filter(|c| *c >= 0.0)
+        // A negative value makes every opening smaller than its pad.
+        .filter(|c| c.is_finite())
         .or(Some(0.0));
+    let min_web = root
+        .child("setup")
+        .and_then(|s| s.child("solder_mask_min_width"))
+        .is_some_and(|w| w.num(0).is_none_or(|w| w != 0.0));
+    if min_web {
+        tally.add(
+            Severity::Dropped,
+            "the board's smallest solder mask web (`solder_mask_min_width`, omitted)",
+        );
+    }
     let mut r = Reader {
         dimensions: Vec::new(),
         pours: Vec::new(),
@@ -4713,6 +5061,8 @@ pub(crate) fn read(
         mask_discs: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
+        board_mask: mask_expansion.unwrap_or(0.0),
+        via_rings: BTreeMap::new(),
         board_paste: PasteSettings::read(
             root.child("setup"),
             "pad_to_paste_clearance",
@@ -4776,11 +5126,11 @@ pub(crate) fn read(
             "via" => r.via(item),
             "zone" => r.zone(item, None),
             "gr_text_box" => r.text_box(item, &Frame::IDENTITY, None, None),
-            "gr_text" => {
-                if let (Some(spot), Some(text)) = (Reader::text_spot(item), item.str_at(0)) {
-                    r.text(text, item, spot, &Frame::IDENTITY, None);
-                }
-            }
+            "gr_text" => match (Reader::text_spot(item), item.str_at(0)) {
+                (Some(spot), Some(text)) => r.text(text, item, spot, &Frame::IDENTITY, None),
+                _ if item.has_flag("hide") || item.is_yes("hide") => {}
+                _ => r.lost_text(),
+            },
             h if h.starts_with("gr_") => {
                 let kind = h.trim_start_matches("gr_");
                 r.graphic_item(kind, item, &Frame::IDENTITY, None, true);
@@ -4968,6 +5318,7 @@ pub(crate) fn read(
         rekey_set(&mut r.footprint_mask, &kept);
         rekey_set(&mut r.footprint_paste, &kept);
         rekey_set(&mut r.further_layers, &kept);
+        rekey(&mut r.via_rings, &kept);
     }
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
@@ -4983,6 +5334,7 @@ pub(crate) fn read(
             )?;
         // How a pour joins a pad holds on any copper layer, so it follows a pad that stays one.
         let stayed: Vec<(usize, usize)> = kept.iter().chain(&moved).copied().collect();
+        rekey(&mut r.via_rings, &kept);
         for _ in 0..rekey(&mut r.pad_zones, &stayed) {
             r.tally.add(
                 Severity::Dropped,
@@ -5182,6 +5534,7 @@ pub(crate) fn read(
             outline_width,
             outline_segment_widths,
             marks,
+            via_rings: r.via_rings,
         },
         notes,
         models: r.models_used,

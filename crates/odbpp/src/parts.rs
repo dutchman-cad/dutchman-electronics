@@ -77,7 +77,9 @@ pub(super) fn read(
         for line in text_lines(&bytes, MAX_FEATURE_BYTES, "components")? {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
-                Some("UNITS=MM") => (),
+                Some(s) if s.starts_with("UNITS=") => {
+                    outline::units(line.trim_start_matches("UNITS="), "the components file")?;
+                }
                 Some("CMP") => {
                     if count >= LIMIT || board.components.len() >= LIMIT {
                         return Err(bad("component count limit"));
@@ -209,7 +211,9 @@ pub(super) fn read(
                     let layer = layers
                         .get(index(&w, 2)?)
                         .ok_or_else(|| bad("unknown feature layer"))?;
-                    let feature = index(&w, 3)?;
+                    // A position in the layer's features file, which may hold more records than
+                    // LIMIT; it is only a key, and the count of keys is bounded below.
+                    let feature = word(&w, 3)?.parse::<usize>().map_err(bad)?;
                     if let Some(pin) = owner {
                         if owned >= LIMIT {
                             return Err(bad("ownership count limit"));

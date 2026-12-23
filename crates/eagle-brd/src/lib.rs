@@ -97,6 +97,24 @@ fn length(s: &str) -> Result<f64, ReadError> {
         Err(invalid("unsupported stack length unit"))
     }
 }
+/// The bytes of names and texts that one step of the reader may copy onto the objects that
+/// carry them. A file states a net, part, or package name once, and thousands of objects may
+/// repeat it: 200,000 objects with names of 300 bytes stay below this.
+const MAX_COPIED_NAME_BYTES: usize = 64 << 20;
+/// Counts the bytes of the names that one step copies.
+#[derive(Default)]
+pub(crate) struct NameCopies(usize);
+impl NameCopies {
+    pub(crate) fn add(&mut self, bytes: usize) -> Result<(), ReadError> {
+        self.0 = self.0.saturating_add(bytes);
+        if self.0 > MAX_COPIED_NAME_BYTES {
+            return Err(invalid(
+                "names are too long for the number of objects that carry them",
+            ));
+        }
+        Ok(())
+    }
+}
 /// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
 /// width is zero or more.
 /// The name a library goes by: its `name`, and its `urn` when it has one. One board can hold
@@ -398,7 +416,7 @@ fn read_with_map(
                         .into_owned();
                     a.insert(k, v);
                 }
-                inventory.capture(&path, &name, &a);
+                inventory.capture(&path, &name, &a)?;
                 let get = |k: &str| {
                     a.get(k)
                         .map(String::as_str)

@@ -804,3 +804,51 @@ fn a_file_where_the_models_folder_goes_stops_the_conversion() {
     assert_eq!(done.status.code(), Some(1));
     assert_eq!(scratch.files(), ["3dmodels"]);
 }
+
+#[test]
+fn force_writes_over_no_file_of_the_set_that_is_read() {
+    let scratch = Scratch::new("set");
+    let set =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../gerber/tests/boards/kicad-oval-drills");
+    for entry in std::fs::read_dir(set).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), scratch.0.join(entry.file_name())).unwrap();
+        }
+    }
+    let job = scratch.0.join("k10-oval-drills-job.gbrjob");
+    let copper = scratch.0.join("k10-oval-drills-F_Cu.gtl");
+    let before = std::fs::read(&copper).unwrap();
+    let done = convert(&job, "neutral", &copper, &["--force"]);
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stderr));
+    assert!(
+        text(&done.stderr).contains("is a file this conversion reads"),
+        "{}",
+        text(&done.stderr)
+    );
+    assert_eq!(std::fs::read(&copper).unwrap(), before);
+    // A file beside the set that is not one of it is replaced as asked.
+    let out = scratch.0.join("out.json");
+    std::fs::write(&out, b"old").unwrap();
+    let done = convert(&job, "neutral", &out, &["--force"]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+}
+
+#[test]
+fn force_writes_over_no_project_beside_the_board() {
+    let scratch = Scratch::new("beside");
+    let board = scratch.0.join("a.kicad_pcb");
+    std::fs::copy(kicad("k10-project-rules.kicad_pcb"), &board).unwrap();
+    for name in ["a.kicad_pro", "a.kicad_dru"] {
+        let kept = scratch.0.join(name);
+        std::fs::write(&kept, b"{}").unwrap();
+        let done = convert(&board, "neutral", &kept, &["--force"]);
+        assert_eq!(
+            done.status.code(),
+            Some(1),
+            "{name}: {}",
+            text(&done.stderr)
+        );
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{}");
+    }
+}

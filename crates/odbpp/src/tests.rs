@@ -991,3 +991,165 @@ fn a_long_part_name_is_not_copied_without_limit() {
     let why = read_err(&job, &t);
     assert!(why.contains("pins repeat too many bytes"), "{why}");
 }
+
+// ---- Blind vias ------------------------------------------------------------------------------
+
+/// A four-layer job with one via hit at (5, 5) in each of the spans given, and via pads there:
+/// the layer, the symbol, and the net of each.
+fn blind_job(spans: &[(&str, &str)], pads: &[(&str, &str, &str)]) -> (Job, MemTree) {
+    let mut matrix = "STEP {\nCOL=1\nNAME=PCB\n}\n".to_string();
+    let copper = ["F.CU", "IN1.CU", "IN2.CU", "B.CU"];
+    for (i, name) in copper.iter().enumerate() {
+        matrix.push_str(&with_layer(i + 1, "SIGNAL", name, ""));
+    }
+    for (i, (start, end)) in spans.iter().enumerate() {
+        let more = format!("START_NAME={start}\nEND_NAME={end}\n");
+        matrix.push_str(&with_layer(i + 5, "DRILL", &format!("DRILLS{i}"), &more));
+    }
+    let (job, mut t) = tree(&matrix, SQUARE, None);
+    for i in 0..spans.len() {
+        let folder = format!("steps/pcb/layers/drills{i}");
+        t.0.insert(
+            format!("{folder}/tools"),
+            b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.3\nDRILL_SIZE=0.3\n}\n".to_vec(),
+        );
+        t.0.insert(
+            format!("{folder}/features"),
+            b"UNITS=MM\n$0 r300.0\nP 5 5 0 P 0 8 0.0\n".to_vec(),
+        );
+    }
+    let mut nets = "LYR f.cu in1.cu in2.cu b.cu\n".to_string();
+    for (layer, symbol, net) in pads {
+        t.0.insert(
+            format!("steps/pcb/layers/{layer}/features"),
+            format!("UNITS=MM\n$0 {symbol}\n@0 .pad_usage\nP 5 5 0 P 0 8 0.0 ;0=1\n").into_bytes(),
+        );
+        let index = copper.iter().position(|c| c.to_lowercase() == *layer);
+        let index = index.expect("a copper layer");
+        nets.push_str(&format!("NET {net}\nFID C {index} 0\n"));
+    }
+    t.0.insert("steps/pcb/eda/data".into(), nets.into_bytes());
+    (job, t)
+}
+
+/// Each via's ring, net, and layers.
+fn rings(out: &ReadOutcome) -> Vec<(f64, Option<&str>, Option<(usize, usize)>)> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                diameter,
+                net,
+                layers,
+                ..
+            } => Some((*diameter, net.as_deref(), *layers)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_blind_via_takes_the_ring_and_net_of_a_pad_on_its_own_layers() {
+    let spans = [("F.CU", "IN1.CU"), ("IN2.CU", "B.CU")];
+    let pads = [
+        ("f.cu", "r600.0", "OTHER"),
+        ("in1.cu", "r600.0", "OTHER"),
+        ("in2.cu", "r800.0", "SIG"),
+        ("b.cu", "r800.0", "SIG"),
+    ];
+    let (job, t) = blind_job(&spans, &pads);
+    let out = job.read(&t).expect("reads");
+    assert_eq!(
+        rings(&out),
+        [
+            (0.6, Some("OTHER"), Some((0, 1))),
+            (0.8, Some("SIG"), Some((2, 3)))
+        ]
+    );
+    // Without the upper via, its two pads match no drill hit, and that is said.
+    let (job, t) = blind_job(&spans[1..], &pads);
+    let out = job.read(&t).expect("reads");
+    assert_eq!(rings(&out), [(0.8, Some("SIG"), Some((2, 3)))]);
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .contains("2 via pad(s) on copper layers match no via drill hit")));
+}
+
+#[test]
+fn vias_with_rings_of_different_sizes_are_counted() {
+    let ring = |bottom| {
+        let pads = [("f.cu", "r600.0", "SIG"), ("b.cu", bottom, "SIG")];
+        let (job, t) = blind_job(&[("F.CU", "B.CU")], &pads);
+        let out = job.read(&t).expect("reads");
+        assert_eq!(rings(&out), [(0.6, Some("SIG"), Some((0, 3)))]);
+        let said = |n: &&board_model::Note| n.message.contains("rings of different sizes");
+        out.notes.iter().find(said).map(|n| n.message.clone())
+    };
+    assert_eq!(ring("r600.0"), None);
+    let note = ring("r800.0").expect("a note");
+    assert!(
+        note.contains("1 via(s)") && note.contains("omitted"),
+        "{note}"
+    );
+}
+
+#[test]
+fn copper_and_silkscreen_layers_without_a_features_file_are_counted() {
+    let silk = with_layer(7, "SILK_SCREEN", "F.SILK", "");
+    let (job, mut t) = tree(&format!("{STACK_MATRIX}{silk}"), SQUARE, Some(SQUARE_EDGES));
+    let said = |t: &MemTree, what: &str| {
+        let what = format!("Dropped: ODB++: {what} layer(s) have no features file");
+        notes_of(&job, t).iter().any(|n| n.starts_with(&what))
+    };
+    let folder = "steps/pcb/layers";
+    let empty = b"UNITS=MM\nF 0\n".to_vec();
+    t.0.insert(format!("{folder}/f.cu/features"), empty.clone());
+    // A file of another name is not the one that is read.
+    t.0.insert(format!("{folder}/b.cu/other"), empty.clone());
+    assert!(said(&t, "1 copper") && said(&t, "1 silkscreen"));
+    t.0.insert(format!("{folder}/b.cu/features"), empty.clone());
+    t.0.insert(format!("{folder}/f.silk/features"), empty);
+    assert!(!said(&t, "1 copper") && !said(&t, "1 silkscreen"));
+}
+
+#[test]
+fn parts_in_other_units_are_refused_not_misplaced() {
+    let (job, mut t) = part_job("R1");
+    let at = job.read(&t).expect("reads").board.components[0].at;
+    assert_eq!((at.x, at.y), (1.0, 2.0));
+    let path = "steps/pcb/layers/comp_+_top/components";
+    let text = String::from_utf8(t.0[path].clone()).expect("text");
+    let inches = text.replace("UNITS=MM", "UNITS=INCH");
+    t.0.insert(path.into(), inches.into_bytes());
+    assert!(matches!(job.read(&t), Err(ReadError::NotYet(why)) if why.contains("INCH")));
+}
+
+#[test]
+fn a_line_without_length_at_a_corner_does_not_replace_the_outline() {
+    let dot = SQUARE_EDGES.replace("$0 r100.0\n", "$0 r100.0\nL 0 0 0 0 0 P 0\n");
+    let (job, t) = tree(STACK_MATRIX, SQUARE, Some(&dot));
+    let out = job.read(&t).expect("reads");
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    assert!((signed_area(&out.board.outline.outer) - 100.0).abs() < 1e-9);
+    let notes = notes_of(&job, &t);
+    assert!(notes.iter().any(|n| n.contains("1 record(s)")), "{notes:?}");
+    assert!(!notes.iter().any(|n| n.contains("no exact edges")));
+}
+
+#[test]
+fn a_feature_past_the_first_100_000_still_has_its_part() {
+    let (job, mut t) = part_job("R1");
+    let front = format!(
+        "UNITS=MM\n$0 r500.0\n@0 .pad_usage\n{}P 5 5 0 P 0 8 0.0 ;0=0\n",
+        "L 0 0 1 1 0 P 0\n".repeat(100_000)
+    );
+    t.0.insert("steps/pcb/layers/f.cu/features".into(), front.into_bytes());
+    t.0.insert(
+        "steps/pcb/eda/data".into(),
+        b"LYR f.cu\nNET A\nSNT TOP T 0 0\nFID C 0 100000\n".to_vec(),
+    );
+    let board = job.read(&t).expect("reads").board;
+    assert!(board.copper.iter().any(|c| matches!(c,
+        CopperItem::Pad { owner: Some(part), number: Some(pin), .. } if part == "R1" && pin == "1")));
+}

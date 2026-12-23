@@ -59,6 +59,9 @@ const MAX_PART_MODELS: usize = 64;
 const PART_NUMBER: &str = "manufacturer_part_number";
 /// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
 const MAX_TEXT_STROKES: usize = 2_000_000;
+/// The most bytes of names that a read copies onto the items that carry them. A file states a
+/// part's or a net's name once, and every stroke, pad, and track of it repeats the name.
+const MAX_COPIED_NAME_BYTES: usize = 128 << 20;
 /// The most characters one silkscreen text may hold.
 const MAX_TEXT_CHARS: usize = 100_000;
 /// Lengths larger than this (mm) are refused as not a real board.
@@ -202,7 +205,8 @@ impl CircuitJson {
                 &mut result.board.layers,
                 &mut result.board.graphics,
                 &courtyards,
-            );
+                &mut NameCopies::default(),
+            )?;
             mapping::apply(&mut result, &listed, mapping)?;
             courtyard::recount(&mut result, &courtyards, total);
         }
@@ -238,6 +242,18 @@ fn parse(bytes: &[u8]) -> Result<Vec<Value>, ReadError> {
         )));
     }
     Ok(elements)
+}
+
+/// The place of each board by its ID, so that an element finds its board without a search
+/// through all of them. The first board of an ID has it.
+fn board_ids<'a>(boards: &[&'a Value]) -> BTreeMap<&'a str, usize> {
+    let mut ids = BTreeMap::new();
+    for (i, board) in boards.iter().enumerate() {
+        if let Some(id) = text(board, "pcb_board_id") {
+            ids.entry(id).or_insert(i);
+        }
+    }
+    ids
 }
 
 // Membership comes from our CC0 panel export: board and hole subcircuit_id values match.
@@ -289,11 +305,10 @@ fn board_elements<'a>(
         .filter(|e| text(e, "type") == Some("pcb_component"))
         .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "subcircuit_id")?)))
         .collect();
+    let ids = board_ids(&boards);
     let owner = |e: &Value| {
         if let Some(id) = text(e, "pcb_board_id") {
-            return boards
-                .iter()
-                .position(|b| text(b, "pcb_board_id") == Some(id));
+            return ids.get(id).copied();
         }
         let mut sub = text(e, "subcircuit_id")
             .or_else(|| text(e, "pcb_component_id").and_then(|id| components.get(id).copied()));
@@ -314,7 +329,7 @@ fn board_elements<'a>(
         .filter(|e| {
             let kind = text(e, "type").unwrap_or("");
             if kind == "pcb_board" {
-                return *e == *chosen;
+                return std::ptr::eq(*e, *chosen);
             }
             if kind == "pcb_panel" {
                 return false;
@@ -552,6 +567,22 @@ fn pill(center: Point, width: f64, height: f64, rotation: f64) -> Contour {
 // The reader
 // ---------------------------------------------------------------------------------------------
 
+/// Counts the bytes of the names that a read copies (see [`MAX_COPIED_NAME_BYTES`]).
+#[derive(Default)]
+struct NameCopies(usize);
+
+impl NameCopies {
+    fn add(&mut self, name: &str, copies: usize) -> Result<(), ReadError> {
+        self.0 = self.0.saturating_add(name.len().saturating_mul(copies));
+        if self.0 > MAX_COPIED_NAME_BYTES {
+            return Err(ReadError::Invalid(
+                "names are too long for the number of items that carry them".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Reader {
     /// Whether to keep what only a design file shows (see [`CircuitJson::read_design`]).
@@ -563,6 +594,7 @@ struct Reader {
     unusable: BTreeMap<String, usize>,
     /// Counted things read that may not be as the source means them, by description.
     assumed: BTreeMap<String, usize>,
+    copied: NameCopies,
 }
 
 impl Reader {
@@ -612,7 +644,14 @@ impl Reader {
                 let width = length(board, "width");
                 let height = length(board, "height");
                 match (width, height) {
-                    (Some(w), Some(h)) if w > 0.0 && h > 0.0 => rect(center, w, h, 0.0, 0.0),
+                    (Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
+                        if given(board, "outline")
+                            .is_some_and(|v| v.as_array().is_none_or(|list| !list.is_empty()))
+                        {
+                            self.assume("board outline(s) omitted, with fewer than three points or a point that cannot be read: the board is drawn as the rectangle of its width and height");
+                        }
+                        rect(center, w, h, 0.0, 0.0)
+                    }
                     _ => {
                         return Err(ReadError::Invalid(
                             "the board has neither an outline nor a width and height".into(),
@@ -959,17 +998,19 @@ impl Reader {
                     Some(Route {
                         tracks,
                         vias,
+                        partial,
                         lost,
                     }) => {
                         for what in lost {
                             self.assume(what);
                         }
                         copper.extend(tracks);
-                        for mut via in vias {
+                        for (i, mut via) in vias.into_iter().enumerate() {
                             match &mut via {
                                 CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)) => {
                                     reused_vias = reused_vias.saturating_add(1);
                                     if let Some(net) = copper_nets.resolve(e, &mut Vec::new()) {
+                                        self.copied.add(&net, 1)?;
                                         route_via_nets.insert(key(*at), net);
                                     }
                                 }
@@ -978,6 +1019,9 @@ impl Reader {
                                 } => {
                                     *stated = protection;
                                     copper.push(via);
+                                    if partial.contains(&i) {
+                                        self.assume("trace route via(s) that join an inner layer: read as through, since a route does not say how deep the hole goes");
+                                    }
                                 }
                                 _ => {}
                             }
@@ -1028,7 +1072,7 @@ impl Reader {
                             if let Some(why) = why {
                                 self.assume(why);
                             }
-                            set_owner(&mut silk.graphics, part);
+                            set_owner(&mut self.copied, &mut silk.graphics, part)?;
                             if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
                                 self.skip("knockout silkscreen texts (drawn as plain ink)");
                             }
@@ -1069,7 +1113,7 @@ impl Reader {
                             if let Some(why) = why {
                                 self.assume(why);
                             }
-                            set_owner(&mut silk.graphics, part);
+                            set_owner(&mut self.copied, &mut silk.graphics, part)?;
                             for what in silk.dropped {
                                 self.skip(what);
                             }
@@ -1100,6 +1144,21 @@ impl Reader {
                         self.skip("part value texts longer than 256 bytes omitted");
                         value = "";
                     }
+                    // A file that generates no body for the part may still name its footprint,
+                    // in `pcb_component.ts` metadata.
+                    let footprint = text(e, "pcb_component_id")
+                        .and_then(|id| footprints.get(id).copied())
+                        .or_else(|| {
+                            e.pointer("/metadata/kicad_footprint/footprintName")
+                                .and_then(Value::as_str)
+                        })
+                        .unwrap_or_default();
+                    let source_kind = text(e, "source_component_id")
+                        .and_then(|s| kinds.get(s).copied())
+                        .unwrap_or_default();
+                    for name in [designator, footprint, source_kind] {
+                        self.copied.add(name, 1)?;
+                    }
                     let mut properties = BTreeMap::new();
                     if let Some(number) = text(e, "source_component_id")
                         .and_then(|s| part_numbers.get(s).copied())
@@ -1107,6 +1166,7 @@ impl Reader {
                         if number.len() > MAX_VALUE_BYTES {
                             self.skip("part number texts longer than 256 bytes omitted");
                         } else {
+                            self.copied.add(number, 1)?;
                             properties.insert(PART_NUMBER.to_string(), number.to_string());
                         }
                     }
@@ -1120,16 +1180,7 @@ impl Reader {
                     match at {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
-                            // A file that generates no body for the part may still name its
-                            // footprint, in `pcb_component.ts` metadata.
-                            footprint: text(e, "pcb_component_id")
-                                .and_then(|id| footprints.get(id).copied())
-                                .or_else(|| {
-                                    e.pointer("/metadata/kicad_footprint/footprintName")
-                                        .and_then(Value::as_str)
-                                })
-                                .unwrap_or_default()
-                                .to_string(),
+                            footprint: footprint.to_string(),
                             at,
                             rotation_deg: angle(e, "rotation").unwrap_or(0.0),
                             side: if layer_name(e) == Some("bottom") {
@@ -1140,16 +1191,13 @@ impl Reader {
                             models: Vec::new(),
                             models_hidden: false,
                             hidden_models: Vec::new(),
-                            source_kind: text(e, "source_component_id")
-                                .and_then(|s| kinds.get(s).copied())
-                                .unwrap_or_default()
-                                .to_string(),
+                            source_kind: source_kind.to_string(),
                             // Named by `pcb_component.ts` of the definitions; absent is placed.
                             fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
                             comment: value.to_string(),
-properties,
-}),
+                            properties,
+                        }),
                         None => self.bad(kind),
                     }
                 }
@@ -1202,6 +1250,13 @@ properties,
                 let name = copper_nets.resolve(e, &mut self.notes);
                 let pin = pin_names.of(e);
                 let part = owner_of(e);
+                let items = copper.len().saturating_sub(copper_start);
+                for name in [name.as_deref(), pin.as_deref(), part]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.copied.add(name, items)?;
+                }
                 for item in copper.iter_mut().skip(copper_start) {
                     if let CopperItem::Pad { number, owner, .. }
                     | CopperItem::PolygonPad { number, owner, .. } = item
@@ -1227,6 +1282,7 @@ properties,
             if let CopperItem::Via { at, net, .. } = item {
                 if net.is_none() {
                     *net = route_via_nets.get(&key(*at)).cloned();
+                    self.copied.add(net.as_deref().unwrap_or_default(), 1)?;
                 }
             }
         }
@@ -1252,7 +1308,7 @@ properties,
                     graphics: &mut graphics,
                     pad_paste: &mut pad_paste,
                 },
-            );
+            )?;
         }
 
         // A part may have several CAD components, one for each of its models. Each goes to one
@@ -1278,6 +1334,7 @@ properties,
                 // Preserve OBJ then STEP preference; new mesh formats follow.
                 // Empty optional fields must not hide a later usable mesh URL.
                 if let Some(file) = model_link(cad) {
+                    self.copied.add(file, 2)?;
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
@@ -1677,7 +1734,12 @@ pub fn silk_length(content: &str) -> Option<f64> {
 }
 
 /// Gives every drawing of one silkscreen element its part.
-fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
+fn set_owner(
+    copied: &mut NameCopies,
+    graphics: &mut [Graphic],
+    part: Option<&str>,
+) -> Result<(), ReadError> {
+    copied.add(part.unwrap_or_default(), graphics.len())?;
     for graphic in graphics {
         let (Graphic::Area { owner, .. }
         | Graphic::Line { owner, .. }
@@ -1685,6 +1747,7 @@ fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
         | Graphic::Path { owner, .. }) = graphic;
         *owner = part.map(str::to_owned);
     }
+    Ok(())
 }
 
 /// The anchors of `NinePointAnchor.ts` of the definitions.
@@ -2552,9 +2615,18 @@ fn via_sizes(e: &Value) -> Option<(f64, f64)> {
 struct Route {
     tracks: Vec<CopperItem>,
     vias: Vec<CopperItem>,
+    /// The places in `vias` of those that the route takes to or from an inner layer. Its
+    /// `from_layer` and `to_layer` are where the trace goes, not where the hole ends.
+    partial: std::collections::BTreeSet<usize>,
     /// What the route says that the tracks do not, by description.
     lost: Vec<&'static str>,
 }
+
+/// What a route loses at a point whose layer the board does not have.
+const NO_LAYER: &str =
+    "trace route point(s) on no layer of the board: the tracks to and from them are omitted";
+/// What a route loses between points on two layers with no via between them.
+const NO_VIA: &str = "trace segment(s) that change layer without a via: omitted";
 
 /// A trace's route: wire points on one layer become tracks between them; via points become
 /// vias (tscircuit's default via size when the point gives none), and the route goes on from a
@@ -2571,13 +2643,20 @@ fn traces(
     }
     let mut tracks = Vec::new();
     let mut vias = Vec::new();
+    let mut partial = std::collections::BTreeSet::new();
     let mut lost = Vec::new();
-    let mut previous: Option<(Point, Option<usize>, f64)> = None;
+    let mut previous: Option<(Point, Option<usize>, Option<f64>)> = None;
+    let mut unstated = 0usize;
     let mut still = false;
-    let mut run = |from: Point, to: Point, layer: usize, width: f64| {
+    let mut run = |from: Point, to: Point, layer: usize, width: Option<f64>| {
         if from == to {
             still = true;
         } else {
+            // The definitions require a width and give no default.
+            let width = width.unwrap_or_else(|| {
+                unstated = unstated.saturating_add(1);
+                0.15
+            });
             tracks.push(CopperItem::Track {
                 layer,
                 from,
@@ -2592,16 +2671,24 @@ fn traces(
             .and_then(|v| v.as_str().or_else(|| text(v, "name")))
             .and_then(|n| layer_of(Some(n)))
     };
-    for p in route {
+    for (i, p) in route.iter().enumerate() {
         match text(p, "route_type") {
             Some("via") => {
                 let at = xy(p)?;
-                let mut width = 0.15;
+                let mut width = None;
                 if let Some((from, layer, prev_width)) = previous {
                     width = prev_width;
                     if let Some(l) = layer {
                         run(from, at, l, prev_width);
                     }
+                }
+                let outer = [layer_of(Some("top")), layer_of(Some("bottom"))];
+                if ["from_layer", "to_layer"]
+                    .iter()
+                    .filter_map(|key| named(p, key))
+                    .any(|layer| !outer.contains(&Some(layer)))
+                {
+                    partial.insert(vias.len());
                 }
                 vias.push(CopperItem::Via {
                     protection: Default::default(),
@@ -2617,15 +2704,28 @@ fn traces(
                     mask_expansion: [None, None],
                     layers: None,
                 });
-                previous = named(p, "to_layer").map(|l| (at, Some(l), width));
+                let to = named(p, "to_layer");
+                // The track after the via, unless the route ends or stays there.
+                let next = route
+                    .get(i.saturating_add(1))
+                    .and_then(|n| point(n, "start").or_else(|| xy(n)));
+                if to.is_none() && next.is_some_and(|n| n != at) {
+                    lost.push("trace route via(s) that go on to no layer of the board: the track after them is omitted");
+                }
+                previous = to.map(|l| (at, Some(l), width));
             }
             Some("through_pad") => {
                 let (start, end) = (point(p, "start")?, point(p, "end")?);
                 let (first, last) = (named(p, "start_layer"), named(p, "end_layer"));
-                let width = length(p, "width").unwrap_or(0.15);
+                let width = length(p, "width");
+                if first.is_none() || last.is_none() {
+                    lost.push(NO_LAYER);
+                }
                 if let Some((from, layer, prev_width)) = previous {
                     if let (Some(l), true) = (layer, layer == first) {
                         run(from, start, l, prev_width);
+                    } else if layer.is_some() && first.is_some() && from != start {
+                        lost.push(NO_VIA);
                     }
                 }
                 if let (Some(l), true) = (first, first == last) {
@@ -2637,28 +2737,40 @@ fn traces(
                 let at = xy(p)?;
                 let layer = named(p, "layer");
                 if layer.is_none() {
-                    lost.push("trace route point(s) on no layer of the board: the tracks to and from them are omitted");
+                    lost.push(NO_LAYER);
                 }
-                let width = length(p, "width").unwrap_or(0.15);
-                if length(p, "end_width").is_some_and(|end| (end - width).abs() > 1e-9) {
+                let width = length(p, "width");
+                if width
+                    .zip(length(p, "end_width"))
+                    .is_some_and(|(start, end)| (end - start).abs() > 1e-9)
+                {
                     lost.push("tapered trace segment(s): drawn at their start width");
                 }
                 if let Some((from, prev_layer, prev_width)) = previous {
                     if let (Some(l), true) = (layer, prev_layer == layer) {
                         run(from, at, l, prev_width);
                     } else if layer.is_some() && prev_layer.is_some() && from != at {
-                        lost.push("trace segment(s) that change layer without a via: omitted");
+                        lost.push(NO_VIA);
                     }
                 }
                 previous = Some((at, layer, width));
             }
         }
     }
+    lost.resize(
+        lost.len().saturating_add(unstated),
+        "trace segment(s) without a width that can be read: drawn 0.15 mm wide",
+    );
     // A point that is listed twice in a longer trace changes nothing. Alone it is a dot of copper.
     if still && tracks.is_empty() && vias.is_empty() {
         lost.push("trace(s) that stay at one place: their dot of copper is omitted");
     }
-    Some(Route { tracks, vias, lost })
+    Some(Route {
+        tracks,
+        vias,
+        partial,
+        lost,
+    })
 }
 
 #[cfg(test)]

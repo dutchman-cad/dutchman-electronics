@@ -427,3 +427,30 @@ fn a_hatched_polygon_of_no_signal_is_noted() {
         .message
         .contains("1 hatched copper polygon(s) of no signal")));
 }
+
+#[test]
+fn a_package_legend_belongs_to_its_own_part() {
+    // Two parts of one name at different places, and one that cannot be placed before them.
+    let element =
+        |x: u8| format!(r#"<element name="U1" library="L" package="P" value="v" x="{x}" y="20"/>"#);
+    let xml = format!(
+        concat!(
+            r#"<eagle version="9"><drawing><layers>"#,
+            r#"<layer number="1" name="Top" active="yes"/></layers><board><libraries>"#,
+            r#"<library name="L"><packages><package name="P">"#,
+            r#"<wire x1="-1" y1="0" x2="1" y2="0" width="0.2" layer="21"/>"#,
+            r#"<text x="0" y="1" size="1" layer="25">&gt;NAME</text></package></packages></library>"#,
+            r#"</libraries><elements><element name="bad" x="oops"/>{}{}</elements></board>"#,
+            r#"</drawing></eagle>"#
+        ),
+        element(10),
+        element(30)
+    );
+    let board = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert_eq!(board.graphics.len(), 2);
+    for g in &board.graphics {
+        assert!(matches!(g, Graphic::Path { owner: Some(o), .. } if o == "U1"));
+    }
+    let texts: Vec<_> = board.texts.iter().map(|t| (t.at.x, t.component)).collect();
+    assert_eq!(texts, [(10., Some(0)), (30., Some(1))]);
+}

@@ -368,13 +368,17 @@ fn draw_on(
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     plain: &[Shape],
     packages: &BTreeMap<(String, String), Vec<Shape>>,
     elements: &[Attrs],
+    owners: &[Option<usize>],
     attributes: &BTreeMap<usize, Vec<Attrs>>,
     ids: &[u8],
     drawings: &BTreeSet<usize>,
+    unkept: &mut copper::Unkept,
+    copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     let mut tally = Tally::default();
@@ -386,17 +390,28 @@ pub(super) fn draw(
                     origin,
                     angle,
                     mirror,
-                    owner,
+                    owner: Option<usize>,
                     out: &mut ReadOutcome|
      -> Result<(), ReadError> {
         work = work.saturating_add(vertices.len().saturating_add(1));
         if work > 200_000 {
             return Err(invalid("expanded legend limit exceeded"));
         }
+        // What is drawn takes the part's name along, and a text its content.
+        let part = owner
+            .and_then(|i| out.board.components.get(i))
+            .map_or(0, |p| p.designator.len());
+        copied.add(
+            a.values()
+                .fold(part, |n, value| n.saturating_add(value.len())),
+        )?;
         let before = out.board.mask_openings.len();
         let drawn = draw_one(
             tag, a, vertices, ids, drawings, origin, angle, mirror, owner, out,
         );
+        if drawn.is_ok() {
+            copper::count_unkept(tag, a, unkept);
+        }
         match (drawn, placed_on(a, mirror)) {
             (Err(why), id) => tally.add(tag, id, why),
             (Ok(()), Some(id))
@@ -463,11 +478,7 @@ pub(super) fn draw(
             crate::library_key(el, "library", "library_urn"),
             el.get("package").cloned().unwrap_or_default(),
         );
-        let owner = out
-            .board
-            .components
-            .iter()
-            .position(|p| Some(&p.designator) == el.get("name") && p.at == origin);
+        let owner = owners.get(index).copied().flatten();
         let smashed = el.get("smashed").is_some_and(|v| v == "yes");
         let substitute = |a: &Attrs, field: &str| {
             let mut a = a.clone();
@@ -519,21 +530,7 @@ pub(super) fn draw(
                         out,
                     )?;
                 } else {
-                    let before = out.board.graphics.len();
                     emit(tag, a, v, origin, angle, mirror, owner, out)?;
-                    let copper = a
-                        .get("layer")
-                        .and_then(|s| s.parse::<u8>().ok())
-                        .is_some_and(|n| (1..=16).contains(&n));
-                    // Copper of a part belongs to it, as its wires and filled shapes do in
-                    // `copper.rs`. The parts are not listed yet here, so the element names it.
-                    if tag == "circle" && copper {
-                        for g in out.board.graphics.iter_mut().skip(before) {
-                            if let Graphic::Area { owner, .. } | Graphic::Path { owner, .. } = g {
-                                *owner = el.get("name").cloned();
-                            }
-                        }
-                    }
                 }
             }
         }

@@ -4,6 +4,7 @@
 //! them beside its result, so a loss is never silent.
 
 mod budget;
+mod files;
 mod finding;
 mod left_out;
 mod note;
@@ -12,6 +13,7 @@ mod registry;
 mod report;
 
 pub use budget::{Budget, BudgetExceeded, WorkMeter};
+pub use files::{put_in_place, Unplaced};
 pub use finding::{finding_info, Finding, FindingInfo, FINDING_CODES};
 pub use left_out::not_written;
 pub use note::{gather, Disposition, Note, NoteAggregator, NoteMeter, Severity, Stage};
