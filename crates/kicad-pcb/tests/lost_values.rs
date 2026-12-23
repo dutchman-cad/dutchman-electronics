@@ -74,3 +74,23 @@ fn a_custom_pad_keeps_its_shape_or_says_that_it_is_lost() {
         .count();
     assert_eq!(arcs, 4);
 }
+
+#[test]
+fn a_text_that_cannot_be_read_is_named() {
+    for item in [
+        r#"(gr_text "HELLO" (at 10 abc) (layer "F.SilkS"))"#,
+        r#"(gr_text "NOPLACE" (layer "F.SilkS"))"#,
+        r#"(footprint "x:y" (layer "F.Cu") (at 20 20)
+            (fp_text user "PIN1" (at abc 0) (layer "F.SilkS")))"#,
+        r#"(footprint "x:y" (layer "F.Cu") (at 20 20)
+            (property "Reference" "R1" (at abc 0) (layer "F.SilkS")))"#,
+    ] {
+        let read = read(item);
+        assert!(read.board.texts.is_empty(), "{item}");
+        assert!(noted(&read, "unreadable position or content"), "{item}");
+    }
+    let sized = read(
+        r#"(gr_text "A" (at 1 1) (layer "F.SilkS") (effects (font (size abc 1) (thickness 0.1))))"#,
+    );
+    assert!(noted(&sized, "unreadable size"));
+}

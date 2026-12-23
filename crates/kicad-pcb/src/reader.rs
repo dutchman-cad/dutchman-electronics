@@ -1241,11 +1241,15 @@ impl Reader {
         }
         let effects = node.child("effects");
         let font = effects.and_then(|e| e.child("font"));
-        let height = font
-            .and_then(|f| f.child("size"))
-            .and_then(|s| s.num(0))
-            .filter(|h| *h > 0.0)
-            .unwrap_or(1.0);
+        let size = font.and_then(|f| f.child("size"));
+        let stated_height = size.and_then(|s| s.num(0)).filter(|h| *h > 0.0);
+        if size.is_some() && stated_height.is_none() {
+            self.tally.add(
+                Severity::Warning,
+                "text(s) with an unreadable size were drawn 1 mm high",
+            );
+        }
+        let height = stated_height.unwrap_or(1.0);
         // `(size HEIGHT WIDTH)`: our board k10-text-width shows which is which.
         let width = font
             .and_then(|f| f.child("size"))
@@ -1349,6 +1353,13 @@ impl Reader {
             .cloned()
             .unwrap_or_else(|| layer_name.to_string());
         self.sources.push((content.to_string(), owner, shown));
+    }
+
+    fn lost_text(&mut self) {
+        self.tally.add(
+            Severity::Dropped,
+            "text(s) with an unreadable position or content (omitted)",
+        );
     }
 
     fn barcode(&mut self, node: &Node) {
@@ -2559,17 +2570,22 @@ impl Reader {
                     // Every field that is shown is a text, through the same path as any other;
                     // hidden fields retain their values for text resolution, without ink.
                     let hidden = item.has_flag("hide") || item.is_yes("hide");
-                    if let (Some(spot), Some(text), false) =
-                        (Self::text_spot(item), item.str_at(1), hidden)
-                    {
-                        self.text(text, item, spot, &frame, Some(fields_at));
+                    match (Self::text_spot(item), item.str_at(1)) {
+                        (Some(spot), Some(text)) if !hidden => {
+                            self.text(text, item, spot, &frame, Some(fields_at));
+                        }
+                        // A field without any position is data only, as KiCad 6 and 7 save some.
+                        (None, _) if !hidden && item.child("at").is_some() => self.lost_text(),
+                        _ => {}
                     }
                 }
-                "fp_text" => {
-                    if let (Some(spot), Some(text)) = (Self::text_spot(item), item.str_at(1)) {
+                "fp_text" => match (Self::text_spot(item), item.str_at(1)) {
+                    (Some(spot), Some(text)) => {
                         self.text(text, item, spot, &frame, Some(fields_at));
                     }
-                }
+                    _ if item.has_flag("hide") || item.is_yes("hide") => {}
+                    _ => self.lost_text(),
+                },
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
                     if kind == "text_box" {
@@ -4304,11 +4320,11 @@ pub(crate) fn read(
             "via" => r.via(item),
             "zone" => r.zone(item),
             "gr_text_box" => r.text_box(item, &Frame::IDENTITY, None, None),
-            "gr_text" => {
-                if let (Some(spot), Some(text)) = (Reader::text_spot(item), item.str_at(0)) {
-                    r.text(text, item, spot, &Frame::IDENTITY, None);
-                }
-            }
+            "gr_text" => match (Reader::text_spot(item), item.str_at(0)) {
+                (Some(spot), Some(text)) => r.text(text, item, spot, &Frame::IDENTITY, None),
+                _ if item.has_flag("hide") || item.is_yes("hide") => {}
+                _ => r.lost_text(),
+            },
             h if h.starts_with("gr_") => {
                 let kind = h.trim_start_matches("gr_");
                 r.graphic_item(kind, item, &Frame::IDENTITY, None, true);
