@@ -99,6 +99,17 @@ fn the_document_states_the_zones() {
 }
 
 #[test]
+fn zones_without_copper_are_written_unfilled() {
+    let board = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-unfilled.kicad_pcb");
+    let (source, text, back) = round_trip(board);
+    // "never" and "noroom" once, "never both" once on each layer. "partly" is saved as filled,
+    // also on the layer where KiCad left nothing.
+    assert_eq!(text.matches("(fill (thermal_gap").count(), 4);
+    assert_eq!(text.matches("(fill yes (thermal_gap").count(), 3);
+    assert_eq!(pours(&source.board).len(), pours(&back.board).len());
+}
+
+#[test]
 fn a_written_board_states_the_zones_again() {
     let (source, text, back) = round_trip(BOARD);
     let (want, got) = (pours(&source.board), pours(&back.board));

@@ -729,7 +729,7 @@ fn a_footprint_zone_fill_off_copper_is_named_and_not_copper() {
         .iter()
         .any(|c| matches!(c, board_model::CopperItem::Region { .. })));
     assert!(o.notes.iter().any(|n| n.severity == Severity::Dropped
-        && n.message == "1 zone fill(s) on layer Dwgs.User (only copper zones are read)"));
+        && n.message == "1 zone fill(s) on layer Dwgs.User (only copper, mask, and silkscreen zones are read)"));
 }
 
 /// A footprint whose `attr` holds `dnp` is not fitted; one without it, or without `attr`, is.

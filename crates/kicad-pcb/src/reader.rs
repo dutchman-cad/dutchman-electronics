@@ -397,6 +397,8 @@ struct Reader {
     pad_zones: BTreeMap<usize, PadZone>,
     /// Zones that could not be kept whole, by why, and the kept zones of footprints.
     zones_left: zones::Left,
+    /// Copper zones without copper, by what and where they are and whether they are kept.
+    unfilled: BTreeMap<(String, bool), usize>,
     footprint_pours: usize,
 }
 
@@ -2313,7 +2315,7 @@ impl Reader {
         self.keepouts.push(keepout);
     }
 
-    fn zone(&mut self, n: &Node) {
+    fn zone(&mut self, n: &Node, owner: Option<&str>) {
         if let Some(rules) = n.child("keepout") {
             // A package shows a finished board, which has no rule areas.
             if self.step {
@@ -2326,6 +2328,8 @@ impl Reader {
         }
         let net = self.stated_net(n, true);
         let mut filled = 0usize;
+        // The layers that have a saved fill, whether we read it or not.
+        let mut with_fill: BTreeSet<&str> = BTreeSet::new();
         let first = self.copper.len();
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
@@ -2337,6 +2341,7 @@ impl Reader {
                     .add(Severity::Dropped, "zone fill(s) without a layer");
                 continue;
             };
+            with_fill.insert(layer_name);
             let Some(layer) = self.layer_index(layer_name) else {
                 self.tally.add(
                     Severity::Dropped,
@@ -2344,10 +2349,21 @@ impl Reader {
                 );
                 continue;
             };
-            if self.layers.get(layer).map(|l| l.kind) != Some(LayerKind::Copper) {
+            // A fill on the mask or the silkscreen is a drawn area of that layer: on the mask it
+            // is an opening, which lays copper bare.
+            let (kind, side) = match self.layers.get(layer) {
+                Some(l) => (Some(l.kind), l.side),
+                None => (None, None),
+            };
+            let opening = side.filter(|_| kind == Some(LayerKind::SolderMask));
+            let drawn = kind == Some(LayerKind::Silkscreen) || opening.is_some();
+            if kind != Some(LayerKind::Copper) && !drawn {
                 self.tally.add(
                     Severity::Dropped,
-                    format!("zone fill(s) on layer {layer_name} (only copper zones are read)"),
+                    format!(
+                        "zone fill(s) on layer {layer_name} (only copper, mask, and silkscreen \
+                         zones are read)"
+                    ),
                 );
                 continue;
             }
@@ -2378,6 +2394,23 @@ impl Reader {
             let whole = split.kept_whole.is_some();
             for piece in split.pieces {
                 for (contour, holes) in self.widened(n, piece, whole) {
+                    if let Some(side) = opening {
+                        self.mask_openings.push(MaskOpening {
+                            side,
+                            contour,
+                            holes,
+                        });
+                        continue;
+                    }
+                    if drawn {
+                        self.graphics.push(Graphic::Area {
+                            layer,
+                            contour,
+                            holes,
+                            owner: owner.map(str::to_string),
+                        });
+                        continue;
+                    }
                     filled += 1;
                     self.copper.push(CopperItem::Region {
                         layer,
@@ -2388,13 +2421,49 @@ impl Reader {
                 }
             }
         }
-        if filled == 0 {
-            self.tally.add(
-                Severity::Dropped,
-                "zone(s) with no filled copper in the file (fill them in KiCad and save)",
-            );
+        let names: Vec<&str> = ["layer", "layers"]
+            .iter()
+            .filter_map(|key| n.child(key))
+            .flat_map(|l| l.args().iter().filter_map(Node::text))
+            .collect();
+        for name in &names {
+            // `*.Mask` stands for the mask of both sides.
+            let has_fill = match name.strip_prefix('*') {
+                Some(side) => with_fill.iter().any(|l| l.ends_with(side)),
+                None => with_fill.contains(name),
+            };
+            if !has_fill && !name.ends_with(".Cu") {
+                self.tally.add(
+                    Severity::Dropped,
+                    format!("zone(s) on layer {name} with no filled area in the file were omitted"),
+                );
+            }
         }
-        self.pour(n, net, first..self.copper.len());
+        let kept = self.pour(n, net.clone(), first..self.copper.len());
+        let copper: Vec<String> = self
+            .copper_layers_named(&names)
+            .into_iter()
+            .filter_map(|i| self.layers.get(i).map(|l| l.name.clone()))
+            .collect();
+        if filled == 0 && !copper.is_empty() {
+            // KiCad 10.0.9 saves a zone it never filled as `(fill …)`, and a zone it filled as
+            // `(fill yes …)`, also when nothing was left (`k10-zone-unfilled`).
+            let why = if self.old {
+                "saved without a fill"
+            } else if n.child("fill").is_some_and(|f| f.has_flag("yes")) {
+                "left empty by KiCad's fill, for lack of room or of anything of the net to reach"
+            } else {
+                "never filled"
+            };
+            let what = format!(
+                "on {}, layer {}, {why}",
+                net.as_ref()
+                    .map_or_else(|| "no net".to_string(), |net| format!("net {net}")),
+                copper.join(" and ")
+            );
+            let count = self.unfilled.entry((what, kept)).or_default();
+            *count = count.saturating_add(1);
+        }
     }
 
     /// One piece of a zone's saved fill as the copper it stands for. A zone of KiCad 4 or 5
@@ -2439,14 +2508,10 @@ impl Reader {
         }
     }
 
-    /// Keeps a copper zone as a pour with its settings. `copper` holds its saved fill.
-    fn pour(&mut self, n: &Node, net: Option<String>, copper: std::ops::Range<usize>) {
+    /// The copper layers that a zone's layer names stand for, as indexes into `layers`.
+    fn copper_layers_named(&self, names: &[&str]) -> BTreeSet<usize> {
         let mut layers = BTreeSet::new();
-        let names = ["layer", "layers"]
-            .iter()
-            .filter_map(|key| n.child(key))
-            .flat_map(|l| l.args().iter().filter_map(Node::text));
-        for name in names {
+        for &name in names {
             let named = |l: &Layer| {
                 l.kind == LayerKind::Copper
                     && l.name != ALL_COPPER
@@ -2464,9 +2529,21 @@ impl Reader {
                     .map(|(i, _)| i),
             );
         }
-        // A zone on silk or mask is no pour of copper; its fill has a note of its own.
+        layers
+    }
+
+    /// Keeps a copper zone as a pour with its settings. `copper` holds its saved fill. Whether it
+    /// was kept.
+    fn pour(&mut self, n: &Node, net: Option<String>, copper: std::ops::Range<usize>) -> bool {
+        let names: Vec<&str> = ["layer", "layers"]
+            .iter()
+            .filter_map(|key| n.child(key))
+            .flat_map(|l| l.args().iter().filter_map(Node::text))
+            .collect();
+        let layers = self.copper_layers_named(&names);
+        // A zone on silk or mask is no pour of copper: its fill is a drawing.
         if layers.is_empty() {
-            return;
+            return false;
         }
         match zones::settings(n) {
             Ok(found) => {
@@ -2483,10 +2560,12 @@ impl Reader {
                     islands: Some(found.islands),
                     priority: Some(found.priority),
                 });
+                true
             }
             Err(why) => {
                 let count = self.zones_left.entry(why).or_default();
                 *count = count.saturating_add(1);
+                false
             }
         }
     }
@@ -2610,7 +2689,7 @@ impl Reader {
                 ),
                 "zone" => {
                     let before = self.pours.len();
-                    self.zone(item);
+                    self.zone(item, owner);
                     if self.pours.len() > before {
                         self.footprint_pours = self.footprint_pours.saturating_add(1);
                     }
@@ -4205,6 +4284,7 @@ pub(crate) fn read(
         footprint_zone: PadZone::default(),
         pad_zones: BTreeMap::new(),
         zones_left: zones::Left::new(),
+        unfilled: BTreeMap::new(),
         footprint_pours: 0,
         step,
         old: old.is_some(),
@@ -4301,7 +4381,7 @@ pub(crate) fn read(
             "segment" => r.segment(item),
             "arc" => r.track_arc(item),
             "via" => r.via(item),
-            "zone" => r.zone(item),
+            "zone" => r.zone(item, None),
             "gr_text_box" => r.text_box(item, &Frame::IDENTITY, None, None),
             "gr_text" => {
                 if let (Some(spot), Some(text)) = (Reader::text_spot(item), item.str_at(0)) {
@@ -4529,15 +4609,30 @@ pub(crate) fn read(
             ),
         ));
     }
-    let unfilled = r.pours.iter().filter(|p| p.copper.is_empty()).count();
-    if unfilled > 0 {
-        pour_notes.push(pour_note(
-            Severity::Info,
-            format!(
-                "{unfilled} zone(s) saved without a fill are written without one; fill them in \
-                 the program that opens the result"
-            ),
-        ));
+    // Each zone without copper gets two notes, for two kinds of output: one that keeps zones and
+    // one that does not. `ReadOutcome::keep_zone_notes` leaves the one that holds.
+    let mut unfilled_read = BTreeSet::new();
+    let mut unfilled_kept = BTreeSet::new();
+    let mut unfilled_notes = Vec::new();
+    for ((what, kept), count) in std::mem::take(&mut r.unfilled) {
+        let read = format!(
+            "{count} zone(s) with no filled copper in the file ({what}): no copper is made up, so \
+             it is omitted; fill them in KiCad and save"
+        );
+        // With a layer mapping no zone is kept (below).
+        if kept && mapping.0.is_empty() {
+            let message = format!(
+                "{count} zone(s) {what}: kept without copper; they have none until you fill them \
+                 in KiCad"
+            );
+            unfilled_read.insert(read.clone());
+            unfilled_kept.insert(message.clone());
+            pour_notes.push(pour_note(Severity::Warning, message));
+        }
+        unfilled_notes.push(Note {
+            severity: Severity::Dropped,
+            message: read,
+        });
     }
     if r.footprint_pours > 0 && !r.pours.is_empty() {
         pour_notes.push(pour_note(
@@ -4590,6 +4685,7 @@ pub(crate) fn read(
     crate::stackup::read(root, &mut r.tally);
     let strata = crate::stackup::sheets(root, &r.layers);
     let mut notes = r.tally.into_notes();
+    notes.extend(unfilled_notes);
     notes.extend(appearance_notes);
     notes.extend(mapping_notes);
     notes.extend(resolver.notes());
@@ -4628,6 +4724,8 @@ pub(crate) fn read(
             zone_settings: ZoneSettings {
                 pours: r.pour_settings,
                 pads: r.pad_zones,
+                unfilled_read_notes: unfilled_read,
+                unfilled_kept_notes: unfilled_kept,
             },
             shown_names,
             outline_width,

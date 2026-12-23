@@ -556,6 +556,26 @@ class CompareTests(unittest.TestCase):
         # A board with no saved fill has nothing to compare.
         self.assertEqual(compare(filled(), filled((0, 10))), 'right')
 
+    def test_refill_of_a_zone_without_a_fill(self):
+        def zone(left, fill, pieces=''):
+            return (f'(zone (net "GND") (layer "F.Cu") {fill} (polygon (pts (xy {left} 0) '
+                    f'(xy {left + 10} 0) (xy {left + 10} 10) (xy {left} 10))) {pieces})')
+
+        def piece(left, width=10):
+            return (f'(filled_polygon (layer "F.Cu") (pts (xy {left} 0) (xy {left + width} 0) '
+                    f'(xy {left + width} 10) (xy {left} 10)))')
+
+        def parsed(*zones):
+            return check.parse_board(f'(kicad_pcb {" ".join(zones)})')
+
+        written = parsed(zone(0, '(fill yes)', piece(0)), zone(20, '(fill)'))
+        # KiCad fills the second zone for the first time, which is no copper we added.
+        again = parsed(zone(0, '(fill yes)', piece(0)), zone(20, '(fill yes)', piece(20)))
+        self.assertEqual(check.compare_refill(written, again).result()['text'], 'right')
+        # What the filled zone loses stays a loss, however much the other one gains.
+        lost = parsed(zone(0, '(fill yes)', piece(0, 5)), zone(20, '(fill yes)', piece(20)))
+        self.assertEqual(check.compare_refill(written, lost).result()['result'], 'wrong')
+
     def test_refill_probe(self):
         def filled(width, net='GND'):
             return check.parse_board(
@@ -1885,6 +1905,21 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(
             check.compare_connections({}, counted(), counted(a=2)).result()['text'],
             'wrong: net a: 2 open in KiCad after a refill, 0 in the source')
+
+    def test_a_net_with_a_zone_without_a_fill_may_close_on_a_refill(self):
+        def counted(**nets):
+            return {'total': sum(nets.values()), 'nets': nets}
+
+        def compare(written, refilled, unfilled=('a',)):
+            return check.compare_connections({'a': 1}, written, refilled,
+                                             unfilled=unfilled).result()
+
+        closed = compare(counted(a=1), counted())
+        self.assertEqual((closed['result'], closed['wrong']), ('noted', []))
+        # Without such a zone, after it is written wrong, or with more open: a real loss.
+        self.assertEqual(compare(counted(a=1), counted(), ())['result'], 'wrong')
+        self.assertEqual(compare(counted(), counted())['result'], 'wrong')
+        self.assertEqual(compare(counted(a=1), counted(a=2))['result'], 'wrong')
 
     def test_lone_filled_shapes_are_counted_by_group(self):
         route = self.route((10, 0), (15, 0))

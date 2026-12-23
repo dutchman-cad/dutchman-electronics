@@ -124,7 +124,7 @@ fn what_is_left_as_copper_or_unfilled_is_said() {
         "{:?}",
         out.board.pour_notes
     );
-    assert!(says("saved without a fill"), "{:?}", out.board.pour_notes);
+    assert!(says("kept without copper"), "{:?}", out.board.pour_notes);
 }
 
 /// The zone settings of the pad `number` of the part `part`.
