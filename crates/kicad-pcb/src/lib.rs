@@ -22,11 +22,13 @@ mod fonts;
 mod geom;
 mod outline;
 mod padshape;
+mod project;
 mod reader;
 pub mod sexpr;
 mod stackup;
 mod text_vars;
 
+pub use project::{project_rules, ProjectClass, ProjectRules};
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};

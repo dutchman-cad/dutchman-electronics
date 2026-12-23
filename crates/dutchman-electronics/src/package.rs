@@ -216,7 +216,8 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     } else {
         let (parameters, variants, notes) = match with.project {
             Some(project) if is_kicad_project(project) => {
-                (kicad_project_variables(project)?, Vec::new(), Vec::new())
+                let (parameters, notes) = variables_of(project);
+                (parameters, Vec::new(), notes)
             }
             Some(project) => project_details(project)?,
             None if is_kicad_board(path) => {
@@ -474,64 +475,99 @@ fn has_extension(path: &Path, extension: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(extension))
 }
 
-/// The text variables of a KiCad project file given with `--project`.
+/// The bytes of the KiCad project of `board`: of the file `--project` names when that is a
+/// `.kicad_pro`, else of the `.kicad_pro` of the board's own name in the board's folder, the one
+/// KiCad opens with the board. `None` when there is none. A file that cannot be used gives the
+/// reason: also one that is larger than [`MAX_INPUT_BYTES`], and one beside the board that is a
+/// symbolic link leading out of the folder.
 #[cfg(feature = "kicad")]
-fn kicad_project_variables(project: &Path) -> Result<Vec<(String, String)>, String> {
-    let bytes = read_input(project)?;
-    kicad_pcb::project_variables(&bytes).map_err(|e| format!("{}: {e}", project.display()))
+pub(crate) fn kicad_project_file(
+    board: &Path,
+    given: Option<&Path>,
+) -> Result<Option<Vec<u8>>, String> {
+    let project = match given.filter(|path| is_kicad_project(path)) {
+        Some(given) => given.to_path_buf(),
+        None => {
+            let beside = board.with_extension("kicad_pro");
+            if !beside.is_file() {
+                return Ok(None);
+            }
+            let folder = match board.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p,
+                _ => Path::new("."),
+            };
+            let inside = match (folder.canonicalize(), beside.canonicalize()) {
+                (Ok(f), Ok(p)) => p.starts_with(f),
+                _ => false,
+            };
+            if !inside {
+                return Err("it leads out of the board's folder through a symbolic link".into());
+            }
+            beside
+        }
+    };
+    let found = std::fs::metadata(&project).map_err(|_| "it cannot be read".to_string())?;
+    if !found.is_file() {
+        return Err("it is not a file".into());
+    }
+    if found.len() > u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX) {
+        return Err(format!("it is larger than {MAX_INPUT_BYTES} bytes"));
+    }
+    std::fs::read(&project)
+        .map(Some)
+        .map_err(|_| "it cannot be read".to_string())
+}
+
+/// The warning for a project file we could not use, by its file name only.
+#[cfg(feature = "kicad")]
+fn project_skipped(project: &Path, place: &str, why: &str) -> (Vec<(String, String)>, Vec<Value>) {
+    let name = project
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let message = format!(
+        "the project {name}{place} was not used: {why}; nothing of it is in the result, neither \
+         text variables nor design rules"
+    );
+    (
+        Vec::new(),
+        vec![json!({ "severity": "Degraded", "message": message })],
+    )
+}
+
+/// The text variables of a KiCad project file given with `--project`. One that cannot be used
+/// gives a warning and no variables; it never stops the board from being read.
+#[cfg(feature = "kicad")]
+fn variables_of(project: &Path) -> (Vec<(String, String)>, Vec<Value>) {
+    match kicad_project_file(project, Some(project))
+        .and_then(|bytes| kicad_pcb::project_variables(&bytes.unwrap_or_default()))
+    {
+        Ok(variables) => (variables, Vec::new()),
+        Err(why) => project_skipped(project, "", &why),
+    }
 }
 
 #[cfg(not(feature = "kicad"))]
-fn kicad_project_variables(project: &Path) -> Result<Vec<(String, String)>, String> {
-    Err(format!(
-        "{}: this build does not read KiCad projects",
-        project.display()
-    ))
+fn variables_of(_: &Path) -> (Vec<(String, String)>, Vec<Value>) {
+    (Vec::new(), Vec::new())
 }
 
-/// The text variables of the KiCad project beside a board passed without `--project`: the
-/// `.kicad_pro` of the board's own name in the board's folder, the one KiCad opens with the board.
-/// None there gives none, silently; one that cannot be used gives a warning naming it (by its file
-/// name only), as does one that is a symbolic link leading out of the folder.
+/// The text variables of the KiCad project beside a board passed without `--project`; see
+/// [`kicad_project_file`]. None there gives none, silently; one that cannot be used gives a
+/// warning naming it.
 #[cfg(feature = "kicad")]
 fn variables_next_to(board: &Path) -> (Vec<(String, String)>, Vec<Value>) {
     let project = board.with_extension("kicad_pro");
-    let Some(name) = project
+    let skipped = |why: &str| project_skipped(&project, " next to the board", why);
+    let bytes = match kicad_project_file(board, None) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return skipped(&why),
+    };
+    let name = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-    else {
-        return (Vec::new(), Vec::new());
-    };
-    if !project.is_file() {
-        return (Vec::new(), Vec::new());
-    }
-    let skipped = |why: &str| {
-        let message = format!("the project {name} next to the board was not used: {why}");
-        (
-            Vec::new(),
-            vec![json!({ "severity": "Degraded", "message": message })],
-        )
-    };
-    let folder = match board.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    let inside = match (folder.canonicalize(), project.canonicalize()) {
-        (Ok(f), Ok(p)) => p.starts_with(f),
-        _ => false,
-    };
-    if !inside {
-        return skipped("it leads out of the board's folder through a symbolic link");
-    }
-    let too_big = std::fs::metadata(&project)
-        .map(|m| m.len() > u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX))
-        .unwrap_or(false);
-    if too_big {
-        return skipped(&format!("it is larger than {MAX_INPUT_BYTES} bytes"));
-    }
-    let Ok(bytes) = std::fs::read(&project) else {
-        return skipped("it cannot be read");
-    };
+        .unwrap_or_default();
     match kicad_pcb::project_variables(&bytes) {
         Ok(variables) => (
             variables,

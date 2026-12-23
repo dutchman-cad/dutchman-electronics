@@ -36,7 +36,8 @@ example: dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_
 
 <board> is any board file the `read` command takes, such as an Altium .PcbDoc or .PrjPcb, a
 KiCad .kicad_pcb, or a tscircuit .circuit.json. We recognize the format by the file's contents,
-and we never change the file.
+and we never change the file. KiCad keeps a board's net classes and minimums in the project file
+beside it, so keep board.kicad_pro next to board.kicad_pcb.
 
 --to says what to write:
   kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
@@ -57,7 +58,8 @@ options:
   --force          replace FILE, its KiCad project file, its 3D model files, and with
                    --notes FILE.notes.json, if they already exist
   --board NAME     which board of an Altium project or tscircuit panel to convert
-  --project FILE   the project whose parameters the board's texts use
+  --project FILE   the project whose parameters the board's texts use; for a KiCad board,
+                   a .kicad_pro to take the net classes and minimums from as well
   --entry NAME     which file of a ZIP of Gerber files to start from
   --help           print this help
 
@@ -239,6 +241,10 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
             )
         })?;
     document.project.attributes = input.parameters.iter().cloned().collect();
+    #[cfg(feature = "kicad")]
+    if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
+        crate::kicad_project::apply(&input.path, request.project.as_deref(), &mut document);
+    }
     if request.target != Target::Neutral {
         #[cfg(feature = "altium")]
         let altium = format == board_model::InputFormat::name(&altium_pcbdoc::Altium);

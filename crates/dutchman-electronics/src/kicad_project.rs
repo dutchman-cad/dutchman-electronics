@@ -1,0 +1,152 @@
+//! The design rules of a KiCad board that `convert` reads. KiCad keeps them beside the board, in
+//! the project file: the net classes, the board minimums, and the check severities. They go into
+//! the neutral document here, after the adapter, because only this crate has both the KiCad reader
+//! and the document.
+//!
+//! `docs/neutral-format/kicad-writer.md` says what KiCad does with them.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use dutchman_board_core::{Note, Stage};
+use dutchman_board_format_kicad::{CLASS_PRIORITY, DESIGN_RULES};
+use dutchman_board_model as n;
+use kicad_pcb::{ProjectClass, ProjectRules};
+use serde_json::{json, Map, Value};
+
+use crate::package;
+
+/// Adds the design rules of the project of `board` to its document: of the `.kicad_pro` in `given`,
+/// else of the one beside the board. A project that is missing or cannot be used adds nothing; the
+/// notes of the opening already name one that cannot be used.
+pub(crate) fn apply(board: &Path, given: Option<&Path>, document: &mut n::Document) {
+    let bytes = match package::kicad_project_file(board, given) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            document.notes.push(Note::new(
+                "target.setting_derived",
+                Stage::Decode,
+                "There is no KiCad project file (.kicad_pro) of the board's name beside it, so \
+                 there are no net classes or board minimums to carry over, and a design rule check \
+                 of the result uses other numbers than the designer's",
+            ));
+            return;
+        }
+        Err(_) => return,
+    };
+    let rules = {
+        let names: BTreeSet<&str> = document
+            .boards
+            .values()
+            .flat_map(|board| board.nets.values())
+            .map(|net| net.net_name.as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+        kicad_pcb::project_rules(&bytes, &names)
+    };
+    // A file that is no project is named by the notes of the opening.
+    if let Ok(rules) = rules {
+        add(rules, document);
+    }
+}
+
+fn net_class(class: &ProjectClass) -> n::NetClass {
+    n::NetClass {
+        name: Some(class.name.clone()),
+        attributes: class
+            .priority
+            .map(|priority| (CLASS_PRIORITY.to_string(), priority.to_string()))
+            .into_iter()
+            .collect(),
+        source_ref: None,
+        locked: None,
+        clearance: class.clearance,
+        track_width: class.track_width,
+        via_diameter: class.via_diameter,
+        via_drill: class.via_drill,
+        diff_pair_gap: class.diff_pair_gap,
+        diff_pair_width: class.diff_pair_width,
+    }
+}
+
+/// The neutral rule for the whole board that a minimum states, for the three kinds the model has.
+fn rule(key: &str, min: f64) -> Option<(&'static str, n::Constraint)> {
+    match key {
+        "min_clearance" => Some(("kicad-min-clearance", n::Constraint::Clearance { min })),
+        "min_track_width" => Some((
+            "kicad-min-track-width",
+            n::Constraint::TrackWidth {
+                min: Some(min),
+                preferred: None,
+                max: None,
+            },
+        )),
+        "min_through_hole_diameter" => Some((
+            "kicad-min-hole-size",
+            n::Constraint::HoleSize {
+                min: Some(min),
+                max: None,
+            },
+        )),
+        _ => None,
+    }
+}
+
+fn add(project: ProjectRules, document: &mut n::Document) {
+    for board in document.boards.values_mut() {
+        for (i, class) in project.classes.iter().enumerate() {
+            let id = format!("netclass-{i}");
+            for net in board.nets.values_mut() {
+                if class.nets.contains(&net.net_name) {
+                    net.classes.insert(id.clone());
+                }
+            }
+            board.netclasses.insert(id, net_class(class));
+        }
+        for (key, value) in &project.minimums {
+            // Zero asks for nothing.
+            let stated = value.as_f64().filter(|v| v.is_finite() && *v > 0.0);
+            let Some((id, constraint)) = stated.and_then(|min| rule(key, min)) else {
+                continue;
+            };
+            board.rules.insert(
+                id.to_string(),
+                n::Rule {
+                    name: Some(key.clone()),
+                    attributes: Default::default(),
+                    source_ref: None,
+                    locked: None,
+                    scope: vec![n::Selector::All],
+                    priority: None,
+                    constraint,
+                },
+            );
+        }
+    }
+    if !project.minimums.is_empty() || !project.severities.is_empty() {
+        let minimums: Map<String, Value> = project.minimums.into_iter().collect();
+        document.extensions.insert(
+            DESIGN_RULES.into(),
+            n::Extension {
+                version: "1".into(),
+                required: false,
+                value: json!({ "minimums": minimums, "severities": project.severities }),
+            },
+        );
+    }
+    if project.exclusions {
+        document.notes.push(Note::new(
+            "source.unsupported_dropped",
+            Stage::Decode,
+            "The KiCad project's excluded violations are not carried over, so the new board's \
+             design rule check reports them again",
+        ));
+    }
+    for problem in project.problems {
+        document.notes.push(Note::new(
+            "source.unsupported_dropped",
+            Stage::Decode,
+            problem,
+        ));
+    }
+}
