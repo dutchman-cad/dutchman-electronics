@@ -791,12 +791,20 @@ def via_openings(board):
     return found
 
 
-def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask')):
+def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
     """The strokes and the filled shapes that the board and its parts have on a layer of
     `suffixes`. A circle that is not filled is two half circles, as in `neutral_drawings`.
-    `own` says that footprints have drawings of their own, which we do not compare."""
-    # A via's own opening is no drawing: the mask check compares it at its via.
-    openings = via_openings(board)
+    `own` says that footprints have drawings of their own, which we do not compare. `said` has
+    the filled areas of the document's drawings."""
+
+    def drawing(circle):
+        outline = file_outline(circle, lambda x, y: (x, y))
+        return any(area['layer'] == value(circle, 'layer') and area['outline'] is not None
+                   and outline_difference(area['outline'], outline) is None for area in said)
+
+    # A via's own opening is no drawing: the mask check compares it at its via. A circle that the
+    # document draws there is one.
+    openings = [circle for circle in via_openings(board) if not drawing(circle)]
     shapes = [(shape, '', lambda x, y: (x, y)) for shape in board
               if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text'
               and shape not in openings]
@@ -4686,8 +4694,8 @@ def check_board(kicad, name, source, work):
         items, holes = neutral_openings(board_id, board)
         layers = [layer for layer in OPENING_LAYERS if layer.endswith(suffix)]
         items = [item for item in items if item['layer'] in layers]
-        filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,))
         wanted = neutral_drawings(board_id, board, (suffix,))
+        filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,), wanted[1])
         drawings = compare_drawings(wanted, filed, losses)
         excused = drawn_openings(wanted[1], filed[1])
         texts = {}
@@ -4746,9 +4754,9 @@ def check_board(kicad, name, source, work):
         return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking)
 
     def drawings():
-        return compare_drawings(
-            neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board)),
-            file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS), losses)
+        wanted = neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board))
+        filed = file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS, wanted[1])
+        return compare_drawings(wanted, filed, losses)
 
     def connections():
         fills = zone_fills(written)

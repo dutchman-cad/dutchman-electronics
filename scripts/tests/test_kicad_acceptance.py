@@ -2208,6 +2208,11 @@ class ViaOpeningTests(unittest.TestCase):
         self.assertEqual(len(check.via_openings(board)), 1)
         _, fills = check.file_drawings(board)
         self.assertEqual([fill['layer'] for fill in fills], ['B.Mask', 'F.Mask'])
+        # A circle that the document draws over a via is a drawing, whatever the via says.
+        said = [{'layer': 'F.Mask', 'outline': check.file_drawings(
+            parsed(circle(10, 'F.Mask')))[1][0]['outline']}]
+        _, fills = check.file_drawings(board, said=said)
+        self.assertEqual([fill['layer'] for fill in fills], ['F.Mask', 'B.Mask', 'F.Mask'])
 
 
 class SourceTests(unittest.TestCase):
