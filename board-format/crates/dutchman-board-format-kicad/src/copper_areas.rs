@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod bridges;
 mod merged;
+mod tiles;
 
 pub(super) use merged::{cut, rings, Rings};
 
@@ -245,8 +246,31 @@ impl Writer<'_> {
         for (i, region) in copper.regions.iter().enumerate() {
             self.check()?;
             let region_path = format!("{path}/regions/{i}");
+            // How many shapes a large area is written as, when it is cut into pieces.
+            let mut pieces = None;
             let shapes = if region.holes.is_empty() && region.fill_rule.is_none() {
-                filled_graphic(region).map(|shape| vec![shape])
+                // A circle stays one graphic of its own.
+                let large = match contour(&region.outer, &mut self.meter)? {
+                    Some(ring) if whole_circle(&region.outer).is_none() => {
+                        tiles::split(&ring, &mut self.meter)?
+                    }
+                    _ => None,
+                };
+                match large {
+                    Some(large) => {
+                        self.chorded(&region_path, large.deviation);
+                        pieces = Some(large.pieces.len());
+                        Some(
+                            large
+                                .pieces
+                                .iter()
+                                .map(Vec::as_slice)
+                                .map(polygon)
+                                .collect(),
+                        )
+                    }
+                    None => filled_graphic(region).map(|shape| vec![shape]),
+                }
             } else {
                 match rings(region, Arcs::Exact, &mut self.meter)? {
                     Some(mut found) => {
@@ -257,12 +281,24 @@ impl Writer<'_> {
                             deviation = larger(deviation, chorded);
                         }
                         self.hollowed(&region_path, deviation);
-                        let polygons = found.rings.iter();
-                        Some(
-                            polygons
-                                .map(|r| format!("(gr_poly {}", points(&r.corners)))
-                                .collect(),
-                        )
+                        let mut polygons = Vec::with_capacity(found.rings.len());
+                        let mut cut = false;
+                        let mut chorded = None;
+                        for ring in &found.rings {
+                            match tiles::split(&ring.corners, &mut self.meter)? {
+                                Some(large) => {
+                                    cut = true;
+                                    chorded = larger(chorded, large.deviation);
+                                    polygons.extend(
+                                        large.pieces.iter().map(Vec::as_slice).map(polygon),
+                                    );
+                                }
+                                None => polygons.push(polygon(&ring.corners)),
+                            }
+                        }
+                        self.chorded(&region_path, chorded);
+                        pieces = cut.then_some(polygons.len());
+                        Some(polygons)
                     }
                     None => None,
                 }
@@ -277,6 +313,15 @@ impl Writer<'_> {
             };
             if !region.holes.is_empty() {
                 self.flattened(&format!("{region_path}/holes"), BRIDGED);
+            }
+            if let Some(pieces) = pieces {
+                self.flattened(
+                    &region_path,
+                    &format!(
+                        "This large copper area is written as {pieces} pieces that share their \
+                         edges, so that KiCad opens the file fast. The covered area is the same"
+                    ),
+                );
             }
             for shape in shapes {
                 self.output.push_str(&format!(
@@ -1084,6 +1129,11 @@ pub(super) fn joined_notes(notes: &mut Vec<Note>, path: &str, found: &Rings) {
 const BRIDGED: &str =
     "The holes in this shape join its edge by cuts with no width, so you see a seam there. The \
      covered area is the same";
+
+/// A ring as an unfinished `gr_poly`.
+fn polygon(ring: &[Corner]) -> String {
+    format!("(gr_poly {}", points(ring))
+}
 
 /// The point list of a ring. A line that follows an arc starts at the arc's end, so its own start
 /// is not written again.

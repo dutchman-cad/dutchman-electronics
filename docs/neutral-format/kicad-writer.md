@@ -383,6 +383,32 @@ point become one hole and pieces that touch in a point stay apart. Two arcs that
 corners of their chords can stay up to 0.0004 mm apart. One region is joined with a bounded amount
 of work and at most 1,000,000 chords. A region that needs more is left out with a note.
 
+### Large copper areas
+
+KiCad 10.0.9 takes long to open a board with a filled `gr_poly` of many points when other items lie
+in its box. With a generated plane of about 57,000 points and 8,000 vias, opening took 4.8 seconds
+for one polygon, 0.6 seconds for 64 pieces of at most 916 points, and 0.3 seconds for 256 pieces.
+A `filled_polygon` of a zone does not have this cost, but a zone is not fixed copper, because a
+refill changes it.
+
+So a copper region, or a zone's saved copper written as filled shapes, whose ring has more than
+1,000 points is written as several `gr_poly` of at most 1,000 points, with the same net and layer:
+
+- The ring is cut along a straight line parallel to an axis, near its middle corner, and the parts
+  are cut again until each is small. A cut runs between two corners more than 0.00001 mm apart,
+  so that no corner lies on it. Bridges to holes are cut like any other edge.
+- Neighbors share their edge along the cut, so the union of the pieces is the ring, with no gap and
+  no overlap. KiCad 10.0.9 DRC takes two filled polygons of one net that share an edge, a part of
+  an edge, or a corner as connected, and two that are 0.000001 mm apart as unconnected. On the
+  generated plane, DRC listed the same number of unconnected items for the whole and the pieces.
+- Arcs of a ring that is cut become chords, at most 0.0002 mm from the curve, with the usual note.
+  To decide whether a ring is large, an arc counts as the chords at most 0.005 mm from it. A
+  region that is one circle stays one `gr_circle`.
+- A ring that we cannot cut, such as one that crosses itself, is written whole.
+- A `target.intent_flattened` note on the region says in how many pieces the area is written.
+
+A part whose own copper drawing is large is not cut.
+
 A hole may start level with an edge that is not quite level, because the source rounds its
 coordinates. The way to the left then passes a corner by less than 0.000001 mm, and the bridge goes to
 that corner. KiCad 10.0.9 opened a hand-made board with two such holes: the shape kept its area

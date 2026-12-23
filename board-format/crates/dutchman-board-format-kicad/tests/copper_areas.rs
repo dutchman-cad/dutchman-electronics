@@ -1571,3 +1571,79 @@ fn the_saved_copper_of_a_zone_is_not_named() {
     assert!(text.contains("(filled_polygon "));
     assert!(lone(&value).is_empty());
 }
+
+/// The corners of each `gr_poly`, as written.
+fn polygons(text: &str) -> Vec<Vec<[f64; 2]>> {
+    text.split("(gr_poly (pts")
+        .skip(1)
+        .map(|part| {
+            let list = part.split("(stroke ").next().unwrap();
+            list.split("(xy ")
+                .skip(1)
+                .map(|entry| {
+                    let mut numbers = entry.split([' ', ')']);
+                    let mut next = || numbers.next().unwrap().parse().unwrap();
+                    [next(), next()]
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn area_of(ring: &[[f64; 2]]) -> f64 {
+    let next = ring.iter().cycle().skip(1);
+    let twice: f64 = ring
+        .iter()
+        .zip(next)
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum();
+    (twice / 2.0).abs()
+}
+
+/// A rectangle 30 by 10 mm whose upper edge has `teeth` corners.
+fn comb(teeth: u32) -> Value {
+    let step = 30.0 / f64::from(teeth - 1);
+    let mut corners = vec![[0.0, 0.0], [30.0, 0.0]];
+    corners.extend((0..teeth).rev().map(|i| {
+        let high = if i % 2 == 0 { 10.0 } else { 9.5 };
+        [f64::from(i) * step, high]
+    }));
+    contour(&corners)
+}
+
+#[test]
+fn a_large_copper_area_is_written_in_pieces_with_the_same_area() {
+    let mut value = only("copper_regions");
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    ell["net"] = json!({"state":"net","id":"n_gnd"});
+    ell["regions"] = json!([{"outer":comb(2501)}]);
+    let (text, encoded) = write(&value);
+    let pieces = polygons(&text);
+    assert!(pieces.len() >= 3, "{}", pieces.len());
+    assert!(pieces.iter().all(|p| p.len() <= 1000));
+    // The rectangle less half a tooth's depth on average.
+    let covered: f64 = pieces.iter().map(Vec::as_slice).map(area_of).sum();
+    assert!((covered - 30.0 * 9.75).abs() < 1e-6, "{covered}");
+    assert_eq!(
+        text.matches("(layer \"F.Cu\") (net \"GND\"))").count(),
+        pieces.len()
+    );
+    assert!(!text.contains("(zone "));
+    assert!(flattened(&encoded, "copper_regions/ell/regions/0"));
+    let message = format!("written as {} pieces that share their edges", pieces.len());
+    assert!(encoded.notes.iter().any(|n| n.message.contains(&message)));
+}
+
+#[test]
+fn a_copper_area_at_the_limit_stays_one_shape() {
+    let mut value = only("copper_regions");
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    ell["regions"] = json!([{"outer":comb(998)}]);
+    let (text, encoded) = write(&value);
+    assert_eq!(polygons(&text).len(), 1);
+    assert_eq!(polygons(&text)[0].len(), 1000);
+    assert!(!encoded
+        .notes
+        .iter()
+        .any(|n| n.message.contains("pieces that share their edges")));
+}
