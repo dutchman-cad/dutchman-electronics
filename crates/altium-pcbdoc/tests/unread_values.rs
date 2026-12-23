@@ -197,3 +197,14 @@ fn a_rounded_pad_with_another_shape_at_the_end_of_its_table_is_noted() {
     });
     note(&out, "likely a bottom shape of their own");
 }
+
+#[test]
+fn a_via_with_other_diameters_on_some_layers_is_noted() {
+    let out = changed("vias-sizes.PcbDoc", &["/Vias6/Data"], |_, data| {
+        let first = via_bodies(data)[0];
+        for size in data[first + 79..first + 203].chunks_mut(4) {
+            size.copy_from_slice(&472_441_i32.to_le_bytes());
+        }
+    });
+    note(&out, "1 via(s) hold diameters that differ");
+}

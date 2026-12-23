@@ -202,6 +202,8 @@ const VIA_TENTED_BOTTOM: u8 = 0x40;
 /// Where a via's own mask expansion starts, and the byte that says whether it is used.
 const VIA_MASK_EXPANSION_AT: usize = 54;
 const VIA_MASK_MODE_AT: usize = 66;
+/// 32 diameters, one a layer; a board of ours repeats the via's diameter in all of them.
+const VIA_LAYER_DIAMETERS: std::ops::Range<usize> = 75..203;
 /// A pad's tenting bits are in the same byte as a via's; the rest of its mask settings are in
 /// the geometry block (see the module notes).
 const PAD_FLAGS_AT: usize = 1;
@@ -1945,12 +1947,20 @@ pub(crate) fn vias(
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
     let mut skipped = Skipped::default();
-    let (mut partial, mut spans) = (0usize, 0usize);
+    let (mut partial, mut spans, mut own_sizes) = (0usize, 0usize, 0usize);
     for body in records(data, VIA_RECORD, "/Vias6/Data", notes)? {
         let at = point(body, 13)?;
         let diameter = length(body, 21)?;
         let drill = length(body, 25)?;
         let ends = body.get(29..31).ok_or("via layers cut short")?;
+        own_sizes += usize::from(body.get(VIA_LAYER_DIAMETERS).is_some_and(|sizes| {
+            let one = body.get(21..25);
+            sizes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|size| Some(size.as_slice()) != one)
+        }));
         let mut span = None;
         if let [a, b] = ends {
             if !layers.are_top_and_bottom(*a, *b) {
@@ -2011,6 +2021,15 @@ pub(crate) fn vias(
             severity: Severity::Info,
             message: format!(
                 "{spans} blind or buried via(s) read with the copper layers they join"
+            ),
+        });
+    }
+    if own_sizes > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{own_sizes} via(s) hold diameters that differ from layer to layer; they are \
+                 omitted, and every layer has the via's one diameter"
             ),
         });
     }
