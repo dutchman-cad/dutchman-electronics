@@ -85,7 +85,8 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | Drawings and texts on 51, 52 | S, LA | Assembly drawing | `pcb_fabrication_note_*`, WD | What no element holds: counted writer notes |
 | Shapes on 29, 30 | S | Mask opening | Only a pour's `covered_with_solder_mask` | Other openings: writer note |
 | Shapes on 31, 32 | S | Paste drawing | - | Writer note |
-| Keepout and restrict layers (39 to 43), and other layers | S | - | - | Reader notes |
+| Drawings and texts on 47 to 49 and above 52 | S, LA | Mechanical layer of the same name | `pcb_note_*` with the layer's name, top or bottom | A layer without a side: writer note |
+| Keepout and restrict layers (39 to 43), Milling, and other layers | S | - | - | Reader notes |
 | `dimension` | L | - | - | Reader note with the reference points; no line, arrow, or label is kept |
 
 ## Layers, stack, and rules

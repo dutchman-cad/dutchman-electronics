@@ -1,6 +1,10 @@
 //! Shared neutral artwork policy, following our Circuit JSON reader.
 use super::*;
-pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), ReadError> {
+pub(super) fn apply(
+    out: &mut ReadOutcome,
+    original: &[Layer],
+    drawings: &BTreeSet<usize>,
+) -> Result<(), ReadError> {
     let board = &mut out.board;
     let kept = board_model::map_pad_roles_tracked(
         &mut board.copper,
@@ -109,9 +113,10 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
         | Graphic::Arc { layer, .. }
         | Graphic::Path { layer, .. }
         | Graphic::Area { layer, .. }) = g;
-        board.layers.get(*layer).is_some_and(|l| {
-            l.kind != LayerKind::Other || l.purpose == Some(LayerPurpose::Assembly)
-        })
+        drawings.contains(layer)
+            || board.layers.get(*layer).is_some_and(|l| {
+                l.kind != LayerKind::Other || l.purpose == Some(LayerPurpose::Assembly)
+            })
     });
     let dropped = before.saturating_sub(board.graphics.len());
     if dropped > 0 {

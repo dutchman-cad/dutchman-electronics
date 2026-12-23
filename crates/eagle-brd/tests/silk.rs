@@ -169,6 +169,7 @@ fn public_legend_counts_and_board_text_positions() {
                             && !off
                             && a.get("font").is_none_or(|s| s != "fixed")
                             && (smashed || !field)
+                            && shows_letters(&a, elements.last())
                         {
                             texts += 1;
                         }
@@ -232,7 +233,13 @@ fn public_legend_counts_and_board_text_positions() {
                                     && !hidden.iter().any(|h| h == f)
                             }
                         };
-                        if a.get("font").is_none_or(|s| s != "fixed") && shown {
+                        // A text with an empty value is not written.
+                        let content = match field {
+                            Some(f) => el.get(f),
+                            None => a.get("content"),
+                        };
+                        let letters = content.is_some_and(|c| !c.trim().is_empty());
+                        if a.get("font").is_none_or(|s| s != "fixed") && shown && letters {
                             texts += 1;
                         }
                     } else {
@@ -323,4 +330,20 @@ fn fusion_smashed_texts_use_saved_board_positions() {
     assert!(!out.notes.iter().any(|n| n
         .message
         .contains("element smashed attributes not interpreted")));
+}
+
+/// Whether an element's attribute shows any letters: its value, its name, or both.
+fn shows_letters(
+    a: &std::collections::BTreeMap<String, String>,
+    element: Option<&std::collections::BTreeMap<String, String>>,
+) -> bool {
+    let name = a.get("name").map(String::as_str).unwrap_or_default();
+    let display = a.get("display").map(String::as_str);
+    let shown = match name {
+        "NAME" => element.and_then(|e| e.get("name")),
+        "VALUE" => element.and_then(|e| e.get("value")),
+        _ if matches!(display, Some("name" | "both")) => return !name.is_empty(),
+        _ => a.get("value"),
+    };
+    shown.is_some_and(|v| !v.trim().is_empty())
 }

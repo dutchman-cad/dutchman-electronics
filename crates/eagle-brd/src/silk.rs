@@ -2,25 +2,113 @@
 use super::*;
 use copper::{point, rot, transform, Attrs};
 type Shape = (String, Attrs, Vec<Attrs>);
+/// Why a shape or text is not drawn.
+enum Why {
+    /// A text with an empty value: there is nothing to draw.
+    Empty,
+    Layer,
+    Font,
+    Geometry(&'static str),
+}
+/// What was not drawn, counted for the notes. A layer is the one the shape would lie on, after
+/// its part is mirrored.
+#[derive(Default)]
+struct Tally {
+    /// By shape tag, layer, and reason.
+    omitted: BTreeMap<(String, Option<u8>, &'static str), usize>,
+    keepouts: BTreeMap<u8, usize>,
+    cuts: BTreeMap<u8, usize>,
+    empty: usize,
+    /// Drawings of mirrored parts on a user layer whose name states a side.
+    unpaired: BTreeMap<u8, usize>,
+}
+fn count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
+    let n = counts.entry(key).or_default();
+    *n = n.saturating_add(1);
+}
+impl Tally {
+    fn add(&mut self, tag: &str, id: Option<u8>, why: Why) {
+        let reason = match why {
+            Why::Empty => {
+                self.empty = self.empty.saturating_add(1);
+                return;
+            }
+            Why::Layer => match id {
+                Some(id @ 39..=43) => return count(&mut self.keepouts, id),
+                Some(id @ (20 | 46)) => return count(&mut self.cuts, id),
+                _ => "we do not draw this layer",
+            },
+            Why::Font => "we do not read the fixed font",
+            Why::Geometry(what) => what,
+        };
+        count(&mut self.omitted, (tag.to_string(), id, reason));
+    }
+    fn notes(self, ids: &[u8], out: &mut ReadOutcome) {
+        let layer = |id: u8| {
+            let name = ids
+                .iter()
+                .position(|v| *v == id)
+                .and_then(|i| out.board.layers.get(i))
+                .map(|l| l.name.as_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("no name in the file");
+            format!("layer {id} ({name})")
+        };
+        let mut notes = Vec::new();
+        for ((tag, id, reason), n) in self.omitted {
+            let place = id.map_or_else(|| "an unreadable layer".to_string(), layer);
+            note(
+                &mut notes,
+                Severity::Dropped,
+                format!("{n} {tag} on {place} omitted: {reason}"),
+            );
+        }
+        for (id, n) in self.keepouts {
+            note(
+                &mut notes,
+                Severity::Dropped,
+                format!("{n} drawings on {} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there.", layer(id)),
+            );
+        }
+        for (id, n) in self.cuts {
+            note(
+                &mut notes,
+                Severity::Warning,
+                format!("{n} drawings on {} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original.", layer(id)),
+            );
+        }
+        for (id, n) in self.unpaired {
+            note(
+                &mut notes,
+                Severity::Warning,
+                format!("{n} drawings of bottom parts stay on {}: whether a mirrored part moves them to a layer of the other side is not known", layer(id)),
+            );
+        }
+        if self.empty > 0 {
+            note(
+                &mut notes,
+                Severity::Info,
+                format!("{} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing.", self.empty),
+            );
+        }
+        out.notes.append(&mut notes);
+    }
+}
 // Names and values are useful in a mechanical view; the board does not save CAM selection.
 const DRAW_NAMES_VALUES: bool = true;
 pub(super) fn layer(
     a: &Attrs,
     mirror: bool,
     ids: &[u8],
+    drawings: &BTreeSet<usize>,
     out: &mut ReadOutcome,
 ) -> Result<usize, ReadError> {
-    let mut id: u8 = a
-        .get("layer")
-        .ok_or_else(|| invalid("missing layer"))?
-        .parse()
-        .map_err(invalid)?;
-    if mirror {
-        id = layers::paired(id).unwrap_or(id);
-    }
+    let id = placed_on(a, mirror).ok_or_else(|| invalid("missing layer"))?;
     if let Some(i) = ids.iter().position(|v| *v == id) {
         if out.board.layers.get(i).is_some_and(|l| {
-            (l.kind == LayerKind::Other && l.purpose != Some(LayerPurpose::Assembly))
+            (l.kind == LayerKind::Other
+                && l.purpose != Some(LayerPurpose::Assembly)
+                && !drawings.contains(&i))
                 || l.kind == LayerKind::Outline
                 || (l.kind == LayerKind::Copper && l.position.is_none())
         }) {
@@ -71,39 +159,79 @@ pub(super) fn layer(
     });
     Ok(out.board.layers.len() - 1)
 }
+/// The layer number a shape lies on, after a bottom part is mirrored.
+fn placed_on(a: &Attrs, mirror: bool) -> Option<u8> {
+    let id: u8 = a.get("layer")?.parse().ok()?;
+    Some(if mirror {
+        layers::paired(id).unwrap_or(id)
+    } else {
+        id
+    })
+}
 #[allow(clippy::too_many_arguments)]
 fn draw_one(
     tag: &str,
     a: &Attrs,
     vertices: &[Attrs],
     ids: &[u8],
+    drawings: &BTreeSet<usize>,
     origin: Point,
     angle: f64,
     mirror: bool,
     owner: Option<usize>,
     out: &mut ReadOutcome,
-) -> Result<(), ReadError> {
+) -> Result<(), Why> {
     if a.get("display").is_some_and(|v| v == "off") {
         return Ok(());
     }
-    let layer = layer(a, mirror, ids, out)?;
-    let number = |key: &str| {
-        num(a
-            .get(key)
-            .ok_or_else(|| invalid(format!("missing {key}")))?)
-    };
-    if tag == "text" || tag == "attribute" {
+    let is_text = tag == "text" || tag == "attribute";
+    if is_text && a.get("content").is_none_or(|v| v.trim().is_empty()) {
+        return Err(Why::Empty);
+    }
+    let layer = layer(a, mirror, ids, drawings, out).map_err(|_| Why::Layer)?;
+    if is_text {
         if out
             .board
             .layers
             .get(layer)
             .is_some_and(|l| l.kind == LayerKind::SolderMask)
         {
-            return Err(invalid("mask text unsupported"));
+            return Err(Why::Layer);
         }
         if a.get("font").is_some_and(|v| v == "fixed") {
-            return Err(invalid("fixed font"));
+            return Err(Why::Font);
         }
+    }
+    draw_on(layer, tag, a, vertices, origin, angle, mirror, owner, out).map_err(|_| {
+        Why::Geometry(if is_text {
+            "its size, stroke, alignment, place, or turn is missing or cannot be read"
+        } else if tag == "rectangle" && a.contains_key("rot") {
+            "it is a turned rectangle, and we do not read the turn"
+        } else if tag == "wire" && a.get("width").and_then(|v| num(v).ok()) == Some(0.0) {
+            "its line has no width"
+        } else {
+            "its geometry is broken or not one we can draw"
+        })
+    })
+}
+#[allow(clippy::too_many_arguments)]
+fn draw_on(
+    layer: usize,
+    tag: &str,
+    a: &Attrs,
+    vertices: &[Attrs],
+    origin: Point,
+    angle: f64,
+    mirror: bool,
+    owner: Option<usize>,
+    out: &mut ReadOutcome,
+) -> Result<(), ReadError> {
+    let number = |key: &str| {
+        num(a
+            .get(key)
+            .ok_or_else(|| invalid(format!("missing {key}")))?)
+    };
+    if tag == "text" || tag == "attribute" {
         let height = number("size")?;
         let ratio = a.get("ratio").map(|v| num(v)).transpose()?.unwrap_or(8.0);
         if height <= 0.0 || !(0.0..=100.0).contains(&ratio) {
@@ -246,9 +374,10 @@ pub(super) fn draw(
     elements: &[Attrs],
     attributes: &BTreeMap<usize, Vec<Attrs>>,
     ids: &[u8],
+    drawings: &BTreeSet<usize>,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
-    let mut dropped = BTreeMap::<String, usize>::new();
+    let mut tally = Tally::default();
     let mut work = 0usize;
     let mut mask_work = 0usize;
     let mut emit = |tag: &str,
@@ -265,13 +394,24 @@ pub(super) fn draw(
             return Err(invalid("expanded legend limit exceeded"));
         }
         let before = out.board.mask_openings.len();
-        if draw_one(tag, a, vertices, ids, origin, angle, mirror, owner, out).is_err() {
-            *dropped
-                .entry(format!(
-                    "{tag} on layer {}",
-                    a.get("layer").map(String::as_str).unwrap_or("invalid")
-                ))
-                .or_default() += 1;
+        let drawn = draw_one(
+            tag, a, vertices, ids, drawings, origin, angle, mirror, owner, out,
+        );
+        match (drawn, placed_on(a, mirror)) {
+            (Err(why), id) => tally.add(tag, id, why),
+            (Ok(()), Some(id))
+                if mirror
+                    && id > layers::LAST_STANDARD
+                    && a.get("display").is_none_or(|v| v != "off")
+                    && ids
+                        .iter()
+                        .position(|v| *v == id)
+                        .and_then(|i| out.board.layers.get(i))
+                        .is_some_and(|l| l.side.is_some()) =>
+            {
+                count(&mut tally.unpaired, id)
+            }
+            _ => {}
         }
         mask_work = out
             .board
@@ -449,13 +589,7 @@ pub(super) fn draw(
             format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
         );
     }
-    for (kind, n) in dropped {
-        note(
-            &mut out.notes,
-            Severity::Dropped,
-            format!("{n} {kind} omitted: unsupported layer, font, or invalid geometry"),
-        );
-    }
+    tally.notes(ids, out);
     if !out.board.texts.is_empty() {
         note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation.");
     }
