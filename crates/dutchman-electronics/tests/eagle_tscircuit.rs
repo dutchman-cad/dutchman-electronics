@@ -238,8 +238,14 @@ fn paired<T>(what: &str, source: &[T], back: &[T], same: impl Fn(&T, &T) -> bool
     }
 }
 
+/// The source's pads are compared by their outer copper. A pad whose inner ring is larger than
+/// that comes back with a surface pad on each inner layer; those are compared apart.
 fn compare_pads(trip: &Trip) {
-    paired("pads", &pads(&trip.source), &pads(&trip.back), |a, b| {
+    let outer: Vec<Pad> = pads(&trip.back)
+        .into_iter()
+        .filter(|p| !p.layer.starts_with("inner"))
+        .collect();
+    paired("pads", &pads(&trip.source), &outer, |a, b| {
         a.layer == b.layer
             && close(a.at, b.at)
             && same_points(&a.corners, &b.corners)
@@ -710,6 +716,16 @@ fn a_blind_via_on_four_layers() {
     placed(&trip.back);
     assert_eq!(nets(&trip.back), names(["B1", "GND", "SIG"]));
     assert_eq!(vias(&trip.back).len(), 2);
+    // J1's two pads on the two inner layers. The file saves a 0.022859375 mm drill and 10 to
+    // 20 mil inner rings, so each is 0.022859375 + 2 x 0.254 = 0.530859375 mm across.
+    let rings: Vec<Pad> = pads(&trip.back)
+        .into_iter()
+        .filter(|p| p.layer.starts_with("inner"))
+        .collect();
+    assert_eq!(rings.len(), 4);
+    assert!(rings
+        .iter()
+        .all(|p| p.hole.is_none() && near(p.radius, 0.2654296875)));
     assert!(vias(&trip.back).iter().any(|v| close(v.0, at(45.0, 14.0))
         && near(v.1, 0.45)
         && near(v.2, 0.2)
