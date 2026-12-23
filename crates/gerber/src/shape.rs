@@ -686,8 +686,13 @@ fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
 /// The image a sequence of dark (`true`) and clear objects makes, as areas: each dark object
 /// adds, each clear one takes away from what came before it.
 pub(crate) fn render(objects: &[(bool, &Area)]) -> Result<Vec<Area>, BooleanFailed> {
+    render_within(objects, MAX_SEQUENTIAL_POINTS)
+}
+
+/// [`render`], halving a sequence of more than `sequential` points.
+fn render_within(objects: &[(bool, &Area)], sequential: usize) -> Result<Vec<Area>, BooleanFailed> {
     let groups = groups_of(objects);
-    if sequential_points(&groups) > MAX_SEQUENTIAL_POINTS {
+    if sequential_points(&groups) > sequential {
         let mut points_left = MAX_HALVED_POINTS;
         return Ok(from_multi(&halved(&groups, true, &mut points_left)?.added));
     }
@@ -1060,6 +1065,8 @@ mod tests {
                 assert_eq!(halved.len(), 150);
             }
             assert!(super::halved(&groups, true, &mut 1000).is_err());
+            // A sequence past the limit takes the halved way, to the very same areas.
+            assert_eq!(render_within(&all, 3 * limit).expect("renders"), halved);
         }
     }
 

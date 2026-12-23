@@ -96,6 +96,18 @@ fn a_text_that_cannot_be_read_is_named() {
 }
 
 #[test]
+fn a_text_without_a_layer_is_named() {
+    for item in [
+        r#"(gr_text "HELLO" (at 10 10))"#,
+        r#"(footprint "x:y" (layer "F.Cu") (at 20 20) (fp_text user "PIN1" (at 0 0)))"#,
+    ] {
+        let read = read(item);
+        assert!(read.board.texts.is_empty(), "{item}");
+        assert!(noted(&read, "text(s) without a layer"), "{item}");
+    }
+}
+
+#[test]
 fn a_negative_mask_setting_stays_and_the_smallest_web_is_named() {
     let read = read("(setup (pad_to_mask_clearance -0.05) (solder_mask_min_width 0.2))");
     assert_eq!(read.board.solder_mask_expansion, Some(-0.05));

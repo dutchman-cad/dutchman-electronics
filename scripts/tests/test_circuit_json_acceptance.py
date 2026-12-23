@@ -1504,6 +1504,11 @@ class SharperTests(unittest.TestCase):
         self.assertIn('paste by ratio is not written', ' '.join(silent.wrong))
         said = check.Notes([('target.feature_dropped', '/copper/0/paste')], False)
         self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
+        for path in ('/copper/0', '/copper/0/padstack/layers/f'):
+            lands['/copper/0']['ids'] = {'top': 'f'}
+            pastes = check.source_paste({'0': {'Scaled': {'margin': 0, 'ratio': -0.1}}}, {}, lands)
+            said = check.Notes([('target.feature_dropped', path)], False)
+            self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
 
 
 class HandWrittenTests(unittest.TestCase):

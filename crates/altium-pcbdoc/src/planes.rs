@@ -652,6 +652,17 @@ fn read_within(
         splits.push(split);
     }
     let mut inner = Inner::default();
+    // The layers are listed by their numbers, planes last, so only the depths tell what lies
+    // between the ends of a span. Where one is not known, the hole counts as passing through.
+    let depth = |index: usize| Some(layers.layers.get(index)?.position?.depth);
+    let passes = |(first, last): (usize, usize), layer: usize| match (
+        depth(first),
+        depth(last),
+        depth(layer),
+    ) {
+        (Some(a), Some(b), Some(at)) => a.min(b) <= at && at <= a.max(b),
+        _ => true,
+    };
     for split in &splits {
         let Split {
             layer, net, edge, ..
@@ -664,10 +675,7 @@ fn read_within(
         for drill in drills {
             work.test(1)?;
             // A blind or buried via has no hole in a plane its span does not reach.
-            if drill
-                .span
-                .is_some_and(|(first, last)| !(first..=last).contains(&layer))
-            {
+            if drill.span.is_some_and(|span| !passes(span, layer)) {
                 continue;
             }
             let reach = drill
@@ -1345,7 +1353,8 @@ mod tests {
         }
     }
 
-    /// The plane is layer 1: a via from layer 0 to 1 reaches it, one from layer 2 on does not.
+    /// The plane lies between the outer layers, but is listed after them (top 0, bottom 1, plane
+    /// 2): a via through both outer layers passes it, and so does one that ends on it.
     #[test]
     fn a_blind_via_cuts_only_the_planes_its_span_reaches() {
         let via = |span| Drill {
@@ -1355,9 +1364,13 @@ mod tests {
             of: DrillOf::Via,
             span,
         };
-        assert_eq!(plane_with(None, &[via(Some((0, 1)))]).0.len(), 1);
-        assert_eq!(plane_with(None, &[via(None)]).0.len(), 1);
-        assert!(plane_with(None, &[via(Some((2, 2)))]).0.is_empty());
+        assert_eq!(one_plane().plane_index(39), Some(2));
+        for span in [None, Some((0, 1)), Some((0, 2)), Some((1, 2))] {
+            assert_eq!(plane_with(None, &[via(span)]).0.len(), 1, "{span:?}");
+        }
+        for span in [(0, 0), (1, 1)] {
+            assert!(plane_with(None, &[via(Some(span))]).0.is_empty());
+        }
     }
 
     #[test]

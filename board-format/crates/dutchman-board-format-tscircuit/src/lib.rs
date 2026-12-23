@@ -1359,16 +1359,16 @@ fn write(
             fit::properties(c, &written, &source, &mut notes, &mut growth)?;
             growth.check(&out, &notes)?;
         }
-        for (id, v) in &b.vias {
+        for (id, via) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
-            let held = one_ring(v, &path, &mut notes);
+            let held = one_ring(via, &path, &mut notes);
             let v: &Via = &held;
             // The file cannot name the end of this span, so it cannot show the via.
             let ends_beyond =
                 |s: &LayerSpan| copper.is_beyond(&s.start) || copper.is_beyond(&s.end);
             if v.via_type != ViaType::Through && v.span.as_ref().is_some_and(ends_beyond) {
-                tally.add(beyond::Lost::Via, path, Some(&v.net));
+                tally.add(beyond::Lost::Via, path, Some(&via.net));
                 continue;
             }
             let stack = (&v.padstack, Some(&v.net));
@@ -1547,4 +1547,30 @@ fn write(
         notes: dutchman_board_core::gather(notes),
     };
     Ok((encoded, files))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bound itself, not the time: a note is compared only with those from `start` on.
+    #[test]
+    fn a_new_note_is_compared_with_the_notes_of_its_pad_only() {
+        let note = |path: &str| {
+            Note::new(
+                "target.feature_dropped",
+                dutchman_board_core::Stage::Encode,
+                "x",
+            )
+            .with_path(path)
+        };
+        let mut notes = vec![note("/a"), note("/b")];
+        add_new(
+            &mut notes,
+            1,
+            vec![note("/a"), note("/b"), note("/c"), note("/c")],
+        );
+        // The one before `start` is not looked at, so it is said again.
+        assert_eq!(notes, vec![note("/a"), note("/b"), note("/a"), note("/c")]);
+    }
 }

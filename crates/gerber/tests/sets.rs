@@ -2028,6 +2028,14 @@ fn a_file_mapped_to_the_mask_draws_its_openings() {
     let (areas, notes) = mask_openings(&read(&with_job));
     assert_eq!((areas.len(), notes), (1, 0));
     assert!((areas[0] - (100.0 - disc_area)).abs() < 1e-2, "{areas:?}");
+    // With two job files none is used, so none says the polarity.
+    with_job.push(SetFile {
+        name: "b.gbrjob".into(),
+        bytes: br#"{"Header":{},"FilesAttributes":[]}"#.to_vec(),
+    });
+    let (areas, notes) = mask_openings(&read(&with_job));
+    assert_eq!((areas.len(), notes), (1, 1));
+    assert!((areas[0] - disc_area).abs() < 1e-3, "{areas:?}");
 }
 
 // Original hand-written CC0 job: two copper layers, and a third copper entry without a thickness.
@@ -2111,6 +2119,13 @@ fn another_boards_drill_file_is_not_drilled_into_this_one() {
                 .starts_with("omitted as drill files of another board")
             && n.message.ends_with(&format!(": {other}"))));
     }
+    // A file that the user gives its holes is this board's, whatever its name.
+    let mut map = board_model::LayerMap::default();
+    map.push("board-v2-PTH.drl=plated-holes").unwrap();
+    let out = gerber::read_set_mapped("board-F_Cu.gtl", &files, &map).unwrap();
+    assert!(!out.notes.iter().any(|n| n
+        .message
+        .starts_with("omitted as drill files of another board")));
     // A name that tells nothing: the holes stay, and a note says what is not known.
     let mut files = vec![
         layer("a", "one-F_Cu.gtl"),
@@ -2186,4 +2201,40 @@ fn two_cutouts_of_one_size_in_one_box_are_both_kept() {
     let cutouts = |body: &str| with_profile(body).board.outline.cutouts.len();
     assert_eq!(cutouts(&format!("{first}{again}")), 1);
     assert_eq!(cutouts(&format!("{again}{second}")), 2);
+}
+
+// Original hand-written CC0 geometry: the board's edge again, once 0.03 mm inside the first one and
+// once 0.3 mm inside it. The first is the edge drawn twice, the second a real path.
+#[test]
+fn the_edge_drawn_again_is_no_cutout() {
+    let ring = |low: u32, high: u32| {
+        format!(
+            "X{low}Y{low}D02*\nX{high}Y{low}D01*\nX{high}Y{high}D01*\nX{low}Y{high}D01*\n\
+             X{low}Y{low}D01*\n"
+        )
+    };
+    let says = "1 closed path(s) along the whole edge of the board were omitted";
+    let near = with_profile(&ring(30_000, 49_970_000));
+    assert!(near.board.outline.cutouts.is_empty());
+    assert!(has_note(&near, Severity::Warning, says));
+    let far = with_profile(&ring(300_000, 49_700_000));
+    assert_eq!(far.board.outline.cutouts.len(), 1);
+    assert!(!has_note(&far, Severity::Warning, says));
+}
+
+// Original hand-written CC0 geometry: one round cutout as an arc and as a polygon of 24 corners on
+// it, whose sides leave the arc by 0.017 mm.
+#[test]
+fn a_cutout_as_an_arc_and_as_short_lines_is_one() {
+    let mut body = String::from(
+        "G75*\nX22000000Y20000000D02*\nG03*\nX22000000Y20000000I-2000000J0D01*\nG01*\n",
+    );
+    for i in 0..=24 {
+        let turn = f64::from(i % 24) * PI / 12.0;
+        let at = |c: f64| ((20.0 + 2.0 * c) * 1e6).round();
+        let draw = if i == 0 { "D02" } else { "D01" };
+        body += &format!("X{}Y{}{draw}*\n", at(turn.cos()), at(turn.sin()));
+    }
+    let cutouts = with_profile(&body).board.outline.cutouts;
+    assert_eq!(cutouts.len(), 1);
 }

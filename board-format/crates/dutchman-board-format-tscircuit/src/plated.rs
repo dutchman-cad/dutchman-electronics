@@ -462,6 +462,24 @@ fn corner_count(shape: &Shape) -> u64 {
     count.max(1) as u64
 }
 
+/// The layers of a pad by their shape, each shape once, in the order of the first layer with it.
+fn by_shape<'a>(
+    stack: &[(&'a String, &'a Shape)],
+    work: &mut WorkMeter,
+) -> Result<Vec<(&'a Shape, Vec<&'a str>)>, BudgetExceeded> {
+    let mut groups: Vec<(&Shape, Vec<&str>)> = Vec::new();
+    for (id, shape) in stack {
+        // The shape is compared with each one that differs from those before it.
+        work.spend(corner_count(shape).saturating_mul(groups.len() as u64))?;
+        if let Some((_, ids)) = groups.iter_mut().find(|(known, _)| *known == *shape) {
+            ids.push(id.as_str());
+        } else {
+            groups.push((*shape, vec![id.as_str()]));
+        }
+    }
+    Ok(groups)
+}
+
 /// Chooses the element of a plated pad from its copper on each layer. `clear` says whether an edge
 /// in board coordinates stays clear of other nets where the pad has this layer, and `stackable`
 /// whether a layer can have a surface pad over the hole. `None` when no element has such a hole.
@@ -474,16 +492,7 @@ pub(super) fn pad(
     (path, notes): (&str, &mut Vec<Note>),
     (growth, work): (&mut Growth, &mut WorkMeter),
 ) -> Result<Option<Written>, Refusal> {
-    let mut groups: Vec<(&Shape, Vec<&str>)> = Vec::new();
-    for (id, shape) in stack {
-        // The shape is compared with each one that differs from those before it.
-        work.spend(corner_count(shape).saturating_mul(groups.len() as u64))?;
-        if let Some((_, ids)) = groups.iter_mut().find(|(known, _)| *known == *shape) {
-            ids.push(id.as_str());
-        } else {
-            groups.push((*shape, vec![id.as_str()]));
-        }
-    }
+    let groups = by_shape(stack, work)?;
     let mut held = Vec::new();
     for (shape, ids) in &groups {
         let limits = (&mut *growth, &mut *work);
@@ -608,5 +617,33 @@ pub(super) fn explain(
         if let Some(message) = layers.filter_map(|id| why.get(id)).next() {
             note.message.clone_from(message);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dutchman_board_core::Budget;
+
+    /// The count of the work, not the time: each shape is charged for the shapes it is compared
+    /// with, and the limit stops a pad of many shapes.
+    #[test]
+    fn comparing_the_shapes_of_a_pad_is_counted() {
+        let ids: Vec<String> = (0..4).map(|i| i.to_string()).collect();
+        let shapes: Vec<Shape> = (1..5)
+            .map(|i| Shape::Circle {
+                diameter: f64::from(i),
+            })
+            .collect();
+        let stack: Vec<(&String, &Shape)> = ids.iter().zip(&shapes).collect();
+        let mut work = WorkMeter::new(&Budget::default());
+        assert_eq!(by_shape(&stack, &mut work).map(|g| g.len()).ok(), Some(4));
+        // Nothing for the first, then one, two, and three.
+        assert_eq!(work.used(), 6);
+        let mut tiny = WorkMeter::new(&Budget {
+            max_work_units: 5,
+            ..Budget::default()
+        });
+        assert!(by_shape(&stack, &mut tiny).is_err());
     }
 }

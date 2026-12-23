@@ -1692,7 +1692,8 @@ def neutral_pads(board_id, board):
         at = drill['offset']['x'], drill['offset']['y']
         found.append({'path': f'/boards/{board_id}/drills/{i}', 'label': f'hole {i}', 'ref': '',
                       'number': '', 'at': at, 'hole': at, 'copper': {}, 'openings': {},
-                      'drilled': True, 'split': False, 'shapes': {}, 'bare': True, 'bore': None})
+                      'drilled': True, 'split': False, 'shapes': {}, 'bare': True,
+                      'bore': bore_shape(drill), 'place': lambda x, y: (x, y)})
     return found
 
 

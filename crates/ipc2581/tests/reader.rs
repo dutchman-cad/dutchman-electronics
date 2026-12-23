@@ -1599,6 +1599,7 @@ fn sets_after_a_negative_set_are_read() {
 
 /// An empty board with `features` in a set of `layer`, and a 4 mm by 2 mm rectangle and a circle
 /// of 2 mm in its dictionary of standard shapes.
+#[allow(clippy::unwrap_used)]
 fn with_shapes(layer: &str, features: &str) -> board_model::ReadOutcome {
     let xml = with_top_copper("A", features);
     let shapes = "<DictionaryStandard units=\"MILLIMETER\">\
@@ -1680,6 +1681,19 @@ fn a_shape_drawn_outside_a_pad_is_read_with_its_turn() {
     assert!(says(
         &with_shapes("F.Silkscreen", &line),
         "1 turns of drawn lines and fills omitted"
+    ));
+}
+
+/// A polyline of no width leaves the board readable, and counts as lost.
+#[test]
+fn a_polyline_without_a_width_is_counted() {
+    let line = "<Polyline><PolyBegin x=\"110\" y=\"-110\"/><PolyStepSegment x=\"112\" y=\"-110\"/>\
+        <LineDesc lineWidth=\"0.0\" lineEnd=\"ROUND\"/></Polyline>";
+    let out = with_shapes("F.Silkscreen", line);
+    assert!(out.board.graphics.is_empty());
+    assert!(says(
+        &out,
+        "1 drawn lines without a width we can draw omitted"
     ));
 }
 

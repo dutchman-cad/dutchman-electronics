@@ -312,8 +312,8 @@ are read structurally; that does not imply support for their children.
 | `text` (Fusion, Public) | `align`, `font`, `layer`, `ratio`, `rot`, `size`, `x`, `y` | — | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
 | `variantdefs` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
 | `vertex` (Fusion, Public) | `curve`, `x`, `y` | — | Read: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
-| `via` (Fusion, Public) | `diameter`, `drill`, `extent`, `x`, `y` | `alwaysstop` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
-| `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `via` (Fusion, Public) | `alwaysstop`, `diameter`, `drill`, `extent`, `x`, `y` | — | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; a saved `cap` or `style` of a drawn line is counted in a note. |
 
 We retain dimension reference points and type in Dropped notes, with repeated
 identical annotations counted. We omit their lines, arrows, labels, units, and

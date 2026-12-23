@@ -5,11 +5,29 @@ use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 use crate::{geom::Frame, outline, sexpr::Node};
 
 /// The most work for the barcodes of one board. Finding the shortest code for a text costs the
-/// square of its length, and a symbol costs its squares. This is enough for thousands of labels.
-pub(crate) const MAX_WORK: u64 = 200_000_000;
+/// square of its length, and a symbol costs its squares.
+const MAX_WORK: u64 = 200_000_000;
+/// The most squares of all barcodes of one board: each dark one is kept as an area of its own. A
+/// label of 20 characters has 441, the largest symbol 31,329.
+const MAX_SQUARES: u64 = 100_000;
 /// The work for one square of a symbol: it is tried with eight masks, and half of them become an
 /// area each.
 const SQUARE_WORK: u64 = 40;
+
+/// What the barcodes of one board may still cost.
+pub(crate) struct Budget {
+    work: u64,
+    squares: u64,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            work: MAX_WORK,
+            squares: MAX_SQUARES,
+        }
+    }
+}
 
 /// Takes `cost` from what is left.
 fn spend(left: &mut u64, cost: u64) -> Result<(), &'static str> {
@@ -31,8 +49,12 @@ pub(crate) struct Barcode {
     pub modules: Vec<Contour>,
 }
 
-/// `left` is what is left of [`MAX_WORK`].
-pub(crate) fn read(node: &Node, mirrored: bool, left: &mut u64) -> Result<Barcode, &'static str> {
+/// `budget` is what the barcodes read before it have left.
+pub(crate) fn read(
+    node: &Node,
+    mirrored: bool,
+    budget: &mut Budget,
+) -> Result<Barcode, &'static str> {
     if node.child("type").and_then(|n| n.str_at(0)) != Some("qr") {
         return Err("barcode(s) of an unsupported kind");
     }
@@ -68,11 +90,13 @@ pub(crate) fn read(node: &Node, mirrored: bool, left: &mut u64) -> Result<Barcod
         .filter(|v| *v > 0.0 && *v <= crate::sexpr::MAX_SIZE)
         .ok_or("barcode(s) with unreadable caption size")?;
     let length = text.len() as u64;
-    spend(left, length.saturating_mul(length))?;
+    spend(&mut budget.work, length.saturating_mul(length))?;
     let qr = encode(text, ecc)?;
     let size = qr.size();
     let side = u64::from(size.unsigned_abs());
-    spend(left, side.saturating_mul(side).saturating_mul(SQUARE_WORK))?;
+    let squares = side.saturating_mul(side);
+    spend(&mut budget.work, squares.saturating_mul(SQUARE_WORK))?;
+    spend(&mut budget.squares, squares)?;
     let point = |x: f64, y: f64| frame.point(if mirrored { -x } else { x }, y);
     let mut modules = Vec::new();
     for row in 0..size {
@@ -318,21 +342,30 @@ mod tests {
             );
             crate::sexpr::parse(&text).unwrap()
         };
-        let mut left = MAX_WORK;
+        let mut left = Budget::default();
         // Too long for any symbol, which only the search shows.
         let long = node(&"a".repeat(4_000));
         assert_eq!(
             read(&long, false, &mut left).err(),
             Some("barcode(s) whose text cannot fit in a QR symbol")
         );
-        assert_eq!(left, MAX_WORK - 16_000_000);
-        left = 15_999_999;
+        assert_eq!(left.work, MAX_WORK - 16_000_000);
+        left.work = 15_999_999;
         assert!(read(&long, false, &mut left)
             .err()
             .is_some_and(|e| e.contains("omitted")));
-        // A label of 20 characters still fits in what is left, and a whole board of them would.
+        // A label of 20 characters still fits in what is left, and a board full of them would.
         assert!(read(&node("ABC-0123456789-XYZ-1"), false, &mut left).is_ok());
-        assert!((15_999_999 - left) * 5_000 < MAX_WORK);
+        assert!((15_999_999 - left.work) * 5_000 < MAX_WORK);
+        assert_eq!(left.squares, MAX_SQUARES - 441);
+        // The squares of the largest symbols run out long before the work does.
+        let mut left = Budget::default();
+        let largest = node(&"A".repeat(4_080));
+        let read = (0..10)
+            .filter(|_| read(&largest, false, &mut left).is_ok())
+            .count();
+        assert_eq!(read, 3);
+        assert!(left.work > 0);
     }
 
     #[test]

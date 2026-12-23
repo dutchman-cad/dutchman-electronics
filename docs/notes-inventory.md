@@ -372,6 +372,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | dimension(s) on copper, mask, or other layers are now fixed shapes that do not follow the board when it changes |
 | `crates/kicad-pcb/src/reader.rs:842` | empty text(s) were not drawn |
 | `crates/kicad-pcb/src/reader.rs:851` | text(s) on a layer the board does not list |
+| `crates/kicad-pcb/src/reader.rs` | text(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:867` | text(s) on layer {layer_name} (only silkscreen and copper texts are read) |
 | `crates/kicad-pcb/src/reader.rs:971` | barcode(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:976` | barcode(s) on an unknown layer |
@@ -554,7 +555,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/mask.rs:343` | {NOTE} {} solder mask opening(s) are read as drawn ({top} top, {bottom} bottom) |
 | `crates/gerber/src/assemble.rs:908` | Via filling, capping, plugging, and covering are unavailable in the read Gerber layers and drills |
 | `crates/ipc2581/src/lib.rs:822` | Via protection values absent from the export remain unknown |
-| `crates/kicad-pcb/src/reader.rs` | {count} zone(s) saved without a fill are written without one; fill them in  the program that opens the result |
+| `crates/kicad-pcb/src/reader.rs` | {unfilled} zone(s) were saved without a fill, so they bring no copper; fill the zones in the program that opens the result |
 | `crates/kicad-pcb/src/reader.rs` | {count} zone(s) of footprints are written as zones of the board; moving a footprint  does not move them |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept |
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |

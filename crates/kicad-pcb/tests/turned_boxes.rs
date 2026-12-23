@@ -38,6 +38,35 @@ fn a_turned_box_turns_its_text_and_margins() {
     assert_eq!(text.wrap_width, Some(20.0 - 0.5 - 2.0));
 }
 
+/// The angle of a box in a footprint adds to the footprint's own, unlike that of a plain text.
+/// KiCad 10.0.9 draws the letters of this board from x 55.2 to 49.4 and y 48.5 to 49.5.
+#[test]
+fn a_box_in_a_turned_footprint_turns_on_from_it() {
+    let read = |angle: &str| {
+        texts(&format!(
+            r#"(footprint "x:y" (layer "F.Cu") (at 50 50 90)
+                (fp_text_box "HHHHHH" (start 0 0) (end 20 6) (margins 0.5 0.5 0.5 0.5) {angle}
+                    (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))
+                    (justify left top)) (border no) (stroke (width 0) (type solid))))"#
+        ))
+    };
+    for (angle, turn, x, y, wrap) in [
+        ("", 90.0, 50.5, -49.5, 19.0),
+        ("(angle 90)", 180.0, 55.5, -49.5, 5.0),
+    ] {
+        let found = read(angle);
+        let text = &found[0];
+        let off = (text.rotation_deg - turn).rem_euclid(360.0);
+        assert!(
+            off.min(360.0 - off) < 1e-6,
+            "{angle}: {}",
+            text.rotation_deg
+        );
+        assert!((text.at.x - x).abs() < 1e-6 && (text.at.y - y).abs() < 1e-6);
+        assert!(text.wrap_width.is_some_and(|w| (w - wrap).abs() < 1e-6));
+    }
+}
+
 #[test]
 fn a_table_cell_wraps_and_turns() {
     let read = texts(

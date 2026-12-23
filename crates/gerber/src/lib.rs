@@ -112,7 +112,7 @@ pub fn layer_project(head: &[u8]) -> Option<String> {
 /// that it is a job, layer or drill file of the same board.
 pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
     check_set(files)?;
-    assemble::read_set(entry, files, false)
+    assemble::read_set(entry, files, false, &Default::default())
 }
 
 /// Reads a set as [`read_set`] does, and also what a design file keeps and the solid of a board
@@ -121,7 +121,7 @@ pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError
 /// (manufacturer, part number, mount type, and the like).
 pub fn read_set_for_design(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
     check_set(files)?;
-    assemble::read_set(entry, files, true)
+    assemble::read_set(entry, files, true, &Default::default())
 }
 
 fn check_set(files: &[SetFile]) -> Result<(), ReadError> {
@@ -191,7 +191,7 @@ impl InputFormat for Gerber {
             name: "layer.gbr".into(),
             bytes: bytes.to_vec(),
         }];
-        assemble::read_set("layer.gbr", &files, false)
+        assemble::read_set("layer.gbr", &files, false, &Default::default())
     }
 }
 
@@ -405,12 +405,21 @@ pub fn read_set_mapped(
         })
         .map(|(_, (name, role))| (name, role))
         .collect();
-    // Files whose polarity the job file states: a mapping leaves that as it is.
-    let job_polarity: std::collections::BTreeSet<String> = files
+    // Files whose polarity the job file states: a mapping leaves that as it is. As in
+    // `assemble::read_set`, the job file is the entry when that is one, else the only one.
+    let mut jobs: Vec<(&str, job::Job)> = files
         .iter()
         .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
-        .filter_map(|f| job::read(&f.bytes).ok())
-        .flat_map(|j| j.files)
+        .filter_map(|f| Some((f.name.as_str(), job::read(&f.bytes).ok()?)))
+        .collect();
+    if jobs.iter().any(|(name, _)| *name == entry) {
+        jobs.retain(|(name, _)| *name == entry);
+    } else if jobs.len() > 1 {
+        jobs.clear();
+    }
+    let job_polarity: std::collections::BTreeSet<String> = jobs
+        .into_iter()
+        .flat_map(|(_, j)| j.files)
         .filter(|f| f.polarity.is_some())
         .map(|f| f.path.to_ascii_lowercase())
         .collect();
@@ -507,7 +516,14 @@ pub fn read_set_mapped(
         let text = String::from_utf8_lossy(&f.bytes).replace("M02*", "");
         f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\n{polarity}M02*\n").into_bytes();
     }
-    let mut outcome = read_set(entry, &files)?;
+    // A drill file that is given its holes here is this board's, whatever its name.
+    let drills_given = effective
+        .iter()
+        .filter(|(_, role)| matches!(role.as_str(), "plated-holes" | "unplated-holes"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    check_set(&files)?;
+    let mut outcome = assemble::read_set(entry, &files, false, &drills_given)?;
     outcome.notes.extend(notes);
     for (name, role) in effective {
         outcome.notes.push(board_model::Note {

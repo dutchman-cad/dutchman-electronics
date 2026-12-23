@@ -377,20 +377,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "LineDesc" if path.iter().any(|p| p == "EntryStandard") => {
                         if let Ok(width) = size(&a, "lineWidth") {
-                            if path.iter().any(|p| p == "Polygon") {
-                                part_style.0 = width;
-                            } else {
-                                styles.entry(entry.clone()).or_default().0 = width;
-                            }
+                            styles.entry(entry.clone()).or_default().0 = width;
                         }
                     }
                     "FillDesc" if path.iter().any(|p| p == "EntryStandard") => {
-                        let hollow = a.get("fillProperty").is_some_and(|p| p == "HOLLOW");
-                        if path.iter().any(|p| p == "Polygon") {
-                            part_style.1 = hollow;
-                        } else {
-                            styles.entry(entry.clone()).or_default().1 = hollow;
-                        }
+                        styles.entry(entry.clone()).or_default().1 =
+                            a.get("fillProperty").is_some_and(|p| p == "HOLLOW");
                     }
                     "Features" => turn = 0.0,
                     "Location" if layer.is_some() && pad.is_none() => {
@@ -424,13 +416,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .is_some_and(|l| l.kind == LayerKind::Copper);
                         if let Some(parts) = polygons.get(id) {
                             for part in parts {
-                                // A standard shape may state its stroke and fill beside its
-                                // polygon and not inside it.
-                                let part_hollow = part.hollow || (standard && hollow);
-                                let part_width = if standard && part.width <= 0.0 {
-                                    width
+                                // A standard shape takes the stroke and fill of its entry. Each
+                                // polygon of a user shape has its own.
+                                let (part_width, part_hollow) = if standard {
+                                    (width, hollow)
                                 } else {
-                                    part.width
+                                    (part.width, part.hollow)
                                 };
                                 if standard && part_hollow && part_width <= 0.0 {
                                     *losses
@@ -465,56 +456,43 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     }
                                 });
                             }
-                            if !empty {
-                                path.push(name);
-                            }
-                            continue;
-                        }
-                        let contour = shapes
-                            .get(id)
-                            .map(|(shape, x, y)| pad_outline(*shape, *x, *y, location, turn));
-                        let Some(contour) =
-                            contour.filter(|_| !(standard && hollow && width <= 0.0))
-                        else {
-                            if !standard {
+                        } else {
+                            let contour = shapes
+                                .get(id)
+                                .map(|(shape, x, y)| pad_outline(*shape, *x, *y, location, turn));
+                            let drawn = contour.filter(|_| !(standard && hollow && width <= 0.0));
+                            if let Some(contour) = drawn {
+                                if standard && copper && !hollow {
+                                    // Copper of a net, and not a drawing on the copper layer.
+                                    out.board.copper.push(CopperItem::Region {
+                                        layer: l,
+                                        contour,
+                                        holes: vec![],
+                                        net: names.copy_some(net.as_ref())?,
+                                    });
+                                } else if hollow {
+                                    out.board.graphics.push(Graphic::Path {
+                                        layer: l,
+                                        contour,
+                                        width,
+                                        owner: names.copy_some(owner.as_ref())?,
+                                    });
+                                } else {
+                                    out.board.graphics.push(Graphic::Area {
+                                        layer: l,
+                                        contour,
+                                        holes: vec![],
+                                        owner: names.copy_some(owner.as_ref())?,
+                                    });
+                                }
+                            } else if standard {
+                                *losses
+                                    .entry("drawn standard shapes of a kind not read".into())
+                                    .or_default() += 1;
+                            } else {
                                 return Err(bad("unsupported graphic primitive"));
                             }
-                            *losses
-                                .entry("drawn standard shapes of a kind not read".into())
-                                .or_default() += 1;
-                            if !empty {
-                                path.push(name);
-                            }
-                            continue;
-                        };
-                        if standard && copper && !hollow {
-                            // Copper of a net, and not a drawing on the copper layer.
-                            out.board.copper.push(CopperItem::Region {
-                                layer: l,
-                                contour,
-                                holes: vec![],
-                                net: names.copy_some(net.as_ref())?,
-                            });
-                            if !empty {
-                                path.push(name);
-                            }
-                            continue;
                         }
-                        out.board.graphics.push(if hollow {
-                            Graphic::Path {
-                                layer: l,
-                                contour,
-                                width,
-                                owner: names.copy_some(owner.as_ref())?,
-                            }
-                        } else {
-                            Graphic::Area {
-                                layer: l,
-                                contour,
-                                holes: vec![],
-                                owner: names.copy_some(owner.as_ref())?,
-                            }
-                        });
                     }
                     "Polyline" if layer.is_some() => {
                         polyline.clear();
@@ -541,18 +519,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .or_default() += 1;
                     }
                     "LineDesc" if layer.is_some() && !polyline.is_empty() => {
-                        let width = width_of(&a)?;
-                        if width <= 0.0 {
-                            *losses.entry(no_width(&out.board, layer)).or_default() += 1;
-                        } else if let Some(end) = a.get("lineEnd").filter(|s| *s != "ROUND") {
+                        if let Some(end) = a.get("lineEnd").filter(|s| *s != "ROUND") {
                             *losses.entry(format!("line ends ({end})")).or_default() += 1;
-                        } else {
+                        } else if let Ok(width) = size(&a, "lineWidth") {
                             out.board.graphics.push(Graphic::Path {
                                 layer: layer.ok_or_else(|| bad("polyline layer"))?,
                                 contour: joined(&polyline),
                                 width,
                                 owner: names.copy_some(owner.as_ref())?,
                             });
+                        } else {
+                            *losses
+                                .entry("drawn lines without a width we can draw".into())
+                                .or_default() += 1;
                         }
                         polyline.clear();
                     }

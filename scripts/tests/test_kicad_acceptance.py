@@ -430,6 +430,18 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
         # As many as the note says, and no more.
         self.assertTrue(split(['sig', 'sig', 'sig']).startswith('wrong: a zone on sig is extra'))
+        # Two rings on two layers are two zones on each layer.
+        data['zones']['z']['layers'] = ['top', 'bottom']
+        each = [('sig', 'F.Cu'), ('sig', 'B.Cu')]
+        both = lambda written: check.compare_zones('b', data, written, [], noted).result()['text']
+        self.assertEqual(both(each * 2).count('extra'), 2)
+        self.assertTrue(both(each * 2).startswith('noted'))
+        self.assertTrue(both(each * 2 + each[:1]).startswith('wrong'))
+        # One ring on two layers is one zone on each, with or without the note on the layers.
+        noted = losses('/boards/b/zones/z/layers')
+        self.assertEqual(both(each), 'right')
+        self.assertTrue(both(each + each[:1]).startswith('wrong'))
+        del data['zones']['z']['layers']
         self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
         self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
 
@@ -2607,6 +2619,19 @@ class SharperTests(unittest.TestCase):
         texts = [('F.Mask', [((0.0, 0.0), 10.0, 2.0)])]
         self.assertEqual(judged(1.0, texts=texts), 'right')
         self.assertEqual(judged(4.0, texts=texts), 'wrong')
+
+    def test_a_hole_of_the_board_opens_only_so_much(self):
+        data = {**board(), 'drills': [{'offset': {'x': 0.0, 'y': 0.0}, 'plating': 'unplated',
+                                       'profile': {'type': 'round', 'diameter': 1.0}}]}
+        holes = check.neutral_openings('b', data)[1]
+
+        def judged(size):
+            plotted = {'F.Mask': [check.opening_of(self.square(size))]}
+            return check.compare_openings([], holes, plotted, check.Cell(), [], {},
+                                          losses()).result()['result']
+
+        self.assertEqual(judged(1.0), 'right')
+        self.assertEqual(judged(20.0), 'wrong')
 
     @staticmethod
     def square(size):
