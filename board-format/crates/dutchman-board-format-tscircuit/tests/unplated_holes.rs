@@ -133,7 +133,7 @@ fn an_opening_beside_the_copper_of_an_unplated_pad_is_named() {
         let margins = format!("{PAD}/padstack/margins");
         notes
             .iter()
-            .any(|n| n.message.contains("omitted") && n.field_paths.iter().any(|p| *p == margins))
+            .any(|n| n.message.contains("omitted") && n.field_paths.contains(&margins))
     };
     assert!(named(&["bottom"]));
     assert!(named(&["top"]));

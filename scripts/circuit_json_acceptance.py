@@ -554,6 +554,33 @@ def grown(shape, margin):
     return True, {**shape, 'w': width, 'h': height, 'r': radius}
 
 
+def source_drawn_paste(graphics, layers):
+    """The paste that is drawn on the paste layer of the top or the bottom: each filled shape, and
+    each single straight line, which is a pill. No shape of `pcb_solder_paste` holds another
+    drawing, so those are not compared."""
+    pastes = []
+    for i, graphic in enumerate(graphics):
+        kind, g = variant(graphic)
+        layer = layers[g['layer']]
+        side = (layer['side'] or '').lower()
+        if layer['kind'] != 'Paste' or side not in ('top', 'bottom'):
+            continue
+        if kind == 'Area':
+            shape = [contour_of(g['contour']), *map(contour_of, g['holes'])]
+        else:
+            pieces = ([variant(segment) for segment in g['contour']['segments']]
+                      if kind == 'Path' else [(kind, g)])
+            if len(pieces) != 1 or pieces[0][0] != 'Line' or not g['width'] > 0:
+                continue
+            (x0, y0), (x1, y1) = xy(pieces[0][1]['from']), xy(pieces[0][1]['to'])
+            shape = pill((x0 + x1) / 2, (y0 + y1) / 2,
+                         math.dist((x0, y0), (x1, y1)) + g['width'], g['width'],
+                         math.degrees(math.atan2(y1 - y0, x1 - x0)))
+        pastes.append({'key': f'/graphics/{i}', 'label': f'drawing {i}', 'layer': side,
+                       'shape': shape, 'known': True, 'id': None})
+    return pastes
+
+
 def source_paste(pasted, holed, lands):
     """The paste of each pad whose paste the source knows: `pasted` for pads without a hole, and
     `holed` for the top and the bottom of pads with one. `shape` is None for a pad without any."""
@@ -773,7 +800,8 @@ def source_board(source):
                            for i, t in enumerate(board['texts'])
                            if layers[t['layer']]['kind'] == 'Silkscreen' and t['content'].strip()],
             'paste': source_paste(board.get('pad_paste', {}), board.get('hole_paste', {}),
-                                  {pad['key']: pad for pad in lands}),
+                                  {pad['key']: pad for pad in lands})
+            + source_drawn_paste(board.get('graphics', []), layers),
             'tracks': tracks, 'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
             'outline': contour_of(outline['outer']),
             'cutouts': [{'key': f'/boards/board/boundary/holes/{i}', 'contour': contour_of(c)}
@@ -1206,7 +1234,7 @@ def written_paste(e):
     """The shape of a `pcb_solder_paste`."""
     shape = e['shape']
     if shape == 'polygon':
-        return [[xy(p) for p in e['points']]]
+        return [[xy(p) for p in ring] for ring in (e['points'], *e.get('holes', []))]
     if shape == 'circle':
         return circle(e['x'], e['y'], 2 * e['radius'])
     turn = e['ccw_rotation'] if shape.startswith('rotated_') else 0.0

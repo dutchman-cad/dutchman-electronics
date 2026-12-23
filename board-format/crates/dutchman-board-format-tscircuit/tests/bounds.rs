@@ -223,11 +223,12 @@ fn a_shared_pad_costs_its_size_for_every_part() {
     let encoded = encode(&doc, &Budget::default(), false).unwrap();
     // Every part still names both losses at its own paths.
     for field in ["pads/p", "footprint/graphics"] {
-        let lost = encoded.notes.iter().filter(|n| {
-            n.field_paths
-                .iter()
-                .any(|p| p.starts_with("/boards/b/components/") && p.ends_with(field))
-        });
+        // Notes that say the same are one note with every path.
+        let lost = encoded
+            .notes
+            .iter()
+            .flat_map(|n| &n.field_paths)
+            .filter(|p| p.starts_with("/boards/b/components/") && p.ends_with(field));
         assert_eq!(lost.count(), 1000, "{field}");
     }
     let refusal = encode(&doc, &limits(200_000, u64::MAX), false).unwrap_err();

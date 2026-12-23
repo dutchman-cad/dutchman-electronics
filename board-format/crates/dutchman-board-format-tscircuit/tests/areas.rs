@@ -608,8 +608,9 @@ fn drawings_on_copper_become_traces_and_pours_on_no_net() {
         board["graphics"] = json!({
             "bend": stroked("top", path(json!([
                 line((-8.0, -16.0), (-4.0, -16.0)), arc((-4.0, -14.0), 2.0, -90.0, 90.0)]))),
-            "apart": stroked("bottom", path(json!([
-                line((-1.0, -16.0), (0.0, -16.0)), line((0.0, -14.0), (1.0, -14.0))]))),
+            "ring": {"layer":"bottom","stroke":{"width":0.2},"filled":false,
+                "geometry":area(json!({"outer":rectangle(-1.0, -16.0, 3.0, -12.0, false),
+                    "holes":[rectangle(0.0, -15.0, 2.0, -13.0, true)]}))},
             "plate": {"layer":"z","geometry":area(plate),"filled":true,
                 "owner":{"kind":"component","id":"c"}},
             "rim": {"layer":"bottom","geometry":area(square()),"stroke":{"width":0.2},"filled":true},
@@ -632,11 +633,11 @@ fn drawings_on_copper_become_traces_and_pours_on_no_net() {
     assert_eq!(route[0]["layer"], "top");
     near(&route.last().unwrap()["x"], -2.0);
     near(&route.last().unwrap()["y"], -14.0);
-    // Two lines that lie apart are two traces, with no copper between them.
-    for id in ["apart", "apart/1"] {
+    // The two edges of a ring are two traces, with no copper between them.
+    for id in ["ring", "ring/1"] {
         assert_eq!(
             trace(id).unwrap()["route"].as_array().unwrap().len(),
-            2,
+            5,
             "{id}"
         );
     }
@@ -656,7 +657,7 @@ fn drawings_on_copper_become_traces_and_pours_on_no_net() {
     assert!(lost(&notes, "graphics/dashed/stroke/style"));
     assert!(trace("bare").is_none());
     assert!(lost(&notes, "graphics/bare"));
-    for id in ["bend", "apart", "rim", "owned"] {
+    for id in ["bend", "ring", "rim", "owned"] {
         assert!(!lost(&notes, &format!("graphics/{id}")), "{id}");
     }
 }

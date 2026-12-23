@@ -630,7 +630,8 @@ fn shared_numbers(board: &Board) {
         && (v.4.as_str(), v.5.as_str()) == ("top", "bottom")));
 }
 
-/// The one unplated 2 mm hole and the two plated 0.9 mm drills.
+/// The one unplated 2 mm hole and the two plated drills. The boards' READMEs give 0.9 mm for the
+/// drills, but the scripts made the parts 40 times too small, and the files say 0.022859375 mm.
 fn drilled(board: &Board) {
     assert_eq!(
         holes(board).iter().filter(|(_, d)| near(*d, 2.0)).count(),
@@ -638,7 +639,7 @@ fn drilled(board: &Board) {
     );
     let plated: Vec<f64> = pads(board).iter().filter_map(|p| p.hole).collect();
     assert_eq!(plated.len(), 2);
-    assert!(plated.iter().all(|d| near(*d, 0.9)));
+    assert!(plated.iter().all(|d| near(*d, 0.022859375)));
 }
 
 /// The six resistors and headers of boards f05 to f09.

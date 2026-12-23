@@ -266,7 +266,7 @@ fn strokes_without_a_length_do_not_stop_a_board() {
         }
         check_ink(&trip);
 
-        // A trace that lists a point twice keeps its real piece.
+        // A trace that lists a point twice keeps its real piece, and gets no track of no length.
         let trip = changed("traces-vias", target, |elements| {
             let trace = elements.iter_mut().find(|e| e["type"] == "pcb_trace");
             let route = trace.unwrap()["route"].as_array_mut().unwrap();
@@ -276,7 +276,7 @@ fn strokes_without_a_length_do_not_stop_a_board() {
             let track = |c: &&CopperItem| matches!(c, CopperItem::Track { .. });
             b.copper.iter().filter(track).count()
         };
-        assert_eq!((tracks(&trip.source), tracks(&trip.back)), (2, 1));
+        assert_eq!((tracks(&trip.source), tracks(&trip.back)), (1, 1));
     }
 }
 
