@@ -217,9 +217,11 @@ impl InputFormat for Altium {
 
 impl Altium {
     /// Reads a board as [`InputFormat::read`] does, and also the drawings and texts on its
-    /// mechanical layers: courtyards, assembly drawings, and whatever else the designer drew
-    /// there. Each is on its own layer of kind [`board_model::LayerKind::Other`]. A design file
-    /// keeps them; the solid of a board does not show them.
+    /// mechanical and drill layers: courtyards, assembly drawings, and whatever else the designer
+    /// drew there. Each is on its own layer of kind [`board_model::LayerKind::Other`]. What is
+    /// drawn on Top Paste and Bottom Paste, openings of the solder paste stencil, is on a layer of
+    /// kind [`board_model::LayerKind::Paste`]. A design file keeps them; the solid of a board does
+    /// not show them.
     pub fn read_with_mechanical(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         self.read_board(bytes, &board_model::LayerMap::default(), true)
     }
@@ -404,6 +406,7 @@ impl Altium {
             let first = copper.len();
             pad_paste.extend(pads.paste.into_iter().map(|(i, p)| (first + i, p)));
             copper.extend(pads.items);
+            copper::draw_pads(pads.drawings, &mut layers, &mut graphics, &mut notes);
         }
         if let Some(data) = &vias6 {
             copper.extend(
