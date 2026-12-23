@@ -1651,7 +1651,7 @@ fn build(
         ),
         (
             "free_models",
-            !make_bodies && !board.free_models.is_empty(),
+            !options.make_bodies && !board.free_models.is_empty(),
             "3D models that belong to no part are missing from the new file. The copper is not \
              affected.",
         ),
