@@ -399,6 +399,18 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Kind::Job(_) => {}
         }
     }
+    let has_copper = by_role
+        .values()
+        .any(|(role, _, _)| matches!(role, Role::Copper { .. }));
+    if !has_copper && !no_role.is_empty() {
+        return Err(ReadError::Invalid(format!(
+            "cannot tell which layers these files are: {}; rename the copper files to end in \
+             .gtl (top), .g1, .g2 (inner, from the top), and .gbl (bottom), the masks to .gts \
+             and .gbs, the legends to .gto and .gbo, and the outline to .gm1, or give each file \
+             its role with --layer FILE=copper-1 (and so on)",
+            names(&no_role)
+        )));
+    }
     if !commented.is_empty() {
         notes.add(
             Severity::Warning,
@@ -699,17 +711,54 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let mut refused_pads: Vec<String> = Vec::new();
     let mut pad_checks_over: Vec<String> = Vec::new();
 
-    for (key, (role, name, file)) in &by_role {
-        let negative = file
-            .polarity
+    let is_negative = |role: &Role, name: &str, file: &LayerFile| {
+        file.polarity
             .clone()
             .or_else(|| job_function(name).and_then(|f| f.polarity.clone()))
             .map_or(
                 // A solder mask file known only by its name draws the openings, as mask
                 // artwork does (docs/gerber-sources.md); other roles draw what is there.
-                matches!(role, Role::Mask(_)) && named_files.contains(*name),
+                matches!(role, Role::Mask(_)) && named_files.contains(name),
                 |p| p.eq_ignore_ascii_case("negative"),
-            );
+            )
+    };
+    // The mask openings come before the copper: a flash under one is a pad. A mask that cannot
+    // be drawn gives none here, and the loop below says why.
+    let mut top_openings = Vec::new();
+    let mut bottom_openings = Vec::new();
+    for (role, name, file) in by_role.values() {
+        let Role::Mask(side) = role else {
+            continue;
+        };
+        let want_image = is_negative(role, name, file);
+        if let Ok(Some(areas)) = areas_of(&file.objects, want_image, board_area.as_ref()) {
+            match side {
+                Side::Top => top_openings = areas,
+                Side::Bottom => bottom_openings = areas,
+            }
+        }
+    }
+    let drilled: Vec<Point> = drills
+        .iter()
+        .flat_map(|(_, d)| &d.holes)
+        .flat_map(|h| {
+            let to = h.to.unwrap_or(h.at);
+            let middle = Point {
+                x: (h.at.x + to.x) / 2.0,
+                y: (h.at.y + to.y) / 2.0,
+            };
+            [h.at, to, middle]
+        })
+        .collect();
+    let has_component_layers = by_role
+        .values()
+        .any(|(role, _, _)| matches!(role, Role::Component { .. }));
+    let mut made: BTreeMap<String, (Side, Bounds)> = BTreeMap::new();
+    let mut bare_pads = 0usize;
+    let mut bare_over: Vec<String> = Vec::new();
+
+    for (key, (role, name, file)) in &by_role {
+        let negative = is_negative(role, name, file);
         // What the layer has where the image is dark: copper, legend ink, or (for the mask)
         // openings, which are where a negative mask image is dark.
         let want_image = match role {
@@ -719,23 +768,74 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 continue;
             }
         };
-        // A copper layer's pads of the component layers' parts become pads of their own.
-        let pads = match (role, want_image) {
-            (Role::Copper { number, .. }, true) => {
-                match (owners.get(number), copper_index.get(number)) {
-                    (Some(owners), Some(&layer)) => {
-                        let taken = component::pads(file, layer, owners);
-                        refused_pads.extend(taken.refused);
-                        if taken.over_limit {
-                            pad_checks_over.push(name.to_string());
-                        }
-                        taken.pads
+        // A copper layer's pads become pads of their own: those of the component layers'
+        // parts; without component layers, those whose `.P` names a part on an outer layer; and
+        // the flashes without a `.P` that a mask opening lies over.
+        let mut pads: BTreeMap<usize, CopperItem> = BTreeMap::new();
+        if let (Role::Copper { number, .. }, true) = (role, want_image) {
+            if let Some(&layer) = copper_index.get(number) {
+                let side = match *number {
+                    1 => Some(Side::Top),
+                    n if n == count => Some(Side::Bottom),
+                    _ => None,
+                };
+                let named: BTreeSet<String>;
+                let parts = if has_component_layers {
+                    owners.get(number)
+                } else if side.is_some() {
+                    named = file.pads.iter().map(|p| p.refdes.to_string()).collect();
+                    Some(&named)
+                } else {
+                    None
+                };
+                if let Some(parts) = parts {
+                    let taken = component::pads(file, layer, parts);
+                    refused_pads.extend(taken.refused);
+                    if taken.over_limit {
+                        pad_checks_over.push(name.to_string());
                     }
-                    _ => BTreeMap::new(),
+                    pads = taken.pads;
+                }
+                if let (false, Some(side)) = (has_component_layers, side) {
+                    for pad in pads.values() {
+                        let CopperItem::PolygonPad {
+                            at,
+                            owner: Some(owner),
+                            ..
+                        } = pad
+                        else {
+                            continue;
+                        };
+                        let here = Bounds { min: *at, max: *at };
+                        made.entry(owner.clone())
+                            .and_modify(|(first, b)| {
+                                if *first == side {
+                                    *b = b.join(here);
+                                }
+                            })
+                            .or_insert((side, here));
+                    }
+                }
+                if let Some(side) = side {
+                    let mut openings = match side {
+                        Side::Top => top_openings.clone(),
+                        Side::Bottom => bottom_openings.clone(),
+                    };
+                    // A board of one copper layer has both masks over it.
+                    if count == 1 {
+                        openings.extend(bottom_openings.iter().cloned());
+                    }
+                    let exposure = component::Exposure::new(&openings, drilled.clone());
+                    match component::exposed(file, layer, &exposure) {
+                        Some(bare) => {
+                            bare_pads = bare_pads.saturating_add(bare.len());
+                            pads.extend(bare);
+                        }
+                        None => bare_over.push(name.to_string()),
+                    }
                 }
             }
-            _ => BTreeMap::new(),
-        };
+        }
         let rest: Vec<Object>;
         let objects = if pads.is_empty() {
             file.objects.as_slice()
@@ -831,6 +931,39 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     }
 
     component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
+    if bare_pads > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{bare_pads} flash(es) under a solder mask opening, with no .P attribute and no \
+                 hole, became pads of no part"
+            ),
+        );
+    }
+    if !bare_over.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "more than {} checks for pads on copper layer file(s) {}: finding the pads of no \
+                 part there was omitted, and their flashes stay plain copper",
+                component::MAX_PAD_CHECKS,
+                names(&bare_over)
+            ),
+        );
+    }
+    if !made.is_empty() {
+        let parts = component::from_pads(&made);
+        notes.add(
+            Severity::Info,
+            format!(
+                "no component layer: {} part(s) were made from the .P attributes of the copper \
+                 layers, each at the middle of its pads at rotation 0, with no footprint name or \
+                 value",
+                parts.len()
+            ),
+        );
+        board.components.extend(parts);
+    }
 
     holes(
         &mut board,
@@ -900,6 +1033,13 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
     }
 
+    let stated_nets = by_role
+        .values()
+        .any(|(role, _, file)| matches!(role, Role::Copper { .. }) && file.net_attributes);
+    if !stated_nets && count > 0 {
+        name_nets(&mut board, &mut notes);
+    }
+
     if board
         .copper
         .iter()
@@ -922,6 +1062,58 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         models: Vec::new(),
         fonts: Vec::new(),
     })
+}
+
+/// Names the nets of a set whose copper states none: each island of touching copper (plated
+/// holes join the layers) that has a pad, via, or hole is one net, `Net-1` and on. Copper that
+/// none of those touch, such as lettering, keeps no net.
+fn name_nets(board: &mut Board, notes: &mut Notes) {
+    let islands = match board_model::connectivity::islands(board) {
+        Ok(islands) => islands,
+        Err(e) => {
+            notes.add(
+                Severity::Warning,
+                format!("nets from copper that touches were omitted: {e}"),
+            );
+            return;
+        }
+    };
+    let mut count = 0usize;
+    for island in islands {
+        let terminal = island.iter().any(|&i| {
+            board
+                .copper
+                .get(i)
+                .is_some_and(|c| !matches!(c, CopperItem::Region { .. }))
+        });
+        if !terminal {
+            continue;
+        }
+        count = count.saturating_add(1);
+        let name = format!("Net-{count}");
+        for i in island {
+            if let Some(
+                CopperItem::Track { net, .. }
+                | CopperItem::TrackArc { net, .. }
+                | CopperItem::Via { net, .. }
+                | CopperItem::Pad { net, .. }
+                | CopperItem::PolygonPad { net, .. }
+                | CopperItem::Region { net, .. },
+            ) = board.copper.get_mut(i)
+            {
+                *net = Some(name.clone());
+            }
+        }
+    }
+    if count > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "the copper layers have no .N net attributes: {count} net(s), named Net-1 and on, \
+                 were made from copper that touches, joined through plated holes"
+            ),
+        );
+    }
 }
 
 fn stem(name: &str) -> String {
