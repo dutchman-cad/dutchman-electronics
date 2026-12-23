@@ -380,8 +380,6 @@ pub(super) fn read(
     }
     let mut used = vec![false; vias.round.len()];
     let mut bare_vias = 0usize;
-    // Vias whose layers have rings of different sizes: the model holds one size.
-    let mut uneven = 0usize;
     for hit in via_hits {
         let found: Vec<usize> = pads
             .near(hit.at, &mut tests)?
@@ -393,23 +391,21 @@ pub(super) fn read(
                 })
             })
             .collect();
-        // The ring of the outermost layer's pad, as the IPC-2581 reader takes the first one.
+        // Each layer's ring is its widest via pad there. A layer without one is not listed: the
+        // file says nothing of it.
+        let mut sizes: BTreeMap<usize, f64> = BTreeMap::new();
+        for (layer, _, d, _) in found.iter().filter_map(|i| vias.round.get(*i)) {
+            let size = sizes.entry(*layer).or_insert(*d);
+            *size = size.max(*d);
+        }
+        // The via's own size is that of its topmost layer with a pad, which also gives its net.
         let ring = found
             .iter()
             .filter_map(|i| vias.round.get(*i))
             .min_by_key(|(layer, _, _, _)| *layer)
-            .map(|(_, _, d, net)| (*d, net.clone()));
+            .map(|(layer, _, d, net)| (sizes.get(layer).copied().unwrap_or(*d), net.clone()));
         let net = ring.as_ref().and_then(|(_, net)| net.as_ref());
         names.spend(net.map_or(0, String::len))?;
-        let differs = ring.as_ref().is_some_and(|(d, _)| {
-            found
-                .iter()
-                .filter_map(|i| vias.round.get(*i))
-                .any(|(_, _, other, _)| (other - d).abs() > 0.000001)
-        });
-        if differs {
-            uneven = uneven.saturating_add(1);
-        }
         for i in found {
             if let Some(u) = used.get_mut(i) {
                 *u = true;
@@ -420,6 +416,15 @@ pub(super) fn read(
             // The hit names no net.
             board.nets_stated = false;
         }
+        if let Some((own, _)) = ring.as_ref() {
+            let others: Vec<(usize, f64)> = sizes
+                .into_iter()
+                .filter(|(_, size)| (size - own).abs() > 0.000001)
+                .collect();
+            if !others.is_empty() {
+                board.via_rings.insert(board.copper.len(), others);
+            }
+        }
         board.copper.push(CopperItem::Via {
             protection: Default::default(),
             net: ring.as_ref().and_then(|(_, net)| net.clone()),
@@ -429,12 +434,6 @@ pub(super) fn read(
             layers: Some(hit.span),
             tented: [None; 2],
             mask_expansion: [None; 2],
-        });
-    }
-    if uneven > 0 {
-        notes.push(Note {
-            severity: Severity::Dropped,
-            message: format!("ODB++: {uneven} via(s) have rings of different sizes on their layers; each keeps the size on its topmost layer, and the other sizes are omitted"),
         });
     }
     let matched = used.iter().filter(|u| **u).count();

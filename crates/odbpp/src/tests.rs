@@ -1077,21 +1077,21 @@ fn a_blind_via_takes_the_ring_and_net_of_a_pad_on_its_own_layers() {
 }
 
 #[test]
-fn vias_with_rings_of_different_sizes_are_counted() {
-    let ring = |bottom| {
+fn vias_keep_rings_of_different_sizes_by_layer() {
+    let read = |bottom| {
         let pads = [("f.cu", "r600.0", "SIG"), ("b.cu", bottom, "SIG")];
         let (job, t) = blind_job(&[("F.CU", "B.CU")], &pads);
         let out = job.read(&t).expect("reads");
         assert_eq!(rings(&out), [(0.6, Some("SIG"), Some((0, 3)))]);
-        let said = |n: &&board_model::Note| n.message.contains("rings of different sizes");
-        out.notes.iter().find(said).map(|n| n.message.clone())
+        assert!(!out
+            .notes
+            .iter()
+            .any(|n| n.message.contains("different sizes")));
+        out.board.via_rings.into_values().collect::<Vec<_>>()
     };
-    assert_eq!(ring("r600.0"), None);
-    let note = ring("r800.0").expect("a note");
-    assert!(
-        note.contains("1 via(s)") && note.contains("omitted"),
-        "{note}"
-    );
+    assert_eq!(read("r600.0"), Vec::<Vec<(usize, f64)>>::new());
+    // The inner layers have no via pad, so nothing is said of them.
+    assert_eq!(read("r800.0"), [vec![(3, 0.8)]]);
 }
 
 #[test]

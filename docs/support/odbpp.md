@@ -37,8 +37,9 @@ a note.
 
 We read round finished drill holes and oval slots, their plating, and via spans from the drill layers and
 their tools, using the export coordinates and finished sizes, as for the IPC-2581 holes. A hole
-at a through pad's center gives that pad its hole and plating; a via takes its ring diameter
-from the via pads at its center; a hole with no copper pad becomes a pad of the hole's
+at a through pad's center gives that pad its hole and plating; a via takes its ring diameters,
+layer by layer, from the via pads at its center (a package draws each via at its top size, with a
+note); a hole with no copper pad becomes a pad of the hole's
 size and shape. A via and a pad drilled with one size are told apart by the hit's `.drill`
 attribute. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
 and a hit with no pad, are counted in notes. Unrecognized drill

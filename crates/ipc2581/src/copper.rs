@@ -68,6 +68,17 @@ struct Pad {
     rotation: f64,
     owner: Option<String>,
 }
+/// What the pads of one via say of its ring.
+struct ViaRingSizes {
+    /// The via's place in `copper`.
+    via: usize,
+    /// The size of its first pad.
+    first: f64,
+    /// The first and last layer it joins.
+    span: (usize, usize),
+    /// The ring's size on each of those layers that has a round pad.
+    sizes: BTreeMap<usize, f64>,
+}
 /// The most bytes of net and part names copied onto the objects that carry them.
 const MAX_COPIED_NAME_BYTES: usize = 256 * 1024 * 1024;
 /// The most bytes of dictionary names kept beside the references inside their entries.
@@ -917,8 +928,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     }
     let mut emitted = std::collections::BTreeSet::new();
     let mut slotted = std::collections::BTreeSet::new();
-    // The ring that each via has, until a pad of another size is found on it: the model holds one.
-    let mut rings = BTreeMap::new();
+    let mut rings = BTreeMap::<(String, u64, u64), ViaRingSizes>::new();
+    // Vias with a pad of another size that their rings cannot hold.
+    let mut odd_rings = std::collections::BTreeSet::new();
     // Mask openings written as pad shapes: side, center, shape, size and turn, to measure each
     // against the copper under it.
     let mut drawn: Vec<(Side, Point, PadShape, f64, f64, f64)> = Vec::new();
@@ -1071,23 +1083,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             continue;
         }
         if !noncopper && via {
+            // A ring is a circle. Where two lie on one layer, the wider one is the copper there.
+            let round = matches!(shape, PadShape::Round) && (x - y).abs() <= 0.000001;
             if !emitted.insert(key.clone()) {
-                if rings
-                    .get(&key)
-                    .is_some_and(|ring: &f64| (ring - x).abs() > 0.000001)
-                {
-                    rings.remove(&key);
-                    *losses
-                        .entry(
-                            "ring sizes of vias that differ between layers (each via keeps its \
-                             first)"
-                                .into(),
-                        )
-                        .or_default() += 1;
+                if let Some(ring) = rings.get_mut(&key) {
+                    if round && (ring.span.0..=ring.span.1).contains(&layer) {
+                        let size = ring.sizes.entry(layer).or_insert(x);
+                        *size = size.max(x);
+                    } else if (ring.first - x).abs() > 0.000001 {
+                        odd_rings.insert(key);
+                    }
                 }
                 continue;
             }
-            rings.insert(key.clone(), x);
             let (drill, _, span) = hole.ok_or_else(|| bad("via without drill"))?;
             let (a, b) = spans
                 .get(span)
@@ -1106,6 +1114,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             if endpoints.0 > endpoints.1 {
                 return Err(bad(format!("reversed drill span {span}")));
             }
+            let mut sizes = BTreeMap::new();
+            if (endpoints.0..=endpoints.1).contains(&layer) {
+                sizes.insert(layer, x);
+            }
+            rings.insert(
+                key.clone(),
+                ViaRingSizes {
+                    via: out.board.copper.len(),
+                    first: x,
+                    span: endpoints,
+                    sizes,
+                },
+            );
             out.board.copper.push(CopperItem::Via {
                 protection: protections.remove(&key).unwrap_or_default(),
                 net: p.net.clone(),
@@ -1141,6 +1162,31 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 mask_expansion: [None; 2],
             });
         }
+    }
+    // The via's own size is that of its topmost layer with a pad. A layer without a pad is not
+    // listed: the file says nothing of it.
+    for ViaRingSizes { via, sizes, .. } in rings.into_values() {
+        let Some(CopperItem::Via { diameter, .. }) = out.board.copper.get_mut(via) else {
+            continue;
+        };
+        if let Some(top) = sizes.values().next() {
+            *diameter = *top;
+        }
+        let own = *diameter;
+        let others: Vec<(usize, f64)> = sizes
+            .into_iter()
+            .filter(|(_, size)| (size - own).abs() > 0.000001)
+            .collect();
+        if !others.is_empty() {
+            out.board.via_rings.insert(via, others);
+        }
+    }
+    if !odd_rings.is_empty() {
+        losses.insert(
+            "via(s) with a pad of another size that is not round or lies outside the drill span"
+                .into(),
+            odd_rings.len(),
+        );
     }
     let first_copper = out
         .board
