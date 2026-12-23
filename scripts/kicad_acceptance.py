@@ -1312,8 +1312,10 @@ class Losses:
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
     def __init__(self, notes):
+        # A note on lone copper says how KiCad checks it, and no difference.
         self.paths = {path for note in notes for path in note['paths']
-                      if not self.EVERY_VIA.fullmatch(path)}
+                      if not (LONE_NOTE.match(note.get('message', ''))
+                              or self.EVERY_VIA.fullmatch(path))}
 
     def cover(self, path):
         parts = path.split('/')
@@ -2484,6 +2486,8 @@ class Shape:
     CELL = 1.0
     # Copper of a zone fill.
     zone_fill = False
+    # Saved copper of a pour or a zone: no pad, via, or track.
+    area = False
 
     def __init__(self, chords, radius=0.0, filled=False):
         self.chords, self.radius, self.filled = chords, radius, filled
@@ -2706,6 +2710,7 @@ def source_nodes(board_id, board, fills=()):
             if outline is not None and outline.chords and layer is not None:
                 shape = Shape(outline.chords, filled=True)
                 shape.zone_fill = (name, layer_id) in zoned
+                shape.area = True
                 add(net, [(layer, shape)])
     return found
 
@@ -2713,6 +2718,20 @@ def source_nodes(board_id, board, fills=()):
 def open_count(nodes):
     """How many connections a net still needs: its groups of touching copper, less one. As in
     KiCad, a group of zone fill alone needs none."""
+    return max(len(copper_groups(nodes)) - 1, 0)
+
+
+def lone_count(nodes):
+    """How many of the open connections of a net are to filled shapes that touch no pad, via, or
+    track of it."""
+    groups = copper_groups(nodes)
+    lone = sum(all(shape.area for i in group for _, shape in nodes[i]) for group in groups)
+    anchored = any(not all(shape.area for _, shape in node) for node in nodes)
+    return max(lone - (0 if anchored else 1), 0)
+
+
+def copper_groups(nodes):
+    """The places of the nodes of each group of touching copper that KiCad asks to connect."""
     parent = list(range(len(nodes)))
 
     def root(i):
@@ -2738,9 +2757,11 @@ def open_count(nodes):
                 if touching(shape, other):
                     parent[root(i)] = root(j)
             active.append((i, shape))
-    groups = {root(i) for i, node in enumerate(nodes)
-              if not all(shape.zone_fill for _, shape in node)}
-    return max(len(groups) - 1, 0)
+    groups = {}
+    for i in range(len(nodes)):
+        groups.setdefault(root(i), []).append(i)
+    return [group for group in groups.values()
+            if not all(shape.zone_fill for i in group for _, shape in nodes[i])]
 
 
 def source_connections(board_id, board, fills=()):
@@ -2751,6 +2772,32 @@ def source_connections(board_id, board, fills=()):
             for name, nodes in source_nodes(board_id, board, fills).items()}
 
 
+def source_lone(board_id, board, fills=()):
+    """`lone_count` of each net of the document that has any, by net name."""
+    counts = {name: lone_count(nodes)
+              for name, nodes in source_nodes(board_id, board, fills).items()}
+    return {name: count for name, count in counts.items() if count}
+
+
+LONE_NOTE = re.compile(
+    r'(\d+) piece\(s\) of saved copper on net (.*) touch no pad, via, or track; ')
+LONE_UNKNOWN = 'Whether saved copper written as filled shapes touches no pad, via, or track is '
+
+
+def lone_notes(notes):
+    """What the writer says about lone copper: the count by net name, or None when it says that
+    it cannot tell."""
+    said = {}
+    for note in notes:
+        message = note.get('message', '')
+        if message.startswith(LONE_UNKNOWN):
+            return None
+        found = LONE_NOTE.match(message)
+        if found:
+            said[found[2]] = said.get(found[2], 0) + int(found[1])
+    return said
+
+
 def parse_count(text):
     """What `COUNT` printed, among the messages of KiCad."""
     for line in text.splitlines():
@@ -2759,9 +2806,11 @@ def parse_count(text):
     raise ParseError('KiCad printed no count of its connections')
 
 
-def compare_connections(wanted, written, refilled):
+def compare_connections(wanted, written, refilled, lone=None, notes=()):
     """The open connections of each net: in the source, in the board as written, and after KiCad
-    filled its zones again. No loss note explains a difference."""
+    filled its zones again. No loss note explains a difference. `lone` counts, by net, the open
+    connections to filled shapes that touch no pad, via, or track: a note of the writer must say
+    each one."""
     cell = Cell(len(wanted))
     for counted, when in ((written, ''), (refilled, ' after a refill')):
         total = sum(counted['nets'].values())
@@ -2776,6 +2825,14 @@ def compare_connections(wanted, written, refilled):
         if after != want and after != got:
             cell.wrong.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
                               'source')
+    lone, said = lone or {}, lone_notes(notes)
+    if said is None:
+        cell.noted.append('the writer cannot tell which copper touches no pad, via, or track')
+        return cell
+    for name in sorted(set(lone) | set(said)):
+        if lone.get(name, 0) != said.get(name, 0):
+            cell.wrong.append(f'net {name}: {lone.get(name, 0)} lone piece(s) of copper left '
+                              f'open, and the writer says {said.get(name, 0)}')
     return cell
 
 
@@ -2946,8 +3003,10 @@ def check_board(kicad, name, source, work):
                                 file_drawings(kept, own_items(board, 'graphics')), losses)
 
     def connections():
-        wanted = source_connections(board_id, board, zone_fills(written))
-        return compare_connections(wanted, kicad.count(pcb), kicad.count(saved))
+        fills = zone_fills(written)
+        wanted = source_connections(board_id, board, fills)
+        return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
+                                   source_lone(board_id, board, fills), notes['kicad'])
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),

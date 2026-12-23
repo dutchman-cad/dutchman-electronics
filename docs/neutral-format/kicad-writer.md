@@ -521,6 +521,16 @@ A standalone hole is never a cut-out of the board. KiCad drills only pads and vi
 gets a footprint. Its name `neutral:board_drill` is ours, its reference stays empty, and a
 `target.intent_flattened` note calls both synthetic.
 
+### Copper that touches no pad, via, or track
+
+A pour can hold saved copper that no pad, via, or track of its net reaches. Written as a filled
+shape, each such piece is one more open connection, which KiCad's design rule check lists. We keep
+the copper on its net, and add one `target.intent_flattened` note for each net: the number of pieces,
+and the paths of their pours. Pieces that touch each other are one, as KiCad counts them. A net with
+nothing but such copper needs one connection less than it has pieces. Saved copper inside a KiCad
+zone needs no connection and gets no note. Where the board has too much copper to compare within the
+work limit, one note says that this is unknown.
+
 ### Pads that a zone fill stays away from
 
 A source can keep a pour away from a pad by a rule that the document does not hold, as the pad `N`

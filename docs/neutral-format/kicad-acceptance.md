@@ -97,7 +97,11 @@ touches nothing. We measured both with KiCad 10.0.9 on boards written by hand. S
 fill alone, with no pad, via, track, or copper region, needs no connection when the written file
 holds that zone as a zone. When the saved copper of a zone is written as
 [filled shapes](kicad-writer.md#saved-fills-and-a-refill), such a group needs one, in the source
-count too. KiCad's design check then lists that dead copper as unconnected.
+count too. KiCad's design check then lists that dead copper as unconnected, and the writer must say
+so: the number of such pieces on each net, which we count from the neutral document, must be the
+number in its [note](kicad-writer.md#copper-that-touches-no-pad-via-or-track), or the net is
+`wrong`. The note excuses no open connection between pads, vias, and tracks. Where the writer says
+that it cannot tell, the cell is `noted`.
 
 A net with more or fewer open connections than in the source is `wrong`, and no loss note explains
 that. A net that is open in the source stays open. KiCad is stricter than 0.001 mm: it joins copper

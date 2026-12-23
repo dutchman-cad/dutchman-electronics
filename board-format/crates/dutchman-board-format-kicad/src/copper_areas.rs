@@ -39,7 +39,7 @@ pub(super) fn write(
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-) -> Result<(), Refusal> {
+) -> Result<Vec<String>, Refusal> {
     let mut writer = Writer {
         board,
         layers: layer_names(board, copper),
@@ -50,6 +50,7 @@ pub(super) fn write(
         output,
         notes,
         placed: Vec::new(),
+        shapes: Vec::new(),
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
@@ -64,7 +65,7 @@ pub(super) fn write(
         writer.check()?;
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
     }
-    Ok(())
+    Ok(writer.shapes)
 }
 
 /// The written name of each copper layer. Internal layers have one only in the layer table.
@@ -97,6 +98,8 @@ struct Writer<'a> {
     notes: &'a mut Vec<Note>,
     /// The zones written so far.
     placed: Vec<Placed>,
+    /// The paths of the filled shapes written with a named net, in the order they are written.
+    shapes: Vec<String>,
 }
 
 /// A written zone, as far as its fill order matters.
@@ -232,6 +235,12 @@ impl Writer<'_> {
                 ));
                 self.check()?;
                 written = true;
+                if let NetRef::Net { id } = &copper.net {
+                    let net = self.board.nets.get(id);
+                    if net.is_some_and(|net| !net.net_name.is_empty()) {
+                        self.shapes.push(path.to_string());
+                    }
+                }
             }
         }
         if !written {

@@ -1283,6 +1283,37 @@ class ConnectionTests(unittest.TestCase):
             check.compare_connections({}, counted(), counted(a=2)).result()['text'],
             'wrong: net a: 2 open in KiCad after a refill, 0 in the source')
 
+    def test_lone_filled_shapes_are_counted_by_group(self):
+        route = self.route((10, 0), (15, 0))
+        pieces = {'a': self.region(0, 0, 2, 2), 'b': self.region(1, 1, 3, 3)}
+
+        def lone(regions):
+            board = self.board([], routes={'r': route}, copper_regions=regions)
+            return check.source_lone('b', board).get('sig', 0)
+
+        self.assertEqual(lone({'a': pieces['a']}), 1)
+        self.assertEqual(lone(pieces), 1)
+        self.assertEqual(lone({'a': self.region(9, -1, 11, 1)}), 0)
+        board = self.board([], copper_regions={'a': pieces['a']})
+        self.assertEqual(check.source_lone('b', board), {})
+
+    def test_a_lone_piece_needs_the_note_of_the_writer(self):
+        counted = {'total': 1, 'nets': {'a': 1}}
+        note = {'message': '1 piece(s) of saved copper on net a touch no pad, via, or track; '
+                           'and more'}
+
+        def result(lone, notes):
+            cell = check.compare_connections({'a': 1}, counted, counted, lone, notes)
+            return cell.result()['text']
+
+        self.assertEqual(result({'a': 1}, [note]), 'right')
+        self.assertTrue(result({'a': 1}, []).startswith('wrong: net a: 1 lone piece(s)'))
+        self.assertTrue(result({}, [note]).startswith('wrong: net a: 0 lone piece(s)'))
+        unknown = {'message': check.LONE_UNKNOWN + 'unknown'}
+        self.assertTrue(result({'a': 1}, [unknown]).startswith('noted'))
+        lost = check.compare_connections({'a': 0}, counted, counted, {}, [note])
+        self.assertIn('1 open in KiCad, 0 in the source', lost.result()['text'])
+
     def test_the_count_is_one_line_among_kicad_messages(self):
         self.assertEqual(check.parse_count('noise\nOPEN {"total": 0, "nets": {}}\n'),
                          {'total': 0, 'nets': {}})
