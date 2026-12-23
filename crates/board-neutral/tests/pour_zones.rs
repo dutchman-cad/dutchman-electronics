@@ -355,6 +355,7 @@ fn poured(pours: &[Saved]) -> Board {
             thermal: None,
             min_width: None,
             islands: None,
+            priority: None,
         });
     }
     board
