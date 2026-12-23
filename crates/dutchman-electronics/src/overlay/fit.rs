@@ -153,7 +153,7 @@ fn truetype_shift(text: &Text, size: f64, lines: &[FrameLine], pitch: f64) -> Op
 /// Writes the lines of each framed text into the document and, for a KiCad board made from an
 /// Altium board, moves each text to where Altium draws it.
 pub(crate) fn fit_texts(
-    board: &board_model::Board,
+    source: &board_model::ReadOutcome,
     altium: bool,
     kicad: bool,
     document: &mut Document,
@@ -162,7 +162,7 @@ pub(crate) fn fit_texts(
     // The paths of the adapter's notes that the move makes untrue.
     let mut placed = Vec::new();
     for (board_id, out_board) in &mut document.boards {
-        for (index, text) in board.texts.iter().enumerate() {
+        for (index, text) in source.board.texts.iter().enumerate() {
             let id = format!("text-{index}");
             let Some(out) = out_board.texts.get_mut(&id) else {
                 continue;
@@ -172,7 +172,7 @@ pub(crate) fn fit_texts(
             }
             let path = format!("/boards/{board_id}/texts/{id}");
             let framed = text.wrap_width.is_some();
-            let rows = framed.then(|| rows(text, &board.fonts)).flatten();
+            let rows = framed.then(|| rows(text, &source.fonts)).flatten();
             if let Some(rows) = &rows {
                 out.text = rows.lines.join("\n");
                 out.wrap_width = None;
