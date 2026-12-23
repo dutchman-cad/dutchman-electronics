@@ -301,9 +301,9 @@ fn rounded_outlines_and_split_circles_are_written() {
         .filter(|n| n.code == "geometry.approximated")
         .collect();
     // The four corners; the round cutout stays exact.
-    assert_eq!(approximated.len(), 4);
+    assert_eq!(approximated.iter().map(|n| n.count).sum::<u64>(), 4);
     for note in approximated {
-        assert_eq!(note.field_paths, ["/boards/b/boundary"]);
+        assert!(note.field_paths.iter().all(|p| p == "/boards/b/boundary"));
         assert_eq!(note.error_bound, Some(0.0001));
     }
 }

@@ -211,14 +211,16 @@ pub(crate) fn via_losses(doc: &mut n::Document, i: usize, item: &b::CopperItem, 
         dropped(
             doc,
             &format!("/copper/{i}/protection"),
-            "Filling, capping, plugging, and covering of a via are outside this adapter envelope.",
+            "The new file does not say whether this via is filled, capped, plugged, or covered. \
+             Tell the board maker if it matters.",
         );
     }
     if !through {
         dropped(
             doc,
             &format!("/copper/{i}/layers"),
-            "The source does not say whether this via is a microvia; its span is kept.",
+            "The original board does not say whether this via is a microvia. The new file joins \
+             the same layers. Check its kind there.",
         );
     }
 }

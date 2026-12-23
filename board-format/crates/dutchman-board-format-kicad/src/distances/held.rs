@@ -302,14 +302,16 @@ pub(crate) fn settle(
             } else if needed {
                 note(
                     "target.feature_dropped",
-                    "Copper of the net touches only a ring of this pad. KiCad does not count that \
-                     as connected, and we cannot keep the rings of this pad shape",
+                    "Copper of its net touches only a ring of this pad, which KiCad does not \
+                     count as joined, and we cannot keep that ring for this pad shape. Check \
+                     the connection there",
                 );
             } else if lost {
                 note(
                     "target.intent_flattened",
-                    "KiCad removes these rings when it fills zones, as no track or zone joins the \
-                     hole there. No copper of the net touches only such a ring",
+                    "KiCad removes these copper rings around the hole when it fills zones, \
+                     because no track or zone joins them there. Nothing that was connected gets \
+                     cut off",
                 );
             }
         }

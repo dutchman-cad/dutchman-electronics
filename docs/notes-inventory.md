@@ -241,6 +241,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:485` | the job file marks the board {}; this is not kept |
 | `crates/gerber/src/assemble.rs:494` | the job file's stack-up gives {} for its materials; not kept |
 | `crates/gerber/src/layer.rs:1495` | attributes with no place in the board model were not used: {} |
+| `crates/gerber/src/assemble.rs` | the copper layers have no .N net attributes: {count} net(s), named Net-1 and on, were made from copper that touches, joined through plated holes |
+| `crates/gerber/src/assemble.rs` | {bare_pads} flash(es) under a solder mask opening, with no .P attribute and no hole, became pads of no part |
+| `crates/gerber/src/assemble.rs` | no component layer: {} part(s) were made from the .P attributes of the copper layers, each at the middle of its pads at rotation 0, with no footprint name or value |
 | `crates/kicad-pcb/src/reader.rs:1988` | footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained) |
 
 ## Limits reached

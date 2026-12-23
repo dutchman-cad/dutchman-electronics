@@ -111,7 +111,12 @@ fn a_width_that_differs_by_layer_leaves_only_the_shared_values() {
     near(min, 0.150);
     let note = note(&doc, "Width");
     assert_eq!(note.severity, Severity::Info);
-    assert!(note.message.contains("differ by layer"), "{}", note.message);
+    assert!(
+        note.message
+            .contains("different values on different layers"),
+        "{}",
+        note.message
+    );
     // The source record keeps what the neutral rule leaves out.
     let record = records(&doc).iter().find(|r| r["name"] == "Width").unwrap();
     assert!(record["fields"]["MAXLIMIT"].is_string());

@@ -289,6 +289,6 @@ fn thousands_of_bad_tracks_are_each_left_out_with_a_note() {
     let out = &doc.boards["board"];
     assert_eq!((out.routes.len(), out.vias.len()), (0, 1000));
     let named = |path: &String| path.starts_with("/boards/board/routes/copper-");
-    let notes = doc.notes.iter().filter(|n| n.field_paths.iter().any(named));
-    assert_eq!(notes.count(), 1000);
+    let paths = doc.notes.iter().flat_map(|n| &n.field_paths);
+    assert_eq!(paths.filter(|p| named(p)).count(), 1000);
 }

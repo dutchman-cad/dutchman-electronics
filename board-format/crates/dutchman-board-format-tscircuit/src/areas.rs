@@ -38,6 +38,8 @@ pub(super) struct Copper<'a> {
     beyond: Vec<&'a str>,
     /// The inner copper layers that the stack does not have, with the number of objects on each.
     outside: BTreeMap<&'a str, u64>,
+    /// Whether the board element says that vias are plugged, which every via of the board is.
+    pub(super) plugged: bool,
 }
 
 impl<'a> Copper<'a> {
@@ -87,7 +89,14 @@ impl<'a> Copper<'a> {
             order,
             beyond,
             outside,
+            plugged: false,
         }
+    }
+
+    /// The name of a copper layer of the stack. Unlike [`Copper::name`] it also names a plane
+    /// with negative polarity, where a rule about an area still holds.
+    pub(super) fn stack_name(&self, id: &str) -> Option<&'static str> {
+        self.by_id.get(id).copied()
     }
 
     /// Whether this copper layer has a name in the target.
@@ -645,7 +654,9 @@ pub(super) fn pours<'a>(
             return Ok(false);
         };
         if shapes.joined {
-            let message = "Contours that cross are joined; the copper is written as its pieces";
+            let message =
+                "Outlines that cross are joined, and the copper becomes separate pieces. The \
+             covered area is the same";
             notes.push(
                 Note::new("target.intent_flattened", Stage::Encode, message).with_path(id.as_str()),
             );
@@ -767,7 +778,8 @@ pub(super) fn pours<'a>(
             Note::new(
                 "target.intent_flattened",
                 Stage::Encode,
-                "The zone's saved fill was written as plain pours; its designed boundary and pour rules were lost",
+                "The zone's saved copper is kept as fixed shapes. Its outline and fill settings \
+                 are missing, so you cannot fill it again",
             )
             .with_path(path.as_str()),
         );
@@ -798,7 +810,7 @@ pub(super) fn odd_quarter(angle: f64) -> Option<bool> {
 }
 
 /// The center, width, and height of a rectangle with sides along the axes.
-fn upright_rectangle(path: &[CurveUse]) -> Option<(Point, f64, f64)> {
+pub(super) fn upright_rectangle(path: &[CurveUse]) -> Option<(Point, f64, f64)> {
     let points = polygon(path)?;
     let [a, b, c, d] = points.as_slice() else {
         return None;

@@ -144,6 +144,8 @@ pub(super) struct Fields<'a> {
     silkscreen: Option<String>,
     material: Option<&'static str>,
     track_width: Option<(&'a str, f64)>,
+    /// Every via of the board is plugged, and it has one.
+    pub(super) plugged: bool,
 }
 
 impl<'a> Fields<'a> {
@@ -153,6 +155,11 @@ impl<'a> Fields<'a> {
             silkscreen: one_color(&board.appearance.silkscreen),
             material: material(board),
             track_width: track_width(board),
+            plugged: !board.vias.is_empty()
+                && board
+                    .vias
+                    .values()
+                    .all(|v| v.fill == Some(ViaFill::Plugged)),
         }
     }
 
@@ -172,6 +179,9 @@ impl<'a> Fields<'a> {
         }
         if let Some((_, width)) = self.track_width {
             fields.insert("default_nominal_trace_width".into(), json!(width));
+        }
+        if self.plugged {
+            fields.insert("default_via_plugged".into(), json!(true));
         }
     }
 
@@ -428,9 +438,8 @@ fn frame(
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
     if frame.origin.distance(Point::default()) > SAME_POINT {
-        let message = "The file holds board coordinates, not where the board's origin lies in \
-                       the source"
-            .into();
+        let message =
+            "The new file does not keep where the original board had its zero point".into();
         lost(notes, growth, [format!("{path}/frame/origin")], message)?;
     }
     if frame
@@ -439,7 +448,8 @@ fn frame(
     {
         let paths = [format!("{path}/frame/source_transform")];
         let message =
-            "The way from the source's coordinates to the board's is not in the file".into();
+            "The new file does not keep how the original board's positions were moved or turned"
+                .into();
         lost(notes, growth, paths, message)?;
     }
     Ok(())

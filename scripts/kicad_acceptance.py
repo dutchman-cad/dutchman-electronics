@@ -98,8 +98,9 @@ print('INK', json.dumps(found))
 # How far KiCad's stroke letters may lie from the source's start: the residual of the measured
 # rules by which the command places them (docs/kicad-text-metrics.md), 0.0019 mm.
 STROKE_PLACE_TOLERANCE = 0.002
-# The same for the outlines of a TrueType font: a centered line is centered by KiCad on its
-# advances, not on its ink, which differs by 0.0024 mm on our boards.
+# The same for the outlines of a TrueType font: the command moves a centered text of several lines
+# by the middle of what its lines need, so the ink of the block can lie 0.0012 mm off on our
+# boards.
 TRUETYPE_PLACE_TOLERANCE = 0.003
 # The letters that stand on the baseline and reach the height of a capital.
 CAPITALS = frozenset('ABCDEFGHIKLMNOPRSTUVWXYZ0123456789 ')
@@ -2769,7 +2770,7 @@ def compare_zones(board_id, board, nets, shapes, losses, saved=None):
 
 # How far the chords of two drawings of one arc may lie apart.
 CHORD_PAIR = 2 * CHORD_ERROR
-CHORDED = re.compile(r'chords at most ([0-9.]+) mm')
+CHORDED = re.compile(r'(?:chords|straight lines,) at most ([0-9.]+) mm')
 
 
 def chorded(notes):

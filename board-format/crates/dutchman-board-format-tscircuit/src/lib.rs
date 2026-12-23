@@ -12,6 +12,7 @@ mod envelope;
 mod fit;
 mod growth;
 mod joined;
+mod keepouts;
 mod mask;
 mod parts;
 mod paste;
@@ -50,7 +51,7 @@ fn loss(notes: &mut Vec<Note>, path: &str) {
         Note::new(
             "target.feature_dropped",
             Stage::Encode,
-            dutchman_board_core::not_written("The Circuit JSON file", path),
+            dutchman_board_core::not_written("the Circuit JSON file", path),
         )
         .with_path(path),
     );
@@ -155,7 +156,7 @@ fn arc_points(
     let mut note = Note::new(
         "geometry.approximated",
         Stage::Encode,
-        "Arc rendered as chords with sagitta at most 0.0001 mm",
+        "An arc becomes short straight lines, at most 0.0001 mm from the true curve",
     )
     .with_path(path);
     note.method = Some("Uniform angular chords".into());
@@ -1035,7 +1036,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     let mut holders = BTreeSet::new();
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
-        let copper = areas::Copper::new(b);
+        let mut copper = areas::Copper::new(b);
         let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
@@ -1052,6 +1053,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "drills",
                 "copper_regions",
                 "zones",
+                "keepouts",
                 "graphics",
                 "texts",
                 "nets",
@@ -1112,6 +1114,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 loss(&mut notes, &format!("{bp}/boundary"));
             }
         }
+        // Without a board element, each via's filling is noted.
+        copper.plugged = fields.plugged && surface.is_some();
         fields.notes(&copper, &bp, surface.is_some(), &mut notes, &mut growth)?;
         copper.outside_stack(&bp, &mut notes);
         growth.report(&notes)?;
@@ -1340,6 +1344,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let exposed = areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
+        let limits = (&mut work, &mut growth);
+        keepouts::write(&copper, &bp, &mut out, &mut notes, limits)?;
         let parts = Parts::written(b, bid, &out);
         let mut counted = drawings::Counted::default();
         silk::graphics(
@@ -1376,6 +1382,6 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     Ok(Encoded {
         sha256: sha256_hex(&bytes),
         bytes,
-        notes,
+        notes: dutchman_board_core::gather(notes),
     })
 }

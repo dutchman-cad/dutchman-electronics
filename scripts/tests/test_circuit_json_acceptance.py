@@ -134,13 +134,13 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual({name: c['result'] for name, c in found.items()},
                          {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
                              ('tracks', 'silkscreen', 'drawings', 'paste', 'parts', 'mask',
-                              'connections'),
+                              'connections', 'keepouts'),
                              'nothing to compare')},
                          found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
                           'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0, 'mask': 0,
-                          'connections': 0})
+                          'connections': 0, 'keepouts': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -151,7 +151,8 @@ class ComparisonTests(unittest.TestCase):
             'tracks': 'nothing to compare', 'silkscreen': 'nothing to compare',
             'drawings': 'nothing to compare', 'paste': 'nothing to compare',
             'parts': 'nothing to compare',
-            'mask': 'nothing to compare', 'connections': 'nothing to compare'})
+            'mask': 'nothing to compare', 'connections': 'nothing to compare',
+            'keepouts': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -1436,6 +1437,46 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.cell(gone, document=document)['result'], 'wrong')
         cell = self.cell(gone, [THROUGH], document)
         self.assertEqual(cell['result'], 'noted', cell)
+
+
+class KeepoutTests(unittest.TestCase):
+    """A keepout from (1, 2) to (4, 6) on the top layer of a document."""
+    KEY = '/boards/board/keepouts/k'
+
+    def document(self, affects=('track', 'via', 'pad', 'pour', 'component')):
+        ends = points(corners(1, 2, 4, 6))
+        outer = [{'curve': {'type': 'line', 'start': a, 'end': b}}
+                 for a, b in zip(ends, ends[1:] + ends[:1])]
+        return {'boards': {'board': {
+            'layers': {'t': {'kind': 'copper', 'side': 'top'},
+                       'b': {'kind': 'copper', 'side': 'bottom'}},
+            'keepouts': {'k': {'layers': ['t'], 'regions': [{'outer': outer}],
+                               'affects': list(affects), 'restriction': 'prohibit'}}}}}
+
+    def element(self, **changes):
+        return {'type': 'pcb_keepout', 'shape': 'rect', 'center': {'x': 2.5, 'y': 4},
+                'width': 3, 'height': 4, 'layers': ['top'], 'allow_traces': False,
+                'allow_placements': False, **changes}
+
+    def result(self, document, elements, *paths):
+        notes = check.Notes([('target.feature_dropped', path) for path in paths], False)
+        return check.compare_keepouts(document, elements, notes).result()['result']
+
+    def test_both_directions(self):
+        document = self.document()
+        self.assertEqual(self.result(document, [self.element()]), 'right')
+        self.assertEqual(self.result(document, []), 'wrong')
+        self.assertEqual(self.result(document, [], self.KEY), 'noted')
+        self.assertEqual(self.result(document, [self.element(), self.element()]), 'wrong')
+        for change in ({'width': 3.1}, {'layers': ['bottom']}, {'allow_traces': True},
+                       {'allow_placements': True}, {'warning_only': True}):
+            self.assertEqual(self.result(document, [self.element(**change)], self.KEY), 'wrong',
+                             change)
+
+    def test_rules_that_no_field_holds_are_never_written(self):
+        document = self.document(['pour'])
+        self.assertEqual(self.result(document, [], self.KEY), 'noted')
+        self.assertEqual(self.result(document, [self.element()], self.KEY), 'wrong')
 
 
 class ReportTests(unittest.TestCase):

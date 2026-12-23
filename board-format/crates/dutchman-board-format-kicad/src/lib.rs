@@ -72,7 +72,7 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         Note::new(
             "target.feature_dropped",
             Stage::Encode,
-            dutchman_board_core::not_written("The KiCad board", path),
+            dutchman_board_core::not_written("the KiCad board", path),
         )
         .with_path(path),
     );
@@ -161,8 +161,7 @@ fn join_short_lines(contour: &[CurveUse], widths: &mut Vec<f64>) -> (Vec<CurveUs
 
 /// Reports cut-outs that were cut into the outline, and the chords that took.
 fn cut_notes(notes: &mut Vec<Note>, path: &str, deviation: Option<f64>) {
-    let message = "Cut-outs that cross or leave the outline are joined; the board area is that of \
-                   the document";
+    let message = "Cut-outs that cross each other or the board edge are joined. The board keeps the same area";
     notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
     if let Some(deviation) = deviation {
         // Rounded up, so that the stated number is never too small.
@@ -546,7 +545,8 @@ fn sheets<'a>(
                 Note::new(
                     "target.feature_dropped",
                     Stage::Encode,
-                    "The physical stack is not written: our boards show no sheet in this place",
+                    "The layer stack with its materials and thicknesses is missing from the new \
+                     file, because we cannot place one of its sheets. Set it up in KiCad",
                 )
                 .with_path(format!("{path}/strata/{i}")),
             );
@@ -789,7 +789,8 @@ fn vias(
                 Note::new(
                     "target.intent_flattened",
                     Stage::Encode,
-                    "This via has no ring on any layer; its size in KiCad is that of its hole",
+                    "This via has no copper ring on any layer, so KiCad shows it only as wide \
+                     as its hole",
                 )
                 .with_path(&rings),
             );
@@ -1263,7 +1264,7 @@ fn write_board(
     growth.check(&output, &notes)?;
     let encoded = Encoded {
         bytes: output.into_bytes(),
-        notes,
+        notes: dutchman_board_core::gather(notes),
     };
     Ok((encoded, growth.sizes, files))
 }

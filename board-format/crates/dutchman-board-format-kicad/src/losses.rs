@@ -57,7 +57,7 @@ fn rest(
             lost(
                 notes,
                 format!("{path}/{key}"),
-                format!("The KiCad board file has no place for the {key} of a {what}"),
+                format!("A KiCad board file cannot hold the {key} of a {what}, so it is left out"),
             );
         }
     }
@@ -122,7 +122,8 @@ pub(super) fn board(
         lost(
             notes,
             format!("{path}/rules/{}", escaped(id)),
-            "A KiCad board file has no design rules; a project file holds only some of them",
+            "A KiCad board file holds no design rules, and the project file holds only some. \
+             Check the design rules in KiCad",
         );
         growth.report(notes)?;
     }
@@ -148,7 +149,7 @@ fn frame(board: &Board, path: &str, notes: &mut Vec<Note>) {
         lost(
             notes,
             format!("{path}/frame/origin"),
-            "The place of the board's origin in its source is not written",
+            "The new file does not keep where the original board had its zero point",
         );
     }
     if board
@@ -159,7 +160,7 @@ fn frame(board: &Board, path: &str, notes: &mut Vec<Note>) {
         lost(
             notes,
             format!("{path}/frame/source_transform"),
-            "The transform from the source's frame to the board's is not written",
+            "The new file does not keep how the original board's positions were moved or turned",
         );
     }
 }
@@ -291,7 +292,8 @@ fn layers(
             lost(
                 notes,
                 format!("{field}/source_id"),
-                "The identity of a layer in its source is not written",
+                "The new file does not keep the ID the original gave a layer. The copper is not \
+                 affected",
             );
         }
         // Every copper layer of our table is a signal layer, drawn as it is.
@@ -302,7 +304,7 @@ fn layers(
                 lost(
                     notes,
                     format!("{field}/{key}"),
-                    format!("Every layer is written with the {key} {usual}"),
+                    format!("Every layer gets the {key} {usual} in the new file"),
                 );
             }
         }
@@ -407,13 +409,14 @@ fn nets(
         let token = quoted(&net.net_name);
         let token = token.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
         let message = if net.net_name.is_empty() {
-            Some("KiCad takes a net without a name as no net")
+            Some("KiCad treats a net with no name as no net, so these connections are lost. Name the \
+             net before you convert")
         } else if !names.insert(net.net_name.as_str()) {
-            Some("Another net has this name, so KiCad joins the two")
+            Some("Two nets have this name, so KiCad makes them one net. Rename one before you convert")
         } else if !token.is_some_and(|token| written.contains(token)) {
             Some(
-                "No written object is on this net, and KiCad 10 keeps a net's name only on its \
-                 objects",
+                "Nothing in the new file is on this net, and KiCad 10 keeps a net only on its \
+                 copper, so its name is gone",
             )
         } else {
             None
@@ -458,7 +461,7 @@ fn footprints(
             lost(
                 notes,
                 field,
-                "No written part places this footprint, so it is not written",
+                "No part in the new file uses this footprint, so it is left out",
             );
             growth.report(notes)?;
             continue;
@@ -553,14 +556,15 @@ fn components(
             lost(
                 notes,
                 format!("{field}/placement/z"),
-                "The height of the part's seat is not written",
+                "The new file does not keep how high this part sits above the board",
             );
         }
         if component.placement.mirror == Some(true) {
             lost(
                 notes,
                 format!("{field}/placement/mirror"),
-                "The part's geometry is written mirrored; KiCad has no mark that says so",
+                "This part is mirrored. Its shapes are mirrored in the new file, but KiCad does \
+                 not mark the part as mirrored",
             );
         }
         growth.report(notes)?;
@@ -640,8 +644,8 @@ pub(super) fn sheet(
         lost(
             notes,
             format!("{field}/dielectric_type"),
-            "KiCad has one type for a dielectric and its sublayers, a core or a prepreg, so this \
-             one is not written",
+            "KiCad gives all parts of one insulating sheet one kind (core or prepreg), so this \
+             kind is left out. Tell the board maker if it matters",
         );
     }
     for (key, left) in [
@@ -676,7 +680,7 @@ pub(super) fn sheet(
         lost(
             notes,
             format!("{field}/name"),
-            "KiCad names the sheets of the stack itself, so this sheet's name is not written",
+            "KiCad names the sheets of the layer stack itself, so this sheet's own name is gone",
         );
     }
     rest(
@@ -801,11 +805,11 @@ pub(super) fn no_stack(
         return;
     }
     let why = if copper.is_empty() {
-        "our boards show no layer table for this number or order of copper layers"
+        "we cannot build a KiCad layer list for this number or order of copper layers"
     } else if stack.strata.iter().any(|s| s.thickness.is_none()) {
         "a sheet has no known thickness"
     } else {
-        "a sheet stands where our boards show none"
+        "we cannot place one of its sheets"
     };
     lost(
         notes,

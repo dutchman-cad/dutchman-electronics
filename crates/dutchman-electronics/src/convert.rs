@@ -73,6 +73,9 @@ const MOST_NAMES: usize = 3;
 /// The longest name, and the longest error from a check, that is printed, in characters.
 const MOST_NAME: usize = 80;
 const MOST_ERROR: usize = 600;
+/// The most messages the report lists under one kind of loss, and under "Also noted".
+const MOST_SAID: usize = 20;
+const MOST_ALSO: usize = 40;
 
 /// What `convert` can write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,7 +281,8 @@ fn convert(
         #[cfg(not(feature = "altium"))]
         let altium = false;
         let kicad = request.target == Target::Kicad;
-        crate::overlay::fit_texts(&outcome, altium, kicad, &mut document);
+        let system = crate::overlay::SystemFonts::native();
+        crate::overlay::fit_texts(&outcome, altium, kicad, &system, &mut document);
     }
     let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
         format!(
@@ -702,8 +706,9 @@ struct Group {
     ids: BTreeSet<String>,
     /// Things counted by a note that names none of them.
     unnamed: u64,
-    /// What those notes say, each once.
+    /// What those notes say, each once: the first of them, and every distinct one.
     said: Vec<String>,
+    all_said: BTreeSet<String>,
     /// The first names, and every distinct one.
     first: Vec<String>,
     names: BTreeSet<String>,
@@ -722,11 +727,11 @@ impl Group {
         }
     }
 
-    /// A note that names no object: counted, and listed in its own words.
-    fn unnamed(&mut self, note: &Note) {
-        self.unnamed = self.unnamed.saturating_add(note.count);
+    /// A note that names no object: counted `count` times, and listed in its own words.
+    fn unnamed(&mut self, note: &Note, count: u64) {
+        self.unnamed = self.unnamed.saturating_add(count);
         let said = shortened(&note.message, MOST_ERROR);
-        if !self.said.contains(&said) {
+        if self.all_said.insert(said.clone()) && self.said.len() < MOST_SAID {
             self.said.push(said);
         }
     }
@@ -753,6 +758,12 @@ impl Group {
         for said in &self.said {
             line.push_str("\n            ");
             line.push_str(said);
+        }
+        let more = self.all_said.len().saturating_sub(self.said.len());
+        if more > 0 {
+            line.push_str(&format!(
+                "\n            and {more} more (--notes writes them all)"
+            ));
         }
         line
     }
@@ -1049,7 +1060,8 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
                 (Stage::Decode, false) => "read with a warning",
                 _ => "other",
             };
-            groups.entry(kind.to_string()).or_default().unnamed(note);
+            let group = groups.entry(kind.to_string()).or_default();
+            group.unnamed(note, note.count);
             continue;
         }
         for path in &note.field_paths {
@@ -1072,7 +1084,9 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             let group = groups.entry(format!("{}{how}", found.kind)).or_default();
             // A path to a list with nothing in it: the note still says what it says.
             if found.things.is_empty() {
-                group.unnamed(note);
+                // A counted note has one path for each thing it counts.
+                let each = note.count == note.field_paths.len() as u64;
+                group.unnamed(note, if each { 1 } else { note.count });
             }
             for (id, name) in found.things {
                 group.add(id, name);
@@ -1102,13 +1116,18 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
     }
     // What a note only tells is no loss, and is listed apart, each thing said once.
     let mut told = BTreeSet::new();
-    let also: Vec<String> = notes
+    let mut also: Vec<String> = notes
         .iter()
         .filter(|n| n.severity == Severity::Info)
         .map(|n| shortened(&n.message, MOST_ERROR))
         .filter(|said| told.insert(said.clone()))
         .map(|said| format!("        {said}"))
         .collect();
+    let more = also.len().saturating_sub(MOST_ALSO);
+    also.truncate(MOST_ALSO);
+    if more > 0 {
+        also.push(format!("        and {more} more (--notes writes them all)"));
+    }
     if !also.is_empty() {
         lines.push("Also noted:".into());
         lines.extend(also);
@@ -1375,5 +1394,50 @@ mod tests {
         assert!(result.unwrap_err().contains("already exists"));
         assert_eq!(left, ["taken"]);
         assert_eq!(kept, b"mine");
+    }
+
+    #[test]
+    fn long_lists_of_messages_are_cut_and_counted() {
+        let document = board_neutral::convert(&board_model::Board::default(), &[]).unwrap();
+        let mut notes: Vec<Note> = (100..125)
+            .map(|i| {
+                let said = format!("left out {i}");
+                Note::new("source.unsupported_dropped", Stage::Decode, said)
+            })
+            .collect();
+        for i in 100..145 {
+            let mut told = Note::new("legacy.unclassified", Stage::Decode, format!("told {i}"));
+            told.severity = Severity::Info;
+            notes.push(told);
+        }
+        let said = summary(
+            &document,
+            &notes,
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        assert!(said.contains("left out 119"), "{said}");
+        assert!(!said.contains("left out 120"), "{said}");
+        assert!(
+            said.contains("and 5 more (--notes writes them all)"),
+            "{said}"
+        );
+        assert!(said.contains("told 139"), "{said}");
+        assert!(!said.contains("told 140"), "{said}");
+        assert_eq!(said.matches("and 5 more").count(), 2, "{said}");
+    }
+
+    #[test]
+    fn a_counted_note_of_an_empty_list_counts_each_thing_once() {
+        let document = board_neutral::convert(&board_model::Board::default(), &[]).unwrap();
+        let mut note = Note::new("target.feature_dropped", Stage::Encode, "no via to tent")
+            .with_path("/boards/board/vias")
+            .with_path("/boards/board/zones");
+        note.count = 2;
+        let said = summary(
+            &document,
+            &[note],
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        assert!(said.starts_with("2 things did not carry over"), "{said}");
     }
 }

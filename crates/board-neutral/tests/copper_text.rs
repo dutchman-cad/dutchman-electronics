@@ -303,7 +303,7 @@ fn an_empty_copper_text_leaves_nothing_but_a_note() {
         assert!(board.copper_regions.is_empty() && board.texts.is_empty());
         let notes = at(&doc.notes, "/texts/0");
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].message.contains("without letters"));
+        assert!(notes[0].message.contains("with no letters"));
     }
 }
 
@@ -386,7 +386,10 @@ fn letters_we_do_not_know_exactly_are_left_out() {
     ] {
         let mut stroke = dejavu("DejaVu");
         stroke.board.texts[0].font = TextFont::Stroke { width: 0.2, font };
-        assert_left_out(&converted(&stroke), "stroke font of the design program");
+        assert_left_out(
+            &converted(&stroke),
+            "line font built into the design program",
+        );
     }
 }
 

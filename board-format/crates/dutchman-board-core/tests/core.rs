@@ -425,22 +425,43 @@ fn a_command_report_carries_the_documented_members() {
 }
 
 #[test]
-fn a_left_out_value_is_named_with_its_object() {
+fn what_is_left_out_is_said_in_plain_words() {
     for (path, message) in [
         (
             "/boards/b/vias/v/drills",
-            "The file does not get drills of vias/v",
+            "A via loses a hole, or a setting of one in the file. Compare it with the original \
+             board.",
         ),
         (
             "/boards/b/components/c/pads/1/padstack/thermal",
-            "The file does not get padstack/thermal of components/c/pads/1",
+            "A pad loses its settings for how pads and zones join in the file. Check there how \
+             pads and zones join.",
         ),
         (
             "/boards/b/vias/v",
-            "The file does not get vias/v; it is left out",
+            "A via could not be written and is missing from the file. Add it there if you need it.",
         ),
-        ("/free_models", "The file does not get free_models"),
+        (
+            "/free_models",
+            "This is not in the file: the board's free models. Compare it with the original board.",
+        ),
     ] {
-        assert_eq!(dutchman_board_core::not_written("The file", path), message);
+        assert_eq!(dutchman_board_core::not_written("the file", path), message);
     }
+}
+
+#[test]
+fn notes_that_say_the_same_are_counted_in_one() {
+    let lost = |path: &str, message: &str| {
+        Note::new("target.feature_dropped", Stage::Encode, message).with_path(path)
+    };
+    let gathered = dutchman_board_core::gather(vec![
+        lost("/a", "one"),
+        lost("/b", "two"),
+        lost("/c", "one"),
+    ]);
+    assert_eq!(gathered.len(), 2);
+    assert_eq!(gathered[0].count, 2);
+    assert_eq!(gathered[0].field_paths, ["/a", "/c"]);
+    assert_eq!(gathered[1].field_paths, ["/b"]);
 }

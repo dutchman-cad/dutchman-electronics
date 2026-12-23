@@ -37,13 +37,16 @@ const USER_LAYERS: usize = 45;
 /// The font name of a text that KiCad draws in its own letters.
 const KICAD_FONT: &str = "KiCad Font";
 
-const NO_LAYER: &str = "The layer has no KiCad layer that keeps its kind and side";
-const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
+const NO_LAYER: &str =
+    "KiCad has no layer like the one this is on, so it is missing from the new file";
+const UNKNOWN: &str =
+    "The original board does not give this value, so KiCad may use its own. Check it there";
 const LOOSE: &str =
-    "A courtyard drawing that is no part of a closed outline goes to the fabrication \
-     layer, because KiCad calls a courtyard with one malformed";
+    "A courtyard line that closes no outline moves to the fabrication layer, because KiCad \
+     reports an error for it on the courtyard";
 const SHAPE: &str =
-    "A drawing is written with a known stroke width and with lines, circular arcs, and circles, and a filled area only when there is not too much to join";
+    "This drawing has no known line width, has a curve other than a straight line or circle \
+     arc, or is too complex to fill, so it is missing from the new file";
 
 /// The first line of the physical stack, and what follows its last sheet.
 pub(super) const STACK_START: &str = "(setup (stackup\n";
@@ -789,14 +792,16 @@ impl<'a> Writer<'a> {
             flattened(
                 notes,
                 &format!("{path}/geometry/region/holes"),
-                "Holes join the outer contour through zero-width bridges; the covered area is exact",
+                "The holes in this shape join its edge by cuts with no width, so you see a seam \
+                 there. The covered area is the same",
             );
         }
         match (&graphic.geometry, graphic.filled) {
             (GraphicGeometry::Path { .. }, Some(true)) => dropped(
                 notes,
                 &format!("{path}/filled"),
-                "Only an area is written filled; this path is written as its stroke",
+                "This line is marked as filled, but KiCad fills only closed shapes, so you see \
+                 just the line",
             ),
             (GraphicGeometry::Area { .. }, None) => {
                 dropped(notes, &format!("{path}/filled"), UNKNOWN);
@@ -808,7 +813,7 @@ impl<'a> Writer<'a> {
             dropped(
                 notes,
                 &format!("{path}/stroke/style"),
-                "The stroke is written solid",
+                "A dashed or dotted line is solid in the new file",
             );
         }
         metadata(
@@ -843,7 +848,7 @@ impl<'a> Writer<'a> {
         };
         // KiCad saves no hidden board text, and our boards show no hidden footprint text.
         if text.visible == Some(false) {
-            dropped(notes, path, "A hidden text is not written");
+            dropped(notes, path, "A hidden text is missing from the new file");
             return Ok(());
         }
         let content = shown(path, text, self.budget, notes)?;
@@ -943,8 +948,8 @@ impl<'a> Writer<'a> {
             dropped(
                 notes,
                 &format!("{path}/wrap_width"),
-                "The wrap width is not written, so the text has only its own line breaks, and a \
-                 long line can reach past its frame and over its neighbors",
+                "The text no longer wraps by itself, so a long line can reach past its frame \
+                 and over its neighbors. Check it and add line breaks",
             );
         }
         metadata(
@@ -975,7 +980,8 @@ fn shown(
             dropped(
                 notes,
                 &format!("{path}/text"),
-                "KiCad reads this literal text as a variable",
+                "KiCad reads part of this text as a variable, so it can show other words. Check \
+                 it there",
             );
         }
         return Ok(text.text.clone());
@@ -986,7 +992,8 @@ fn shown(
         dropped(
             notes,
             &field,
-            "The variable stays in the text; its scope and saved value are not written",
+            "The variable stays in the text, but KiCad fills it in its own way. Check what the \
+             text shows",
         );
         return Ok(text.text.clone());
     }
@@ -994,14 +1001,15 @@ fn shown(
         dropped(
             notes,
             &field,
-            "The expression has no known value, so the text is written as authored",
+            "We do not know what this formula in the text gives, so the text shows the formula \
+             itself",
         );
         return Ok(text.text.clone());
     };
     flattened(
         notes,
         &field,
-        "The expression is written as its known value",
+        "A formula in the text is replaced by its result, so it no longer updates",
     );
     if !inside {
         return Ok(value.clone());
@@ -1125,7 +1133,7 @@ fn dropped(notes: &mut Vec<Note>, path: &str, message: &str) {
 
 /// Notes a value that the KiCad board file does not get.
 fn outside(notes: &mut Vec<Note>, path: &str) {
-    dropped(notes, path, &not_written("The KiCad board", path));
+    dropped(notes, path, &not_written("the KiCad board", path));
 }
 
 fn flattened(notes: &mut Vec<Note>, path: &str, message: &str) {

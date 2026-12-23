@@ -874,11 +874,17 @@ mod tests {
 
 pub(crate) fn layers(path: &Path, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, String> {
     let listed = std::cell::RefCell::new(Vec::new());
-    read_with(path, bytes, None, &|entry, files| {
+    let read = read_with(path, bytes, None, &|entry, files| {
         *listed.borrow_mut() = gerber::set_layers(files)?;
         gerber::read_set(entry, files)
-    })?;
-    Ok(listed.into_inner())
+    });
+    let listed = listed.into_inner();
+    match read {
+        // A set whose layers cannot be told is refused, but its files are still listed: the
+        // list is what a `--layer` mapping is written from.
+        Err(e) if listed.is_empty() || !e.contains("cannot tell which layers") => Err(e),
+        _ => Ok(listed),
+    }
 }
 
 #[cfg(test)]

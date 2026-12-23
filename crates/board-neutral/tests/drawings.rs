@@ -165,7 +165,7 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
     source.board.texts[i].anchor = TextAnchor::default();
     let note = says(&source);
     assert!(
-        note.contains("baseline") && !note.contains("font"),
+        note.contains("letters stand on") && !note.contains("font"),
         "{note}"
     );
     let text = &mut source.board.texts[i];
@@ -177,7 +177,7 @@ fn a_text_note_names_what_is_lost_and_nothing_else() {
     };
     let note = says(&source);
     assert!(
-        note.contains("\"Sample Sans\"") && !note.contains("baseline"),
+        note.contains("\"Sample Sans\"") && !note.contains("letters stand on"),
         "{note}"
     );
     let text = &mut source.board.texts[i];

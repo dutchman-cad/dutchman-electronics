@@ -60,7 +60,7 @@ pub(crate) fn layer_losses(board: &b::Board, index: usize, layer: &b::Layer) -> 
         return None;
     }
     Some(format!(
-        "The document does not say of this layer {}.",
+        "The new file loses this about the layer: {}. Check the layer there.",
         b::english_list(&lost, b::Conjunction::Or)
     ))
 }
@@ -147,9 +147,9 @@ pub(crate) fn set_size(
         "geometry.approximated",
         Stage::Encode,
         format!(
-            "The board does not give the file of the font of this text, so its size is estimated; \
-             its letters can be up to {EM_ERROR_PERCENT} percent larger or smaller than in the \
-             source."
+            "The board does not include the file of this text's font, so we estimate the text \
+             size. Its letters can be up to {EM_ERROR_PERCENT} percent larger or smaller than \
+             on the original board."
         ),
     )
     .with_path(format!("/texts/{index}/size"))
@@ -171,8 +171,8 @@ fn keeps_baseline(text: &b::Text) -> bool {
 
 /// The adapter's sentence on a text that it cannot place by its baseline.
 pub const PLACED_BY_BASELINE: &str =
-    "It is placed by its baseline, which the document does not have, so its place is that \
-             of its bottom edge.";
+    "The original places this text by the line its letters stand on. The new file places it by \
+     its bottom edge, so it can sit a little higher or lower.";
 
 /// What the document does not hold of a text; `None` when nothing is lost.
 pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
@@ -189,15 +189,16 @@ pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
         } else {
             let name: String = name.chars().take(MAX_NAME).collect();
             lost.push(format!(
-                "The document names its font {name:?} but does not hold the font's file."
+                "The new file names the font {name:?} but does not include it. Install that \
+                 font, or the letters can look different."
             ));
         }
         // KiCad puts the first letter's side bearing after the anchor; other programs start the
         // ink at it.
         if text.line_pitch.is_none() && text.anchor.horizontal == b::HorizontalAnchor::Left {
             lost.push(
-                "Along the line, it can start farther from its anchor than in the source, by the \
-                 first letter's side bearing."
+                "It can start a little farther along its line than on the original board, by \
+                 the empty space beside its first letter."
                     .into(),
             );
         }
@@ -206,7 +207,11 @@ pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
         || text.knockout_shape.is_some()
         || text.knockout_frame.is_some();
     if text.knockout && own_box {
-        lost.push("The size of the box behind the knockout text is not kept.".into());
+        lost.push(
+            "The box behind these cut-out letters can have another size. Compare it with the \
+         original board."
+                .into(),
+        );
     }
     if copper {
         lost.push(

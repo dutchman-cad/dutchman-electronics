@@ -4,7 +4,7 @@
 //! boundary and known settings; its saved fill is written only when it is current. A keepout
 //! becomes a rule area. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{point, quoted};
-use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
+use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
     FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region,
@@ -34,8 +34,8 @@ const DISPLAY_HATCH: &str = "(hatch edge 0.5)";
 /// The attribute that marks a zone with all the settings of a KiCad zone.
 const KICAD_ZONE: &str = "kicad.zone";
 
-const OUTSIDE: &str = "Outside the KiCad board writer envelope";
-const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
+const UNKNOWN: &str =
+    "The original board does not give this value, so KiCad may use its own. Check it there";
 
 /// Writes every copper region, zone, and keepout of the board, in ID order.
 pub(super) fn write(
@@ -130,6 +130,11 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Notes a value that the KiCad board does not get.
+    fn left_out(&mut self, path: &str) {
+        self.dropped(path, &not_written("the KiCad board", path));
+    }
+
     fn dropped(&mut self, path: &str, message: &str) {
         self.notes
             .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
@@ -160,7 +165,9 @@ impl Writer<'_> {
             // Rounded up, so that the stated number is never too small.
             let limit = (deviation * 1e6).ceil() / 1e6;
             let message = format!(
-                "Small circular arcs that curve around a gap in the copper are written as chords at most {limit} mm from the true curve, so that KiCad does not measure less clearance than the document has"
+                "Small arcs around a gap in the copper become short straight lines, at most \
+                 {limit} mm from the true curve, so that KiCad does not measure a smaller gap \
+                 than the board has"
             );
             let mut note =
                 Note::new("geometry.approximated", Stage::Encode, message).with_path(path);
@@ -180,11 +187,15 @@ impl Writer<'_> {
         let layer = self.board.layers.get(id);
         let inner = layer.is_some_and(|l| l.kind == LayerKind::Copper && l.side == Side::Internal);
         if !inner {
-            "The layer is not known to be copper on the top, on the bottom, or inside the board"
+            "We do not know whether this copper layer is on top, on the bottom, or inside, so \
+             this is missing from the new file"
         } else if self.stacked {
-            "The stack of the board does not have this inner copper layer, so KiCad has no place for it"
+            "The layer stack does not list this inner copper layer, so this is missing from the \
+             new file"
         } else {
-            "Inner copper is written only for a stack with an even number of copper layers, from 2 to 32, in order from top to bottom"
+            "KiCad needs an even number of copper layers, from 2 to 32, in order from top to \
+             bottom. This board does not give that, so this inner copper is missing from the \
+             new file"
         }
     }
 
@@ -211,7 +222,7 @@ impl Writer<'_> {
             ("locked", locked.is_some()),
         ] {
             if present {
-                self.dropped(&format!("{path}/{key}"), OUTSIDE);
+                self.left_out(&format!("{path}/{key}"));
             }
         }
     }
@@ -259,7 +270,8 @@ impl Writer<'_> {
             let Some(shapes) = shapes else {
                 self.dropped(
                     &region_path,
-                    "A filled KiCad graphic is written with lines and circular arcs only; an area with too much to join, or with no copper left, is left out",
+                    "This copper shape has a curve KiCad cannot draw, is too complex, or has no \
+                     copper left, so it is missing from the new file",
                 );
                 continue;
             };
@@ -320,7 +332,8 @@ impl Writer<'_> {
         let Some(found) = found else {
             self.dropped(
                 path,
-                "A zone is written with boundary regions of lines and circular arcs, and not too much to join",
+                "The outline of this zone has a curve KiCad cannot draw, or is too complex, so \
+                 the zone is missing from the new file. Draw it there again",
             );
             if zone.net != NetRef::Unconnected && self.net_name(&zone.net).is_none() {
                 self.dropped(&format!("{path}/net"), UNKNOWN);
@@ -343,7 +356,8 @@ impl Writer<'_> {
         if layers.len() > 1 {
             self.flattened(
                 &format!("{path}/layers"),
-                "One zone on several layers becomes one zone for each layer",
+                "A zone on several layers becomes one zone on each layer, so a later change \
+                 must be made to each",
             );
         }
         for (i, region) in zone.boundary.iter().enumerate() {
@@ -371,9 +385,9 @@ impl Writer<'_> {
         if written_as_shapes(zone) {
             self.flattened(
                 path,
-                "This zone is written as its saved copper, in filled shapes, not as a KiCad zone: \
-                 the document does not state every setting a refill follows, and filling it again \
-                 could open connections. KiCad has no zone here to fill again or reshape",
+                "This zone becomes fixed copper shapes, not a KiCad zone, because the original \
+                 does not give every fill setting and a new fill could break connections. You \
+                 cannot fill or reshape it in KiCad",
             );
             self.metadata(
                 path,
@@ -418,7 +432,8 @@ impl Writer<'_> {
             if owners.contains(&None) {
                 self.dropped(
                     &format!("{path}/fill/regions/{id}"),
-                    "A saved fill outside every written zone is left out",
+                    "Some saved copper lies outside every zone in the new file, so it is \
+                     missing there. Fill the zones again and check it",
                 );
             }
             for (piece, outline) in boundary.rings.iter().enumerate() {
@@ -567,7 +582,7 @@ impl Writer<'_> {
         match zone.priority {
             Some(0) | None => {}
             Some(priority @ 1..) => out.push_str(&format!(" (priority {priority})")),
-            Some(_) => self.dropped(&format!("{path}/priority"), OUTSIDE),
+            Some(_) => self.left_out(&format!("{path}/priority")),
         }
         let kicad = has_kicad_settings(zone);
         let own = |key: &str| {
@@ -634,7 +649,7 @@ impl Writer<'_> {
         }
         out.push(')');
         if zone.tie.is_some() {
-            self.dropped(&format!("{path}/tie"), OUTSIDE);
+            self.left_out(&format!("{path}/tie"));
         }
         out
     }
@@ -651,7 +666,7 @@ impl Writer<'_> {
             (false, area) => {
                 out.push_str(" (island_removal_mode 1)");
                 if area.is_some() {
-                    self.dropped(&format!("{path}/min_area"), OUTSIDE);
+                    self.left_out(&format!("{path}/min_area"));
                 }
             }
             (true, None) => out.push_str(" (island_removal_mode 0)"),
@@ -670,10 +685,10 @@ impl Writer<'_> {
                 match other {
                     Some(FillStyle::Solid) => {}
                     None => self.dropped(&style, UNKNOWN),
-                    _ => self.dropped(&style, OUTSIDE),
+                    _ => self.left_out(&style),
                 }
                 if zone.hatch.is_some() {
-                    self.dropped(&format!("{path}/hatch"), OUTSIDE);
+                    self.left_out(&format!("{path}/hatch"));
                 }
                 return None;
             }
@@ -692,7 +707,9 @@ impl Writer<'_> {
             })
         });
         if tokens.is_none() {
-            let message = "A hatch is written with a known pitch wider than its line, at 0 or 45 degrees; KiCad reads this zone as solid";
+            let message =
+                "KiCad hatches only at 0 or 45 degrees, with a known spacing wider than the line, \
+             so this zone is solid in the new file. Set its hatch there";
             self.dropped(&style, message);
             if zone.hatch.is_some() {
                 self.dropped(&format!("{path}/hatch"), message);
@@ -726,7 +743,7 @@ impl Writer<'_> {
                 ("spoke_angle", thermal.spoke_angle.is_some()),
             ] {
                 if present {
-                    self.dropped(&format!("{path}/{key}"), OUTSIDE);
+                    self.left_out(&format!("{path}/{key}"));
                 }
             }
             return;
@@ -734,7 +751,8 @@ impl Writer<'_> {
         if thermal.mode != ThermalMode::Relief {
             self.dropped(
                 path,
-                "An inherited pad connection is not written; KiCad may apply relief to this zone",
+                "The zone takes its pad connection from the design rules, which the new file \
+                 does not hold, so KiCad may use thermal spokes. Check how its pads join",
             );
             return;
         }
@@ -752,7 +770,7 @@ impl Writer<'_> {
             ("spoke_angle", thermal.spoke_angle.is_some()),
         ] {
             if present {
-                self.dropped(&format!("{path}/{key}"), OUTSIDE);
+                self.left_out(&format!("{path}/{key}"));
             }
         }
     }
@@ -772,7 +790,8 @@ impl Writer<'_> {
         if fill.validity != FillValidity::Current {
             self.dropped(
                 &path,
-                "The saved fill is not known to be current, so the zone is written unfilled",
+                "We do not know that the saved copper is up to date, so this zone is empty in \
+                 the new file. Fill it in KiCad",
             );
             return Ok(out);
         }
@@ -805,7 +824,8 @@ impl Writer<'_> {
             } else {
                 self.dropped(
                     &format!("{path}/regions/{id}"),
-                    "A saved fill is written with lines and circular arcs, and not too much to join",
+                    "The saved copper of this zone has a curve KiCad cannot draw, or is too \
+                     complex, so it is missing from the new file. Fill the zone in KiCad",
                 );
             }
         }
@@ -815,7 +835,7 @@ impl Writer<'_> {
             ("input_digest", fill.input_digest.is_some()),
         ] {
             if present {
-                self.dropped(&format!("{path}/{key}"), OUTSIDE);
+                self.left_out(&format!("{path}/{key}"));
             }
         }
         Ok(out)
@@ -823,7 +843,8 @@ impl Writer<'_> {
 
     fn keepout(&mut self, path: &str, keepout: &Keepout) -> Result<(), Refusal> {
         if keepout.restriction != Restriction::Prohibit {
-            self.dropped(path, "Only a prohibiting keepout is written as a rule area");
+            self.dropped(path, "This keepout forbids nothing that KiCad can forbid, so it is missing from the new \
+             file");
             return Ok(());
         }
         let mut layers = BTreeSet::new();
@@ -831,7 +852,7 @@ impl Writer<'_> {
             layers.extend(self.layers.values().cloned());
             self.dropped(
                 &format!("{path}/layers"),
-                "A keepout on every layer is written on the copper layers only",
+                "A keepout for every layer covers only the copper layers in the new file",
             );
         }
         for (i, id) in keepout.layers.iter().enumerate() {
@@ -842,7 +863,7 @@ impl Writer<'_> {
                 }
                 None => self.dropped(
                     &format!("{path}/layers/{i}"),
-                    "The layer is not a written KiCad copper layer",
+                    "This layer is not a copper layer in the new file, so this is missing there",
                 ),
             }
         }
@@ -871,7 +892,8 @@ impl Writer<'_> {
             let Some(boundary) = rings(region, Arcs::Chords, &mut self.meter)? else {
                 self.dropped(
                     &region_path,
-                    "A rule area is written with lines and circular arcs, and not too much to join",
+                    "The outline of this keepout has a curve KiCad cannot draw, or is too \
+                     complex, so it is missing from the new file. Draw it there again",
                 );
                 continue;
             };
@@ -901,11 +923,12 @@ impl Writer<'_> {
         if layers.len() > 1 || keepout.regions.len() > 1 {
             self.flattened(
                 path,
-                "One keepout becomes one rule area for each layer and region",
+                "A keepout on several layers or areas becomes one KiCad rule area for each, so \
+                 a later change must be made to each",
             );
         }
         if !keepout.rule_overrides.is_empty() {
-            self.dropped(&format!("{path}/rule_overrides"), OUTSIDE);
+            self.left_out(&format!("{path}/rule_overrides"));
         }
         self.metadata(
             path,
@@ -1036,9 +1059,13 @@ pub(super) fn joined_notes(notes: &mut Vec<Note>, path: &str, found: &Rings) {
     }
     let pieces = found.rings.len();
     let message = if pieces == 1 {
-        "Contours that touch, overlap, or lie in one another are joined; the area is that of the document".to_string()
+        "Outlines that touch or overlap are joined into one shape. The covered area is the same"
+            .to_string()
     } else {
-        format!("Contours that touch, overlap, or lie in one another are joined; the area is written as {pieces} pieces")
+        format!(
+            "Outlines that touch or overlap are joined, and the area becomes {pieces} separate \
+         shapes"
+        )
     };
     notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
     if let Some(deviation) = found.deviation() {
@@ -1055,7 +1082,8 @@ pub(super) fn joined_notes(notes: &mut Vec<Note>, path: &str, found: &Rings) {
 }
 
 const BRIDGED: &str =
-    "Holes join the outer contour through zero-width bridges, which cover no area";
+    "The holes in this shape join its edge by cuts with no width, so you see a seam there. The \
+     covered area is the same";
 
 /// The point list of a ring. A line that follows an arc starts at the arc's end, so its own start
 /// is not written again.

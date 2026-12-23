@@ -261,7 +261,8 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     let once = report
         .notes
         .iter()
-        .filter(|n| n.field_paths == ["/components/0"])
+        .flat_map(|n| &n.field_paths)
+        .filter(|p| *p == "/components/0")
         .count();
     assert_eq!(once, 1);
 }
@@ -401,7 +402,7 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     // The board's own notes on the rules give way to the project's.
     assert!(!report.notes.iter().any(|n| n
         .message
-        .starts_with("A KiCad board file has no design rules")));
+        .starts_with("A KiCad board file holds no design rules")));
     assert!(!paths.iter().any(|p| p.ends_with("/constraint/min")));
     for field in ["preferred", "max"] {
         assert!(

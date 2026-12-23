@@ -164,8 +164,9 @@ fn sheets(
                         dropped(
                             doc,
                             &format!("/strata/{i}/kind"),
-                            "A solder mask that is not the one mask of a face is kept as a sheet \
-                             without a layer.",
+                            "The board has more than one solder mask sheet on a side. The extra \
+                             one is in the layer stack but belongs to no layer. Check the \
+                             layer stack there.",
                         );
                         None
                     }

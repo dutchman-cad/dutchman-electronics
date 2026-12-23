@@ -152,7 +152,8 @@ pub(super) fn via_tenting(
         if !face.reached || opens(board, stack, side) != Some(true) {
             continue;
         }
-        let unknown = format!("The margin of this open side is unknown; KiCad applies the board's mask margin of {board_margin} mm");
+        let unknown = format!("The original does not say how far the solder mask opens past the copper here, so KiCad \
+         uses the board's {board_margin} mm. Check the opening");
         let Some((id, margin)) = stack
             .margins
             .iter()
@@ -172,7 +173,9 @@ pub(super) fn via_tenting(
             lost(
                 notes,
                 format!("{field}/ratio"),
-                "KiCad has no mask margin by ratio on a via".into(),
+                "KiCad cannot set a via's mask opening as a share of its size, so that share is \
+                 left out"
+                    .into(),
             );
         }
         match margin.absolute {
@@ -216,7 +219,8 @@ pub(super) fn via_tenting(
             lost(
                 notes,
                 format!("{path}/padstack/tenting/{id}"),
-                format!("The via is {state} on this layer, which is not written: a KiCad via states the mask once for each face"),
+                format!("The via is {state} on this layer, but a KiCad via has one solder mask setting \
+                 for each side of the board, so this is left out"),
             );
         }
     }
@@ -266,7 +270,7 @@ pub(super) fn unlike_margins(unlike: Vec<(String, f64)>, board_margin: f64, note
 /// equal to the one on its own side is not lost, and neither is a value the board gave it.
 pub(super) fn far_side(board: &Board, pad: &Pad, near: Side, notes: &mut Vec<Note>, path: &str) {
     const MESSAGE: &str =
-        "The pad has no copper on this side, so its own mask setting there is not written";
+        "The pad has no copper on this side, so its own solder mask setting there is left out";
     let far = if near == Side::Bottom {
         Side::Top
     } else {

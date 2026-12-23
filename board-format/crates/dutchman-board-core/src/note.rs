@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -146,27 +146,58 @@ impl Note {
     }
 }
 
-/// The message for a value that a writer leaves out: which value, and of which object of the
-/// document. `path` is the note's path, such as `/boards/ID/vias/ID/drills`, and `target` names
-/// what is written.
-pub fn not_written(target: &str, path: &str) -> String {
-    let mut parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-    if parts.first() == Some(&"boards") && parts.len() > 2 {
-        parts.drain(..2);
+/// All that a note says apart from its objects.
+#[derive(PartialEq, Eq, Hash)]
+struct Says {
+    code: String,
+    severity: Severity,
+    stage: Stage,
+    disposition: Disposition,
+    message: String,
+    formats: [Option<String>; 4],
+    method: Option<String>,
+    requested_tolerance: Option<u64>,
+    error_bound: Option<u64>,
+}
+
+/// Makes one counted note of the notes that say the same about different objects. It holds every
+/// path of each, and stands where the first one stood. A note that counts more objects than it has
+/// paths, or that names objects in another way, stays as it is.
+pub fn gather(notes: Vec<Note>) -> Vec<Note> {
+    let mut out: Vec<Note> = Vec::with_capacity(notes.len());
+    let mut places: HashMap<Says, usize> = HashMap::new();
+    for mut note in notes {
+        let listed = !note.field_paths.is_empty() && note.count == note.field_paths.len() as u64;
+        if !listed || !note.objects.is_empty() || note.omitted_examples != 0 {
+            out.push(note);
+            continue;
+        }
+        let says = Says {
+            code: note.code.clone(),
+            severity: note.severity,
+            stage: note.stage,
+            disposition: note.disposition,
+            message: note.message.clone(),
+            formats: [
+                note.source_format.clone(),
+                note.source_release.clone(),
+                note.target_format.clone(),
+                note.target_release.clone(),
+            ],
+            method: note.method.clone(),
+            requested_tolerance: note.requested_tolerance.map(f64::to_bits),
+            error_bound: note.error_bound.map(f64::to_bits),
+        };
+        let place = *places.entry(says).or_insert(out.len());
+        match out.get_mut(place) {
+            Some(first) => {
+                first.count = first.count.saturating_add(note.count);
+                first.field_paths.append(&mut note.field_paths);
+            }
+            None => out.push(note),
+        }
     }
-    // A collection and an ID name an object; a pad is named with its part.
-    let named = match parts.get(2) {
-        _ if parts.len() < 2 => 0,
-        Some(&"pads") if parts.len() > 3 => 4,
-        _ => 2,
-    };
-    let (object, value) = parts.split_at(named.min(parts.len()));
-    let (object, value) = (object.join("/"), value.join("/"));
-    match (object.is_empty(), value.is_empty()) {
-        (false, false) => format!("{target} does not get {value} of {object}"),
-        (false, true) => format!("{target} does not get {object}; it is left out"),
-        _ => format!("{target} does not get {value}"),
-    }
+    out
 }
 
 /// Merges notes with the same code, severity, stage, and disposition. Counts stay exact; the
