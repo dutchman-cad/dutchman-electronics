@@ -371,7 +371,7 @@ fn a_shown_attribute_is_one_text_and_one_field() {
     let shown = r#"<attribute name="MPN" value="X-1" x="1" y="2" size="1" layer="21"/>"#;
     let r = Eagle.read(part_with(shown).as_bytes()).unwrap();
     assert_eq!(r.board.components[0].properties["MPN"], "X-1");
-    let texts: Vec<&str> = r.board.texts.iter().map(|t| t.text.as_str()).collect();
+    let texts: Vec<&str> = r.board.texts.iter().map(|t| t.content.as_str()).collect();
     assert_eq!(texts, ["X-1"]);
 }
 
