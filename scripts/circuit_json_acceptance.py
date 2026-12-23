@@ -1858,7 +1858,11 @@ def compare_areas(source, written, texts, written_texts, notes):
                                 or item['key'] in notes.bounds,
                                 f'{what}: {area:.3f} of {whole:.3f} mm2 missing')
                 elif not item['known']:
-                    cell.differ(notes.on(item['key'], '/net'), f'{what}: unknown net became no net')
+                    # An area of a zone has the note of the zone, whose fill it is.
+                    zones = item.get('zones', [])
+                    cell.differ(notes.on(item['key'], '/net')
+                                or zones and all(notes.on(zone, '/net') for zone in zones),
+                                f'{what}: unknown net became no net')
                 continue
             if item['backward']:
                 cell.wrong.append(f'{what}: a ring runs the wrong way')
@@ -3006,6 +3010,25 @@ def compare(source, elements, notes):
     return {name: cell.result() for name, cell in cells.items()}
 
 
+def mark_zones(areas, document):
+    """Gives each copper area of the source the paths of the zones of the document whose saved fill
+    has it, by its corners: the notes of a zone's copper stand at the zone."""
+    def corner(point):
+        return round(point[0], 4), round(point[1], 4)
+    fills = []
+    for board_id, board in document.get('boards', {}).items():
+        for zone_id, zone in board.get('zones', {}).items():
+            for regions in ((zone.get('fill') or {}).get('regions') or {}).values():
+                for region in regions:
+                    curves = [use['curve'] for use in region['outer']]
+                    if all(curve['type'] == 'line' for curve in curves):
+                        fills.append((f'/boards/{board_id}/zones/{zone_id}',
+                                      {corner(xy(c['start'])) for c in curves}))
+    for area in areas:
+        corners = set(map(corner, area['contours'][0]))
+        area['zones'] = sorted({path for path, own in fills if own == corners})
+
+
 def adapted_notes(notes):
     """The notes of NAME.notes.json, from reading and adapting the source and from writing."""
     return Notes([(note['code'], path, note.get('error_bound'))
@@ -3034,6 +3057,7 @@ def check_board(path):
             notes = adapted_notes(load(beside('notes')))
             if beside('neutral').exists():
                 source['document'] = load(beside('neutral'))
+                mark_zones(source['areas'], source['document'])
         else:
             document = load(beside('neutral'))
             source = {**neutral_source(document), 'document': document}

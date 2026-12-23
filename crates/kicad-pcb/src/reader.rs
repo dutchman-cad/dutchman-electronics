@@ -136,6 +136,8 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                 if matches!(head, Some("pad" | "footprint" | "module" | "connect_pads")) => {}
             Some("thermal_bridge_angle" | "thermal_gap")
                 if matches!(head, Some("pad" | "fill")) => {}
+            Some("solder_paste_margin_ratio")
+                if matches!(head, Some("pad" | "footprint" | "module")) => {}
             Some(
                 "thermal_bridge_angle"
                 | "pinfunction"

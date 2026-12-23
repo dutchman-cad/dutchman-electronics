@@ -1781,11 +1781,12 @@ class SourceTests(unittest.TestCase):
             (folder / '3dmodels/a.step').write_bytes(b'ISO-10303-21;\n')
             (folder / '3dmodels/b.step').write_bytes(b'solid\n')
 
-            def found(models, lines, stage=None, path='/c/models/0', hidden=False):
+            def found(models, lines, stage=None, path=None, hidden=False):
                 cell = check.Cell()
+                path = path or ('/c/models/0' if stage == 'kicad' else '/of/source/models/0')
                 notes = {stage: [{'code': 'target.feature_dropped', 'paths': [path]}]} \
                     if stage else {}
-                check.compare_models(cell, '/c', 'part R1',
+                check.compare_models(cell, '/c', '/of/source', 'part R1',
                                      {'models': models, 'models_hidden': hidden},
                                      [f'${{KIPRJMOD}}/3dmodels/{n}' for n in lines], folder, notes)
                 return cell.result()['result']
@@ -1796,7 +1797,11 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(found([linked], []), 'wrong')
             self.assertEqual(found([linked], [], 'kicad_document'), 'noted')
             self.assertEqual(found([embedded], [], 'kicad'), 'noted')
-            self.assertEqual(found([embedded], [], 'kicad_document', '/c', hidden=True), 'noted')
+            self.assertEqual(found([embedded], [], 'kicad_document', '/of/source', hidden=True),
+                             'noted')
+            drawn = {'source': {'Extruded': {}}}
+            self.assertEqual(found([drawn], [], 'kicad_document', '/of/source'), 'noted')
+            self.assertEqual(found([drawn], [], 'kicad_document', '/c'), 'wrong')
             # The second model is the document's first when the first is left out.
             self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
 
