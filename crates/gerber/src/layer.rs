@@ -169,12 +169,36 @@ pub(crate) struct PadFlash {
 }
 
 /// A flash without a `.P`: the object it made (an index into [`LayerFile::objects`]), where it
-/// is, and whether its aperture is a `ViaPad` (5.6.10).
+/// is, and what its aperture says it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BareFlash {
     pub object: usize,
     pub at: Point,
-    pub via: bool,
+    pub kind: FlashKind,
+}
+
+/// What a flash's aperture function (`.AperFunction`, 5.6.10) says it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlashKind {
+    /// The aperture states no function, as in a plain set.
+    Plain,
+    /// `ViaPad`.
+    Via,
+    /// `SMDPad` or `BGAPad`.
+    Smd,
+    /// Any other function.
+    Other,
+}
+
+impl FlashKind {
+    pub(crate) fn of(function: Option<&Fields>) -> FlashKind {
+        match function.and_then(|f| f.first()).map(String::as_str) {
+            None => FlashKind::Plain,
+            Some("ViaPad") => FlashKind::Via,
+            Some("SMDPad" | "BGAPad") => FlashKind::Smd,
+            Some(_) => FlashKind::Other,
+        }
+    }
 }
 
 /// A flash of a rectangle aperture: its center, its sides along its own x and y (mm), and how
@@ -1303,10 +1327,7 @@ impl Reader {
         let bare = (owner.is_none() && self.dark && self.frames.is_empty()).then(|| BareFlash {
             object: self.objects.len(),
             at,
-            via: function
-                .as_ref()
-                .and_then(|f| f.first())
-                .is_some_and(|f| f == "ViaPad"),
+            kind: FlashKind::of(function.as_ref()),
         });
         let pad = match owner {
             Some(refdes) if self.dark && self.frames.is_empty() => Some(PadFlash {

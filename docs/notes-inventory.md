@@ -402,7 +402,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/component.rs:220` | part(s) whose .CRot is not a decimal, placed at 0 degrees: {} |
 | `crates/gerber/src/component.rs:229` | part(s) whose .CHgt is not a height above 0 and up to {MAX_HEIGHT} mm, read  without a height: {} |
 | `crates/gerber/src/component.rs:239` | {} part(s) have their height from .CHgt, used as the height of a part's  standard body, when it gets one |
-| `crates/gerber/src/component.rs:283` | part(s) whose pads on their copper layer are not all flashed SMD or BGA pads  that can be taken whole (a through-hole pad, a pad drawn as a region or a draw,  a pad with a hole, a pad a later clear object touches): all their pads stay  plain copper, so they get no standard body: {} |
+| `crates/gerber/src/component.rs:283` | part(s) whose pads on their copper layer cannot all be taken whole (a pad drawn  as a region or a draw, a pad with a hole in its shape, a pad a later clear  object touches, a through-hole pad without flashed lands at its drilled hole on  both outer layers): their surface pads stay plain copper and their through-hole  pads belong to no part, so they get no standard body: {} |
 | `crates/gerber/src/component.rs:295` | more than {MAX_PAD_CHECKS} pad-against-clear-object checks on copper layer  file(s) {}: none of their pads became a part's own pad, so their parts get no  standard body |
 | `crates/gerber/src/drill.rs:391` | a tool comes before the unit |
 | `crates/gerber/src/layer.rs:1042` | arcs come before any G75; they were read as multi-quadrant arcs |

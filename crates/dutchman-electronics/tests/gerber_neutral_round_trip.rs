@@ -346,21 +346,21 @@ fn vias_keep_their_drill_and_span() {
             names.sort();
             names
         };
-        let recorded: [(Set, Point, f64, &[usize]); 8] = [
-            (ALL_FEATURES, at(120.0, -150.0), 0.4, &[0, 1]),
-            (ALL_FEATURES, at(130.0, -150.0), 0.2, &[0, 1]),
-            (ALL_FEATURES, at(125.0, -150.0), 0.4, &[1, 2]),
-            (VIA_FILL, at(110.0, -110.0), 0.3, &[]),
-            (VIA_FILL, at(120.0, -110.0), 0.3, &[]),
-            (VIA_FILL, at(130.0, -110.0), 0.3, &[]),
-            (VIA_FILL, at(110.0, -120.0), 0.3, &[]),
-            (VIA_FILL, at(120.0, -120.0), 0.3, &[0, 1]),
+        let recorded: [(Set, Point, f64, f64, &[usize]); 8] = [
+            (ALL_FEATURES, at(120.0, -150.0), 0.4, 0.8, &[0, 1]),
+            (ALL_FEATURES, at(130.0, -150.0), 0.2, 0.5, &[0, 1]),
+            (ALL_FEATURES, at(125.0, -150.0), 0.4, 0.8, &[1, 2]),
+            (VIA_FILL, at(110.0, -110.0), 0.3, 0.6, &[]),
+            (VIA_FILL, at(120.0, -110.0), 0.3, 0.6, &[]),
+            (VIA_FILL, at(130.0, -110.0), 0.3, 0.6, &[]),
+            (VIA_FILL, at(110.0, -120.0), 0.3, 0.6, &[]),
+            (VIA_FILL, at(120.0, -120.0), 0.3, 0.6, &[0, 1]),
         ];
-        for (set, place, size, span) in recorded {
-            // A drill file gives the hole and not the ring, which the copper layers draw.
+        for (set, place, size, ring, span) in recorded {
+            // The drill file gives the hole; the flashes on every layer it joins give the ring.
             let (diameter, drill, joined) = via_at(&trip(set, target).back, place);
             assert!(
-                near(diameter, size) && near(drill, size),
+                near(diameter, ring) && near(drill, size),
                 "{target:?} {place:?}: {diameter} {drill}"
             );
             assert_eq!(joined, names(span), "{target:?} {place:?}");
@@ -430,15 +430,16 @@ fn unplated_holes_and_slots_come_back() {
 }
 
 /// The plated holes that no pad of the set surrounds. KiCad and Circuit JSON each get one as a
-/// pad of the hole's own size, except a square one, which neither has a form for.
+/// pad of the hole's own size. Those with flashed lands are through-hole pads or vias, so none
+/// is left that a writer must name as lost.
 #[test]
 fn each_plated_hole_without_a_pad_is_kept_or_named() {
     for target in BOTH {
         for (set, kicad, circuit) in [
-            // 59 round holes, two slots, and a square hole.
-            (ALTIUM, 1, 1),
-            // The three 0.8 mm component holes.
+            // 51 vias, and eight round holes, two slots, and a square one with lands.
+            (ALTIUM, 0, 0),
             (ALL_FEATURES, 0, 0),
+            // The three slots set off from their pads' copper.
             (SLOTS, 0, 0),
             (VIA_FILL, 0, 0),
         ] {

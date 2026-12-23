@@ -1785,8 +1785,12 @@ fn overlays_with_system_fonts_and_budget(
                                 if !in_span(*span, layer) {
                                     continue;
                                 }
-                                // A fabrication set's copper comes from its layer images only.
-                                if *takes && !fabrication && lost_end.is_none() {
+                                // A fabrication set's copper comes from its layer images,
+                                // which give up a via's lands when its ring is its own.
+                                if *takes
+                                    && (!fabrication || diameter > drill)
+                                    && lost_end.is_none()
+                                {
                                     pile.polygons.push(ring.clone());
                                 }
                                 drills.polygons.extend(copper_hole.clone());
@@ -1813,7 +1817,7 @@ fn overlays_with_system_fonts_and_budget(
                                 {
                                     pile.polygons.extend(copper_hole.clone());
                                 }
-                                if !fabrication {
+                                if !fabrication || diameter > drill {
                                     f.masked.polygons.push(ring.clone());
                                 }
                                 f.via_drill.polygons.extend(hole.clone());

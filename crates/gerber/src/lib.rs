@@ -34,15 +34,21 @@
 //! pads on the copper layer its component layer names, the flashes there with a `.P` attribute
 //! naming it, become pads it owns ([`board_model::CopperItem::PolygonPad`]) instead of plain
 //! copper, so the package can recognize its package; the copper drawn is the same. A part gets
-//! all its pads on that layer or none: one through-hole pad, a pad drawn as a region, or a pad a
-//! clear object touches keeps all of them plain copper, with a note. A set without component
-//! layers reads as before.
+//! all its pads or none: a pad drawn as a region, a pad a clear object touches, or a through-hole
+//! pad whose lands are not found leaves the part without pads of its own, with a note.
+//!
+//! A plated through hole with a flashed land at its center on both outer layers is one
+//! through-hole pad with the shape of each face (see `lands.rs`). A via (a `ViaDrill` tool, a
+//! `ViaPad` flash, or a plain round land the mask does not open) takes the diameter of its lands
+//! when every copper layer it spans flashes the same circle. Lands on planes, drawn lands and
+//! lands set off from their hole stay plain copper.
 
 mod aperture;
 mod assemble;
 mod component;
 mod drill;
 mod job;
+mod lands;
 mod layer;
 mod shape;
 

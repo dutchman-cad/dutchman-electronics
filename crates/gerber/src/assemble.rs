@@ -12,6 +12,7 @@ use board_model::{
 use crate::component;
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
+use crate::lands;
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
 use crate::shape::{self, Area, Bounds};
 use crate::SetFile;
@@ -757,6 +758,60 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let mut bare_pads = 0usize;
     let mut bare_over: Vec<String> = Vec::new();
 
+    // The holes, before the copper: a hole with flashed lands takes them from the copper, as a
+    // through-hole pad or a via's ring. Their notes follow the copper's.
+    let mut hole_notes = Notes::default();
+    holes(
+        &mut board,
+        &drills,
+        &x2_drills,
+        job.map(|(_, j)| j),
+        &copper_index,
+        count,
+        drills_layer,
+        &mut hole_notes,
+    );
+    let mut drilled_items = std::mem::take(&mut board.copper);
+    let mut layer_lands: BTreeMap<u32, Vec<lands::Land<'_>>> = BTreeMap::new();
+    let mut lands_over: Vec<String> = Vec::new();
+    for (role, name, file) in by_role.values() {
+        // A plane takes no lands: its copper stays as its file draws it.
+        let Role::Copper {
+            number,
+            plane: false,
+        } = role
+        else {
+            continue;
+        };
+        if is_negative(role, name, file) {
+            continue;
+        }
+        match lands::lands(file) {
+            Some(found) => {
+                layer_lands.insert(*number, found);
+            }
+            None => lands_over.push(name.to_string()),
+        }
+    }
+    let mut openings = top_openings.clone();
+    openings.extend(bottom_openings.iter().cloned());
+    // Excellon rounds to its own step: a hole and its lands may be two steps apart.
+    let tolerance = drills
+        .iter()
+        .filter_map(|(_, d)| d.resolution)
+        .fold(UNSTATED_STEP, f64::max)
+        * 2.0;
+    let joined = lands::Join {
+        lands: &layer_lands,
+        openings: component::Exposure::new(&openings, Vec::new()),
+        copper_index: &copper_index,
+        count,
+        drills_layer,
+        tolerance,
+    }
+    .join(&mut drilled_items);
+    let none_taken = BTreeSet::new();
+
     for (key, (role, name, file)) in &by_role {
         let negative = is_negative(role, name, file);
         // What the layer has where the image is dark: copper, legend ink, or (for the mask)
@@ -772,6 +827,11 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         // parts; without component layers, those whose `.P` names a part on an outer layer; and
         // the flashes without a `.P` that a mask opening lies over.
         let mut pads: BTreeMap<usize, CopperItem> = BTreeMap::new();
+        let through = match role {
+            Role::Copper { number, .. } => joined.taken.get(number),
+            _ => None,
+        }
+        .unwrap_or(&none_taken);
         if let (Role::Copper { number, .. }, true) = (role, want_image) {
             if let Some(&layer) = copper_index.get(number) {
                 let side = match *number {
@@ -789,7 +849,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     None
                 };
                 if let Some(parts) = parts {
-                    let taken = component::pads(file, layer, parts);
+                    let taken = component::pads(file, layer, parts, through);
                     refused_pads.extend(taken.refused);
                     if taken.over_limit {
                         pad_checks_over.push(name.to_string());
@@ -837,14 +897,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             }
         }
         let rest: Vec<Object>;
-        let objects = if pads.is_empty() {
+        let objects = if pads.is_empty() && through.is_empty() {
             file.objects.as_slice()
         } else {
             rest = file
                 .objects
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| !pads.contains_key(i))
+                .filter(|(i, _)| !pads.contains_key(i) && !through.contains(i))
                 .map(|(_, o)| o.clone())
                 .collect();
             rest.as_slice()
@@ -931,6 +991,50 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     }
 
     component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
+    // A through-hole pad keeps its part only when the part keeps all its pads, and, with
+    // component layers, when one of them lists the part.
+    let refused: BTreeSet<&str> = refused_pads.iter().map(String::as_str).collect();
+    let listed_parts: BTreeSet<&str> = owners.values().flatten().map(String::as_str).collect();
+    for item in &mut drilled_items {
+        let CopperItem::PolygonPad {
+            at, shapes, owner, ..
+        } = item
+        else {
+            continue;
+        };
+        let Some(part) = owner.as_deref() else {
+            continue;
+        };
+        if refused.contains(part) || (has_component_layers && !listed_parts.contains(part)) {
+            *owner = None;
+        } else if !has_component_layers && !shapes.is_empty() {
+            let here = Bounds { min: *at, max: *at };
+            made.entry(part.to_string())
+                .and_modify(|(_, b)| *b = b.join(here))
+                .or_insert((Side::Top, here));
+        }
+    }
+    if !lands_over.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "more than {} checks of flashes against clear objects on copper layer file(s) \
+                 {}: finding the lands of holes there was omitted, and they stay plain copper",
+                component::MAX_PAD_CHECKS,
+                names(&lands_over)
+            ),
+        );
+    }
+    if joined.over_limit {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "more than {} checks for the lands of holes: finding through-hole pads and via \
+                 rings for the remaining holes was omitted, and their lands stay plain copper",
+                component::MAX_PAD_CHECKS
+            ),
+        );
+    }
     if bare_pads > 0 {
         notes.add(
             Severity::Info,
@@ -965,16 +1069,10 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         board.components.extend(parts);
     }
 
-    holes(
-        &mut board,
-        &drills,
-        &x2_drills,
-        job.map(|(_, j)| j),
-        &copper_index,
-        count,
-        drills_layer,
-        &mut notes,
-    );
+    for note in hole_notes.0 {
+        notes.add(note.severity, note.message);
+    }
+    board.copper.append(&mut drilled_items);
 
     let mut net_checks = 0usize;
     let mut net_limit = false;

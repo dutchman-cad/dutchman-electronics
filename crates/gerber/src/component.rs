@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use board_model::{CopperItem, Placement, Point, Severity, Side};
 
 use crate::assemble::Notes;
-use crate::layer::{LayerFile, Object, PadFlash};
+use crate::layer::{FlashKind, LayerFile, Object, PadFlash};
 use crate::shape::{Area, Bounds, FlattenedArea};
 
 /// The most names a note lists.
@@ -280,10 +280,11 @@ pub(crate) fn pad_notes(refused: &[String], over_limit: &[String], notes: &mut N
         notes.add(
             Severity::Info,
             format!(
-                "part(s) whose pads on their copper layer are not all flashed SMD or BGA pads \
-                 that can be taken whole (a through-hole pad, a pad drawn as a region or a draw, \
-                 a pad with a hole, a pad a later clear object touches): all their pads stay \
-                 plain copper, so they get no standard body: {}",
+                "part(s) whose pads on their copper layer cannot all be taken whole (a pad drawn \
+                 as a region or a draw, a pad with a hole in its shape, a pad a later clear \
+                 object touches, a through-hole pad without flashed lands at its drilled hole on \
+                 both outer layers): their surface pads stay plain copper and their through-hole \
+                 pads belong to no part, so they get no standard body: {}",
                 listed(refused)
             ),
         );
@@ -307,8 +308,14 @@ pub(crate) fn pad_notes(refused: &[String], over_limit: &[String], notes: &mut N
 /// holes, and that no clear object after it can touch. Otherwise all of them stay in the layer's
 /// copper, so a part never gets some of its pads and then the body of another package: a
 /// through-hole pad (`ComponentPad`) has its hole in the drill files, and without it it would
-/// look like an SMD pad.
-pub(crate) fn pads(file: &LayerFile, layer: usize, owners: &BTreeSet<String>) -> Taken {
+/// look like an SMD pad. The objects in `through` already are through-hole pads
+/// ([`crate::lands`]): they are neither taken again nor a reason to refuse their part.
+pub(crate) fn pads(
+    file: &LayerFile,
+    layer: usize,
+    owners: &BTreeSet<String>,
+    through: &BTreeSet<usize>,
+) -> Taken {
     let mut taken = Taken::default();
     let mut refused: BTreeSet<&str> = file
         .other_pads
@@ -317,7 +324,7 @@ pub(crate) fn pads(file: &LayerFile, layer: usize, owners: &BTreeSet<String>) ->
         .filter(|n| owners.contains(*n))
         .collect();
     let mut by_part: BTreeMap<&str, Vec<&PadFlash>> = BTreeMap::new();
-    for p in &file.pads {
+    for p in file.pads.iter().filter(|p| !through.contains(&p.object)) {
         if owners.contains(&*p.refdes) && !refused.contains(&*p.refdes) {
             by_part.entry(&p.refdes).or_default().push(p);
         }
@@ -431,7 +438,7 @@ impl Exposure {
     }
 
     /// Whether an opening lies over `at`; `None` once `checks` passes [`MAX_PAD_CHECKS`].
-    fn open(&self, at: Point, checks: &mut usize) -> Option<bool> {
+    pub(crate) fn open(&self, at: Point, checks: &mut usize) -> Option<bool> {
         let end = self.openings.partition_point(|(b, _)| b.min.x <= at.x);
         for ((b, area), reach) in self.openings.iter().zip(&self.reach).take(end).rev() {
             if *reach < at.x {
@@ -491,7 +498,7 @@ pub(crate) fn exposed(
         return None;
     }
     let mut checks = 0usize;
-    for flash in file.flashes.iter().filter(|f| !f.via) {
+    for flash in file.flashes.iter().filter(|f| f.kind != FlashKind::Via) {
         let Some(object) = file.objects.get(flash.object) else {
             continue;
         };
@@ -585,7 +592,7 @@ mod tests {
             "{HEAD}D10*\n%TO.P,U9,1*%\n{flashes}%TD*%\n%LPC*%\n{clear}M02*\n"
         ));
         let owners: BTreeSet<String> = ["U9".to_string()].into();
-        let taken = pads(&f, 0, &owners);
+        let taken = pads(&f, 0, &owners, &BTreeSet::new());
         assert!(taken.over_limit && taken.pads.is_empty() && taken.refused.is_empty());
         let mut notes = Notes::default();
         pad_notes(&[], &["F_Cu.gtl".to_string()], &mut notes);
@@ -598,7 +605,7 @@ mod tests {
         let f = layer(&format!(
             "{HEAD}D10*\n%TO.P,U9,1*%\n{flashes}%TD*%\n%LPC*%\n{clear}M02*\n"
         ));
-        let taken = pads(&f, 0, &owners);
+        let taken = pads(&f, 0, &owners, &BTreeSet::new());
         assert!(!taken.over_limit);
         assert_eq!(taken.pads.len(), n - 100);
     }
@@ -617,7 +624,7 @@ mod tests {
              %TO.P,R5,1*%\nX0Y40000000D03*\n%TD*%\n%LPC*%\nX2000000Y30500000D03*\nM02*\n"
         ));
         let owners: BTreeSet<String> = ["R1", "R2", "R3", "R4"].map(String::from).into();
-        let taken = pads(&f, 0, &owners);
+        let taken = pads(&f, 0, &owners, &BTreeSet::new());
         let owned: Vec<String> = taken
             .pads
             .values()
@@ -635,7 +642,7 @@ mod tests {
         let mut notes = Notes::default();
         pad_notes(&taken.refused, &[], &mut notes);
         assert!(notes.list().iter().any(|n| n.severity == Severity::Info
-            && n.message.contains("all their pads stay plain copper")
+            && n.message.contains("their surface pads stay plain copper")
             && n.message.ends_with(": R2, R3, and R4")));
     }
 

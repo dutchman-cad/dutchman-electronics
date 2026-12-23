@@ -16,10 +16,11 @@ so much of what a design file holds is not there to be kept.
 | Thickness | Only the job file | The thickness, or none. Without a job file our reader places the copper as in a board of 1.6 mm |
 | Copper | One file for each layer | A filled shape for each flash, stroke, and region. A track is a stroke like any other, so it is not a track anymore |
 | Holes | Excellon drill files | Place, size, plating, and the layers a hole joins |
-| Vias | Only when a drill tool says so, or when a hole stops inside the board | Place, drill, and span. The ring is a filled shape of the copper layer, so the via is as wide as its drill |
+| Vias | When a drill tool or a flash says so, when a plain round land is not opened by the mask, or when a hole stops inside the board | Place, drill, and span. The via is as wide as its lands when every layer it joins flashes the same circle; otherwise the lands are filled shapes and it is as wide as its drill |
 | Net names | Only when the file has net attributes | A net on shapes, pads, and holes |
 | Parts | Only when the set has component layers | Designator, footprint name, value, place, turn, and side |
-| Pads of parts | Only when the copper names the part and the pad, and every pad of that part on the layer is a surface pad | Pads with their number and outline. All others stay filled shapes |
+| Through-hole pads | Flashes on both outer layers at a plated through hole | Pads with the shape of each face |
+| Pads of parts | Only when the copper names the part and the pad, and every pad of that part is a flash that can be taken whole | Pads with their number and outline. All others stay filled shapes |
 | Silkscreen and solder mask | One file for each side | Filled shapes |
 | Texts, zones, variants, and design rules | Never. Texts and zones are only drawn | Nothing |
 | Via filling, capping, plugging, and covering | Not in our sets | A note |
@@ -33,7 +34,7 @@ so much of what a design file holds is not there to be kept.
 | Copper shapes | Kept on every layer. Holes join the edge through zero-width bridges. Our KiCad reader does not read the net back | Kept on every layer, with exact holes and the net |
 | Vias | Through, blind, and buried | The same |
 | Unplated round holes and slots | Each is a pad of the hole's own size, without copper | Each is a `pcb_hole`, which our reader gives back as a cutout |
-| Plated holes that no via and no pad takes | **Left out, with a note at each.** The copper around them is kept | Each is a plated hole with a pad of the hole's own size, with a note. The copper around them is kept. **A square one is left out, with a note** |
+| Plated holes that no via and no pad takes | Each is a pad of the hole's own size, without a ring. **A square one is left out, with a note** | Each is a plated hole with a pad of the hole's own size, with a note. The copper around them is kept. **A square one is left out, with a note** |
 | Surface pads of parts | Kept with number, net, and outline | Kept with number, net, and outline. The arcs of a drawn pad become chords, with a note |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
 | Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
@@ -42,21 +43,17 @@ so much of what a design file holds is not there to be kept.
 
 ## The plated holes
 
-A drill file gives a hole and its plating, not the pad around it. That pad is only a shape on a
-copper layer, and we do not guess which shape belongs to which hole. So the neutral document says
-that the hole has no copper of its own.
+A drill file gives a hole and its plating, not the pad around it. That pad is a shape on a
+copper layer. A flash centered on a plated through hole, on both outer layers, is its land, and
+the reader makes them one through-hole pad. For every other hole we do not guess which shape
+belongs to it, and the neutral document says that the hole has no copper of its own.
 
-In Circuit JSON a plated hole has a pad. We write one that is exactly as wide as the hole, so it is
-only the wall. That needs no guess about the shapes around it, and the hole is not missing from the
-board. A note at the pad's `padstack/layers` says so. A square hole has no form there and is left
-out.
+Both writers get such a hole as a pad that is exactly as wide as the hole, so it is only the
+wall. A square hole has no form in either and is left out, with a note.
 
-None of our KiCad boards has a plated hole without copper, so there the hole is left out, and a note
-names it.
-
-| Set | Plated holes without a pad |
+| Set | Plated holes without a pad or a via |
 |---|---|
-| `altium-all-features` | All 62: 59 round, two slots, and one square. Altium's drill files do not say which holes are vias |
-| `kicad-all-features` and `kicad-all-features-plain` | The three 0.8 mm component holes |
-| `kicad-oval-drills`, with drilled or routed slots | The eight plated slots |
+| `altium-all-features` | None: 51 vias and 11 through-hole pads |
+| `kicad-all-features` and `kicad-all-features-plain` | None |
+| `kicad-oval-drills`, with drilled or routed slots | The three slots whose pads' copper is set off from the hole |
 | `k10-via-fill` | None |

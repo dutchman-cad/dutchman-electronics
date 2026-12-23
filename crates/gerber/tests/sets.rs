@@ -5,8 +5,11 @@
 use std::path::Path;
 
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 
-use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity, Side};
+use board_model::{
+    Contour, CopperItem, Hole, LayerKind, Point, ReadOutcome, Segment, Severity, Side,
+};
 use gerber::{read_set, SetFile};
 
 fn folder(name: &str) -> Vec<SetFile> {
@@ -104,7 +107,8 @@ fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> 
     found
 }
 
-/// The holes of the set's drill pads: (center, hole, plated).
+/// The holes of the set's pads, with or without lands, but the round plated ones ([`vias`]
+/// counts those): (center, hole, plated).
 fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
     out.board
         .copper
@@ -114,9 +118,8 @@ fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
                 at,
                 hole: Some(hole),
                 plated,
-                shapes,
                 ..
-            } if shapes.is_empty() && !(*plated && hole.is_round()) => Some((*at, *hole, *plated)),
+            } if !(*plated && hole.is_round()) => Some((*at, *hole, *plated)),
             _ => None,
         })
         .collect()
@@ -522,9 +525,9 @@ fn kicad_component_layers_place_every_part() {
         Severity::Info,
         ".CMnt on 7 part(s) was omitted"
     ));
-    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: R1's and R3's on L1
-    // (index 0) and R2's on L4 (index 3). U1 has 8 SMD pads and a through-hole pad 9, so all
-    // its pads stay plain copper, as do the through-hole pads of J1 and U4.
+    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: U1's 8, R1's and R3's on
+    // L1 (index 0) and R2's on L4 (index 3). So are the through-hole pads of J1, U1 (pad 9),
+    // and U4, on the layer of all copper (index 4).
     let pads = owned_pads(&out);
     let count = |who: &str, layer: usize| {
         pads.iter()
@@ -538,14 +541,11 @@ fn kicad_component_layers_place_every_part() {
             count("R3", 0),
             count("R2", 3)
         ),
-        (0, 2, 2, 2)
+        (8, 2, 2, 2)
     );
-    assert_eq!(pads.len(), 6);
-    assert!(has_note(
-        &out,
-        Severity::Info,
-        "all their pads stay plain copper, so they get no standard body: J1, U1, and U4"
-    ));
+    assert_eq!((count("J1", 4), count("U1", 4), count("U4", 4)), (1, 1, 1));
+    assert_eq!(pads.len(), 17);
+    assert!(!has_note(&out, Severity::Info, "get no standard body"));
     assert!(pads
         .iter()
         .any(|(o, _, at)| o == "R2" && (at.x - 135.0).abs() < 1e-9 && (at.y + 158.8).abs() < 1e-9));
@@ -630,6 +630,7 @@ fn bare_pads(out: &ReadOutcome) -> Vec<((f64, f64), Option<String>)> {
                 net,
                 shapes,
                 owner: None,
+                hole: None,
                 ..
             } if !shapes.is_empty() => Some(((at.x, at.y), net.clone())),
             _ => None,
@@ -672,7 +673,154 @@ fn a_drilled_flash_is_no_smd_pad() {
     let out = read_files("hand", "b.gtl", hand_set(Some("X2.0Y8.0\n")));
     let places: Vec<_> = bare_pads(&out).iter().map(|p| p.0).collect();
     assert_eq!(places, [(2.0, 2.0), (8.0, 2.0)]);
+    // It is the land of a through-hole pad.
+    assert!(out.board.copper.iter().any(|c| matches!(
+        c,
+        CopperItem::PolygonPad { at, hole: Some(_), shapes, .. }
+            if (at.x, at.y) == (2.0, 8.0) && shapes.len() == 1
+    )));
     assert!(has_note(&out, Severity::Info, "2 net(s), named Net-1"));
+}
+
+/// The area a closed contour of lines and arcs encloses.
+fn area(contour: &Contour) -> f64 {
+    let mut twice = 0.0;
+    for segment in &contour.segments {
+        match *segment {
+            Segment::Line { from, to } => twice += from.x * to.y - to.x * from.y,
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                clockwise,
+                ..
+            } => {
+                let sweep = segment.sweep_deg().unwrap_or(360.0).abs().to_radians();
+                let sweep = if clockwise { -sweep } else { sweep };
+                let a = start_deg.to_radians();
+                let b = a + sweep;
+                twice += center.x * radius * (b.sin() - a.sin())
+                    - center.y * radius * (b.cos() - a.cos())
+                    + radius * radius * sweep;
+            }
+        }
+    }
+    (twice / 2.0).abs()
+}
+
+/// Original hand-written CC0 geometry, in mm: five plated holes of 0.4 along y = 2. At x = 2
+/// J1's pad, square on top and round below; at 6 a `ViaPad`; at 10 a plain round land the mask
+/// opens; at 14 one it does not; at 18 a drawn square. No two lands overlap.
+fn lands_set() -> Vec<SetFile> {
+    let file = |name: &str, body: String| SetFile {
+        name: name.into(),
+        bytes: body.into_bytes(),
+    };
+    let copper = |first: &str| {
+        format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%TA.AperFunction,ComponentPad*%\n%ADD10{first}*%\n%TD*%\n\
+             %TA.AperFunction,ViaPad*%\n%ADD11C,1*%\n%TD*%\n%ADD12C,1.6*%\nG01*\nD10*\n\
+             %TO.P,J1,1*%\n%TO.N,A*%\nX2000000Y2000000D03*\n%TD*%\nD11*\nX6000000Y2000000D03*\n\
+             D12*\nX10000000Y2000000D03*\nX14000000Y2000000D03*\nG36*\nX17000000Y1000000D02*\n\
+             X19000000Y1000000D01*\nX19000000Y3000000D01*\nX17000000Y3000000D01*\n\
+             X17000000Y1000000D01*\nG37*\nM02*\n"
+        )
+    };
+    let mask = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,2.2*%\nD10*\nX2000000Y2000000D03*\n\
+                X10000000Y2000000D03*\nM02*\n";
+    vec![
+        file("b.gtl", copper("R,2X2")),
+        file("b.gbl", copper("C,1.8")),
+        file("b.gts", mask.into()),
+        file("b.gbs", mask.into()),
+        file(
+            "b-PTH.drl",
+            "M48\nMETRIC\nT1C0.4\n%\nT1\nX2.0Y2.0\nX6.0Y2.0\nX10.0Y2.0\nX14.0Y2.0\n\
+             X18.0Y2.0\nM30\n"
+                .into(),
+        ),
+    ]
+}
+
+#[test]
+fn flashed_lands_make_through_hole_pads_and_via_rings_and_draw_nothing_twice() {
+    let out = read_files("hand", "b.gtl", lands_set());
+    let pads: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                bottom,
+                owner,
+                number,
+                net,
+                hole: Some(_),
+                ..
+            } => Some((at.x, shapes, bottom, owner, number, net)),
+            _ => None,
+        })
+        .collect();
+    let places: Vec<_> = pads.iter().map(|p| (p.0, p.1.len())).collect();
+    assert_eq!(places, [(2.0, 1), (10.0, 1), (18.0, 0)]);
+    let (_, shapes, bottom, owner, number, net) = pads[0];
+    assert_eq!(
+        (owner.as_deref(), number.as_deref(), net.as_deref()),
+        (Some("J1"), Some("1"), Some("A"))
+    );
+    assert!((area(&shapes[0]) - 4.0).abs() < 1e-6);
+    let back = bottom.as_ref().map(|s| area(&s[0])).unwrap_or_default();
+    assert!((back - PI * 0.81).abs() < 1e-6, "{back}");
+    assert!(pads[1].2.is_none());
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                ..
+            } => Some((at.x, *diameter, *drill)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vias, [(6.0, 1.0, 0.4), (14.0, 1.6, 0.4)]);
+    assert!(out.board.components.iter().any(|c| c.designator == "J1"));
+
+    // Each layer's copper is the area its file draws: the regions, the pads' faces, and the
+    // vias' rings, none of them overlapping.
+    let vias_area: f64 = vias.iter().map(|v| PI * v.1 * v.1 / 4.0).sum();
+    for (layer, face) in [(0, false), (1, true)] {
+        let mut total = vias_area;
+        for item in &out.board.copper {
+            match item {
+                CopperItem::Region {
+                    layer: l,
+                    contour,
+                    holes,
+                    ..
+                } if *l == layer => {
+                    total += area(contour) - holes.iter().map(area).sum::<f64>();
+                }
+                CopperItem::PolygonPad { shapes, bottom, .. } => {
+                    let shapes = match bottom {
+                        Some(b) if face => b,
+                        _ => shapes,
+                    };
+                    total += shapes.iter().map(area).sum::<f64>();
+                }
+                _ => {}
+            }
+        }
+        let first = if face { PI * 0.81 } else { 4.0 };
+        // The land at x = 2, the ViaPad, two 1.6 lands, and the drawn square.
+        let drawn = first + PI * 0.25 + 2.0 * PI * 0.64 + 4.0;
+        assert!((total - drawn).abs() < 1e-3, "{layer}: {total} {drawn}");
+    }
 }
 
 #[test]
@@ -867,7 +1015,7 @@ fn an_outer_and_an_embedded_component_layer_on_one_side() {
         "k10-all-features-in2-pos.gbr: its parts sit on the top of copper layer L3, inside the \
          board (embedded components)"
     ));
-    assert_eq!(owned_pads(&out).len(), 6);
+    assert_eq!(owned_pads(&out).len(), 17);
 }
 
 #[test]
@@ -889,7 +1037,7 @@ fn a_clear_object_over_one_pad_leaves_the_part_without_pads() {
     assert!(has_note(
         &out,
         Severity::Info,
-        "so they get no standard body: J1, R1, U1, and U4"
+        "so they get no standard body: R1"
     ));
 }
 
@@ -1302,13 +1450,10 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
                 at,
                 hole: Some(hole),
                 plated,
-                shapes,
                 ..
             } = c
             {
-                if shapes.is_empty() {
-                    holes.push((*at, *hole, *plated));
-                }
+                holes.push((*at, *hole, *plated));
             }
         }
         holes.sort_by_key(|h| format!("{h:?}"));
@@ -1434,13 +1579,10 @@ fn drill_plating_from_kicad_pth_and_npth_names() {
                 at,
                 hole: Some(hole),
                 plated,
-                shapes,
                 ..
             } = c
             {
-                if shapes.is_empty() {
-                    holes.push((*at, *hole, *plated));
-                }
+                holes.push((*at, *hole, *plated));
             }
         }
         holes.sort_by_key(|h| format!("{h:?}"));
