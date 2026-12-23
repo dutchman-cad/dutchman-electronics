@@ -718,7 +718,8 @@ impl<'a> Writer<'a> {
         if self.loose.contains(path) {
             if let Some(side) = layer.strip_suffix(".CrtYd") {
                 layer = format!("{side}.Fab");
-                flattened(notes, path, LOOSE);
+                // Only the layer changes, so the note names that field and not the whole drawing.
+                flattened(notes, &format!("{path}/layer"), LOOSE);
             }
         }
         let width = graphic.stroke.as_ref().map(|s| s.width);

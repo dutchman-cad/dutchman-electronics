@@ -601,7 +601,10 @@ fn courtyard_lines_that_close_nothing_go_to_the_fabrication_layer() {
         assert_eq!((on("CrtYd"), on("Fab")), (4, 5), "{side}\n{text}");
         assert!(text.contains(&format!("\"{front}.Fab\" user)")));
         for id in ["east", "east_again", "north", "west", "south"] {
-            assert!(flattened(&encoded, &format!("components/r/graphics/{id}")));
+            assert!(flattened(
+                &encoded,
+                &format!("components/r/graphics/{id}/layer")
+            ));
         }
         assert!(!any_note(&encoded, "components/r/graphics/square"));
     }
