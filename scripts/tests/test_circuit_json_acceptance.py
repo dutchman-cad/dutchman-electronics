@@ -1674,6 +1674,32 @@ class DrawingTests(unittest.TestCase):
             found = check.compare(check.source_board(board), without, check.adapted_notes(notes))
             self.assertEqual(found['drawings']['result'], result, found)
 
+    def test_a_counted_note_on_a_field_excuses_that_field_only(self):
+        def text(number, group='Fab'):
+            return {'key': f'/texts/{number}', 'group': group, 'turn': 0.0, 'mirror': True}
+
+        turned = {'turn': 90.0, 'mirror': None, 'knockout': None, 'anchor': None}
+        plain = {**turned, 'turn': 0.0}
+
+        def result(count, *pairs):
+            notes = check.Notes([('target.feature_dropped', '/texts/0/mirror')], False,
+                                [(count, ['/texts/0/mirror'])])
+            notes.budget({f'/texts/{i}': 'Fab' for i in range(4)})
+            cell = check.Cell(len(pairs))
+            for own, read in pairs:
+                check.compare_look(cell, own, read, 'text', notes)
+            # It never excuses a text that is missing.
+            self.assertFalse(notes.spare('Fab'))
+            return len(cell.noted), len(cell.wrong)
+
+        three = [(text(i), plain) for i in range(3)]
+        self.assertEqual(result(3, *three), (3, 0))
+        self.assertEqual(result(2, *three), (2, 1))
+        # Neither another field of the same layer nor the same field of another layer.
+        self.assertEqual(result(4, (text(1), turned)), (1, 1))
+        self.assertEqual(result(4, (text(1, 'Other'), plain)), (0, 1))
+
+
 class UnseenLossTests(unittest.TestCase):
     """Faults that once came out right."""
 

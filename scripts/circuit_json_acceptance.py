@@ -626,7 +626,8 @@ def look_differences(text, read):
 
 def compare_look(cell, text, read, label, notes):
     for path, words in look_differences(text, read):
-        cell.differ(notes.on(text['key'], path), f'{label}: {words}')
+        cell.differ(notes.on(text['key'], path) or notes.spare((text.get('group'), path)),
+                    f'{label}: {words}')
 
 
 def placed_text(text, fonts):
@@ -1440,15 +1441,21 @@ class Notes:
 
     def budget(self, layers):
         """`layers` has the layer of each object by its path. A counted note excuses, beside the
-        objects it lists, as many of its layer as its count is above their number."""
+        objects it lists, as many of its layer as its count is above their number. One on a field
+        excuses the same difference of that many objects of the layer, and none that is missing."""
         self.spares = {}
         for count, paths in self.counted:
             layer = next((layers[p] for p in paths if p in layers), None)
+            if layer is None:
+                split = [p.rpartition('/') for p in paths]
+                layer = next(((layers[key], f'/{field}') for key, _, field in split
+                              if key in layers), None)
             if layer is not None:
                 self.spares[layer] = self.spares.get(layer, 0) + count - len(paths)
 
     def spare(self, layer):
-        """Whether a counted note still excuses one missing object of this layer, and uses it."""
+        """Whether a counted note still excuses one missing object of this layer, or one object
+        with this difference for a pair of a layer and a field, and uses it."""
         if self.spares.get(layer, 0) <= 0:
             return False
         self.spares[layer] -= 1
