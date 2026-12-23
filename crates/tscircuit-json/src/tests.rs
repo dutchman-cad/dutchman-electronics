@@ -1572,3 +1572,31 @@ fn a_trace_without_a_width_is_drawn_with_a_note() {
     let named = "trace segment(s) without a width that can be read: drawn 0.15 mm wide";
     assert_eq!(route.lost, [named, named]);
 }
+
+/// A panel may hold thousands of boards: each is found by its ID, not by comparing them all.
+#[test]
+fn the_boards_of_a_panel_are_found_by_their_id() {
+    let same = serde_json::json!({"type":"pcb_board","pcb_board_id":"b","width":10,"height":10,"num_layers":2});
+    let named = |id: &str| serde_json::json!({"type":"pcb_board","pcb_board_id":id,"width":20,"height":20,"num_layers":2});
+    let hole = |id: &str| serde_json::json!({"type":"pcb_hole","pcb_board_id":id,"x":0,"y":0,"hole_shape":"circle","hole_diameter":1});
+    let (last, nameless) = (named("c"), serde_json::json!({"type":"pcb_board"}));
+    assert_eq!(
+        board_ids(&[&same, &nameless, &same, &last]),
+        BTreeMap::from([("b", 0), ("c", 3)])
+    );
+    let bytes = serde_json::to_vec(&[
+        same.clone(),
+        same.clone(),
+        last.clone(),
+        hole("b"),
+        hole("c"),
+        hole("c"),
+    ])
+    .unwrap();
+    for (board, holes) in [("1", 1), ("2", 0), ("3", 2)] {
+        let o = CircuitJson.read_board(&bytes, Some(board)).unwrap();
+        assert_eq!(o.board.outline.cutouts.len(), holes, "{board}");
+        // A twin of the chosen board, equal in every field, is not read with it.
+        assert!(!has_note(&o, "more board(s)"), "{:?}", o.notes);
+    }
+}

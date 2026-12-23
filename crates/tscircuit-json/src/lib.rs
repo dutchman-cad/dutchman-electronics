@@ -227,6 +227,18 @@ fn parse(bytes: &[u8]) -> Result<Vec<Value>, ReadError> {
     Ok(elements)
 }
 
+/// The place of each board by its ID, so that an element finds its board without a search
+/// through all of them. The first board of an ID has it.
+fn board_ids<'a>(boards: &[&'a Value]) -> BTreeMap<&'a str, usize> {
+    let mut ids = BTreeMap::new();
+    for (i, board) in boards.iter().enumerate() {
+        if let Some(id) = text(board, "pcb_board_id") {
+            ids.entry(id).or_insert(i);
+        }
+    }
+    ids
+}
+
 // Membership comes from our CC0 panel export: board and hole subcircuit_id values match.
 // Nested subcircuits follow source_group.parent_subcircuit_id. Linked geometry may inherit
 // membership from its pcb_component_id.
@@ -276,11 +288,10 @@ fn board_elements<'a>(
         .filter(|e| text(e, "type") == Some("pcb_component"))
         .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "subcircuit_id")?)))
         .collect();
+    let ids = board_ids(&boards);
     let owner = |e: &Value| {
         if let Some(id) = text(e, "pcb_board_id") {
-            return boards
-                .iter()
-                .position(|b| text(b, "pcb_board_id") == Some(id));
+            return ids.get(id).copied();
         }
         let mut sub = text(e, "subcircuit_id")
             .or_else(|| text(e, "pcb_component_id").and_then(|id| components.get(id).copied()));
@@ -301,7 +312,7 @@ fn board_elements<'a>(
         .filter(|e| {
             let kind = text(e, "type").unwrap_or("");
             if kind == "pcb_board" {
-                return *e == *chosen;
+                return std::ptr::eq(*e, *chosen);
             }
             if kind == "pcb_panel" {
                 return false;
