@@ -111,11 +111,11 @@ fn a_saved_board_keeps_each_sheet_through_the_neutral_document() {
 #[test]
 fn sublayers_read_back_with_the_height_of_each() {
     let bytes = written(&[
-        json!({"id":"d1","thickness":0.11,"material":"MatA","dielectric_constant":4.1,
+        json!({"id":"sheet1","thickness":0.11,"material":"MatA","dielectric_constant":4.1,
             "loss_tangent":0.011}),
-        json!({"id":"d2","thickness":0.13,"material":"MatB","dielectric_constant":3.3,
+        json!({"id":"sheet2","thickness":0.13,"material":"MatB","dielectric_constant":3.3,
             "loss_tangent":0.013}),
-        json!({"id":"d3","thickness":0.17,"material":"MatC","dielectric_constant":3.7,
+        json!({"id":"sheet3","thickness":0.17,"material":"MatC","dielectric_constant":3.7,
             "loss_tangent":0.017}),
     ]);
     let text = String::from_utf8(bytes.clone()).unwrap();

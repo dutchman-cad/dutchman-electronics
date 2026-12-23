@@ -2124,8 +2124,25 @@ def compare_paste(source, elements, notes):
     """The paste of each pad whose paste the source knows."""
     written = [{'layer': e['layer'], 'shape': written_paste(e)} for e in elements
                if e['type'] == 'pcb_solder_paste']
-    wanted = [p for p in source if p['shape'] is not None]
     cell = Cell(len(source))
+    wanted = []
+    for paste in (p for p in source if p['shape'] is not None):
+        # A pad whose copper lies in pieces may have one element for each of them. They come first,
+        # so that the piece in its middle is not taken for the whole pad.
+        if (isinstance(paste['shape'], list) and paste['known']
+                and not notes.left_out(paste['key'], '/paste')):
+            x0, y0, x1, y1 = bounds(paste['shape'])
+            pieces = []
+            for e in written:
+                a0, b0, a1, b1 = bounds(drawing(e['shape']))
+                if (e['layer'] == paste['layer']
+                        and min(a0 - x0, b0 - y0, x1 - a1, y1 - b1) >= -TOLERANCE - CHORDS):
+                    pieces.append(e)
+            whole = [c for e in pieces for c in drawing(e['shape'])]
+            if len(pieces) > 1 and same_shape(paste['shape'], whole):
+                written = [e for e in written if not any(e is piece for piece in pieces)]
+                continue
+        wanted.append(paste)
     pairs, missing, extra = pair(wanted, written, lambda p: center(p['shape']), TOLERANCE,
                                  lambda a, b: 2 * (a['layer'] == b['layer'])
                                  + same_shape(a['shape'], b['shape']))
@@ -2140,19 +2157,6 @@ def compare_paste(source, elements, notes):
         elif notes.left_out(a['key'], '/paste'):
             cell.wrong.append(f'{label} is there, but a note says that it is left out')
     for paste in missing:
-        # A pad whose copper lies in pieces may have one element for each of them.
-        if isinstance(paste['shape'], list) and paste['known']:
-            x0, y0, x1, y1 = bounds(paste['shape'])
-            pieces = []
-            for e in extra:
-                a0, b0, a1, b1 = bounds(drawing(e['shape']))
-                if (e['layer'] == paste['layer']
-                        and min(a0 - x0, b0 - y0, x1 - a1, y1 - b1) >= -TOLERANCE - CHORDS):
-                    pieces.append(e)
-            whole = [c for e in pieces for c in drawing(e['shape'])]
-            if pieces and same_shape(paste['shape'], whole):
-                extra = [e for e in extra if not any(e is piece for piece in pieces)]
-                continue
         # Without its copper, the pad has nothing to put paste on.
         own = (f'/padstack/layers/{paste["id"]}',) if paste['id'] else ()
         cell.differ(notes.left_out(paste['key'], '', '/paste', *own),

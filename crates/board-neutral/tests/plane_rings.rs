@@ -203,7 +203,8 @@ fn circuit_json_lists_a_plane_only_where_it_joins_the_hole() {
                 .iter()
                 .any(|p| p.ends_with("/padstack/layers"))
     });
-    assert_eq!(noted.count(), 5);
+    // Every listed ring lies inside the copper of its own net, so listing it adds no copper.
+    assert_eq!(noted.count(), 0);
 }
 
 /// `four-layer` has two inner signal layers, and `small-board` only the two faces.

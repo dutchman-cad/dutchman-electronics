@@ -54,7 +54,7 @@ pub(super) fn write(
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
-        writer.copper_region(&format!("{path}/copper_regions/{id}"), region)?;
+        writer.copper_region(&format!("{path}/copper_regions/{id}"), region, false)?;
     }
     for (id, zone) in &board.zones {
         writer.check()?;
@@ -194,7 +194,12 @@ impl Writer<'_> {
         }
     }
 
-    fn copper_region(&mut self, path: &str, copper: &CopperRegion) -> Result<(), Refusal> {
+    fn copper_region(
+        &mut self,
+        path: &str,
+        copper: &CopperRegion,
+        of_zone: bool,
+    ) -> Result<(), Refusal> {
         let Some(layer) = self.layers.get(&copper.layer).cloned() else {
             self.dropped(path, self.no_layer(&copper.layer));
             return Ok(());
@@ -246,8 +251,9 @@ impl Writer<'_> {
         if !written {
             return Ok(());
         }
-        // A filled graphic with no net says exactly that it is unconnected.
-        if net.is_empty() && copper.net != NetRef::Unconnected {
+        // A filled graphic with no net says exactly that it is unconnected. The saved copper of a
+        // zone has the net of its zone, which has a note of its own.
+        if net.is_empty() && copper.net != NetRef::Unconnected && !of_zone {
             self.dropped(&format!("{path}/net"), UNKNOWN);
         }
         self.metadata(
@@ -449,7 +455,7 @@ impl Writer<'_> {
                 layer: id.clone(),
                 regions: regions.clone(),
             };
-            self.copper_region(&format!("{path}/fill/regions/{id}"), &copper)?;
+            self.copper_region(&format!("{path}/fill/regions/{id}"), &copper, true)?;
         }
         Ok(())
     }

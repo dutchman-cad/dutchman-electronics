@@ -1001,6 +1001,18 @@ class PasteTests(unittest.TestCase):
                           'points': points(c)} for c in squares]
         self.assertEqual(self.paste(board, elements)['result'], 'right')
         self.assertEqual(self.paste(board, elements[:-1])['result'], 'wrong')
+        # A square with four round it, all with one center: the middle one is not the whole pad.
+        around = [corners(x, y, x + 1, y + 1) for x, y in
+                  ((25, 21), (23, 19), (27, 19), (23, 23), (27, 23))]
+        pasted = [{'type': 'pcb_solder_paste', 'shape': 'polygon', 'layer': 'top',
+                   'points': points(c)} for c in around]
+        polygon = board['board']['copper'][first + 1]['PolygonPad']
+        two = polygon['shapes']
+        polygon['shapes'] = [lines(c) for c in around]
+        self.assertEqual(self.paste(board, elements[:-2] + pasted)['result'], 'right')
+        self.assertEqual(self.paste(board, elements[:-2] + pasted[1:])['result'], 'wrong')
+        self.assertEqual(self.paste(board, elements[:-2] + pasted[:1])['result'], 'wrong')
+        polygon['shapes'] = two
         # We do not know the shape of paste that is smaller than a drawn pad.
         board['board']['pad_paste'][str(first + 1)] = {'Own': -0.1}
         self.assertEqual(self.paste(board, elements)['result'], 'wrong')
