@@ -68,3 +68,45 @@ fn a_plane_without_a_split_plane_record_is_named_as_omitted() {
     );
     assert!(!out.notes.iter().any(|n| n.message.contains("already show")));
 }
+
+/// The start of each record of `/Vias6/Data` after its type and length: every via body.
+fn via_bodies(data: &[u8]) -> Vec<usize> {
+    let mut at = 0;
+    let mut bodies = Vec::new();
+    while at + 5 <= data.len() {
+        let len = u32::from_le_bytes(data[at + 1..at + 5].try_into().unwrap()) as usize;
+        bodies.push(at + 5);
+        at += 5 + len;
+    }
+    bodies
+}
+
+fn via_spans(out: &ReadOutcome) -> Vec<Option<(usize, usize)>> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via { layers, .. } => Some(*layers),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_via_that_ends_on_a_plane_keeps_its_span() {
+    let out = changed("four-layer-planes.PcbDoc", &["/Vias6/Data"], |_, data| {
+        let first = via_bodies(data)[0];
+        data[first + 30] = 39;
+    });
+    let plane = out
+        .board
+        .layers
+        .iter()
+        .position(|l| l.name == "Layer 1")
+        .unwrap();
+    assert_eq!(via_spans(&out)[0], Some((0, plane)));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("not a copper layer of the stack")));
+}

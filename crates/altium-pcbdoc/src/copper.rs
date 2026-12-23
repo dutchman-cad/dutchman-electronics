@@ -45,8 +45,8 @@
 //!   via joins, as layer bytes (see below): 1 and 32 for Top Layer to Bottom Layer on `one-via`;
 //!   on `vias-blind-buried` 1 and 2 (Top Layer to Layer 1), 3 and 32 (Layer 2 to Bottom Layer),
 //!   2 and 3 (Layer 1 to Layer 2) and 1 and 3. A via that does not join the top and bottom copper
-//!   layers keeps that span; one whose layer bytes name no copper layer is read as a through via,
-//!   with a warning.
+//!   layers keeps that span, an internal plane included; one whose layer bytes name no copper
+//!   layer is read as a through via, with a warning.
 //!   Solder mask (`vias-tenting`, `vias-tented-rule`, compared with `vias-sizes`): byte 1 holds
 //!   flags, 0x20 when the mask covers (tents) the via on the top side and 0x40 on the bottom (12 on
 //!   an open via, 44 tented on top, 76 on the bottom, 108 on both). Altium sets them both for a
@@ -1915,10 +1915,12 @@ pub(crate) fn vias(
         let mut span = None;
         if let [a, b] = ends {
             if !layers.are_top_and_bottom(*a, *b) {
-                // Only a copper layer with a place in the stack can end a via (not Multi-Layer).
+                // Only a copper layer or a plane with a place in the stack can end a via (not
+                // Multi-Layer).
                 let stacked = |n: u8| {
                     layers
                         .copper_index(n)
+                        .or_else(|| layers.plane_index(n))
                         .filter(|&i| layers.layers.get(i).is_some_and(|l| l.position.is_some()))
                 };
                 match (stacked(*a), stacked(*b)) {
