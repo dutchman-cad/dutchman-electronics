@@ -273,6 +273,15 @@ so two identical lines need two identical lines in the file, and one more is ext
 | Filled areas | Side, place, and shape |
 | Texts | Side, content, place, height, turn, mirroring, knockout, and anchor |
 
+The place of an Altium text that stands on a line is compared by that line: from the source's
+point we take the anchor at which the letters of Circuit JSON's font stand on it
+([Where a text stands in Circuit JSON](adapters.md#where-a-text-stands-in-circuit-json)). The
+lowest point of each letter comes from the reader's alphabet. The height of an
+Altium or KiCad text is the size of
+[How large a text is in Circuit JSON](adapters.md#how-large-a-text-is-in-circuit-json), which the
+check works out again from the measures of the source's letters in `NAME.source.json` (the
+converter measures them; the rule is the check's own).
+
 A TrueType text of a source board is not written as tall as the source states it, unless the source is
 KiCad. We work out its size and place from the rule in [Fonts](adapters.md#fonts), with the font's
 file when the board embeds it. In a document written by hand, the size of such a text is the font's
