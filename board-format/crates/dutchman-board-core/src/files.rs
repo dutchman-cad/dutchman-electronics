@@ -143,21 +143,19 @@ fn keep(target: &Path) -> io::Result<Option<Kept>> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::*;
 
     #[test]
-    fn a_failure_puts_every_old_file_back_and_removes_the_new_ones() {
+    fn a_failure_puts_every_old_file_back_and_removes_the_new_ones() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("board-core-files-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir)?;
         let [old, new, last] = ["old", "new", "last"].map(|n| dir.join(n));
         let staged = ["a", "b", "c"].map(|n| dir.join(n));
-        fs::write(&old, b"mine").unwrap();
-        fs::write(&last, b"mine too").unwrap();
+        fs::write(&old, b"mine")?;
+        fs::write(&last, b"mine too")?;
         for path in &staged {
-            fs::write(path, b"theirs").unwrap();
+            fs::write(path, b"theirs")?;
         }
         let files = [
             (staged[0].as_path(), old.as_path()),
@@ -165,27 +163,26 @@ mod tests {
             (staged[2].as_path(), last.as_path()),
         ];
         // The last one fails, as a locked file does.
-        let failed = put_in_place(&files, true, |from, to| {
+        let outcome = put_in_place(&files, true, |from, to| {
             if to == last {
                 return Err(io::Error::other("busy"));
             }
             fs::rename(from, to)
-        })
-        .unwrap_err();
-        assert_eq!((failed.at, failed.stranded.len()), (2, 0));
-        assert_eq!(fs::read(&old).unwrap(), b"mine");
-        assert_eq!(fs::read(&last).unwrap(), b"mine too");
+        });
+        assert!(matches!(&outcome, Err(f) if f.at == 2 && f.stranded.is_empty()));
+        assert_eq!(fs::read(&old)?, b"mine");
+        assert_eq!(fs::read(&last)?, b"mine too");
         assert!(!new.exists());
         // The three originals' folder holds the two old files and the unplaced staged one.
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(&dir)?.count(), 3);
 
         for path in &staged {
-            fs::write(path, b"theirs").unwrap();
+            fs::write(path, b"theirs")?;
         }
-        put_in_place(&files, true, |from, to| fs::rename(from, to)).unwrap();
-        assert_eq!(fs::read(&old).unwrap(), b"theirs");
-        assert_eq!(fs::read(&last).unwrap(), b"theirs");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(put_in_place(&files, true, |from, to| fs::rename(from, to)).is_ok());
+        assert_eq!(fs::read(&old)?, b"theirs");
+        assert_eq!(fs::read(&last)?, b"theirs");
+        assert_eq!(fs::read_dir(&dir)?.count(), 3);
+        fs::remove_dir_all(&dir)
     }
 }
