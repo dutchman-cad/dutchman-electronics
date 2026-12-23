@@ -2539,13 +2539,15 @@ class SourceTests(unittest.TestCase):
 class SharperTests(unittest.TestCase):
     """What a note on a whole object, or no comparison at all, once let pass."""
 
-    def outline(self, written):
+    CROSSED = [(10, 10, 30, 30), (20, 20, 40, 40)]
+
+    def outline(self, written, holes=CROSSED):
         def square(x0, y0, x1, y1):
             corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
             return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
 
         data = {**board(), 'boundary': [{'outer': square(0, 0, 100, 80), 'holes': [
-            square(10, 10, 30, 30), square(20, 20, 40, 40)]}]}
+            square(*hole) for hole in holes]}]}
         text = ' '.join(
             f'(gr_line (start {a} {-b}) (end {c} {-d}) (layer "Edge.Cuts"))'
             for loop in written for (a, b), (c, d) in zip(loop, loop[1:] + loop[:1]))
@@ -2562,6 +2564,16 @@ class SharperTests(unittest.TestCase):
         self.assertEqual(self.outline([smaller, joined])['result'], 'wrong')
         # Nor a cut-out that is gone.
         self.assertEqual(self.outline([outer])['result'], 'wrong')
+
+    def test_a_cut_out_across_the_outer_edge_takes_its_piece_exactly(self):
+        # The ends lie between whole millimeters.
+        notch = [(0, 0), (100, 0), (100, 80), (0, 80), (0, 12.12), (5, 12.12), (5, 10.37),
+                 (0, 10.37)]
+        hole = [(-1, 10.37, 5, 12.12)]
+        self.assertEqual(self.outline([notch], hole)['result'], 'noted')
+        # A gap in the edge that is 1 mm too long is a loss.
+        wide = notch[:4] + [(0, 13.12), (5, 13.12), (5, 10.37), (0, 10.37)]
+        self.assertEqual(self.outline([wide], hole)['result'], 'wrong')
 
     def test_a_model_stands_and_holds_what_the_document_says(self):
         step = b'ISO-10303-21;\n'
