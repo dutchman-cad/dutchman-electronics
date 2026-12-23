@@ -463,8 +463,9 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 files are the right boards.
 
 The job also reads every written Circuit JSON file with `circuit-json`, the parser tscircuit
-publishes (ISC license), pinned in `scripts/circuit-json-check`. CI alone uses it; nothing we ship
-does. The job fails when the parser refuses an element. The parser drops a key it does not know
+publishes (ISC license), pinned in `scripts/circuit-json-check`. It brings `format-si-unit` (MIT, by
+the `LICENSE` file in its package; its package metadata names none). CI alone uses it; nothing we
+ship does. The job fails when the parser refuses an element. The parser drops a key it does not know
 without a word, so the table names such keys; tscircuit's own exports have some, so they are no
 failure. By hand, after the commands above:
 
