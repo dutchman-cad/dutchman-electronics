@@ -771,7 +771,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         // A copper layer's pads become pads of their own: those of the component layers'
         // parts; without component layers, those whose `.P` names a part on an outer layer; and
         // the flashes without a `.P` that a mask opening lies over.
-        let mut pads = BTreeMap::new();
+        let mut pads: BTreeMap<usize, CopperItem> = BTreeMap::new();
         if let (Role::Copper { number, .. }, true) = (role, want_image) {
             if let Some(&layer) = copper_index.get(number) {
                 let side = match *number {

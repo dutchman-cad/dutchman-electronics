@@ -280,7 +280,7 @@ pub fn islands(board: &Board) -> Result<Vec<Vec<usize>>, &'static str> {
         MAX_VERTICES.saturating_mul(8),
         MAX_WORK.saturating_mul(10),
     )?;
-    let mut first = BTreeMap::new();
+    let mut first: BTreeMap<usize, usize> = BTreeMap::new();
     for (piece, &item) in found.items.iter().enumerate() {
         match first.get(&item) {
             Some(&other) => join(&mut found.parents, other, piece),
