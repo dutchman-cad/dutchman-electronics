@@ -11,6 +11,7 @@ mod copper_areas;
 mod distances;
 mod fit;
 mod losses;
+mod marks;
 mod mask_settings;
 mod models;
 mod net_rules;
@@ -595,7 +596,7 @@ fn net_token(
 fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
-    growth: &mut Growth,
+    (growth, marks): (&mut Growth, &mut marks::Marks),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -664,6 +665,7 @@ fn routes(
             notes.push(note);
         }
         growth.sizes.track(*width);
+        let from = output.len();
         for part in geometry {
             let part = part
                 .replacen("gr_line", "segment", 1)
@@ -674,10 +676,12 @@ fn routes(
             ));
             growth.check(output, notes)?;
         }
+        let kind = dutchman_board_model::ObjectKind::Route;
+        marks.stamp(output, from, kind, id, route.locked == Some(true));
         // Report metadata and stroke semantics separately from preserved geometry.
         let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
         if let Some(fields) = value.as_object_mut() {
-            for key in ["net", "layer", "path", "width"] {
+            for key in ["net", "layer", "path", "width", "locked"] {
                 fields.remove(key);
             }
             for (key, value) in fields {
@@ -694,7 +698,7 @@ fn routes(
 fn vias(
     board: &dutchman_board_model::Board,
     (copper, joins, mask_margin): (&[(String, String)], &unused_layers::Joins, f64),
-    growth: &mut Growth,
+    (growth, marks): (&mut Growth, &mut marks::Marks),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -833,10 +837,13 @@ fn vias(
             notes,
             &field,
         );
+        let from = output.len();
         output.push_str(&format!(
             "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
             point(via.position)
         ));
+        let kind = dutchman_board_model::ObjectKind::Via;
+        marks.stamp(output, from, kind, id, via.locked == Some(true));
         for (layer, radius) in ["F.Mask", "B.Mask"].into_iter().zip(own.radius) {
             let Some(radius) = radius.filter(|r| *r > 0.0) else {
                 continue;
@@ -867,10 +874,11 @@ fn footprints(
     (document, board): (&Document, &dutchman_board_model::Board),
     layers: &pad_shapes::Layers,
     growth: &mut Growth,
-    (annotations, variants, models): (
+    (annotations, variants, models, marks): (
         &mut annotations::Writer,
         &fit::Variants,
         &mut models::Models,
+        &mut marks::Marks,
     ),
     output: &mut String,
     notes: &mut Vec<Note>,
@@ -879,6 +887,13 @@ fn footprints(
     use dutchman_board_model::Side;
     let budget = growth.budget;
     let mut meter = WorkMeter::new(budget);
+    // The copper shapes that each part with a net tie holds in its footprint.
+    let mut ties = std::collections::BTreeMap::<&str, Vec<_>>::new();
+    for (id, region) in &board.copper_regions {
+        if let Some(part) = marks::tie_part(board, region) {
+            ties.entry(part).or_default().push((id, region));
+        }
+    }
     for (id, component) in &board.components {
         growth.report(notes)?;
         let field = format!("{path}/components/{id}");
@@ -894,6 +909,7 @@ fn footprints(
         let Some(footprint) = board.footprints.get(&component.footprint) else {
             continue;
         };
+        let from = output.len();
         output.push_str(&format!(
             "(footprint {} (layer {}) (at {} {})\n",
             quoted(footprint.name.as_ref().unwrap_or(&component.footprint)),
@@ -903,6 +919,12 @@ fn footprints(
         ));
         annotations.fields(id, component, footprint, output, notes)?;
         fit::part(component, footprint, growth, output, notes, &field)?;
+        marks::net_ties(
+            &footprint.net_tie_pad_groups,
+            output,
+            notes,
+            &format!("{path}/footprints/{}", component.footprint),
+        );
         pad_shapes::write_pads(
             layers,
             component,
@@ -913,9 +935,14 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
+        for (region_id, region) in ties.get(id.as_str()).into_iter().flatten() {
+            annotations.tie_copper(region_id, region, placement, output, notes)?;
+        }
         variants.footprint(id, component, budget, output)?;
         models.part(document, component, growth, output, notes, &field)?;
         output.push_str(")\n");
+        let kind = dutchman_board_model::ObjectKind::Component;
+        marks.stamp(output, from, kind, id, component.locked == Some(true));
         growth.check(output, notes)?;
     }
     Ok(())
@@ -1012,6 +1039,7 @@ fn write_board(
                     | "graphics"
                     | "texts"
                     | "variants"
+                    | "groups"
                     // Noted field by field, and the colors one by one.
                     | "appearance"
                     | "name"
@@ -1082,10 +1110,11 @@ fn write_board(
         &format!("/boards/{id}"),
     )?;
     let layers = pad_shapes::Layers::new(board, &copper);
+    let mut marks = marks::Marks::new(board);
     routes(
         board,
         &copper,
-        &mut growth,
+        (&mut growth, &mut marks),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -1096,7 +1125,7 @@ fn write_board(
         (document, board),
         &layers,
         &mut growth,
-        (&mut annotations, &variants, &mut models),
+        (&mut annotations, &variants, &mut models, &mut marks),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -1111,7 +1140,7 @@ fn write_board(
     vias(
         board,
         (copper.as_slice(), layers.joins(), layers.mask_margin()),
-        &mut growth,
+        (&mut growth, &mut marks),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -1120,11 +1149,11 @@ fn write_board(
         board,
         &copper,
         budget,
-        &mut output,
+        (&mut output, &mut marks),
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    annotations.board(&mut output, &mut notes)?;
+    annotations.board(&mut marks, &mut output, &mut notes)?;
     annotations.list_layers(&mut output);
     if stack_written {
         colors::list_layers(board, &mut output);
@@ -1257,6 +1286,13 @@ fn write_board(
         growth.check(&output, &notes)?;
     }
     let files = models.finish(document, &mut growth, &output, &mut notes)?;
+    marks.groups(
+        board,
+        &mut growth,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     pad_shapes::count_inherited(&mut notes);
     if strict
         && (notes

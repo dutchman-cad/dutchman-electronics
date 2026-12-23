@@ -477,7 +477,7 @@ fn footprints(
         }
         rest(
             serde_json::to_value(footprint),
-            &["name", "pads", "graphics", "texts"],
+            &["name", "pads", "graphics", "texts", "net_tie_pad_groups"],
             &field,
             "footprint",
             notes,
@@ -554,6 +554,12 @@ fn components(
                 "properties",
                 "placement",
                 "fitted",
+                "exclude_from_bom",
+                "exclude_from_position_files",
+                "board_only",
+                "allow_missing_courtyard",
+                "allow_solder_mask_bridges",
+                "locked",
                 "pad_nets",
                 // A part without a model shows none, and the models have their own notes.
                 "body_mode",
@@ -591,7 +597,9 @@ pub(super) fn via(
 ) -> Result<(), Refusal> {
     rest(
         serde_json::to_value(via),
-        &["net", "position", "via_type", "span", "padstack", "drills"],
+        &[
+            "net", "position", "via_type", "span", "padstack", "drills", "locked",
+        ],
         field,
         "via",
         notes,

@@ -21,6 +21,7 @@ use board_model::{
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
+use crate::marks::{Collector, Lengths};
 use crate::outline;
 use crate::padshape;
 use crate::sexpr::Node;
@@ -631,6 +632,18 @@ fn text_box_border(
 }
 
 impl Reader {
+    fn lengths(&self) -> Lengths {
+        Lengths {
+            components: self.components.len(),
+            copper: self.copper.len(),
+            graphics: self.graphics.len(),
+            texts: self.texts.len(),
+            mask_openings: self.mask_openings.len(),
+            keepouts: self.keepouts.len(),
+            pours: self.pours.len(),
+        }
+    }
+
     fn layer_index(&self, name: &str) -> Option<usize> {
         self.by_name.get(name).copied()
     }
@@ -2919,6 +2932,40 @@ impl Reader {
                 "footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained)",
             );
         }
+        let words = fp.child("attr").map_or(&[][..], Node::args);
+        if words.iter().any(|k| {
+            matches!(
+                k.text(),
+                Some("allow_missing_courtyard" | "allow_soldermask_bridges")
+            )
+        }) {
+            self.tally.add(
+                Severity::Info,
+                "footprint(s) marked to pass a design check without a courtyard or with bridged \
+                 mask openings (the marks are not retained)",
+            );
+        }
+        for word in words.iter().filter_map(Node::text) {
+            // `virtual` is the KiCad 5 word, which `kicad5.rs` turns into the two exclusions.
+            if !matches!(
+                word,
+                "smd"
+                    | "through_hole"
+                    | "virtual"
+                    | "dnp"
+                    | "board_only"
+                    | "exclude_from_bom"
+                    | "exclude_from_pos_files"
+                    | "allow_missing_courtyard"
+                    | "allow_soldermask_bridges"
+            ) {
+                let word: String = word.chars().take(40).collect();
+                self.tally.add(
+                    Severity::Dropped,
+                    format!("footprint mark(s) \"{word}\" that we do not know (omitted)"),
+                );
+            }
+        }
         self.footprint_variants(fp, &designator, !fitted);
         let (properties, source_kind) = self.data_fields(fp);
         let pos = frame.point(0.0, 0.0);
@@ -4560,9 +4607,11 @@ pub(crate) fn read(
         r.tally.add(n.severity, n.message);
     }
 
+    let mut marks = (design && !step).then(|| Collector::new(root));
     let mut generated = Vec::new();
     for item in root.args() {
         let Some(head) = item.head() else { continue };
+        let before = r.lengths();
         match head {
             "version" | "generator" | "generator_version" | "general" | "paper" | "title_block"
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
@@ -4599,6 +4648,22 @@ pub(crate) fn read(
                 Severity::Dropped,
                 format!("board item(s) of kind \"{other}\" (omitted)"),
             ),
+        }
+        if let Some(marks) = marks.as_mut() {
+            let after = r.lengths();
+            marks.item(item, before, after);
+            if matches!(head, "footprint" | "module") && after.components > before.components {
+                let copper = r.copper.get(before.copper..).unwrap_or(&[]);
+                marks.footprint(item, before.components, before.copper, copper);
+            }
+        }
+    }
+    if !step {
+        for _ in root.children("group") {
+            r.tally.add(
+                Severity::Info,
+                "editor group(s) of the board (\"group\") omitted: their items are read one by one",
+            );
         }
     }
 
@@ -4905,6 +4970,15 @@ pub(crate) fn read(
     appearance.line_styles = std::mem::take(&mut r.line_styles);
     crate::stackup::read(root, &mut r.tally);
     let strata = crate::stackup::sheets(root, &r.layers);
+    let lock_flags = r
+        .tally
+        .counts
+        .get(&(
+            2,
+            "locked flag(s) (editor state is not retained)".to_string(),
+        ))
+        .copied()
+        .unwrap_or(0);
     let mut notes = r.tally.into_notes();
     notes.extend(r.part_fields.notes());
     notes.extend(unfilled_notes);
@@ -4915,6 +4989,9 @@ pub(crate) fn read(
         Severity::Dropped => 0,
         Severity::Warning => 1,
         Severity::Info => 2,
+    });
+    let marks = marks.map_or_else(Default::default, |m| {
+        m.finish(&notes, lock_flags, !mapping.0.is_empty())
     });
     Ok(ReadOutcome {
         board: Board {
@@ -4952,6 +5029,7 @@ pub(crate) fn read(
             shown_names,
             outline_width,
             outline_segment_widths,
+            marks,
         },
         notes,
         models: r.models_used,

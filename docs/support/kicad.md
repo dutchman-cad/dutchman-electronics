@@ -31,7 +31,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Keepouts | Read exactly | A conversion reads each rule area: its outline, copper layers, and settings. A package leaves it out with a note. |
 | Fabrication/courtyard graphics | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
 | Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size; a number it has is not kept. Paste drawings and texts are kept. A surface pad that names the paste of a side without its copper gets an area there with its margins; with its own outline and a margin, or with a pad stack, it is noted. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
-| Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
+| Footprint marks, net ties, locks, and groups | Read exactly in a conversion | A conversion to KiCad or to a neutral document keeps `exclude_from_bom`, `exclude_from_pos_files`, `board_only`, `allow_missing_courtyard`, `allow_soldermask_bridges`, net-tie groups with the footprint's copper shapes, locks, and groups. Locks of pads and of items inside footprints, and groups inside footprints, are counted in notes. A read for a package counts all of them in notes. See the [mark tests](../../crates/kicad-pcb/tests/marks.rs). |
 
 ## Boards of KiCad 4 and 5
 
@@ -175,7 +175,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes. Other kinds are noted. |
 | `dimension` | Read in part | `Reader::dimension`: its lines and text; a read for a package leaves it out, as KiCad 10 STEP export does. |
 | `image` | Noted | `read`: left out, as KiCad 10 STEP export leaves it out. |
-| `group` | Skipped | `read`: the members are ordinary items and are read; the grouping is not kept. |
+| `group` | Read in part | `marks.rs`: name, lock, and members, kept by a conversion; another read counts it. The members are ordinary items and are read. |
 | `segment` | Read | `Reader::segment`. |
 | `arc` | Read | `Reader::track_arc`. |
 | `via` | Read | `Reader::via` and `layer_list::via_span`. |
@@ -189,7 +189,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `layer` | Read | `Reader::footprint`: top or bottom side. |
 | `uuid` | Skipped | `Reader::footprint`: identifier. |
 | `tstamp` | Skipped | `Reader::footprint`: identifier in older files. |
-| `attr` | Read in part | `Reader::footprint`: `dnp`. We skip the other keywords without a note. |
+| `attr` | Read | `Reader::footprint`: `dnp`. `marks.rs`: the other marks, kept by a conversion. A word we do not know is named in a note. |
 | `property` | Read | `Reader::footprint`: reference, value, text variables, and shown texts; `Reader::data_fields`: the part's other fields. |
 | `variant` | Read in part | `Reader::footprint_variants`: `dnp` and the `Value` field. Other settings and fields are noted. |
 | `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, mask openings, and which paste layers the pad names, with its paste margin ([paste tests](../../crates/kicad-pcb/tests/paste.rs)). Paste margin ratios are noted; clearance and zone connection settings are read. A pad with no copper layer and no hole is read as paste and mask openings, with a note (`Reader::bare_openings`). |
@@ -200,11 +200,11 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `fp_text` | Read | `Reader::text`, as for `gr_text`. |
 | `fp_text_box` | Read | `Reader::read_text_box`, as for `gr_text_box`. |
 | `descr`, `tags`, `path` | Skipped | `Reader::footprint`: library words and the link to the schematic. |
-| `locked` | Noted | `audit_metadata`: editor state. |
+| `locked` | Read in part | `marks.rs`: kept by a conversion on footprints and board items; elsewhere counted (`audit_metadata`). |
 | `solder_mask_margin`, `solder_paste_margin`, `solder_paste_margin_ratio` | Read | `Reader::footprint`: the defaults of its pads. |
 | `fp_arc` | Read | `Reader::graphic_item`, as for `gr_arc`. |
 | `fp_curve` | Read | `Reader::graphic_item`, as for `gr_curve`. |
-| `net_tie_pad_groups` | Noted | `audit_metadata`: the pads are read; their electrical grouping is not kept. |
+| `net_tie_pad_groups` | Read | `marks.rs`: kept by a conversion; another read counts it (`audit_metadata`). |
 | `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting. |
 | `embedded_fonts` | Skipped | `Reader::footprint`: a yes/no setting. |
 

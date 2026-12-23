@@ -133,6 +133,14 @@ model assignment without deleting the base design. We do not flatten all variant
 into the selected 3D assembly. Groups reference IDs, allow nesting without cycles,
 and preserve names and locks independently of footprint ownership.
 
+A component may state that it is left out of the bill of materials (`exclude_from_bom`) or of
+the position files (`exclude_from_position_files`), that it has no schematic symbol
+(`board_only`), and that a design check accepts it without a courtyard
+(`allow_missing_courtyard`) or with mask openings that bridge two nets
+(`allow_solder_mask_bridges`). These are apart from `fitted`; absent means unknown. A
+footprint's `net_tie_pad_groups` lists the pad numbers that it joins on purpose although their
+nets differ. A copper region may name the component whose footprint it is part of (`owner`).
+
 A board can have pads that belong to no part, such as a mounting hole drawn on its own, while
 a pad is always held by a footprint. A component that is there only to hold such pads has the
 attribute `holds` with the value `pads_of_no_part`. It is no part of the design: it states no

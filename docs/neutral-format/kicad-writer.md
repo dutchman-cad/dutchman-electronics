@@ -137,7 +137,7 @@ what is left out.
 | A footprint that no written part places | Not there | `footprints/ID` |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
-| Appearance, groups, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
+| Appearance, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
 
 Paths without a leading slash are below `/boards/ID/`. The ID of the project, like every other
 ID, is an identity and not a loss of the board file; the [project file](#project-file) notes it.
@@ -1008,6 +1008,28 @@ A property whose text holds `${` is written as it is, with a note: KiCad reads i
 The tests write `variants-project`, an Altium project, and `k10-dnp`, read them back with our KiCad
 reader, and compare designators, places within 0.001 mm, fitted states, values, and variants
 with their README.txt.
+
+## Marks, net ties, locks, and groups
+
+Each form is on our CC0 board `k10-marks`, which KiCad 10.0.9 saved. The published
+[format](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) lists `board_only`,
+`exclude_from_pos_files`, `exclude_from_bom`, `net_tie_pad_groups`, and `group`; it does not
+list the other two `attr` words.
+
+| Neutral value | Written form |
+|---|---|
+| `exclude_from_bom`, `exclude_from_position_files`, `board_only` | `exclude_from_bom`, `exclude_from_pos_files`, `board_only` among the `attr` words |
+| `allow_missing_courtyard`, `allow_solder_mask_bridges` | `allow_missing_courtyard`, `allow_soldermask_bridges` among the `attr` words |
+| A footprint's `net_tie_pad_groups` | `(net_tie_pad_groups "1,2")`, one string for each entry |
+| A copper region that a part with a net tie owns, without a net | A filled `fp_poly` inside its footprint |
+| `locked` on a part, track, via, drawing, text, copper shape, zone, or keepout | `(locked yes)` in its form |
+| A group | `(group "NAME" (uuid ...) (locked yes) (members ...))` |
+
+A copper shape of a net tie has to be in the footprint: as a drawing of the board, KiCad 10.0.9
+reports it shorting the two nets. Only the objects that a group names get a `uuid`; the IDs
+are numbers of ours, so the same document gives the same file. KiCad keeps one group for each
+item. A locked pad, or a locked drawing or text inside a footprint, is not locked in the new
+file, and a note says so.
 
 ## Text and graphics
 

@@ -18,12 +18,14 @@ pub use english_list::{english_list, Conjunction};
 
 mod layer_list;
 mod layer_mapping;
+mod marks;
 mod mask_opening;
 mod pad_mapping;
 mod part_fields;
 pub mod source_shorts;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
+pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};
 pub use pad_mapping::{
     map_pad_roles, map_pad_roles_tracked, map_pad_roles_tracked_with_unplaced,
     map_pad_roles_with_unplaced, MappedItems,
@@ -1551,6 +1553,9 @@ pub struct Board {
     /// It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub outline_segment_widths: Vec<Vec<f64>>,
+    /// Assembly marks, net ties, locks, and groups. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub marks: Marks,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

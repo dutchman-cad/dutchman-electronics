@@ -232,6 +232,23 @@ pub(super) fn part(
         ));
         words.extend(NOT_A_PART);
     }
+    for (word, marked) in [
+        ("board_only", component.board_only),
+        (
+            "exclude_from_pos_files",
+            component.exclude_from_position_files,
+        ),
+        ("exclude_from_bom", component.exclude_from_bom),
+        ("allow_missing_courtyard", component.allow_missing_courtyard),
+        (
+            "allow_soldermask_bridges",
+            component.allow_solder_mask_bridges,
+        ),
+    ] {
+        if marked == Some(true) {
+            words.push(word);
+        }
+    }
     if component.fitted == Some(false) {
         words.push("dnp");
     }

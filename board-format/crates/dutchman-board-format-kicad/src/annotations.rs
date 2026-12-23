@@ -1,13 +1,14 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
+use super::marks::Marks;
 use super::pad_shapes::{num, one_turn};
 use super::{curve, fit, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
-    LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
-    KICAD_EM_PER_SIZE,
+    Anchor, Board, Component, CopperRegion, Curve, CurveUse, FontRef, Footprint, Graphic,
+    GraphicGeometry, Id, LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side,
+    StrokeStyle, Text, KICAD_EM_PER_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -542,6 +543,7 @@ impl<'a> Writer<'a> {
     /// Writes the graphics and texts that no part owns, in ID order.
     pub(super) fn board(
         &mut self,
+        marks: &mut Marks,
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
@@ -549,15 +551,68 @@ impl<'a> Writer<'a> {
         for (id, graphic) in &board.graphics {
             if owner(board, graphic.owner.as_ref()).is_none() {
                 let path = format!("{}/graphics/{id}", self.path);
+                let from = output.len();
                 self.graphic(&path, graphic, None, output, notes)?;
+                let locked = graphic.locked == Some(true);
+                marks.stamp(output, from, ObjectKind::Graphic, id, locked);
             }
         }
         for (id, text) in &board.texts {
             if owner(board, text.owner.as_ref()).is_none() {
                 let path = format!("{}/texts/{id}", self.path);
+                let from = output.len();
                 self.text(&path, text, None, None, output, notes)?;
+                // A board text's lock is among its own words.
+                marks.stamp(output, from, ObjectKind::Text, id, false);
             }
         }
+        Ok(())
+    }
+
+    /// Writes a copper shape of a net tie inside the footprint of its part.
+    pub(super) fn tie_copper(
+        &mut self,
+        id: &Id,
+        region: &CopperRegion,
+        placement: &Placement,
+        output: &mut String,
+        notes: &mut Vec<Note>,
+    ) -> Result<(), Refusal> {
+        let path = format!("{}/copper_regions/{id}", self.path);
+        for (i, area) in region.regions.iter().enumerate() {
+            let graphic = Graphic {
+                name: None,
+                attributes: BTreeMap::new(),
+                source_ref: None,
+                locked: None,
+                layer: region.layer.clone(),
+                geometry: GraphicGeometry::Area {
+                    region: area.clone(),
+                },
+                stroke: None,
+                filled: Some(true),
+                owner: None,
+            };
+            let local = Some(Local::owned(placement));
+            self.graphic(
+                &format!("{path}/regions/{i}"),
+                &graphic,
+                local,
+                output,
+                notes,
+            )?;
+        }
+        metadata(
+            notes,
+            &path,
+            [
+                ("name", region.name.is_some()),
+                ("attributes", !region.attributes.is_empty()),
+                ("source_ref", region.source_ref.is_some()),
+                ("locked", region.locked == Some(true)),
+            ],
+            None,
+        );
         Ok(())
     }
 
@@ -917,7 +972,7 @@ impl<'a> Writer<'a> {
                 ("name", graphic.name.is_some()),
                 ("attributes", !graphic.attributes.is_empty()),
                 ("source_ref", graphic.source_ref.is_some()),
-                ("locked", graphic.locked.is_some()),
+                ("locked", local.is_some() && graphic.locked.is_some()),
             ],
             graphic.owner.as_ref().filter(|_| !is_owned(local)),
         );

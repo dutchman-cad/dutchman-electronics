@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{object, Id, NetRef};
+use crate::common::{object, Id, NetRef, ObjectRef};
 use crate::geometry::{Path, Region};
 use crate::pads::Thermal;
 
@@ -163,6 +163,9 @@ object! {
         pub net: NetRef,
         pub layer: Id,
         pub regions: Vec<Region>,
+        /// The component whose footprint the shape is part of, when it is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub owner: Option<ObjectRef>,
     }
 }
 

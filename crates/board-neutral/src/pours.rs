@@ -364,6 +364,7 @@ pub(crate) fn unzone(
         board.copper_regions.insert(
             format!("copper-{i}"),
             n::CopperRegion {
+                owner: None,
                 name: None,
                 attributes: Default::default(),
                 source_ref: None,

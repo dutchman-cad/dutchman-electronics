@@ -138,7 +138,8 @@ against every head in our test boards at board, footprint, pad, zone, graphic, a
 - `version`, `generator`, `generator_version`: the file header; the version is checked, the rest names the program.
 - `general`: the thickness is read; its other entry, `legacy_teardrops`, is an editor option.
 - `paper`: the size of the drawing sheet, not of the board.
-- `group`: names items that the editor selects together; it holds no geometry of its own.
+- `group`: names items that the editor selects together; it holds no geometry of its own. A read
+  that keeps a design keeps it; any other counts it in a note.
 - `uuid`, `tstamp`: the editor's identity for an item; nothing else refers to it in the model.
 - `path`, `sheetname`, `sheetfile`: the link from a footprint back to its schematic symbol.
 - `descr`, `tags`: the library's description and search words for a footprint.
@@ -158,7 +159,10 @@ These get an Info note, counted, instead: `locked` (but on a copper zone it is r
 groups, `thermal_width`, the zone settings of one layer of a pad stack, `teardrops`,
 `pinfunction`, `pintype`, `die_length`, the board's
 via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,
-and a footprint's `exclude_from_bom`, `exclude_from_pos_files`, and `board_only` marks.
+and a footprint's `exclude_from_bom`, `exclude_from_pos_files`, `board_only`,
+`allow_missing_courtyard`, and `allow_soldermask_bridges` marks. A read that keeps a design (a
+conversion) keeps the footprint marks, the net-tie groups with the footprint's copper shapes,
+the locks of footprints, tracks, vias, zones, keepouts, drawings, and texts, and the groups.
 
 A drawing's line pattern (`dash`, `dot`, `dash_dot`, or `dash_dot_dot`, `boards/line-styles`) is
 read with it, so a conversion to KiCad keeps it. The file does not hold the lengths of the dashes,
