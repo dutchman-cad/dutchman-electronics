@@ -440,7 +440,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
 | `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
-| `crates/eagle-brd/src/pour.rs:818` | Polygon pours are computed by us and written as fixed copper, not as zones: a target program cannot fill them again |
+| `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
 | `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
 | `crates/eagle-brd/src/silk.rs:261` | layer |
 | `crates/eagle-brd/src/silk.rs:261` | invalid |
@@ -497,3 +497,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/lib.rs:822` | Via protection values absent from the export remain unknown |
 | `crates/kicad-pcb/src/reader.rs` | {count} zone(s) saved without a fill are written without one; fill them in  the program that opens the result |
 | `crates/kicad-pcb/src/reader.rs` | {count} zone(s) of footprints are written as zones of the board; moving a footprint  does not move them |
+| `crates/kicad-pcb/src/reader.rs` | {count} pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept |
+| `crates/kicad-pcb/src/reader.rs` | Edge.Cuts drawings have more than one line width; the whole outline gets the one that most of them have |

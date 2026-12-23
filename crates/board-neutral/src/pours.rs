@@ -68,7 +68,7 @@ impl<'a> Zones<'a> {
         let unstated: Vec<usize> = fitting
             .iter()
             .copied()
-            .filter(|k| !board.zone_settings.pours.contains_key(k))
+            .filter(|&k| board.pours.get(k).is_some_and(|p| p.priority.is_none()))
             .collect();
         let order = pour_order::order(board, &unstated, work)?;
         order_notes(&order, doc);
@@ -155,9 +155,7 @@ impl<'a> Zones<'a> {
                     net,
                     layers: pour.layers.iter().map(|l| format!("layer-{l}")).collect(),
                     boundary: vec![region(&pour.outline, holes)],
-                    priority: settings
-                        .map(|s| s.priority)
-                        .or_else(|| self.priority.get(&k).copied()),
+                    priority: pour.priority.or_else(|| self.priority.get(&k).copied()),
                     tie: None,
                     clearance: pour.clearance,
                     min_width: pour.min_width,

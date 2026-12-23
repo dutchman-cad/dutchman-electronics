@@ -345,8 +345,10 @@ the two Fusion exports; we have not checked the public boards for Dimension circ
 
 ## Computed signal polygon copper
 
-The fills are fixed copper in the board model, not zones, so a written board has
-nothing to fill again, and an Info note says so.
+The fill is saved copper in the board model. A polygon whose zone we can state also
+becomes a designed pour, so a written KiCad board has a zone with that copper as its
+saved fill (see [Pour zones](#pour-zones)). Every other polygon stays fixed copper,
+with an Info note that says why.
 
 The reader now computes a polygon fill rather than drawing a saved boundary as
 copper. Evidence for the edge rule is our original CC0
@@ -431,6 +433,41 @@ rest of the board remain readable. Pours beyond the count budget are also
 individually noted. Malformed attributes and invalid saved design rules may
 still return ReadError. Computed regions retain the signal name and no
 longer receive the unresolved-pour note.
+
+### Pour zones
+
+What a zone says, and where each value comes from:
+
+- Boundary: the saved vertices moved out by half the saved `width`, with sharp
+  corners. On f06-polygon this is (28, 16) to (40, 26). KiCad 10.0.9 refills that
+  boundary with a minimum width of 0.2 mm to 119.990 mm², against 119.991 mm² in
+  Fusion's STEP solid.
+- Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
+  with a round pen of that width. No test board shows what Eagle or Fusion does with a
+  neck narrower than it.
+- Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
+  as in our fill.
+- Pad connections: solid, as in our fill, also when the polygon asks for thermal
+  reliefs, whose gap and spokes are not established (a Warning says so).
+- Islands: removed only for `orphans="no"`, as in our fill.
+- Priority: the smaller rank first, as in our fill. No test board shows the order of
+  ranks.
+
+A polygon stays fixed copper when it asks for a hatch, its width is under 0.0254 mm,
+no clearance is saved for it, its moved-out edge is not one boundary without holes, or
+it overlaps a polygon of another net with the same rank.
+
+It also stays fixed copper when filling it again could lose a connection. A refill in
+KiCad 10.0.9 keeps at least 0.2 mm from other copper (its default net class clearance,
+also when the zone states less), 0.25 mm from an unplated hole, and 0.5 mm from the
+board's edge; we measured all three by filling zones again with `kicad-cli` under a
+project that states no smaller value. We take those distances and the minimum width
+from our fill, keep clear of copper text generously, and count how many separate
+groups the net's tracks, vias, and pads form with the saved fill and with the reduced
+one. A polygon whose reduced fill gives more groups is not a zone. This is a careful
+estimate, not KiCad's own fill: it can keep copper fixed that KiCad would fill well.
+
+A layer mapping that changes the copper also leaves every polygon as fixed copper.
 
 ### Thermal and hatch evidence audit
 
@@ -546,11 +583,39 @@ the same small scale as R0603 and TH2, already documented above; we retain them.
 f12 saves all sixteen rule keys from its expected.json in board designrules
 and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
 annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
-0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
+0.2mm, and copper-to-Dimension 0.5mm. The clearances and that distance are
+[carried as rules](#design-rules-and-net-classes). We measure the existing mask clamp and
 via-ring behavior. Other rules now receive a Note naming each unrepresented
 parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
 sidecar reader or guessed pad-annulus behavior. The schematic remains
 a separate file. See [the measurement report](fusion.md) for numeric gaps.
+
+## Design rules and net classes
+
+What we carry from `designrules` and `classes`, and why we take each to mean what it does:
+
+| Saved | Carried as | Evidence |
+|---|---|---|
+| `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`, `mdPadVia`, `mdViaVia`, `mdSmdPad`, `mdSmdVia`, `mdSmdSmd` | Copper clearance between the two kinds of object in the name. When all nine are one value, one rule for the whole board | f12's README.txt lists all nine, at 0.2 mm, in a rule set it calls "clearances" |
+| `mdCopperDimension` | Distance from copper to the board's edge | f12's README.txt, 0.5 mm in the same list |
+| `class` with its `name` and `number`, and `class` on a `signal` | A net class and its nets. Class 0, which holds every other net, is left out | The file itself: the signal names the class by its number. Our boards have only class 0, so a small hand-made board tests the others |
+
+When the clearances differ or some are zero, each stays a rule for its two kinds of object, and
+the board-wide clearance of the converted board is the least of those above zero, with a note
+(as for [Altium](../altium-design-rules.md)). A zero is left in the note of rules that are not
+represented: no test board shows what Eagle does with it. A pair that asks for more than the
+least is not held by KiCad's design rule check. Pours carry their own clearance in each zone.
+
+Not carried, because no test board of ours confirms what they do:
+
+- `msWidth`, `msDrill`, `mdDrill`, `mdViaViaSameLayer`, and every other parameter in the note.
+  The KiCad project file gets the smallest track and hole measured on the board where they are
+  below KiCad's own minimums.
+- A class's `width`, `drill`, and `clearance` values. A note names the classes that save one that
+  is not zero.
+
+The pour guard (see [Pour zones](#pour-zones)) still assumes KiCad's 0.2 mm and 0.5 mm: a
+`.kicad_pcb` can be opened without its project file, and then KiCad uses those.
 
 ## Via rings
 

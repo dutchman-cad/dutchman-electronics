@@ -60,7 +60,7 @@ fn every_zone_keeps_its_settings() {
     let (p, s) = pour(&board, "plane");
     assert_eq!(layers(&board, p), ["F.Cu"]);
     assert_eq!(p.net.as_deref(), Some("GND"));
-    assert_eq!((s.priority, s.locked), (3, true));
+    assert_eq!((p.priority, s.locked), (Some(3), true));
     assert_eq!((p.clearance, p.min_width), (Some(0.3), Some(0.2)));
     assert_eq!(p.thermal, Some(PourThermal::Solid));
     assert_eq!((s.thermal_gap, s.spoke_width), (Some(0.4), Some(0.35)));
@@ -100,14 +100,14 @@ fn every_zone_keeps_its_settings() {
     let (p, _) = pour(&board, "both");
     assert_eq!(layers(&board, p), ["F.Cu", "B.Cu"]);
 
-    let teardrop = board
+    let (i, teardrop) = board
         .zone_settings
         .pours
-        .values()
-        .find(|s| s.own.contains_key("kicad.teardrop"))
+        .iter()
+        .find(|(_, s)| s.own.contains_key("kicad.teardrop"))
         .unwrap();
     assert_eq!(teardrop.own["kicad.teardrop"], "padvia");
-    assert_eq!(teardrop.priority, 30_000);
+    assert_eq!(board.pours[*i].priority, Some(30_000));
 }
 
 #[test]

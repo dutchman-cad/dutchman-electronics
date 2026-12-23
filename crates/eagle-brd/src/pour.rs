@@ -1,8 +1,12 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
 use super::{copper::Attrs, *};
+use geo::buffer::{BufferStyle, LineJoin};
 use geo::{
-    BooleanOps, BoundingRect, Buffer, Coord, Intersects, LineString, MultiPolygon, Polygon, Rect,
+    BooleanOps, BoundingRect, Buffer, Coord, Intersects, Line, LineString, MultiPolygon, Polygon,
+    Rect,
 };
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 // Edge has 10,395 wires, vias, and contacts: nearly 4x item headroom per pour.
@@ -15,6 +19,61 @@ const TOLERANCE: f64 = 0.001;
 /// Points closer than this are one point: an arc's computed end and the saved vertex there.
 const SAME_POINT: f64 = 1e-6;
 type Area = MultiPolygon<f64>;
+
+// A zone is only written when filling it again in KiCad loses no connection. These are the
+// least distances a refill in KiCad 10 keeps, in mm, when the project states no smaller one:
+// the clearance of its default net class, its clearance to an unplated hole, and its distance
+// from the board's edge. We measured all three by filling zones again with `kicad-cli`.
+const REFILL_CLEARANCE: f64 = 0.2;
+const REFILL_HOLE_CLEARANCE: f64 = 0.25;
+const REFILL_EDGE_CLEARANCE: f64 = 0.5;
+/// A polygon with a narrower pen than this, in mm, gets no zone: a zone needs a minimum width.
+const MIN_ZONE_WIDTH: f64 = 0.0254;
+
+/// Why a filled polygon stays fixed copper. The order is the order of the notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fixed {
+    Hatched,
+    NoWidth,
+    NoClearance,
+    Boundary,
+    EqualRank,
+    Refill,
+    Unchecked,
+}
+
+impl Fixed {
+    fn words(self) -> &'static str {
+        match self {
+            Fixed::Hatched => "their hatch grid is not established",
+            Fixed::NoWidth => "their edge width is too small to be the minimum width of a zone",
+            Fixed::NoClearance => "no clearance is saved for them",
+            Fixed::Boundary => "their edge does not make one boundary without holes",
+            Fixed::EqualRank => "they overlap a polygon of another net with the same rank",
+            Fixed::Refill => "filling them again in KiCad could lose a connection",
+            Fixed::Unchecked => "we could not check that filling them again keeps every connection",
+        }
+    }
+}
+
+/// One filled polygon, and what its zone would say.
+struct Drawn {
+    layer: usize,
+    net: String,
+    rank: u8,
+    width: f64,
+    isolate: f64,
+    thermals: bool,
+    remove_islands: bool,
+    /// The area inside the pen's outer edge, before anything is taken from it.
+    pen: Area,
+    /// The same edge as one boundary with sharp corners, for the zone.
+    boundary: Option<Contour>,
+    fill: Area,
+    /// The fill in `Board::copper`.
+    items: Vec<usize>,
+    fixed: Option<Fixed>,
+}
 
 fn check(area: &Area) -> Result<(), ReadError> {
     let count = area.0.iter().try_fold(0usize, |n, p| {
@@ -575,10 +634,10 @@ fn fill(
         note(&mut out.notes, Severity::Info, "Polygon clearance conservatively uses the largest saved copper rule for every obstacle");
     }
     let mut previous: Vec<(usize, String, u8, Area)> = Vec::new();
+    let mut drawn: Vec<Drawn> = Vec::new();
     let mut spent = 0usize;
     // Only polygons that we try to fill count against the limit, not those left out by style.
     let mut attempted = 0usize;
-    let mut filled = false;
     for (net, a, vertices) in saved {
         let get = |k: &str| {
             a.get(k)
@@ -610,7 +669,8 @@ fn fill(
                 return Err(invalid("negative polygon spacing"));
             }
         }
-        match a.get("pour").map(String::as_str).unwrap_or("solid") {
+        let style = a.get("pour").map(String::as_str).unwrap_or("solid");
+        match style {
             "solid" => (),
             "hatch" => note(
                 &mut out.notes,
@@ -636,7 +696,7 @@ fn fill(
         }
         let pour_index = attempted;
         attempted = attempted.saturating_add(1);
-        let computed = catch_unwind(AssertUnwindSafe(|| -> Result<Area, ReadError> {
+        let computed = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
             if pour_index >= 256 {
                 return Err(invalid("pour count limit exceeded"));
             }
@@ -653,7 +713,13 @@ fn fill(
             let Some(Graphic::Area { contour: c, .. }) = shapes.first() else {
                 return Err(invalid("polygon has no area"));
             };
-            let mut result = checked(area(c, &[])?.buffer(width / 2.0))?;
+            let pen = checked(area(c, &[])?.buffer(width / 2.0))?;
+            let boundary = if width >= MIN_ZONE_WIDTH {
+                sharp_edge(c, width / 2.0).ok().flatten()
+            } else {
+                None
+            };
+            let mut result = pen.clone();
             let Some(bounds) = result.bounding_rect() else {
                 return Err(invalid("empty polygon geometry"));
             };
@@ -786,10 +852,10 @@ fn fill(
             {
                 note(&mut out.notes,Severity::Warning,format!("Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid"));
             }
-            Ok(result)
+            Ok((result, pen, boundary))
         }));
-        let result = match computed {
-            Ok(Ok(result)) => result,
+        let (result, pen, boundary) = match computed {
+            Ok(Ok(computed)) => computed,
             failure => {
                 let reason = match failure {
                     Ok(Err(error)) => error.to_string(),
@@ -804,8 +870,20 @@ fn fill(
             }
         };
         previous.push((layer, net.clone(), rank, result.clone()));
-        filled |= !result.0.is_empty();
+        let fixed = if style == "hatch" {
+            Some(Fixed::Hatched)
+        } else if width < MIN_ZONE_WIDTH {
+            Some(Fixed::NoWidth)
+        } else if isolate <= 0.0 {
+            Some(Fixed::NoClearance)
+        } else if boundary.is_none() {
+            Some(Fixed::Boundary)
+        } else {
+            None
+        };
+        let mut items = Vec::new();
         for p in &result.0 {
+            items.push(out.board.copper.len());
             out.board.copper.push(CopperItem::Region {
                 layer,
                 contour: contour(p.exterior()),
@@ -813,9 +891,541 @@ fn fill(
                 net: Some(net.clone()),
             });
         }
+        drawn.push(Drawn {
+            layer,
+            net,
+            rank,
+            width,
+            isolate,
+            thermals: a.get("thermals").is_none_or(|v| v != "no"),
+            remove_islands: a.get("orphans").is_some_and(|v| v == "no"),
+            pen,
+            boundary,
+            fill: result,
+            items,
+            fixed,
+        });
     }
-    if filled {
-        note(&mut out.notes, Severity::Info, "Polygon pours are computed by us and written as fixed copper, not as zones: a target program cannot fill them again");
-    }
+    zones(drawn, edge.unwrap_or(0.0), out);
     Ok(())
+}
+
+/// The edge of the pen's area with sharp corners: a refill rounds them again with half the
+/// minimum width. `None` when it is not one boundary without holes.
+fn sharp_edge(c: &Contour, radius: f64) -> Result<Option<Contour>, ReadError> {
+    let style = BufferStyle::new(radius).line_join(LineJoin::Miter(0.5));
+    let edge = checked(area(c, &[])?.buffer_with_style(style))?;
+    Ok(match edge.0.as_slice() {
+        [one] if one.interiors().is_empty() => Some(contour(one.exterior())),
+        _ => None,
+    })
+}
+
+/// Polygons of two nets with one rank that overlap have no fill order, so neither is a zone.
+fn equal_ranks(drawn: &mut [Drawn]) {
+    let mut tied = BTreeSet::new();
+    for (i, a) in drawn.iter().enumerate() {
+        for (j, b) in drawn.iter().enumerate().skip(i.saturating_add(1)) {
+            if a.layer == b.layer && a.rank == b.rank && a.net != b.net && a.pen.intersects(&b.pen)
+            {
+                tied.extend([i, j]);
+            }
+        }
+    }
+    for (i, d) in drawn.iter_mut().enumerate() {
+        if tied.contains(&i) {
+            d.fixed.get_or_insert(Fixed::EqualRank);
+        }
+    }
+}
+
+/// No more than what a refill in KiCad gives for this polygon: its fill without a margin of
+/// `extra` for the clearance that KiCad may add, away from the board's edge and from copper
+/// text, and without what is narrower than the minimum width.
+fn refilled(d: &Drawn, board: &Board, edge: f64, extra: f64) -> Result<Area, ReadError> {
+    let mut left = d.fill.clone();
+    let Some(bounds) = left.bounding_rect() else {
+        return Ok(left);
+    };
+    if !board.outline.outer.segments.is_empty() {
+        let inside = area(&board.outline.outer, &board.outline.cutouts)?
+            .buffer(-edge.max(REFILL_EDGE_CLEARANCE));
+        left = checked(left.intersection(&inside))?;
+    }
+    let mut texts = Vec::new();
+    let mut vertices = 0usize;
+    for text in board.texts.iter().filter(|t| t.layer == d.layer) {
+        // More room than the letters of any anchor take.
+        let radius = text.height * (text.content.chars().count() as f64 + 1.0);
+        let at = Coord {
+            x: text.at.x,
+            y: text.at.y,
+        };
+        if grown(Rect::new(at, at), radius).intersects(&bounds) {
+            append(
+                &mut texts,
+                &mut vertices,
+                stadium(text.at, text.at, radius, true)?,
+            )?;
+        }
+    }
+    if !texts.is_empty() {
+        left = checked(left.difference(&batch(texts)?))?;
+    }
+    let half = d.width / 2.0;
+    checked(left.buffer(-(half + extra)).buffer(half))
+}
+
+/// The group of `i` among joined things.
+fn root(parents: &mut [usize], mut i: usize) -> usize {
+    while let Some(&next) = parents.get(i) {
+        if next == i {
+            break;
+        }
+        let skip = parents.get(next).copied().unwrap_or(next);
+        if let Some(slot) = parents.get_mut(i) {
+            *slot = skip;
+        }
+        i = skip;
+    }
+    i
+}
+fn join(parents: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (root(parents, a), root(parents, b));
+    if let Some(slot) = parents.get_mut(a) {
+        *slot = b;
+    }
+}
+
+/// One piece of a fill, with its edges in a grid, so that a small shape is compared only with
+/// the edges near it.
+struct Piece<'a> {
+    polygon: &'a Polygon<f64>,
+    bounds: Rect<f64>,
+    cell: f64,
+    edges: BTreeMap<(u16, u16), Vec<Line<f64>>>,
+}
+
+/// The most cells along one side of a piece's grid.
+const CELLS: f64 = 128.0;
+
+impl<'a> Piece<'a> {
+    fn new(polygon: &'a Polygon<f64>) -> Option<Self> {
+        let bounds = polygon.bounding_rect()?;
+        let cell = (bounds.width().max(bounds.height()) / CELLS).max(0.5);
+        let mut piece = Piece {
+            polygon,
+            bounds,
+            cell,
+            edges: BTreeMap::new(),
+        };
+        for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
+            for line in ring.lines() {
+                for key in piece.cells(line.bounding_rect()) {
+                    piece.edges.entry(key).or_default().push(line);
+                }
+            }
+        }
+        Some(piece)
+    }
+
+    /// The cells of the grid that `area` reaches.
+    fn cells(&self, area: Rect<f64>) -> impl Iterator<Item = (u16, u16)> {
+        let (low, cell) = (self.bounds.min(), self.cell);
+        let at = move |v: f64| (v / cell).floor().clamp(0.0, CELLS) as u16;
+        let (x0, x1) = (at(area.min().x - low.x), at(area.max().x - low.x));
+        let (y0, y1) = (at(area.min().y - low.y), at(area.max().y - low.y));
+        (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+    }
+
+    /// Whether `shape` touches or overlaps this piece.
+    fn touches(&self, shape: &Area, bounds: Rect<f64>, work: &Work) -> Result<bool, ReadError> {
+        work.spend(1)?;
+        if !bounds.intersects(&self.bounds) {
+            return Ok(false);
+        }
+        let mut crossed = false;
+        for key in self.cells(bounds) {
+            let edges = self.edges.get(&key).map_or(&[][..], Vec::as_slice);
+            work.spend(edges.len().saturating_add(1))?;
+            if edges.iter().any(|line| shape.intersects(line)) {
+                crossed = true;
+                break;
+            }
+        }
+        // With no edge in it, the shape lies wholly inside the piece or wholly outside.
+        Ok(crossed
+            || shape.0.iter().any(|p| {
+                p.exterior()
+                    .0
+                    .first()
+                    .is_some_and(|c| self.polygon.intersects(c))
+            }))
+    }
+}
+
+/// The most comparisons of shapes and pieces of fill that the refill check makes for one board.
+const COMPARISONS: usize = 50_000_000;
+
+/// Counts comparisons, and ends a check that needs too many.
+struct Work(Cell<usize>);
+
+impl Work {
+    fn spend(&self, count: usize) -> Result<(), ReadError> {
+        let left = self
+            .0
+            .get()
+            .checked_sub(count)
+            .ok_or_else(|| invalid("pour refill check limit exceeded"))?;
+        self.0.set(left);
+        Ok(())
+    }
+}
+
+/// The tracks, vias, and pads of one net, and which of them touch one another.
+struct Contacts<'a> {
+    /// Each shape on each layer: the number of its item among these, its layer, and its bounds.
+    shapes: Vec<(usize, usize, Area, Rect<f64>)>,
+    joined: Vec<usize>,
+    work: &'a Work,
+}
+
+impl<'a> Contacts<'a> {
+    fn new(board: &Board, net: &str, work: &'a Work) -> Result<Self, ReadError> {
+        let mut shapes = Vec::new();
+        let mut count = 0usize;
+        for item in board.copper.iter().filter(|c| c.net() == Some(net)) {
+            if matches!(item, CopperItem::Region { .. }) {
+                continue;
+            }
+            for (layer, l) in board.layers.iter().enumerate() {
+                if l.kind != LayerKind::Copper || l.name == "all copper layers" {
+                    continue;
+                }
+                if let Some(shape) = geometry(item, layer, board, 0.0, false)? {
+                    if let Some(bounds) = shape.bounding_rect() {
+                        shapes.push((count, layer, shape, bounds));
+                    }
+                }
+            }
+            count = count.saturating_add(1);
+        }
+        // Left to right, so that each shape is compared only with those that start under it.
+        shapes.sort_by(|a, b| a.3.min().x.total_cmp(&b.3.min().x));
+        let mut joined: Vec<usize> = (0..count).collect();
+        for (i, a) in shapes.iter().enumerate() {
+            for b in shapes
+                .iter()
+                .skip(i.saturating_add(1))
+                .take_while(|b| b.3.min().x <= a.3.max().x)
+            {
+                work.spend(1)?;
+                if a.1 == b.1
+                    && a.3.intersects(&b.3)
+                    && root(&mut joined, a.0) != root(&mut joined, b.0)
+                    && a.2.intersects(&b.2)
+                {
+                    join(&mut joined, a.0, b.0);
+                }
+            }
+        }
+        Ok(Contacts {
+            shapes,
+            joined,
+            work,
+        })
+    }
+
+    /// The items that each piece of a fill on `layer` touches.
+    fn under(&self, layer: usize, fill: &Area) -> Result<Vec<Vec<usize>>, ReadError> {
+        let mut all = Vec::new();
+        for polygon in &fill.0 {
+            let mut items = Vec::new();
+            if let Some(piece) = Piece::new(polygon) {
+                for s in self.shapes.iter().filter(|s| s.1 == layer) {
+                    if piece.touches(&s.2, s.3, self.work)? {
+                        items.push(s.0);
+                    }
+                }
+            }
+            all.push(items);
+        }
+        Ok(all)
+    }
+
+    /// The islands of the net when pieces of fill join these items, with `overlaps` naming the
+    /// pieces that touch one another.
+    fn islands(&self, pieces: &[&Vec<usize>], overlaps: &[(usize, usize)]) -> usize {
+        let items = self.joined.len();
+        let mut joined = self.joined.clone();
+        joined.extend(items..items.saturating_add(pieces.len()));
+        for (k, under) in pieces.iter().enumerate() {
+            for &item in under.iter() {
+                join(&mut joined, items.saturating_add(k), item);
+            }
+        }
+        for &(a, b) in overlaps {
+            join(
+                &mut joined,
+                items.saturating_add(a),
+                items.saturating_add(b),
+            );
+        }
+        (0..items)
+            .map(|i| root(&mut joined, i))
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+}
+
+/// A fill, and the items under each of its pieces.
+struct Filled<'a> {
+    layer: usize,
+    fill: &'a Area,
+    under: Vec<Vec<usize>>,
+}
+
+impl<'a> Filled<'a> {
+    fn new(contacts: &Contacts<'_>, layer: usize, fill: &'a Area) -> Result<Self, ReadError> {
+        Ok(Filled {
+            layer,
+            fill,
+            under: contacts.under(layer, fill)?,
+        })
+    }
+}
+
+/// The islands of a net with these fills.
+fn islands(contacts: &Contacts<'_>, fills: &[&Filled<'_>]) -> Result<usize, ReadError> {
+    let pieces: Vec<&Vec<usize>> = fills.iter().flat_map(|f| &f.under).collect();
+    // Fills of two polygons of the net may join where they overlap, with nothing else there.
+    let mut overlaps = Vec::new();
+    let mut before = 0usize;
+    for (i, a) in fills.iter().enumerate() {
+        let mut start = before.saturating_add(a.fill.0.len());
+        for b in fills.iter().skip(i.saturating_add(1)) {
+            if a.layer == b.layer
+                && a.fill
+                    .bounding_rect()
+                    .zip(b.fill.bounding_rect())
+                    .is_some_and(|(x, y)| x.intersects(&y))
+            {
+                for (k, polygon) in a.fill.0.iter().enumerate() {
+                    let Some(piece) = Piece::new(polygon) else {
+                        continue;
+                    };
+                    for (n, other) in b.fill.0.iter().enumerate() {
+                        contacts.work.spend(1)?;
+                        let Some(bounds) = other.bounding_rect() else {
+                            continue;
+                        };
+                        if !bounds.intersects(&piece.bounds) {
+                            continue;
+                        }
+                        let other = MultiPolygon(vec![other.clone()]);
+                        if piece.touches(&other, bounds, contacts.work)? {
+                            overlaps.push((before.saturating_add(k), start.saturating_add(n)));
+                        }
+                    }
+                }
+            }
+            start = start.saturating_add(b.fill.0.len());
+        }
+        before = before.saturating_add(a.fill.0.len());
+    }
+    Ok(contacts.islands(&pieces, &overlaps))
+}
+
+/// Marks each polygon whose refill would split its net into more islands than the saved copper.
+fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
+    let mut refills = BTreeMap::new();
+    for (i, d) in drawn.iter().enumerate() {
+        if d.fixed.is_some() || d.items.is_empty() {
+            continue;
+        }
+        let Some(bounds) = d.fill.bounding_rect() else {
+            continue;
+        };
+        let hole = board.copper.iter().any(|item| {
+            matches!(
+                item,
+                CopperItem::Pad {
+                    plated: false,
+                    hole: Some(_),
+                    ..
+                }
+            ) && item_bounds(item)
+                .is_some_and(|r| grown(r, REFILL_HOLE_CLEARANCE).intersects(&bounds))
+        });
+        let keep = if hole {
+            REFILL_HOLE_CLEARANCE
+        } else {
+            REFILL_CLEARANCE
+        };
+        // The saved copper around this polygon keeps at least the least isolation of its layer.
+        let isolate = drawn
+            .iter()
+            .filter(|o| o.layer == d.layer)
+            .fold(d.isolate, |least, o| least.min(o.isolate));
+        let extra = (keep - isolate).max(0.0);
+        let refill = catch_unwind(AssertUnwindSafe(|| refilled(d, board, edge, extra)));
+        refills.insert(i, refill.ok().and_then(Result::ok));
+    }
+    let nets: BTreeSet<String> = refills
+        .keys()
+        .filter_map(|&i| drawn.get(i).map(|d| d.net.clone()))
+        .collect();
+    let work = Work(Cell::new(COMPARISONS));
+    let mut failed = BTreeMap::new();
+    for net in nets {
+        let of_net: Vec<usize> = refills
+            .keys()
+            .copied()
+            .filter(|&i| drawn.get(i).is_some_and(|d| d.net == net))
+            .collect();
+        let checked = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
+            let contacts = Contacts::new(board, &net, &work)?;
+            let saved: Vec<(usize, Filled)> = drawn
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.net == net)
+                .map(|(i, d)| Ok((i, Filled::new(&contacts, d.layer, &d.fill)?)))
+                .collect::<Result<_, ReadError>>()?;
+            let again: BTreeMap<usize, Filled> = of_net
+                .iter()
+                .filter_map(|&i| {
+                    let fill = refills.get(&i)?.as_ref()?;
+                    let filled = Filled::new(&contacts, drawn.get(i)?.layer, fill);
+                    Some(filled.map(|filled| (i, filled)))
+                })
+                .collect::<Result<_, ReadError>>()?;
+            // The islands when these polygons are filled again and the others are not.
+            let with = |these: &[usize]| {
+                let fills: Vec<&Filled> = saved
+                    .iter()
+                    .map(|(i, f)| match again.get(i) {
+                        Some(new) if these.contains(i) => new,
+                        _ => f,
+                    })
+                    .collect();
+                islands(&contacts, &fills)
+            };
+            let before = with(&[])?;
+            let mut lost = BTreeSet::new();
+            for &i in again.keys() {
+                if with(&[i])? > before {
+                    lost.insert(i);
+                }
+            }
+            // Two refills can lose together what neither loses alone.
+            let others: Vec<usize> = again
+                .keys()
+                .copied()
+                .filter(|i| !lost.contains(i))
+                .collect();
+            if with(&others)? > before {
+                lost.extend(others);
+            }
+            let unchecked: Vec<usize> = of_net
+                .iter()
+                .copied()
+                .filter(|i| !again.contains_key(i))
+                .collect();
+            Ok((lost, unchecked))
+        }));
+        match checked {
+            Ok(Ok((lost, unchecked))) => {
+                failed.extend(lost.into_iter().map(|i| (i, Fixed::Refill)));
+                failed.extend(unchecked.into_iter().map(|i| (i, Fixed::Unchecked)));
+            }
+            _ => failed.extend(of_net.into_iter().map(|i| (i, Fixed::Unchecked))),
+        }
+    }
+    for (i, why) in failed {
+        if let Some(d) = drawn.get_mut(i) {
+            d.fixed = Some(why);
+        }
+    }
+}
+
+/// Lists the polygons that can be filled again as pours, and says why the others cannot.
+fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
+    drawn.retain(|d| d.pen.bounding_rect().is_some());
+    equal_ranks(&mut drawn);
+    refill_check(&mut drawn, &out.board, edge);
+    let mut fixed = BTreeMap::<Fixed, usize>::new();
+    let mut zones = Vec::new();
+    for d in drawn.into_iter().filter(|d| !d.items.is_empty()) {
+        match (d.fixed, d.boundary.clone()) {
+            (None, Some(boundary)) => zones.push((d.rank, size(&d.pen), boundary, d)),
+            (why, _) => {
+                let count = fixed.entry(why.unwrap_or(Fixed::Boundary)).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+    for (why, count) in fixed {
+        note(
+            &mut out.notes,
+            Severity::Info,
+            format!(
+                "{count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {}: a target program cannot fill them again",
+                why.words()
+            ),
+        );
+    }
+    let count = zones.len();
+    if count == 0 {
+        return;
+    }
+    let reliefs = zones.iter().filter(|(.., d)| d.thermals).count();
+    if reliefs > 0 {
+        note(
+            &mut out.board.pour_notes,
+            Severity::Warning,
+            format!("{reliefs} pour zone(s) ask for thermal reliefs, whose gap and spokes are not established; the zones join pads solidly, as the saved fill does"),
+        );
+    }
+    if zones
+        .iter()
+        .any(|(rank, ..)| Some(*rank) != zones.first().map(|z| z.0))
+    {
+        note(
+            &mut out.board.pour_notes,
+            Severity::Info,
+            "Zone priorities follow the polygon ranks, with a smaller rank filled first, as in our fill; no test board of ours shows the order of ranks",
+        );
+    }
+    note(
+        &mut out.board.pour_notes,
+        Severity::Info,
+        format!("{count} pour zone(s) take the polygon's edge width as their minimum width; a program that fills them again computes its own copper"),
+    );
+    // Highest first: the smaller rank, then the smaller outline, so that no two are equal.
+    zones.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut priority = i32::try_from(count).unwrap_or(i32::MAX);
+    for (_, _, outline, d) in zones {
+        priority = priority.saturating_sub(1);
+        out.board.pours.push(Pour {
+            outline,
+            layers: BTreeSet::from([d.layer]),
+            net: Some(d.net),
+            fill: PourFill::Solid,
+            copper: d.items,
+            clearance: Some(d.isolate),
+            thermal: Some(PourThermal::Solid),
+            min_width: Some(d.width),
+            islands: Some(if d.remove_islands {
+                PourIslands::Remove
+            } else {
+                PourIslands::Keep
+            }),
+            priority: Some(priority),
+        });
+    }
+}
+
+/// The area of the box around a shape, to order outlines by size.
+fn size(area: &Area) -> f64 {
+    area.bounding_rect().map_or(0.0, |r| r.width() * r.height())
 }

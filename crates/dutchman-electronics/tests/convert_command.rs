@@ -417,6 +417,54 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
 /// Names and values.
 type Pairs<'a> = &'a [(&'a str, &'a str)];
 
+/// f12's README.txt: every clearance 0.2 mm, and 0.5 mm from copper to the board's edge. The
+/// second board is the same file with other clearances, both below what KiCad would use.
+#[test]
+#[cfg(feature = "eagle")]
+fn fusion_design_rules_reach_the_kicad_project() {
+    let saved = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../eagle-brd/tests/boards/fusion/f12-design-rules/f12-design-rules.brd");
+    let scratch = Scratch::new("fusion-rules");
+    let changed = scratch.0.join("closer.brd");
+    let closer = std::fs::read_to_string(&saved)
+        .unwrap()
+        .replace("value=\"0.2mm\"", "value=\"0.15mm\"")
+        .replace(
+            "name=\"mdCopperDimension\" value=\"0.5mm\"",
+            "name=\"mdCopperDimension\" value=\"0.3mm\"",
+        );
+    std::fs::write(&changed, closer).unwrap();
+    for (input, name, clearance, edge) in [
+        (saved.as_path(), "saved", 0.2, 0.5),
+        (changed.as_path(), "changed", 0.15, 0.3),
+    ] {
+        let out = scratch.0.join(format!("{name}.kicad_pcb"));
+        let done = convert(input, "kicad", &out, &[]);
+        assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+        let project = json(&out.with_extension("kicad_pro"));
+        let rules = &project["board"]["design_settings"]["rules"];
+        assert!(
+            near(rules["min_clearance"].as_f64().unwrap(), clearance),
+            "{rules}"
+        );
+        assert!(
+            near(rules["min_copper_edge_clearance"].as_f64().unwrap(), edge),
+            "{rules}"
+        );
+        // KiCad's own class Default has 0.2 mm, so only a smaller clearance has to state it.
+        let class = &project["net_settings"]["classes"][0];
+        if clearance < 0.2 {
+            assert_eq!(class["name"], "Default");
+            assert!(
+                near(class["clearance"].as_f64().unwrap(), clearance),
+                "{class}"
+            );
+        } else {
+            assert!(class.is_null(), "{class}");
+        }
+    }
+}
+
 #[test]
 fn project_parameters_become_text_variables() {
     let scratch = Scratch::new("variables");

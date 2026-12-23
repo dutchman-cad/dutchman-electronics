@@ -1219,8 +1219,10 @@ fn omitted_rules_have_named_notes_with_a_serial_comma() {
 <param name="rlMaxPadTop" value="0.2mm"/></designrules>
 </board></drawing></eagle>"#;
     let out = Eagle.read(xml.as_bytes()).unwrap();
-    assert!(out.notes.iter().any(|note| note.message
-        == "Design rules not represented: mdSmdPad, rlMaxPadTop, and rlMinPadTop"));
+    assert!(out
+        .notes
+        .iter()
+        .any(|note| note.message == "Design rules not represented: rlMaxPadTop and rlMinPadTop"));
 }
 
 #[test]

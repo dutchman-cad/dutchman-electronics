@@ -31,6 +31,8 @@ pub(crate) struct Settings {
     pub min_width: f64,
     pub thermal: PourThermal,
     pub islands: PourIslands,
+    /// The higher number is filled first; KiCad leaves out 0.
+    pub priority: i32,
     pub more: PourSettings,
 }
 
@@ -88,12 +90,13 @@ pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
         locked: zone.has_flag("locked") || zone.is_yes("locked"),
         ..PourSettings::default()
     };
-    if let Some(priority) = zone.child("priority") {
-        let value = priority
+    let mut priority = 0_i32;
+    if let Some(stated) = zone.child("priority") {
+        let value = stated
             .num(0)
             .filter(|v| v.fract() == 0.0 && *v >= 0.0 && *v <= f64::from(i32::MAX))
             .ok_or(BAD_NUMBER)?;
-        more.priority = value as i32;
+        priority = value as i32;
     }
     if let Some(attr) = zone.child("attr") {
         only(attr, &["teardrop"], &[])?;
@@ -188,6 +191,7 @@ pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
         min_width,
         thermal,
         islands,
+        priority,
         more,
     })
 }

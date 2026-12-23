@@ -89,8 +89,9 @@ Additional gaps exposed by these boards:
   the board's `designrules/param` entries and its accompanying `.dru`. The
   reader uses only the `.brd`; it does not load sidecar files. We measure the
   equal 0.1 mm mask clamp; the vias keep their
-  saved diameters, 0.6 mm and 0.45 mm. Pad annulus values and
-  clearances remain unrepresented, with their exact parameter names in a Note.
+  saved diameters, 0.6 mm and 0.45 mm. The clearances and the
+  copper-to-Dimension distance are [carried as rules](format-notes.md#design-rules-and-net-classes).
+  Pad annulus values remain unrepresented, with their exact parameter names in a Note.
   We do not infer full design-rule evaluation from key names.
 - **Schematic and 3D.** f10–f12 have no `package3d` or model file link in XML.
   FIXT3's footprint is readable, but a model cannot be recovered from its name.

@@ -293,6 +293,7 @@ impl<'a> Fields<'a> {
             if !held {
                 let what = match rule.constraint {
                     Constraint::Clearance { .. } => "the smallest clearance",
+                    Constraint::EdgeClearance { .. } => "the distance from copper to the edge",
                     Constraint::TrackWidth { .. } => "track widths",
                     Constraint::HoleSize { .. } => "hole sizes",
                     Constraint::Via { .. } => "via sizes",

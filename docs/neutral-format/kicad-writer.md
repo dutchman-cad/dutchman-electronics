@@ -1011,7 +1011,7 @@ number in every net class value and board minimum. We write these keys and no ot
 | `text_variables` | The project's attributes, by name; left out when there are none |
 | `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it; a `Default` class always gets a `clearance`. Also a `Default` class when the clearance rule needs one; see [Net classes](#net-classes) |
 | `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
-| `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object. `min_hole_clearance` and `min_copper_edge_clearance`, from the board's smallest distance. See [Board minimums](#board-minimums) |
+| `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object. `min_hole_clearance` from the board's smallest distance, and `min_copper_edge_clearance` from a rule for the whole board or from that distance. See [Board minimums](#board-minimums) |
 
 All of these keys are in `k10-net-rules.kicad_pro`. A class that came from a KiCad project also
 gets its `priority`, and the board minimums of such a source go in as they are; see
@@ -1065,7 +1065,9 @@ one minimum.
 
 A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
 the source allows, so we leave it out with a note. A hole size rule gives
-`min_through_hole_diameter`; its largest size gets a note.
+`min_through_hole_diameter`; its largest size gets a note. A rule for the distance from copper
+to the board's edge gives `min_copper_edge_clearance`. We measure that distance only up to KiCad's
+own 0.5 mm, so a rule above it is written as stated.
 
 Where the project file states no minimum, KiCad 10.0.9 uses its own. A correct board with smaller
 objects then gets an error for each of them. So for seven minimums we compare the objects we wrote

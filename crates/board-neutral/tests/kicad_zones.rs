@@ -102,7 +102,7 @@ fn the_document_states_the_zones() {
 fn a_written_board_states_the_zones_again() {
     let (source, text, back) = round_trip(BOARD);
     let (want, got) = (pours(&source.board), pours(&back.board));
-    // Seven zones are kept, one of them on two layers: the one that relieves only through holes
+    // Six zones are kept, one of them on two layers: the one that relieves only through holes
     // stays copper.
     assert_eq!(want.len(), 7);
     assert_eq!(got.len(), want.len());
@@ -113,7 +113,7 @@ fn a_written_board_states_the_zones_again() {
             (&b.net, b.clearance, b.thermal, b.min_width, b.islands),
             "{name} {layer}"
         );
-        assert_eq!((s.priority, s.locked), (t.priority, t.locked), "{name}");
+        assert_eq!((a.priority, s.locked), (b.priority, t.locked), "{name}");
         assert_eq!(
             (s.thermal_gap, s.spoke_width),
             (t.thermal_gap, t.spoke_width)

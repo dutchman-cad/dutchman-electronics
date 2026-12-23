@@ -5,6 +5,7 @@ mod layers;
 mod mapping;
 mod mask;
 mod pour;
+mod rules;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
@@ -359,6 +360,8 @@ fn read_with_map(
     let mut circles: Vec<(Point, f64)> = Vec::new();
     let mut rules = BTreeMap::new();
     let mut unused_rules = BTreeSet::new();
+    let mut classes: Vec<rules::Class> = Vec::new();
+    let mut signal_classes: Vec<(String, String)> = Vec::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
     let mut saved_dimension_notes = Vec::new();
@@ -441,6 +444,9 @@ fn read_with_map(
                             | "mdPadPad"
                             | "mdPadVia"
                             | "mdViaVia"
+                            | "mdSmdPad"
+                            | "mdSmdVia"
+                            | "mdSmdSmd"
                             | "mdCopperDimension"
                             | "mtCopper"
                             | "mtIsolate"
@@ -527,6 +533,28 @@ fn read_with_map(
                     );
                     used = true;
                 }
+                if name == "class" && path == ["eagle", "drawing", "board", "classes"] {
+                    if let (Some(number), Some(class)) = (a.get("number"), a.get("name")) {
+                        classes.push(rules::Class {
+                            number: number.clone(),
+                            name: class.clone(),
+                            values: rules::states(a.get("width")) || rules::states(a.get("drill")),
+                        });
+                        used = true;
+                    }
+                }
+                if name == "clearance" && path == ["eagle", "drawing", "board", "classes", "class"]
+                {
+                    if let Some(class) = classes.last_mut() {
+                        class.values |= rules::states(a.get("value"));
+                        used = true;
+                    }
+                }
+                if name == "signal" && path == ["eagle", "drawing", "board", "signals"] {
+                    if let (Some(number), Some(signal)) = (a.get("class"), a.get("name")) {
+                        signal_classes.push((number.clone(), signal.clone()));
+                    }
+                }
                 if saved_copper.capture(&path, &name, &a)? {
                     used = true;
                 }
@@ -605,6 +633,8 @@ fn read_with_map(
     }
     let mut out = ReadOutcome::default();
     out.notes.append(&mut saved_dimension_notes);
+    out.board.design_rules = rules::design_rules(&rules, &mut unused_rules);
+    rules::net_classes(classes, signal_classes, &mut out);
     if !unused_rules.is_empty() {
         note(
             &mut out.notes,
@@ -854,7 +884,18 @@ fn read_with_map(
     saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
+        let before = out.board.copper.clone();
         mapping::apply(&mut out, &original.board.layers)?;
+        // A pour points at its fill by place, so none stays when the mapping changes copper.
+        if before != out.board.copper && !out.board.pours.is_empty() {
+            let lost = std::mem::take(&mut out.board.pours).len();
+            out.board.pour_notes.clear();
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!("{lost} polygon pour(s) are computed by us and written as fixed copper, not as zones, because a layer mapping changes the copper: a target program cannot fill them again"),
+            );
+        }
     }
     let mut repeats = BTreeMap::<String, usize>::new();
     for n in &out.notes {

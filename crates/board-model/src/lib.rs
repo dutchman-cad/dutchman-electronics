@@ -1151,6 +1151,8 @@ pub struct Stratum {
 pub enum RuleConstraint {
     /// The least distance between copper of different nets on one layer.
     Clearance { min: f64 },
+    /// The least distance from copper to the edge of the board.
+    EdgeClearance { min: f64 },
     /// The widths a track may have, on every copper layer the board has. `None` for a value the
     /// file does not state for all of them.
     TrackWidth {
@@ -1233,6 +1235,9 @@ pub struct Pour {
     /// What filling does with copper that reaches nothing of the pour's net; `None` when the
     /// reader does not know it.
     pub islands: Option<PourIslands>,
+    /// Which of two overlapping pours is filled first: the higher number. `None` when the reader
+    /// does not know it; a conversion may then work it out from the saved copper.
+    pub priority: Option<i32>,
 }
 
 /// The zone settings a source states beyond what [`Pour`] holds. A pour listed here came with
@@ -1250,8 +1255,6 @@ pub struct ZoneSettings {
 pub struct PourSettings {
     pub name: Option<String>,
     pub locked: bool,
-    /// Where two pours overlap, the higher number is filled first.
-    pub priority: i32,
     /// The holes of the designed outline.
     pub holes: Vec<Contour>,
     /// The gap and spoke width of thermal reliefs, also of a pour that does not relieve pads

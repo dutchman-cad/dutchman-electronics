@@ -2181,6 +2181,7 @@ impl Reader {
                     thermal: Some(found.thermal),
                     min_width: Some(found.min_width),
                     islands: Some(found.islands),
+                    priority: Some(found.priority),
                 });
             }
             Err(why) => {
