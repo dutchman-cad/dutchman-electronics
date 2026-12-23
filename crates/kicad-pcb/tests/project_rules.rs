@@ -120,3 +120,26 @@ fn older_net_settings_list_nets_in_the_class_and_rank_classes_by_their_order() {
     // One name as well as a list of names.
     assert!(read(4).classes[2].nets.iter().eq(["B"].iter()));
 }
+
+#[test]
+fn a_class_without_settings_says_how_many_nets_it_leaves_at_the_other_values() {
+    let project = br#"{"net_settings":{"classes":[{"name":"Default","clearance":0.2},
+            {"name":"Power","clearance":0.3}],
+        "netclass_assignments":{"SIG":["Gone","Power"],"NOT_ON_BOARD":["Gone"]},
+        "netclass_patterns":[{"pattern":"USB_*","netclass":"Gone"},
+            {"pattern":"SIG","netclass":"Gone"},{"pattern":"ZZZ","netclass":"Empty"}]}}"#;
+    let rules = project_rules(project, &BTreeSet::from(NETS)).unwrap();
+    // USB_P, USB_N, and SIG, each once.
+    let said = |words: &str| rules.problems.iter().any(|p| p.contains(words));
+    assert_eq!(rules.problems.len(), 2, "{:?}", rules.problems);
+    assert!(
+        said("3 net(s) in the net class \"Gone\""),
+        "{:?}",
+        rules.problems
+    );
+    assert!(said("\"Empty\", which it holds no settings for. No net"));
+    // The class that does have settings keeps its net, and no class is made up.
+    assert_eq!(rules.classes.len(), 2);
+    let power = rules.classes.iter().find(|c| c.name == "Power").unwrap();
+    assert!(power.nets.iter().eq(["SIG"].iter()));
+}

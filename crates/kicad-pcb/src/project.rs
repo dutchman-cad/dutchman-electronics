@@ -186,7 +186,8 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
         rules.classes.push(read);
     }
 
-    let mut unknown: BTreeSet<&str> = BTreeSet::new();
+    // The classes that nets are put in and the project has no settings for, with those nets.
+    let mut unknown: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let assigned = settings
         .get("netclass_assignments")
         .and_then(Value::as_object);
@@ -203,7 +204,7 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                     class.nets.insert(net.clone());
                 }
                 None => {
-                    unknown.insert(name);
+                    unknown.entry(name).or_default().insert(net);
                 }
             }
         }
@@ -230,10 +231,10 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                 .push("A net class pattern without a pattern or a class is left out".to_string());
             continue;
         };
-        let Some(class) = index.get(name).and_then(|i| rules.classes.get_mut(*i)) else {
-            unknown.insert(name);
-            continue;
-        };
+        let class = index.get(name).copied();
+        if class.is_none() {
+            unknown.entry(name).or_default();
+        }
         if pattern.len() > MAX_PATTERN {
             rules.problems.push(format!(
                 "A net class pattern longer than {MAX_PATTERN} bytes is left out"
@@ -250,7 +251,14 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                 break;
             }
             if matcher.matches(net) {
-                class.nets.insert((*net).to_string());
+                match class.and_then(|i| rules.classes.get_mut(i)) {
+                    Some(class) => {
+                        class.nets.insert((*net).to_string());
+                    }
+                    None => {
+                        unknown.entry(name).or_default().insert(net);
+                    }
+                }
             }
         }
     }
@@ -267,10 +275,20 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
              we matched them only as wildcards"
         ));
     }
-    for name in unknown {
-        rules.problems.push(format!(
-            "Nets are put in the net class {name:?}, which the project does not define"
-        ));
+    for (name, members) in unknown {
+        let count = members.len();
+        rules.problems.push(if count == 0 {
+            format!(
+                "The project names the net class {name:?}, which it holds no settings for. No net \
+                 of this board is in it, so only the name is omitted"
+            )
+        } else {
+            format!(
+                "The project puts {count} net(s) in the net class {name:?} but holds no settings \
+                 for that class, so it states no clearance or width there. The assignments are \
+                 omitted: the nets have the values of their other net classes, or of Default"
+            )
+        });
     }
 }
 
