@@ -1296,15 +1296,21 @@ fn build(
                 } else {
                     json!({"type":"layers","start":joined.first(),"end":joined.last()})
                 };
+                // Where the file gives a layer's ring a size of its own.
+                let rings = board.via_rings.get(&i);
                 let shapes: serde_json::Map<String, serde_json::Value> = stack
                     .iter()
                     .skip(from)
                     .take(count)
                     .map(|l| {
-                        let copper = if lookup.is_plane(*l) {
+                        let own = rings.and_then(|r| r.iter().find(|(layer, _)| layer == l));
+                        let size = own.map_or(*diameter, |(_, size)| *size);
+                        // No ring is left where the copper is no wider than the drill.
+                        let ringless = rings.is_some() && size <= *drill;
+                        let copper = if lookup.is_plane(*l) || ringless {
                             json!({"state":"no_copper"})
                         } else {
-                            json!({"state":"shape","shape":{"type":"circle","diameter":diameter}})
+                            json!({"state":"shape","shape":{"type":"circle","diameter":size}})
                         };
                         (format!("layer-{l}"), copper)
                     })
@@ -1369,6 +1375,14 @@ fn build(
                         },
                     );
                     doc.notes.push(letters::drawn_note(i, t, tolerance));
+                    if t.component.is_some() {
+                        dropped(
+                            &mut doc,
+                            &path_of(i),
+                            "This copper text was part of a footprint. Its letters are copper of \
+                             the board now, so moving the part does not move them.",
+                        );
+                    }
                     limits.check(1, &doc)?;
                     continue;
                 }

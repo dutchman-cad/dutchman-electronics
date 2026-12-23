@@ -340,6 +340,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:73` | {n} {what}{} |
 | `crates/kicad-pcb/src/reader.rs:77` | : {} |
 | `crates/kicad-pcb/src/reader.rs:395` | arc(s) with all three points on one line were read as lines |
+| `crates/kicad-pcb/src/reader.rs` | text(s) with an unreadable size were drawn 1 mm high |
 | `crates/kicad-pcb/src/reader.rs:475` | drawing item(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:498` | drawing item(s) on a layer the board does not list |
 | `crates/kicad-pcb/src/reader.rs:545` | drawing item(s) on layer {layer_name} (a mask layer of no side) |

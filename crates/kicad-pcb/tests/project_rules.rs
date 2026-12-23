@@ -64,7 +64,10 @@ fn the_classes_their_values_and_their_nets_are_those_kicad_shows() {
             class.nets
         );
     }
-    assert!(rules.problems.is_empty(), "{:?}", rules.problems);
+    assert_eq!(
+        rules.problems,
+        ["The microvia sizes and differential pair via gap of 3 net class(es) are left out"]
+    );
     assert!(!rules.exclusions);
 }
 
@@ -119,4 +122,26 @@ fn older_net_settings_list_nets_in_the_class_and_rank_classes_by_their_order() {
     assert!(read(3).classes[1].nets.is_empty());
     // One name as well as a list of names.
     assert!(read(4).classes[2].nets.iter().eq(["B"].iter()));
+}
+
+#[test]
+fn a_value_we_cannot_take_is_named() {
+    let project = br#"{"board":{"design_settings":{"rules":{"min_clearance":"0.2"},
+        "rule_severities":{"clearance":2}}},
+        "net_settings":{"meta":{"version":4},"classes":{},"netclass_patterns":{},
+        "netclass_assignments":[["A","P"]]}}"#;
+    let rules = project_rules(project, &BTreeSet::from(["A"])).unwrap();
+    for word in [
+        "min_clearance",
+        "severity",
+        "classes",
+        "netclass_patterns",
+        "netclass_assignments",
+    ] {
+        assert!(
+            rules.problems.iter().any(|p| p.contains(word)),
+            "{word}: {:?}",
+            rules.problems
+        );
+    }
 }

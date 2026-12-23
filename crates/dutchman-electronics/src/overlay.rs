@@ -1607,12 +1607,12 @@ fn overlays_with_system_fonts_and_budget(
         })
         .collect();
     let mut faces = (top, bottom);
-    // Real fabs open the mask a little wider than each pad (and than each via not tented).
-    let usable = |e: &f64| e.is_finite() && (0.0..=MAX_MASK_EXPANSION).contains(e);
+    // Real fabs open the mask a little wider than each pad (and than each via not tented); a
+    // board may also say to open it narrower.
     let via_usable = |e: &f64| e.is_finite() && e.abs() <= MAX_MASK_EXPANSION;
     let expansion = board
         .solder_mask_expansion
-        .filter(usable)
+        .filter(via_usable)
         .unwrap_or(DEFAULT_SOLDER_MASK_EXPANSION);
     // A pad's or via's own expansion on one side (negative allowed), else the board's.
     let side_expansion = |own: Option<f64>| own.filter(via_usable).unwrap_or(expansion);

@@ -738,6 +738,7 @@ fn vias(
             }
             let mut size = None;
             let mut places = Vec::new();
+            let mut sizes = Vec::new();
             for (layer, name) in copper.iter().skip(start).take(end - start + 1) {
                 let shape = via.padstack.layers.get(layer)?;
                 places.push(unused_layers::Place {
@@ -752,14 +753,16 @@ fn vias(
                 } = shape
                 else {
                     if *shape == LayerShape::NoCopper {
+                        sizes.push(None);
                         continue;
                     }
                     return None;
                 };
-                if *offset != Point::default() || size.is_some_and(|s| s != *diameter) {
+                if *offset != Point::default() {
                     return None;
                 }
-                size = Some(*diameter);
+                sizes.push(Some(*diameter));
+                size = size.or(Some(*diameter));
             }
             let [drill] = via.drills.as_slice() else {
                 return None;
@@ -777,9 +780,17 @@ fn vias(
             {
                 return None;
             }
-            Some((size, *diameter, token, (start, from), (end, to), places))
+            Some((
+                size,
+                *diameter,
+                token,
+                (start, from),
+                (end, to),
+                (places, sizes),
+            ))
         })();
-        let Some((size, drill, token, (first, start), (last, end), places)) = geometry else {
+        let Some((size, drill, token, (first, start), (last, end), (places, sizes))) = geometry
+        else {
             dropped(notes, &field);
             continue;
         };
@@ -801,16 +812,38 @@ fn vias(
             );
             drill
         });
-        let unused = unused_layers::tokens(
-            &places,
-            joins,
-            Some(&via.net),
-            (&mut growth.held, &mut *notes),
-            &rings,
-        );
+        // Rings of more than one size are written layer by layer, a layer without a ring as
+        // wide as the hole, as KiCad saves a `padstack` in the mode `custom`.
+        let least = sizes.iter().flatten().copied().fold(size, f64::min);
+        let unlike = sizes.iter().flatten().any(|own| *own != size);
+        let (at_front, unused) = if unlike {
+            let ring = |layer: usize| {
+                let own = layer.checked_sub(first).and_then(|i| sizes.get(i));
+                own.map_or(size, |own| own.unwrap_or(drill))
+            };
+            let entries: String = copper
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, name))| name.as_str() != "F.Cu")
+                .map(|(i, (_, name))| format!(" (layer {} (size {}))", quoted(name), ring(i)))
+                .collect();
+            if sizes.iter().any(Option::is_none) && via.via_type != ViaType::Micro {
+                growth.sizes.narrow_via(sizes::steps(drill));
+            }
+            (ring(0), format!(" (padstack (mode custom){entries})"))
+        } else {
+            let tokens = unused_layers::tokens(
+                &places,
+                joins,
+                Some(&via.net),
+                (&mut growth.held, &mut *notes),
+                &rings,
+            );
+            (size, tokens)
+        };
         growth.sizes.via(&sizes::WrittenVia {
             at: via.position,
-            diameter: size,
+            diameter: least,
             drill,
             from: first,
             to: last,
@@ -836,7 +869,7 @@ fn vias(
             &field,
         );
         output.push_str(&format!(
-            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
+            "(via {token}(at {}) (size {at_front}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
             point(via.position)
         ));
         for (layer, radius) in ["F.Mask", "B.Mask"].into_iter().zip(own.radius) {
