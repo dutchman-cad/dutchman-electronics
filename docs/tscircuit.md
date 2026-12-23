@@ -49,6 +49,10 @@ cache folder, and read it from there afterward:
 dutchman-electronics read board.circuit.json --out parts --json --no-downloads
 ```
 
+A part's footprint name is the `footprinter_string` of its `cad_component`, or else
+`metadata.kicad_footprint.footprintName` of its `pcb_component`
+([definition](../third_party/circuit-json/src/common/kicadFootprintMetadata.ts)).
+
 `--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
 The limits are 3 redirects, 50 MB, and 30 seconds for one model, with no cookies or credentials. A model that cannot
 be had gets the generic body of its footprint string and a note.

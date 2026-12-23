@@ -42,7 +42,7 @@ does not see it. The tests of each reader compare it with the numbers in the boa
 | silkscreen | See [Silkscreen](#silkscreen) |
 | drawings | See [Other drawings](#other-drawings) |
 | paste | See [Solder paste](#solder-paste) |
-| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name, its kind, and the number of a resistor or capacitor |
+| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its kind, and the number of a resistor or capacitor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
 | mask | For each pad and via, on each face of which the source says something: the solder mask opening. See [Solder mask](#solder-mask) |
 | connections | For each net: how many connections its copper still needs, and the net of each port. See [Connections](#connections) |
 

@@ -81,6 +81,10 @@ hole, net, and the rings on signal layers stay. A pad for which the source draws
 plane keeps it. The plane's region already has the clearance or relief cut out, and it touches the
 hole where the plane joins it.
 
+Where a plane joins a hole, its copper runs under the whole ring that a land of the via's or pad's
+size would have. KiCad's copy then shows no difference between such a ring and the plane, and
+[the check](kicad-acceptance.md#tracks-and-vias) counts none.
+
 Three cases are on no board of ours: a via that a plane joins directly, a partial-span via that
 ends on a plane, and an unplated hole with copper through a plane. A directly joined via and one that ends on
 a plane follow the rule above; an unplated pad keeps the copper our reader gives it.

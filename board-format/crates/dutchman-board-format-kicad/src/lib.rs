@@ -914,7 +914,7 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    copper_areas::write(
+    let shapes = copper_areas::write(
         board,
         &copper,
         budget,
@@ -935,6 +935,8 @@ fn write_board(
     if let Some(size) = settled.narrow_via {
         growth.sizes.narrow_via(size);
     }
+    let at = format!("/boards/{id}");
+    distances::note_lone_copper(&output, board, &shapes, budget, &mut notes, &at);
     growth.check(&output, &notes)?;
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);

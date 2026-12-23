@@ -1110,11 +1110,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             out.push(part);
             let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
             fit::mark(c, &mut element);
-            out.push(element);
             let footprint = b.footprints.get(&c.footprint);
-            let body = parts::body(c, footprint, &owner, l, surface);
-            let named = body.is_some();
-            out.extend(body);
+            let named = parts::footprint_name(footprint, &mut element);
+            out.push(element);
+            out.extend(parts::body(c, footprint, &owner, l, surface));
             if let Some(fp) = footprint {
                 let (lost, copied) = footprints
                     .entry(c.footprint.as_str())
@@ -1126,8 +1125,13 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let stack = (&copper, &planes, &mut others, &mut tally);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
-                for field in lost.iter().filter(|f| !named || *f != "/footprint/name") {
-                    loss(&mut notes, &format!("{source}{field}"));
+                for field in lost.iter() {
+                    let path = format!("{source}{field}");
+                    if field != "/footprint/name" {
+                        loss(&mut notes, &path);
+                    } else if !named {
+                        notes.push(parts::name_left_out(&path));
+                    }
                 }
             }
             // At height 0 the part sits on the board, where every part of the target does.

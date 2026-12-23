@@ -92,6 +92,17 @@ We do not read this from the report of `pcb drc`, which stops at 499 open connec
 must be the count that KiCad's connectivity gives itself. We count the file as written, and the copy
 that KiCad saved after it filled its zones again.
 
+KiCad asks for no connection to copper of zones alone, and asks for one to a filled shape that
+touches nothing. We measured both with KiCad 10.0.9 on boards written by hand. So a group of zone
+fill alone, with no pad, via, track, or copper region, needs no connection when the written file
+holds that zone as a zone. When the saved copper of a zone is written as
+[filled shapes](kicad-writer.md#saved-fills-and-a-refill), such a group needs one, in the source
+count too. KiCad's design check then lists that dead copper as unconnected, and the writer must say
+so: the number of such pieces on each net, which we count from the neutral document, must be the
+number in its [note](kicad-writer.md#copper-that-touches-no-pad-via-or-track), or the net is
+`wrong`. The note excuses no open connection between pads, vias, and tracks. Where the writer says
+that it cannot tell, the cell is `noted`.
+
 A net with more or fewer open connections than in the source is `wrong`, and no loss note explains
 that. A net that is open in the source stays open. KiCad is stricter than 0.001 mm: it joins copper
 only where the pieces [meet or overlap](kicad-writer.md#copper-that-kicad-joins).
@@ -110,6 +121,11 @@ its rule, which we [measured](kicad-writer.md#rings-on-some-layers-only): the ri
 track or zone of the net reaches the hole, and its copper is there where a filled shape covers the
 whole ring.
 
+Where the document has no ring on a layer, a ring in the file is no difference when it lies wholly
+inside filled copper of its net on that layer, such as an internal plane: it adds no copper there.
+What the drill removes does not count, and neither do the two sides of a bridge to a hole. The ring
+is `wrong` where the copper is cleared around the hole, ends under the ring, or is of another net.
+
 Where the document has a ring, KiCad's copy has none, and copper of the net touches only that ring,
 the via or plated pad is `wrong` with `not joined to copper on` and the layer. No loss note
 explains that.
@@ -126,8 +142,9 @@ hole. We do not compare the angle itself, so a square turned by 90 degrees is th
 - **Layers.** A part on the bottom is described as if it were on top, so its layers change places.
 - **Center.** The position of the KiCad pad must be the pad center of the document. Where it is not,
   the copper can still be right; the writer says so at `position`.
-- **Two pads for one.** A pad with copper on both faces and no hole becomes two KiCad pads. That is
-  `noted`, and each of the two is compared.
+- **Two pads for one.** A pad with copper on both faces and no hole may become two KiCad pads. That
+  is `noted`, and each of the two is compared. One KiCad surface pad on all copper layers is one
+  pad; its copper and openings are compared face by face.
 - **Holes without copper.** An unplated pad as large as its hole is a hole alone, also when it
   belongs to no part.
 - **Mask and paste.** We compare an opening only when the document says something about it, and only on

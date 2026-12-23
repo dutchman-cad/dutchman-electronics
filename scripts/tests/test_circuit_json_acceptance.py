@@ -1432,6 +1432,7 @@ class PartTests(unittest.TestCase):
                                  'source_kind': 'simple_resistor'}]}
         read = {'source': {'ftype': 'simple_resistor', 'resistance': 10000,
                            'display_resistance': '10k\u03a9', 'display_value': '10k\u03a9'},
+                'metadata': {'footprintName': 'res0603'},
                 'cad': {'footprinter_string': 'res0603'}}
         for element, fields in changes.items():
             read[element] = None if fields is None else {**read[element], **fields}
@@ -1440,6 +1441,8 @@ class PartTests(unittest.TestCase):
              **(read['source'] or {'ftype': 'simple_chip'})},
             {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's',
              'center': {'x': -20, 'y': 10}, 'layer': 'top'}]
+        if read['metadata'] is not None:
+            elements[1]['metadata'] = {'kicad_footprint': read['metadata']}
         if read['cad'] is not None:
             elements.append({'type': 'cad_component', 'pcb_component_id': 'p', **read['cad']})
         said = check.Notes([('target.feature_dropped', self.KEY + path) for path in notes], False)
@@ -1453,16 +1456,32 @@ class PartTests(unittest.TestCase):
         for changes, words in (({'source': {'display_value': '1k'}}, "value '1k'"),
                                ({'source': {'display_resistance': '1k'}}, "displays '1k'"),
                                ({'source': {'resistance': 1000}}, '1000 for the value'),
-                               ({'cad': {'footprinter_string': 'res0805'}}, "name 'res0805'")):
+                               ({'metadata': {'footprintName': 'res0805'}}, "name 'res0805'"),
+                               ({'cad': {'footprinter_string': 'res0805'}},
+                                "body from 'res0805'")):
             # A note explains what is missing, never what is different.
             cell = self.compare('/value', '/footprint/name', **changes)
             self.assertTrue(any(words in s for s in cell.wrong), (words, cell.wrong))
 
     def test_missing_values(self):
-        cell = self.compare(source=None, cad=None)
+        cell = self.compare(source=None, metadata=None, cad=None)
         self.assertEqual(len(cell.wrong), 2, cell.wrong)
-        cell = self.compare('/value', '/footprint/name', source=None, cad=None)
-        self.assertEqual((cell.wrong, len(cell.noted)), ([], 2))
+        # A note excuses the value, but not a footprint name that fits its field.
+        cell = self.compare('/value', '/footprint/name', source=None, metadata=None, cad=None)
+        self.assertEqual(cell.wrong, ["part R1: footprint name None, expected 'res0603'"])
+        self.assertEqual(len(cell.noted), 1)
+
+    def test_only_a_footprint_name_over_256_bytes_may_be_noted_as_left_out(self):
+        for length, wrong in ((256, 1), (257, 0)):
+            source = [{'key': self.KEY, 'ref': 'U1', 'at': (0, 5), 'side': 'top', 'value': None,
+                       'footprint': 'n' * length, 'kind': None, 'part number': None}]
+            elements = [{'type': 'source_component', 'source_component_id': 's', 'name': 'U1'},
+                        {'type': 'pcb_component', 'pcb_component_id': 'p',
+                         'source_component_id': 's', 'center': {'x': 0, 'y': 5},
+                         'layer': 'top'}]
+            said = check.Notes([('target.feature_dropped', self.KEY + '/footprint/name')], False)
+            cell = check.compare_parts(source, check.written_parts(elements), said)
+            self.assertEqual((len(cell.wrong), len(cell.noted)), (wrong, 1 - wrong))
 
     def chip(self, written, *notes):
         source = [{'key': self.KEY, 'ref': 'U1', 'at': (0, 5), 'side': 'top', 'value': 'TL072',

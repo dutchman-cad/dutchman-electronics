@@ -289,6 +289,17 @@ class CompareTests(unittest.TestCase):
                          'wrong: R1 p at (30, 21) is missing')
         self.assertIn('R1 2 at (30, 21) is extra', self.nets([pad, pad, via])['text'])
 
+    def test_a_surface_pad_on_both_sides_is_one_netlist_record(self):
+        # KiCad 10.0.9 writes side A00 for a surface pad with copper on all layers.
+        text = '''P  UNITS CUST 0
+327GND              R1    -2          A00X+011811Y+008268X1575Y0787R000 S0
+999
+'''
+        points = check.parse_ipcd356(text)
+        self.assertEqual(len(points), 2)
+        self.assertEqual(points[0], points[1])
+        self.assertEqual(len(check.parse_ipcd356(text.replace('A00X', 'A01X'))), 1)
+
     def test_of_two_pads_at_one_place_the_one_with_copper_is_written(self):
         via, pad = record('SIG', 'VIA', '', 10, 20), record('GND', 'R1', '2', 30, 21)
         data = board()
@@ -574,6 +585,43 @@ class SavedBoardTests(unittest.TestCase):
                 self.assertEqual('In1.Cu' in read_via['copper'], ring)
                 self.assertEqual(read_via['unjoined'], {'In1.Cu'} if unjoined else set())
 
+    def test_a_ring_inside_plane_copper_of_its_net_adds_none(self):
+        """The document has no ring on In1.Cu. A written ring is no difference where plane copper
+        of the net covers all of it, and is one where the plane is cleared around the hole, ends
+        under the ring, or belongs to another net."""
+        stack = '(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))'
+        via = ('(via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") '
+               '(padstack (mode custom) (layer "In1.Cu" (size 0.8)) (layer "B.Cu" (size 0.8))) '
+               '(net "sig"))')
+
+        def plane(points, net='sig'):
+            listed = ' '.join(f'(xy {x} {y})' for x, y in points)
+            return (f'(gr_poly (pts {listed}) (stroke (width 0)) (fill yes) (layer "In1.Cu") '
+                    f'(net "{net}"))')
+
+        whole = [(8, 8), (12, 8), (12, 12), (8, 12)]
+
+        def holed(half):
+            """The plane with a square hole around the via, reached by a bridge from the left."""
+            low, high = 10 - half, 10 + half
+            return [(8, 8), (12, 8), (12, 12), (8, 12), (8, 10), (low, 10), (low, high),
+                    (high, high), (high, low), (low, low), (low, 10), (8, 10)]
+
+        none = {'id': 'i', 'state': 'none', 'outlines': []}
+        for name, copper, covered in [
+                ('the whole plane', plane(whole), True),
+                ('a hole inside the drill', plane(holed(0.1)), True),
+                ('a cleared gap', plane(holed(0.3)), False),
+                ('an edge under the ring', plane([(8, 8), (10.3, 8), (10.3, 12), (8, 12)]), False),
+                ('another net', plane(whole, 'other'), False),
+                ('no plane', '', False)]:
+            with self.subTest(name):
+                text = f'(kicad_pcb {stack} {via} {copper})'
+                [read_via] = check.file_vias(check.parse_board(text))
+                self.assertEqual('In1.Cu' in read_via['covered'], covered)
+                left = check.without_plane_rings({'In1.Cu': none}, read_via)
+                self.assertEqual('In1.Cu' not in left, covered)
+
     def test_rings_of_a_padstack(self):
         stack = '(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))'
         via = ('(via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") '
@@ -842,6 +890,8 @@ class ObjectTests(unittest.TestCase):
                          'wrong: R1 p at (30, 21): one pad became two')
         self.assertIn('noted', self.pads(both, f'{self.PAD}/padstack/layers', change=change))
         self.assertIn('R1 p at (30, 21) is missing', self.pads(front, change=change))
+        # One KiCad pad on all copper layers is one pad, with the copper of both faces.
+        self.assertEqual(self.pads(text, change=change), 'right')
 
     def test_openings(self):
         def tented(pad, data):
@@ -1158,8 +1208,9 @@ class ConnectionTests(unittest.TestCase):
                     'placement': {'position': {'x': 0, 'y': 0}, 'side': 'top'}}},
                 **objects}
 
-    def open(self, pads, **objects):
-        return check.source_connections('b', self.board(pads, **objects)).get('sig', 0)
+    def open(self, pads, fills=(), **objects):
+        board = self.board(pads, **objects)
+        return check.source_connections('b', board, fills).get('sig', 0)
 
     def route(self, start, end, layer='top'):
         return {'net': {'state': 'net', 'id': 'n'}, 'layer': layer,
@@ -1189,6 +1240,27 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.open(pads, copper_regions={'z': self.region(0, -1, 10, 1)}), 0)
         # A pad wholly inside a region touches it, though no edges meet.
         self.assertEqual(self.open(pads, copper_regions={'z': self.region(-5, -5, 15, 5)}), 0)
+
+    def test_zone_fill_alone_needs_no_connection(self):
+        """KiCad asks for no connection to a piece of zone fill that touches no pad, via, or
+        track. It asks for one when the same copper is written as a filled shape, or is a copper
+        region."""
+        pads = [self.pad('1', 0, 0), self.pad('2', 10, 0)]
+        island = self.region(20, -1, 22, 1)
+        zone = {'net': {'state': 'net', 'id': 'n'},
+                'fill': {'validity': 'current', 'regions': {'top': island['regions']}}}
+        written = check.Outline()
+        for a, b in [((20, -1), (22, -1)), ((22, -1), (22, 1)), ((22, 1), (20, 1)),
+                     ((20, 1), (20, -1))]:
+            written.line(a, b)
+        layer = check.copper_name(self.board(pads), 'top')
+        fills = [{'layer': layer, 'net': 'sig', 'outline': written}]
+        self.assertEqual(self.open(pads, fills, zones={'z': zone}), 1)
+        self.assertEqual(self.open(pads, zones={'z': zone}), 2)
+        self.assertEqual(self.open(pads, fills, copper_regions={'z': island}), 2)
+        # Fill that joins the two pads still joins them, however it is written.
+        zone['fill']['regions']['top'] = self.region(0, -1, 10, 1)['regions']
+        self.assertEqual(self.open(pads, zones={'z': zone}), 0)
 
     def test_only_a_hole_joins_two_layers(self):
         pads = [self.pad('1', 0, 0), self.pad('2', 10, 0, 'bottom')]
@@ -1223,6 +1295,37 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(
             check.compare_connections({}, counted(), counted(a=2)).result()['text'],
             'wrong: net a: 2 open in KiCad after a refill, 0 in the source')
+
+    def test_lone_filled_shapes_are_counted_by_group(self):
+        route = self.route((10, 0), (15, 0))
+        pieces = {'a': self.region(0, 0, 2, 2), 'b': self.region(1, 1, 3, 3)}
+
+        def lone(regions):
+            board = self.board([], routes={'r': route}, copper_regions=regions)
+            return check.source_lone('b', board).get('sig', 0)
+
+        self.assertEqual(lone({'a': pieces['a']}), 1)
+        self.assertEqual(lone(pieces), 1)
+        self.assertEqual(lone({'a': self.region(9, -1, 11, 1)}), 0)
+        board = self.board([], copper_regions={'a': pieces['a']})
+        self.assertEqual(check.source_lone('b', board), {})
+
+    def test_a_lone_piece_needs_the_note_of_the_writer(self):
+        counted = {'total': 1, 'nets': {'a': 1}}
+        note = {'message': '1 piece(s) of saved copper on net a touch no pad, via, or track; '
+                           'and more'}
+
+        def result(lone, notes):
+            cell = check.compare_connections({'a': 1}, counted, counted, lone, notes)
+            return cell.result()['text']
+
+        self.assertEqual(result({'a': 1}, [note]), 'right')
+        self.assertTrue(result({'a': 1}, []).startswith('wrong: net a: 1 lone piece(s)'))
+        self.assertTrue(result({}, [note]).startswith('wrong: net a: 0 lone piece(s)'))
+        unknown = {'message': check.LONE_UNKNOWN + 'unknown'}
+        self.assertTrue(result({'a': 1}, [unknown]).startswith('noted'))
+        lost = check.compare_connections({'a': 0}, counted, counted, {}, [note])
+        self.assertIn('1 open in KiCad, 0 in the source', lost.result()['text'])
 
     def test_the_count_is_one_line_among_kicad_messages(self):
         self.assertEqual(check.parse_count('noise\nOPEN {"total": 0, "nets": {}}\n'),

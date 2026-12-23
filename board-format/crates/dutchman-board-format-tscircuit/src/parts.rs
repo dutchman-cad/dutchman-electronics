@@ -1,6 +1,7 @@
 //! What a part is: its kind, its value, its manufacturer part number, and its footprint name,
 //! where a field of the vendored `source_component` or `cad_component` definitions means the
 //! same.
+use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::{Component, Footprint};
 use serde_json::{json, Map, Value};
 
@@ -125,6 +126,31 @@ fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     fields.insert(quantity.field.into(), json!(n));
     fields.insert(quantity.display.into(), json!(text));
     true
+}
+
+/// Writes the footprint name the document states, as it is, into
+/// `metadata.kicad_footprint.footprintName` of the part's `pcb_component`, and nothing else
+/// there. Returns false for a stated name that it did not write.
+pub(super) fn footprint_name(footprint: Option<&Footprint>, element: &mut Value) -> bool {
+    let name = footprint.and_then(|f| f.name.as_deref());
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return true;
+    };
+    if name.len() > NAME_BYTES {
+        return false;
+    }
+    let Some(fields) = element.as_object_mut() else {
+        return false;
+    };
+    let metadata = json!({"kicad_footprint": {"footprintName": name}});
+    fields.insert("metadata".into(), metadata);
+    true
+}
+
+/// The note for a footprint name that is not written.
+pub(super) fn name_left_out(path: &str) -> Note {
+    let message = "The footprint name is not written: we write a name of at most 256 bytes";
+    Note::new("target.feature_dropped", Stage::Encode, message).with_path(path)
 }
 
 /// The `cad_component` that names the part's footprint in `footprinter_string`. tscircuit

@@ -136,6 +136,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `via`, `blind`, `micro`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `buried` | The CC0 board `k10-buried-via` |
 | `remove_unused_layers`, `keep_end_layers`, and `zone_layer_connections` | The CC0 board `k10-unused-layers` |
+| `zone_connect 0` on a pad | [Measured below](#pads-that-a-zone-fill-stays-away-from) |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `unlocked` | The openly licensed board `savitar-v2` in `crates/kicad-pcb/tests/open-hardware`, on fields and footprint texts |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
@@ -543,6 +544,33 @@ A standalone hole is never a cut-out of the board. KiCad drills only pads and vi
 gets a footprint. Its name `neutral:board_drill` is ours, its reference stays empty, and a
 `target.intent_flattened` note calls both synthetic.
 
+### Copper that touches no pad, via, or track
+
+A pour can hold saved copper that no pad, via, or track of its net reaches. Written as a filled
+shape, each such piece is one more open connection, which KiCad's design rule check lists. We keep
+the copper on its net, and add one `target.intent_flattened` note for each net: the number of pieces,
+and the paths of their pours. Pieces that touch each other are one, as KiCad counts them. A net with
+nothing but such copper needs one connection less than it has pieces. Saved copper inside a KiCad
+zone needs no connection and gets no note. Where the board has too much copper to compare within the
+work limit, one note says that this is unknown.
+
+### Pads that a zone fill stays away from
+
+A source can keep a pour away from a pad by a rule that the document does not hold, as the pad `N`
+of our Altium board `plane-polygon-connect` has. The saved fill shows it, but where the pour is
+written as a zone, KiCad fills it again and joins the pad. We write `(zone_connect 0)` on a pad when
+all of this holds: it lies inside the boundary of a zone of its net that has a current fill and is
+[written as a zone](#saved-fills-and-a-refill), no saved fill or copper region of that net comes
+within the pad's reach on any layer, and no track or via of that net does. A
+`target.intent_flattened` note at `zone_connection` of the pad says so. When we cannot tell, such as
+for a polygon or custom shape, we write nothing.
+
+We measured the token on `plane-polygon-connect` with its pour written as a zone: KiCad 10.0.9
+counted one open connection in GND both as written and after filling the zones again, as in the
+source. Without the token it counted none after filling them again. Our reader states no minimum
+width or pad connection for an Altium pour, so that board is now written without a zone and without
+the token; a test states both settings.
+
 ### Rings on some layers only
 
 A via or plated pad may have no ring on some layers, as on an [internal plane](planes.md). A pad
@@ -626,8 +654,15 @@ chamfered rectangle, and a custom shape on both faces. Its design check found no
 plotted the same copper, mask, and paste on both faces, so a pad on the far face has the same
 place, turn, shape, and margins, and only its layer names change.
 
-A pad with copper on both faces and no hole becomes two KiCad pads with the same number and net, each
-with the mask and paste of its face, and a `target.intent_flattened` note at `padstack/layers`.
+A pad without a hole that has one shape on every copper layer, the same mask margin (or none) on
+both faces, and nothing about paste is one KiCad pad on `*.Cu`. We measured this form with KiCad
+10.0.9, on a four-layer board of our own with such a pad. It saved the pad as `smd` on `"*.Cu"`
+and `"*.Mask"`, and listed it once in the IPC-D-356 netlist, on side `A00`. Its design check gave
+one warning, `Padstack is questionable (SMD pad has copper on both sides of the board)`.
+
+Any other pad with copper on both faces and no hole becomes two KiCad pads with the same number and
+net, each with the mask and paste of its face, and a `target.intent_flattened` note at
+`padstack/layers`.
 
 When a margin makes the paste larger than a rectangular pad, KiCad rounds the corners of the opening by
 that margin. A margin that leaves nothing of the pad gives no paste.

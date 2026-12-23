@@ -39,7 +39,7 @@ pub(super) fn write(
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-) -> Result<(), Refusal> {
+) -> Result<Vec<String>, Refusal> {
     let mut writer = Writer {
         board,
         layers: layer_names(board, copper),
@@ -50,6 +50,7 @@ pub(super) fn write(
         output,
         notes,
         placed: Vec::new(),
+        shapes: Vec::new(),
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
@@ -64,7 +65,7 @@ pub(super) fn write(
         writer.check()?;
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
     }
-    Ok(())
+    Ok(writer.shapes)
 }
 
 /// The written name of each copper layer. Internal layers have one only in the layer table.
@@ -97,6 +98,8 @@ struct Writer<'a> {
     notes: &'a mut Vec<Note>,
     /// The zones written so far.
     placed: Vec<Placed>,
+    /// The paths of the filled shapes written with a named net, in the order they are written.
+    shapes: Vec<String>,
 }
 
 /// A written zone, as far as its fill order matters.
@@ -232,6 +235,12 @@ impl Writer<'_> {
                 ));
                 self.check()?;
                 written = true;
+                if let NetRef::Net { id } = &copper.net {
+                    let net = self.board.nets.get(id);
+                    if net.is_some_and(|net| !net.net_name.is_empty()) {
+                        self.shapes.push(path.to_string());
+                    }
+                }
             }
         }
         if !written {
@@ -300,7 +309,7 @@ impl Writer<'_> {
                 String::new()
             }
         };
-        if has_saved_copper(zone) && !states_refill_settings(zone) {
+        if written_as_shapes(zone) {
             self.flattened(
                 path,
                 "This zone is written as its saved copper, in filled shapes, not as a KiCad zone: \
@@ -787,6 +796,11 @@ fn has_saved_copper(zone: &Zone) -> bool {
     zone.fill.as_ref().is_some_and(|fill| {
         fill.validity == FillValidity::Current && fill.regions.values().any(|r| !r.is_empty())
     })
+}
+
+/// Whether a zone is written as its saved copper, in filled shapes, and as no KiCad zone.
+pub(super) fn written_as_shapes(zone: &Zone) -> bool {
+    has_saved_copper(zone) && !states_refill_settings(zone)
 }
 
 /// Whether the zone states what a refill follows: the clearance, the minimum width, and the pad
@@ -1337,6 +1351,19 @@ pub(super) fn ring(
         deviation,
         contact,
     }))
+}
+
+/// The corners of a contour, with its arcs as chords. `None` when it has a curve other than a
+/// line or a circular arc.
+pub(super) fn chords(
+    path: &[CurveUse],
+    meter: &mut WorkMeter,
+) -> Result<Option<Vec<Point>>, Refusal> {
+    let Some(mut corners) = contour(path, meter)? else {
+        return Ok(None);
+    };
+    flatten(&mut corners, MAX_SAGITTA, meter)?;
+    Ok(Some(corners.iter().map(|c| c.at).collect()))
 }
 
 /// Millimeters: a corner of a saved fill this close to the outline of a piece belongs to it.
