@@ -134,6 +134,44 @@ fn one_pad_has_the_copper_of_each_layer() {
     }
 }
 
+/// An outer size with rounding noise and an inner ring of the same size are one size.
+#[test]
+fn an_inner_ring_as_wide_as_the_outer_one_is_exactly_as_wide() {
+    let noisy = 0.7 + 2.0 * (0.7 * 0.25);
+    let at = Point { x: 4.0, y: 6.0 };
+    let half = |start_deg: f64| Segment::Arc {
+        center: at,
+        radius: 1.05 / 2.0,
+        start_deg,
+        end_deg: start_deg + 180.0,
+        clockwise: false,
+    };
+    let ring_inside = Contour {
+        segments: vec![half(0.0), half(180.0)],
+    };
+    for size in [noisy, 1.049_999_999_999_999_8] {
+        let mut drilled = pad(3, size, true, Some("J1"));
+        if let CopperItem::Pad { inner, .. } = &mut drilled {
+            *inner = vec![(1, vec![ring_inside.clone()])];
+        }
+        let mut source = board(Side::Top, vec![drilled]);
+        let mut middle = layer("Inner", Side::Top, 0.5);
+        middle.side = None;
+        source.layers.insert(1, middle);
+        // No side and no place in the stack: the layer that stands for all copper.
+        let mut all = layer("All", Side::Top, 0.0);
+        (all.side, all.position) = (None, None);
+        source.layers.push(all);
+        let doc = board_neutral::convert(&source, &[]).unwrap();
+        let pads = part_pads(&doc);
+        let [(_, pad)] = pads.as_slice() else {
+            panic!("{pads:?}")
+        };
+        let (outer, inside) = (ring(pad, "layer-0"), ring(pad, "layer-1"));
+        assert_eq!(outer.to_bits(), inside.to_bits(), "{outer} {inside}");
+    }
+}
+
 #[test]
 fn pads_that_differ_in_more_than_their_copper_stay_apart() {
     let first = || pad(0, 1.8, true, Some("J1"));

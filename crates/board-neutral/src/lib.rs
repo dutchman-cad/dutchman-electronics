@@ -526,6 +526,13 @@ fn pad(
                     } else {
                         (*s, *size_x, *size_y)
                     };
+                    // Rounded as the drawn shapes of the inner layers are, so that one size on
+                    // two layers is exactly the same.
+                    let (x, y) = if own_shapes.is_empty() {
+                        (x, y)
+                    } else {
+                        (plain::size(x), plain::size(y))
+                    };
                     (shape(s, x, y), n::Point::default())
                 }
                 b::CopperItem::PolygonPad { shapes, bottom, .. } => {

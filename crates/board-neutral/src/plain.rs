@@ -12,7 +12,7 @@ fn same(a: f64, b: f64) -> bool {
 
 /// A length without rounding noise, as the decimal number a file would hold. A division gives the
 /// nearest number to it, so the same size on two layers is exactly the same.
-fn size(value: f64) -> f64 {
+pub(crate) fn size(value: f64) -> f64 {
     const PER_MILLIMETER: f64 = 1e9;
     (value * PER_MILLIMETER).round() / PER_MILLIMETER
 }
