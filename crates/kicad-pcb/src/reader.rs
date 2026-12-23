@@ -4220,8 +4220,19 @@ pub(crate) fn read(
         .child("setup")
         .and_then(|s| s.child("pad_to_mask_clearance"))
         .and_then(|c| c.num(0))
-        .filter(|c| *c >= 0.0)
+        // A negative value makes every opening smaller than its pad.
+        .filter(|c| c.is_finite())
         .or(Some(0.0));
+    let min_web = root
+        .child("setup")
+        .and_then(|s| s.child("solder_mask_min_width"))
+        .is_some_and(|w| w.num(0).is_none_or(|w| w != 0.0));
+    if min_web {
+        tally.add(
+            Severity::Dropped,
+            "the board's smallest solder mask web (`solder_mask_min_width`, omitted)",
+        );
+    }
     let mut r = Reader {
         pours: Vec::new(),
         pour_settings: BTreeMap::new(),

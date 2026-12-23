@@ -94,3 +94,10 @@ fn a_text_that_cannot_be_read_is_named() {
     );
     assert!(noted(&sized, "unreadable size"));
 }
+
+#[test]
+fn a_negative_mask_setting_stays_and_the_smallest_web_is_named() {
+    let read = read("(setup (pad_to_mask_clearance -0.05) (solder_mask_min_width 0.2))");
+    assert_eq!(read.board.solder_mask_expansion, Some(-0.05));
+    assert!(noted(&read, "solder_mask_min_width"));
+}
