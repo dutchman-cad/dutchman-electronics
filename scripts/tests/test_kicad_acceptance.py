@@ -1129,6 +1129,32 @@ class ObjectTests(unittest.TestCase):
             with self.subTest(wrong=wrong):
                 self.assertIn('drawing a on F.Mask at (0, 0) is missing', drawings(*wrong))
 
+    def test_an_area_whose_hole_reaches_past_its_outline(self):
+        def ring(*corners):
+            return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+        # A square of 4 mm whose hole cuts it apart and reaches 1 mm past it above and below.
+        region = {'outer': ring((0, 0), (4, 0), (4, 4), (0, 4)),
+                  'holes': [ring((1, -1), (1, 5), (3, 5), (3, -1))]}
+        graphic = {'layer': 'mask', 'filled': True,
+                   'geometry': {'type': 'area', 'region': region}}
+
+        def piece(x0, x1, y1=4):
+            return (f'(gr_poly (pts (xy {x0} 0) (xy {x1} 0) (xy {x1} -{y1}) (xy {x0} -{y1})) '
+                    f'(stroke (width 0)) (fill yes) (layer "F.Mask"))')
+
+        def drawings(*pieces, names=('a',)):
+            data = {**board(), 'graphics': dict.fromkeys(names, graphic)}
+            return check.compare_drawings(
+                check.neutral_drawings('b', data),
+                check.file_drawings(parsed(''.join(pieces))), losses()).result()['text']
+        self.assertEqual(drawings(piece(0, 1), piece(3, 4)), 'right')
+        # Two equal areas have the pieces of one.
+        self.assertEqual(drawings(piece(0, 1), piece(3, 4), names=('a', 'c')), 'right')
+        for wrong in [(piece(0, 1),), (piece(0, 1), piece(3, 4, 3)),
+                      (piece(0, 1), piece(3, 4, 5)), (piece(0, 4),)]:
+            with self.subTest(wrong=wrong):
+                self.assertIn('drawing a on F.Mask at (0, -1) is missing', drawings(*wrong))
+
     def test_texts_and_drawings_of_a_part(self):
         data = board()
         part, item = next(iter(data['components'].items()))

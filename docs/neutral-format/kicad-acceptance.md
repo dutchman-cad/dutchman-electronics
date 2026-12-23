@@ -272,6 +272,12 @@ line as a track is, and a filled one by its outline as a copper region is. KiCad
 drawings, or two equal filled shapes on copper, as one, and we count that as right. It keeps both
 of two equal tracks.
 
+A filled drawing with holes can be several shapes in KiCad's file. It is right when the shapes
+together cover all that its outline covers and no hole does, and nothing of a hole or outside the
+outline, within the length of its edges times 0.001 mm in square millimeters. Every corner of such a
+shape must be on an edge of the drawing. A hole may reach past the outline; what it takes away
+there was never covered.
+
 The document's size of a TrueType text is the font's em, and KiCad's size is another measure of it.
 We work out the size KiCad should state from [the writer's rule](kicad-writer.md#text-and-graphics).
 
