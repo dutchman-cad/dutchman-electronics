@@ -186,3 +186,14 @@ fn a_full_stack_with_its_own_inner_sizes_is_noted() {
     });
     note(&out, "have a middle size or shape of their own");
 }
+
+#[test]
+fn a_rounded_pad_with_another_shape_at_the_end_of_its_table_is_noted() {
+    let out = changed("pad-shapes.PcbDoc", &["/Pads6/Data"], |_, data| {
+        let (geometry, table) = pad_with_table(data, true);
+        data[geometry + 62] = 1;
+        data[table + 563] = 1;
+        data[table + 595] = 100;
+    });
+    note(&out, "likely a bottom shape of their own");
+}

@@ -230,6 +230,9 @@ const PAD_LAYER_TABLE_BLOCK: usize = 5;
 /// Where in that block the top layer's shape is, and its corner percentage.
 const LAYER_TABLE_TOP_SHAPE: usize = 640;
 const LAYER_TABLE_TOP_CORNER: usize = 649;
+/// The first and last of block 5's 32 shapes and 32 corner radii.
+const LAYER_TABLE_SHAPE_ENDS: (usize, usize) = (532, 563);
+const LAYER_TABLE_CORNER_ENDS: (usize, usize) = (564, 595);
 /// Where in that block a hole that is not round keeps its type, a slot's length and its turn.
 const LAYER_TABLE_HOLE_TYPE: usize = 262;
 const LAYER_TABLE_SLOT_LENGTH: usize = 263;
@@ -1330,6 +1333,7 @@ pub(crate) fn pads(
     let mid_layers: Vec<usize> = MID_LAYERS.filter_map(|n| layers.copper_index(n)).collect();
     let mut inner_outlines = 0usize;
     let mut bottom_unread = 0usize;
+    let mut bottom_in_table = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
@@ -1526,6 +1530,21 @@ pub(crate) fn pads(
         // the pad's bottom; a rounded rectangle keeps its corner only in block 5, read for the top.
         let bottom_differs = bottom != top || bottom_code != top_code;
         let octagonal = top_code == Some(&3);
+        // Round and rounded rectangle share a code in block 4, so only block 5 can tell the
+        // bottom of a rounded pad apart.
+        let ends_differ =
+            |(first, last): (usize, usize)| layer_table.get(first) != layer_table.get(last);
+        if !bottom_differs
+            && rounded.is_some()
+            && layer_number == MULTI_LAYER
+            && matches!(
+                g.get(PAD_STACK_MODE_AT),
+                Some(&TOP_MIDDLE_BOTTOM) | Some(&FULL_STACK)
+            )
+            && (ends_differ(LAYER_TABLE_SHAPE_ENDS) || ends_differ(LAYER_TABLE_CORNER_ENDS))
+        {
+            bottom_in_table += 1;
+        }
         let bottom_shape = if !bottom_differs || octagonal {
             None
         } else {
@@ -1619,6 +1638,16 @@ pub(crate) fn pads(
             message: format!(
                 "{bottom_unread} pad(s) have a bottom shape of their own that is not read yet; \
                  the bottom is drawn with the top size and shape"
+            ),
+        });
+    }
+    if bottom_in_table > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{bottom_in_table} rounded pad(s) have a last layer shape or corner radius that \
+                 differs from the first, likely a bottom shape of their own; it is omitted and \
+                 the bottom is drawn like the top"
             ),
         });
     }
