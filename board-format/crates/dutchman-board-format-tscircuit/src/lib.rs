@@ -3,6 +3,7 @@ use dutchman_board_core::{Budget, Disposition, Note, Refusal, RefusalKind, Stage
 use dutchman_board_format_neutral::sha256_hex;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 mod areas;
@@ -662,6 +663,42 @@ fn pads<'a>(
     Ok(())
 }
 
+/// A via element has one size. A via whose rings differ is written with the smallest of them on
+/// every layer that has one, so that no copper appears where the board has none.
+fn one_ring<'a>(via: &'a Via, path: &str, notes: &mut Vec<Note>) -> Cow<'a, Via> {
+    let sizes = via
+        .padstack
+        .layers
+        .values()
+        .filter_map(|shape| match shape {
+            LayerShape::Shape {
+                shape: Shape::Circle { diameter },
+                ..
+            } => Some(*diameter),
+            _ => None,
+        });
+    let (least, most) = sizes.fold((f64::INFINITY, 0.0_f64), |(least, most), size| {
+        (least.min(size), most.max(size))
+    });
+    if least >= most {
+        return Cow::Borrowed(via);
+    }
+    let mut via = via.clone();
+    for shape in via.padstack.layers.values_mut() {
+        if let LayerShape::Shape {
+            shape: Shape::Circle { diameter },
+            ..
+        } = shape
+        {
+            *diameter = least;
+        }
+    }
+    let message = "This via has rings of different sizes on its layers. The Circuit JSON file \
+                   has one size for a via, so it has the smallest of them";
+    notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
+    Cow::Owned(via)
+}
+
 /// Takes the part off each element that names a component which only holds pads of no part. The
 /// definitions make both part IDs optional.
 fn unname(out: &mut [Value], holders: &BTreeSet<String>) {
@@ -1230,6 +1267,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
+            let held = one_ring(v, &path, &mut notes);
+            let v: &Via = &held;
             // The file cannot name the end of this span, so it cannot show the via.
             let ends_beyond =
                 |s: &LayerSpan| copper.is_beyond(&s.start) || copper.is_beyond(&s.end);

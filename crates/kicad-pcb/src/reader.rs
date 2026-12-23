@@ -148,9 +148,7 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                 | "zone_connect"
                 | "thermal_width"
                 | "thermal_gap"
-                | "teardrops"
-                | "remove_unused_layers"
-                | "keep_end_layers",
+                | "teardrops",
             ) => tally.add(
                 Severity::Info,
                 format!(
@@ -158,6 +156,14 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                     item.head().unwrap_or_default()
                 ),
             ),
+            Some("remove_unused_layers")
+                if item.args().is_empty() || item.str_at(0) == Some("yes") =>
+            {
+                tally.add(
+                    Severity::Dropped,
+                    "via(s) and pad(s) that remove unused copper rings: the removal is omitted, so each is read with a ring on every layer it joins",
+                )
+            }
             Some("duplicate_pad_numbers_are_jumpers")
                 if matches!(node.head(), Some("footprint" | "module")) =>
             {
@@ -327,6 +333,8 @@ struct Reader {
     board_paste: PasteSettings,
     /// The board's solder mask expansion, for an opening that is drawn here.
     board_mask: f64,
+    /// See [`Board::via_rings`].
+    via_rings: BTreeMap<usize, Vec<(usize, f64)>>,
     /// The solder paste of pads, by index into `copper` (see [`Board::pad_paste`] and
     /// [`Board::hole_paste`]).
     pad_paste: std::collections::BTreeMap<usize, PadPaste>,
@@ -2096,6 +2104,16 @@ impl Reader {
             covered: [None, None],
         };
         let net = self.stated_net(n, false);
+        let rings = self.rings_of(n, layers, size);
+        if !rings.is_empty() {
+            if self.step {
+                self.tally.add(
+                    Severity::Dropped,
+                    "via(s) with ring sizes of their own on some layers: those sizes are omitted, and each is drawn at its top size",
+                );
+            }
+            self.via_rings.insert(self.copper.len(), rings);
+        }
         self.copper.push(CopperItem::Via {
             protection,
             net,
@@ -2106,6 +2124,56 @@ impl Reader {
             mask_expansion: [None, None],
             layers,
         });
+    }
+
+    /// The copper layers where a via's `padstack` gives its ring a size other than `size`, the
+    /// via's own, which is the size on `F.Cu`. In the mode `front_inner_back` the entry `Inner`
+    /// stands for every inner layer; in the mode `custom` each entry names its layer. KiCad saves
+    /// both forms, and our writer gives `custom`, with the drill's size where there is no ring.
+    fn rings_of(
+        &mut self,
+        via: &Node,
+        span: Option<(usize, usize)>,
+        size: f64,
+    ) -> Vec<(usize, f64)> {
+        let Some(stack) = via.child("padstack") else {
+            return Vec::new();
+        };
+        let by_group = match stack.child("mode").and_then(|m| m.str_at(0)) {
+            Some("front_inner_back") => true,
+            Some("custom") => false,
+            _ => return Vec::new(),
+        };
+        let mut entries: BTreeMap<&str, f64> = BTreeMap::new();
+        for entry in stack.children("layer") {
+            let size = entry.child("size").and_then(|s| s.num(0));
+            match (entry.str_at(0), size.filter(|d| d.is_finite() && *d >= 0.0)) {
+                (Some(name), Some(size)) => {
+                    entries.insert(name, size);
+                }
+                _ => self.tally.add(
+                    Severity::Dropped,
+                    "via stack layer(s) with an unreadable size (omitted; the via's own size is used)",
+                ),
+            }
+        }
+        let mut rings: Vec<(usize, f64)> = self
+            .by_name
+            .iter()
+            .filter(|(name, _)| name.ends_with(".Cu") && *name != "F.Cu" && *name != ALL_COPPER)
+            .filter(|(_, layer)| span.is_none_or(|(a, z)| (a..=z).contains(*layer)))
+            .filter_map(|(name, &layer)| {
+                let key = if by_group && name != "B.Cu" {
+                    "Inner"
+                } else {
+                    name.as_str()
+                };
+                let own = *entries.get(key)?;
+                ((own - size).abs() > 1e-9).then_some((layer, own))
+            })
+            .collect();
+        rings.sort_by_key(|(layer, _)| *layer);
+        rings
     }
 
     /// A rule area: its outline, its layers, and its five settings, as the file says.
@@ -4157,6 +4225,7 @@ pub(crate) fn read(
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
         board_mask: mask_expansion.unwrap_or(0.0),
+        via_rings: BTreeMap::new(),
         board_paste: PasteSettings::read(
             root.child("setup"),
             "pad_to_paste_clearance",
@@ -4366,6 +4435,7 @@ pub(crate) fn read(
         rekey(&mut r.pad_paste, &kept);
         rekey(&mut r.hole_paste, &kept);
         rekey(&mut r.pad_zones, &kept);
+        rekey(&mut r.via_rings, &kept);
     }
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
@@ -4378,6 +4448,7 @@ pub(crate) fn read(
             &mut mapping_notes,
         )?;
         rekey(&mut r.pad_zones, &kept);
+        rekey(&mut r.via_rings, &kept);
         let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
         for _ in 0..lost {
             r.tally.add(
@@ -4510,6 +4581,7 @@ pub(crate) fn read(
             shown_names,
             outline_width,
             outline_segment_widths,
+            via_rings: r.via_rings,
         },
         notes,
         models: r.models_used,
