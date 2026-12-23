@@ -2050,15 +2050,22 @@ def compare_areas(source, written, texts, written_texts, notes):
             if item['backward']:
                 cell.wrong.append(f'{what}: a ring runs the wrong way')
             if area > slack:
-                letters.append((layer, item, f'{what}: {area:.3f} mm2 extra'))
-    became = set()
-    for layer, item, what in letters:
+                letters.append((layer, item, area, f'{what}: {area:.3f} mm2 extra'))
+    became, room = set(), {}
+    for layer, item, area, what in letters:
         # Letters lie around the anchor of their text, no farther than their number allows.
         far = [(max(math.dist(corner, t['at']) for corner in item['contours'][0])
                 / ((len(t['text']) + 2) * t['height'] * 1.5), i)
                for i, t in enumerate(texts) if t['layer'] == layer and notes.on(t['key'], '')]
-        if not item['names'] and far and min(far)[0] <= 1:
-            became.add(min(far)[1])
+        near_one = min(far)[1] if not item['names'] and far and min(far)[0] <= 1 else None
+        if near_one is not None:
+            # A letter fills no more than a square of the text's height; a knockout text is a
+            # box of twice that around its letters.
+            t = texts[near_one]
+            most = (len(t['text']) + 2) * t['height'] ** 2 * (4 if t.get('knockout') else 1)
+            room[near_one] = room.get(near_one, most) - area
+        if near_one is not None and room[near_one] >= 0:
+            became.add(near_one)
         else:
             cell.wrong.append(what)
     for i, text in enumerate(texts):

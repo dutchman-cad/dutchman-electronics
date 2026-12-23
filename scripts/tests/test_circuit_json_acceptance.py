@@ -1403,6 +1403,17 @@ class SharperTests(unittest.TestCase):
         cell = check.compare_areas([area], [], [], [], noted)
         self.assertIn('100.000 of 100.000 mm2 missing', ' '.join(cell.wrong))
 
+    def test_a_block_is_no_letters(self):
+        text = {'key': '/t', 'layer': 'top', 'at': (0.0, 0.0), 'text': 'HELLO', 'height': 1.0}
+        noted = check.Notes([('target.feature_dropped', '/t')], False)
+
+        def judged(size):
+            block = {'layer': 'top', 'net': None, 'names': [], 'backward': False,
+                     'contours': [self.square(size)]}
+            return check.compare_areas([], [block], [text], [], noted).result()['result']
+        self.assertEqual(judged(1.0), 'noted')
+        self.assertEqual(judged(6.0), 'wrong')
+
 
 class HandWrittenTests(unittest.TestCase):
     def test_the_examples_give_their_recorded_numbers(self):
