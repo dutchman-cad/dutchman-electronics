@@ -50,11 +50,12 @@ in the lines that its frame breaks it into, which `NAME.source.json` states besi
 | silkscreen | See [Silkscreen](#silkscreen) |
 | drawings | See [Other drawings](#other-drawings) |
 | paste | See [Solder paste](#solder-paste) |
-| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its turn, whether it is fitted, its kind, and the number of a resistor or capacitor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
+| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its turn, whether it is fitted, its kind, and the number of a resistor, capacitor, or inductor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
 | mask | For each pad and via, on each face of which the source says something: the solder mask opening. See [Solder mask](#solder-mask) |
 | connections | For each net: how many connections its copper still needs, and the net of each port. See [Connections](#connections) |
+| keepouts | For each keepout of the neutral document: the edge of each area, its layers, `allow_traces`, and `allow_placements`. A `pcb_keepout` that the document does not have, one with `warning_only` or excluded parts, and one with other rules are wrong. A keepout whose rules the fields cannot hold must be missing |
 
-The last two columns compare with `NAME.neutral.json`, the neutral document, also for the test
+The last three columns compare with `NAME.neutral.json`, the neutral document, also for the test
 boards, and reuse what [the KiCad check](kicad-acceptance.md) works out from it. Without that file
 they have nothing to compare.
 
@@ -95,6 +96,8 @@ read a note narrowly:
 | A silkscreen drawing or text, or one piece of a drawing, is missing | One at that drawing, text, or piece that says it is left out |
 | The paste of a pad is missing | One at the `paste` of that pad, or at the pad |
 | The thickness | One at `stackup/nominal_thickness` |
+| A keepout, or one of its areas, is missing | One at the keepout that says it is left out |
+| A keepout is not on all of its layers | One at its `layers`, and only for a layer that the file cannot name |
 | Any other wrong net, size, place, or turn, and any wrong hole | None. It is always wrong |
 
 Holes, or vias, at one place are paired by their layers too, so that stacked blind vias are each

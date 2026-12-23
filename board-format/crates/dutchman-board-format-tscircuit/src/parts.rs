@@ -49,6 +49,23 @@ const CAPACITANCE: Quantity = Quantity {
     ],
 };
 
+/// Henries, such as `10uH`. Without the H, we do not know what the number counts.
+const INDUCTANCE: Quantity = Quantity {
+    ftype: "simple_inductor",
+    field: "inductance",
+    display: "display_inductance",
+    units: &["H"],
+    needs_unit: true,
+    prefixes: &[
+        ('p', -12),
+        ('n', -9),
+        ('u', -6),
+        ('\u{b5}', -6),
+        ('\u{3bc}', -6),
+        ('m', -3),
+    ],
+};
+
 /// The number a whole text states, in the base unit. A text with anything more states none.
 fn number(text: &str, quantity: &Quantity) -> Option<f64> {
     if text.len() > QUANTITY_BYTES {
@@ -99,14 +116,14 @@ pub(super) fn describe(component: &Component, element: &mut Value) -> Vec<&'stat
     written
 }
 
-/// Makes a `source_component` a resistor or a capacitor when the part states that kind and its
-/// value is a complete quantity of it. We never guess the kind from the designator. Returns
+/// Makes a `source_component` a resistor, a capacitor, or an inductor when the part states that
+/// kind and its value is a complete quantity of it. We never guess the kind from the designator. Returns
 /// whether it did.
 fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     let Some(kind) = component.properties.get(KIND) else {
         return false;
     };
-    let Some(quantity) = [RESISTANCE, CAPACITANCE]
+    let Some(quantity) = [RESISTANCE, CAPACITANCE, INDUCTANCE]
         .into_iter()
         .find(|q| q.ftype == kind)
     else {
@@ -118,7 +135,7 @@ fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     let Some(n) = number(text, &quantity) else {
         return false;
     };
-    // A capacitor of nothing is no capacitor; a resistor of 0 ohms is a jumper.
+    // A capacitor or an inductor of nothing is none; a resistor of 0 ohms is a jumper.
     if n == 0.0 && quantity.needs_unit {
         return false;
     }

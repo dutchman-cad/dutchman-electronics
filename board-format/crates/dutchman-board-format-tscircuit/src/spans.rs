@@ -138,12 +138,12 @@ pub(super) fn details(
     {
         loss(notes, &format!("{path}/span"));
     }
-    extras(
-        &serialized(via),
-        &["net", "position", "via_type", "padstack", "drills", "span"],
-        path,
-        notes,
-    );
+    let mut held = vec!["net", "position", "via_type", "padstack", "drills", "span"];
+    // The board element says it.
+    if copper.plugged {
+        held.push("fill");
+    }
+    extras(&serialized(via), &held, path, notes);
     extras(
         &serialized(&via.padstack),
         &["layers", "margins", "tenting"],
