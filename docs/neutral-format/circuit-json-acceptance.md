@@ -115,6 +115,10 @@ compared with their own.
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
 A pad with a hole, plated or not, has no ring on a plane unless the source draws copper there.
 
+A source may give an unplated pad once for each face. Two such pads of one part, number, place, and
+hole, one on each face, have one hole, so one element is right for both. A note on the net of the
+first is for both.
+
 A plated pad may have more copper on some layers than on others, and a `pcb_plated_hole` has one shape
 for all of them. Where one of the shapes lies inside all the others, we write it as the plated hole and
 put a `pcb_smtpad` with the larger shape over it on each layer that has more, with the same part,

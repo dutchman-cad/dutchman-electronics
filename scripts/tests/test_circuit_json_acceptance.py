@@ -397,6 +397,42 @@ class ComparisonTests(unittest.TestCase):
             own = [[0, [lines(corners(11, 9, 13, 11))]]]
             self.assertIn(names[0], copper(plated=plated, inner=own), plated)
 
+    def test_an_unplated_pad_given_for_each_face_has_one_hole(self):
+        def half(face, **more):
+            return pad(None, 30.0, 12.0, 'Round', 2.0, 2.0, face, net=None,
+                       hole={'Round': {'diameter': 2.0}}, **{'owner': 'H1', **more})
+        hole = {'type': 'pcb_hole', 'pcb_hole_id': 'h1', 'hole_shape': 'circle', 'x': 30,
+                'y': 12, 'hole_diameter': 2}
+
+        def drills(halves, holes):
+            board = source()
+            board['board']['copper'] += halves
+            elements = [*written(), *({**hole, 'pcb_hole_id': f'h{n}'} for n in range(holes))]
+            return cells(board, elements)['drills']
+        for holes, expected in ((0, 'wrong'), (1, 'right'), (2, 'right'), (3, 'wrong')):
+            found = drills([half(1), half(2)], holes)
+            self.assertEqual(found['result'], expected, (holes, found))
+        # Two holes at one place stay two: both on one face, of two parts, or each in two halves.
+        for halves in ([half(1), half(1)], [half(1), half(2, owner='H2')],
+                       [half(1), half(2), half(1), half(2)]):
+            self.assertEqual(drills(halves, 1)['result'], 'wrong', halves)
+            self.assertEqual(drills(halves, 2)['result'], 'right', halves)
+
+    def test_the_note_on_one_face_of_an_unplated_pad_is_for_both(self):
+        board = source()
+        board['nets_stated'] = False
+        board['board']['copper'] += [
+            pad(None, 30.0, 12.0, 'Round', 3.0, 3.0, face, net=None, owner='H1',
+                hole={'Round': {'diameter': 2.0}}) for face in (1, 2)]
+        lands = check.source_board(board)['lands'][-2:]
+        first, second = lands
+        self.assertEqual((first['twin'], second['twin']), (None, first['key']))
+        notes = check.adapted_notes({'document': [], 'circuit_json': [
+            {'code': 'target.feature_dropped', 'paths': [first['key'] + '/net']}]})
+        read = {'ref': 'H1', 'pin': None, 'names': [], 'net': None}
+        cell = check.compare_nets([((land, None), read) for land in lands], [], [], notes)
+        self.assertEqual(cell.result()['result'], 'noted', cell.result())
+
     def test_a_polygon_pad_turns_with_its_hole(self):
         # A slot at 30 degrees in a square of 3 mm. The outline is turned back by 30 degrees.
         board, elements = source(), written()

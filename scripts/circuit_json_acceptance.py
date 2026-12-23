@@ -724,6 +724,9 @@ def source_board(source):
         sides.setdefault(part['designator'], part['side'])
     lands, holes, areas, texts = [], [], [], []
     tracks = []
+    # The unplated holes of one face of the board that wait for their other half, by part, number,
+    # place, and hole: a reader may give such a pad once for each face.
+    halves = {}
     for i, item in enumerate(board['copper']):
         kind, c = variant(item)
         key = f'/copper/{i}'
@@ -762,14 +765,28 @@ def source_board(source):
             below = sides.get(c['owner']) == 'Bottom'
             ids = {names[i]: f'layer-{own}'
                    for i, own in zip(order, order[::-1] if below else order)}
+            twin = None
+            face = layers[c['layer']]['side']
+            if hole and not c['plated'] and face:
+                waiting = halves.setdefault(
+                    (c['owner'], c.get('number'), xy(c['at']), repr(hole)), [])
+                other = next((w for w in waiting if w[0] != face), None)
+                if other:
+                    waiting.remove(other)
+                    twin = other[1]
             if land['copper'] or c['plated']:
                 lands.append({'key': key, 'label': f'{label} at {where(*xy(c["at"]))}',
                               'via': False, 'ref': c['owner'] or None, 'below': below,
                               'pin': c.get('number'), 'ids': ids,
-                              'drilled': bool(hole and c['plated']), **land, **net})
+                              'drilled': bool(hole and c['plated']), 'twin': twin, **land, **net})
             if hole:
                 holes.append({'key': key, 'shape': hole, 'plated': c['plated'],
                               'span': (names[order[0]], names[order[-1]]) if order else None})
+                # The two halves of a pad have one hole: one element may stand for both.
+                if twin:
+                    holes[-1]['second'] = True
+                elif face and not c['plated']:
+                    waiting.append((face, key))
     for i, text in enumerate(board['texts']):
         if layers[text['layer']]['kind'] in ('Copper', 'Plane') and text['content'].strip():
             texts.append({'key': f'/texts/{i}', 'text': framed_content(text), 'at': xy(text['at']),
@@ -1690,7 +1707,9 @@ def compare_nets(pairs, missing, extra, notes):
         if land['pin'] != e['pin']:
             cell.differ(notes.on(key, '/number'), f'{label}: number {named(e["pin"])}')
         if not land['known']:
-            cell.differ(notes.on(key, '/net'), f'{label}: unknown net became {names or "no net"}')
+            # A note on a pad that was given once for each face names the first of the two.
+            noted = notes.on(key, '/net') or bool(land.get('twin')) and notes.on(land['twin'], '/net')
+            cell.differ(noted, f'{label}: unknown net became {names or "no net"}')
         elif [land['net']] != (e['names'] or [None]):
             cell.differ(notes.on(key, '/net'),
                         f'{label}: net {names or "missing"}, expected {land["net"] or "none"}')
@@ -1822,9 +1841,16 @@ def compare_drills(source, written, notes):
         return (4 * (a['plated'] == b['plated']) + 2 * same_shape(a['shape'], b['shape'])
                 + same_span)
 
-    pairs, missing, extra = pair(source, written, lambda h: center(h['shape']), TOLERANCE,
-                                 alike)
-    for hole, e in pairs:
+    def place(h):
+        return center(h['shape'])
+
+    # The second half of a pad takes only an element that no other hole takes, and is not missing
+    # without one.
+    pairs, missing, extra = pair([h for h in source if not h.get('second')], written, place,
+                                 TOLERANCE, alike)
+    halves, _, extra = pair([h for h in source if h.get('second')], extra, place, TOLERANCE,
+                            alike)
+    for hole, e in pairs + halves:
         at = where(*center(hole['shape']))
         if hole['plated'] != e['plated'] or not same_shape(hole['shape'], e['shape']):
             cell.wrong.append(f'{wall(e)} hole at {at}: {describe(e["shape"])}, '
