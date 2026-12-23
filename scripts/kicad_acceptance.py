@@ -17,6 +17,7 @@ could not load one, 2 when the check itself broke.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import math
 import os
@@ -3284,10 +3285,41 @@ def compare_outline(board_id, board, saved, losses):
 
 # --- Parts ----------------------------------------------------------------------------------
 
-def compare_models(cell, path, source_path, label, part, lines, folder, notes):
+def model_matrix(node):
+    """Where a `model` line puts its file, as the twelve numbers of the document's transform:
+    scaled, turned about X, Y, and Z by the negated `rotate` angles, then moved."""
+    def triple(name, default):
+        found = children(node, name)
+        return [float(v) for v in children(found[0], 'xyz')[0][1:4]] if found else default
+
+    offset, scale = triple('offset', [0.0] * 3), triple('scale', [1.0] * 3)
+    (cx, sx), (cy, sy), (cz, sz) = ((math.cos(a), math.sin(a)) for a in (
+        math.radians(-v) for v in triple('rotate', [0.0] * 3)))
+    turn = ((cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+            (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+            (-sy, cy * sx, cy * cx))
+    return [v for row, move in zip(turn, offset)
+            for v in (*(r * s for r, s in zip(row, scale)), move)]
+
+
+def compare_placed(cell, what, node, model, folder, resources):
+    """One written `model` line against the model of the document that it stands for."""
+    want = (model.get('transform') or {}).get('matrix')
+    if want and not all(near(a, b) for a, b in zip(want, model_matrix(node))):
+        cell.wrong.append(f'{what} stands elsewhere')
+    digest = resources.get(model.get('resource'), {}).get('sha256')
+    file = folder / node[1].removeprefix('${KIPRJMOD}/')
+    if digest and file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+        cell.wrong.append(f'{what}: {file.name!r} holds another model')
+
+
+def compare_models(cell, path, source_path, label, part, lines, folder, notes, placed=None):
     """A part's `model` lines against the models of the source part: each has its STEP file beside
     the board, or a note says why it has none. `notes` are the notes of NAME.notes.json: those
-    of the document name the part as `source_path`, and those of the writer as `path`."""
+    of the document name the part as `source_path`, and those of the writer as `path`.
+    `placed` is the `model` lines themselves, the models of the document's component, and the
+    document's resources: each line must stand where its model does and name its bytes."""
+    written = []
     def noted(stage):
         return {p for note in notes.get(stage, [])
                 if note['code'] in ('target.feature_dropped', 'resource.unresolved')
@@ -3310,9 +3342,15 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
                 cell.noted.append(f'{what} is not written')
             else:
                 expected += 1
+                written.append((document_index, what))
             document_index += 1
     if len(lines) != expected:
         cell.wrong.append(f'{label}: {len(lines)} model lines, expected {expected}')
+    elif placed:
+        nodes, models, resources = placed
+        for node, (index, what) in zip(nodes, written):
+            if index < len(models):
+                compare_placed(cell, what, node, models[index], folder, resources)
     for name in lines:
         if not name.startswith('${KIPRJMOD}/'):
             cell.wrong.append(f'{label}: the model {name!r} is not beside the board')
@@ -3325,7 +3363,8 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
             cell.wrong.append(f'{label}: {file.name!r} is not a STEP file')
 
 
-def compare_parts(board_id, board, saved, losses, source=None, folder=None, notes=None):
+def compare_parts(board_id, board, saved, losses, source=None, folder=None, notes=None,
+                  resources=None):
     """Each part by its designator: place, side, turn, value, footprint name, and whether it is
     fitted. Given the source board, the folder of the written board, and the notes, also its 3D
     models."""
@@ -3338,6 +3377,7 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
             'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
             'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
             'models': [model[1] for model in children(part, 'model')],
+            'model lines': children(part, 'model'),
             'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
     cell = Cell()
     for component_id, component in board.get('components', {}).items():
@@ -3357,7 +3397,8 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
         parts = source['board'].get('components', []) if source else []
         if number and int(number[1]) < len(parts):
             compare_models(cell, path, f'/components/{number[1]}', label,
-                           parts[int(number[1])], read['models'], folder, notes or {})
+                           parts[int(number[1])], read['models'], folder, notes or {},
+                           (read['model lines'], component.get('models', []), resources or {}))
         no_part = component.get('attributes', {}).get('holds') == 'pads_of_no_part'
         if no_part and not read['no part']:
             cell.differ(losses, f'{path}/attributes',
@@ -4768,7 +4809,8 @@ def check_board(kicad, name, source, work):
         return compare_outline(board_id, board, kept, losses)
 
     def parts():
-        return compare_parts(board_id, board, kept, losses, original, source, notes)
+        return compare_parts(board_id, board, kept, losses, original, source, notes,
+                             document.get('resources', {}))
 
     def refill_finer():
         folder = work / 'probe'

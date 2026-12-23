@@ -2363,6 +2363,31 @@ class SharperTests(unittest.TestCase):
         # Nor a cut-out that is gone.
         self.assertEqual(self.outline([outer])['result'], 'wrong')
 
+    def test_a_model_stands_and_holds_what_the_document_says(self):
+        step = b'ISO-10303-21;\n'
+        resources = {'m': {'sha256': check.hashlib.sha256(step).hexdigest()}}
+        # A quarter turn about Z, which KiCad writes negated, then a move.
+        model = {'resource': 'm', 'transform': {
+            'matrix': [0, -1, 0, 1, 1, 0, 0, 2, 0, 0, 1, 3]}}
+        part = {'models': [{'source': {'Embedded': {'id': 'a'}}}]}
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / '3dmodels').mkdir()
+
+            def judged(rotate, content=step):
+                (folder / '3dmodels/a.step').write_bytes(content)
+                name = '${KIPRJMOD}/3dmodels/a.step'
+                node = check.parse_board(
+                    f'(kicad_pcb (model "{name}" (offset (xyz 1 2 3)) (scale (xyz 1 1 1)) '
+                    f'(rotate (xyz 0 0 {rotate}))))')[1]
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', part, [name], folder,
+                                     {}, ([node], [model], resources))
+                return cell.result()['text']
+            self.assertEqual(judged(-90), 'right')
+            self.assertIn('stands elsewhere', judged(90))
+            self.assertIn('holds another model', judged(-90, step + b'other'))
+
 
 if __name__ == '__main__':
     unittest.main()
