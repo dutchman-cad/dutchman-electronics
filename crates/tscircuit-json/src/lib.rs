@@ -44,6 +44,8 @@ const MAX_LAYERS: u64 = 64;
 const MAX_LISTED_ERRORS: usize = 20;
 /// The longest value text of a part that we keep.
 const MAX_VALUE_BYTES: usize = 256;
+/// The most 3D models of one part.
+const MAX_PART_MODELS: usize = 64;
 /// The field of a `source_component`, and of a part, that holds its manufacturer part number.
 const PART_NUMBER: &str = "manufacturer_part_number";
 /// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
@@ -714,6 +716,8 @@ impl Reader {
         let mut text_strokes = 0usize;
         let mut graphics = Vec::new();
         let mut components = Vec::new();
+        // The source component and `pcb_component` of each of those, for their CAD components.
+        let mut component_ids = Vec::new();
 
         // Names of components, by source id.
         let names: BTreeMap<&str, &str> = of("source_component")
@@ -1090,7 +1094,14 @@ impl Reader {
                             properties.insert(PART_NUMBER.to_string(), number.to_string());
                         }
                     }
-                    match point(e, "center") {
+                    let at = point(e, "center");
+                    if at.is_some() {
+                        component_ids.push((
+                            text(e, "source_component_id").unwrap_or_default(),
+                            text(e, "pcb_component_id"),
+                        ));
+                    }
+                    match at {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
                             // A file that generates no body for the part may still name its
@@ -1228,17 +1239,28 @@ properties,
             );
         }
 
-        let cad_by_name: BTreeMap<_, _> = of("cad_component")
-            .into_iter()
-            .filter_map(|e| {
-                Some((
-                    text(e, "source_component_id").and_then(|id| names.get(id).copied())?,
-                    e,
-                ))
-            })
-            .collect();
-        for part in &mut components {
-            if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
+        // A part may have several CAD components, one for each of its models. Each goes to one
+        // part only: the one it names, or else the first of its source component.
+        let placed: std::collections::BTreeSet<&str> =
+            component_ids.iter().filter_map(|(_, pcb)| *pcb).collect();
+        let mut cads: BTreeMap<(&str, Option<&str>), Vec<&Value>> = BTreeMap::new();
+        for cad in of("cad_component") {
+            if let Some(source) = text(cad, "source_component_id") {
+                let pcb = text(cad, "pcb_component_id").filter(|id| placed.contains(id));
+                let key = (source, pcb);
+                cads.entry(key).or_default().push(cad);
+            }
+        }
+        for (part, (source, pcb)) in components.iter_mut().zip(component_ids) {
+            let mut own = cads.remove(&(source, pcb)).unwrap_or_default();
+            if pcb.is_some() {
+                own.extend(cads.remove(&(source, None)).unwrap_or_default());
+            }
+            if own.len() > MAX_PART_MODELS {
+                self.skip("3D models of parts that have more than 64 omitted");
+                own.truncate(MAX_PART_MODELS);
+            }
+            for cad in own {
                 // Preserve OBJ then STEP preference; new mesh formats follow.
                 // Empty optional fields must not hide a later usable mesh URL.
                 let file = [
@@ -1256,14 +1278,6 @@ properties,
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
                     let rotation = cad.get("rotation");
-                    let obj_frame = [
-                        "model_obj_url",
-                        "model_glb_url",
-                        "model_gltf_url",
-                        "model_stl_url",
-                    ]
-                    .into_iter()
-                    .any(|k| text(cad, k) == Some(file));
                     let gltf_frame = ["model_glb_url", "model_gltf_url"]
                         .into_iter()
                         .any(|k| text(cad, k) == Some(file));
@@ -1283,34 +1297,20 @@ properties,
                             1.0
                         };
                     let oz = origin.and_then(|p| length(p, "z")).unwrap_or(0.0);
-                    let rx = rotation.and_then(|r| angle(r, "x")).unwrap_or(
-                        if obj_frame
-                            && !gltf_frame
-                            && rotation.is_none()
-                            && part.side == Side::Bottom
-                        {
-                            180.0
-                        } else {
-                            0.0
-                        },
-                    );
-                    let ry = rotation.and_then(|r| angle(r, "y")).unwrap_or(
-                        if part.side == Side::Bottom && (!obj_frame || gltf_frame) {
-                            180.0
-                        } else {
-                            0.0
-                        },
-                    );
-                    // The viewer rotates in its Y-up scene after swapping circuit Y/Z.
-                    // In board coordinates that is Ry(-ry) Rz(-rz) Rx(-rx).
+                    // Without angles, the converter turns a glTF model on the bottom half
+                    // round about Y, and any other about X.
+                    let flip = rotation.is_none() && part.side == Side::Bottom;
+                    let half_turn = |yes: bool| if yes { 180.0 } else { 0.0 };
+                    let rx = rotation
+                        .and_then(|r| angle(r, "x"))
+                        .unwrap_or_else(|| half_turn(flip && !gltf_frame));
+                    let ry = rotation
+                        .and_then(|r| angle(r, "y"))
+                        .unwrap_or_else(|| half_turn(flip && gltf_frame));
+                    // circuit-json-to-gltf 0.0.169 and tscircuit's 3D viewer turn a model
+                    // about Z first, then Y, then X: Rx Ry Rz in board coordinates.
                     let mut columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-                    // OBJ uses transformMesh: scene -Y, -Z, -X, which becomes
-                    // board +Z, +Y, +X. Generated bodies follow another viewer path.
-                    let turns = if obj_frame {
-                        [(2, rz), (1, ry), (0, rx), (2, -part.rotation_deg)]
-                    } else {
-                        [(0, -rx), (2, -rz), (1, -ry), (2, -part.rotation_deg)]
-                    };
+                    let turns = [(2, rz), (1, ry), (0, rx), (2, -part.rotation_deg)];
                     for column in &mut columns {
                         for (axis, degrees) in turns {
                             let (s, c) = degrees.to_radians().sin_cos();

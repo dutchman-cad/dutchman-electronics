@@ -887,7 +887,7 @@ fn convert_takes_each_format_to_each_target() -> Result<()> {
             let with_models = folder.is_dir();
             assert_eq!(
                 with_models,
-                target == "kicad" && sample.read_format == "altium_pcbdoc",
+                target != "neutral" && sample.read_format == "altium_pcbdoc",
                 "{path} to {target}"
             );
             if with_models {

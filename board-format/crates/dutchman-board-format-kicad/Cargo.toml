@@ -12,8 +12,6 @@ publish = false
 dutchman-board-core = { path = "../dutchman-board-core" }
 dutchman-board-model = { path = "../dutchman-board-model" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# Reads the bytes of embedded 3D models; MIT or Apache-2.0.
-base64 = "0.22"
 
 [lints]
 workspace = true

@@ -20,7 +20,7 @@ mod sizes;
 mod track_ends;
 mod unused_layers;
 mod zone_rules;
-pub use models::{ModelFile, MODEL_FOLDER};
+pub use dutchman_board_model::{ModelFile, MODEL_FOLDER};
 pub use project::{
     combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
     CLASS_PRIORITY, DESIGN_RULES,
