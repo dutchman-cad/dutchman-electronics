@@ -200,7 +200,8 @@ pub(super) fn through_pad(
     path: &str,
     notes: &mut Vec<Note>,
 ) {
-    let [top, bottom] = faces(board, padstack, path, notes);
+    // Its paste settings are those of `paste.rs`.
+    let [top, bottom] = surface(board, padstack, path, notes);
     if top.tented == bottom.tented && top.margin == bottom.margin && top.tented != Some(true) {
         fields(top, element, path, notes);
         return;

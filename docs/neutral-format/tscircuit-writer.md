@@ -362,6 +362,10 @@ paste layer is the paste, at its own offset and rotation. A margin of the pad's 
 opening is not applied, and gets a note. Without an opening, the paste is the copper with the paste
 margin around it.
 
+A plated pad with a hole (pin in paste) gets a `pcb_solder_paste` on each side that states paste, with
+the same shapes, around that side's copper. It has the ID of the pad, `/paste/`, and the side, names
+the pad's part in `pcb_component_id`, and has no `pcb_smtpad_id`, which is for surface pads.
+
 **What a margin does.** The neutral model says that a positive margin grows the opening. We move
 every edge of the pad by the margin, outward or, for a negative one, inward. A rounded corner's
 radius changes by the margin and does not go below zero. A sharp corner stays sharp: its new corner

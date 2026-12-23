@@ -1006,6 +1006,30 @@ class PasteTests(unittest.TestCase):
         self.assertEqual(self.paste(board, elements)['result'], 'wrong')
 
 
+class PinInPasteTests(unittest.TestCase):
+    """The plated pad of the source, with paste 0.1 mm inside its copper on the top alone."""
+
+    def fixture(self):
+        board, elements = source(), written()
+        first = next(i for i, item in enumerate(board['board']['copper'])
+                     if 'Pad' in item and item['Pad']['number'] == '2')
+        board['board']['copper'][first]['Pad'].update(shape='Round', size_x=3.0, size_y=3.0)
+        board['board']['hole_paste'] = {str(first): [{'Own': -0.1}, None]}
+        lands = [{'key': f'/copper/{first}', 'label': 'pad 2', 'ids': {},
+                  'copper': {'top': {'w': 3.0, 'h': 3.0, 'r': 1.5, 'x': 8.0, 'y': 10.0},
+                             'bottom': {'w': 3.0, 'h': 3.0, 'r': 1.5, 'x': 8.0, 'y': 10.0}}}]
+        return board, first, {land['key']: land for land in lands}
+
+    def test_only_the_side_that_states_paste_has_it(self):
+        board, _, lands = self.fixture()
+        found = check.source_paste({}, board['board']['hole_paste'], lands)
+        self.assertEqual([(p['layer'], p['shape']['w']) for p in found], [('top', 2.8)])
+        both = {key: [{'Rule': 0.0}, 'Off'] for key in board['board']['hole_paste']}
+        found = check.source_paste({}, both, lands)
+        self.assertEqual([(p['layer'], p['shape'] is None) for p in found],
+                         [('top', False), ('bottom', True)])
+
+
 class PasteMarginTests(unittest.TestCase):
     """Paste of pad A of the fixture of `PasteTests`, 2 x 1 mm at (15, 22), with a margin."""
 
@@ -1225,6 +1249,19 @@ class MaskTests(unittest.TestCase):
     def test_a_margin_within_the_tolerance_is_right(self):
         cell = self.cell(lambda e: e[0].update(soldermask_margin=0.1004))
         self.assertEqual(cell['result'], 'right', cell)
+
+    def test_a_drawing_on_a_mask_layer_needs_a_note_that_counts_it(self):
+        document = neutral_board()
+        document['boards']['b']['graphics'] = {
+            f'g{i}': {'layer': 'mask_top'} for i in range(3)}
+        paths = [f'/boards/b/graphics/g{i}' for i in range(3)]
+        self.assertEqual(self.cell(document=document)['result'], 'wrong')
+        self.assertEqual(self.cell(notes=paths, document=document)['result'], 'noted')
+        self.assertEqual(self.cell(notes=paths[:2], document=document)['result'], 'wrong')
+        # A counted note lists one path and counts the three.
+        notes = check.Notes([('target.feature_dropped', paths[0])], False, [(3, paths[:1])])
+        cell = check.compare_mask(document, circuit(), notes).result()
+        self.assertEqual((cell['result'], cell['compared']), ('noted', 8), cell)
 
     def test_an_opening_on_a_hole_without_copper(self):
         document = neutral_board()

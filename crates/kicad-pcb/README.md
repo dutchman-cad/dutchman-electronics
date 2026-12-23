@@ -38,6 +38,7 @@ were accepted without a limit.
 | thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness`. Each sheet of a complete stack-up also keeps its thickness, material, `epsilon_r`, `loss_tangent`, and copper finish, and each dielectric whether it is a core or a prepreg |
 | appearance | per-side mask and silk colors from `setup` > `stackup` > `layer`; `copper_finish` uses the existing package finish handling (observations and choices in [kicad-colors.md](../../docs/kicad-colors.md)); the color words themselves are kept too |
 | solder mask opening | `setup` > `pad_to_mask_clearance` |
+| solder paste | the `F.Paste` and `B.Paste` a pad names (also with a hole, pin in paste), with the pad's or the footprint's `solder_paste_margin`, else `setup` > `pad_to_paste_clearance`; a nonzero margin ratio leaves the pad's paste unknown, with a note |
 | layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side |
 | placements | `footprint`: reference, library name, comment (the Value field), `at`, side from `layer`, first `model` (file, offset, rotate), not fitted when `attr` holds `dnp` (`k10-dnp`) |
 | variants | KiCad 10's `(variants (variant (name ...)))` and each footprint's `(variant ...)` entry: `(dnp yes)` leaves the part out of that variant (`not_fitted`), `(dnp no)` on a part the board marks `dnp` fits it (`fitted`), a `Value` field changes its comment; a part is never in both lists (two entries that disagree keep the first, with a warning); other settings and fields of an entry get a note |
@@ -127,7 +128,7 @@ against every head in our test boards at board, footprint, pad, zone, graphic, a
 - `pcbplotparams`, `zone_defaults`: the plot dialog's settings and the defaults for zones drawn later.
 
 These get an Info note, counted, instead: `locked`, net-tie groups, `clearance`, `zone_connect`,
-`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`, solder paste margins,
+`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`, solder paste margin ratios,
 `pinfunction`, `pintype`, `die_length`, the settings of a zone (`connect_pads`, `min_thickness`,
 `priority`, `hatch`, `fill`, `filled_areas_thickness`, `placement`, `polygon`), the board's
 via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,
