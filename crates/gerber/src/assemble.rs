@@ -536,6 +536,16 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 ),
             );
         }
+        if !j.via_protection.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file gives the board's vias protection of IPC-4761 type {}, without \
+                     saying which vias; this is not kept",
+                    names(&j.via_protection)
+                ),
+            );
+        }
         if !j.material_properties.is_empty() {
             notes.add(
                 Severity::Info,

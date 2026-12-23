@@ -1737,6 +1737,26 @@ fn with_job_flags(name: &str, text: String) -> String {
     )
 }
 
+// Original hand-written CC0 job; `ViaProtection` is a list of types (Job Format, GeneralSpecs).
+#[test]
+fn via_protection_of_the_job_file_is_named() {
+    let read = |types: &str| {
+        let mut files = hand_set(None);
+        files.push(SetFile {
+            name: "b.gbrjob".into(),
+            bytes: format!(r#"{{"Header":{{}},"GeneralSpecs":{{"ViaProtection":[{types}]}}}}"#)
+                .into_bytes(),
+        });
+        read_files("via protection", "b.gbrjob", files)
+    };
+    assert!(has_note(
+        &read(r#""Ib","VII""#),
+        Severity::Info,
+        "protection of IPC-4761 type Ib, VII, without saying which vias"
+    ));
+    assert!(!has_note(&read(r#""None""#), Severity::Info, "IPC-4761"));
+}
+
 #[test]
 fn job_flags_and_material_properties_are_named() {
     let out = edited(with_job_flags);
