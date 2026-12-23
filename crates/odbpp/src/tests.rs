@@ -1093,3 +1093,22 @@ fn vias_with_rings_of_different_sizes_are_counted() {
         "{note}"
     );
 }
+
+#[test]
+fn copper_and_silkscreen_layers_without_a_features_file_are_counted() {
+    let silk = with_layer(7, "SILK_SCREEN", "F.SILK", "");
+    let (job, mut t) = tree(&format!("{STACK_MATRIX}{silk}"), SQUARE, Some(SQUARE_EDGES));
+    let said = |t: &MemTree, what: &str| {
+        let what = format!("Dropped: ODB++: {what} layer(s) have no features file");
+        notes_of(&job, t).iter().any(|n| n.starts_with(&what))
+    };
+    let folder = "steps/pcb/layers";
+    let empty = b"UNITS=MM\nF 0\n".to_vec();
+    t.0.insert(format!("{folder}/f.cu/features"), empty.clone());
+    // A compressed file is not the one that is read.
+    t.0.insert(format!("{folder}/b.cu/features.Z"), vec![0x1f, 0x9d]);
+    assert!(said(&t, "1 copper") && said(&t, "1 silkscreen"));
+    t.0.insert(format!("{folder}/b.cu/features"), empty.clone());
+    t.0.insert(format!("{folder}/f.silk/features"), empty);
+    assert!(!said(&t, "1 copper") && !said(&t, "1 silkscreen"));
+}
