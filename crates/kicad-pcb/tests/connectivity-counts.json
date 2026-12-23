@@ -348,6 +348,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-project-rules.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-qr-encoder.kicad_pcb": {
     "complete": true,
     "isolated": {},

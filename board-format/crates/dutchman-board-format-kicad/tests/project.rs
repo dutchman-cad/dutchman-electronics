@@ -434,6 +434,67 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     assert!(paths(&all).contains(&"/boards/b1/differential_pairs/usb_data"));
 }
 
+// ---- the minimums and priorities of a KiCad source ------------------------------------------
+
+#[test]
+fn the_minimums_of_a_kicad_project_go_in_as_they_are_and_classes_keep_their_priority() {
+    let mut value = example();
+    value["extensions"] = json!({ "kicad.design_rules": { "version": "1", "required": false,
+        "value": { "minimums": {
+            "min_clearance": 0.15, "min_copper_edge_clearance": 0.23, "min_resolved_spokes": 2,
+            "min_via_diameter": 30, "max_error": 0.005
+        }, "severities": { "hole_clearance": "ignore", "clearance": "loud" },
+        "other": true } } });
+    let board = &mut value["boards"]["b1"];
+    board["netclasses"]["usb"]["attributes"] = json!({ "kicad_priority": "0" });
+    board["netclasses"]["fast"] =
+        json!({ "name": "Fast", "clearance": 0.3, "attributes": { "kicad_priority": "1" } });
+    board["nets"]["n2"]["classes"] = json!(["fast", "usb"]);
+    let doc = document(value);
+    let encoded = project(&doc);
+    let written: Value = serde_json::from_slice(&encoded.bytes).unwrap();
+    // min_track_width comes from the board's own rule, which the source's minimums do not hold.
+    assert_eq!(
+        written["board"]["design_settings"]["rules"],
+        json!({
+            "min_clearance": 0.15, "min_copper_edge_clearance": 0.23, "min_resolved_spokes": 2,
+            "min_track_width": 0.15
+        })
+    );
+    assert_eq!(
+        written["board"]["design_settings"]["rule_severities"],
+        json!({ "hole_clearance": "ignore" })
+    );
+    let classes = written["net_settings"]["classes"].as_array().unwrap();
+    let priority = |name: &str| {
+        let class = classes.iter().find(|c| c["name"] == name).unwrap();
+        class.get("priority").cloned()
+    };
+    assert_eq!(priority("Default"), None);
+    assert_eq!(priority("USB"), Some(json!(0)));
+    assert_eq!(priority("Fast"), Some(json!(1)));
+    assert_eq!(
+        written["net_settings"]["netclass_assignments"]["USB_P"],
+        json!(["Fast", "USB"])
+    );
+    let lost = paths(&encoded.notes);
+    for path in [
+        "/extensions/kicad.design_rules/other",
+        "/extensions/kicad.design_rules/minimums/max_error",
+        "/extensions/kicad.design_rules/minimums/min_via_diameter",
+        "/extensions/kicad.design_rules/severities/clearance",
+    ] {
+        assert!(lost.contains(&path), "{path}: {lost:?}");
+    }
+    // Priorities leave KiCad nothing to choose, and no class attribute is lost.
+    assert!(messages(&encoded.notes, "/boards/b1/nets/n2/classes").is_empty());
+    assert!(!lost.iter().any(|p| p.ends_with("/attributes")));
+    // The board's note on the extension gives way to the project's.
+    let board = encode(&doc, &Budget::default(), false).unwrap().notes;
+    let all = combine_notes(&doc, board, encoded.notes);
+    assert!(!paths(&all).contains(&"/extensions/kicad.design_rules"));
+}
+
 // ---- the smallest objects of the board ----------------------------------------------------
 
 /// A bare board with four copper layers, and no rule and no net class.

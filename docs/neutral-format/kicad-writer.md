@@ -972,7 +972,9 @@ number in every net class value and board minimum. We write these keys and no ot
 | `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
 | `board.design_settings.rules` | `min_clearance`, only when a rule for the whole board states it. `min_track_width`, `min_via_diameter`, `min_through_hole_diameter`, `min_via_annular_width`, and `min_hole_to_hole`, from such a rule or from the board's smallest object. `min_hole_clearance` and `min_copper_edge_clearance`, from the board's smallest distance. See [Board minimums](#board-minimums) |
 
-All of these keys are in `k10-net-rules.kicad_pro`.
+All of these keys are in `k10-net-rules.kicad_pro`. A class that came from a KiCad project also
+gets its `priority`, and the board minimums of such a source go in as they are; see
+[Reading a KiCad project](#reading-a-kicad-project).
 
 KiCad resolves a `${NAME}` inside a value, so we keep it as it is. An attribute whose
 name is empty or holds `$`, `{`, `}`, `:`, or a control character gets a note,
@@ -1159,3 +1161,53 @@ We made a pair of files by hand in the exact form we write, with the numbers of
 KiCad's design rule check reported every track against our minimum width of 0.15 mm.
 This was a check by hand. In CI, tests compare our keys and values with the saved file within
 0.001 mm, read the variables back with our reader, and require a note for each value left out.
+
+## Reading a KiCad project
+
+A KiCad board file holds no net class and no minimum. `dutchman-electronics convert` takes them
+from the `.kicad_pro` of the board's name beside it, or from `--project FILE`. Without the file
+beside it, or with one that is broken or too large, we convert the board and say what is missing. A
+file named with `--project` that is missing, broken, or too large stops the command.
+
+| From the project | In the neutral document | In a KiCad board we write |
+|---|---|---|
+| `net_settings.classes`: `name` and the six values of the table above | Net classes, each value only when stated | The same |
+| The order of the classes (`priority`) | The class attribute `kicad_priority` | `priority` |
+| `netclass_assignments`, `netclass_patterns`, and `nets` of a class | The classes of each net | `netclass_assignments`, by exact net name |
+| `board.design_settings.rules`: `min_clearance`, `min_track_width`, and `min_through_hole_diameter` | A rule for the whole board each, when above zero | The key, as saved |
+| All `min_*` keys and `solder_mask_to_copper_clearance` | The extension `kicad.design_rules` | The keys of `k10-net-rules.kicad_pro`, as saved |
+| `board.design_settings.rule_severities` | The extension `kicad.design_rules` | The same |
+| `drc_exclusions` | A note | Not written |
+| Custom rules, in the `.kicad_dru` of the board's name | A note | Not written |
+
+KiCad 10.0.9 applied a `.kicad_dru` with a rule to the board of the same name, with and without a
+project file, so a copy under the new board's name keeps the rules. It did not apply one of another
+name, one with only the version line, or a rule in lines that start with `#`.
+
+With the source's minimums we measure none of our own: for a key the source does not state, KiCad
+used its own number there, and does so again. A value above 25 mm or below zero gets a note.
+
+### What KiCad does with classes and patterns
+
+Seen in KiCad 10.0.9, on project files of our own. `k10-project-rules` is one that KiCad saved;
+the other cases we tried by hand.
+
+- A pattern matches a whole net name, with case. It counts both as a wildcard (`*` and `?`) and
+  as a regular expression: `A+` gave its class to the net `A+` and to `AAA`, and `D[0]` to `D[0]`
+  and `D0`. We evaluate characters, `.`, `[...]`, `\d`, escaped marks, `*`, `+`, `?`, `^`, and `$`.
+  A pattern with `|` or another form we leave out of this gets a note and counts as a wildcard only.
+  `A{3}` did not match `AAA`, and we do not read braces.
+- A net has the classes of its assignments and of every pattern that matches.
+- A class lists its nets in `nets` only in net settings of version 2; with version 3, 4, or none,
+  KiCad did not use the list.
+- Each value of a net comes from its first class that states it. From version 4 of the net
+  settings, or without a version, the lowest `priority` comes first, a class without one counts
+  as -1, and equal numbers go by name. In versions 2 and 3 the order in the file counts and
+  `priority` does not. `Default` always comes last.
+
+### Checked with KiCad
+
+The design rule check of `k10-project-rules` reports nothing with its project file and five errors
+without it. A project written by hand in the form we write, beside the same board, gave every net
+the same clearance and track width, and no error. CI converts that board and compares the classes,
+nets, and minimums within 0.001 mm.

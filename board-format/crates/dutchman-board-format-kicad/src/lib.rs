@@ -21,6 +21,7 @@ mod unused_layers;
 pub use models::{ModelFile, MODEL_FOLDER};
 pub use project::{
     combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
+    CLASS_PRIORITY, DESIGN_RULES,
 };
 
 /// A staged artifact and the additional encode losses.

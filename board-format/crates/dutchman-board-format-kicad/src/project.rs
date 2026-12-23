@@ -32,6 +32,46 @@ const MAX_CLASS_VALUE: f64 = 2000.0;
 /// KiCad 10.0.9 keeps a board minimum of 25 mm, and replaces 25.1 mm with its own default.
 const MAX_BOARD_MINIMUM: f64 = 25.0;
 
+/// The document extension that holds what a KiCad project says about its design rule check:
+/// `minimums`, by KiCad's own key, and `severities`, by KiCad's name of each check. They go into
+/// the project file as they are.
+pub const DESIGN_RULES: &str = "kicad.design_rules";
+
+/// The net class attribute that holds KiCad's priority of the class: of two classes of one net,
+/// the one with the lower number wins each value it states.
+pub const CLASS_PRIORITY: &str = "kicad_priority";
+
+/// The board minimums we write from [`DESIGN_RULES`]: all are in the file KiCad saved.
+const SAVED_MINIMUMS: [&str; 17] = [
+    "min_clearance",
+    "min_connection",
+    "min_copper_edge_clearance",
+    "min_groove_width",
+    "min_hole_clearance",
+    "min_hole_to_hole",
+    "min_microvia_diameter",
+    "min_microvia_drill",
+    "min_resolved_spokes",
+    "min_silk_clearance",
+    "min_text_height",
+    "min_text_thickness",
+    "min_through_hole_diameter",
+    "min_track_width",
+    "min_via_annular_width",
+    "min_via_diameter",
+    "solder_mask_to_copper_clearance",
+];
+
+/// The minimums of a KiCad project that the document carries, by key.
+type Saved<'a> = BTreeMap<&'a str, &'a Value>;
+
+/// What KiCad can report a check as.
+const SEVERITIES: [&str; 3] = ["error", "warning", "ignore"];
+
+/// The most check severities we write, and the longest name of a check. KiCad 10.0.9 saves 66.
+const MAX_CHECKS: usize = 256;
+const MAX_CHECK_NAME: usize = 64;
+
 /// Board collections the project notes name object by object.
 const COLLECTIONS: [&str; 3] = ["netclasses", "rules", "differential_pairs"];
 
@@ -142,6 +182,13 @@ fn class_entry(
                 "KiCad cannot hold a net class value above 2000 mm",
             ),
             None => {}
+        }
+    }
+    let priority = class.attributes.get(CLASS_PRIORITY);
+    if let Some(priority) = priority.and_then(|p| p.parse::<i32>().ok()) {
+        entry.insert("priority".into(), json!(priority));
+        if class.attributes.len() == 1 {
+            accounted.push("attributes");
         }
     }
     leftover(serde_json::to_value(class), &accounted, path, notes)?;
@@ -262,6 +309,20 @@ fn classes<'a>(
     Ok((entries, names))
 }
 
+/// Whether every class of a net but `Default` has a priority, so that KiCad has nothing to choose.
+fn ordered(board: &Board, net: &str, names: &BTreeMap<&str, &str>) -> bool {
+    let classes = board.nets.get(net).into_iter().flat_map(|n| &n.classes);
+    classes
+        .filter(|id| names.get(id.as_str()) != Some(&DEFAULT_CLASS))
+        .all(|id| {
+            board
+                .netclasses
+                .get(id)
+                .and_then(|class| class.attributes.get(CLASS_PRIORITY))
+                .is_some_and(|p| p.parse::<i32>().is_ok())
+        })
+}
+
 /// The class names of each net, by exact net name. KiCad joins nets that share a name.
 fn assignments(
     board: &Board,
@@ -312,7 +373,7 @@ fn assignments(
                 path(id),
                 "Another net has the same name, so KiCad gives both nets the classes of either",
             );
-        } else if own.len() > 1 {
+        } else if own.len() > 1 && !ordered(board, id, names) {
             dropped(
                 notes,
                 path(id),
@@ -340,6 +401,82 @@ struct Written<'a> {
     sizes: Sizes,
 }
 
+/// The minimums in [`DESIGN_RULES`], or `None` when the document has no such extension. A key we
+/// do not write, or a value KiCad would not keep, is noted.
+fn saved_minimums<'a>(
+    document: &'a Document,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+) -> Result<Option<Saved<'a>>, Refusal> {
+    let Some(extension) = document.extensions.get(DESIGN_RULES) else {
+        return Ok(None);
+    };
+    let base = format!("/extensions/{DESIGN_RULES}");
+    let mut saved = Saved::new();
+    for (part, value) in extension.value.as_object().into_iter().flatten() {
+        // [`saved_severities`] takes these.
+        if part == "severities" {
+            continue;
+        }
+        if part != "minimums" {
+            dropped(
+                notes,
+                format!("{base}/{}", escaped(part)),
+                "Our KiCad project files show no place for this setting",
+            );
+            growth.report(notes)?;
+            continue;
+        }
+        for (key, value) in value.as_object().into_iter().flatten() {
+            let kept = value
+                .as_f64()
+                .is_some_and(|v| (0.0..=MAX_BOARD_MINIMUM).contains(&v));
+            if kept && SAVED_MINIMUMS.contains(&key.as_str()) {
+                saved.insert(key.as_str(), value);
+            } else {
+                dropped(
+                    notes,
+                    format!("{base}/minimums/{}", escaped(key)),
+                    "This is no board minimum we can write, or not a value KiCad keeps",
+                );
+                growth.report(notes)?;
+            }
+        }
+    }
+    Ok(Some(saved))
+}
+
+/// The check severities in [`DESIGN_RULES`]. One that names no check or no severity is noted.
+fn saved_severities(
+    document: &Document,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+) -> Result<Map<String, Value>, Refusal> {
+    let stated = document
+        .extensions
+        .get(DESIGN_RULES)
+        .and_then(|extension| extension.value.get("severities"))
+        .and_then(Value::as_object);
+    let mut severities = Map::new();
+    for (check, severity) in stated.into_iter().flatten() {
+        let named = !check.is_empty()
+            && check.len() <= MAX_CHECK_NAME
+            && check.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        let known = severity.as_str().is_some_and(|s| SEVERITIES.contains(&s));
+        if named && known && severities.len() < MAX_CHECKS {
+            severities.insert(check.clone(), severity.clone());
+        } else {
+            dropped(
+                notes,
+                format!("/extensions/{DESIGN_RULES}/severities/{}", escaped(check)),
+                "This is no check severity we can write",
+            );
+            growth.report(notes)?;
+        }
+    }
+    Ok(severities)
+}
+
 /// A value of a board-wide rule, on its way to one of KiCad's board minimums.
 struct Minimum<'a> {
     rule: &'a str,
@@ -350,9 +487,14 @@ struct Minimum<'a> {
 /// The board minimums. Only a rule for the whole board is one; the others are noted. A minimum that
 /// no rule states, or that a rule states larger than the smallest object, comes from that object.
 /// The neutral format has no rule for the distances from copper to a hole and to the board's edge.
+///
+/// With the minimums of a KiCad project in `saved`, those are the source's own: they go in as they
+/// are, a rule that states the same value changes nothing, and we measure no other minimum, because
+/// KiCad used its own number for a key the source does not state.
 fn minimums(
     board: &Board,
     written: &Written,
+    saved: Option<&Saved>,
     base: &str,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
@@ -449,6 +591,10 @@ fn minimums(
         let Some(value) = minimums.first().map(|m| m.value) else {
             continue;
         };
+        let own = saved.and_then(|s| s.get(key)).and_then(|v| v.as_f64());
+        if own.is_some_and(|own| minimums.iter().all(|m| m.value == own)) {
+            continue;
+        }
         let refused = if minimums.iter().any(|m| m.value != value) {
             Some("The board's rules state different values, and KiCad holds only one")
         } else if value > MAX_BOARD_MINIMUM {
@@ -492,6 +638,14 @@ fn minimums(
             }
         }
     }
+    if let Some(saved) = saved {
+        for (key, value) in saved {
+            rules
+                .entry((*key).to_string())
+                .or_insert_with(|| (*value).clone());
+        }
+        return Ok(rules);
+    }
     for (minimum, size) in smallest {
         let Some(size) = size.filter(|size| *size < steps(minimum.default)) else {
             continue;
@@ -520,13 +674,19 @@ fn electrical(
     id: &str,
     board: &Board,
     written: &Written,
+    saved: Option<&Saved>,
     root: &mut Map<String, Value>,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
     let base = format!("/boards/{}", escaped(id));
-    let rules = minimums(board, written, &base, growth, notes)?;
-    let clearance = rules.get("min_clearance").and_then(Value::as_f64);
+    let rules = minimums(board, written, saved, &base, growth, notes)?;
+    // A project of the source without a class named Default had KiCad's own, not one with its
+    // smallest clearance.
+    let clearance = match saved {
+        Some(_) => None,
+        None => rules.get("min_clearance").and_then(Value::as_f64),
+    };
     let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
     for pair in board.differential_pairs.keys() {
@@ -552,6 +712,21 @@ fn electrical(
         );
     }
     Ok(())
+}
+
+/// Puts the severities beside the minimums, in `board.design_settings`.
+fn add_severities(root: &mut Map<String, Value>, severities: Map<String, Value>) {
+    let mut object = root;
+    for key in ["board", "design_settings"] {
+        let inner = object
+            .entry(key.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        let Some(inner) = inner.as_object_mut() else {
+            return;
+        };
+        object = inner;
+    }
+    object.insert("rule_severities".into(), Value::Object(severities));
 }
 
 /// Validates and stages the project file of one board. `file_name` is the name the file will
@@ -649,8 +824,21 @@ fn project(
     };
     let variables = text_variables(document, &mut growth, &mut notes)?;
     let mut root = Map::new();
+    let saved = saved_minimums(document, &mut growth, &mut notes)?;
     for (id, board) in &document.boards {
-        electrical(id, board, &written, &mut root, &mut growth, &mut notes)?;
+        electrical(
+            id,
+            board,
+            &written,
+            saved.as_ref(),
+            &mut root,
+            &mut growth,
+            &mut notes,
+        )?;
+    }
+    let severities = saved_severities(document, &mut growth, &mut notes)?;
+    if !severities.is_empty() {
+        add_severities(&mut root, severities);
     }
     growth.report(&notes)?;
     if strict
@@ -688,7 +876,10 @@ fn project(
 /// project, net classes, rules, differential pairs, and the classes of a net give way to the
 /// project's notes, which name what is still lost object by object.
 pub fn combine_notes(document: &Document, board: Vec<Note>, project: Vec<Note>) -> Vec<Note> {
-    let mut covered = vec!["/project".to_string()];
+    let mut covered = vec![
+        "/project".to_string(),
+        format!("/extensions/{DESIGN_RULES}"),
+    ];
     let mut nets = Vec::new();
     for id in document.boards.keys() {
         covered.extend(COLLECTIONS.iter().map(|c| format!("/boards/{id}/{c}")));
