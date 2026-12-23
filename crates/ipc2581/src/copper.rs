@@ -594,12 +594,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 ));
             }
         }
-        if p.owner.is_none() && !noncopper {
-            unowned += 1;
-        }
         let stack = stacks
             .get(&p.stack)
             .ok_or_else(|| bad(format!("unresolved padstack {}", p.stack)))?;
+        // A via's pads name no pin: a via belongs to no part (`k10-one-track-arc-via`).
+        let via = stack.as_ref().is_some_and(|(_, s)| s == "VIA");
+        if p.owner.is_none() && !noncopper && !via {
+            unowned = unowned.saturating_add(1);
+        }
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
         let hole = if noncopper { None } else { holes.get(&key) };
         if let Some(contour) = polygons.get(&p.shape) {
@@ -658,7 +660,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
             continue;
         }
-        if !noncopper && stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
+        if !noncopper && via {
             if !emitted.insert(key.clone()) {
                 continue;
             }
@@ -745,7 +747,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     }
     measure_expansion(out, &drawn);
     if unowned > 0 {
-        losses.insert("pads without a PinRef".into(), unowned);
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unowned} copper pads without a PinRef belong to no part; \
+                 their ownership is omitted"
+            ),
+        });
     }
     if !protections.is_empty() {
         losses.insert("unmatched via protection pads".into(), protections.len());

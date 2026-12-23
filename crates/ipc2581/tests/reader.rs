@@ -1426,3 +1426,27 @@ fn features_of_many_layers_stay_on_their_own_layer() {
         assert_eq!(board.layers[at].counts.unwrap().lines, i % 3, "{name}");
     }
 }
+
+/// A via's pads name no pin, and that is no loss. A part's pad without one is still counted.
+#[test]
+fn via_pads_are_not_pads_without_a_part() {
+    for bytes in [
+        &include_bytes!("boards/k10-one-track-arc-via.xml")[..],
+        &include_bytes!("boards/k10-one-zone.xml")[..],
+        &include_bytes!("boards/k10-via-fill.xml")[..],
+        &include_bytes!("boards/k10-via-tenting-spans.xml")[..],
+    ] {
+        let out = Ipc2581.read(bytes).unwrap();
+        assert!(!out.notes.iter().any(|n| n.message.contains("PinRef")));
+    }
+    let source = include_str!("boards/k10-one-resistor.xml");
+    let out = Ipc2581
+        .read(
+            source
+                .replace("<PinRef componentRef=\"R1\" pin=\"1\"/>", "")
+                .as_bytes(),
+        )
+        .unwrap();
+    assert!(out.notes.iter().any(|n| n.message
+        == "1 copper pads without a PinRef belong to no part; their ownership is omitted"));
+}

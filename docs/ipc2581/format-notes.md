@@ -155,6 +155,8 @@ create components. Procurement and unrepresented package outlines remain losses.
 Copper Pad PinRef identifies componentRef and pin; ownership retains designator, and pin
 is the pad number. k10-one-thru-hole-pads writes pin NPTH0 for the pad its board leaves
 unnumbered, so NPTH and a count is read as no number.
+A via's pads (their padstack's hole says VIA) name no PinRef (k10-one-track-arc-via).
+That is no loss; only other copper pads without one are counted.
 
 ## Steps 6–7: silk strokes and explicit mask pads
 
