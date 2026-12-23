@@ -265,13 +265,19 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     assert!(done.status.success(), "{}", text(&done.stderr));
     let notes = scratch.0.join("r.circuit.json.notes.json");
     let report: CommandReport = serde_json::from_slice(&std::fs::read(notes).unwrap()).unwrap();
-    let once = report
+    let places: Vec<(&str, &str)> = report
         .notes
         .iter()
-        .flat_map(|n| &n.field_paths)
-        .filter(|p| *p == "/components/0")
-        .count();
-    assert_eq!(once, 1);
+        .flat_map(|n| {
+            n.field_paths
+                .iter()
+                .map(|p| (n.message.as_str(), p.as_str()))
+        })
+        .filter(|(_, p)| p.starts_with("/components/0"))
+        .collect();
+    assert!(!places.is_empty());
+    let different: std::collections::BTreeSet<_> = places.iter().collect();
+    assert_eq!(different.len(), places.len(), "{places:?}");
 }
 
 #[test]

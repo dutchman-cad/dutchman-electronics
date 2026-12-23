@@ -736,10 +736,45 @@ fn cad_models_use_the_cad_center_angle_and_origin_in_the_component_frame() {
     "#,
     );
     let model = &o.board.components[0].models[0];
-    assert!(close(model.rotation_deg[2], -90.0));
-    assert!(close(model.offset[0], 0.0));
-    assert!(close(model.offset[1], 4.0));
+    // Turned a quarter turn counterclockwise, the origin (1, 2) stands at (-2, 1) from the CAD
+    // position, which is at (2, 3) from the part.
+    assert!(close(model.rotation_deg[2], 90.0));
+    assert!(close(model.offset[0], 4.0));
+    assert!(close(model.offset[1], 2.0));
     assert!(close(model.offset[2], -0.5));
+}
+
+#[test]
+fn a_part_with_two_cad_models_gets_both_and_another_part_of_the_source_none() {
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":1,"y":2},"rotation":0,"layer":"top"},
+        {"type":"pcb_component","pcb_component_id":"q","source_component_id":"s","center":{"x":5,"y":2},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_step_url":"a.step","position":{"x":1,"y":2,"z":0.8},"rotation":{"x":0,"y":0,"z":0}},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_step_url":"b.step","position":{"x":2,"y":2,"z":0.8},"rotation":{"x":90,"y":0,"z":90}}
+    "#,
+    );
+    let parts = &o.board.components;
+    assert_eq!((parts[0].models.len(), parts[1].models.len()), (2, 0));
+    let second = &parts[0].models[1];
+    assert!(close(second.offset[0], 1.0));
+    // Rx(90) Rz(90): the neutral turns are about X first, then Y, then Z.
+    for (read, expected) in second.rotation_deg.iter().zip([0.0, -90.0, 90.0]) {
+        assert!((read - expected).abs() < 1e-6, "{:?}", second.rotation_deg);
+    }
+}
+
+#[test]
+fn a_cad_model_of_no_placed_part_is_noted() {
+    let o = with(
+        r#"
+        {"type":"cad_component","source_component_id":"gone","model_step_url":"a.step","position":{"x":1,"y":2,"z":0.8}},
+        {"type":"cad_component","source_component_id":"gone","position":{"x":1,"y":2,"z":0.8}}
+    "#,
+    );
+    let note = "1 3D models that belong to no placed part omitted";
+    assert!(o.notes.iter().any(|n| n.message == note), "{:?}", o.notes);
 }
 
 #[test]
@@ -752,9 +787,11 @@ fn a_bottom_cad_model_keeps_its_y_flip_and_elevation() {
     "#,
     );
     let model = &o.board.components[0].models[0];
-    // These local turns, after the component's Rz(90) Rx(180), give the
-    // viewer frame Ry(180) Rz(-270), with the body 0.5 mm below the bottom face.
-    assert!(model.rotation_deg.iter().all(|v| close(*v, 0.0)));
+    // The viewer draws Ry(180) Rz(270), which is the component's Rz(90) Rx(180) and then half a
+    // turn about Z, with the body 0.5 mm below the bottom face.
+    assert!(close(model.rotation_deg[0], 0.0));
+    assert!(close(model.rotation_deg[1], 0.0));
+    assert!(close(model.rotation_deg[2].abs(), 180.0));
     assert!(close(model.offset[0], 0.0));
     assert!(close(model.offset[1], 0.0));
     assert!(close(model.offset[2], 0.5));

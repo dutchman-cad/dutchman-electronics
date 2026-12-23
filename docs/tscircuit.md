@@ -276,10 +276,12 @@ viewer uses a larger capacitor.
 
 The installed MIT renderer (`circuit-json-to-gltf` 0.0.169,
 `COORDINATE_TRANSFORMS`, `loadCadComponentBox`) swaps circuit Y/Z into its
-scene frame and applies CAD rotations there. Back in board coordinates this
-is Ry(−CAD y) Rz(−CAD z) Rx(−CAD x). In particular a positive top-side CAD Z
-angle turns clockwise. The model transform now follows that renderer; PCB
-pads still retain their counterclockwise neutral placement. Generic bottom
+scene frame and applies CAD rotations there. We first read that as
+Ry(−CAD y) Rz(−CAD z) Rx(−CAD x) for linked models. Loading a STEP file with
+known angles through the renderer shows Rx(x) Ry(y) Rz(z) in board
+coordinates, a positive CAD Z angle turning counterclockwise, and linked
+models of every format are now turned so. PCB pads retain their
+counterclockwise neutral placement. Generic bottom
 bodies also keep the viewer's Y flip. A package regression checks the actual
 matrix at 30 degrees on both sides. Before this correction,
 synth-rotated-both-sides R2 had identical 2.3571 × 2.0825 × 0.5500 mm bounds
@@ -398,8 +400,8 @@ maximum extent difference from the OBJ-derived reference (center difference
 ## OBJ models and board-edge drills
 
 The reader now prefers the OBJ URL, matching the installed MIT
-circuit-json-to-gltf 0.0.169 renderer. OBJ follows the renderer’s mesh rotation path: board Z, Y, then X, with positive angles.
-Generated bodies and linked STEP retain their separate viewer paths. A displaced-origin
+circuit-json-to-gltf 0.0.169 renderer. Linked models follow the renderer’s mesh rotation path: board Z, Y, then X, with positive angles.
+Generated bodies retain their separate path. A displaced-origin
 90-degree regression and a bottom-side default-flip regression cover this distinction. The mesh parser and faceted STEP writer are Rust;
 no new dependency was added. Regression tests cover OBJ indices, colors,
 relative material URLs, offline cache reuse, closed solids, and open shells.

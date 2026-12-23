@@ -16,8 +16,9 @@ use dutchman_board_core::{
     Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal, RefusalKind, Severity,
     Stage,
 };
-use dutchman_board_format_kicad::{ModelFile, MODEL_FOLDER};
-use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
+use dutchman_board_model::{
+    Board, Document, ModelFile, NetRef, FORMAT, FORMAT_VERSION, MODEL_FOLDER,
+};
 
 use crate::package;
 
@@ -50,7 +51,9 @@ not converted; we say when there are some.
               rules file something.kicad_dru holds clearance and track width rules for one net
               or net class. When filling a zone again would take it closer to the board's edge
               or to an unplated hole than its saved fill is, it also keeps that distance
-  tscircuit   a Circuit JSON file; name it something.circuit.json
+  tscircuit   a Circuit JSON file; name it something.circuit.json. The parts' 3D models that
+              the board holds go as STEP files into the folder 3dmodels beside it, and the
+              file links them by paths from its own folder
   neutral     our own neutral design document (JSON)
 
 --out FILE is the file to write.
@@ -271,15 +274,22 @@ fn convert(
     #[cfg(not(feature = "kicad"))]
     let keep_links = false;
     let kicad_target = request.target == Target::Kicad;
-    if keep_links && kicad_target && !crate::is_archive(&input.bytes) {
+    // The KiCad and Circuit JSON writers take model files.
+    let takes_files = request.target != Target::Neutral;
+    // A KiCad board's links to STEP files that are where it links them go with the new board.
+    #[cfg(feature = "kicad")]
+    if format == board_model::InputFormat::name(&kicad_pcb::KiCad)
+        && takes_files
+        && !crate::is_archive(&input.bytes)
+    {
         let notes = crate::linked::embed_beside(&mut outcome, &input.path);
         outcome.notes.extend(notes);
     }
     let budget = limits(request.target);
-    // Only the KiCad writer takes model files, so only it gets the ones we make for bodies.
+    // Only a target that takes model files gets the ones we make for bodies.
     let read = if keep_links {
         board_neutral::convert_read_keeping_links(&outcome, &budget, kicad_target)
-    } else if kicad_target {
+    } else if takes_files {
         board_neutral::convert_read_with_bodies(&outcome, &budget)
     } else {
         board_neutral::convert_read_within(&outcome, &budget)
@@ -468,7 +478,7 @@ fn own_shorts(format: &str, board: &board_model::Board) -> Vec<Note> {
         .collect()
 }
 
-/// The model files of a KiCad board, sorted by what there is to do.
+/// The model files of the written board, sorted by what there is to do.
 #[derive(Default)]
 struct Placed {
     /// The folder to make before they are written.
@@ -524,11 +534,12 @@ fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
 }
 
 /// The limits of the neutral document for one target. A neutral file must be readable again, so
-/// it holds only the 3D models that fit in the default limits. For a KiCad board the document
-/// between is never written, so it takes all the models that the writer can.
+/// it holds only the 3D models that fit in the default limits. For a KiCad board or a Circuit
+/// JSON file the document between is never written, so it takes all the models that the writer
+/// can.
 pub fn limits(target: Target) -> Budget {
     let mut budget = Budget::default();
-    if target == Target::Kicad {
+    if target != Target::Neutral {
         budget.max_string_bytes = 48 << 20;
         budget.max_input_bytes = 384 << 20;
     }
@@ -542,7 +553,7 @@ struct Encoded {
     project: Option<Vec<u8>>,
     /// The custom rules file beside a KiCad board, when its zones need one to be filled again.
     rules: Option<Vec<u8>>,
-    /// The model files that a KiCad board links.
+    /// The model files that the written board links.
     models: Vec<ModelFile>,
     /// Every note, those the document already carries included.
     notes: Vec<Note>,
@@ -596,12 +607,13 @@ fn encode(
         }
         Target::Tscircuit => {
             // This writer's notes include the document's.
-            let written = dutchman_board_format_tscircuit::encode(document, &budget, false)?;
+            let (written, models) =
+                dutchman_board_format_tscircuit::encode_with_models(document, &budget, false)?;
             Ok(Encoded {
                 bytes: written.bytes,
                 project: None,
                 rules: None,
-                models: Vec::new(),
+                models,
                 notes: written.notes,
             })
         }

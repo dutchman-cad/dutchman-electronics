@@ -222,6 +222,9 @@ are there too, on an added stand-in part that is in no parts list; one that your
 see-through is hidden. Keep that folder with the board.
 We replace a different file of the same name only with `--force`.
 
+A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
+folder, so keep them together. A tool has to be told that folder, or run in it, to load them.
+
 In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,
 so they move with it. Its designator is the footprint's own reference, where your board shows it.
 Drawings and texts on the mechanical layers of an Altium board come along too. So do those on the

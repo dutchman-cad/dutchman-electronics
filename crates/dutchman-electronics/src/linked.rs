@@ -784,10 +784,11 @@ pub fn resolve_with(
 /// takes: a larger one stays a link.
 const MAX_BESIDE: u64 = 32 << 20;
 
-/// For a KiCad board that becomes a KiCad board, whose links stay: a link that leads somewhere
-/// only where the board is (a relative path, one from the project's folder, or an absolute one)
-/// and has its STEP file there becomes that file, so that the new board brings it along. We look
-/// at the link's own place only, search no folders, and take no file of a KiCad library.
+/// For a KiCad board that becomes a KiCad board or a Circuit JSON file: a link that leads
+/// somewhere only where the board is (a relative path, one from the project's folder, or an
+/// absolute one) and has its STEP file there becomes that file, so that the new board brings it
+/// along. We look at the link's own place only, search no folders, and take no file of a KiCad
+/// library.
 pub fn embed_beside(outcome: &mut ReadOutcome, board: &Path) -> Vec<Note> {
     let folder = board
         .parent()
