@@ -9,7 +9,9 @@
 )]
 use board_model::InputFormat;
 use dutchman_board_core::Budget;
-use dutchman_board_model::{Board, Document, DrillProfile, LayerShape, NetRef, Padstack, Shape};
+use dutchman_board_model::{
+    Board, Document, DrillProfile, LayerShape, NetRef, Padstack, Plating, Shape,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -263,4 +265,160 @@ fn a_pad_that_the_saved_pour_stays_away_from_is_joined_by_no_zone() {
         matches!(alone.as_slice(), [pad] if pad.starts_with(r#"(pad "N" "#)),
         "{alone:?}"
     );
+}
+
+/// A made-up board: two planes, the first on GND and the second on no net, and three unplated
+/// pads with a 3 mm hole and 4.5 mm of copper. The pads are on GND, on VCC, and on no net, so a
+/// ring on a plane would short each plane to one of them. No board of ours has an unplated pad
+/// over a plane.
+#[test]
+fn an_unplated_pad_has_no_ring_on_a_plane() {
+    let pads = [(10.0, Some("GND")), (20.0, Some("VCC")), (30.0, None)];
+    let doc = document_of(made_up(&pads));
+    // The same planes, with their holes, and no pads.
+    let mut planes = made_up(&pads);
+    planes
+        .copper
+        .retain(|item| matches!(item, board_model::CopperItem::Region { .. }));
+    let bare = document_of(planes);
+    let board = &doc.boards["board"];
+    let pads: Vec<_> = board
+        .footprints
+        .values()
+        .flat_map(|f| f.pads.values())
+        .collect();
+    assert_eq!(pads.len(), 3);
+    for pad in pads {
+        assert_eq!(pad.drills[0].plating, Plating::Unplated);
+        let found = rings(board, &pad.padstack);
+        assert!(only_on_signal_layers(&found, 4.5), "{found:?}");
+    }
+
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(written.bytes).unwrap();
+    let lines: Vec<_> = text.lines().filter(|l| l.starts_with("(pad ")).collect();
+    // The hole with the front ring, and the back ring as a pad of its own without a hole:
+    // KiCad keeps both on their own layer when it saves the board.
+    assert_eq!(lines.len(), 6);
+    let count = |kind: &str, layer: &str| {
+        let layers = format!("(layers \"{layer}\"");
+        let found = lines
+            .iter()
+            .filter(|l| l.contains(kind) && l.contains(&layers));
+        found.count()
+    };
+    assert_eq!(count("np_thru_hole", "F.Cu"), 3, "{text}");
+    assert_eq!(count(" smd ", "B.Cu"), 3, "{text}");
+
+    // The inner copper of the Circuit JSON is the planes' own, with and without the pads.
+    let inner = |doc: &Document| {
+        let written =
+            dutchman_board_format_tscircuit::encode(doc, &Budget::default(), false).unwrap();
+        let elements: Vec<Value> = serde_json::from_slice(&written.bytes).unwrap();
+        let found: Vec<Value> = elements
+            .into_iter()
+            .filter(|e| e.to_string().contains("\"inner"))
+            .map(|mut e| {
+                // IDs count the elements written before.
+                let fields = e.as_object_mut().unwrap();
+                fields.retain(|key, _| !key.ends_with("_id"));
+                e
+            })
+            .collect();
+        found
+    };
+    assert!(!inner(&bare).is_empty());
+    assert_eq!(inner(&doc), inner(&bare));
+}
+
+fn document_of(board: board_model::Board) -> Document {
+    board_neutral::convert(&board, &[]).unwrap()
+}
+
+/// A board of 40 mm by 20 mm with `LAYERS`, and an unplated pad at (x, 10) for each entry, the
+/// plane copper cut 0.3 mm around its hole.
+fn made_up(pads: &[(f64, Option<&str>)]) -> board_model::Board {
+    use board_model::{
+        Contour, CopperItem, Hole, Layer, LayerKind, Outline, PadShape, Point, Segment, Side,
+        StackPosition,
+    };
+    let layer = |name: &str, kind, side, depth| Layer {
+        name: name.into(),
+        kind,
+        side,
+        position: Some(StackPosition {
+            depth,
+            thickness: 0.035,
+        }),
+        purpose: None,
+        pair: None,
+        counts: None,
+    };
+    let all = Layer {
+        position: None,
+        ..layer("Multi-Layer", LayerKind::Copper, None, 0.0)
+    };
+    let corners = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)];
+    let outline = Contour {
+        segments: (0..4)
+            .map(|i| {
+                let [from, to] = [i, i + 1].map(|i| {
+                    let (x, y) = corners[i % 4];
+                    Point { x, y }
+                });
+                Segment::Line { from, to }
+            })
+            .collect(),
+    };
+    let hole = |x: f64| Contour {
+        segments: [(0.0, 180.0), (180.0, 360.0)]
+            .map(|(start_deg, end_deg)| Segment::Arc {
+                center: Point { x, y: 10.0 },
+                radius: 1.8,
+                start_deg,
+                end_deg,
+                clockwise: false,
+            })
+            .to_vec(),
+    };
+    let plane = |layer: usize, net: Option<&str>| CopperItem::Region {
+        layer,
+        contour: outline.clone(),
+        holes: pads.iter().map(|&(x, _)| hole(x)).collect(),
+        net: net.map(str::to_string),
+    };
+    let mut copper = vec![plane(1, Some("GND")), plane(2, None)];
+    copper.extend(pads.iter().map(|&(x, net)| CopperItem::Pad {
+        number: None,
+        net: net.map(str::to_string),
+        inner: Vec::new(),
+        layer: 4,
+        at: Point { x, y: 10.0 },
+        shape: PadShape::Round,
+        size_x: 4.5,
+        size_y: 4.5,
+        bottom: None,
+        rotation_deg: 0.0,
+        hole: Some(Hole::Round { diameter: 3.0 }),
+        plated: false,
+        owner: None,
+        tented: [None; 2],
+        mask_expansion: [None; 2],
+    }));
+    board_model::Board {
+        thickness: Some(1.6),
+        layers: vec![
+            layer(LAYERS[0], LayerKind::Copper, Some(Side::Top), 0.0),
+            layer(LAYERS[1], LayerKind::Plane, None, 0.5),
+            layer(LAYERS[2], LayerKind::Plane, None, 1.0),
+            layer(LAYERS[3], LayerKind::Copper, Some(Side::Bottom), 1.565),
+            all,
+        ],
+        outline: Outline {
+            outer: outline,
+            cutouts: Vec::new(),
+        },
+        copper,
+        ..board_model::Board::default()
+    }
 }

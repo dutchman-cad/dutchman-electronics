@@ -111,7 +111,7 @@ impl<'a> Lookup<'a> {
         })
     }
 
-    /// Whether the source draws only the plane on this layer, and no ring for a plated hole. The
+    /// Whether the source draws only the plane on this layer, and no ring for a hole. The
     /// clearance or thermal relief around the hole is already cut out of the plane.
     fn is_plane(&self, layer: usize) -> bool {
         let layer = self.board.layers.get(layer);
@@ -483,8 +483,9 @@ fn pad(
     let only_a_hole = lookup.drawings.only_a_hole(i);
     // Layers where the pad has a width without a height, or the other way around.
     let mut lines = 0_usize;
-    // On a plane a plated pad has no copper of its own, unless the source draws some there.
-    let plated_through = all && plated && hole.is_some();
+    // On a plane a drilled pad has no copper of its own, plated or not, unless the source draws
+    // some there.
+    let drilled = all && hole.is_some();
     let targets: Vec<usize> = match drawings {
         _ if (all || only_a_hole) && !stack.is_empty() => stack.clone(),
         Some(on_layers) => on_layers.keys().copied().collect(),
@@ -495,7 +496,11 @@ fn pad(
             continue;
         };
         let key = format!("layer-{}", placed(j));
-        if only_a_hole || (plated_through && lookup.is_plane(j) && !own_shapes.contains_key(&j)) {
+        // A plated pad's copper on a plane is left out even where a drawing of this pad names
+        // the layer; an unplated pad keeps what is drawn.
+        let drawn_there = own_shapes.contains_key(&j)
+            || (!plated && drawings.is_some_and(|d| d.contains_key(&j)));
+        if only_a_hole || (drilled && lookup.is_plane(j) && !drawn_there) {
             ps.layers.insert(key, n::LayerShape::NoCopper);
             continue;
         }

@@ -87,6 +87,16 @@ impl<'a> Layers<'a> {
         self.mask_margin
     }
 
+    /// Whether an inner copper layer has a track, a zone, or a filled area.
+    fn inner_copper(&self) -> bool {
+        let inner = self.copper(Side::Internal);
+        let board = self.board;
+        let on = |id: &String| inner.iter().any(|&own| own == id);
+        board.copper_regions.values().any(|area| on(&area.layer))
+            || board.zones.values().any(|zone| zone.layers.iter().any(&on))
+            || board.routes.values().any(|route| on(&route.layer))
+    }
+
     pub(super) fn joins(&self) -> &Joins<'a> {
         &self.joins
     }
@@ -966,8 +976,18 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     } else {
         (Side::Top, Side::Bottom)
     };
-    let groups = [members(front), members(Side::Internal), members(back)];
-    let named = if some_layers {
+    let mut groups = [members(front), members(Side::Internal), members(back)];
+    // KiCad writes `*.Cu` for an unplated pad on `F&B.Cu` when it saves the board, and then draws
+    // the ring on the inner layers too. Where those have copper the ring would short it, so the
+    // back gets a pad of its own without a hole.
+    let apart = if outer_only && layers.inner_copper() {
+        std::mem::take(&mut groups[2])
+            .first()
+            .map(|&(_, shape)| shape)
+    } else {
+        None
+    };
+    let named = if some_layers || apart.is_some() {
         Some(layers.named(pad, flip, &groups)?)
     } else {
         None
@@ -1006,7 +1026,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     let ring = measured
         .then(|| bore.ring(std::iter::once(&copper).chain(&others), turn))
         .flatten();
-    Ok(vec![Built {
+    let mut built = vec![Built {
         kind,
         copper,
         listed: named.as_ref().is_some_and(|names| names.len() > 1),
@@ -1026,7 +1046,11 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         bare: false,
         unknown_copper: outer_only && inner.iter().any(Option::is_none),
         approximated,
-    }])
+    }];
+    if let Some(shape) = apart {
+        built.push(surface_pad(shape, back, flip)?);
+    }
+    Ok(built)
 }
 
 // ----- copper of a drilled pad -----
