@@ -19,7 +19,7 @@ A `left-out` listing alone does not mean all information on that layer is lost.
 | KiCad | `F.Cu`, `In1.Cu`, …, `B.Cu` | Read copper in stack order. |
 | KiCad | `F.SilkS`, `B.SilkS`; `F.Mask`, `B.Mask`; `Edge.Cuts` | Read silkscreen, mask openings, and outline. |
 | KiCad | `F.Paste`, `B.Paste` | Read paste openings; listing says `left-out`. |
-| KiCad | `F.CrtYd`, `B.CrtYd`, `F.Fab`, `B.Fab`, `F.Adhes`, `B.Adhes`, `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, `User.N` | Noted artwork, skipped drawing unless mapped. Whole layer table is listed, including custom user names. Courtyard information can also support component bodies. |
+| KiCad | `F.CrtYd`, `B.CrtYd`, `F.Fab`, `B.Fab`, `F.Adhes`, `B.Adhes`, `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, `User.N` | Noted artwork, skipped drawing unless mapped. Whole layer table is listed, including custom user names. [`convert`](../README.md#convert-a-board-to-another-programs-file) reads all of these but the adhesive layers as drawings of the design. Courtyard information can also support component bodies. |
 | Altium | `Top Layer`, `Mid-Layer N`, internal plane names, `Bottom Layer`, `Multi-Layer` | Read copper; Multi-Layer spans copper. Names come from the board's stack, and a layer without a name is listed as `layer N`. Layers are matched by number, not by name. |
 | Altium | `Top Overlay`, `Bottom Overlay`; `Top Solder`, `Bottom Solder` | Read silkscreen and mask openings. |
 | Altium | `Top Paste`, `Bottom Paste` | Read paste openings, despite `left-out` in the listing. |

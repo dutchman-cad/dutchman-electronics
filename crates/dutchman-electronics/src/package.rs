@@ -972,7 +972,7 @@ fn read_design_board(
             .map_err(|e| e.to_string());
     }
     // `read_board` shows KiCad's texts as its STEP export does, which leaves board properties
-    // unexpanded.
+    // unexpanded. A design file also keeps the fabrication, courtyard, and user layers.
     #[cfg(feature = "kicad")]
     if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
         let variables = kicad_pcb::Variables {
@@ -983,7 +983,7 @@ fn read_design_board(
                 .map(str::to_string),
             project: input.parameters.clone(),
         };
-        return kicad_pcb::read_with(&input.bytes, &variables).map_err(|e| e.to_string());
+        return kicad_pcb::read_for_design(&input.bytes, &variables).map_err(|e| e.to_string());
     }
     read_board(
         format,

@@ -631,3 +631,36 @@ fn courtyard_lines_that_close_nothing_go_to_the_fabrication_layer() {
         assert!(!any_note(&encoded, "components/r/graphics/square"));
     }
 }
+
+#[test]
+fn a_layer_with_the_name_of_one_of_kicads_stays_that_layer() {
+    let mut value = board();
+    for (id, name, shown) in [
+        ("m1", "Sketch", None),
+        ("m2", "User.1", None),
+        ("m3", "Dwgs.User", Some("User.Drawings")),
+        ("m4", "User.3", Some("Build notes")),
+        ("m5", "Margin", None),
+    ] {
+        let b = &mut value["boards"]["b1"];
+        b["layers"][id] = json!({"kind": "mechanical", "side": "none", "name": name});
+        if let Some(shown) = shown {
+            b["layers"][id]["attributes"] = json!({"shown_name": shown});
+        }
+        b["texts"][id] = text(id);
+    }
+    let (written, encoded) = write(&value);
+    for entry in [
+        // The one layer without a name of KiCad's takes the first user layer that is free.
+        "(41 \"User.2\" user \"Sketch\")",
+        "(39 \"User.1\" user)",
+        "(17 \"Dwgs.User\" user \"User.Drawings\")",
+        "(43 \"User.3\" user \"Build notes\")",
+        "(27 \"Margin\" user)",
+    ] {
+        assert_eq!(written.matches(entry).count(), 1, "{entry}\n{written}");
+    }
+    for id in ["m1", "m2", "m3", "m4", "m5"] {
+        assert!(!any_note(&encoded, &format!("layers/{id}")), "{id}");
+    }
+}

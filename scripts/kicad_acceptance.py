@@ -799,9 +799,12 @@ def file_texts(board, own=False):
     return found
 
 
+# KiCad's layers of notes that no side has. A layer of the document with one of these names is
+# that layer in the file.
+NOTE_LAYERS = ('Dwgs.User', 'Cmts.User', 'Eco1.User', 'Eco2.User', 'Margin',
+               *(f'User.{number}' for number in range(1, 46)))
 # The layers of the drawings column.
-DRAWING_LAYERS = ('.SilkS', '.Mask', '.Fab', '.CrtYd',
-                  *(f'User.{number}' for number in range(1, 46)))
+DRAWING_LAYERS = ('.SilkS', '.Mask', '.Fab', '.CrtYd', *NOTE_LAYERS)
 
 
 def via_openings(board):
@@ -1379,20 +1382,28 @@ def neutral_texts(board_id, board, user=None):
 
 
 def user_layers(board_file, board):
-    """The user layer of a board file that holds each layer of the document that has no kind of
-    its own in KiCad, by layer ID. KiCad takes a name once, so the second layer of one name has a
-    user layer without a name; those come in the order of the document."""
+    """The layer of notes of a board file that holds each layer of the document that has no kind
+    of its own in KiCad, by layer ID. A layer with the name of one of KiCad's is that layer. The
+    others are user layers: KiCad takes a name once, so the second layer of one name has a user
+    layer without a name; those come in the order of the document."""
+    listed = {str(entry[1]) for table in children(board_file, 'layers') for entry in table[1:]}
+    kept = {}
+    for layer_id, layer in sorted(board['layers'].items()):
+        name = layer.get('name')
+        if (name in NOTE_LAYERS and name in listed and name not in kept.values()
+                and not drawing_layer(board, layer_id)):
+            kept[layer_id] = name
     named, free = {}, []
     for table in children(board_file, 'layers'):
         for entry in table[1:]:
-            if str(entry[1]).startswith('User.'):
+            if str(entry[1]).startswith('User.') and str(entry[1]) not in kept.values():
                 if len(entry) > 3:
                     named[entry[3]] = entry[1]
                 else:
                     free.append(entry[1])
-    found, taken = {}, set()
+    found, taken = dict(kept), set()
     for layer_id, layer in sorted(board['layers'].items()):
-        if drawing_layer(board, layer_id):
+        if layer_id in kept or drawing_layer(board, layer_id):
             continue
         name = layer.get('name')
         if name in named and name not in taken:
