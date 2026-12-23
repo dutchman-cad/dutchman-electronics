@@ -393,6 +393,15 @@ pub fn read_set_mapped(
         })
         .map(|(_, (name, role))| (name, role))
         .collect();
+    // Files whose polarity the job file states: a mapping leaves that as it is.
+    let job_polarity: std::collections::BTreeSet<String> = files
+        .iter()
+        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
+        .filter_map(|f| job::read(&f.bytes).ok())
+        .flat_map(|j| j.files)
+        .filter(|f| f.polarity.is_some())
+        .map(|f| f.path.to_ascii_lowercase())
+        .collect();
     for (name, role) in effective.iter().copied() {
         let f = files
             .iter_mut()
@@ -463,9 +472,28 @@ pub fn read_set_mapped(
                 format!("Copper,L{n},Inr")
             }
         };
+        // Mask artwork draws the openings, unless it says otherwise: the same default as for a
+        // mask known by its file name (docs/gerber-sources.md).
+        let mut polarity = "";
+        if matches!(role.as_str(), "mask-top" | "mask-bottom")
+            && !job_polarity.contains(&name.to_ascii_lowercase())
+            && layer::attributes(&f.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{name}: {e}")))?
+                .polarity
+                .is_none()
+        {
+            polarity = "%TF.FilePolarity,Negative*%\n";
+            notes.push(board_model::Note {
+                severity: board_model::Severity::Info,
+                message: format!(
+                    "{name} states no polarity (.FilePolarity): what it draws was read as the \
+                     openings of the solder mask"
+                ),
+            });
+        }
         // Place the explicit role last so it replaces an existing file attribute.
         let text = String::from_utf8_lossy(&f.bytes).replace("M02*", "");
-        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\nM02*\n").into_bytes();
+        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\n{polarity}M02*\n").into_bytes();
     }
     let mut outcome = read_set(entry, &files)?;
     outcome.notes.extend(notes);

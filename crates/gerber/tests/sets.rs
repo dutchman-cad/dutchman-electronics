@@ -1951,3 +1951,61 @@ fn a_drill_file_without_its_header_is_named_and_not_called_missing() {
         .iter()
         .any(|n| n.message.contains("not in the folder")));
 }
+
+/// The areas of the mask openings, and the notes about a missing polarity.
+fn mask_openings(out: &ReadOutcome) -> (Vec<f64>, usize) {
+    let areas = out
+        .board
+        .mask_openings
+        .iter()
+        .map(|o| area(&o.contour) - o.holes.iter().map(area).sum::<f64>())
+        .collect();
+    let notes = out
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("states no polarity"))
+        .count();
+    (areas, notes)
+}
+
+// Original hand-written CC0 artwork: one 1.2 mm disc on a 10 by 10 mm board, mapped to the mask.
+#[test]
+fn a_file_mapped_to_the_mask_draws_its_openings() {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n";
+    let file = |name: &str, body: &str| SetFile {
+        name: name.into(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let disc = "%ADD10C,1.2*%\nD10*\nX5000000Y5000000D03*\n";
+    let edge = "%ADD10C,0.1*%\nD10*\nX0Y0D02*\nG01*\nX10000000Y0D01*\nX10000000Y10000000D01*\n\
+                X0Y10000000D01*\nX0Y0D01*\n";
+    let files = |art: &str| {
+        [
+            file("a.gtl", "%ADD10C,1*%\nD10*\nX5000000Y5000000D03*\n"),
+            file("a.gm1", edge),
+            file("cover.art", art),
+        ]
+    };
+    let mut map = board_model::LayerMap::default();
+    map.push("cover.art=mask-top").unwrap();
+    let read = |files: &[SetFile]| gerber::read_set_mapped("a.gtl", files, &map).unwrap();
+    let disc_area = PI * 0.36;
+    let (areas, notes) = mask_openings(&read(&files(disc)));
+    assert_eq!((areas.len(), notes), (1, 1));
+    assert!((areas[0] - disc_area).abs() < 1e-3, "{areas:?}");
+    // A file that states its polarity keeps it, and so does one whose job file entry states it.
+    let positive = files(&format!("%TF.FilePolarity,Positive*%\n{disc}"));
+    let (areas, notes) = mask_openings(&read(&positive));
+    assert_eq!((areas.len(), notes), (1, 0));
+    assert!((areas[0] - (100.0 - disc_area)).abs() < 1e-2, "{areas:?}");
+    let mut with_job = files(disc).to_vec();
+    with_job.push(SetFile {
+        name: "a.gbrjob".into(),
+        bytes:
+            br#"{"Header":{},"FilesAttributes":[{"Path":"cover.art","FilePolarity":"Positive"}]}"#
+                .to_vec(),
+    });
+    let (areas, notes) = mask_openings(&read(&with_job));
+    assert_eq!((areas.len(), notes), (1, 0));
+    assert!((areas[0] - (100.0 - disc_area)).abs() < 1e-2, "{areas:?}");
+}
