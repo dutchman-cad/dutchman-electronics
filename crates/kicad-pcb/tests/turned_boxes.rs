@@ -54,3 +54,30 @@ fn a_table_cell_wraps_and_turns() {
     assert!((text.at.x - 55.0).abs() < 1e-6 && (text.at.y + 54.0).abs() < 1e-6);
     assert_eq!(text.wrap_width, Some(7.0));
 }
+
+#[test]
+fn no_line_is_drawn_round_a_covered_cell() {
+    let cell = |text: &str, x: u32, to: u32, span: &str| {
+        format!(
+            r#"(table_cell "{text}" (start {x} 20) (end {to} 30) (margins 0.5 0.5 0.5 0.5)
+                (span {span}) (effects (font (size 1 1) (thickness 0.15))))"#
+        )
+    };
+    let table = format!(
+        r#"(table (column_count 2) (layer "F.SilkS")
+            (border (external yes) (header no) (stroke (width 0.1) (type solid)))
+            (separators (rows yes) (cols yes) (stroke (width 0.1) (type solid)))
+            (column_widths 20 20) (row_heights 10)
+            (cells {} {}))"#,
+        cell("A", 20, 60, "2 1"),
+        cell("B", 40, 60, "0 0")
+    );
+    let source = format!(
+        r#"(kicad_pcb (version 20260206)
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 80 80) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        {table})"#
+    );
+    let board = kicad_pcb::KiCad.read(source.as_bytes()).unwrap().board;
+    assert_eq!(board.graphics.len(), 4);
+}

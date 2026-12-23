@@ -1603,12 +1603,16 @@ impl Reader {
             let right = a.0.max(b.0);
             let top = a.1.min(b.1);
             let bottom = a.1.max(b.1);
-            for (x1, y1, x2, y2, external, horizontal) in [
+            // A cell that a merged one covers says `(span 0 0)`. KiCad 10.0.9 draws no line
+            // round it (a table of our own with two cells merged, exported to Gerber).
+            let covered = cell.child("span").and_then(Node::pair) == Some((0.0, 0.0));
+            let sides = [
                 (left, top, right, top, top == ymin, true),
                 (left, bottom, right, bottom, bottom == ymax, true),
                 (left, top, left, bottom, left == xmin, false),
                 (right, top, right, bottom, right == xmax, false),
-            ] {
+            ];
+            for (x1, y1, x2, y2, external, horizontal) in sides.into_iter().filter(|_| !covered) {
                 let header = !external
                     && horizontal
                     && header_y == Some(y1)
