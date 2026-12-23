@@ -46,6 +46,9 @@ const MAX_LISTED_ERRORS: usize = 20;
 const MAX_VALUE_BYTES: usize = 256;
 /// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
 const MAX_TEXT_STROKES: usize = 2_000_000;
+/// The most bytes of names that a read copies onto the items that carry them. A file states a
+/// part's or a net's name once, and every stroke, pad, and track of it repeats the name.
+const MAX_COPIED_NAME_BYTES: usize = 128 << 20;
 /// The most characters one silkscreen text may hold.
 const MAX_TEXT_CHARS: usize = 100_000;
 /// Lengths larger than this (mm) are refused as not a real board.
@@ -189,7 +192,8 @@ impl CircuitJson {
                 &mut result.board.layers,
                 &mut result.board.graphics,
                 &courtyards,
-            );
+                &mut NameCopies::default(),
+            )?;
             mapping::apply(&mut result, &listed, mapping)?;
             courtyard::recount(&mut result, &courtyards, total);
         }
@@ -543,6 +547,22 @@ fn pill(center: Point, width: f64, height: f64, rotation: f64) -> Contour {
 // The reader
 // ---------------------------------------------------------------------------------------------
 
+/// Counts the bytes of the names that a read copies (see [`MAX_COPIED_NAME_BYTES`]).
+#[derive(Default)]
+struct NameCopies(usize);
+
+impl NameCopies {
+    fn add(&mut self, name: &str, copies: usize) -> Result<(), ReadError> {
+        self.0 = self.0.saturating_add(name.len().saturating_mul(copies));
+        if self.0 > MAX_COPIED_NAME_BYTES {
+            return Err(ReadError::Invalid(
+                "names are too long for the number of items that carry them".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Reader {
     /// Whether to keep what only a design file shows (see [`CircuitJson::read_design`]).
@@ -554,6 +574,7 @@ struct Reader {
     unusable: BTreeMap<String, usize>,
     /// Counted things read that may not be as the source means them, by description.
     assumed: BTreeMap<String, usize>,
+    copied: NameCopies,
 }
 
 impl Reader {
@@ -959,6 +980,7 @@ impl Reader {
                                 CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)) => {
                                     reused_vias = reused_vias.saturating_add(1);
                                     if let Some(net) = copper_nets.resolve(e, &mut Vec::new()) {
+                                        self.copied.add(&net, 1)?;
                                         route_via_nets.insert(key(*at), net);
                                     }
                                 }
@@ -1020,7 +1042,7 @@ impl Reader {
                             if let Some(why) = why {
                                 self.assume(why);
                             }
-                            set_owner(&mut silk.graphics, part);
+                            set_owner(&mut self.copied, &mut silk.graphics, part)?;
                             if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
                                 self.skip("knockout silkscreen texts (drawn as plain ink)");
                             }
@@ -1061,7 +1083,7 @@ impl Reader {
                             if let Some(why) = why {
                                 self.assume(why);
                             }
-                            set_owner(&mut silk.graphics, part);
+                            set_owner(&mut self.copied, &mut silk.graphics, part)?;
                             for what in silk.dropped {
                                 self.skip(what);
                             }
@@ -1092,19 +1114,25 @@ impl Reader {
                         self.skip("part value texts longer than 256 bytes omitted");
                         value = "";
                     }
+                    // A file that generates no body for the part may still name its footprint,
+                    // in `pcb_component.ts` metadata.
+                    let footprint = text(e, "pcb_component_id")
+                        .and_then(|id| footprints.get(id).copied())
+                        .or_else(|| {
+                            e.pointer("/metadata/kicad_footprint/footprintName")
+                                .and_then(Value::as_str)
+                        })
+                        .unwrap_or_default();
+                    let source_kind = text(e, "source_component_id")
+                        .and_then(|s| kinds.get(s).copied())
+                        .unwrap_or_default();
+                    for name in [designator, footprint, source_kind] {
+                        self.copied.add(name, 1)?;
+                    }
                     match point(e, "center") {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
-                            // A file that generates no body for the part may still name its
-                            // footprint, in `pcb_component.ts` metadata.
-                            footprint: text(e, "pcb_component_id")
-                                .and_then(|id| footprints.get(id).copied())
-                                .or_else(|| {
-                                    e.pointer("/metadata/kicad_footprint/footprintName")
-                                        .and_then(Value::as_str)
-                                })
-                                .unwrap_or_default()
-                                .to_string(),
+                            footprint: footprint.to_string(),
                             at,
                             rotation_deg: angle(e, "rotation").unwrap_or(0.0),
                             side: if layer_name(e) == Some("bottom") {
@@ -1114,10 +1142,7 @@ impl Reader {
                             },
                             models: Vec::new(),
                             models_hidden: false,
-                            source_kind: text(e, "source_component_id")
-                                .and_then(|s| kinds.get(s).copied())
-                                .unwrap_or_default()
-                                .to_string(),
+                            source_kind: source_kind.to_string(),
                             // Named by `pcb_component.ts` of the definitions; absent is placed.
                             fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
@@ -1175,6 +1200,13 @@ impl Reader {
                 let name = copper_nets.resolve(e, &mut self.notes);
                 let pin = pin_names.of(e);
                 let part = owner_of(e);
+                let items = copper.len().saturating_sub(copper_start);
+                for name in [name.as_deref(), pin.as_deref(), part]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.copied.add(name, items)?;
+                }
                 for item in copper.iter_mut().skip(copper_start) {
                     if let CopperItem::Pad { number, owner, .. }
                     | CopperItem::PolygonPad { number, owner, .. } = item
@@ -1200,6 +1232,7 @@ impl Reader {
             if let CopperItem::Via { at, net, .. } = item {
                 if net.is_none() {
                     *net = route_via_nets.get(&key(*at)).cloned();
+                    self.copied.add(net.as_deref().unwrap_or_default(), 1)?;
                 }
             }
         }
@@ -1225,7 +1258,7 @@ impl Reader {
                     graphics: &mut graphics,
                     pad_paste: &mut pad_paste,
                 },
-            );
+            )?;
         }
 
         let cad_by_name: BTreeMap<_, _> = of("cad_component")
@@ -1252,6 +1285,7 @@ impl Reader {
                 .into_iter()
                 .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()));
                 if let Some(file) = file {
+                    self.copied.add(file, 2)?;
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
@@ -1595,7 +1629,12 @@ fn glyph(c: char) -> Option<Vec<Vec<Point>>> {
 }
 
 /// Gives every drawing of one silkscreen element its part.
-fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
+fn set_owner(
+    copied: &mut NameCopies,
+    graphics: &mut [Graphic],
+    part: Option<&str>,
+) -> Result<(), ReadError> {
+    copied.add(part.unwrap_or_default(), graphics.len())?;
     for graphic in graphics {
         let (Graphic::Area { owner, .. }
         | Graphic::Line { owner, .. }
@@ -1603,6 +1642,7 @@ fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
         | Graphic::Path { owner, .. }) = graphic;
         *owner = part.map(str::to_owned);
     }
+    Ok(())
 }
 
 /// The anchors of `NinePointAnchor.ts` of the definitions.

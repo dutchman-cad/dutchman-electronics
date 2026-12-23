@@ -1600,3 +1600,53 @@ fn the_boards_of_a_panel_are_found_by_their_id() {
         assert!(!has_note(&o, "more board(s)"), "{:?}", o.notes);
     }
 }
+
+/// A name of a million letters is stated once, and each stroke, pad, or track of the part or net
+/// would keep a copy.
+#[test]
+fn one_long_name_is_not_copied_without_end() {
+    let long = "N".repeat(1_000_000);
+    let read = |name: &str, net: &str, extra: &str, design: bool| {
+        let bytes = format!(
+            r#"[{{"type":"pcb_board","width":10,"height":10,"num_layers":2}},
+            {{"type":"source_component","source_component_id":"s","name":"{name}"}},
+            {{"type":"pcb_component","pcb_component_id":"c","source_component_id":"s","center":{{"x":0,"y":0}}}},
+            {{"type":"source_net","source_net_id":"n","name":"{net}"}},{extra}]"#
+        );
+        if design {
+            CircuitJson.read_design(bytes.as_bytes(), None)
+        } else {
+            CircuitJson.read(bytes.as_bytes())
+        }
+    };
+    let letters = "H".repeat(200);
+    let silk = format!(
+        r#"{{"type":"pcb_silkscreen_text","pcb_component_id":"c","layer":"top","anchor_position":{{"x":0,"y":0}},"text":"{letters}"}}"#
+    );
+    let note = silk.replace("silkscreen", "note");
+    let points: Vec<String> = (0..200)
+        .map(|x| format!(r#"{{"route_type":"wire","x":{x},"y":0,"width":0.2,"layer":"top"}}"#))
+        .collect();
+    let points = points.join(",");
+    let trace = format!(r#"{{"type":"pcb_trace","source_net_id":"n","route":[{points}]}}"#);
+    let path = format!(
+        r#"{{"type":"pcb_courtyard_outline","pcb_component_id":"c","layer":"top","outline":[{points}]}}"#
+    );
+    for (what, extra, design) in [
+        ("silkscreen", &silk, false),
+        ("track", &trace, false),
+        ("note", &note, true),
+        ("courtyard", &path, true),
+    ] {
+        match read(&long, &long, extra, design) {
+            Err(ReadError::Invalid(why)) => {
+                assert!(why.contains("names are too long"), "{what}: {why}");
+            }
+            other => panic!("{what}: {:?}", other.map(|o| o.board.graphics.len())),
+        }
+        // An ordinary name is no limit, and neither is a long one of a few items.
+        assert!(read("U1", "GND", extra, design).is_ok(), "{what}");
+    }
+    let dot = silk.replace(&letters, "I");
+    assert!(read(&long, &long, &dot, false).is_ok());
+}
