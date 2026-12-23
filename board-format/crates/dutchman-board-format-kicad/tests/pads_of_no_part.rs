@@ -30,7 +30,7 @@ fn the_footprint_says_that_it_is_no_part_and_shows_no_name() {
     let encoded = encode(&document, &Budget::default(), false).unwrap();
     let text = String::from_utf8(encoded.bytes).unwrap();
     assert!(
-        text.contains("(attr exclude_from_pos_files exclude_from_bom)"),
+        text.contains("(attr smd board_only exclude_from_pos_files exclude_from_bom)"),
         "{text}"
     );
     for name in [

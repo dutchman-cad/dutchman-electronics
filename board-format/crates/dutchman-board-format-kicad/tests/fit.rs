@@ -76,8 +76,56 @@ fn the_mark_is_written_on_every_kind_of_part() {
 
     for component in [json!({"fitted": true}), json!({})] {
         let (text, _) = written(&document(component, json!([]), json!({})));
-        assert!(!text.contains("(attr"));
+        assert_eq!(text.matches("(attr smd)").count(), 1);
+        assert!(!text.contains("dnp"));
     }
+}
+
+#[test]
+fn the_mounting_kind_follows_the_plated_holes() {
+    let hole = |plating: &str| {
+        json!([{"id": "d", "profile": {"type": "round", "diameter": 0.4},
+            "plating": plating, "span": {"type": "through"}}])
+    };
+    let (text, _) = written(&document(json!({}), hole("plated"), json!({})));
+    assert_eq!(text.matches("(attr through_hole)").count(), 1);
+
+    // A part with nothing but an unplated hole is neither kind.
+    let (text, _) = written(&document(json!({}), hole("unplated"), json!({})));
+    assert!(!text.contains("(attr"));
+
+    // A surface pad beside a locating peg: the part is surface mount. So is one whose only
+    // plated pad has the number of a surface pad, as a via in a thermal pad does.
+    for (plating, number) in [("unplated", "2"), ("plated", "1")] {
+        let mut doc = document(json!({}), json!([]), json!({}));
+        let pads = &mut doc
+            .boards
+            .get_mut("b")
+            .unwrap()
+            .footprints
+            .get_mut("f")
+            .unwrap()
+            .pads;
+        let mut drilled = document(json!({}), hole(plating), json!({})).boards["b"].footprints["f"]
+            .pads["p"]
+            .clone();
+        drilled.number = Some(number.to_string());
+        drilled.position.x = 2.0;
+        pads.insert("q".to_string(), drilled);
+        let (text, _) = written(&doc);
+        assert_eq!(text.matches("(attr smd)").count(), 1, "{plating} {number}");
+    }
+}
+
+#[test]
+fn a_part_named_like_a_holder_of_a_loose_pad_stays_a_part() {
+    let (text, _) = written(&document(
+        json!({"designator": "loose-pad-7"}),
+        json!([]),
+        json!({}),
+    ));
+    assert_eq!(text.matches("(attr smd)").count(), 1);
+    assert!(!text.contains("exclude_from"));
 }
 
 #[test]

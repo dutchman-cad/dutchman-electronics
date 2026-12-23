@@ -445,7 +445,7 @@ fn standalone_holes_are_drilled_and_their_footprint_is_declared() {
     assert_eq!(text.matches("neutral:board_drill").count(), 1);
     assert_has(
         &text,
-        "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at 4 -26)\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole circle (size 3.2 3.2) (layers \"*.Cu\" \"F.Mask\") (drill 3.2) (at 0 0 0))\n)",
+        "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at 4 -26)\n(property \"Reference\" \"\")\n(attr board_only exclude_from_pos_files exclude_from_bom)\n(pad \"\" np_thru_hole circle (size 3.2 3.2) (layers \"*.Cu\" \"F.Mask\") (drill 3.2) (at 0 0 0))\n)",
     );
     // No cut-out stands in for the hole.
     assert!(!text.contains("(center 4 -26)"));

@@ -389,8 +389,9 @@ pub(super) fn write_board_drills(
         growth.sizes.bored(drill.offset, &bore.bored(None));
         let (copper, turn) = bare_hole(&bore);
         output.push_str(&format!(
-            "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at {})\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole {} (size {} {}) (layers \"*.Cu\"{}){}{} (at 0 0 {}))\n)\n",
+            "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at {})\n(property \"Reference\" \"\")\n(attr {})\n(pad \"\" np_thru_hole {} (size {} {}) (layers \"*.Cu\"{}){}{} (at 0 0 {}))\n)\n",
             place(drill.offset),
+            super::fit::NOT_A_PART.join(" "),
             copper.name,
             num(copper.width),
             num(copper.height),

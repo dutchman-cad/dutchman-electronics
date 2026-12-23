@@ -771,7 +771,7 @@ the board, is not a loss.
 
 KiCad holds a pad only in a footprint. A component that the document marks as
 [holding only pads of no part](model.md#components-pads-and-drilling) gets a footprint with
-`(attr exclude_from_pos_files exclude_from_bom)`, so it is in neither the bill of materials nor
+`board_only exclude_from_pos_files exclude_from_bom` among its `attr` words, so it is in neither the bill of materials nor
 the position files, and a hidden field named `holds` with the value `pads_of_no_part`. Its
 reference is hidden, so it is not on the silkscreen, and it has an empty, hidden value. Our
 KiCad reader takes a footprint with that field and both marks, and nothing but its pads and
@@ -791,13 +791,28 @@ design rule check reported nothing.
 
 | Neutral value | Written form | Board that shows it |
 |---|---|---|
+| A part with a pad without a hole | `(attr smd)` | Our `all-features` board with these words, saved by KiCad 10.0.9, run as a program |
+| A part with a plated hole | `(attr through_hole)` | The same run |
 | A part that is not fitted | `(attr smd dnp)` | R2 of `k10-dnp`, and R3 of `k10-all-features` |
-| The same, with a hole in a pad | `(attr through_hole dnp)` | A part marked and saved by KiCad 10.0.9, run as a program |
+| The same, with a plated hole | `(attr through_hole dnp)` | A part marked and saved by KiCad 10.0.9, run as a program |
 | The same, without pads | `(attr dnp)` | The same run: a part without a mounting kind |
+| A pad or hole that belongs to no part | `board_only exclude_from_pos_files exclude_from_bom` among the `attr` words | The run on `all-features` |
 | A property | A `property` of that name with `hide yes` | The field `SECRET` of `k10-text-vars`, on both sides |
 | The variants of the board | `(variants (variant (name "LITE")))` after `setup` | `k10-dnp` and `k10-all-features` |
 | A variant that does not fit a part, or fits one that the board leaves out | `dnp yes` or `dnp no` in the footprint's `variant` | R1 and R2 of `k10-dnp` |
 | A value in a variant | `field` with the `name` `Value` and a `value` | R1 of `k10-dnp` |
+
+KiCad asks each footprint for its mounting kind: its position export can list surface-mount
+parts alone, and without a kind that list is empty. A part is through-hole when a pad of it has a
+plated hole, and surface mount when it has a pad without a hole and is not through-hole. A plated
+pad with the number of a surface pad of the same part, such as a via in a thermal pad, does not
+make the part through-hole. That rule is ours.
+
+A KiCad pad needs a footprint, so a pad that belongs to no part is written in a footprint of its
+own, and so is a hole without a pad. Those are not parts. Without the three words, KiCad 10.0.9
+listed each of them in the position file, as one more part to place. On our `all-features` board
+that was 48 rows for 34 parts; with the words it lists the 34, and its surface-mount list, which
+was empty, has 32 of them.
 
 A footprint's `variant` entry holds only what differs from the part itself, as on `k10-dnp`. An
 override that repeats the part's own state or value therefore writes nothing and needs no note.
