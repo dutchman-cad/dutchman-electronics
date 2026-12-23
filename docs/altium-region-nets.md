@@ -73,6 +73,11 @@ and +3V3 while neither region had a `NET`; Altium showed both planes on no net, 
 files cleared every hole. A plane region without `NET` therefore stays on no net, whatever the
 board record or the layer's name says.
 
+A layer's name may hint at a net, for example when it holds a net's name. It is a name the
+designer typed, not a connection, so we do not read it either. When no region of a plane has a
+`NET` key, the reader names that plane in a warning: its vias and pads are cleared from it, and a
+design check of the converted board lists the connections that the plane would have made.
+
 ## Fills
 
 Fills use the net index at bytes 3..5 already documented in `copper.rs`.
