@@ -348,3 +348,18 @@ fn a_text_on_a_negative_plane_is_no_copper() {
         assert_eq!(noted(&notes, "/boards/b/texts/t"), negative, "{notes:?}");
     }
 }
+
+#[test]
+fn a_hidden_text_is_left_out_with_a_note() {
+    for (layer, kind) in [("top", "pcb_copper_text"), ("mech", "pcb_note_text")] {
+        for visible in [true, false] {
+            let (elements, notes) = written(|board| {
+                board["texts"]["t"] = json!({"layer":layer,"text":"A","visible":visible,
+                    "position":{"x":0,"y":0},"size":1,"anchor":"center"});
+            });
+            assert_eq!(of(&elements, kind).len(), usize::from(visible));
+            assert_eq!(noted(&notes, "/boards/b/texts/t"), !visible, "{notes:?}");
+            assert!(!noted(&notes, "/boards/b/texts/t/visible"), "{notes:?}");
+        }
+    }
+}

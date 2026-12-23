@@ -909,6 +909,10 @@ fn text_elements(
             counted.add(&t.layer, drawings::NO_SIDE, &path);
             continue;
         };
+        if t.visible == Some(false) {
+            counted.add(&t.layer, drawings::HIDDEN_TEXT, &path);
+            continue;
+        }
         if on.is_some_and(|l| l.kind == LayerKind::Copper && l.polarity == Some(Polarity::Negative))
         {
             counted.add(&t.layer, drawings::NEGATIVE_TEXT, &path);
@@ -936,8 +940,9 @@ fn text_elements(
             counted.add(&t.layer, why, &path);
             continue;
         }
+        // A text that is written is shown, so `visible` is no loss here.
         let mut allowed = vec![
-            "text", "size", "layer", "anchor", "position", "owner", "font",
+            "text", "size", "layer", "anchor", "position", "owner", "font", "visible",
         ];
         let mut e = json!({"type":kind,"font":"tscircuit2024","text":t.text,"font_size":t.kicad_size(),"layer":l,"anchor_position":t.position,"anchor_alignment":anchor});
         if let Some(fields) = e.as_object_mut() {
