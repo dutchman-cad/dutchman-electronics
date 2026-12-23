@@ -39,6 +39,10 @@ in the lines that its frame breaks it into, which `NAME.source.json` states besi
 
 ## What each column compares
 
+Where the writer gave nets new names, its note lists them, and we compare under those names, as
+[the KiCad check](kicad-acceptance.md) does. A source board knows a net by its name, so only its
+one net without a name takes the new name.
+
 | Column | Compared |
 |---|---|
 | nets | For each pad and via: its net, its part, and its number. Pads and vias on one net in the source must be on one `source_net`, not on two of the same name |

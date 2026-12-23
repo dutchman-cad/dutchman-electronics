@@ -13,7 +13,9 @@ use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth, ModelFile
 use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
-use dutchman_board_model::{check, Board, Constraint, Document, NetClass, Selector};
+use dutchman_board_model::{
+    check, name_net_classes, name_nets, Board, Constraint, Document, NetClass, Selector,
+};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -268,13 +270,8 @@ fn classes<'a>(
         let name = class.name.as_deref().unwrap_or(id);
         if name.is_empty() {
             dropped(notes, path, "KiCad needs a name for a net class");
-        } else if !taken.insert(name) {
-            dropped(
-                notes,
-                path,
-                "Another net class has this name, and KiCad keeps only one of them",
-            );
         } else {
+            taken.insert(name);
             let mut entry = class_entry(class, name, &path, notes)?;
             if name == DEFAULT_CLASS {
                 complete_default(&mut entry, clearance, &path, notes);
@@ -325,7 +322,7 @@ fn ordered(board: &Board, net: &str, names: &BTreeMap<&str, &str>) -> bool {
         })
 }
 
-/// The class names of each net, by exact net name. KiCad joins nets that share a name.
+/// The class names of each net, by exact net name. Each net with a class has a name of its own.
 fn assignments(
     board: &Board,
     names: &BTreeMap<&str, &str>,
@@ -361,22 +358,14 @@ fn assignments(
                  default rules",
             );
         }
-        joined
-            .entry(&net.net_name)
-            .or_default()
-            .extend(own.iter().copied());
-        members.push((id, net.net_name.as_str(), own));
+        if !own.is_empty() {
+            joined.insert(&net.net_name, own.clone());
+        }
+        members.push((id, own));
     }
-    for (id, name, own) in members {
+    for (id, own) in members {
         growth.report(notes)?;
-        let all = joined.get(name);
-        if all.is_some_and(|all| *all != own) {
-            dropped(
-                notes,
-                path(id),
-                "Another net has the same name, so KiCad gives both nets the classes of either",
-            );
-        } else if own.len() > 1 && !ordered(board, id, names) {
+        if own.len() > 1 && !ordered(board, id, names) {
             dropped(
                 notes,
                 path(id),
@@ -385,16 +374,13 @@ fn assignments(
             );
         }
     }
-    let assigned = joined
-        .into_iter()
-        .filter(|(_, classes)| !classes.is_empty())
-        .map(|(name, mut classes)| {
-            // Named beside another class, Default would win over it.
-            if classes.len() > 1 {
-                classes.remove(DEFAULT_CLASS);
-            }
-            (name.to_string(), json!(classes))
-        });
+    let assigned = joined.into_iter().map(|(name, mut classes)| {
+        // Named beside another class, Default would win over it.
+        if classes.len() > 1 {
+            classes.remove(DEFAULT_CLASS);
+        }
+        (name.to_string(), json!(classes))
+    });
     Ok(assigned.collect())
 }
 
@@ -833,10 +819,14 @@ fn project(
         sizes: Sizes::default(),
         held: Vec::new(),
     };
+    // The same new names as in the board, and one of its own for each net class.
+    let (nets_named, _) = name_nets(document);
+    let (named, renamed) = name_net_classes(&nets_named);
+    notes.extend(renamed);
     let variables = text_variables(document, &mut growth, &mut notes)?;
     let mut root = Map::new();
     let saved = saved_minimums(document, &mut growth, &mut notes)?;
-    for (id, board) in &document.boards {
+    for (id, board) in &named.boards {
         electrical(
             id,
             board,

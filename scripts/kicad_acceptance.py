@@ -1005,6 +1005,55 @@ def pads(board_id, board):
             yield path, component, pad_id, pad
 
 
+# What a writer's note on renamed nets starts with, and one renaming in it. The names are JSON
+# strings, in the order of the note's paths.
+RENAMED = ('These nets had no name, or the name of another net, which would lose connections. '
+           'They have new names: ')
+QUOTED = r'"(?:[^"\\]|\\.)*"'
+RENAMING = re.compile(f'(a net with no name|{QUOTED}) is now ({QUOTED})(?:; |$)')
+
+
+def rename_nets(board_id, board, notes):
+    """Gives the nets of the document the new names that the writer's note states, and only
+    those. Returns the changes, as old and new names, and what is wrong with the note; a wrong
+    note changes nothing."""
+    stated = []
+    for note in notes:
+        message = note.get('message', '')
+        if not message.startswith(RENAMED):
+            continue
+        paths = note.get('paths', note.get('field_paths', []))
+        found, at = [], len(RENAMED)
+        while at < len(message) and (match := RENAMING.match(message, at)):
+            old = '' if match[1] == 'a net with no name' else json.loads(match[1])
+            found.append((old, json.loads(match[2])))
+            at = match.end()
+        if at != len(message) or len(found) != len(paths):
+            return [], [f'the note on new net names cannot be read: {message}']
+        stated += zip(paths, found)
+    nets = board.get('nets', {})
+    ids = {'/boards/{}/nets/{}/net_name'.format(*(part.replace('~', '~0').replace('/', '~1')
+                                                   for part in (board_id, net_id))): net_id
+           for net_id in nets}
+    names = [net['net_name'] for net in nets.values()]
+    new_names = [new for _, (_, new) in stated]
+    renamed = [ids.get(path) for path, _ in stated]
+    problems = []
+    for net_id, (path, (old, new)) in zip(renamed, stated):
+        if net_id is None or nets[net_id]['net_name'] != old:
+            problems.append(f'{path}: the note says it was named {old!r}')
+        elif old and not any(other not in renamed and net['net_name'] == old
+                             for other, net in nets.items()):
+            problems.append(f'{path}: renamed, but no other net keeps the name {old!r}')
+        if not new or new in names or new_names.count(new) > 1 or renamed.count(net_id) > 1:
+            problems.append(f'{path}: the new name {new!r} is not its own')
+    if problems:
+        return [], problems
+    for net_id, (_, (_, new)) in zip(renamed, stated):
+        nets[net_id]['net_name'] = new
+    return [change for _, change in stated], []
+
+
 def net_of(board, reference):
     """(state, name) of a net reference; an absent one is unknown."""
     state = (reference or {}).get('state', 'unknown')
@@ -3605,6 +3654,7 @@ def check_board(kicad, name, source, work):
     document = json.loads((source / f'{name}.neutral.json').read_text(encoding='utf-8'))
     notes = json.loads((source / f'{name}.notes.json').read_text(encoding='utf-8'))
     board_id, board = the_board(document)
+    _, misnamed = rename_nets(board_id, board, notes['kicad'])
     losses = Losses(notes['kicad'])
     original = source / f'{name}.source.json'
     original = json.loads(original.read_text(encoding='utf-8')) if original.exists() else None
@@ -3650,8 +3700,10 @@ def check_board(kicad, name, source, work):
     def nets():
         output = work / 'netlist.d356'
         kicad.make(output, 'pcb', 'export', 'ipcd356', '-o', str(output), str(pcb))
-        return compare_nets(neutral_points(board_id, board),
+        cell = compare_nets(neutral_points(board_id, board),
                             parse_ipcd356(output.read_text(encoding='utf-8')), losses)
+        cell.wrong += misnamed
+        return cell
 
     def stackup():
         folder = work / 'gerbers'

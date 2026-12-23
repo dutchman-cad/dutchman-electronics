@@ -63,6 +63,10 @@ That the command's printed report has every note of the document and of the writ
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
 that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.
 
+Where the writer gave nets new names, its note lists them, and we compare under those names.
+Nothing else is renamed. The `nets` cell is `wrong` when the note states an old name the net does
+not have, a new name that is not its own, or renames a net whose name no other net has.
+
 Lengths must agree within 0.001 mm. The netlist counts in steps of 0.0001 inch, so its positions
 must agree within one step, 0.00254 mm.
 

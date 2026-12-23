@@ -1,7 +1,7 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{
-    check, copper_outside_stack, Curve, CurveUse, Document, MergedRing, Point,
+    check, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing, Point,
 };
 use serde_json::Value;
 
@@ -927,12 +927,15 @@ fn write_board(
     if document.boards.len() != 1 {
         return Err(refuse("Select exactly one board"));
     }
+    // KiCad knows a net by its name only, so every net that is written needs one of its own.
+    let (named, renamed) = name_nets(document);
+    let document: &Document = &named;
     let (id, board) = document
         .boards
         .iter()
         .next()
         .ok_or_else(|| refuse("Missing board"))?;
-    let mut notes = Vec::new();
+    let mut notes: Vec<Note> = renamed.into_iter().collect();
     let mut growth = Growth {
         budget,
         notes: NoteMeter::default(),

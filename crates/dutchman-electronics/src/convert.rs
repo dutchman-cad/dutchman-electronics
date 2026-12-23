@@ -1066,8 +1066,12 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
         }
         for path in &note.field_paths {
             let found = finder.find(path);
+            // A writer's new name for a net or a net class, not a simpler one.
+            let renamed = (path.contains("/nets/") && path.ends_with("/net_name"))
+                || (path.contains("/netclasses/") && path.ends_with("/name"));
             let how = match note.code.as_str() {
                 _ if lost => "",
+                "target.intent_flattened" if renamed => " (renamed)",
                 "geometry.approximated" => " (approximated)",
                 "target.intent_flattened" => " (simplified)",
                 _ => " (changed)",
@@ -1279,6 +1283,23 @@ mod tests {
              2  sheets of the layer stack (details): Core and Prepreg\n\
              Add --notes to write every note to a file."
         );
+    }
+
+    #[test]
+    fn a_new_net_name_is_told_as_renamed() {
+        let board = board_model::Board {
+            thickness: Some(1.6),
+            ..Default::default()
+        };
+        let document = board_neutral::convert(&board, &[]).unwrap();
+        let note = Note::new("target.intent_flattened", Stage::Encode, "x")
+            .with_path("/boards/board/nets/net-GND/net_name");
+        let said = summary(
+            &document,
+            &[note],
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        assert!(said.contains("(renamed)"), "{said}");
     }
 
     #[test]

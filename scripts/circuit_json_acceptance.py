@@ -24,8 +24,8 @@ import sys
 
 from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Shape, TOLERANCE,
                               cell_text, kicad_text_size, near, neutral_holes, neutral_openings,
-                              neutral_pads, open_count, pads, pair, placed, segment_distance,
-                              source_connections, the_board, turned, where, with_spot)
+                              neutral_pads, open_count, pads, pair, placed, rename_nets,
+                              segment_distance, source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
            'paste', 'parts', 'mask', 'connections', 'keepouts')
@@ -2978,7 +2978,19 @@ def compare_parts(source, written, notes):
     return cell
 
 
-def compare(source, elements, notes):
+def renamed_source(source, changes):
+    """The copper of a source board under the new names of its nets. A source knows a net by its
+    name, so only the one net without a name can be told apart."""
+    nameless = [new for old, new in changes if not old]
+    if len(nameless) != 1:
+        return
+    for kind in ('tracks', 'lands', 'areas', 'texts'):
+        for item in source[kind]:
+            if item.get('net') == '':
+                item['net'] = nameless[0]
+
+
+def compare(source, elements, notes, misnamed=()):
     """The cells of one board: its source, the elements of its file, and the notes."""
     written = written_board(elements)
     lands = pair_lands(source['lands'], written['lands'])
@@ -2999,6 +3011,7 @@ def compare(source, elements, notes):
         'paste': compare_paste(source['paste'], elements, notes),
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
+    cells['nets'].wrong += misnamed
     document = source.get('document')
     for name, column in (('mask', compare_mask), ('connections', compare_connections),
                          ('keepouts', compare_keepouts)):
@@ -3029,19 +3042,25 @@ def check_board(path):
     def beside(ending):
         return path.with_name(f'{name}.{ending}.json')
     try:
+        misnamed = []
         if beside('source').exists():
             source = source_board(load(beside('source')))
-            notes = adapted_notes(load(beside('notes')))
+            stated = load(beside('notes'))
+            notes = adapted_notes(stated)
             if beside('neutral').exists():
                 source['document'] = load(beside('neutral'))
+                changes, misnamed = rename_nets(*the_board(source['document']),
+                                                stated['circuit_json'])
+                renamed_source(source, changes)
         else:
             document = load(beside('neutral'))
-            source = {**neutral_source(document), 'document': document}
             report = load(beside('report'))['notes']
+            _, misnamed = rename_nets(*the_board(document), report)
+            source = {**neutral_source(document), 'document': document}
             notes = Notes([(note['code'], path, note.get('error_bound'))
                            for note in report for path in note['field_paths']], False,
                           counted(report, 'field_paths'))
-        row['cells'] = compare(source, load(path), notes)
+        row['cells'] = compare(source, load(path), notes, misnamed)
     except Exception as error:  # Report every other board before we fail.
         row['error'] = f'{type(error).__name__}: {error}'
     return row

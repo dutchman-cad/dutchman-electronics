@@ -1259,6 +1259,24 @@ def noted(*paths):
     return check.Notes([('target.feature_dropped', path) for path in paths], False)
 
 
+class RenamedSourceTests(unittest.TestCase):
+    def source(self):
+        return {'tracks': [{'net': ''}], 'lands': [{'net': 'GND'}, {'net': ''}],
+                'areas': [{'net': None}], 'texts': []}
+
+    def test_the_one_net_without_a_name_takes_its_new_name(self):
+        source = self.source()
+        check.renamed_source(source, [('', 'Net-1')])
+        self.assertEqual(source, {'tracks': [{'net': 'Net-1'}],
+                                  'lands': [{'net': 'GND'}, {'net': 'Net-1'}],
+                                  'areas': [{'net': None}], 'texts': []})
+
+    def test_two_nets_without_a_name_cannot_be_told_apart(self):
+        source = self.source()
+        check.renamed_source(source, [('', 'Net-1'), ('', 'Net-2')])
+        self.assertEqual(source, self.source())
+
+
 class MaskTests(unittest.TestCase):
     def cell(self, change=lambda elements: None, notes=(), document=None):
         elements = circuit()

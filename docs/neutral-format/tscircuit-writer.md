@@ -331,6 +331,11 @@ pad on a net that has no number, or a blank one, gets `unnumbered-` and its ID, 
 `unnumbered-pad-3`. If a pad of the same footprint has that name as its number, we add hyphens
 until none does. A known number is always used. A pad without a net gets no port.
 
+**Net names.** The file joins by ID, but a reader can know a net by its name, as ours does: it
+drops the connections of a net without a name, and makes two nets of one name one. So we give
+new names as the [KiCad writer](kicad-writer.md) does, such as `Net-1` and `GND_2`, with the same
+note.
+
 A pad that states an empty number has `port_hints: [""]`. Its generated port name needs no note.
 
 Tests write `examples/valid/four-layer-vias.json` and read it back with our reader, comparing

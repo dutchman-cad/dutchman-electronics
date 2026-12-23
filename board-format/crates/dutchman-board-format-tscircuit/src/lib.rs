@@ -998,6 +998,11 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     }
     let mut notes = doc.notes.clone();
     notes.extend(checked.notes);
+    // A connection in Circuit JSON goes by ID, but what reads the file back knows a net by its
+    // name, as our own reader does.
+    let (named, renamed) = dutchman_board_model::name_nets(doc);
+    let doc: &Document = &named;
+    notes.extend(renamed);
     let mut out = Vec::new();
     let mut work = dutchman_board_core::WorkMeter::new(budget);
     let mut growth = Growth::new(budget);
