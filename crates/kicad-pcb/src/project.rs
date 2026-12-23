@@ -54,6 +54,9 @@ pub struct ProjectRules {
     /// `board.design_settings.rule_severities`: what each of KiCad's checks reports, `error`,
     /// `warning`, or `ignore`, by KiCad's own name of the check.
     pub severities: BTreeMap<String, String>,
+    /// `board.design_settings.zones_allow_external_fillets`: a zone's fillets may add copper
+    /// outside its outline, at the corners that point inward (`k10-external-fillets`).
+    pub external_fillets: bool,
     /// The project excludes single violations, which we do not read.
     pub exclusions: bool,
     /// What we could not take, one sentence each.
@@ -92,6 +95,10 @@ pub fn project_rules(bytes: &[u8], nets: &BTreeSet<&str>) -> Result<ProjectRules
             }
         }
     }
+    rules.external_fillets = settings
+        .and_then(|settings| settings.get("zones_allow_external_fillets"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     rules.exclusions = settings
         .and_then(|settings| settings.get("drc_exclusions"))
         .and_then(Value::as_array)

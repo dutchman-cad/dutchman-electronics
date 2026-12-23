@@ -276,3 +276,31 @@ fn custom_rules_beside_the_board_are_noted_with_the_file_to_copy() {
         assert_eq!(notes.iter().any(said), noted, "{tag}: {notes:?}");
     }
 }
+
+#[test]
+fn the_new_project_keeps_that_fillets_may_leave_a_zone() {
+    let dir = std::env::temp_dir().join(format!("de-project-fillets-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch(dir);
+    for ending in ["kicad_pcb", "kicad_pro"] {
+        let name = format!("k10-external-fillets.{ending}");
+        std::fs::copy(ours(&name), scratch.0.join(&name)).unwrap();
+    }
+    let done = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_NO_DOWNLOADS", "1")
+        .arg("convert")
+        .arg(scratch.0.join("k10-external-fillets.kicad_pcb"))
+        .args(["--to", "kicad", "--out"])
+        .arg(scratch.0.join("out.kicad_pcb"))
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    let project = scratch.json("out.kicad_pro");
+    let settings = &project["board"]["design_settings"];
+    assert_eq!(settings["zones_allow_external_fillets"], json!(true));
+}

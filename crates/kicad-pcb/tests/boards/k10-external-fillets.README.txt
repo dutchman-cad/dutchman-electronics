@@ -1,0 +1,10 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-external-fillets: a project that lets a zone's rounded corners reach outside its outline.
+
+Written by hand, then filled and saved with KiCad 10.0.9 (kicad-cli pcb drc --refill-zones --save-board). Positions are page positions, Y down.
+
+- Outline from (100, 100) to (120, 120).
+- Footprint at (106, 106) with one SMD pad of 2 x 2, net GND.
+- A zone on F.Cu, net GND, with fillets of radius 2, and an L-shaped outline: (102, 102), (118, 102), (118, 110), (110, 110), (110, 118), (102, 118).
+- The project file has board.design_settings.zones_allow_external_fillets true. KiCad 10.0.9 fills 182.482 mm2. The same board without that project fills 181.613 mm2: the corner that points inward, at (110, 110), is then left sharp.

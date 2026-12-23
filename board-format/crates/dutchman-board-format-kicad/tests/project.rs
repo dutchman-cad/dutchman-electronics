@@ -521,6 +521,23 @@ fn a_pair_kicad_does_not_find_by_its_names_has_a_note() {
 // ---- the minimums and priorities of a KiCad source ------------------------------------------
 
 #[test]
+fn external_fillets_of_the_source_go_into_the_project() {
+    let mut value = example();
+    value["extensions"] = json!({ "kicad.design_rules": { "version": "1", "required": false,
+        "value": { "zones_allow_external_fillets": true } } });
+    let encoded = project(&document(value));
+    let written: Value = serde_json::from_slice(&encoded.bytes).unwrap();
+    let settings = &written["board"]["design_settings"];
+    assert_eq!(settings["zones_allow_external_fillets"], json!(true));
+    let path = "/extensions/kicad.design_rules/zones_allow_external_fillets";
+    assert!(
+        !paths(&encoded.notes).contains(&path),
+        "{:?}",
+        encoded.notes
+    );
+}
+
+#[test]
 fn the_minimums_of_a_kicad_project_go_in_as_they_are_and_classes_keep_their_priority() {
     let mut value = example();
     value["extensions"] = json!({ "kicad.design_rules": { "version": "1", "required": false,

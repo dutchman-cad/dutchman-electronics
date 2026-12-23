@@ -143,3 +143,11 @@ fn a_class_without_settings_says_how_many_nets_it_leaves_at_the_other_values() {
     let power = rules.classes.iter().find(|c| c.name == "Power").unwrap();
     assert!(power.nets.iter().eq(["SIG"].iter()));
 }
+
+#[test]
+fn a_project_says_whether_fillets_may_leave_a_zone() {
+    let fillets = include_bytes!("boards/k10-external-fillets.kicad_pro");
+    let nets = BTreeSet::from(["GND"]);
+    assert!(project_rules(fillets, &nets).unwrap().external_fillets);
+    assert!(!project_rules(PROJECT, &nets).unwrap().external_fillets);
+}

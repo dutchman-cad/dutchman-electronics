@@ -37,9 +37,13 @@ const MAX_CLASS_VALUE: f64 = 2000.0;
 const MAX_BOARD_MINIMUM: f64 = 25.0;
 
 /// The document extension that holds what a KiCad project says about its design rule check:
-/// `minimums`, by KiCad's own key, and `severities`, by KiCad's name of each check. They go into
-/// the project file as they are.
+/// `minimums`, by KiCad's own key, `severities`, by KiCad's name of each check, and
+/// [`EXTERNAL_FILLETS`]. They go into the project file as they are.
 pub const DESIGN_RULES: &str = "kicad.design_rules";
+
+/// The part of [`DESIGN_RULES`], and KiCad's own key, that says whether a zone's fillets may add
+/// copper outside its outline. It changes the copper KiCad fills (`k10-external-fillets`).
+pub const EXTERNAL_FILLETS: &str = "zones_allow_external_fillets";
 
 /// The net class attribute that holds KiCad's priority of the class: of two classes of one net,
 /// the one with the lower number wins each value it states.
@@ -421,8 +425,8 @@ fn saved_minimums<'a>(
     let base = format!("/extensions/{DESIGN_RULES}");
     let mut saved = Saved::new();
     for (part, value) in extension.value.as_object().into_iter().flatten() {
-        // [`saved_severities`] takes these.
-        if part == "severities" {
+        // [`saved_severities`] takes the first, and [`encode_project`] the second.
+        if part == "severities" || (part == EXTERNAL_FILLETS && value.is_boolean()) {
             continue;
         }
         if part != "minimums" {
@@ -778,8 +782,8 @@ fn electrical(
     Ok(())
 }
 
-/// Puts the severities beside the minimums, in `board.design_settings`.
-fn add_severities(root: &mut Map<String, Value>, severities: Map<String, Value>) {
+/// Puts one of the source's settings beside the minimums, in `board.design_settings`.
+fn add_setting(root: &mut Map<String, Value>, key: &str, value: Value) {
     let mut object = root;
     for key in ["board", "design_settings"] {
         let inner = object
@@ -790,7 +794,7 @@ fn add_severities(root: &mut Map<String, Value>, severities: Map<String, Value>)
         };
         object = inner;
     }
-    object.insert("rule_severities".into(), Value::Object(severities));
+    object.insert(key.into(), value);
 }
 
 /// Validates and stages the project file of one board. `file_name` is the name the file will
@@ -906,7 +910,14 @@ fn project(
     }
     let severities = saved_severities(document, &mut growth, &mut notes)?;
     if !severities.is_empty() {
-        add_severities(&mut root, severities);
+        add_setting(&mut root, "rule_severities", Value::Object(severities));
+    }
+    let fillets = document
+        .extensions
+        .get(DESIGN_RULES)
+        .and_then(|extension| extension.value.get(EXTERNAL_FILLETS));
+    if let Some(Value::Bool(allowed)) = fillets {
+        add_setting(&mut root, EXTERNAL_FILLETS, Value::Bool(*allowed));
     }
     growth.report(&notes)?;
     if strict
