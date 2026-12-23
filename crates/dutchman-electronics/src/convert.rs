@@ -546,7 +546,9 @@ fn encode(
                     (board, None, None, models)
                 }
             };
+            // A rule that the KiCad board holds as its own setting is not flattened there.
             let mut notes = document.notes.clone();
+            notes.retain(|n| !dutchman_board_format_kicad::keeps_shared_setting(document, n));
             let project = match beside {
                 Some(project) => {
                     notes.extend(dutchman_board_format_kicad::combine_notes(

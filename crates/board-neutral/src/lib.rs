@@ -634,7 +634,7 @@ fn pad(
             ),
         );
     }
-    masks.pad(item, flip, &mut ps);
+    masks.pad(item, (flip, board.footprint_mask.contains(&i)), &mut ps);
     pours::pad_zone(board, i, &mut ps);
     let has_copper = |s: &n::LayerShape| matches!(s, n::LayerShape::Shape { .. });
     if ps.layers.values().any(has_copper) {

@@ -89,13 +89,24 @@ pub(super) fn board_margin(board: &Board, copper: &[(String, String)]) -> f64 {
         .map_or(0.0, |(margin, _)| margin)
 }
 
-/// Puts the board's mask margin in the `setup` of a written board: after the stack, where KiCad
-/// saves it, or in a `setup` of its own after the layer table. A margin of zero is KiCad's own.
-pub(super) fn write_board_margin(output: &mut String, margin: f64) {
-    if margin == 0.0 {
+/// Puts the board's mask margin and its paste margin and ratio in the `setup` of a written board:
+/// after the stack, where KiCad saves them, or in a `setup` of its own after the layer table.
+/// Zero is KiCad's own.
+pub(super) fn write_board_margin(output: &mut String, mask: f64, paste: Option<(f64, f64)>) {
+    let (margin, ratio) = paste.map_or((0.0, 0.0), |(m, r)| (num(m), num(r)));
+    let token = [
+        ("pad_to_mask_clearance", mask),
+        ("pad_to_paste_clearance", margin),
+        ("pad_to_paste_clearance_ratio", ratio),
+    ]
+    .iter()
+    .filter(|(_, value)| *value != 0.0)
+    .map(|(name, value)| format!("({name} {value})"))
+    .collect::<Vec<_>>()
+    .join(" ");
+    if token.is_empty() {
         return;
     }
-    let token = format!("(pad_to_mask_clearance {margin})");
     const STACK_END: &str = "\n))\n";
     const TABLE_END: &str = "(25 \"Edge.Cuts\" user))\n";
     if let Some(start) = output.find("(setup (stackup\n") {

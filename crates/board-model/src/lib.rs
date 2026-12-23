@@ -1526,6 +1526,14 @@ pub struct Board {
     /// say, or the reader does not know. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub hole_paste: std::collections::BTreeMap<usize, [Option<PadPaste>; 2]>,
+    /// The pads, by index into `copper`, whose [`CopperItem::Pad`] `mask_expansion` is a setting
+    /// of their footprint, not one of their own. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub footprint_mask: std::collections::BTreeSet<usize>,
+    /// The pads, by index into `copper`, whose paste in [`Self::pad_paste`] or
+    /// [`Self::hole_paste`] is a setting of their footprint. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub footprint_paste: std::collections::BTreeSet<usize>,
     /// The designed pours whose saved copper is all in `copper`. A reader that does not know a
     /// pour whole leaves it out, so this may hold some pours of a board and not others. It is not
     /// written to JSON.

@@ -798,9 +798,9 @@ tokens with the saved file.
 | Neutral value | Written form |
 |---|---|
 | Tented side, or no opening | The pad does not name that mask layer |
-| Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known. A margin that the pad inherits is written as its own, with one counted note for each face |
+| Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known and the pad does not take it from a [shared setting](#margins-that-pads-share) |
 | Drawn mask opening | A filled `fp_poly` or `fp_circle` on the mask layer in the footprint, with a `target.intent_flattened` note |
-| Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known |
+| Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known and not [shared](#margins-that-pads-share) |
 | Paste on a pad with a hole | The same, for each side that states it (pin in paste). The pad has one margin, so a side with another one is left out, with a note |
 | Unknown | No layer is named, and a note at `mask/top`, `mask/bottom`, or `paste` says so. KiCad then shows the pad covered, or without paste |
 
@@ -857,6 +857,30 @@ write the pads of `k10-padstack`, `k10-oval-drills`, and part of `k10-pad-shapes
 their README numbers and compare them with the files KiCad saved. The mask drawings on the
 board itself are written with the [text and graphics](#text-and-graphics).
 
+### Margins that pads share
+
+A margin that the document marks `board_rule` or `footprint` is written once, where it was set,
+so a later change there reaches every pad that took it.
+
+| Neutral value | Written form |
+|---|---|
+| Mask and paste margins from the board's rule | `pad_to_mask_clearance`, `pad_to_paste_clearance`, and `pad_to_paste_clearance_ratio` in `setup` |
+| Mask and paste margins from the footprint | `solder_mask_margin`, `solder_paste_margin`, and `solder_paste_margin_ratio` in the `footprint` |
+| A pad that takes one of these | No margin on the pad |
+| A pad with its own margin, or none where a shared one would reach it | Its own margin, which may be 0, and for paste a ratio where the shared one has one |
+
+When the margins that the document marks as the board's, or as one footprint's, are not all the
+same, we cannot tell what the setting was. Each pad then states its margin, and one counted
+`target.intent_flattened` note for each side and kind names those that inherited it. The
+document's notes that a board rule was applied to each pad are left out of the report of a KiCad
+board that holds the rule.
+
+KiCad's board format page (https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ and
+https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) defines these settings for the board, the
+footprint, and the pad. We wrote them by hand into one of our boards and into copies of openly
+licensed boards and plotted `F.Mask`, `B.Mask`, `F.Paste`, and `B.Paste` with KiCad 10.0.9: every
+flash, draw, and area was the same as with the margin written on each pad.
+
 ### Mask settings of vias
 
 | Neutral value | Written form | Board that shows it |
@@ -864,15 +888,15 @@ board itself are written with the [text and graphics](#text-and-graphics).
 | Tented or open on both sides | `tenting` with `front` and `back`, each `yes` or `no`, after `layers`, on every kind of via | `k10-via-tenting-spans`, `k10-via-fill`, and `k10-via-mask` |
 | Known on one side only | The other side is `none`, which is KiCad's board default: covered in the files we write | `k10-via-mask` |
 | A margin without a word on tenting | The side is `no`, as for a pad | |
-| A mask margin | `pad_to_mask_clearance` in `setup`: one value for the board | `k10-via-mask` |
+| A mask margin | `pad_to_mask_clearance` in `setup`: the board rule's value when the document has one | `k10-via-mask` |
 
 KiCad 10.0.9 has no mask margin of its own for a via in a board file. It refused a hand-made file
 with `solder_mask_margin` on a via. Its Python scripting can set such a margin, but the board it
 then saved did not have it. An open via gets the board's margin, `pad_to_mask_clearance`, around
 its size on each side.
 
-We choose the margin that is right for the most open via faces. When two are right for as many
-faces, we take the smaller one.
+Where no pad or via takes a margin from a board rule, we choose the margin that is right for the
+most open via faces. When two are right for as many faces, we take the smaller one.
 
 A via face with another margin is tented, and its opening is drawn as a filled circle without a
 stroke on the mask layer of that side, about the via's middle. The radius is half the via's ring

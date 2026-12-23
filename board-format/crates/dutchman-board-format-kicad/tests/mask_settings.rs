@@ -192,21 +192,24 @@ fn the_margin_under_a_covered_side_is_no_loss() {
     }
 }
 
-#[test]
-fn pads_keep_their_openings_beside_the_margin_of_the_vias() {
-    let margins = json!({"top_mask": {"absolute": 0.2}, "bottom_mask": {"absolute": 0.2}});
-    let mut value = example("through", json!({}), margins);
+/// Three surface pads beside the through via, whose margin is its own 0.2 mm.
+fn beside_a_via(margins: [Value; 2], paste: Value) -> (String, Encoded) {
+    let via = json!({"top_mask": {"absolute": 0.2}, "bottom_mask": {"absolute": 0.2}});
+    let mut value = example("through", json!({}), via);
     let copper = json!({"state": "shape", "shape": {"type": "rectangle", "width": 2, "height": 1}});
-    let inherited = json!({"top_mask": {"absolute": 0.1, "inherited_from": "board_rule"}});
     let pad = |number: &str, x: f64, tenting: Value, margins: Value| {
         json!({"number": number, "position": {"x": x, "y": 0},
             "padstack": {"layers": {"top_cu": copper}, "tenting": tenting, "margins": margins}})
     };
+    let [first, second] = margins;
     let board = &mut value["boards"]["b1"];
+    board["layers"]["top_paste"] = json!({"kind": "paste", "side": "top"});
+    let mut drawn = pad("3", 6.0, json!({"top_mask": false}), json!({}));
+    drawn["padstack"]["layers"]["top_paste"] = paste;
     board["footprints"]["masked"] = json!({"pads": {
-        "p1": pad("1", 0.0, json!({}), inherited.clone()),
-        "p2": pad("2", 3.0, json!({}), inherited),
-        "p3": pad("3", 6.0, json!({"top_mask": false}), json!({})),
+        "p1": pad("1", 0.0, json!({}), first),
+        "p2": pad("2", 3.0, json!({}), second),
+        "p3": drawn,
     }});
     board["components"]["masked"] = json!({
         "footprint": "masked", "designator": "U9", "body_mode": "unknown",
@@ -214,15 +217,48 @@ fn pads_keep_their_openings_beside_the_margin_of_the_vias() {
         "pad_nets": {"p1": {"state": "unconnected"}, "p2": {"state": "unconnected"},
             "p3": {"state": "unconnected"}}
     });
-    let (text, result) = write(&serde_json::from_value(value).unwrap());
-    assert!(text.contains("(pad_to_mask_clearance 0.2)"), "{text}");
-    assert_eq!(text.matches("(solder_mask_margin 0.1)").count(), 2);
-    assert_eq!(text.matches("(solder_mask_margin 0)").count(), 1);
-    let counted: Vec<_> = result
+    write(&serde_json::from_value(value).unwrap())
+}
+
+fn shared_notes(result: &Encoded) -> Vec<&dutchman_board_core::Note> {
+    result
         .notes
         .iter()
-        .filter(|n| n.message.contains("solder mask margin came from"))
-        .collect();
+        .filter(|n| n.message.contains("margin came from a shared setting"))
+        .collect()
+}
+
+/// The pads that take the board's settings state nothing, so one change in the board's setup
+/// reaches them, and the pad that states no setting keeps its opening.
+#[test]
+fn the_boards_margins_stay_the_boards() {
+    let rule = json!({
+        "top_mask": {"absolute": 0.1, "inherited_from": "board_rule"},
+        "top_paste": {"absolute": -0.05, "ratio": -0.1, "inherited_from": "board_rule"},
+    });
+    let copper = json!({"state": "shape", "shape": {"type": "rectangle", "width": 2, "height": 1}});
+    let (text, result) = beside_a_via([rule.clone(), rule], copper);
+    let setup = "(pad_to_mask_clearance 0.1) (pad_to_paste_clearance -0.05) \
+                 (pad_to_paste_clearance_ratio -0.1)";
+    assert!(text.contains(setup), "{text}");
+    // Only the third pad states settings, to keep the board's off: its paste is its copper.
+    assert_eq!(text.matches("(solder_mask_margin ").count(), 1, "{text}");
+    assert_eq!(text.matches("(solder_mask_margin 0)").count(), 1, "{text}");
+    let zero = "(solder_paste_margin 0) (solder_paste_margin_ratio 0)";
+    assert_eq!(text.matches(zero).count(), 1, "{text}");
+    assert_eq!(text.matches("(solder_paste_margin ").count(), 1, "{text}");
+    assert!(shared_notes(&result).is_empty());
+}
+
+/// Pads that take different values from "the board" leave us without the board's setting: each
+/// states its own, and one note counts them.
+#[test]
+fn margins_of_an_unclear_origin_are_written_on_the_pads() {
+    let rule = |size: f64| json!({"top_mask": {"absolute": size, "inherited_from": "board_rule"}});
+    let (text, result) = beside_a_via([rule(0.1), rule(0.15)], json!({"state": "no_copper"}));
+    assert!(text.contains("(solder_mask_margin 0.1)"), "{text}");
+    assert!(text.contains("(solder_mask_margin 0.15)"), "{text}");
+    let counted = shared_notes(&result);
     assert_eq!(counted.len(), 1, "{counted:?}");
     assert_eq!(counted[0].count, 2);
     for pad in ["p1", "p2"] {

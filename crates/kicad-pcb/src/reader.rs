@@ -418,6 +418,10 @@ struct Reader {
     /// [`Board::hole_paste`]).
     pad_paste: std::collections::BTreeMap<usize, PadPaste>,
     hole_paste: std::collections::BTreeMap<usize, [Option<PadPaste>; 2]>,
+    /// The pads that take their footprint's mask margin or paste setting (see
+    /// [`Board::footprint_mask`] and [`Board::footprint_paste`]).
+    footprint_mask: BTreeSet<usize>,
+    footprint_paste: BTreeSet<usize>,
     /// The zones kept whole, and their settings by index into `pours`.
     pours: Vec<Pour>,
     pour_settings: BTreeMap<usize, PourSettings>,
@@ -3521,11 +3525,12 @@ impl Reader {
         targets.sort_unstable();
         targets.dedup();
         let hole_only_note = targets.is_empty();
-        let margin = pad
+        let own_margin = pad
             .child("solder_mask_margin")
             .and_then(|m| m.num(0))
-            .filter(|m| m.is_finite())
-            .or(footprint_margin);
+            .filter(|m| m.is_finite());
+        let margin = own_margin.or(footprint_margin);
+        let margin_of_footprint = own_margin.is_none() && footprint_margin.is_some();
         // A drill offset moves the copper off the hole: the pad is then drawn as its outline where
         // the copper lies, with the hole on the pad's position. The offset is in the pad's frame
         // (Y down in the file), turned with the pad, and moves the copper on every layer.
@@ -3575,8 +3580,23 @@ impl Reader {
         let back_copper = self.layer_index("B.Cu");
         let net = self.stated_net(pad, true);
         let paste = self.paste_faces(pad, footprint_paste);
+        let own_paste = PasteSettings::read(
+            Some(pad),
+            "solder_paste_margin",
+            &["solder_paste_margin_ratio"],
+        );
+        let paste_of_footprint = own_paste.margin.is_none()
+            && own_paste.ratio.is_none()
+            && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
         for &layer in &targets {
             self.record_paste(layer, drill.is_some(), paste);
+            // Where the next copper item gets its settings from.
+            if margin_of_footprint {
+                self.footprint_mask.insert(self.copper.len());
+            }
+            if paste_of_footprint {
+                self.footprint_paste.insert(self.copper.len());
+            }
             // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
             // B.Cu alone is the back shape.
             let (main, bottom) = match &stack {
@@ -3868,6 +3888,17 @@ fn rekey<T>(map: &mut BTreeMap<usize, T>, moved: &[(usize, usize)]) -> usize {
         }
     }
     old.len()
+}
+
+/// [`rekey`] for a set of copper indices.
+fn rekey_set(set: &mut BTreeSet<usize>, moved: &[(usize, usize)]) {
+    let old = std::mem::take(set);
+    set.extend(
+        moved
+            .iter()
+            .filter(|(from, _)| old.contains(from))
+            .map(|(_, to)| *to),
+    );
 }
 
 fn pour_note(severity: Severity, message: String) -> Note {
@@ -4453,6 +4484,8 @@ pub(crate) fn read(
         ),
         pad_paste: Default::default(),
         hole_paste: Default::default(),
+        footprint_mask: Default::default(),
+        footprint_paste: Default::default(),
     };
     audit_metadata(root, &mut r.tally);
     let mut net_classes = Vec::new();
@@ -4677,6 +4710,8 @@ pub(crate) fn read(
         rekey(&mut r.pad_paste, &kept);
         rekey(&mut r.hole_paste, &kept);
         rekey(&mut r.pad_zones, &kept);
+        rekey_set(&mut r.footprint_mask, &kept);
+        rekey_set(&mut r.footprint_paste, &kept);
     }
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
@@ -4699,6 +4734,8 @@ pub(crate) fn read(
                  omitted",
             );
         }
+        rekey_set(&mut r.footprint_mask, &stayed);
+        rekey_set(&mut r.footprint_paste, &kept);
         let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
         for _ in 0..lost {
             r.tally.add(
@@ -4859,6 +4896,8 @@ pub(crate) fn read(
             strata,
             pad_paste: r.pad_paste,
             hole_paste: r.hole_paste,
+            footprint_mask: r.footprint_mask,
+            footprint_paste: r.footprint_paste,
             pours: r.pours,
             pour_notes,
             zone_settings: ZoneSettings {
