@@ -1,5 +1,5 @@
 //! Limits on the output and on the loss report while they grow.
-use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind};
+use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, WorkMeter};
 use dutchman_board_format_neutral::canonical_bytes;
 use dutchman_board_model::Point;
 use serde_json::{json, Value};
@@ -31,6 +31,17 @@ impl<'a> Growth<'a> {
             bytes: 0,
             lists: BTreeMap::new(),
         }
+    }
+
+    /// Half of the work that `work` has left, and a meter with it, for one thing that can be left
+    /// out. So a single thing never takes what the rest of the board needs.
+    pub(super) fn half(&self, work: &WorkMeter) -> (u64, WorkMeter) {
+        let max_work_units = self.budget.max_work_units.saturating_sub(work.used()) / 2;
+        let meter = WorkMeter::new(&Budget {
+            max_work_units,
+            ..self.budget.clone()
+        });
+        (max_work_units, meter)
     }
 
     /// Counts the elements and notes added since the last call.

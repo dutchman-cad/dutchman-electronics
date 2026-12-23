@@ -495,7 +495,8 @@ that is thinner than a strip may come out shorter or narrower than it is.
 
 **Bounds.** One area may have 10,000 corners, counting the ends of the chords, and become 4,096
 rectangles. All filled areas of a board may become 20,000 rectangles, taken in the order of their
-IDs.
+IDs. One area may also take at most half of the work that the board has left of its limit, so an
+area that is slow to cut up is left out and does not stop the whole board.
 
 We do not draw the edge of a filled area in place of its fill. An edge needs a stroke width, and the
 drawing states none, so every width would be our invention. A width of zero is no way out either:
