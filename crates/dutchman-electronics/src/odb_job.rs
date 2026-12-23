@@ -340,7 +340,6 @@ pub(crate) fn read_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutco
     };
     read_job(&tree, Path::new("archive"))?
         .read(&tree)
-        .map(without_paste)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -350,15 +349,14 @@ pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, Stri
     with_tree(path, |tree| {
         read_job(tree, path)?
             .read(tree)
-            .map(without_paste)
             .map_err(|e| format!("{}: {e}", path.display()))
     })
 }
 
-/// Takes the solder paste out of a job's board: a package draws paste only when a layer mapping
-/// asks for it, and a mapping does not apply to a job. The reader adds its paste layers last, so
+/// Takes the solder paste out of a job's board, for a package: it draws paste only when a layer
+/// mapping asks for it, and a mapping does not apply to a job. A conversion keeps the paste. The reader adds its paste layers last, so
 /// no other layer index changes. A note counts the openings left out.
-fn without_paste(mut outcome: board_model::ReadOutcome) -> board_model::ReadOutcome {
+pub(crate) fn without_paste(mut outcome: board_model::ReadOutcome) -> board_model::ReadOutcome {
     use board_model::{Graphic, LayerKind};
     let board = &mut outcome.board;
     let mut first = board.layers.len();

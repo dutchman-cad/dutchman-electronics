@@ -523,9 +523,9 @@ corresponding property; absence leaves it unknown. Covering remains unknown.
 - A line (`L`) or a surface (`S`) on a mask or paste layer is what KiCad writes for a drawing
   there (`tests/cases/k10-fab-cases`: a 0.5 line on `b.mask`, a filled triangle on `f.mask` and on
   `f.paste`). The line is an opening with round ends, the surface an opening with its holes.
-- The reader puts each opening on a paste layer of the board as a filled area. The command leaves
-  these out of the package, which draws paste only when a layer mapping asks for it, and a note
-  counts them.
+- The reader puts each opening on a paste layer of the board as a filled area. A conversion keeps
+  them. A package leaves them out, since it draws paste only when a layer mapping asks for it, and
+  a note counts them.
 
 The notes "feature(s) on ... layer(s) are not read yet" and "copper record(s) are not read" in
 each of our eleven exports. "Lines" and "pads" are record letters `L` and `P`.

@@ -1008,6 +1008,8 @@ pub fn build_selected(
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
     let odb = odb_board(path, selection)?;
+    #[cfg(feature = "odbpp")]
+    let odb = odb.map(crate::odb_job::without_paste);
     let format = match (&odb, crate::odbpp()) {
         (Some(_), Some(format)) => format,
         _ => crate::detect(head, extension.as_deref())
@@ -1183,6 +1185,13 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
+    // A job's board still has its solder paste, which no package of a job draws.
+    #[cfg(feature = "odbpp")]
+    let outcome = if format.id() == "odbpp" {
+        crate::odb_job::without_paste(outcome)
+    } else {
+        outcome
+    };
     build_outcome_selected(
         outcome,
         format,
