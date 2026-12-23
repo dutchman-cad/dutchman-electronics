@@ -373,7 +373,8 @@ so.
 and `/paste`, from the vendored `src/pcb/pcb_solder_paste.ts`. An opening of its own shape on the
 paste layer is the paste, at its own offset and rotation. A margin of the pad's own beside such an
 opening is not applied, and gets a note. Without an opening, the paste is the copper with the paste
-margin around it.
+margin around it. A side with several paste layers gets the paste of each of them: the later ones end
+in `/paste/1` and so on. Two layers in a row that say the same are one paste.
 
 A plated pad with a hole (pin in paste) gets a `pcb_solder_paste` on each side that states paste, with
 the same shapes, around that side's copper. It has the ID of the pad, `/paste/`, and the side, names
