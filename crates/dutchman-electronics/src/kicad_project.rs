@@ -1,6 +1,6 @@
 //! The design rules of a KiCad board that `convert` reads. KiCad keeps them beside the board, in
-//! the project file (KiCad 4 and 5 in the board itself): the net classes, the board minimums, and the check severities. They go into
-//! the neutral document here, after the adapter, because only this crate has both the KiCad reader
+//! the project file (KiCad 4 and 5 in the board itself): the net classes, the board minimums, and
+//! the check severities. They go into the neutral document here, after the adapter, because only this crate has both the KiCad reader
 //! and the document.
 //!
 //! `docs/neutral-format/kicad-writer.md` says what KiCad does with them.

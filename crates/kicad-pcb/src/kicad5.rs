@@ -31,6 +31,8 @@ const DEFAULT_CLASS: &str = "Default";
 const MM_PER_INCH: f64 = 25.4;
 /// How far the widened edge of a fill may stray from the true round one, in mm.
 const GROW_TOLERANCE: f64 = 0.001;
+/// The most we widen a fill by, in mm.
+const MAX_GROW: f64 = 5.0;
 
 /// What an old board says that the newer forms have no place for.
 pub(crate) struct Old {
@@ -432,6 +434,22 @@ fn contour(ring: &LineString<f64>) -> Contour {
     }
 }
 
+/// The turn of one straight piece of a round corner of radius `by`, in radians. The engine makes
+/// pieces of one to two times that.
+fn corner_step(by: f64) -> f64 {
+    (1.0 - (GROW_TOLERANCE / by).min(1.0)).acos()
+}
+
+/// The most corners that [`grow`] makes of an outline with `corners` corners: each becomes a half
+/// turn at most. `None` for a width we do not widen by.
+pub(crate) fn grown_corners(corners: usize, by: f64) -> Option<usize> {
+    if !(by > 0.0 && by <= MAX_GROW) {
+        return None;
+    }
+    let each = (std::f64::consts::PI / corner_step(by)).ceil() as usize;
+    corners.checked_mul(each.saturating_add(1))
+}
+
 /// An old zone's `filled_polygon` is the middle of the pen that draws its edge: the copper
 /// reaches `by` (half the zone's minimum width) further, with round corners, into holes too
 /// (`k5-board`, where KiCad 10.0.9 saves the widened outline). `None` when the outline cannot be
@@ -442,10 +460,7 @@ pub(crate) fn grow(
     by: f64,
 ) -> Option<Vec<(Contour, Vec<Contour>)>> {
     let shape = Polygon::new(ring(outer)?, holes.iter().map(ring).collect::<Option<_>>()?);
-    // The engine's angle is a segment's length over the radius, and it makes segments of one to
-    // two times that.
-    let angle = (1.0 - (GROW_TOLERANCE / by).min(1.0)).acos();
-    let style = BufferStyle::new(by).line_join(LineJoin::Round(angle));
+    let style = BufferStyle::new(by).line_join(LineJoin::Round(corner_step(by)));
     let grown = catch_unwind(AssertUnwindSafe(|| shape.buffer_with_style(style))).ok()?;
     let pieces: Vec<(Contour, Vec<Contour>)> = grown
         .0
@@ -462,7 +477,16 @@ pub(crate) fn grow(
 
 #[cfg(test)]
 mod tests {
-    use super::markup;
+    use super::{grown_corners, markup};
+
+    #[test]
+    fn a_width_that_is_no_pen_is_not_widened_by() {
+        for by in [0.0, -1.0, 5.1, 1e9, f64::INFINITY, f64::NAN] {
+            assert_eq!(grown_corners(4, by), None, "{by}");
+        }
+        assert_eq!(grown_corners(usize::MAX, 0.1), None);
+        assert!(grown_corners(4, 0.1).is_some_and(|n| n < 200));
+    }
 
     #[test]
     fn old_markup_becomes_new_markup() {

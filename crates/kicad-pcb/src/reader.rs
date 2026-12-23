@@ -272,15 +272,14 @@ fn upright_angle(angle: f64) -> f64 {
 /// version, for a track or via without the token, or for a shape drawn in a footprint.
 const STATED_NETS_VERSION: &str = "20260206";
 
-/// The most corners of one old zone fill, and of all of them, that we widen.
-const MAX_GROWN_CORNERS: usize = 100_000;
-const MAX_ALL_GROWN_CORNERS: usize = 1_000_000;
+/// The most corners that widening the old zone fills of one board may make.
+const MAX_GROWN_CORNERS: usize = 10_000_000;
 
 struct Reader {
     step: bool,
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
-    /// What is left of the corners of old zone fills that we widen.
+    /// What is left of [`MAX_GROWN_CORNERS`].
     grow_budget: usize,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
@@ -2198,17 +2197,15 @@ impl Reader {
         let half = zone
             .child("min_thickness")
             .and_then(|t| t.num(0))
-            .map(|t| t / 2.0)
-            .filter(|h| *h > 0.0 && h.is_finite());
+            .map(|t| t / 2.0);
         let corners = piece.holes.iter().fold(piece.outer.segments.len(), |n, h| {
             n.saturating_add(h.segments.len())
         });
-        let grown = half
-            .filter(|_| !whole && corners <= MAX_GROWN_CORNERS && corners <= self.grow_budget)
-            .and_then(|half| {
-                self.grow_budget = self.grow_budget.saturating_sub(corners);
-                crate::kicad5::grow(&piece.outer, &piece.holes, half)
-            });
+        let grown = half.filter(|_| !whole).and_then(|half| {
+            let made = crate::kicad5::grown_corners(corners, half)?;
+            self.grow_budget = self.grow_budget.checked_sub(made)?;
+            crate::kicad5::grow(&piece.outer, &piece.holes, half)
+        });
         match grown {
             Some(pieces) => pieces,
             None => {
@@ -3814,7 +3811,7 @@ pub(crate) fn read(
         footprint_pours: 0,
         step,
         old: old.is_some(),
-        grow_budget: MAX_ALL_GROWN_CORNERS,
+        grow_budget: MAX_GROWN_CORNERS,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
