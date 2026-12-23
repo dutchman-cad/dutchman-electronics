@@ -325,6 +325,8 @@ struct Reader {
     variant_entries: Vec<FootprintVariant>,
     /// The solder paste margin and ratio that the board's setup states.
     board_paste: PasteSettings,
+    /// The board's solder mask expansion, for an opening that is drawn here.
+    board_mask: f64,
     /// The solder paste of pads, by index into `copper` (see [`Board::pad_paste`] and
     /// [`Board::hole_paste`]).
     pad_paste: std::collections::BTreeMap<usize, PadPaste>,
@@ -3173,7 +3175,17 @@ impl Reader {
         let back_copper = self.layer_index("B.Cu");
         let net = self.stated_net(pad, true);
         let paste = self.paste_faces(pad, footprint_paste);
+        // KiCad opens the solder mask on a side only where the pad names that side's mask layer:
+        // our export of a pad on `F.Cu` alone, or with `B.Mask` only, has no opening in the
+        // front mask.
+        let [front_open, back_open] = Self::mask_faces(pad);
         for &layer in &targets {
+            let side = self.layers.get(layer).and_then(|l| l.side);
+            // Only a side with copper has a pad to cover.
+            let tented =
+                [(Side::Top, front_open), (Side::Bottom, back_open)].map(|(face, open)| {
+                    (!open && (Some(layer) == all || side == Some(face))).then_some(true)
+                });
             self.record_paste(layer, drill.is_some(), paste);
             // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
             // B.Cu alone is the back shape.
@@ -3207,7 +3219,7 @@ impl Reader {
                     hole,
                     plated,
                     owner: owner.map(str::to_string),
-                    tented: [None, None],
+                    tented,
                     mask_expansion: [margin, margin],
                 });
                 continue;
@@ -3227,7 +3239,7 @@ impl Reader {
                 hole,
                 plated,
                 owner: owner.map(str::to_string),
-                tented: [None, None],
+                tented,
                 mask_expansion: [margin, margin],
             });
         }
@@ -3241,6 +3253,15 @@ impl Reader {
                     .clamp(0.0, 0.5)
             });
             let place = (copper_center, rotation_deg);
+            let grown = margin.unwrap_or(self.board_mask);
+            self.far_mask(
+                &targets,
+                (plain, ratio),
+                (sx, sy),
+                place,
+                [front_open, back_open],
+                grown,
+            );
             self.far_paste(&targets, (plain, ratio), (sx, sy), place, owner, paste);
         }
         if hole_only_note && !self.bare_openings(pad, &front, copper_center, rotation_deg, owner) {
@@ -3320,6 +3341,59 @@ impl Reader {
             );
         }
         whole
+    }
+
+    /// Whether a pad names the solder mask of the top and of the bottom.
+    fn mask_faces(pad: &Node) -> [bool; 2] {
+        ["F.Mask", "B.Mask"].map(|side| {
+            pad.child("layers")
+                .map(Node::args)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Node::text)
+                .any(|l| l == side || l == "*.Mask")
+        })
+    }
+
+    /// Opens the mask a surface pad names on a side where it has no copper. KiCad 10.0.9 plots the
+    /// opening there as on the copper's side: the pad's shape, grown by the pad's margin, else
+    /// by the board's (a pad on `F.Cu` and `*.Mask`, exported to Gerber).
+    fn far_mask(
+        &mut self,
+        copper: &[usize],
+        (plain, roundrect): (Option<&PadBack>, Option<f64>),
+        (sx, sy): (f64, f64),
+        (at, rotation_deg): (Point, f64),
+        faces: [bool; 2],
+        margin: f64,
+    ) {
+        for (named, side) in faces.into_iter().zip([Side::Top, Side::Bottom]) {
+            let taken = |i: &usize| {
+                self.layers
+                    .get(*i)
+                    .and_then(|l| l.side)
+                    .is_none_or(|s| s == side)
+            };
+            if !named || copper.iter().any(taken) {
+                continue;
+            }
+            let grown = PadPaste::Own(margin);
+            let contours = plain.and_then(|pad| far_outline(pad, roundrect, (sx, sy), grown));
+            let Some(contours) = contours else {
+                self.tally.add(
+                    Severity::Dropped,
+                    "pad(s) with a mask opening on the side without their copper: that opening was omitted",
+                );
+                continue;
+            };
+            for contour in contours {
+                self.mask_openings.push(MaskOpening {
+                    side,
+                    contour: padshape::placed(&contour, at, rotation_deg),
+                    holes: Vec::new(),
+                });
+            }
+        }
     }
 
     /// Draws the paste a surface pad names on a side where it has no copper. KiCad 10.0.9 plots it
@@ -4038,6 +4112,7 @@ pub(crate) fn read(
         mask_discs: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
+        board_mask: mask_expansion.unwrap_or(0.0),
         board_paste: PasteSettings::read(
             root.child("setup"),
             "pad_to_paste_clearance",
