@@ -8,6 +8,7 @@ use serde_json::Value;
 mod annotations;
 mod colors;
 mod copper_areas;
+mod dimensions;
 mod distances;
 mod fit;
 mod losses;
@@ -987,7 +988,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
 /// Whether the KiCad board of `document` keeps the shared setting that this note of the document
 /// calls applied to each pad. A caller leaves such a note out of the report of that board.
 pub fn keeps_shared_setting(document: &Document, note: &Note) -> bool {
-    pad_shapes::keeps_the_rule(document, note)
+    pad_shapes::keeps_the_rule(document, note) || dimensions::keeps_the_link(document, note)
 }
 
 /// The board of [`encode`] with its parts' 3D models, and the STEP files it links. The caller
@@ -1186,7 +1187,8 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    annotations.board(&mut marks, &mut output, &mut notes)?;
+    let written = dimensions::dimensions(document, board);
+    annotations.board(&written, &mut marks, &mut output, &mut notes)?;
     annotations.list_layers(&mut output);
     if stack_written {
         colors::list_layers(board, &mut output);

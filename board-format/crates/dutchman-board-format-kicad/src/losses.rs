@@ -95,7 +95,9 @@ pub(super) fn document(
         );
         growth.report(notes)?;
     }
-    for key in document.extensions.keys() {
+    // Dimensions are written as dimensions, or else as the lines and texts that show them.
+    let keys = document.extensions.keys();
+    for key in keys.filter(|key| key.as_str() != super::dimensions::EXTENSION) {
         lost(
             notes,
             format!("/extensions/{}", escaped(key)),

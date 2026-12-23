@@ -1504,6 +1504,69 @@ pub(crate) fn all_copper(layers: &[Layer], unplaced: &[usize], layer: usize) -> 
         && !unplaced.contains(&layer)
 }
 
+/// What a [`Dimension`] measures, and so how it is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DimensionKind {
+    /// The distance between two points, along the line through them.
+    #[default]
+    Aligned,
+    /// The horizontal or the vertical distance between two points.
+    Orthogonal,
+    /// A note with a line that points at something.
+    Leader,
+    /// A cross that marks a center.
+    Center,
+    /// The radius of a circle.
+    Radial,
+}
+
+/// How a dimension words what it measures. The numbers are the source's own codes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DimensionFormat {
+    pub prefix: String,
+    pub suffix: String,
+    pub units: u8,
+    pub units_format: u8,
+    pub precision: u8,
+    pub suppress_zeroes: bool,
+    pub override_value: Option<String>,
+}
+
+/// A dimension that the source computes again when its points move. Its lines and its text are
+/// also in [`Board::graphics`] and [`Board::texts`], so a target without dimensions loses only
+/// that link. Lengths are in mm.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dimension {
+    pub kind: DimensionKind,
+    pub layer: usize,
+    /// The measured points; of a center mark, the center and the end of one arm; of a radius,
+    /// the center and the point on the circle.
+    pub from: Point,
+    pub to: Point,
+    /// How far the dimension line is from the points: for an aligned dimension to the right of
+    /// the direction from `from` to `to`, and for an orthogonal one below (horizontal) or to
+    /// the right (vertical) of `from`.
+    pub height: f64,
+    /// Whether an orthogonal dimension measures the vertical distance.
+    pub vertical: bool,
+    /// How far a radius dimension's line runs on past the circle.
+    pub leader_length: f64,
+    pub line_width: f64,
+    pub arrow_length: f64,
+    pub arrows_inward: bool,
+    pub extension_offset: f64,
+    pub extension_height: f64,
+    pub keep_text_aligned: bool,
+    /// The source's codes for where the text goes and what frames a leader's text.
+    pub text_position_mode: u8,
+    pub text_frame: u8,
+    pub format: Option<DimensionFormat>,
+    /// The lines that draw it, by index into [`Board::graphics`].
+    pub graphics: Vec<usize>,
+    /// Its text, by index into [`Board::texts`].
+    pub text: Option<usize>,
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1617,6 +1680,9 @@ pub struct Board {
     /// It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub outline_segment_widths: Vec<Vec<f64>>,
+    /// The dimensions among `graphics` and `texts`. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub dimensions: Vec<Dimension>,
     /// Assembly marks, net ties, locks, and groups. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub marks: Marks,
