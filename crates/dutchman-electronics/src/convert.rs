@@ -529,6 +529,14 @@ fn encode(
     }
 }
 
+/// The board, its project file, its custom rules file, and its model files.
+type KicadFiles = (
+    dutchman_board_format_kicad::Encoded,
+    Option<dutchman_board_format_kicad::Encoded>,
+    Option<dutchman_board_format_kicad::Encoded>,
+    Vec<ModelFile>,
+);
+
 /// The board, the project file for `path` unless it would say no more than its own name, the
 /// custom rules file when `rules` asks for one and the zones need it, and the model files.
 fn encode_with_project(
@@ -536,15 +544,7 @@ fn encode_with_project(
     path: &Path,
     budget: &Budget,
     rules: bool,
-) -> Result<
-    (
-        dutchman_board_format_kicad::Encoded,
-        Option<dutchman_board_format_kicad::Encoded>,
-        Option<dutchman_board_format_kicad::Encoded>,
-        Vec<ModelFile>,
-    ),
-    Refusal,
-> {
+) -> Result<KicadFiles, Refusal> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let (board, project, models) = dutchman_board_format_kicad::encode_with_project_and_models(
         document, &name, budget, false,
