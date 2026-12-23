@@ -32,7 +32,7 @@ impl<'a> Elements<'a> {
     }
 
     /// Where the elements of a pad are, the first one first.
-    pub(super) fn of(&self, pad: (&str, &str)) -> &[usize] {
+    pub(super) fn of<'b>(&'b self, pad: (&'b str, &'b str)) -> &'b [usize] {
         let places = self.places.get(&pad);
         places.map(Vec::as_slice).unwrap_or_default()
     }
