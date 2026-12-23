@@ -3,7 +3,7 @@
 use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
 use super::pad_shapes::{num, one_turn};
 use super::{curve, fit, point, quoted, WELD};
-use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
+use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
     LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
@@ -37,7 +37,6 @@ const USER_LAYERS: usize = 45;
 /// The font name of a text that KiCad draws in its own letters.
 const KICAD_FONT: &str = "KiCad Font";
 
-const OUTSIDE: &str = "Outside the KiCad board writer envelope";
 const NO_LAYER: &str = "The layer has no KiCad layer that keeps its kind and side";
 const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
 const LOOSE: &str =
@@ -927,7 +926,7 @@ impl<'a> Writer<'a> {
             .line_spacing
             .is_some_and(|s| (s * per_size - LINE_PITCH).abs() > 1e-9)
         {
-            dropped(notes, &format!("{path}/line_spacing"), OUTSIDE);
+            outside(notes, &format!("{path}/line_spacing"));
         }
         if text.wrap_width.is_some() {
             dropped(
@@ -1112,6 +1111,11 @@ fn dropped(notes: &mut Vec<Note>, path: &str, message: &str) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
 }
 
+/// Notes a value that the KiCad board file does not get.
+fn outside(notes: &mut Vec<Note>, path: &str) {
+    dropped(notes, path, &not_written("The KiCad board", path));
+}
+
 fn flattened(notes: &mut Vec<Note>, path: &str, message: &str) {
     notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
 }
@@ -1125,7 +1129,7 @@ fn metadata(
 ) {
     for (key, present) in fields.into_iter().chain([("owner", owner.is_some())]) {
         if present {
-            dropped(notes, &format!("{path}/{key}"), OUTSIDE);
+            outside(notes, &format!("{path}/{key}"));
         }
     }
 }

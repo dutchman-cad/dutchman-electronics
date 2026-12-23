@@ -546,3 +546,31 @@ fn a_mask_opening_with_the_outline_of_a_pour_leaves_the_pour_uncovered() {
         assert!(lost(&notes, &format!("graphics/{id}")), "{id}");
     }
 }
+
+/// The ring of the via at (0, 18) has a radius of 0.4. A straight edge runs across it between two
+/// corners that coarse chords would have, so only the arc itself reaches past it. An edge 0.003
+/// inside the ring needs a note; one 0.0005 inside adds no copper within 0.001.
+#[test]
+fn a_ring_is_measured_on_its_arc_to_a_thousandth() {
+    let (sin, cos) = 81f64.to_radians().sin_cos();
+    for (reach, past) in [(0.397, true), (0.3995, false)] {
+        let at = |x: f64| (x, 18.0 + (reach - x * cos) / sin);
+        let outer = json!([
+            line((-5.0, 14.0), (5.0, 14.0)),
+            line((5.0, 14.0), at(5.0)),
+            line(at(5.0), at(-5.0)),
+            line(at(-5.0), (-5.0, 14.0))
+        ]);
+        let (_, notes) = written(|board| {
+            board["copper_regions"]["plane"] = json!({
+                "net": {"state":"net","id":"g"}, "layer": "x",
+                "regions": [{"outer": outer}]});
+        });
+        let said = noted(
+            &notes,
+            "target.intent_flattened",
+            "/boards/b/vias/v/padstack/layers",
+        );
+        assert_eq!(said, past, "{reach}");
+    }
+}

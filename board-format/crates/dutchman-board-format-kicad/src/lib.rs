@@ -70,7 +70,7 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         Note::new(
             "target.feature_dropped",
             Stage::Encode,
-            "Outside the KiCad board writer envelope",
+            dutchman_board_core::not_written("The KiCad board", path),
         )
         .with_path(path),
     );

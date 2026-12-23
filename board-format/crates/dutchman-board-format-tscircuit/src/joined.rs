@@ -1,7 +1,7 @@
 //! Copper that reaches the hole of a via or plated pad on a layer where it has no ring, as an
 //! internal plane does.
 use super::areas::{segments_cross, Copper};
-use super::shapes::sampled;
+use super::shapes::{chords_within, sampled_within};
 use dutchman_board_core::{BudgetExceeded, Note, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::Value;
@@ -9,6 +9,11 @@ use std::collections::BTreeMap;
 
 /// How far a ring may reach past the edge of copper and still lie inside it, in millimeters.
 const ON_EDGE: f64 = 0.001;
+
+/// How far the chords of a ring, and of the copper around it, may lie from their arcs, in
+/// millimeters. It is a tenth of `ON_EDGE`: coarser chords of a small ring stay inside copper that
+/// the ring itself reaches past.
+pub(super) const CHORD_ERROR: f64 = 0.0001;
 
 /// Chords for one curve. The hole of a via lies far from the edges of a relief or a clearance.
 const SAMPLES: usize = 32;
@@ -23,7 +28,22 @@ pub(super) struct Contour {
 impl Contour {
     pub(super) fn new(path: &[CurveUse], work: &mut WorkMeter) -> Result<Contour, BudgetExceeded> {
         work.spend((path.len() as u64).saturating_mul(SAMPLES as u64))?;
-        let points = sample_path(path, SAMPLES);
+        Ok(Contour::around(sample_path(path, SAMPLES)))
+    }
+
+    /// Chords within `CHORD_ERROR` of each arc, to tell whether a ring lies inside.
+    fn fine(path: &[CurveUse], work: &mut WorkMeter) -> Result<Contour, BudgetExceeded> {
+        let mut points = Vec::new();
+        for piece in path {
+            let pieces = chords_within(&piece.curve, CHORD_ERROR, 1024);
+            work.spend(pieces as u64)?;
+            let skip = usize::from(!points.is_empty());
+            points.extend(piece.sample(pieces).into_iter().skip(skip));
+        }
+        Ok(Contour::around(points))
+    }
+
+    fn around(points: Vec<Point>) -> Contour {
         let (mut low, mut high) = (
             Point::new(f64::INFINITY, f64::INFINITY),
             Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -32,7 +52,7 @@ impl Contour {
             low = Point::new(low.x.min(p.x), low.y.min(p.y));
             high = Point::new(high.x.max(p.x), high.y.max(p.y));
         }
-        Ok(Contour { points, low, high })
+        Contour { points, low, high }
     }
 
     pub(super) fn contains(&self, p: Point, work: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
@@ -45,14 +65,13 @@ impl Contour {
     }
 
     /// Whether an edge of this contour enters the ring or crosses it.
-    fn cuts(&self, ring: &[Point], work: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
-        let mut low = Point::new(f64::INFINITY, f64::INFINITY);
-        let mut high = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for p in ring {
-            low = Point::new(low.x.min(p.x), low.y.min(p.y));
-            high = Point::new(high.x.max(p.x), high.y.max(p.y));
-        }
-        work.spend(ring.len() as u64)?;
+    fn cuts(
+        &self,
+        ring: &[Point],
+        (low, high): (Point, Point),
+        work: &mut WorkMeter,
+    ) -> Result<bool, BudgetExceeded> {
+        work.spend(1)?;
         if high.x < self.low.x || low.x > self.high.x || high.y < self.low.y || low.y > self.high.y
         {
             return Ok(false);
@@ -85,11 +104,18 @@ fn holds(
     let Some(first) = ring.first() else {
         return Ok(false);
     };
-    if !outer.contains(*first, work)? || outer.cuts(ring, work)? {
+    let mut low = Point::new(f64::INFINITY, f64::INFINITY);
+    let mut high = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in ring {
+        low = Point::new(low.x.min(p.x), low.y.min(p.y));
+        high = Point::new(high.x.max(p.x), high.y.max(p.y));
+    }
+    work.spend(ring.len() as u64)?;
+    if !outer.contains(*first, work)? || outer.cuts(ring, (low, high), work)? {
         return Ok(false);
     }
     for hole in holes {
-        if hole.contains(*first, work)? || hole.cuts(ring, work)? {
+        if hole.contains(*first, work)? || hole.cuts(ring, (low, high), work)? {
             return Ok(false);
         }
     }
@@ -123,9 +149,9 @@ impl<'a> Joined<'a> {
             };
             let areas = found.entry((layer.as_str(), id.as_str())).or_default();
             for area in regions.iter().filter(|a| a.fill_rule.is_none()) {
-                let outer = Contour::new(&area.outer, work)?;
+                let outer = Contour::fine(&area.outer, work)?;
                 let holes: Result<Vec<_>, _> =
-                    area.holes.iter().map(|h| Contour::new(h, work)).collect();
+                    area.holes.iter().map(|h| Contour::fine(h, work)).collect();
                 areas.push((outer, holes?));
             }
         }
@@ -219,7 +245,9 @@ impl<'a> Joined<'a> {
         let size = element
             .and_then(|e| e.get("outer_diameter"))
             .and_then(Value::as_f64);
-        let mut ring = size.map_or_else(Vec::new, |diameter| sampled(&Shape::Circle { diameter }));
+        let mut ring = size.map_or_else(Vec::new, |diameter| {
+            sampled_within(&Shape::Circle { diameter }, CHORD_ERROR)
+        });
         for p in ring.iter_mut().flatten() {
             *p = Point::new(via.position.x + p.x, via.position.y + p.y);
         }
@@ -261,11 +289,16 @@ impl<'a> Joined<'a> {
 
 /// Says that `layers` lists layers where the source has no ring.
 pub(super) fn note(joined: &[&str], path: &str, notes: &mut Vec<Note>) {
-    if joined.is_empty() {
-        return;
-    }
-    let message = "A layer without a ring is listed because copper of the same net reaches the \
-                   hole there; Circuit JSON cannot say that the ring is absent";
+    let layers = match joined {
+        [one] => one.to_string(),
+        [first, last] => format!("{first} and {last}"),
+        [others @ .., last] => format!("{}, and {last}", others.join(", ")),
+        [] => return,
+    };
+    let message = format!(
+        "Circuit JSON lists {layers} here, where there is no ring, because copper of the same net \
+         reaches the hole there; it cannot say that the ring is absent"
+    );
     notes.push(
         Note::new("target.intent_flattened", Stage::Encode, message)
             .with_path(format!("{path}/padstack/layers")),
