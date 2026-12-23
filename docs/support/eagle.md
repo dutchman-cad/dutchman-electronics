@@ -89,6 +89,10 @@ and larger vias are open on the faces their spans reach. Missing via-stop
 limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
 
+What reaches Circuit JSON, element by element, is in
+[the Circuit JSON table](../neutral-format/eagle-to-tscircuit.md). A part keeps its name, value,
+and package; the values of its other attributes are counted in a Dropped note.
+
 ## Signal polygon pours
 
 We compute copper from signal polygon outlines, retaining the enclosing signal's
@@ -285,7 +289,7 @@ are read structurally; that does not imply support for their children.
 | `text` (Fusion, Public) | `align`, `font`, `layer`, `ratio`, `rot`, `size`, `x`, `y` | — | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
 | `variantdefs` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
 | `vertex` (Fusion, Public) | `curve`, `x`, `y` | — | Read: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
-| `via` (Fusion, Public) | `alwaysstop`, `diameter`, `drill`, `extent`, `x`, `y` | — | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `via` (Fusion, Public) | `diameter`, `drill`, `extent`, `x`, `y` | `alwaysstop` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
 | `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
 
 We retain dimension reference points and type in Dropped notes, with repeated

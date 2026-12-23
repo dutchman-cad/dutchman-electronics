@@ -280,3 +280,13 @@ fn libraries_of_one_name_are_told_apart_by_urn() {
         r.notes
     );
 }
+
+#[test]
+fn attribute_values_without_a_field_are_counted() {
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"/></packages></library></libraries><elements><element name="R1" library="L" package="P" value="10k" x="1" y="2"><attribute name="MPN" value="X-1" x="1" y="2" size="1" layer="27" display="off"/><attribute name="VENDOR" value="" x="1" y="2" size="1" layer="27" display="off"/><attribute name="VALUE" value="10k" x="1" y="2" size="1" layer="27" display="off"/></element></elements></board></drawing></eagle>"#;
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("1 part attribute values omitted")));
+}
