@@ -726,6 +726,34 @@ fn force_writes_over_no_file_of_the_set_that_is_read() {
 }
 
 #[test]
+fn a_kicad_board_of_another_name_keeps_its_project() {
+    let scratch = Scratch::new("renamed");
+    let board = scratch.0.join("a.kicad_pcb-bak");
+    let out = scratch.0.join("a.kicad_pcb");
+    let project = scratch.0.join("a.kicad_pro");
+    std::fs::copy(kicad("k10-project-rules.kicad_pcb"), &board).unwrap();
+    std::fs::copy(kicad("k10-project-rules.kicad_pro"), &project).unwrap();
+    std::fs::write(&out, b"old").unwrap();
+    let before = std::fs::read(&project).unwrap();
+    let done = convert(&board, "kicad", &out, &["--force"]);
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stderr));
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    assert_eq!(std::fs::read(&out).unwrap(), b"old");
+}
+
+#[test]
+fn a_project_without_its_board_stays_even_with_force() {
+    let scratch = Scratch::new("lone-project");
+    let out = scratch.0.join("b.kicad_pcb");
+    let project = scratch.0.join("b.kicad_pro");
+    std::fs::write(&project, b"mine").unwrap();
+    let done = convert(&altium("dense-board.PcbDoc"), "kicad", &out, &["--force"]);
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stderr));
+    assert_eq!(std::fs::read(&project).unwrap(), b"mine");
+    assert_eq!(scratch.files(), ["b.kicad_pro"]);
+}
+
+#[test]
 fn force_writes_over_no_project_beside_the_board() {
     let scratch = Scratch::new("beside");
     let board = scratch.0.join("a.kicad_pcb");

@@ -600,7 +600,8 @@ def source_paste(pasted, holed, lands):
             if kind == 'Scaled':
                 # Our Circuit JSON writer does not write a margin by ratio, and must note it.
                 pastes.append({'key': land['key'], 'label': land['label'], 'layer': layer,
-                               'shape': None, 'known': False, 'id': None, 'ratio': True})
+                               'shape': None, 'known': False, 'id': land['ids'].get(layer),
+                               'ratio': True})
                 continue
             known, shape = (True, None) if kind == 'Off' else grown(shape, margin)
             pastes.append({'key': land['key'], 'label': land['label'], 'layer': layer,
@@ -2544,7 +2545,9 @@ def compare_paste(source, elements, notes):
     cell = Cell(len(source))
     wanted = []
     for paste in (p for p in source if p.get('ratio')):
-        cell.differ(notes.on(paste['key'], '/paste'),
+        # A pad that is left out, or one of its layers, takes its paste with it.
+        own = f'/padstack/layers/{paste["id"]}' if paste['id'] else '/padstack/layers/'
+        cell.differ(notes.on(paste['key'], '/paste') or notes.left_out(paste['key'], '', own),
                     f'{paste["label"]} on {paste["layer"]}: paste by ratio is not written')
     for paste in (p for p in source if p['shape'] is not None):
         # A pad whose copper lies in pieces may have one element for each of them. They come first,

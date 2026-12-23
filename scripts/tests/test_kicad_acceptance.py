@@ -427,6 +427,15 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
         # As many as the note says, and no more.
         self.assertTrue(split(['sig', 'sig', 'sig']).startswith('wrong: a zone on sig is extra'))
+        # Two rings on two layers are four zones.
+        data['zones']['z']['layers'] = ['top', 'bottom']
+        self.assertEqual(split(['sig'] * 4).count('extra'), 3)
+        self.assertTrue(split(['sig'] * 4).startswith('noted'))
+        self.assertTrue(split(['sig'] * 5).startswith('wrong'))
+        # So are the two layers of one ring, by the note on the layers.
+        noted = losses('/boards/b/zones/z/layers')
+        self.assertTrue(split(['sig'] * 2).startswith('noted'))
+        self.assertTrue(split(['sig'] * 3).startswith('wrong'))
         self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
         self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
 
@@ -2503,6 +2512,19 @@ class SharperTests(unittest.TestCase):
         texts = [('F.Mask', [((0.0, 0.0), 10.0, 2.0)])]
         self.assertEqual(judged(1.0, texts=texts), 'right')
         self.assertEqual(judged(4.0, texts=texts), 'wrong')
+
+    def test_a_hole_of_the_board_opens_only_so_much(self):
+        data = {**board(), 'drills': [{'offset': {'x': 0.0, 'y': 0.0}, 'plating': 'unplated',
+                                       'profile': {'type': 'round', 'diameter': 1.0}}]}
+        holes = check.neutral_openings('b', data)[1]
+
+        def judged(size):
+            plotted = {'F.Mask': [check.opening_of(self.square(size))]}
+            return check.compare_openings([], holes, plotted, check.Cell(), [], {},
+                                          losses()).result()['result']
+
+        self.assertEqual(judged(1.0), 'right')
+        self.assertEqual(judged(20.0), 'wrong')
 
     @staticmethod
     def square(size):

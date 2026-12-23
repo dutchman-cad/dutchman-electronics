@@ -1490,3 +1490,29 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         notes: dutchman_board_core::gather(notes),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bound itself, not the time: a note is compared only with those from `start` on.
+    #[test]
+    fn a_new_note_is_compared_with_the_notes_of_its_pad_only() {
+        let note = |path: &str| {
+            Note::new(
+                "target.feature_dropped",
+                dutchman_board_core::Stage::Encode,
+                "x",
+            )
+            .with_path(path)
+        };
+        let mut notes = vec![note("/a"), note("/b")];
+        add_new(
+            &mut notes,
+            1,
+            vec![note("/a"), note("/b"), note("/c"), note("/c")],
+        );
+        // The one before `start` is not looked at, so it is said again.
+        assert_eq!(notes, vec![note("/a"), note("/b"), note("/a"), note("/c")]);
+    }
+}
