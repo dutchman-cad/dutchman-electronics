@@ -182,7 +182,9 @@ no copper and there is no note; where the ring reaches past it, there is a `targ
 note at `padstack/layers`. A footprint is
 described as if its component were on the top ([frames and sides](model.md#frames-and-sides)), so
 for a part on the bottom side we mirror all its copper layers back, the inner ones too. Shapes on a plane with negative
-polarity are gaps, not copper, and are left out. [Internal planes](planes.md)
+polarity are gaps, not copper, and are left out. Holes of one area that cross are joined first. We look
+for crossings on chords within 0.0005 mm of each arc, or on 1,024 chords for one with a radius
+above about 100 mm. [Internal planes](planes.md)
 lists the planes of our boards with their areas. The next section covers blind and buried vias.
 
 **Holes.** A footprint pad that is only unplated holes, with no copper left on any layer it names,

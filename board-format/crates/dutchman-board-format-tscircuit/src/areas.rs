@@ -2,6 +2,7 @@
 //! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
 use super::beyond::{Lost, Tally};
 use super::growth::Growth;
+use super::shapes::chords_within;
 use super::{
     extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side, transform,
     SAME_POINT,
@@ -19,6 +20,9 @@ pub(super) const INNER: [&str; 8] = [
 const MAX_TURN: f64 = 90.0;
 /// Chords for one curve when we test whether two contours cross.
 const CROSSING_SAMPLES: usize = 64;
+/// The most chords of one arc for that test, and how far they may lie from it in millimeters.
+const MOST_SAMPLES: usize = 1024;
+const CROSSING_REACH: f64 = 0.0005;
 /// The most chords of one region that we join.
 const MOST_CHORDS: f64 = 1_000_000.0;
 
@@ -621,7 +625,8 @@ fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal
             let parts = if matches!(used.curve, Curve::Line { .. }) {
                 1
             } else {
-                CROSSING_SAMPLES
+                // On a large arc, more: contours that cross by a little cross there too.
+                CROSSING_SAMPLES.max(chords_within(&used.curve, CROSSING_REACH, MOST_SAMPLES))
             };
             work.spend(parts as u64)?;
             let points = used.sample(parts);
