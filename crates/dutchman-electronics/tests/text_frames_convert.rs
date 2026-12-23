@@ -84,7 +84,12 @@ fn framed_texts_are_broken_and_placed_as_altium_sets_them() {
     has(&lines, 15.850003, 19.869822);
     has(&lines, 28.893925, 19.869822);
     has(&lines, 2.972399, 7.841843);
-    has(&lines, 16.0, 7.841843);
+    // KiCad centers each line on its advance, Altium on its ink. DejaVu Sans Mono has 2048
+    // units to the em and a cell of 2384, so one unit is 1.4/2384 = 0.000587248 mm. "SAMPLE"
+    // has 139 units before its ink and 131 after it, "TEXT" 47 and 47: their ink centers lie
+    // 4 units and 0 from their advance centers, and the block moves back the middle of the two,
+    // 2 units = 0.001174 from x 16.
+    has(&lines, 15.998825, 7.841843);
     has(&lines, 29.027601, 7.841843);
     let word = places(&board, "SAMPLETEXTWORD");
     has(&word, 32.710843, 19.869822);
@@ -105,6 +110,51 @@ fn top_and_center_frames_and_a_widened_frame_keep_their_edges() {
     let lines = places(&board, "SAMPLE\\nTEXT");
     assert_eq!(lines.len(), 7);
     has(&lines, 15.932401, 22.134619);
+}
+
+/// text-frames-2: DejaVu Sans Mono 1.4 mm high (one unit of the font is 1.4/2384 = 0.000587248
+/// mm), "SAMPLE" over "TEXT", justified left at x 3, to the top at y 10.48798 and to the center
+/// at y 14.23798 (README.txt). KiCad's em is that of the font, 1.4 x 2048/2384 mm, and its size
+/// for it 0.85966.
+///
+/// The "S" reaches 29 units below the baseline and 1520 above it, the letters of "TEXT" from 0
+/// to 1493. Altium puts the ink bottoms 1.2 x 1493 units = 1.052114 mm apart, so its baselines
+/// lie 29 units farther apart than that; KiCad's are evenly spaced.
+///
+/// Top: the first baseline lies 1520 units = 0.892617 below the frame's top, and KiCad puts it
+/// one size = 0.85966 below the position, so y = 10.48798 - 0.892617 + 0.85966 = 10.455022.
+///
+/// Center: the ink reaches from the second line's bottom, 1.052114 below the first line's, to
+/// 1549 units = 0.909647 above the first line's, so the first line's ink bottom lies 0.071234
+/// above the anchor. The first baseline is 29 units higher, 0.088264, and the second
+/// 0.071234 - 1.052114 = -0.980880. KiCad puts their middle, -0.446308, 0.415 sizes = 0.356759
+/// below the position, so y = 14.23798 - 0.446308 + 0.356759 = 14.148430.
+///
+/// Left: the ink starts 47 units = 0.027601 after the pen ("T").
+#[test]
+fn top_and_center_outline_frames_keep_the_baseline_of_the_anchored_line() {
+    let board = converted("text-frames-2.PcbDoc", "kicad");
+    let lines = places(&board, "SAMPLE\\nTEXT");
+    has(&lines, 2.972399, 10.455022);
+    has(&lines, 2.972399, 14.148430);
+}
+
+/// text-kinds: "CM" and "CT" in DejaVu Sans Mono 1 mm high (one unit is 1/2384 mm), in 10 x 4
+/// frames, centered across at x 23, "CM" in the middle at y 12.48798 and "CT" at the top at
+/// y 20.98798 (README.txt). KiCad's size for the font's em is 0.614043.
+///
+/// Across, "C" starts 139 units after its pen, "M" ends 88 before the end of its advance, and
+/// "T" 47: the ink centers lie 25.5 and 46 units = 0.010696 and 0.019295 right of the advance
+/// centers, on which KiCad centers, so the texts move that far left.
+///
+/// Up, "C" reaches from -29 to 1520 units. "CM" is centered on that ink: its baseline lies 745.5
+/// units = 0.312710 below the anchor, and KiCad's 0.415 sizes = 0.254828 below the position.
+/// "CT" hangs from the top: 1520 units = 0.637584 below the anchor, and KiCad's one size.
+#[test]
+fn centered_outline_texts_are_centered_by_their_ink() {
+    let board = converted("text-kinds.PcbDoc", "kicad");
+    has(&places(&board, "CM"), 22.989303, 12.430098);
+    has(&places(&board, "CT"), 22.980705, 20.964438);
 }
 
 #[test]

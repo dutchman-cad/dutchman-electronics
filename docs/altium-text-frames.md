@@ -131,8 +131,13 @@ board has no TrueType text. Other stroke fonts remain unmeasured.
 
 Neither target wraps a text to an Altium frame. A KiCad text box wraps by KiCad's own letter
 widths, so it breaks other lines, and Circuit JSON has no wrapping. `convert` therefore writes
-the lines as the frame breaks them, with a note that an edited text does not wrap again. A
-TrueType text whose font is not embedded keeps its own line breaks only, with a note.
+the lines as the frame breaks them, with a note that an edited text does not wrap again. For a
+TrueType font whose file the board does not embed, we break the lines with the font of that name
+and style installed on the computer, if we find one (`DUTCHMAN_ELECTRONICS_SYSTEM_FONTS=none`
+turns the search off), and a note names the font: an installed font can differ from the one the
+board was designed with. Without one, the text keeps its own line breaks only, with a note. The
+installed font's widths break and place the lines; the text's size stays the estimate that the
+size note describes.
 
 For KiCad we also move each text of an Altium board so that its letters lie where Altium draws
 them. We measured this by plotting the silkscreen of converted copies of `all-features` and the
@@ -160,9 +165,22 @@ differ by up to 0.26 mm on two lines of these boards.
 bottom-justified text, 1.0 sizes below that of a top-justified one (the first line), and 0.415
 sizes below that of a centered one (the middle of the baselines). It does follow `line_spacing`
 here; its own spacing is 1.68 sizes (two `H` lines at size 1, plotted 2.52 mm apart with a
-value of 1.5 and 1.68 mm with none). With the frame's spacing written, the anchored edge of the
-TrueType frames agrees within 0.002 mm and line positions within 0.025 mm; the free side
-differs by up to 0.09 mm. Other fonts are not measured.
+value of 1.5 and 1.68 mm with none). KiCad spaces the baselines evenly, while Altium stands each
+line's ink on its own position, so a line with a letter that reaches below the baseline (the S)
+has its baseline higher than that spacing says. We therefore match the baseline of the anchored
+line: the first of a top frame, the last of a bottom frame, and the middle of the first and last
+in a centered one. In KiCad 10.0.9 the ink of the top and centered frames of `text-frames-2` then
+lies within 0.001 mm of the frame's top and middle; matching the ink instead left them 0.016 mm
+and 0.008 mm low. KiCad also centers each line on its letters' advances and Altium on
+their ink; we move a centered text by the middle of what its lines need. A single line is then
+centered by its ink, and two lines can each be off by half of their difference (0.0012 mm for
+"SAMPLE" over "TEXT" 1.4 mm high). Other fonts are not measured.
+
+**Centered stroke texts.** KiCad centers a line of its stroke font on the advances too. We center
+the pen lines of the whole text, as KiCad draws them, so a single line is centered as in Altium:
+without this, KiCad 10.0.9 draws "CM" 0.024 mm left and "CT" 0.048 mm right of the middle at
+height 1. The outline-font "CM" and "CT" of `text-kinds`, 0.011 mm and 0.019 mm off before, now
+lie within 0.0001 mm of their frames' middle.
 
 ## Package identity re-derivation
 
