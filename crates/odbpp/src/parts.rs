@@ -73,7 +73,9 @@ pub(super) fn read(
         for line in text_lines(&bytes, MAX_FEATURE_BYTES, "components")? {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
-                Some("UNITS=MM") => (),
+                Some(s) if s.starts_with("UNITS=") => {
+                    outline::units(line.trim_start_matches("UNITS="), "the components file")?;
+                }
                 Some("CMP") => {
                     if count >= LIMIT || board.components.len() >= LIMIT {
                         return Err(bad("component count limit"));

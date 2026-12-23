@@ -57,7 +57,7 @@ fn near(a: Point, b: Point) -> bool {
 }
 
 /// Checks a `UNITS=` line of a features-style file: only millimeters are read.
-fn units(value: &str, what: &str) -> Result<(), ReadError> {
+pub(super) fn units(value: &str, what: &str) -> Result<(), ReadError> {
     if value.trim() == "MM" {
         Ok(())
     } else {

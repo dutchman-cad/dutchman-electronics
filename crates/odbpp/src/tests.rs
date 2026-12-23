@@ -1112,3 +1112,15 @@ fn copper_and_silkscreen_layers_without_a_features_file_are_counted() {
     t.0.insert(format!("{folder}/f.silk/features"), empty);
     assert!(!said(&t, "1 copper") && !said(&t, "1 silkscreen"));
 }
+
+#[test]
+fn parts_in_other_units_are_refused_not_misplaced() {
+    let (job, mut t) = part_job("R1");
+    let at = job.read(&t).expect("reads").board.components[0].at;
+    assert_eq!((at.x, at.y), (1.0, 2.0));
+    let path = "steps/pcb/layers/comp_+_top/components";
+    let text = String::from_utf8(t.0[path].clone()).expect("text");
+    let inches = text.replace("UNITS=MM", "UNITS=INCH");
+    t.0.insert(path.into(), inches.into_bytes());
+    assert!(matches!(job.read(&t), Err(ReadError::NotYet(why)) if why.contains("INCH")));
+}
