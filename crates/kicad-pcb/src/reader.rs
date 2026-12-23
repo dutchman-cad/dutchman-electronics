@@ -4297,8 +4297,8 @@ pub(crate) fn read(
         pour_notes.push(pour_note(
             Severity::Info,
             format!(
-                "{unfilled} zone(s) saved without a fill are written without one; fill them in \
-                 the program that opens the result"
+                "{unfilled} zone(s) were saved without a fill, so they bring no copper; fill the \
+                 zones in the program that opens the result"
             ),
         ));
     }

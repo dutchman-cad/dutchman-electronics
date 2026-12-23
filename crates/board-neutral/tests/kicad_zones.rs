@@ -131,6 +131,56 @@ fn a_written_board_states_the_zones_again() {
     assert_eq!(text.matches("(zone_connect 0)").count(), 2);
 }
 
+/// A board with one zone that was saved without a fill, through these corners.
+fn unfilled(corners: &str) -> String {
+    format!(
+        "(kicad_pcb (version 20260206) (generator \"t\") (general (thickness 1.6))
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))
+         (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1) (type solid)) (fill no)
+          (layer \"Edge.Cuts\"))
+         (zone (net \"A\") (layer \"F.Cu\") (name \"Z1\") (hatch edge 0.5)
+          (connect_pads (clearance 0.2)) (min_thickness 0.2) (filled_areas_thickness no)
+          (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {corners}))))"
+    )
+}
+
+#[test]
+fn an_unfilled_zone_that_crosses_itself_keeps_its_zone() {
+    let text = unfilled("(xy 5 5) (xy 20 20) (xy 20 5) (xy 5 20)");
+    let (source, text, _) = round_trip(text.as_bytes());
+    let doc = converted(&source);
+    let zone = zone(&doc, "Z1");
+    // Two triangles that meet at (12.5, 12.5), each 15 mm by 7.5 mm / 2.
+    let area = |r: &dutchman_board_model::Region| {
+        dutchman_board_model::signed_area(&dutchman_board_model::sample_path(&r.outer, 8))
+    };
+    assert_eq!(zone.boundary.len(), 2);
+    assert!(zone
+        .boundary
+        .iter()
+        .all(|r| (area(r) - 56.25).abs() < 0.001));
+    assert_eq!(zone.clearance, Some(0.2));
+    assert!(zone.fill.is_none());
+    assert!(text.contains("(zone "), "{text}");
+    let says = |words: &str| doc.notes.iter().any(|n| n.message.contains(words));
+    assert!(says("taken apart into 2 contour(s)"));
+    assert!(!says("plain shapes"));
+}
+
+#[test]
+fn an_unfilled_zone_without_a_clear_outline_is_left_out_with_its_reason() {
+    // Twice around the square from (20, 20) to (25, 25), so the fill rules disagree there.
+    let text = unfilled(
+        "(xy 10 10) (xy 30 10) (xy 30 25) (xy 20 25) (xy 20 20) (xy 25 20) (xy 25 30) (xy 10 30)",
+    );
+    let doc = converted(&kicad_pcb::KiCad.read(text.as_bytes()).unwrap());
+    assert!(doc.boards["board"].zones.is_empty());
+    let says = |words: &str| doc.notes.iter().any(|n| n.message.contains(words));
+    assert!(says("This copper pour was left out"));
+    assert!(says("no copper of it is left"));
+    assert!(!says("plain shapes"));
+}
+
 #[test]
 fn a_hatched_zone_stays_a_hatched_zone() {
     let (source, _, back) = round_trip(HATCHED);
