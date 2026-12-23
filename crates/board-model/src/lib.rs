@@ -22,7 +22,7 @@ mod mask_opening;
 mod pad_mapping;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
-pub use pad_mapping::{map_pad_roles, map_pad_roles_with_unplaced};
+pub use pad_mapping::{map_pad_roles, map_pad_roles_tracked, map_pad_roles_with_unplaced};
 
 /// Resource checks for untrusted serialized input.
 pub mod input_limits;

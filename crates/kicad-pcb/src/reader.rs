@@ -2843,7 +2843,7 @@ impl Reader {
                 .unwrap_or(&[])
                 .iter()
                 .filter_map(Node::text)
-                .any(|l| l == side || l == "*.Paste" || l == "F&B.Paste")
+                .any(|l| l == side || l == "*.Paste")
         };
         let faces = [named("F.Paste"), named("B.Paste")];
         let by_ratio = ratio.is_some_and(|r| r != 0.0);
@@ -2876,7 +2876,15 @@ impl Reader {
         let ((named, stated), other) = match self.layers.get(layer).and_then(|l| l.side) {
             Some(Side::Top) => ((top, on_top), bottom),
             Some(Side::Bottom) => ((bottom, on_bottom), top),
-            _ => return,
+            _ => {
+                if top || bottom {
+                    self.tally.add(
+                        Severity::Dropped,
+                        "pad(s) on a layer without a side: their solder paste was omitted",
+                    );
+                }
+                return;
+            }
         };
         // A paste layer of the other side without copper there has no place on this item.
         if other && !named {
@@ -2889,6 +2897,18 @@ impl Reader {
             self.pad_paste.insert(at, paste);
         }
     }
+}
+
+/// Moves what is kept by copper index to where the items are now. `moved` has the old and the new
+/// index of each item that stayed. Returns how many entries had no item to follow.
+fn rekey<T>(map: &mut BTreeMap<usize, T>, moved: &[(usize, usize)]) -> usize {
+    let mut old = std::mem::take(map);
+    for (from, to) in moved {
+        if let Some(value) = old.remove(from) {
+            map.insert(*to, value);
+        }
+    }
+    old.len()
 }
 
 /// A plain pad shape `w` by `h` as a contour in the pad's frame.
@@ -3520,7 +3540,8 @@ pub fn read(
     }
     if !mapping.0.is_empty() {
         let mut retained = Vec::new();
-        for item in r.copper {
+        let mut kept = Vec::new();
+        for (from, item) in r.copper.into_iter().enumerate() {
             let graphic =
                 match &item {
                     CopperItem::Track {
@@ -3584,22 +3605,32 @@ pub fn read(
             if let Some(graphic) = graphic {
                 r.graphics.push(graphic);
             } else {
+                kept.push((from, retained.len()));
                 retained.push(item);
             }
         }
         r.copper = retained;
+        // Only tracks, arcs, and regions leave the copper here, so no pad's paste is lost.
+        rekey(&mut r.pad_paste, &kept);
+        rekey(&mut r.hole_paste, &kept);
     }
     if !mapping.0.is_empty() {
-        // A mapping moves copper items, and may split a pad, so their paste is not read then.
-        r.pad_paste.clear();
-        r.hole_paste.clear();
-        board_model::map_pad_roles(
+        // A mapping may split a pad or move it off its layer, and then we do not know where its
+        // paste belongs. Pads that stay as they are keep it.
+        let kept = board_model::map_pad_roles_tracked(
             &mut r.copper,
             &mut r.graphics,
             &original_layers,
             &r.layers,
             &mut mapping_notes,
         )?;
+        let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
+        for _ in 0..lost {
+            r.tally.add(
+                Severity::Dropped,
+                "pad(s) that the layer mapping changes: their solder paste was omitted",
+            );
+        }
     }
     // Every layer of the table is already in `r.layers`; it gets its counts, purpose and pair.
     layer_list::complete(&mut r.layers, root);

@@ -79,6 +79,29 @@ pub fn map_pad_roles_with_unplaced(
     unplaced: &[usize],
     notes: &mut Vec<Note>,
 ) -> Result<(), ReadError> {
+    mapped(items, graphics, original, layers, unplaced, notes).map(|_| ())
+}
+
+/// [`map_pad_roles`] that also says which items it left as they were: the index each had, and the
+/// index it has now, so that what a reader keeps by index can follow.
+pub fn map_pad_roles_tracked(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    notes: &mut Vec<Note>,
+) -> Result<Vec<(usize, usize)>, ReadError> {
+    mapped(items, graphics, original, layers, &[], notes)
+}
+
+fn mapped(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    unplaced: &[usize],
+    notes: &mut Vec<Note>,
+) -> Result<Vec<(usize, usize)>, ReadError> {
     if items
         .len()
         .checked_mul(original.len().max(1))
@@ -89,8 +112,9 @@ pub fn map_pad_roles_with_unplaced(
         ));
     }
     let mut result = Vec::new();
+    let mut kept = Vec::new();
     let mut changed = 0usize;
-    for item in std::mem::take(items) {
+    for (from, item) in std::mem::take(items).into_iter().enumerate() {
         let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net, number) =
             match &item {
                 CopperItem::Pad {
@@ -151,6 +175,7 @@ pub fn map_pad_roles_with_unplaced(
                     number,
                 ),
                 _ => {
+                    kept.push((from, result.len()));
                     result.push(item);
                     continue;
                 }
@@ -174,6 +199,7 @@ pub fn map_pad_roles_with_unplaced(
             vec![layer]
         };
         if !targets.iter().any(|i| original.get(*i) != layers.get(*i)) {
+            kept.push((from, result.len()));
             result.push(item);
             continue;
         }
@@ -287,7 +313,7 @@ pub fn map_pad_roles_with_unplaced(
         notes.push(Note { severity: Severity::Info, message: format!("{changed} pad(s) follow layer roles; physical drills and their plating retained independently (mapping)") });
     }
     *items = result;
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]
