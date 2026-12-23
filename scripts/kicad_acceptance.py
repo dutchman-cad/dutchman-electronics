@@ -1612,7 +1612,8 @@ def neutral_pads(board_id, board):
         at = drill['offset']['x'], drill['offset']['y']
         found.append({'path': f'/boards/{board_id}/drills/{i}', 'label': f'hole {i}', 'ref': '',
                       'number': '', 'at': at, 'hole': at, 'copper': {}, 'openings': {},
-                      'drilled': True, 'split': False, 'shapes': {}, 'bare': True, 'bore': None})
+                      'drilled': True, 'split': False, 'shapes': {}, 'bare': True,
+                      'bore': bore_shape(drill), 'place': lambda x, y: (x, y)})
     return found
 
 
@@ -3096,8 +3097,12 @@ def compare_zones(board_id, board, nets, shapes, losses, saved=None):
     for zone_id, zone in zones.items():
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
-        several = losses.zones.get(f'/boards/{board_id}/zones/{zone_id}/boundary', 1)
-        split[name] += (several - 1) * max(1, len(zone.get('layers', [])))
+        # The writer makes a zone for each ring on each layer, and notes both.
+        path = f'/boards/{board_id}/zones/{zone_id}'
+        rings = losses.zones.get(f'{path}/boundary', 1)
+        layered = rings > 1 or f'{path}/layers' in losses.paths
+        layers = max(1, len(zone.get('layers', []))) if layered else 1
+        split[name] += rings * layers - 1
         if name in remaining:
             remaining.remove(name)
         else:

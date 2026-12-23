@@ -216,7 +216,8 @@ no schematic.
 The 3D models that the board holds come along as STEP files in a folder `3dmodels` beside the
 board, so KiCad's 3D view shows the parts. Keep that folder with the board. We replace a
 different file of the same name only with `--force`. Even then we never replace a file that the
-conversion reads, and a conversion that fails leaves the old files as they were.
+conversion reads, or a project or rules file beside `--out` when the board itself is not there, and
+a conversion that fails leaves the old files as they were.
 
 In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,
 so they move with it. Its designator is the footprint's own reference, where your board shows it.

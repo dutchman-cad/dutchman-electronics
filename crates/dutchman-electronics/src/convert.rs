@@ -337,6 +337,7 @@ fn convert(
         (Some(path), Some(bytes)) => {
             check_free(request, &[path.as_path()], None)?;
             check_source(&path, opened())?;
+            check_companion(request, &path)?;
             files.push((path, bytes));
         }
         (Some(path), None) if path.exists() => losses.push_str(&format!(
@@ -351,6 +352,7 @@ fn convert(
             wanted.insert(1, &path);
             check_free(request, &wanted, None)?;
             check_source(&path, opened())?;
+            check_companion(request, &path)?;
             files.push((path, bytes));
         }
         (Some(path), None) if path.exists() => losses.push_str(&format!(
@@ -696,8 +698,10 @@ fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Res
 
 /// The files a conversion reads besides the ones named: what `--force` never writes over.
 #[derive(Default)]
-struct ReadFiles {
+struct ReadFiles<'a> {
     files: Vec<PathBuf>,
+    /// The board's folder and the board itself, for a format that names 3D model files.
+    models: Option<(PathBuf, &'a [u8])>,
     /// The folder whose Gerber and drill files are one set.
     gerber: Option<PathBuf>,
     /// The folder of an ODB++ job: everything in its subfolders is the job's.
@@ -706,8 +710,8 @@ struct ReadFiles {
     code: Option<PathBuf>,
 }
 
-impl ReadFiles {
-    fn of(request: &Request, input: &package::Input, format: &str) -> Self {
+impl<'a> ReadFiles<'a> {
+    fn of(request: &Request, input: &'a package::Input, format: &str) -> Self {
         let mut read = ReadFiles::default();
         let folder = match input.path.parent() {
             Some(p) if !p.as_os_str().is_empty() => p,
@@ -723,16 +727,26 @@ impl ReadFiles {
         if let Ok(Some(root)) = crate::odb_job::locate_dir(&input.path) {
             read.job = root.canonicalize().ok();
         }
-        // A KiCad board's project and rules, and the projects that may name an Altium board.
-        if has_extension(&input.path, "kicad_pcb") {
+        // A KiCad board's project and rules, whatever the board's name, and the Altium projects
+        // beside a board, which are looked at for its parameters.
+        #[cfg(feature = "kicad")]
+        let kicad = format == board_model::InputFormat::name(&kicad_pcb::KiCad);
+        #[cfg(not(feature = "kicad"))]
+        let kicad = false;
+        if kicad || has_extension(&input.path, "kicad_pcb") {
             read.files.push(input.path.with_extension("kicad_pro"));
             read.files.push(input.path.with_extension("kicad_dru"));
         }
-        if has_extension(&input.path, "pcbdoc") {
-            let beside = std::fs::read_dir(folder).into_iter().flatten().flatten();
-            let projects = beside.map(|entry| entry.path());
-            read.files
-                .extend(projects.filter(|path| has_extension(path, "prjpcb")));
+        let beside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let projects = beside.map(|entry| entry.path());
+        read.files
+            .extend(projects.filter(|path| has_extension(path, "prjpcb")));
+        #[cfg(feature = "tscircuit")]
+        let links = kicad || format == board_model::InputFormat::name(&tscircuit_json::CircuitJson);
+        #[cfg(not(feature = "tscircuit"))]
+        let links = kicad;
+        if links {
+            read.models = folder.canonicalize().ok().map(|f| (f, &input.bytes[..]));
         }
         #[cfg(feature = "tscircuit")]
         if has_extension(&request.input, "tsx") {
@@ -780,6 +794,12 @@ impl ReadFiles {
                     .is_ok_and(|rest| rest.components().count() > 1)
             });
         let held = held
+            || self.models.as_ref().is_some_and(|(folder, board)| {
+                target
+                    .strip_prefix(folder)
+                    .is_ok_and(|rest| names_model(board, rest))
+            });
+        let held = held
             || self.code.as_ref().is_some_and(|root| {
                 target.starts_with(root)
                     && ["ts", "tsx", "js", "jsx"]
@@ -794,6 +814,48 @@ impl ReadFiles {
         }
         Ok(())
     }
+}
+
+/// Whether `board` names the 3D model file at `rest` below its folder, whatever the model's
+/// ending: by its path, or by its name alone where a model is looked for so.
+fn names_model(board: &[u8], rest: &Path) -> bool {
+    if !["step", "stp", "wrl"]
+        .iter()
+        .any(|e| has_extension(rest, e))
+    {
+        return false;
+    }
+    let stem = rest.with_extension("");
+    let mut parts: Vec<_> = stem.iter().map(|p| p.to_string_lossy()).collect();
+    let searched = parts.len() == 1
+        || (parts.len() == 2
+            && parts
+                .first()
+                .is_some_and(|p| p.eq_ignore_ascii_case("models")));
+    if searched {
+        parts = parts.split_off(parts.len().saturating_sub(1));
+    }
+    let named = format!("{}.", parts.join("/"));
+    // The name starts after a quote, a separator, or the colon of a link.
+    board
+        .windows(named.len().saturating_add(1))
+        .any(|found| match found.split_first() {
+            Some((before, found)) => b"\"/\\:".contains(before) && found == named.as_bytes(),
+            None => false,
+        })
+}
+
+/// With `--force`, a project or rules file beside `--out` is replaced only together with its board:
+/// alone, it did not come from a conversion to this file.
+fn check_companion(request: &Request, path: &Path) -> Result<(), String> {
+    if request.force && path.is_file() && std::fs::symlink_metadata(&request.out).is_err() {
+        return Err(format!(
+            "{} is there without {}; move it away or choose another --out file",
+            path.display(),
+            request.out.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Whether the file at `path` starts like one of a Gerber set.
@@ -1314,7 +1376,10 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             continue;
         }
         // A note that lists only the first of what it counts says how many more there are.
-        let mut unlisted = note.omitted_examples;
+        let beyond = note
+            .count
+            .saturating_sub(note.field_paths.len().try_into().unwrap_or(u64::MAX));
+        let mut unlisted = note.omitted_examples.max(beyond);
         // A layer the target's stack lacks is named once, for all the copper on it.
         let on_layer = match note.field_paths.as_slice() {
             [path] if lost && note.count > 1 && !path.contains("/padstack/") => {
@@ -1353,7 +1418,8 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             // A path to a list with nothing in it: the note still says what it says.
             if found.things.is_empty() {
                 // A counted note has one path for each thing it counts.
-                let each = note.count == note.field_paths.len() as u64;
+                // What is past the paths is counted apart, below.
+                let each = note.count >= note.field_paths.len() as u64;
                 group.unnamed(note, if each { 1 } else { note.count });
             }
             for (id, name) in found.things {
@@ -1657,17 +1723,52 @@ mod tests {
         let mut inner = Note::new("target.feature_dropped", Stage::Encode, "x")
             .with_path("/boards/board/layers/In9");
         inner.count = 300;
+        // Nor does such a note have to say how many it does not list.
+        let mut pads = Note::new("target.feature_dropped", Stage::Encode, "x");
+        pads.field_paths = vec![
+            "/boards/board/zones/a".into(),
+            "/boards/board/zones/b".into(),
+        ];
+        pads.count = 7;
         let said = summary(
             &document,
-            &[drawings, inner],
+            &[drawings, inner, pads],
             &request(&["a", "--to", "tscircuit", "--out", "b"]),
         );
-        assert!(said.starts_with("800 things"), "{said}");
+        assert!(said.starts_with("807 things"), "{said}");
+        assert!(said.contains("     7  zones"), "{said}");
         assert!(said.contains("   500  drawings"), "{said}");
         assert!(
             said.contains("   300  objects on layers the target lacks"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn a_model_file_that_the_board_names_is_one_that_is_read() {
+        let board = br#"(model "${KIPRJMOD}/3dmodels/x.wrl") (model "lib:y.step")"#;
+        for read in ["3dmodels/x.step", "y.step", "Models/y.step"] {
+            assert!(names_model(board, Path::new(read)), "{read}");
+        }
+        for other in [
+            "out/3dmodels/x.step",
+            "x.kicad_pcb",
+            "z.step",
+            "3dmodels/y.step",
+        ] {
+            assert!(!names_model(board, Path::new(other)), "{other}");
+        }
+        let dir = std::env::temp_dir().join(format!("dutchman-models-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("3dmodels")).unwrap();
+        let model = dir.join("3dmodels/x.step");
+        std::fs::write(&model, b"mine").unwrap();
+        let read = ReadFiles {
+            models: Some((dir.canonicalize().unwrap(), &board[..])),
+            ..ReadFiles::default()
+        };
+        let checked = read.check(&model);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(checked.is_err());
     }
 
     #[test]

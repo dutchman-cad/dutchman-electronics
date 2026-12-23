@@ -96,7 +96,7 @@ Copper that is not in the file at all is `noted` only where a note says that it 
 (`target.feature_dropped` or `source.unsupported_dropped`). A note that says how a zone or area is
 written, such as "becomes fixed copper shapes", excuses neither a missing piece nor another shape
 of one; a note at the piece itself may excuse its shape. A zone may be several zones in the file
-only as far as a note on its boundary counts them.
+only as far as the notes on its boundary and layers allow.
 
 Where a note says that cut-outs are joined, the outline is still compared: every edge in the file
 is an edge of the document, and every edge of the document that no other cut-out covers is in the
