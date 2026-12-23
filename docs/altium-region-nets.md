@@ -100,6 +100,24 @@ A pour is listed only when all that names it in bytes 5..7 is saved copper regio
 and on its net, each with a corner inside the outline or within 0.001 mm of it. An inner layer is
 not on a face, whatever `LAYER` calls it.
 
+### Arcs in a pour's outline
+
+A corner with `KIND` 1 starts an arc, stored as in the board's own vertex list, which
+`outline-with-arcs` and `outline-with-notch` show: `CX`, `CY`, and `R` in mil, and `SA` and `EA` in
+degrees, counter-clockwise. The arc runs from `SA` to `EA`; its corner is at either end and the
+next corner at the other, which tells the way the outline passes it. No pour of our boards has an
+arc, so for pours this rests on openly licensed boards: each arc ends at its two corners within
+0.001 mm, both ways round occur, some cross 0 degrees, and the saved copper follows the arcs, on
+them or at a fixed distance from them. With the arcs as straight edges, or run the other way round,
+saved copper of those boards lies outside its outline.
+
+The arcs stay arcs in the board and in the neutral document. A KiCad file gets the saved copper of
+an Altium pour as shapes, as for a pour with straight edges: the minimum width is not read.
+
+The outline is left out, with the note on curved-edged pours, when an arc does not end at its
+corners, when both its corners are one point (a whole circle, which no board shows), or when a
+corner has another `KIND`.
+
 The thermal relief and the clearance come from the [design rules](altium-design-rules.md). For
 the relief we take the `PolygonConnect` rule that is on, is for every object, and comes before
 every other one that is on (the lowest `PRIORITY`, as `plane-polygon-connect` shows). A rule for
@@ -113,7 +131,7 @@ every object. `CONNECTSTYLE` is
 
 | Setting | Where the file holds it | Read | Neutral zone | KiCad zone |
 |---|---|---|---|---|
-| Outline, layer, net | The polygon record | Yes, for solid pours with straight edges | `boundary`, `layers`, `net` | Written |
+| Outline, layer, net | The polygon record | Yes, for solid pours with edges that are lines or arcs | `boundary`, `layers`, `net` | Written |
 | Clearance | `Clearance` rule, `GAP` | Yes, when it is the only rule of its kind | `clearance` | `connect_pads` `clearance` |
 | Pad connection | `PolygonConnect` rule, `CONNECTSTYLE` | Yes: `Relief`, `Direct`, and `NoConnect` | `thermal.mode` | `connect_pads`, plain, `yes`, or `no` |
 | Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
@@ -141,7 +159,8 @@ These fields stay unread, and each needs a test board:
 
 | Field or case | Board that would show it |
 |---|---|
-| A curved edge of a pour | One pour with a rounded corner of a stated radius and a half-circle edge |
+| Arcs in a pour of our own | One pour with a rounded corner of a stated radius, a concave corner, and a half-circle edge |
+| A pour that is a whole circle | One round pour of a stated center and radius |
 | The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
 | Minimum width | Two copies of one pour that differ only in the neck width |
 | Island removal and the smallest island | Two files that differ only in "remove dead copper", and two that differ only in the area limit |

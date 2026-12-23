@@ -210,7 +210,7 @@ fn a_broken_or_unknown_record_leaves_the_copper_without_a_pour() {
         ("|NET=0", "|NET=7", "partly readable"),
         // The saved copper is on the top.
         ("LAYER=TOP", "LAYER=MID", "partly readable"),
-        // No pour of ours has an edge of another kind.
+        // An arc without a radius.
         ("KIND1=0", "KIND1=1", "curved-edged"),
     ] {
         let out = changed(old, new);
@@ -218,6 +218,67 @@ fn a_broken_or_unknown_record_leaves_the_copper_without_a_pour() {
         assert_eq!(out.board.copper.len(), copper, "{new}");
         assert!(says(&out, words), "{new}: {:?}", out.board.pour_notes);
     }
+}
+
+#[test]
+fn a_pour_with_an_arc_keeps_it() {
+    // README.txt, pour-modes: Solid is x 2 to 12, y 10 to 20. Its record is the last one; make its
+    // lower edge an arc of radius 5 mm that bulges out, so the saved copper stays inside.
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes("pour-modes.PcbDoc"))).unwrap();
+    let mut stream = file.open_stream("/Polygons6/Data").unwrap();
+    let mut data = Vec::new();
+    stream.read_to_end(&mut data).unwrap();
+    let mut at = 0;
+    let mut last = 0;
+    while at < data.len() {
+        last = at;
+        at += 4 + u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    }
+    let text = String::from_utf8_lossy(&data[last + 4..]).into_owned();
+    let changed: Vec<String> = text
+        .split('|')
+        .map(|field| match field.split_once('=') {
+            Some(("KIND0", _)) => "KIND0=1".into(),
+            Some(("CX0", _)) => "CX0=275.59055mil".into(),
+            Some(("CY0", _)) => "CY0=393.7008mil".into(),
+            Some(("R0", _)) => "R0=196.85035mil".into(),
+            Some(("SA0", _)) => "SA0=180".into(),
+            Some(("EA0", _)) => "EA0=360".into(),
+            _ => field.into(),
+        })
+        .collect();
+    let changed = changed.join("|").into_bytes();
+    data.truncate(last);
+    data.extend(u32::try_from(changed.len()).unwrap().to_le_bytes());
+    data.extend(changed);
+    drop(stream);
+    let mut stream = file.create_stream("/Polygons6/Data").unwrap();
+    stream.write_all(&data).unwrap();
+    drop(stream);
+    file.flush().unwrap();
+    let out = Altium.read(&file.into_inner().into_inner()).unwrap();
+
+    let [pour] = out.board.pours.as_slice() else {
+        panic!("{:?}", out.board.pour_notes);
+    };
+    assert_eq!(pour.outline.segments.len(), 4);
+    let arcs: Vec<_> = pour
+        .outline
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            Segment::Arc { center, radius, .. } => Some((*center, *radius, s.sweep_deg())),
+            Segment::Line { .. } => None,
+        })
+        .collect();
+    let [(center, radius, sweep)] = arcs.as_slice() else {
+        panic!("{:?}", pour.outline);
+    };
+    assert!((center.x - 7.0).abs() <= TOLERANCE && (center.y - 10.0).abs() <= TOLERANCE);
+    assert!((radius - 5.0).abs() <= TOLERANCE);
+    assert_eq!(*sweep, Some(180.0));
+    assert_fill(&out, pour);
+    assert!(!says(&out, "curved-edged"));
 }
 
 #[test]

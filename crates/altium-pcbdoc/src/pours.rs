@@ -11,6 +11,15 @@
 //! - `KIND0`, `VX0`, `VY0`, and so on: the corners, in mil, with the first one repeated at the
 //!   end. `one-pour` has (5, 5), (45, 5), (45, 25), and (5, 25) mm. Every edge of our pours is
 //!   straight, with `KIND` 0.
+//! - `KIND` 1 is an arc, with `CX`, `CY`, `R`, `SA`, and `EA` as in the board's own vertex list
+//!   (see `board.rs`, shown by `outline-with-arcs` and `outline-with-notch`): the arc runs
+//!   counter-clockwise from `SA` to `EA` degrees, and its corner lies at either end, the next
+//!   corner at the other. No pour of ours has one. On openly licensed boards, every arc of a pour
+//!   has its two corners at its two ends, both ways round occur, some cross 0 degrees, and the
+//!   saved copper follows the arcs, some at a fixed distance from them; read with its straight
+//!   edges alone or with an arc run the other way round, such an outline leaves saved copper
+//!   outside. No board shows a whole circle, so an arc whose two corners are one point is not
+//!   read.
 //! - `LAYER=TOP` or `BOTTOM` (`one-pour`, `small-board`).
 //! - `NET`, an index into `/Nets6/Data` (see `docs/altium-region-nets.md`).
 //!
@@ -29,7 +38,7 @@ use board_model::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::board::{Properties, REGION_RECORD};
+use crate::board::{vertex_contour, Properties, REGION_RECORD};
 use crate::components::text_records;
 use crate::copper::{polygon_net, read_u16, records, CopperLayers};
 
@@ -39,7 +48,7 @@ const ARC_RECORD: u8 = 0x01;
 const FILL_RECORD: u8 = 0x06;
 /// Where a record's body holds the index of its pour.
 const POLYGON_INDEX_AT: usize = 5;
-/// The most corners of one pour outline.
+/// The most corners of one pour outline, the repeated last one included.
 const MAX_CORNERS: usize = 100_000;
 /// The most edge tests spent placing saved copper in outlines, for all pours together.
 const MAX_EDGE_TESTS: usize = 50_000_000;
@@ -159,8 +168,8 @@ pub(crate) fn read(
             if record.get("HATCHSTYLE").map(str::trim) != Some("Solid") {
                 break 'pour Left::Hatched;
             }
-            let corners = match corners(record) {
-                Ok(corners) => corners,
+            let outline = match designed_outline(record) {
+                Ok(outline) => outline,
                 Err(why) => break 'pour why,
             };
             let Some(index) = index else {
@@ -179,11 +188,11 @@ pub(crate) fn read(
             let Some(layer) = layer_of(record, items, copper, &net, layers) else {
                 break 'pour Left::NotWhole;
             };
-            if !inside(&corners, items, copper, &mut tests) {
+            if !inside(&edges(&outline), items, copper, &mut tests) {
                 break 'pour Left::NotWhole;
             }
             found.pours.push(Pour {
-                outline: outline(&corners),
+                outline,
                 layers: BTreeSet::from([layer]),
                 net,
                 fill: PourFill::Solid,
@@ -292,9 +301,11 @@ fn thermal_of(rule: &DesignRule) -> Option<PourThermal> {
     }
 }
 
-/// The corners of a pour's outline, without the repeated last one.
-fn corners(record: &Properties) -> Result<Vec<Point>, Left> {
+/// The outline of a pour, from its vertex list, whose last corner repeats the first.
+fn designed_outline(record: &Properties) -> Result<Contour, Left> {
     let mut corners = Vec::new();
+    let mut arcs = false;
+    let mut last_kind = "";
     for i in 0..=MAX_CORNERS {
         let Some(kind) = record.get(&format!("KIND{i}")) else {
             break;
@@ -302,9 +313,12 @@ fn corners(record: &Properties) -> Result<Vec<Point>, Left> {
         if i == MAX_CORNERS {
             return Err(Left::NotWhole);
         }
-        // Another kind of edge is not a straight one. No pour of ours has one.
-        if kind.trim() != "0" {
-            return Err(Left::Curved);
+        last_kind = kind.trim();
+        match last_kind {
+            "0" => {}
+            "1" => arcs = true,
+            // We know no other kind of edge.
+            _ => return Err(Left::Curved),
         }
         let at = |key: String| record.length_mm(&key).ok().flatten();
         match (at(format!("VX{i}")), at(format!("VY{i}"))) {
@@ -312,25 +326,161 @@ fn corners(record: &Properties) -> Result<Vec<Point>, Left> {
             _ => return Err(Left::NotWhole),
         }
     }
-    let same = |a: &Point, b: &Point| (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6;
     let first = *corners.first().ok_or(Left::NotWhole)?;
     let last = corners.pop().ok_or(Left::NotWhole)?;
-    corners.dedup_by(|a, b| same(a, b));
-    if !same(&first, &last) || corners.len() < 3 {
+    if !same(first, last) {
         return Err(Left::NotWhole);
     }
-    Ok(corners)
-}
-
-fn outline(corners: &[Point]) -> Contour {
+    if arcs {
+        // The repeated corner starts no edge, so it has no arc.
+        if last_kind != "0" {
+            return Err(Left::Curved);
+        }
+        return curved_outline(record);
+    }
+    corners.dedup_by(|a, b| same(*a, *b));
+    if corners.len() < 3 {
+        return Err(Left::NotWhole);
+    }
     let ends = corners.iter().skip(1).chain(corners.first());
-    Contour {
+    Ok(Contour {
         segments: corners
             .iter()
             .zip(ends)
             .map(|(&from, &to)| Segment::Line { from, to })
             .collect(),
+    })
+}
+
+/// An outline with arcs, read like the board's own shape, so it runs counter-clockwise. An arc
+/// that does not end at its two corners, or whose corners are one point, leaves the whole outline
+/// unread.
+fn curved_outline(record: &Properties) -> Result<Contour, Left> {
+    let mut doubts = Vec::new();
+    let mut outline =
+        vertex_contour(record, "a pour outline", &mut doubts).map_err(|_| Left::NotWhole)?;
+    let unsure = outline.segments.iter().any(|segment| {
+        let (from, to) = ends(segment);
+        matches!(segment, Segment::Arc { .. }) && (from.x - to.x).hypot(from.y - to.y) <= TOLERANCE
+    });
+    if !doubts.is_empty() || unsure {
+        return Err(Left::Curved);
     }
+    outline.segments.retain(|segment| match *segment {
+        Segment::Line { from, to } => !same(from, to),
+        Segment::Arc { .. } => true,
+    });
+    Ok(outline)
+}
+
+fn same(a: Point, b: Point) -> bool {
+    (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6
+}
+
+fn on_circle(center: Point, radius: f64, deg: f64) -> Point {
+    let (sin, cos) = deg.to_radians().sin_cos();
+    Point {
+        x: center.x + radius * cos,
+        y: center.y + radius * sin,
+    }
+}
+
+/// Where a segment starts and where it ends.
+fn ends(segment: &Segment) -> (Point, Point) {
+    match *segment {
+        Segment::Line { from, to } => (from, to),
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            ..
+        } => (
+            on_circle(center, radius, start_deg),
+            on_circle(center, radius, end_deg),
+        ),
+    }
+}
+
+/// A piece of an outline as the inside test takes it: one that only rises or only falls.
+#[derive(Clone, Copy, Debug)]
+enum Edge {
+    Line(Point, Point),
+    Arc {
+        center: Point,
+        radius: f64,
+        /// The piece runs `sweep` degrees counter-clockwise from `start`.
+        start: f64,
+        sweep: f64,
+        ends: [Point; 2],
+        /// 1 right of the center, -1 left of it.
+        side: f64,
+    },
+}
+
+/// The outline as a closed run of [`Edge`]s, its arcs kept as arcs, so that nothing is lost to
+/// chords. Segments that do not quite meet are joined with a line.
+fn edges(outline: &Contour) -> Vec<Edge> {
+    let mut edges = Vec::with_capacity(outline.segments.len());
+    let mut first = None;
+    let mut last: Option<Point> = None;
+    for segment in &outline.segments {
+        let (from, to) = ends(segment);
+        if let Some(last) = last.filter(|&last| last != from) {
+            edges.push(Edge::Line(last, from));
+        }
+        first.get_or_insert(from);
+        last = Some(to);
+        let Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            clockwise,
+        } = *segment
+        else {
+            edges.push(Edge::Line(from, to));
+            continue;
+        };
+        let span = segment.sweep_deg().unwrap_or(0.0).abs();
+        let (low, low_point, high_point) = if clockwise {
+            (end_deg, to, from)
+        } else {
+            (start_deg, from, to)
+        };
+        // Cut at the top and the bottom of the circle, where the way up turns.
+        let mut cuts = [(90.0, radius), (270.0, -radius)].map(|(deg, rise)| {
+            let point = Point {
+                x: center.x,
+                y: center.y + rise,
+            };
+            ((deg - low).rem_euclid(360.0), point)
+        });
+        cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut at = (0.0, low_point);
+        for next in cuts
+            .into_iter()
+            .filter(|cut| cut.0 > 0.0 && cut.0 < span)
+            .chain([(span, high_point)])
+        {
+            let middle = (low + (at.0 + next.0) / 2.0).to_radians().cos();
+            edges.push(Edge::Arc {
+                center,
+                radius,
+                start: low + at.0,
+                sweep: next.0 - at.0,
+                ends: [at.1, next.1],
+                side: if middle < 0.0 { -1.0 } else { 1.0 },
+            });
+            at = next;
+        }
+    }
+    if let (Some(first), Some(last)) = (first, last) {
+        if first != last {
+            edges.push(Edge::Line(last, first));
+        }
+    }
+    edges
 }
 
 /// The one layer of the saved copper, when every piece is a region on it and on the pour's net,
@@ -366,53 +516,65 @@ fn layer_of(
 
 /// Whether every saved piece has a corner inside the outline or on it, so that it is the fill of
 /// this outline.
-fn inside(corners: &[Point], items: &[usize], copper: &[CopperItem], tests: &mut usize) -> bool {
+fn inside(edges: &[Edge], items: &[usize], copper: &[CopperItem], tests: &mut usize) -> bool {
     items.iter().all(|&item| {
         let Some(CopperItem::Region { contour, .. }) = copper.get(item) else {
             return false;
         };
         contour.segments.iter().any(|segment| {
-            let at = match *segment {
-                Segment::Line { from, .. } => from,
-                Segment::Arc {
-                    center,
-                    radius,
-                    start_deg,
-                    ..
-                } => {
-                    let (sin, cos) = start_deg.to_radians().sin_cos();
-                    Point {
-                        x: center.x + radius * cos,
-                        y: center.y + radius * sin,
-                    }
-                }
-            };
-            let Some(rest) = tests.checked_sub(corners.len()) else {
+            let Some(rest) = tests.checked_sub(edges.len()) else {
                 return false;
             };
             *tests = rest;
-            touches(corners, at)
+            touches(edges, ends(segment).0)
         })
     })
 }
 
-/// Whether `p` is inside the closed polygon `corners` (even-odd rule) or on its edge.
-fn touches(corners: &[Point], p: Point) -> bool {
+/// Whether `p` is inside the closed outline `edges` (even-odd rule) or on its edge.
+fn touches(edges: &[Edge], p: Point) -> bool {
     let mut inside = false;
-    let ends = corners.iter().skip(1).chain(corners.first());
-    for (a, b) in corners.iter().zip(ends) {
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let square = dx * dx + dy * dy;
-        let t = if square > 0.0 {
-            (((p.x - a.x) * dx + (p.y - a.y) * dy) / square).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        if (a.x + t * dx - p.x).hypot(a.y + t * dy - p.y) <= TOLERANCE {
-            return true;
-        }
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / dy * dx {
-            inside = !inside;
+    for edge in edges {
+        match *edge {
+            Edge::Line(a, b) => {
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let square = dx * dx + dy * dy;
+                let t = if square > 0.0 {
+                    (((p.x - a.x) * dx + (p.y - a.y) * dy) / square).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if (a.x + t * dx - p.x).hypot(a.y + t * dy - p.y) <= TOLERANCE {
+                    return true;
+                }
+                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / dy * dx {
+                    inside = !inside;
+                }
+            }
+            Edge::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+                ends: [a, b],
+                side,
+            } => {
+                let (dx, dy) = (p.x - center.x, p.y - center.y);
+                let turn = (dy.atan2(dx).to_degrees() - start).rem_euclid(360.0);
+                let on_arc = turn <= sweep && (dx.hypot(dy) - radius).abs() <= TOLERANCE;
+                let at_end = [a, b]
+                    .iter()
+                    .any(|end| (end.x - p.x).hypot(end.y - p.y) <= TOLERANCE);
+                if on_arc || at_end {
+                    return true;
+                }
+                if (a.y > p.y) != (b.y > p.y) {
+                    let across = (radius * radius - dy * dy).max(0.0).sqrt();
+                    if p.x < center.x + side * across {
+                        inside = !inside;
+                    }
+                }
+            }
         }
     }
     inside
@@ -464,5 +626,138 @@ mod tests {
         assert!(only_rule(&two, "PolygonConnect").is_none());
         let one = [rule(Some(-1), true)];
         assert!(only_rule(&one, "PolygonConnect").is_some());
+    }
+
+    /// A pour record from its vertices: the kind and corner of each, and for an arc its center,
+    /// radius, and two angles, in mil.
+    fn record(vertices: &[(u8, f64, f64, [f64; 5])]) -> Properties {
+        let mut text = String::new();
+        for (i, (kind, x, y, [cx, cy, r, sa, ea])) in vertices.iter().enumerate() {
+            text.push_str(&format!(
+                "|KIND{i}={kind}|VX{i}={x}mil|VY{i}={y}mil|CX{i}={cx}mil|CY{i}={cy}mil\
+                 |R{i}={r}mil|SA{i}={sa}|EA{i}={ea}"
+            ));
+        }
+        Properties::parse(text.as_bytes())
+    }
+
+    const LINE: [f64; 5] = [0.0; 5];
+
+    /// A 1000 mil square, listed counter-clockwise from its lower left corner, with `arc` in place
+    /// of its right side.
+    fn square(arc: [f64; 5]) -> Properties {
+        record(&[
+            (0, 0.0, 0.0, LINE),
+            (1, 1000.0, 0.0, arc),
+            (0, 1000.0, 1000.0, LINE),
+            (0, 0.0, 1000.0, LINE),
+            (0, 0.0, 0.0, LINE),
+        ])
+    }
+
+    fn mil(x: f64, y: f64) -> Point {
+        Point {
+            x: x * 0.0254,
+            y: y * 0.0254,
+        }
+    }
+
+    fn holds(record: &Properties, x: f64, y: f64) -> bool {
+        touches(&edges(&designed_outline(record).unwrap()), mil(x, y))
+    }
+
+    #[test]
+    fn an_arc_with_its_corner_at_the_start_angle_bulges_out() {
+        // From 270 to 90 degrees, across 0, around (1000, 500).
+        let out = square([1000.0, 500.0, 500.0, 270.0, 90.0]);
+        let outline = designed_outline(&out).unwrap();
+        assert_eq!(outline.segments.len(), 4);
+        assert!(outline.segments.iter().any(|s| matches!(
+            s,
+            Segment::Arc {
+                clockwise: false,
+                ..
+            }
+        ) && s.sweep_deg() == Some(180.0)));
+        assert!(holds(&out, 1400.0, 500.0));
+        assert!(holds(&out, 1500.0, 500.0));
+        assert!(holds(&out, 500.0, 500.0));
+        assert!(!holds(&out, 1501.0, 500.0));
+        assert!(!holds(&out, 1400.0, 50.0));
+        assert!(!holds(&out, -100.0, 500.0));
+    }
+
+    #[test]
+    fn an_arc_with_its_corner_at_the_end_angle_cuts_in() {
+        // The same circle from 90 to 270 degrees, walked from 270 back to 90.
+        let cut = square([1000.0, 500.0, 500.0, 90.0, 270.0]);
+        let outline = designed_outline(&cut).unwrap();
+        assert!(outline.segments.iter().any(|s| matches!(
+            s,
+            Segment::Arc {
+                clockwise: true,
+                ..
+            }
+        ) && s.sweep_deg() == Some(-180.0)));
+        assert!(holds(&cut, 400.0, 500.0));
+        assert!(holds(&cut, 500.0, 500.0));
+        assert!(!holds(&cut, 600.0, 500.0));
+        assert!(holds(&cut, 800.0, 20.0));
+    }
+
+    #[test]
+    fn a_point_beside_the_top_of_an_arc_is_on_one_side_of_it() {
+        // Three quarters of a circle of radius 100 around (1000, 1000), across its top and
+        // bottom, closed by two straight edges through its center.
+        let pie = record(&[
+            (1, 1100.0, 1000.0, [1000.0, 1000.0, 100.0, 0.0, 270.0]),
+            (0, 1000.0, 900.0, LINE),
+            (0, 1000.0, 1000.0, LINE),
+            (0, 1100.0, 1000.0, LINE),
+        ]);
+        for (x, y) in [(1000.0, 1099.0), (901.0, 1000.0), (940.0, 940.0)] {
+            assert!(holds(&pie, x, y), "{x} {y}");
+        }
+        for (x, y) in [
+            (800.0, 1100.0),
+            (800.0, 900.0),
+            (1060.0, 940.0),
+            (1000.0, 1101.0),
+        ] {
+            assert!(!holds(&pie, x, y), "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn an_arc_that_we_cannot_place_leaves_the_outline_unread() {
+        for arc in [
+            // A radius that does not reach the corners, and none at all.
+            [1000.0, 500.0, 400.0, 270.0, 90.0],
+            [1000.0, 500.0, 0.0, 270.0, 90.0],
+            // It ends short of the next corner.
+            [1000.0, 500.0, 500.0, 270.0, 80.0],
+        ] {
+            assert_eq!(designed_outline(&square(arc)), Err(Left::Curved), "{arc:?}");
+        }
+        // A whole circle, as one corner and its repeat: no board shows how Altium writes one.
+        for (sa, ea) in [(0.0, 360.0), (0.0, 0.0)] {
+            let circle = record(&[
+                (1, 1100.0, 1000.0, [1000.0, 1000.0, 100.0, sa, ea]),
+                (0, 1100.0, 1000.0, LINE),
+            ]);
+            assert_eq!(designed_outline(&circle), Err(Left::Curved));
+        }
+        let kind = record(&[
+            (7, 0.0, 0.0, LINE),
+            (0, 1.0, 0.0, LINE),
+            (0, 0.0, 0.0, LINE),
+        ]);
+        assert_eq!(designed_outline(&kind), Err(Left::Curved));
+    }
+
+    #[test]
+    fn an_outline_with_too_many_corners_is_not_read() {
+        let vertices = vec![(1, 0.0, 0.0, [1.0, 0.0, 1.0, 180.0, 0.0]); MAX_CORNERS + 1];
+        assert_eq!(designed_outline(&record(&vertices)), Err(Left::NotWhole));
     }
 }
