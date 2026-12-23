@@ -271,15 +271,12 @@ fn upright_angle(angle: f64) -> f64 {
 /// version, for a track or via without the token, or for a shape drawn in a footprint.
 const STATED_NETS_VERSION: &str = "20260206";
 
-/// The most corners that widening the old zone fills of one board may make.
-const MAX_GROWN_CORNERS: usize = 10_000_000;
-
 struct Reader {
     step: bool,
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
-    /// What is left of [`MAX_GROWN_CORNERS`].
-    grow_budget: usize,
+    /// What is left for widening the zone fills of an old board.
+    widening: crate::kicad5::Widening,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -2287,13 +2284,10 @@ impl Reader {
             .child("min_thickness")
             .and_then(|t| t.num(0))
             .map(|t| t / 2.0);
-        let corners = piece.holes.iter().fold(piece.outer.segments.len(), |n, h| {
-            n.saturating_add(h.segments.len())
-        });
         let grown = half.filter(|_| !whole).and_then(|half| {
-            let made = crate::kicad5::grown_corners(corners, half)?;
-            self.grow_budget = self.grow_budget.checked_sub(made)?;
-            crate::kicad5::grow(&piece.outer, &piece.holes, half)
+            self.widening
+                .allows(&piece.outer, &piece.holes, half)
+                .then(|| crate::kicad5::grow(&piece.outer, &piece.holes, half))?
         });
         match grown {
             Some(pieces) => pieces,
@@ -4003,7 +3997,7 @@ pub(crate) fn read(
         footprint_pours: 0,
         step,
         old: old.is_some(),
-        grow_budget: MAX_GROWN_CORNERS,
+        widening: Default::default(),
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
