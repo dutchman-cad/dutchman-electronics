@@ -10,6 +10,7 @@
 )]
 #![cfg(all(feature = "kicad", feature = "tscircuit"))]
 use board_model::{Board, Contour, CopperItem, Graphic, Hole, PadShape, Point, Segment, Side};
+use dutchman_board_core::Note;
 use std::path::{Path, PathBuf};
 use tscircuit_json::CircuitJson;
 
@@ -78,6 +79,15 @@ fn ink(board: &Board) -> Ink {
     let (mut strokes, mut areas) = (Vec::new(), Vec::new());
     for graphic in &board.graphics {
         match graphic {
+            Graphic::Line {
+                layer,
+                from,
+                to,
+                width,
+                ..
+            } if from == to => {
+                areas.push((side(*layer), neutral_round_trip::dot(*from, *width)));
+            }
             Graphic::Line {
                 layer,
                 from,
@@ -262,7 +272,11 @@ fn strokes_without_a_length_do_not_stop_a_board() {
             .collect();
         assert!(!places.is_empty());
         for i in places {
-            assert!(trip.is_lost(&format!("/graphics/{i}")), "{target:?}: {i}");
+            let path = format!("/graphics/{i}");
+            assert!(!trip.is_lost(&path), "{target:?}: {i}");
+            let said =
+                |n: &Note| n.code == "target.intent_flattened" && n.field_paths.contains(&path);
+            assert!(trip.notes.iter().any(said), "{target:?}: {i}");
         }
         check_ink(&trip);
 

@@ -143,6 +143,18 @@ fn no_length(s: &b::Segment) -> bool {
         b::Segment::Arc { radius, .. } => radius == 0.0,
     }
 }
+/// The circle that a pen of `width` leaves where it does not move.
+fn dot(center: b::Point, width: f64) -> b::Contour {
+    b::Contour {
+        segments: vec![b::Segment::Arc {
+            center,
+            radius: width / 2.0,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
+    }
+}
 /// Whether contours draw nothing at all, like the outline of a pad with a size of zero.
 fn draw_nothing(contours: &[b::Contour]) -> bool {
     contours.iter().all(|c| c.segments.iter().all(no_length))
@@ -1247,13 +1259,16 @@ fn build(
     limits.check(board.strata.len(), &doc)?;
     stackup::write(board, &mut out, &mut doc)?;
     let mut widened = Vec::new();
+    // The document has no line without a length. KiCad plots one as a dot of its pen, so each
+    // becomes a filled circle of that size.
+    let mut dots = Vec::new();
     for (i, g) in board.graphics.iter().enumerate() {
-        // The document has no line without a length. tscircuit's own glyphs hold some.
-        if matches!(g, b::Graphic::Line { from, to, .. } if from == to) {
+        if matches!(g, b::Graphic::Line { from, to, width, .. } if from == to && !(*width > 0.0)) {
             dropped(
                 &mut doc,
                 &format!("/graphics/{i}"),
-                "A line that ends where it starts is left out.",
+                "A line that ends where it starts and has no width draws nothing, so it is \
+                 omitted.",
             );
             continue;
         }
@@ -1284,6 +1299,17 @@ fn build(
                 Some(*width),
                 owner,
             ),
+            b::Graphic::Line {
+                layer,
+                from,
+                to,
+                width,
+                owner,
+            } if from == to => {
+                dots.push(format!("/graphics/{i}"));
+                let region = region(&dot(*from, *width), &[]);
+                (*layer, n::GraphicGeometry::Area { region }, None, owner)
+            }
             b::Graphic::Line {
                 layer,
                 from,
@@ -1384,11 +1410,14 @@ fn build(
     let mut merged = Vec::new();
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
-        if matches!(item, b::CopperItem::Track { from, to, .. } if from == to) {
+        if matches!(item, b::CopperItem::Track { from, to, width, .. }
+            if from == to && !(*width > 0.0))
+        {
             dropped(
                 &mut doc,
                 &format!("/copper/{i}"),
-                "A track that ends where it starts is left out.",
+                "A track that ends where it starts and has no width makes no copper, so it is \
+                 omitted.",
             );
             continue;
         }
@@ -1404,6 +1433,32 @@ fn build(
         } else {
             no_net.clone()
         };
+        if let b::CopperItem::Track {
+            layer,
+            from,
+            to,
+            width,
+            ..
+        } = item
+        {
+            if from == to {
+                dots.push(format!("/copper/{i}"));
+                out.copper_regions.insert(
+                    id,
+                    n::CopperRegion {
+                        owner: None,
+                        name: None,
+                        attributes: Default::default(),
+                        source_ref: None,
+                        locked: None,
+                        net,
+                        layer: format!("layer-{layer}"),
+                        regions: vec![region(&dot(*from, *width), &[])],
+                    },
+                );
+                continue;
+            }
+        }
         let route = match item {
             b::CopperItem::Track {
                 layer,
@@ -1587,6 +1642,17 @@ fn build(
         }
     }
     zones.finish(&mut out);
+    if !dots.is_empty() {
+        let count = dots.len();
+        let message = format!(
+            "{count} line(s) or track(s) end where they start. The new file holds each as a \
+             filled circle as wide as the line, which is the same dot of ink or copper."
+        );
+        let mut note = Note::new("target.intent_flattened", Stage::Encode, message);
+        note.count = count as u64;
+        note.field_paths = dots;
+        doc.notes.push(note);
+    }
     if !merged.is_empty() {
         let count = merged.len();
         let message = format!(

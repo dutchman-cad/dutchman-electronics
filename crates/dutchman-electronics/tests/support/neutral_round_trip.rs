@@ -477,6 +477,19 @@ fn net_names(node: &kicad_pcb::sexpr::Node, names: &mut BTreeSet<String>) {
 }
 
 /// Removes the first item that matches.
+/// The circle that a pen of `width` leaves where it does not move.
+pub fn dot(center: Point, width: f64) -> Contour {
+    Contour {
+        segments: vec![Segment::Arc {
+            center,
+            radius: width / 2.0,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
+    }
+}
+
 fn take<T>(left: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> bool {
     match left.iter().position(matches) {
         Some(i) => {
@@ -1084,12 +1097,35 @@ impl Trip {
         else {
             return;
         };
-        let found = take(left, |b| {
-            matches!(b, CopperItem::Track { layer: l, from: a, to: z, width: w, net: n }
-                if self.on_layer(*layer, *l)
-                    && ((close(*a, *from) && close(*z, *to)) || (close(*a, *to) && close(*z, *from)))
+        // A track of no length comes back as the filled circle that its pen leaves.
+        let dot = (from == to && *width > 0.0).then(|| dot(*from, *width));
+        let found = take(left, |b| match (&dot, b) {
+            (
+                Some(dot),
+                CopperItem::Region {
+                    layer: l,
+                    contour,
+                    net: n,
+                    ..
+                },
+            ) => self.on_layer(*layer, *l) && same_contour(dot, contour) && n == net,
+            (
+                None,
+                CopperItem::Track {
+                    layer: l,
+                    from: a,
+                    to: z,
+                    width: w,
+                    net: n,
+                },
+            ) => {
+                self.on_layer(*layer, *l)
+                    && ((close(*a, *from) && close(*z, *to))
+                        || (close(*a, *to) && close(*z, *from)))
                     && near(*w, *width)
-                    && n == net)
+                    && n == net
+            }
+            _ => false,
         });
         let path = format!("/boards/board/routes/copper-{i}");
         self.settle(found, self.target_layer(*layer).is_some(), &path, item);
@@ -2445,10 +2481,34 @@ impl Trip {
     }
 
     fn filled_drawings(&self) {
-        fn areas(board: &Board) -> Vec<Filled<'_>> {
+        /// The silkscreen lines of no length, which the document holds as filled circles.
+        fn dots(board: &Board) -> BTreeMap<usize, Contour> {
             let graphics = board.graphics.iter().enumerate();
             graphics
                 .filter_map(|(i, g)| match g {
+                    Graphic::Line {
+                        layer,
+                        from,
+                        to,
+                        width,
+                        ..
+                    } if from == to && *width > 0.0 => (board.layers[*layer].kind
+                        == LayerKind::Silkscreen)
+                        .then(|| (i, dot(*from, *width))),
+                    _ => None,
+                })
+                .collect()
+        }
+        fn areas<'a>(board: &'a Board, dots: &'a BTreeMap<usize, Contour>) -> Vec<Filled<'a>> {
+            let graphics = board.graphics.iter().enumerate();
+            graphics
+                .filter_map(|(i, g)| match g {
+                    Graphic::Line { layer, .. } => dots.get(&i).map(|contour| Filled {
+                        path: format!("/boards/board/graphics/graphic-{i}"),
+                        side: board.layers[*layer].side,
+                        contour,
+                        holes: &[],
+                    }),
                     Graphic::Area {
                         layer,
                         contour,
@@ -2471,7 +2531,9 @@ impl Trip {
                 })
                 .collect()
         }
-        self.filled("a filled drawing", &areas(&self.source), &areas(&self.back));
+        let (from, to) = (dots(&self.source), dots(&self.back));
+        let wanted = areas(&self.source, &from);
+        self.filled("a filled drawing", &wanted, &areas(&self.back, &to));
     }
 
     fn mask_openings(&self) {
@@ -2528,6 +2590,10 @@ impl Trip {
         fn strokes(board: &Board, g: &Graphic) -> Vec<Stroke> {
             let (layer, width, segments) = match g {
                 Graphic::Area { .. } => return Vec::new(),
+                // A line of no length is a filled circle: see `filled_drawings`.
+                Graphic::Line {
+                    from, to, width, ..
+                } if from == to && *width > 0.0 => return Vec::new(),
                 Graphic::Path {
                     layer,
                     contour,
