@@ -322,9 +322,10 @@ pub(super) fn read(
             .near(hit.at, &mut tests)?
             .into_iter()
             .filter(|i| {
-                vias.round
-                    .get(*i)
-                    .is_some_and(|(_, at, _, _)| close(*at, hit.at))
+                // A pad on a layer the drill does not reach is another via's.
+                vias.round.get(*i).is_some_and(|(layer, at, _, _)| {
+                    (hit.span.0..=hit.span.1).contains(layer) && close(*at, hit.at)
+                })
             })
             .collect();
         // The ring of the outermost layer's pad, as the IPC-2581 reader takes the first one.

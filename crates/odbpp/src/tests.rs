@@ -991,3 +991,87 @@ fn a_long_part_name_is_not_copied_without_limit() {
     let why = read_err(&job, &t);
     assert!(why.contains("pins repeat too many bytes"), "{why}");
 }
+
+// ---- Blind vias ------------------------------------------------------------------------------
+
+/// A four-layer job with one via hit at (5, 5) in each of the spans given, and via pads there:
+/// the layer, the symbol, and the net of each.
+fn blind_job(spans: &[(&str, &str)], pads: &[(&str, &str, &str)]) -> (Job, MemTree) {
+    let mut matrix = "STEP {\nCOL=1\nNAME=PCB\n}\n".to_string();
+    let copper = ["F.CU", "IN1.CU", "IN2.CU", "B.CU"];
+    for (i, name) in copper.iter().enumerate() {
+        matrix.push_str(&with_layer(i + 1, "SIGNAL", name, ""));
+    }
+    for (i, (start, end)) in spans.iter().enumerate() {
+        let more = format!("START_NAME={start}\nEND_NAME={end}\n");
+        matrix.push_str(&with_layer(i + 5, "DRILL", &format!("DRILLS{i}"), &more));
+    }
+    let (job, mut t) = tree(&matrix, SQUARE, None);
+    for i in 0..spans.len() {
+        let folder = format!("steps/pcb/layers/drills{i}");
+        t.0.insert(
+            format!("{folder}/tools"),
+            b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.3\nDRILL_SIZE=0.3\n}\n".to_vec(),
+        );
+        t.0.insert(
+            format!("{folder}/features"),
+            b"UNITS=MM\n$0 r300.0\nP 5 5 0 P 0 8 0.0\n".to_vec(),
+        );
+    }
+    let mut nets = "LYR f.cu in1.cu in2.cu b.cu\n".to_string();
+    for (layer, symbol, net) in pads {
+        t.0.insert(
+            format!("steps/pcb/layers/{layer}/features"),
+            format!("UNITS=MM\n$0 {symbol}\n@0 .pad_usage\nP 5 5 0 P 0 8 0.0 ;0=1\n").into_bytes(),
+        );
+        let index = copper.iter().position(|c| c.to_lowercase() == *layer);
+        let index = index.expect("a copper layer");
+        nets.push_str(&format!("NET {net}\nFID C {index} 0\n"));
+    }
+    t.0.insert("steps/pcb/eda/data".into(), nets.into_bytes());
+    (job, t)
+}
+
+/// Each via's ring, net, and layers.
+fn rings(out: &ReadOutcome) -> Vec<(f64, Option<&str>, Option<(usize, usize)>)> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                diameter,
+                net,
+                layers,
+                ..
+            } => Some((*diameter, net.as_deref(), *layers)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_blind_via_takes_the_ring_and_net_of_a_pad_on_its_own_layers() {
+    let spans = [("F.CU", "IN1.CU"), ("IN2.CU", "B.CU")];
+    let pads = [
+        ("f.cu", "r600.0", "OTHER"),
+        ("in1.cu", "r600.0", "OTHER"),
+        ("in2.cu", "r800.0", "SIG"),
+        ("b.cu", "r800.0", "SIG"),
+    ];
+    let (job, t) = blind_job(&spans, &pads);
+    let out = job.read(&t).expect("reads");
+    assert_eq!(
+        rings(&out),
+        [
+            (0.6, Some("OTHER"), Some((0, 1))),
+            (0.8, Some("SIG"), Some((2, 3)))
+        ]
+    );
+    // Without the upper via, its two pads match no drill hit, and that is said.
+    let (job, t) = blind_job(&spans[1..], &pads);
+    let out = job.read(&t).expect("reads");
+    assert_eq!(rings(&out), [(0.8, Some("SIG"), Some((2, 3)))]);
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .contains("2 via pad(s) on copper layers match no via drill hit")));
+}
