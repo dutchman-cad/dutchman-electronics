@@ -1307,6 +1307,12 @@ pub struct ZoneSettings {
     pub pours: std::collections::BTreeMap<usize, PourSettings>,
     /// Pads with zone settings of their own, by index into [`Board::copper`].
     pub pads: std::collections::BTreeMap<usize, PadZone>,
+    /// The messages of the read's notes about zones without copper that hold only for an output
+    /// that keeps no zones. See [`ReadOutcome::keep_zone_notes`].
+    pub unfilled_read_notes: std::collections::BTreeSet<String>,
+    /// The messages of the [`Board::pour_notes`] about zones without copper, which hold only for
+    /// an output that keeps zones.
+    pub unfilled_kept_notes: std::collections::BTreeSet<String>,
 }
 
 /// More of one pour's settings.
@@ -1638,6 +1644,21 @@ pub struct ReadOutcome {
 }
 
 impl ReadOutcome {
+    /// Leaves one note about each zone without copper: for an output that keeps zones
+    /// (`kept`), the one that says to fill it; for any other, the one that says its copper is
+    /// left out.
+    pub fn keep_zone_notes(&mut self, kept: bool) {
+        let zones = &self.board.zone_settings;
+        if kept {
+            self.notes
+                .retain(|n| !zones.unfilled_read_notes.contains(&n.message));
+        } else {
+            self.board
+                .pour_notes
+                .retain(|n| !zones.unfilled_kept_notes.contains(&n.message));
+        }
+    }
+
     /// The embedded font file for a text's font, if the board has it.
     pub fn font(&self, font: &TextFont) -> Option<&EmbeddedFont> {
         self.fonts.iter().find(|f| f.serves(font))

@@ -446,11 +446,25 @@
     "notes": [],
     "shorts": []
   },
+  "k10-zone-drawn.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-zone-settings.kicad_pcb": {
     "complete": true,
     "isolated": {
       "A": 2,
       "GND": 4
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zone-unfilled.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1
     },
     "notes": [],
     "shorts": []

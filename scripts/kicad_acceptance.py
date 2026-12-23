@@ -494,6 +494,39 @@ def zone_fills(board):
     return found
 
 
+def zone_key(zone):
+    """What tells a zone apart after KiCad saved the board: net, layers, priority, and outline."""
+    net = children(zone, 'net')
+    points = sorted((round(x, 4), round(y, 4))
+                    for polygon in children(zone, 'polygon')
+                    for pts in children(polygon, 'pts')
+                    for x, y in (xy(point) for point in pts[1:] if point[0] == 'xy'))
+    layers = tuple(layer[1:] for name in ('layer', 'layers') for layer in children(zone, name))
+    return (net[0][-1] if net else '', str(layers), float(value(zone, 'priority', 0)),
+            tuple(points))
+
+
+def never_filled(board):
+    """The `zone_key` of each copper zone that the file holds without a fill, and does not call
+    filled. KiCad fills such a zone for the first time when it fills the board again."""
+    return {zone_key(zone) for zone in children(board, 'zone')
+            if not children(zone, 'keepout') and not children(zone, 'filled_polygon')
+            and not any('yes' in fill[1:] for fill in children(zone, 'fill'))}
+
+
+def without_zones(board, keys):
+    """The board without the zones of these keys."""
+    return [item for item in board
+            if not (isinstance(item, list) and item[:1] == ['zone'] and zone_key(item) in keys)]
+
+
+def unfilled_nets(board):
+    """The names of the nets of the zones that the document holds without a fill."""
+    return {board['nets'][zone['net']['id']]['net_name']
+            for zone in board.get('zones', {}).values()
+            if 'fill' not in zone and (zone.get('net') or {}).get('state') == 'net'}
+
+
 # --- Tracks, vias, and pads in a board file -----------------------------------------------------
 
 def value(node, name, default=None):
@@ -3418,8 +3451,11 @@ def compare_refill(written, refilled, probe=None):
     than a zone's minimum width, and cuts round clearances as chords. `probe` gives the board
     filled again with both set to `PROBE`, and is asked only when something differs. The
     difference then needs a fill that adds no copper, and a probe that has the saved area.
-    Connections are a column of their own, which this does not change."""
-    saved, filled = fills_by_net(written), fills_by_net(refilled)
+    Connections are a column of their own, which this does not change.
+
+    A zone saved without a fill has no saved area, so what KiCad fills there is left out."""
+    never = never_filled(written)
+    saved, filled = fills_by_net(written), fills_by_net(without_zones(refilled, never))
     cell = Cell(len(saved))
     probed = None
     for (layer, net), outlines in sorted(saved.items()):
@@ -3439,7 +3475,7 @@ def compare_refill(written, refilled, probe=None):
             cell.wrong.append(text)
             continue
         if probed is None:
-            probed = fills_by_net(probe())
+            probed = fills_by_net(without_zones(probe(), never))
         fine = probed.get((layer, net), [])
         if (sum(len(o.chords) for o in fine) <= MOST_FILL_EDGES
                 and abs(union_of(fine)[0] - area) <= allowed):
@@ -3817,9 +3853,10 @@ def parse_count(text):
     raise ParseError('KiCad printed no count of its connections')
 
 
-def compare_connections(wanted, written, refilled, lone=None, notes=()):
+def compare_connections(wanted, written, refilled, lone=None, notes=(), unfilled=()):
     """The open connections of each net: in the source, in the board as written, and after KiCad
-    filled its zones again. No loss note explains a difference. `lone` counts, by net, the open
+    filled its zones again. No loss note explains a difference. A net of `unfilled` has a zone
+    without a fill in the source too, so filling may close connections of it, and never open one. `lone` counts, by net, the open
     connections to filled shapes that touch no pad, via, or track: a note of the writer must say
     each one."""
     cell = Cell(len(wanted))
@@ -3833,7 +3870,10 @@ def compare_connections(wanted, written, refilled, lone=None, notes=()):
         got, after = (counted['nets'].get(name, 0) for counted in (written, refilled))
         if got != want:
             cell.wrong.append(f'net {name}: {got} open in KiCad, {want} in the source')
-        if after != want and after != got:
+        if name in unfilled and got == want and after < want:
+            cell.noted.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
+                              'source, which has a zone of this net that was never filled')
+        elif after != want and after != got:
             cell.wrong.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
                               'source')
     lone, said = lone or {}, lone_notes(notes)
@@ -4735,7 +4775,8 @@ def check_board(kicad, name, source, work):
         fills = zone_fills(written)
         wanted = source_connections(board_id, board, fills, apart=apart())
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
-                                   source_lone(board_id, board, fills), notes['kicad'])
+                                   source_lone(board_id, board, fills), notes['kicad'],
+                                   unfilled_nets(board))
 
     def shorts():
         output = as_saved.parent / 'drc.json'

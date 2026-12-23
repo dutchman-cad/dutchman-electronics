@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Made with KiCad 10.0.9 by fixtures/kicad/build_k10_zone_unfilled.py, which fills every zone but those
+whose name starts with "never". Coordinates are millimeters from the board's top left corner at page
+(100, 100), with Y down as KiCad shows it. The board is 60 x 40 mm with 2 copper layers and nets GND and A.
+
+Zones, each with clearance 0.3 and minimum width 0.2, as rectangles from one corner to the other:
+
+- "never": net GND, F.Cu, (5, 5) to (25, 15), never filled. 2 x 2 pads P1 at (8, 10) and P2 at (22, 10),
+  net GND, F.Cu, lie inside it.
+- "noroom": net GND, F.Cu, (32, 7) to (38, 13), filled and left empty: the 10 x 10 pad P3 at (35, 10),
+  net A, F.Cu, covers it.
+- "partly": net GND, F.Cu and B.Cu, (5, 22) to (25, 32), filled. The 24 x 14 pad P4 at (15, 27), net A,
+  B.Cu, covers it there, so only F.Cu has copper: 189.484 mm2. 2 x 2 pads P5 at (8, 27) and P6 at
+  (22, 27), net GND, F.Cu, lie inside it.
+- "filled": net GND, F.Cu, (45, 25) to (55, 35), filled: 99.990 mm2.
+- "never both": net A, F.Cu and B.Cu, (45, 5) to (55, 15), never filled.
+
+KiCad saves a zone it never filled as "(fill (thermal_gap ...", and a zone it filled as
+"(fill yes (thermal_gap ...", also when nothing is left ("noroom").
+
+KiCad counts 3 open connections as saved, and 2 after filling every zone, when the GND copper on F.Cu
+grows from 289.474 to 478.958 mm2 and net A gets 99.990 mm2 on each side.

@@ -260,8 +260,9 @@ fn convert(
     if request.notes {
         check_source(&beside, opened())?;
     }
-    let (format, outcome) =
+    let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // Only the KiCad writer takes model files, so only it gets the ones we make for bodies.
     let read = match request.target {
         Target::Kicad => board_neutral::convert_read_with_bodies,

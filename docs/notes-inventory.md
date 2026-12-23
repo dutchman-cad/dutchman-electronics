@@ -372,9 +372,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:1597` | keep-out zone(s) (they hold no copper) |
 | `crates/kicad-pcb/src/reader.rs:1609` | zone fill(s) without a layer |
 | `crates/kicad-pcb/src/reader.rs:1615` | zone fill(s) on a layer the board does not list |
-| `crates/kicad-pcb/src/reader.rs:1622` | zone fill(s) on layer {layer_name} (only copper zones are read) |
+| `crates/kicad-pcb/src/reader.rs:1622` | zone fill(s) on layer {layer_name} (only copper, mask, and silkscreen zones are read) |
 | `crates/kicad-pcb/src/reader.rs:1639` | zone fill(s) kept as the one contour KiCad wrote, because the fill {why} (their holes are not cut out) |
-| `crates/kicad-pcb/src/reader.rs:1663` | zone(s) with no filled copper in the file (fill them in KiCad and save) |
 | `crates/kicad-pcb/src/reader.rs:1677` | footprint(s) without a readable position |
 | `crates/kicad-pcb/src/reader.rs:1818` | 3D model file(s) named by the board, not stored in it: first {file} |
 | `crates/kicad-pcb/src/reader.rs:1830` | 3D model reference(s) past the 64 read for each footprint |

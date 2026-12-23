@@ -58,7 +58,7 @@ were accepted without a limit.
 | silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts. Texts on copper, mask, and paste layers are kept too (a read for a package or a picture takes paste only when mapped) |
 | targets | `target` `plus` and `x` on silkscreen, paste, mask, and copper layers, as the circle and two lines KiCad plots ([probe](tests/boards/k10-targets.README.txt)). A read for a package leaves them out, as KiCad's STEP export does |
 
-Rule areas are read as keepouts, except in a package read, which notes them. Everything else is a note: zones without a saved fill (a copper zone is still kept, with its settings), unsupported dimension styles, text boxes,
+Rule areas are read as keepouts, except in a package read, which notes them. A filled zone on a mask or silkscreen layer is read as a filled area of that layer (a mask opening on a mask). A copper zone without copper is kept with its settings for a KiCad or neutral output, unfilled, and its note says whether KiCad never filled it (`fill`) or a fill left nothing (`fill yes`, `k10-zone-unfilled`). Everything else is a note: zones without a saved fill on other outputs, unsupported dimension styles, text boxes,
 drawings on layers other than silkscreen, mask, paste, copper, and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
