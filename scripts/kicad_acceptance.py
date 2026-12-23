@@ -16,7 +16,9 @@ Exit code: 0 when KiCad loaded every board (wrong cells are results, not failure
 could not load one, 2 when the check itself broke.
 """
 import argparse
+import collections
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import math
 import os
@@ -1620,6 +1622,9 @@ def neutral_pads(board_id, board):
 IN_PIECES = 'pieces that share their edges'
 
 
+SEPARATE_ZONES = re.compile(r'written as ([0-9]+) separate zones')
+
+
 class Losses:
     """The writer's loss notes, by path.
 
@@ -1630,6 +1635,7 @@ class Losses:
     OWN_FIELDS = frozenset(('anchor', 'ends', 'fitted', 'knockout', 'layer', 'net', 'number',
                             'owner', 'position', 'rotation', 'side', 'size', 'text', 'thickness',
                             'value', 'via_type', 'width'))
+    LEFT_OUT = frozenset(('source.unsupported_dropped', 'target.feature_dropped'))
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
     def __init__(self, notes):
@@ -1643,6 +1649,26 @@ class Losses:
         self.pieces = {path for note in notes if IN_PIECES in note.get('message', '')
                        for path in note['paths']}
         self.bounds = chorded(notes)
+        # How many zones a note says one zone's boundary regions were written as.
+        self.zones = {path: int(found[1]) for note in notes
+                      if (found := SEPARATE_ZONES.search(note.get('message', '')))
+                      for path in note['paths']}
+        # The notes that say something is left out: only they explain a thing that is not there.
+        self.left_out = {path for note in notes if note.get('code') in self.LEFT_OUT
+                         for path in note['paths']}
+
+    def cover_gone(self, path):
+        """Whether a note says that the thing at `path` is left out."""
+        parts = path.split('/')
+        return any('/'.join(parts[:n]) in self.left_out for n in range(5, len(parts) + 1))
+
+    def cover_shape(self, path):
+        """Whether a note explains another shape of the copper at `path`: one that says it is
+        left out, or one at the piece itself or below. A note on a whole zone or area says how
+        it is written, not that its copper may differ."""
+        parts = path.split('/')
+        return self.cover_gone(path) or any(
+            '/'.join(parts[:n]) in self.paths for n in range(6, len(parts) + 1))
 
     def cover(self, path):
         parts = path.split('/')
@@ -1667,6 +1693,10 @@ class Cell:
 
     def differ(self, losses, path, text):
         (self.noted if losses.cover(path) else self.wrong).append(text)
+
+    def gone(self, losses, path, text):
+        """`differ` for a thing that is not in the file at all."""
+        (self.noted if losses.cover_gone(path) else self.wrong).append(text)
 
     def result(self):
         if self.wrong:
@@ -2604,7 +2634,10 @@ def neutral_openings(board_id, board):
             said = pad['openings'].get(layer)
             if said is None:
                 if pad['bare'] and layer.endswith('.Mask'):
-                    holes.append((layer, pad['hole']))
+                    # The opening is at most as large as the hole.
+                    hole = wanted_opening(pad['bore'], pad['place'], 0.0) if pad['bore'] else None
+                    bounds = hole['bounds'] if hole else None
+                    holes.append((layer, pad['hole'], bounds))
                 continue
             face = f'{layer[0]}.Cu'
             used = pad['shapes'].get(face) or next(iter(pad['shapes'].values()), None)
@@ -2736,18 +2769,24 @@ def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
         if near_by:
             near_by[0]['claimed'] = True
             differ(item, 'open, expected covered')
-    for layer, at in holes:
-        near_by = close(layer, at, TOLERANCE)
-        if near_by:
-            near_by[0]['claimed'] = True
+    for layer, at, bounds in holes:
+        for got in close(layer, at, TOLERANCE):
+            slack = CHORD if got['chordal'] else TOLERANCE
+            if bounds is None or all(got['bounds'][i + 2] - got['bounds'][i]
+                                     <= bounds[i + 2] - bounds[i] + slack for i in (0, 1)):
+                got['claimed'] = True
+                break
     def lettering(layer, got):
         """Whether an opening can be a letter: `texts` has for each layer the place and reach
         of its texts, or None where anything may be drawn."""
         if layer not in texts:
             return False
         near_texts = texts[layer] if isinstance(texts, dict) else None
-        return near_texts is None or any(math.dist(mid_of(got['bounds']), at) <= reach
-                                         for at, reach in near_texts)
+        size = max(got['bounds'][i + 2] - got['bounds'][i] for i in (0, 1))
+        # A text's entry may end with the size of its largest letter.
+        return near_texts is None or any(
+            math.dist(mid_of(got['bounds']), at) <= reach and (not limit or size <= limit[0])
+            for at, reach, *limit in near_texts)
 
     for layer, openings in plotted.items():
         for got in openings:
@@ -2972,7 +3011,7 @@ def compare_copper(cell, board_id, board, shapes, losses):
                     and outline_difference(wanted, shape['outline']) is None for shape in matched):
                 continue
             if not options:
-                cell.differ(losses, f'{path}/{i}', f'{label} at {where(*box[:2])} is missing')
+                cell.gone(losses, f'{path}/{i}', f'{label} at {where(*box[:2])} is missing')
                 continue
             other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
             remaining = [other for other in remaining if other is not shape]
@@ -2984,7 +3023,8 @@ def compare_copper(cell, board_id, board, shapes, losses):
                 cell.differ(losses, net_path, f'{label}: net {shape["net"] or "none"}, '
                                                    f'expected {net or "none"}')
             if difference:
-                cell.differ(losses, f'{path}/{i}', f'{label}: {difference}')
+                items = cell.noted if losses.cover_shape(f'{path}/{i}') else cell.wrong
+                items.append(f'{label}: {difference}')
     # Last, so that another area inside a hole of a large one has its own shape already.
     for label, layer, net, path, wanted, bound in cut_up:
         remaining = take_pieces(cell, label, layer, net, path, wanted, bound, remaining, losses)
@@ -3008,7 +3048,7 @@ def take_pieces(cell, label, layer, net, path, wanted, bound, shapes, losses):
             piece = point is None or inside(wanted, point)
         (taken if piece else others).append(shape)
     if not taken:
-        cell.differ(losses, path, f'{label} at {where(left, bottom)} is missing')
+        cell.gone(losses, path, f'{label} at {where(left, bottom)} is missing')
         return others
     limit = AREA_TOLERANCE + (GRID + bound) * wanted.length
     outlines = [shape['outline'] for shape in taken]
@@ -3050,21 +3090,22 @@ def compare_zones(board_id, board, nets, shapes, losses, saved=None):
     zones = board.get('zones', {})
     cell = Cell(len(zones))
     remaining = list(nets)
-    # The nets of zones that a note says were written by their boundary regions: each of those
-    # may be several zones in the file.
-    split = set()
+    # For each net, how many zones more the file may hold, as the notes on zones written by
+    # their boundary regions say.
+    split = collections.Counter()
     for zone_id, zone in zones.items():
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
-        if f'/boards/{board_id}/zones/{zone_id}/boundary' in losses.paths:
-            split.add(name)
+        several = losses.zones.get(f'/boards/{board_id}/zones/{zone_id}/boundary', 1)
+        split[name] += (several - 1) * max(1, len(zone.get('layers', [])))
         if name in remaining:
             remaining.remove(name)
         else:
             cell.differ(losses, f'/boards/{board_id}/zones/{zone_id}',
                         f'zone {zone_id} on {name or "no net"} is missing')
     for name in remaining:
-        items = cell.noted if name in split else cell.wrong
+        items = cell.noted if split[name] > 0 else cell.wrong
+        split[name] -= 1
         items.append(f'a zone on {name or "no net"} is extra')
     left = compare_copper(cell, board_id, board, shapes, losses)
     compare_copper_drawings(cell, board_id, board, saved, left, losses)
@@ -3161,14 +3202,20 @@ def compare_zone_settings(cell, path, label, zone, written, losses):
         return None if found is None else float(found)
 
     thermal = zone.get('thermal') or {}
-    relief = thermal.get('mode') == 'relief'
+    # `yes` joins solid, `no` not at all, and no word by spokes.
+    join = {'solid': 'yes', 'none': 'no', 'relief': ''}.get(thermal.get('mode'))
+    if join is not None:
+        pads = next(iter(children(written, 'connect_pads')), [])
+        said = next((word for word in pads[1:] if isinstance(word, str)), '')
+        if said != join:
+            cell.differ(losses, f'{path}/thermal/mode',
+                        f'{label}: pads join {said or "by spokes"}, expected {thermal["mode"]}')
     for field, wanted, got in (
             ('clearance', zone.get('clearance'), number('connect_pads', 'clearance')),
             ('min_width', zone.get('min_width'), number('min_thickness')),
             ('priority', zone.get('priority') or None, number('priority')),
-            ('thermal/gap', thermal.get('gap') if relief else None,
-             number('fill', 'thermal_gap')),
-            ('thermal/spoke_width', thermal.get('spoke_width') if relief else None,
+            ('thermal/gap', thermal.get('gap'), number('fill', 'thermal_gap')),
+            ('thermal/spoke_width', thermal.get('spoke_width'),
              number('fill', 'thermal_bridge_width'))):
         if wanted is not None and (got is None or not near(wanted, got)):
             cell.differ(losses, f'{path}/{field}', f'{label}: {field} {got}, expected {wanted}')
@@ -3249,6 +3296,29 @@ def edge_outlines(saved):
     return found
 
 
+def open_edges(outlines, tolerance):
+    """The pieces, at most 1 mm long, of a board's outer edge and cut-outs that stay edges when
+    the cut-outs are joined: not inside or on another cut-out, and a cut-out's inside the outer
+    edge. `outlines` holds the outer edge first."""
+    outer, *holes = outlines
+
+    def near_edge(outline, point):
+        return any(segment_distance(point, a, b) <= tolerance for a, b in outline.chords)
+
+    for i, outline in enumerate(outlines):
+        for a, b in outline.chords:
+            steps = max(1, math.ceil(math.dist(a, b)))
+            for k in range(steps):
+                p, q = ((a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps)
+                        for t in (k, k + 1))
+                middle = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+                if i and (near_edge(outer, middle) or not inside(outer, middle)):
+                    continue
+                if not any(near_edge(hole, middle) or inside(hole, middle)
+                           for j, hole in enumerate(holes, 1) if j != i):
+                    yield p, q
+
+
 def compare_outline(board_id, board, saved, losses):
     """The outline of the board and its cut-outs: every point of each edge in the document
     lies on an edge of the file, the other way around too, and the lengths agree."""
@@ -3256,6 +3326,8 @@ def compare_outline(board_id, board, saved, losses):
     edges = edge_outlines(saved)
     got = [chord for outline in edges for chord in outline.chords]
     want, length, merged = [], 0.0, False
+    # Each region's outer edge and cut-outs, and how far chords of a note may lie from arcs.
+    regions, slack = [], 0.0
     for i, region in enumerate(board.get('boundary', [])):
         path = f'/boards/{board_id}/boundary/{i}'
         outline = neutral_outline(region)
@@ -3264,30 +3336,68 @@ def compare_outline(board_id, board, saved, losses):
             cell.differ(losses, path, f'region {i} of the outline is missing')
             continue
         merged = merged or f'{path}/holes' in losses.paths
+        regions.append([neutral_outline({'outer': loop})
+                        for loop in [region['outer'], *region.get('holes', [])]])
+        slack = max(slack, losses.bounds.get(f'{path}/holes', 0.0),
+                    losses.bounds.get(path, 0.0))
         want += outline.chords
         length += outline.length
     if not want:
         cell.wrong += ['an edge that the document does not have'] if got and not cell.noted else []
         return cell
-    # Cut-outs that the writer merged have other edges, and its note says so.
-    found = cell.noted if merged else cell.wrong
-    tolerance = TOLERANCE + CHORD_PAIR
+    tolerance = TOLERANCE + CHORD_PAIR + slack
     for chords, others, word in ((want, got, 'missing'), (got, want, 'extra')):
-        point = off_edges(chords, others, tolerance)
+        if merged and word == 'missing':
+            # Cut-outs that cross each other or the edge lose the pieces inside one another.
+            chords = [piece for outlines in regions for piece in open_edges(outlines, tolerance)]
+        point = chords and off_edges(chords, others, tolerance)
         if point:
-            found.append(f'the edge at {where(*point)} is {word}')
+            cell.wrong.append(f'the edge at {where(*point)} is {word}')
     written = sum(outline.length for outline in edges)
-    if not found and abs(written - length) > TOLERANCE * len(edges) + ROUNDING:
-        found.append(f'edges of {written:.3f} mm, expected {length:.3f} mm')
+    if merged:
+        cell.noted.append('cut-outs are joined')
+    elif not cell.wrong and abs(written - length) > TOLERANCE * len(edges) + ROUNDING:
+        cell.wrong.append(f'edges of {written:.3f} mm, expected {length:.3f} mm')
     return cell
 
 
 # --- Parts ----------------------------------------------------------------------------------
 
-def compare_models(cell, path, source_path, label, part, lines, folder, notes):
+def model_matrix(node):
+    """Where a `model` line puts its file, as the twelve numbers of the document's transform:
+    scaled, turned about X, Y, and Z by the negated `rotate` angles, then moved."""
+    def triple(name, default):
+        found = children(node, name)
+        return [float(v) for v in children(found[0], 'xyz')[0][1:4]] if found else default
+
+    offset, scale = triple('offset', [0.0] * 3), triple('scale', [1.0] * 3)
+    (cx, sx), (cy, sy), (cz, sz) = ((math.cos(a), math.sin(a)) for a in (
+        math.radians(-v) for v in triple('rotate', [0.0] * 3)))
+    turn = ((cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+            (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+            (-sy, cy * sx, cy * cx))
+    return [v for row, move in zip(turn, offset)
+            for v in (*(r * s for r, s in zip(row, scale)), move)]
+
+
+def compare_placed(cell, what, node, model, folder, resources):
+    """One written `model` line against the model of the document that it stands for."""
+    want = (model.get('transform') or {}).get('matrix')
+    if want and not all(near(a, b) for a, b in zip(want, model_matrix(node))):
+        cell.wrong.append(f'{what} stands elsewhere')
+    digest = resources.get(model.get('resource'), {}).get('sha256')
+    file = folder / node[1].removeprefix('${KIPRJMOD}/')
+    if digest and file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+        cell.wrong.append(f'{what}: {file.name!r} holds another model')
+
+
+def compare_models(cell, path, source_path, label, part, lines, folder, notes, placed=None):
     """A part's `model` lines against the models of the source part: each has its STEP file beside
     the board, or a note says why it has none. `notes` are the notes of NAME.notes.json: those
-    of the document name the part as `source_path`, and those of the writer as `path`."""
+    of the document name the part as `source_path`, and those of the writer as `path`.
+    `placed` is the `model` lines themselves, the models of the document's component, and the
+    document's resources: each line must stand where its model does and name its bytes."""
+    written = []
     def noted(stage):
         return {p for note in notes.get(stage, [])
                 if note['code'] in ('target.feature_dropped', 'resource.unresolved')
@@ -3310,9 +3420,15 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
                 cell.noted.append(f'{what} is not written')
             else:
                 expected += 1
+                written.append((document_index, what))
             document_index += 1
     if len(lines) != expected:
         cell.wrong.append(f'{label}: {len(lines)} model lines, expected {expected}')
+    elif placed:
+        nodes, models, resources = placed
+        for node, (index, what) in zip(nodes, written):
+            if index < len(models):
+                compare_placed(cell, what, node, models[index], folder, resources)
     for name in lines:
         if not name.startswith('${KIPRJMOD}/'):
             cell.wrong.append(f'{label}: the model {name!r} is not beside the board')
@@ -3325,7 +3441,8 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
             cell.wrong.append(f'{label}: {file.name!r} is not a STEP file')
 
 
-def compare_parts(board_id, board, saved, losses, source=None, folder=None, notes=None):
+def compare_parts(board_id, board, saved, losses, source=None, folder=None, notes=None,
+                  resources=None):
     """Each part by its designator: place, side, turn, value, footprint name, and whether it is
     fitted. Given the source board, the folder of the written board, and the notes, also its 3D
     models."""
@@ -3338,6 +3455,7 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
             'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
             'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
             'models': [model[1] for model in children(part, 'model')],
+            'model lines': children(part, 'model'),
             'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
     cell = Cell()
     for component_id, component in board.get('components', {}).items():
@@ -3357,7 +3475,8 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
         parts = source['board'].get('components', []) if source else []
         if number and int(number[1]) < len(parts):
             compare_models(cell, path, f'/components/{number[1]}', label,
-                           parts[int(number[1])], read['models'], folder, notes or {})
+                           parts[int(number[1])], read['models'], folder, notes or {},
+                           (read['model lines'], component.get('models', []), resources or {}))
         no_part = component.get('attributes', {}).get('holds') == 'pads_of_no_part'
         if no_part and not read['no part']:
             cell.differ(losses, f'{path}/attributes',
@@ -4788,7 +4907,9 @@ def check_board(kicad, name, source, work):
         texts = {}
         for text in neutral_texts(board_id, board):
             reach = (len(text['text']) + 2) * text['height'] * 1.5
-            texts.setdefault(text['layer'], []).append((text['at'], reach))
+            # A letter is at most twice the text's height; a knockout text is one box.
+            largest = 2 * (reach if text.get('knockout') else text['height'])
+            texts.setdefault(text['layer'], []).append((text['at'], reach, largest))
         if own_items(board, 'texts') or own_items(board, 'graphics'):
             texts.update(dict.fromkeys(layers))
         return compare_openings(items, holes, {layer: plots[layer] for layer in layers},
@@ -4809,7 +4930,8 @@ def check_board(kicad, name, source, work):
         return compare_outline(board_id, board, kept, losses)
 
     def parts():
-        return compare_parts(board_id, board, kept, losses, original, source, notes)
+        return compare_parts(board_id, board, kept, losses, original, source, notes,
+                             document.get('resources', {}))
 
     def refill_finer():
         folder = work / 'probe'
@@ -4879,9 +5001,25 @@ def check_board(kicad, name, source, work):
             cell = compare()
         except KiCadError as error:
             cell = Cell()
-            cell.wrong.append(f'KiCad could not export it: {error}')
+            cell.wrong.append(f'{NO_EXPORT}: {error}')
         cells[column] = cell.result()
     return row
+
+
+def open_board(kicad, pcb, work):
+    """Why KiCad cannot load a written board, or None. For the boards that are only opened."""
+    work.mkdir(parents=True)
+    for ending in ('.kicad_pcb', '.kicad_pro', '.kicad_dru'):
+        beside = pcb.with_suffix(ending)
+        if beside.exists():
+            shutil.copyfile(beside, work / beside.name)
+    report = work / 'drc.json'
+    try:
+        kicad.make(report, 'pcb', 'drc', '--format', 'json', '-o', str(report),
+                   str(work / pcb.name))
+    except KiCadError as error:
+        return str(error).replace(f'{work}/', '')
+    return None
 
 
 # --- Reporting ------------------------------------------------------------------------------
@@ -4914,10 +5052,42 @@ def markdown(report):
     return '\n'.join(lines) + '\n'
 
 
-def exit_code(rows):
+# The columns that must not be wrong on our own test boards.
+JOINED = ('nets', 'pads', 'connections', 'shorts')
+KNOWN = Path(__file__).with_name('kicad-known.json')
+NO_EXPORT = 'KiCad could not export it'
+
+
+def failures(rows, known):
+    """The wrong results that fail the check, and the listed differences that did not happen.
+    `known` lists the expected ones: the board, the column, the difference as the check prints
+    it, and why it is expected. An export that failed is never expected."""
+    listed = {(entry['board'], entry['column'], entry['difference']): False for entry in known}
+    new = []
+    for row in rows:
+        for column, cell in row['cells'].items():
+            for text in cell.get('wrong', []):
+                if column != 'loads' and text.startswith(NO_EXPORT):
+                    new.append(f'{row["board"]}: {column}: {text}')
+                elif column in JOINED:
+                    key = row['board'], column, text
+                    if key in listed:
+                        listed[key] = True
+                    else:
+                        new.append(f'{row["board"]}: {column}: {text}')
+    gone = [f'{board}: {column}: no longer happens: {text}'
+            for (board, column, text), seen in listed.items() if not seen]
+    return new + gone
+
+
+def exit_code(rows, known=None):
+    """2 when the check broke, else 1 when KiCad cannot load a board or, unless `known` is None,
+    for what `failures` finds."""
     if not rows or any('error' in row for row in rows):
         return 2
-    return int(any(row['cells']['loads']['result'] != 'right' for row in rows))
+    if any(row['cells']['loads']['result'] != 'right' for row in rows):
+        return 1
+    return int(known is not None and bool(failures(rows, known)))
 
 
 def main():
@@ -4927,7 +5097,15 @@ def main():
     parser.add_argument('--kicad-cli', default='kicad-cli')
     parser.add_argument('--kicad-python', default=sys.executable)
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
+    parser.add_argument('--known', type=Path, default=KNOWN,
+                        help='the expected differences of our test boards')
+    parser.add_argument('--measure', action='store_true',
+                        help='for boards that are only measured: fail only when KiCad cannot '
+                             'load one or the check breaks')
+    parser.add_argument('--opens', type=Path, action='append', default=[],
+                        help='a folder of written boards that KiCad only has to load')
     args = parser.parse_args()
+    known = None if args.measure else json.loads(args.known.read_text(encoding='utf-8'))
     names = sorted(path.name.removesuffix('.kicad_pcb')
                    for path in args.converted.glob('*.kicad_pcb')
                    # A source board beside its conversion: see `original_refilled`.
@@ -4953,21 +5131,41 @@ def main():
             except Exception as error:  # Report every other board before we fail.
                 return {'board': name, 'cells': {}, 'error': f'{type(error).__name__}: {error}'}
 
+        opened = [(i, pcb) for i, folder in enumerate(args.opens)
+                  for pcb in sorted(folder.glob('*.kicad_pcb'))]
+        # A folder without boards would pass for the wrong reason.
+        empty = [folder for folder in args.opens if not any(folder.glob('*.kicad_pcb'))]
+        if empty:
+            print(f'no boards in {empty[0]}', file=sys.stderr)
+            return 2
+
         with ThreadPoolExecutor(max(1, args.jobs)) as pool:
             rows = list(pool.map(check, names))
+            reasons = pool.map(lambda found: open_board(
+                kicad, found[1], scratch / 'opens' / str(found[0]) / found[1].stem), opened)
+            unloaded = [f'{pcb.parent.name}/{pcb.name}: KiCad could not load the file: {why}'
+                        for (_, pcb), why in zip(opened, reasons) if why]
     report = {'kicad': version.stdout.split()[-1], 'boards': rows}
     (args.out / 'kicad-acceptance.json').write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     text = markdown(report)
     (args.out / 'kicad-acceptance.md').write_text(text, encoding='utf-8')
     print(text)
+    if args.opens:
+        print(f'KiCad loaded {len(opened) - len(unloaded)} of {len(opened)} other boards')
+    for line in unloaded:
+        print(line, file=sys.stderr)
     for row in rows:
         if 'error' in row:
             print(f'{row["board"]}: the check broke: {row["error"]}', file=sys.stderr)
         elif row['cells']['loads']['result'] != 'right':
             print(f'{row["board"]}: KiCad could not load the file: '
                   f'{row["cells"]["loads"]["text"]}', file=sys.stderr)
-    return exit_code(rows)
+    if known is not None:
+        for line in failures([row for row in rows if 'error' not in row], known):
+            print(line, file=sys.stderr)
+    code = exit_code(rows, known)
+    return code if code else int(bool(unloaded))
 
 
 if __name__ == '__main__':

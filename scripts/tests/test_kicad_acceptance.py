@@ -420,9 +420,13 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare(['GND']),
                          'wrong: zone z on sig is missing; a zone on GND is extra')
         # A zone of several boundary regions may be several zones, on its own net only.
-        noted = losses('/boards/b/zones/z/boundary')
+        noted = check.Losses([{
+            'paths': ['/boards/b/zones/z/boundary'],
+            'message': 'The 2 boundary regions of one zone are written as 2 separate zones'}])
         split = lambda nets: check.compare_zones('b', data, nets, [], noted).result()['text']
         self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
+        # As many as the note says, and no more.
+        self.assertTrue(split(['sig', 'sig', 'sig']).startswith('wrong: a zone on sig is extra'))
         self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
         self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
 
@@ -626,8 +630,18 @@ class CompareTests(unittest.TestCase):
     def test_copper_that_a_note_explains_is_not_right(self):
         path = '/boards/b/copper_regions/r'
         for paths in [(path,), (f'{path}/regions/0',)]:
-            self.assertEqual(self.copper(self.HALF, paths=paths)['text'],
+            data = {**board(), 'copper_regions': self.COPPER}
+            found = check.filled_copper(check.parse_board(f'(kicad_pcb {self.HALF})'))
+
+            def judged(code, shapes=found):
+                said = check.Losses([{'code': code, 'paths': list(paths)}])
+                return check.compare_zones('b', data, [], shapes, said).result()['text']
+
+            self.assertEqual(judged('target.feature_dropped'),
                              'noted: copper r on F.Cu at (30, 20) is missing')
+            # A note that says how copper is written explains none that is not there.
+            self.assertEqual(judged('target.intent_flattened'),
+                             'wrong: copper r on F.Cu at (30, 20) is missing')
         # The note on a bridge says that no copper is lost.
         self.assertEqual(self.copper(self.HALF, paths=(f'{path}/regions/0/holes',))['result'],
                          'wrong')
@@ -2164,7 +2178,7 @@ X30.0Y20.0G85X30.0Y22.0
 M30
 '''
 
-    def run_script(self, names, netlist=NETLIST):
+    def run_script(self, names, netlist=NETLIST, options=()):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             program = folder / 'kicad-cli'
@@ -2188,7 +2202,7 @@ M30
                     json.dumps({'document': [], 'kicad': [], 'circuit_json': []}))
             out = folder / 'out'
             argv = [str(SCRIPT), str(boards), str(out), '--kicad-cli', str(program),
-                    '--kicad-python', str(python)]
+                    '--kicad-python', str(python), *options]
             with mock.patch.object(sys, 'argv', argv), \
                     contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -2213,10 +2227,37 @@ M30
         self.assertIn(r'wrong: Failed to load board: a \| reason (exit code 3)', table)
         self.assertIn('wrong: not measured, KiCad could not load the file', table)
 
-    def test_a_wrong_cell_is_a_result(self):
-        code, _, table = self.run_script(['good'], self.NETLIST.replace('317GND', '317SIG'))
-        self.assertEqual(code, 0)
+    def test_a_board_that_is_only_opened_must_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            opens = Path(folder)
+            (opens / 'good.kicad_pcb').write_text('(kicad_pcb)')
+            code = self.run_script(['good'], options=['--opens', folder])[0]
+            self.assertEqual(code, 0)
+            (opens / 'refused.kicad_pcb').write_text('(kicad_pcb)')
+            code = self.run_script(['good'], options=['--opens', folder])[0]
+            self.assertEqual(code, 1)
+
+    def test_a_wrong_net_fails_unless_the_board_is_only_measured(self):
+        netlist = self.NETLIST.replace('317GND', '317SIG')
+        code, report, table = self.run_script(['good'], netlist)
+        self.assertEqual(code, 1)
         self.assertIn('net SIG, expected GND', table)
+        self.assertEqual(self.run_script(['good'], netlist, ['--measure'])[0], 0)
+        # A listed difference is expected, and one that no longer happens fails too.
+        known = [{'board': 'good', 'column': 'nets', 'difference': text, 'reason': 'a test'}
+                 for text in report['boards'][0]['cells']['nets']['wrong']]
+        rows = report['boards']
+        self.assertEqual(check.exit_code(rows, known), 0)
+        stale = [*known, {**known[0], 'board': 'another'}]
+        self.assertEqual(check.exit_code(rows, stale), 1)
+        self.assertIn('no longer happens', check.failures(rows, stale)[0])
+        self.assertEqual(check.exit_code(rows, []), 1)
+
+    def test_an_export_that_fails_is_never_expected(self):
+        cell = {'result': 'wrong', 'wrong': [f'{check.NO_EXPORT}: no plots']}
+        rows = [{'board': 'a', 'cells': {'loads': {'result': 'right'}, 'mask': cell}}]
+        self.assertEqual(check.exit_code(rows, []), 1)
+        self.assertEqual(check.exit_code(rows), 0)
 
     def test_output_we_cannot_read_breaks_the_check(self):
         code, report, table = self.run_script(['good'], 'something else\n')
@@ -2378,6 +2419,99 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(found([drawn], [], 'kicad_document', '/c'), 'wrong')
             # The second model is the document's first when the first is left out.
             self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
+
+
+class SharperTests(unittest.TestCase):
+    """What a note on a whole object, or no comparison at all, once let pass."""
+
+    def outline(self, written):
+        def square(x0, y0, x1, y1):
+            corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+
+        data = {**board(), 'boundary': [{'outer': square(0, 0, 100, 80), 'holes': [
+            square(10, 10, 30, 30), square(20, 20, 40, 40)]}]}
+        text = ' '.join(
+            f'(gr_line (start {a} {-b}) (end {c} {-d}) (layer "Edge.Cuts"))'
+            for loop in written for (a, b), (c, d) in zip(loop, loop[1:] + loop[:1]))
+        noted = check.Losses([{'code': 'target.intent_flattened',
+                               'paths': ['/boards/b/boundary/0/holes']}])
+        return check.compare_outline('b', data, check.parse_board(f'(kicad_pcb {text})'),
+                                     noted).result()
+
+    def test_joined_cut_outs_excuse_no_other_outer_edge(self):
+        outer = [(0, 0), (100, 0), (100, 80), (0, 80)]
+        joined = [(10, 10), (30, 10), (30, 20), (40, 20), (40, 40), (20, 40), (20, 30), (10, 30)]
+        self.assertEqual(self.outline([outer, joined])['result'], 'noted')
+        smaller = [(0, 0), (60, 0), (60, 40), (0, 40)]
+        self.assertEqual(self.outline([smaller, joined])['result'], 'wrong')
+        # Nor a cut-out that is gone.
+        self.assertEqual(self.outline([outer])['result'], 'wrong')
+
+    def test_a_model_stands_and_holds_what_the_document_says(self):
+        step = b'ISO-10303-21;\n'
+        resources = {'m': {'sha256': check.hashlib.sha256(step).hexdigest()}}
+        # A quarter turn about Z, which KiCad writes negated, then a move.
+        model = {'resource': 'm', 'transform': {
+            'matrix': [0, -1, 0, 1, 1, 0, 0, 2, 0, 0, 1, 3]}}
+        part = {'models': [{'source': {'Embedded': {'id': 'a'}}}]}
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / '3dmodels').mkdir()
+
+            def judged(rotate, content=step):
+                (folder / '3dmodels/a.step').write_bytes(content)
+                name = '${KIPRJMOD}/3dmodels/a.step'
+                node = check.parse_board(
+                    f'(kicad_pcb (model "{name}" (offset (xyz 1 2 3)) (scale (xyz 1 1 1)) '
+                    f'(rotate (xyz 0 0 {rotate}))))')[1]
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', part, [name], folder,
+                                     {}, ([node], [model], resources))
+                return cell.result()['text']
+            self.assertEqual(judged(-90), 'right')
+            self.assertIn('stands elsewhere', judged(90))
+            self.assertIn('holds another model', judged(-90, step + b'other'))
+
+    def zone(self, thermal):
+        square = {'outer': [line((0, 0), (4, 0)), line((4, 0), (4, 2)),
+                            line((4, 2), (0, 2)), line((0, 2), (0, 0))]}
+        return {**board(), 'copper_regions': {}, 'zones': {'z': {
+            'net': {'state': 'net', 'id': 'n2'}, 'boundary': [square], 'layers': ['bottom'],
+            'thermal': thermal}}}
+
+    def test_how_pads_join_a_zone(self):
+        def judged(mode, pads):
+            written = check.parse_board(
+                f'(kicad_pcb (zone (net "GND") (layer "B.Cu") (connect_pads {pads}) (fill yes) '
+                '(polygon (pts (xy 0 0) (xy 4 0) (xy 4 -2) (xy 0 -2)))))')
+            data = self.zone({'mode': mode})
+            return check.compare_zones('b', data, ['GND'], [], losses(), written).result()['text']
+        for mode, word in (('solid', 'yes'), ('none', 'no'), ('relief', '')):
+            self.assertEqual(judged(mode, word), 'right')
+        self.assertIn('pads join by spokes, expected solid', judged('solid', ''))
+        self.assertIn('pads join yes, expected relief', judged('relief', 'yes'))
+
+    def test_a_bare_hole_and_a_letter_open_only_so_much(self):
+        def judged(size, holes=(), texts=()):
+            plotted = {'F.Mask': [check.opening_of(self.square(size))]}
+            return check.compare_openings([], list(holes), plotted, check.Cell(), [],
+                                          dict(texts), losses()).result()['result']
+        hole = [('F.Mask', (0.0, 0.0), (-0.5, -0.5, 0.5, 0.5))]
+        self.assertEqual(judged(1.0, hole), 'right')
+        self.assertEqual(judged(20.0, hole), 'wrong')
+        texts = [('F.Mask', [((0.0, 0.0), 10.0, 2.0)])]
+        self.assertEqual(judged(1.0, texts=texts), 'right')
+        self.assertEqual(judged(4.0, texts=texts), 'wrong')
+
+    @staticmethod
+    def square(size):
+        outline = check.Outline()
+        corners = [(-size / 2, -size / 2), (size / 2, -size / 2), (size / 2, size / 2),
+                   (-size / 2, size / 2)]
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            outline.line(a, b)
+        return outline
 
 
 if __name__ == '__main__':

@@ -1389,6 +1389,41 @@ class AreaTests(unittest.TestCase):
         self.assertFalse(check.same_shape(check.circle(3.003, 4.0, 2.0), rings))
 
 
+class SharperTests(unittest.TestCase):
+    """What a note on an object, or no note at all, once let pass."""
+
+    @staticmethod
+    def square(size):
+        return [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size)]
+
+    def test_an_approximation_excuses_no_more_than_its_bound(self):
+        area = {'layer': 'top', 'net': 'GND', 'contours': [self.square(10.0)], 'key': '/a',
+                'known': True}
+        noted = check.Notes([('geometry.approximated', '/a', 0.001)], False)
+        cell = check.compare_areas([area], [], [], [], noted)
+        self.assertIn('100.000 of 100.000 mm2 missing', ' '.join(cell.wrong))
+
+    def test_a_block_is_no_letters(self):
+        text = {'key': '/t', 'layer': 'top', 'at': (0.0, 0.0), 'text': 'HELLO', 'height': 1.0}
+        noted = check.Notes([('target.feature_dropped', '/t')], False)
+
+        def judged(size):
+            block = {'layer': 'top', 'net': None, 'names': [], 'backward': False,
+                     'contours': [self.square(size)]}
+            return check.compare_areas([], [block], [text], [], noted).result()['result']
+        self.assertEqual(judged(1.0), 'noted')
+        self.assertEqual(judged(6.0), 'wrong')
+
+    def test_paste_by_ratio_that_is_not_written_needs_its_note(self):
+        lands = {'/copper/0': {'key': '/copper/0', 'label': 'pad 1', 'ids': {},
+                               'copper': {'top': {'w': 1.0, 'h': 1.0, 'r': 0.0}}}}
+        pastes = check.source_paste({'0': {'Scaled': {'margin': 0, 'ratio': -0.1}}}, {}, lands)
+        silent = check.compare_paste(pastes, [], check.Notes([], False))
+        self.assertIn('paste by ratio is not written', ' '.join(silent.wrong))
+        said = check.Notes([('target.feature_dropped', '/copper/0/paste')], False)
+        self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
+
+
 class HandWrittenTests(unittest.TestCase):
     def test_the_examples_give_their_recorded_numbers(self):
         examples = SCRIPTS.parent / 'board-format/examples/valid'

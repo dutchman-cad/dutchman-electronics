@@ -30,6 +30,7 @@
 //! Everything else in the file (output settings, printer settings) is not read.
 //! Like a board, the bytes are handed in; this never opens a file.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{Note, ReadError, Severity, Variant, VariantValue, MAX_INPUT_BYTES};
@@ -79,8 +80,10 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
         ));
     }
     let mut project = Project::default();
-    // The parameters' names, in lower case.
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    // The parameters' names, in lower case, and the value kept for each.
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
+    // Names whose later, different value is left out.
+    let mut repeated: BTreeSet<String> = BTreeSet::new();
     let mut section = String::new();
     let mut sections = 0usize;
     let mut name: Option<String> = None;
@@ -99,8 +102,15 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
         if is_numbered(section, "Parameter") {
             if let Some(n) = name.take().filter(|n| !n.is_empty()) {
                 let v = value.take().unwrap_or_default();
-                if seen.insert(n.to_ascii_lowercase()) {
-                    project.parameters.push((n, v));
+                match seen.entry(n.to_ascii_lowercase()) {
+                    Entry::Vacant(first) => {
+                        first.insert(v.clone());
+                        project.parameters.push((n, v));
+                    }
+                    Entry::Occupied(kept) if *kept.get() != v => {
+                        repeated.insert(kept.key().clone());
+                    }
+                    Entry::Occupied(_) => {}
                 }
             }
         }
@@ -168,6 +178,22 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
     }
     finish(&section, &mut name, &mut value, &mut keys);
     project.boards = boards;
+    if !repeated.is_empty() {
+        let names: Vec<&str> = repeated
+            .iter()
+            .take(MAX_VARIANT_NOTES)
+            .map(String::as_str)
+            .collect();
+        project.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "a later value was omitted for {} parameter name(s) that the project gives \
+                 twice, and the first is used: {}",
+                repeated.len(),
+                names.join(", ")
+            ),
+        });
+    }
     Ok(project)
 }
 
@@ -338,6 +364,14 @@ mod tests {
                 ("Rev".to_string(), "C".to_string()),
                 ("Empty".to_string(), String::new())
             ]
+        );
+        assert!(
+            p.notes.iter().any(|n| n.message.contains(
+                "omitted for 1 parameter name(s) that the project gives twice, and the first is \
+                 used: rev"
+            )),
+            "{:?}",
+            p.notes
         );
         Ok(())
     }
