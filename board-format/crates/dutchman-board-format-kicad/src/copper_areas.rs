@@ -272,6 +272,9 @@ impl Writer<'_> {
                 path,
                 "A zone is written with boundary regions of lines and circular arcs, and not too much to join",
             );
+            if zone.net != NetRef::Unconnected && self.net_name(&zone.net).is_none() {
+                self.dropped(&format!("{path}/net"), UNKNOWN);
+            }
             return self.fill_as_copper(path, zone, &BTreeMap::new());
         };
         let boundary = &found.rings;
