@@ -1898,15 +1898,23 @@ fn openings(
         out.margins.push_str(" (solder_mask_margin 0)");
     }
     for (field, margin) in &margins {
-        if margin.is_none() || common.is_none() {
-            note(
-                notes,
-                "target.feature_dropped",
-                field,
+        let message = match (margin, common) {
+            (Some(_), Some(_)) => continue,
+            (None, Some(_)) => {
                 "A KiCad pad has one solder mask margin for both sides, so this side uses the \
-                 other one. Check the opening",
-            );
-        }
+                 other one. Check the opening"
+            }
+            (Some(_), None) => {
+                "A KiCad pad has one solder mask margin for both sides, and the two of this pad \
+                 differ, so neither is written: the mask opens just to the edge of the copper on \
+                 both. Check the openings"
+            }
+            (None, None) => {
+                "The original does not say how far the solder mask opens past the copper of \
+                 this pad, so the mask opens just to the edge of the copper. Check the opening"
+            }
+        };
+        note(notes, "target.feature_dropped", field, message);
     }
     if drilled || built.half.is_some() {
         holed_paste(layers, pad, flip, built, &mut out, notes, path);

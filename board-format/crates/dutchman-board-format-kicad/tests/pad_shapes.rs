@@ -376,10 +376,12 @@ fn a_drilled_pad_has_one_mask_margin() {
     let (text, result) = write(&document(pad(0.1, 0.2), "top", 0.0));
     assert!(!text.contains("solder_mask_margin"));
     for id in ["top_mask", "bottom_mask"] {
-        assert_eq!(
-            codes(&result, &format!("{PAD}/padstack/margins/{id}/absolute")),
-            ["target.feature_dropped"]
-        );
+        let path = format!("{PAD}/padstack/margins/{id}/absolute");
+        assert_eq!(codes(&result, &path), ["target.feature_dropped"]);
+        // Neither margin is written, so no side can use the other one's.
+        let note = result.notes.iter().find(|n| n.field_paths.contains(&path));
+        let message = &note.unwrap().message;
+        assert!(message.contains("neither is written"), "{message}");
     }
     // Tented on its own top side: only the other side of the board opens.
     let mut tented = pad(0.1, 0.2);
