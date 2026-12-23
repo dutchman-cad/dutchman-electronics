@@ -54,7 +54,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:1551` | via(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:1646` | hole(s) of a zone fill inside none of its copper pieces were left out |
 | `crates/kicad-pcb/src/reader.rs:1921` | hidden 3D model(s) were left out, as KiCad hides them |
-| `crates/kicad-pcb/src/reader.rs:2135` | custom pad primitive(s) that are curves, strokes without width, or unreadable (left out of the pad) |
 | `crates/kicad-pcb/src/reader.rs:2280` | pad(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:3064` | chain(s) of Edge.Cuts lines that do not close were left out of the outline |
 | `crates/kicad-pcb/src/reader.rs:3073` | closed Edge.Cuts shape(s) outside the outline were left out |
@@ -110,6 +109,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's |
+| `crates/kicad-pcb/src/reader.rs` | curve(s) past the 4,000,000 straight pieces we draw for one board (omitted) |
 | `crates/board-neutral/src/widths.rs` | {count} drawing(s) on silkscreen or documentation layers have a width of zero in  the original. The new file draws them 0.1 mm wide, so you can still see them.  Nothing on copper, solder mask, paste, or the board outline changed. |
 | `crates/altium-pcbdoc/src/copper.rs:1110` | {middle_own} pad(s) have a middle size or shape of their own; inner layers are  drawn with the top size and shape |
 | `crates/altium-pcbdoc/src/copper.rs:1119` | {bottom_unread} pad(s) have a bottom shape of their own that is not read yet;  the bottom is drawn with the top size and shape |
@@ -123,7 +123,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/appearance.rs:81` | Unknown {kind} color \"{value}\"; we use the default color |
 | `crates/kicad-pcb/src/reader.rs:443` | Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound) |
 | `crates/kicad-pcb/src/reader.rs:1394` | text box border(s) drawn solid instead of patterned |
-| `crates/kicad-pcb/src/reader.rs:2124` | custom pad primitive(s) with a stroke width were drawn without the half-width the stroke adds |
 | `crates/kicad-pcb/src/reader.rs:2713` | board(s) whose stack-up has no dielectric thickness: the board thickness was used instead |
 | `crates/kicad-pcb/src/reader.rs:2792` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/tscircuit-json/src/lib.rs:635` | Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper |

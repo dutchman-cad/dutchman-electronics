@@ -336,12 +336,40 @@ const PAD_PIECES_FULL: &str =
 /// The most corners that widening the old zone fills of one board may make.
 const MAX_GROWN_CORNERS: usize = 10_000_000;
 
+/// The most straight pieces that the curves of one board may become. A curve of a hundred bytes
+/// can become 4096 of them.
+const MAX_CURVE_PIECES: usize = 4_000_000;
+const CURVES_FULL: &str =
+    "curve(s) past the 4,000,000 straight pieces we draw for one board (omitted)";
+
+/// The curve that `draw` makes, its pieces taken from `left`. `None` when they do not fit; after
+/// that nothing more is drawn, so that a file full of curves costs no more work.
+fn with_room(left: &mut usize, draw: impl FnOnce() -> Option<Contour>) -> Option<Option<Contour>> {
+    if *left == 0 {
+        return None;
+    }
+    let drawn = draw();
+    let pieces = drawn.as_ref().map_or(0, |c| c.segments.len());
+    match left.checked_sub(pieces) {
+        Some(rest) => {
+            *left = rest;
+            Some(drawn)
+        }
+        None => {
+            *left = 0;
+            None
+        }
+    }
+}
+
 struct Reader {
     step: bool,
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
     /// What is left of [`MAX_GROWN_CORNERS`].
     grow_budget: usize,
+    /// What is left of [`MAX_CURVE_PIECES`].
+    curve_budget: usize,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -689,7 +717,7 @@ impl Reader {
                 let [a, b, c, d] = points.as_slice() else {
                     return None;
                 };
-                let contour = crate::geom::bezier(*a, *b, *c, *d)?;
+                let contour = self.curve(|| crate::geom::bezier(*a, *b, *c, *d))?;
                 self.tally.add(
                     Severity::Info,
                     "Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound)",
@@ -698,6 +726,15 @@ impl Reader {
             }
             _ => None,
         }
+    }
+
+    /// The straight pieces that `draw` makes of a curve, while the board has room for them.
+    fn curve(&mut self, draw: impl FnOnce() -> Option<Contour>) -> Option<Contour> {
+        let drawn = with_room(&mut self.curve_budget, draw);
+        if drawn.is_none() {
+            self.tally.add(Severity::Dropped, CURVES_FULL);
+        }
+        drawn.flatten()
     }
 
     /// The line width of an item: 0 when it names none, `None` when it names one that cannot be
@@ -3064,7 +3101,7 @@ impl Reader {
                     .filter_map(local)
                     .collect();
                 match points.as_slice() {
-                    [a, b, c, d] => crate::geom::bezier_bounded(*a, *b, *c, *d),
+                    [a, b, c, d] => self.curve(|| crate::geom::bezier_bounded(*a, *b, *c, *d)),
                     _ => None,
                 }
             }
@@ -4253,6 +4290,7 @@ pub(crate) fn read(
         step,
         old: old.is_some(),
         grow_budget: MAX_GROWN_CORNERS,
+        curve_budget: MAX_CURVE_PIECES,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
@@ -4710,5 +4748,36 @@ mod upright_tests {
             assert!((got - drawn).abs() < 1e-9, "{stored}: {got} != {drawn}");
         }
         assert!(upright_angle(f64::NAN).is_nan());
+    }
+}
+
+#[cfg(test)]
+mod curve_room {
+    use super::*;
+
+    #[test]
+    fn a_board_draws_only_as_many_curve_pieces_as_it_has_room_for() {
+        let end = Point { x: 1.0, y: 0.0 };
+        let piece = Segment::Line {
+            from: Point::default(),
+            to: end,
+        };
+        let three = || {
+            Some(Contour {
+                segments: vec![piece, piece, piece],
+            })
+        };
+        let mut left = 7;
+        assert_eq!(with_room(&mut left, three), Some(three()));
+        assert_eq!(with_room(&mut left, || None), Some(None));
+        assert_eq!(with_room(&mut left, three), Some(three()));
+        assert_eq!(left, 1);
+        assert_eq!(with_room(&mut left, three), None);
+        let mut drawn = false;
+        let after = with_room(&mut left, || {
+            drawn = true;
+            three()
+        });
+        assert_eq!((after, drawn), (None, false));
     }
 }
