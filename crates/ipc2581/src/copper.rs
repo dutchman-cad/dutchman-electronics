@@ -307,53 +307,43 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let l = layer.ok_or_else(|| bad("graphic layer"))?;
                         let (width, hollow) = styles.get(id).copied().unwrap_or_default();
                         let standard = name == "StandardPrimitiveRef";
-                        let Some(contour) =
-                            contour.filter(|_| !(standard && hollow && width <= 0.0))
-                        else {
-                            if !standard {
-                                return Err(bad("unsupported graphic primitive"));
-                            }
-                            *losses
-                                .entry("drawn standard shapes of a kind not read".into())
-                                .or_default() += 1;
-                            if !empty {
-                                path.push(name);
-                            }
-                            continue;
-                        };
                         let copper = out
                             .board
                             .layers
                             .get(l)
                             .is_some_and(|l| l.kind == LayerKind::Copper);
-                        if standard && copper && !hollow {
-                            // Copper of a net, and not a drawing on the copper layer.
-                            out.board.copper.push(CopperItem::Region {
-                                layer: l,
-                                contour,
-                                holes: vec![],
-                                net: names.copy_some(net.as_ref())?,
-                            });
-                            if !empty {
-                                path.push(name);
+                        let drawn = contour.filter(|_| !(standard && hollow && width <= 0.0));
+                        if let Some(contour) = drawn {
+                            if standard && copper && !hollow {
+                                // Copper of a net, and not a drawing on the copper layer.
+                                out.board.copper.push(CopperItem::Region {
+                                    layer: l,
+                                    contour,
+                                    holes: vec![],
+                                    net: names.copy_some(net.as_ref())?,
+                                });
+                            } else if hollow {
+                                out.board.graphics.push(Graphic::Path {
+                                    layer: l,
+                                    contour,
+                                    width,
+                                    owner: names.copy_some(owner.as_ref())?,
+                                });
+                            } else {
+                                out.board.graphics.push(Graphic::Area {
+                                    layer: l,
+                                    contour,
+                                    holes: vec![],
+                                    owner: names.copy_some(owner.as_ref())?,
+                                });
                             }
-                            continue;
-                        }
-                        out.board.graphics.push(if hollow {
-                            Graphic::Path {
-                                layer: l,
-                                contour,
-                                width,
-                                owner: names.copy_some(owner.as_ref())?,
-                            }
+                        } else if standard {
+                            *losses
+                                .entry("drawn standard shapes of a kind not read".into())
+                                .or_default() += 1;
                         } else {
-                            Graphic::Area {
-                                layer: l,
-                                contour,
-                                holes: vec![],
-                                owner: names.copy_some(owner.as_ref())?,
-                            }
-                        });
+                            return Err(bad("unsupported graphic primitive"));
+                        }
                     }
                     "Polyline" if layer.is_some() => {
                         polyline.clear();
@@ -380,16 +370,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .or_default() += 1;
                     }
                     "LineDesc" if layer.is_some() && !polyline.is_empty() => {
-                        let width = size(&a, "lineWidth")?;
                         if let Some(end) = a.get("lineEnd").filter(|s| *s != "ROUND") {
                             *losses.entry(format!("line ends ({end})")).or_default() += 1;
-                        } else {
+                        } else if let Ok(width) = size(&a, "lineWidth") {
                             out.board.graphics.push(Graphic::Path {
                                 layer: layer.ok_or_else(|| bad("polyline layer"))?,
                                 contour: joined(&polyline),
                                 width,
                                 owner: names.copy_some(owner.as_ref())?,
                             });
+                        } else {
+                            *losses
+                                .entry("drawn lines without a width we can draw".into())
+                                .or_default() += 1;
                         }
                         polyline.clear();
                     }

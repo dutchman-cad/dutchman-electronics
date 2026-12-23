@@ -815,8 +815,8 @@ fn vias(
         // Rings of more than one size are written layer by layer, a layer without a ring as
         // wide as the hole, as KiCad saves a `padstack` in the mode `custom`.
         let least = sizes.iter().flatten().copied().fold(size, f64::min);
-        let unlike = sizes.iter().flatten().any(|own| *own != size);
-        let (at_front, unused) = if unlike {
+        let by_layer = sizes.iter().flatten().any(|own| *own != size);
+        let (at_front, unused) = if by_layer {
             let ring = |layer: usize| {
                 let own = layer.checked_sub(first).and_then(|i| sizes.get(i));
                 own.map_or(size, |own| own.unwrap_or(drill))

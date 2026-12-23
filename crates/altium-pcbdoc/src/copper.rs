@@ -1549,17 +1549,17 @@ pub(crate) fn pads(
         let bottom_differs = bottom != top || bottom_code != top_code;
         let octagonal = top_code == Some(&3);
         // Round and rounded rectangle share a code in block 4, so only block 5 can tell the
-        // bottom of a rounded pad apart.
+        // bottom of such a pad apart.
         let ends_differ =
             |(first, last): (usize, usize)| layer_table.get(first) != layer_table.get(last);
         if !bottom_differs
-            && rounded.is_some()
             && layer_number == MULTI_LAYER
             && matches!(
                 g.get(PAD_STACK_MODE_AT),
                 Some(&TOP_MIDDLE_BOTTOM) | Some(&FULL_STACK)
             )
-            && (ends_differ(LAYER_TABLE_SHAPE_ENDS) || ends_differ(LAYER_TABLE_CORNER_ENDS))
+            && (ends_differ(LAYER_TABLE_SHAPE_ENDS)
+                || (rounded.is_some() && ends_differ(LAYER_TABLE_CORNER_ENDS)))
         {
             bottom_in_table += 1;
         }
@@ -1663,7 +1663,7 @@ pub(crate) fn pads(
         notes.push(Note {
             severity: Severity::Warning,
             message: format!(
-                "{bottom_in_table} rounded pad(s) have a last layer shape or corner radius that \
+                "{bottom_in_table} round or rounded pad(s) have a last layer shape or corner radius that \
                  differs from the first, likely a bottom shape of their own; it is omitted and \
                  the bottom is drawn like the top"
             ),

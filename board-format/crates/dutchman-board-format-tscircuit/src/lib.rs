@@ -1312,16 +1312,16 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             fit::properties(c, &written, &source, &mut notes, &mut growth)?;
             growth.check(&out, &notes)?;
         }
-        for (id, v) in &b.vias {
+        for (id, via) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
-            let held = one_ring(v, &path, &mut notes);
+            let held = one_ring(via, &path, &mut notes);
             let v: &Via = &held;
             // The file cannot name the end of this span, so it cannot show the via.
             let ends_beyond =
                 |s: &LayerSpan| copper.is_beyond(&s.start) || copper.is_beyond(&s.end);
             if v.via_type != ViaType::Through && v.span.as_ref().is_some_and(ends_beyond) {
-                tally.add(beyond::Lost::Via, path, Some(&v.net));
+                tally.add(beyond::Lost::Via, path, Some(&via.net));
                 continue;
             }
             let stack = (&v.padstack, Some(&v.net));

@@ -283,8 +283,8 @@ struct Reader {
     old: bool,
     /// What is left for widening the zone fills of an old board.
     widening: crate::kicad5::Widening,
-    /// What is left of [`crate::barcode::MAX_WORK`].
-    barcode_work: u64,
+    /// What the board's barcodes may still cost.
+    barcode_budget: crate::barcode::Budget,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -1213,6 +1213,7 @@ impl Reader {
             return;
         }
         let Some(layer_name) = node.child("layer").and_then(|l| l.str_at(0)) else {
+            self.tally.add(Severity::Dropped, "text(s) without a layer");
             return;
         };
         let Some(layer) = self.layer_index(layer_name) else {
@@ -1388,7 +1389,7 @@ impl Reader {
             .layers
             .get(layer)
             .is_some_and(|l| l.side == Some(Side::Bottom));
-        let barcode = match crate::barcode::read(node, mirrored, &mut self.barcode_work) {
+        let barcode = match crate::barcode::read(node, mirrored, &mut self.barcode_budget) {
             Ok(b) => b,
             Err(message) => {
                 self.tally.add(Severity::Dropped, message);
@@ -4385,7 +4386,7 @@ pub(crate) fn read(
         step,
         old: old.is_some(),
         widening: Default::default(),
-        barcode_work: crate::barcode::MAX_WORK,
+        barcode_budget: Default::default(),
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
