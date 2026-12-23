@@ -1,14 +1,12 @@
-//! Solder paste: the pads, lines and surfaces of each `SOLDER_PASTE` layer are the stencil's
+//! Solder paste: the pads, lines, arcs, rings, and surfaces of each `SOLDER_PASTE` layer are the stencil's
 //! openings, read as drawings on a paste layer of the board. See docs/odbpp/format-notes.md for what each record means,
 //! and the export it was read in.
 use super::*;
 use crate::copper::{contour, parse_as, Shape};
-use board_model::{Contour, Graphic, Layer, LayerKind, Segment};
+use board_model::{Contour, Graphic, Layer, LayerKind, PadShape, Point, Segment};
 
 /// The most paste openings of one job.
 const MAX_OPENINGS: usize = 1_000_000;
-
-const NOT_A_PAD: &str = "an arc or a ring, which a solder paste layer has in none of our exports";
 
 /// The solder paste layers of the matrix, in row order.
 pub(super) fn layers(job: &Job) -> impl Iterator<Item = &MatrixLayer> {
@@ -42,7 +40,7 @@ pub(super) fn read(
             continue;
         };
         // A pad marked as a via's is an ordinary opening here, as on the solder mask.
-        let parsed = parse_as(&bytes, false, true).map_err(|e| match e {
+        let parsed = parse_as(&bytes, true, true).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", matrix_layer.name)),
             other => other,
         })?;
@@ -84,10 +82,29 @@ pub(super) fn read(
                     width,
                     owner: None,
                 },
-                _ => {
-                    let n = lost.entry(NOT_A_PAD).or_default();
-                    *n = n.saturating_add(1);
-                    continue;
+                Shape::Ring { at, outer, inner } => Graphic::Area {
+                    layer: index,
+                    contour: mask::pad_outline(PadShape::Round, outer, outer, at, 0.0),
+                    holes: vec![mask::pad_outline(PadShape::Round, inner, inner, at, 0.0)],
+                    owner: None,
+                },
+                Shape::Arc {
+                    from,
+                    to,
+                    center,
+                    width,
+                } => {
+                    // The record runs clockwise from its start; our arcs run counter-clockwise.
+                    let angle = |p: Point| (p.y - center.y).atan2(p.x - center.x).to_degrees();
+                    Graphic::Arc {
+                        layer: index,
+                        center,
+                        radius: (from.x - center.x).hypot(from.y - center.y),
+                        start_deg: angle(to),
+                        end_deg: angle(from),
+                        width,
+                        owner: None,
+                    }
                 }
             };
             openings = openings.saturating_add(1);
