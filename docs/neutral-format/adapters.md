@@ -35,10 +35,10 @@ not see them. This is a limited milestone 2 envelope.
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
 | Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge; see [Fonts](#fonts) for TrueType), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
-| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). 3D model files the board holds become [model instances](#3d-models); height and bodies without a file get encode-loss notes |
+| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). 3D model files the board holds become [model instances](#3d-models); height gets an encode-loss note, and a body without a file gets [one we make](#part-bodies-without-a-model-file) for KiCad and Circuit JSON |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
-| Free models | For KiCad, model instances on a [stand-in component](#bodies-of-no-part), with `target.intent_flattened`; for other targets `target.feature_dropped` |
+| Free models | For KiCad and Circuit JSON, model instances on a [stand-in component](#bodies-of-no-part), with `target.intent_flattened`; for other targets `target.feature_dropped` |
 | Appearance | Outside this initial envelope: `target.feature_dropped` |
 | Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance`, `edge_clearance`, `track_width`, `hole_size`, or [a smallest size](#design-rules-that-state-a-smallest-size)), with its source kind and scope as attributes. A width that differs by layer is left out of the neutral rule. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. A clearance or width rule for exactly one net or net class also becomes a neutral rule, with that selector, when the [priorities can be kept](../altium-design-rules.md#rules-for-one-net-or-net-class). When no clearance rule becomes a neutral rule and every one that is on states a least clearance, the rule `clearance-least` holds the smallest of them for every object, with a `target.intent_flattened` note ([how](../altium-design-rules.md#what-we-read)). Only the [Altium reader](../altium-design-rules.md) supplies rules |
 | Net classes | Net classes with their names, and the class of each net. A net that has a class but no copper is added. A class gets a clearance and a track width only from a design rule for it that became a neutral rule; when a design rule that is on names it in its scope and did not, one `Degraded` `rule.opaque_retained` note at `/boards/board/netclasses` counts and names such classes. Only the [Altium reader](../altium-design-rules.md#net-and-component-classes) supplies classes |
@@ -89,9 +89,10 @@ holds](kicad-writer.md#3d-models). A model that is left out has a note at its pa
 ### Part bodies without a model file
 
 A part's body may be only a flat outline with a height (a cylinder is one, with a circle as its
-outline) or a ball. A conversion to KiCad makes a STEP file for it (`convert_read_with_bodies`),
-and the file becomes a resource and a model instance like any other. The outline is extruded from
-the body's standoff to its height, in the part's frame, and the body's turns and offset apply. The
+outline) or a ball. A conversion to KiCad or Circuit JSON makes a STEP file for it
+(`convert_read_with_bodies`), and the file becomes a resource and a model instance like any
+other. The outline is extruded from the body's standoff to its height, in the part's frame, and
+the body's turns and offset apply. The
 solid has the body's color when the board states one. A tilted cylinder keeps its turns.
 
 Each shape is written at its own origin, and the instance moves it into place, so the same shape
@@ -102,13 +103,13 @@ apply too.
 
 A body over these bounds has a note at its part, and so has one that makes no solid (an outline
 that crosses itself or does not close, or no height). The rest of the board converts. A body that
-is fully see-through is left out with a note. For any other see-through body, the solid is opaque,
-and a note says so.
+is fully see-through is left out with a note. For any other see-through body, the solid keeps the
+opacity on its instance, as `(opacity 0.5)`: KiCad gets it, and Circuit JSON has a note instead.
 
-A neutral file and Circuit JSON get no such files: the body has a note at its part.
+A neutral file gets no such files: the body has a note at its part.
 
-These are not carried: a linked model file the board does not hold, the part's height, and a
-model's opacity. A KiCad board's [links](#links-of-a-kicad-board) are the exception.
+These are not carried: a linked model file the board does not hold, the part's height, and the
+opacity of a model file the board holds. A KiCad board's [links](#links-of-a-kicad-board) are the exception.
 
 ### Links of a KiCad board
 
@@ -136,8 +137,9 @@ folders, follows no `..`, and takes nothing of a KiCad library.
 
 ### Bodies of no part
 
-A board may have 3D bodies that belong to no part, such as a case. A conversion to KiCad puts
-them on a stand-in component that has the attribute `holds` with the value `bodies_of_no_part`
+A board may have 3D bodies that belong to no part, such as a case. A conversion to KiCad or
+Circuit JSON puts them on
+a stand-in component that has the attribute `holds` with the value `bodies_of_no_part`
 (see [the model](model.md#components-pads-and-drilling)). The stand-in is on top, at the board's
 origin, and not turned, so a model's offset is the body's place on the board, and its height and
 turn are those of the source. One stand-in holds at most 64 models, so a board with more has more
@@ -147,7 +149,7 @@ stand-ins. A body below the board stays on the top stand-in, with its negative h
 
 A body that the source shows fully see-through (opacity zero) is written too, but hidden. For a
 part's body without a model file, and for one with an opacity between zero and one, the rules
-above do not change. A conversion to another target leaves the bodies of no part out, with a note.
+above do not change. A neutral file leaves the bodies of no part out, with a note.
 
 ## Tolerance
 

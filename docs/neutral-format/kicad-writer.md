@@ -97,7 +97,7 @@ the board; `encode` gives the board alone, without `model` lines, and one note c
 A part body without a model file (an outline with a height, or a ball) comes as a STEP file that
 the [conversion makes](adapters.md#part-bodies-without-a-model-file): `body`, `cylinder`, or
 `ball`, and the start of its digest. The `offset` of its `model` line includes where the shape's
-origin stands.
+origin stands. A body with an opacity between zero and one gets `(opacity N)` on its line.
 
 A model that the document only links to (a resource with `storage` `linked`, see
 [the adapter](adapters.md#links-of-a-kicad-board)) keeps its link: the `model` line has the
