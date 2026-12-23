@@ -305,6 +305,12 @@
       ]
     ]
   },
+  "k10-mask-faces.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-mask-shapes.kicad_pcb": {
     "complete": true,
     "isolated": {},

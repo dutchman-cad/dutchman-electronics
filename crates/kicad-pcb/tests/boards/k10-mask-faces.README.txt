@@ -1,0 +1,19 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-mask-faces: pads that name the solder mask of one face, of both, or of none.
+
+Written by hand, then saved with KiCad 10.0.9 (pcbnew LoadBoard and SaveBoard). Positions are page positions, Y down.
+
+- Outline from (100, 100) to (120, 110). The pad-to-mask clearance is 0.
+- Footprint U1 at (102, 105). Its pads, from left to right, each 3 mm apart:
+
+  | Pad | Kind | Size | Layers | Mask openings KiCad plots |
+  |---|---|---|---|---|
+  | 1 | through hole, round | 2, drill 1 | "*.Cu" "B.Mask" | bottom |
+  | 2 | through hole, round | 2, drill 1 | "*.Cu" "F.Mask" | top |
+  | 3 | through hole, round | 2, drill 1 | "*.Cu" | none |
+  | 4 | through hole, round | 2, drill 1 | "*.Cu" "*.Mask" | both |
+  | 5 | surface, square | 1 | "F.Cu" | none |
+  | (no number) | unplated hole | 1, drill 1 | none | none |
+
+- The openings are from KiCad 10.0.9's Gerber plots of F.Mask and B.Mask: flashes of 2 at x 102 and 111 on the bottom, and at x 105 and 111 on the top.

@@ -3729,10 +3729,29 @@ impl Reader {
         let paste_of_footprint = own_paste.margin.is_none()
             && own_paste.ratio.is_none()
             && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
+        // KiCad opens the solder mask over a pad only on the faces whose mask the pad names
+        // (`k10-mask-faces`). A drilled pad has both faces, a surface pad the one it lies on.
+        let names = |mask: &str| {
+            let layers = pad.child("layers").map(Node::args).unwrap_or(&[]);
+            layers
+                .iter()
+                .filter_map(Node::text)
+                .any(|l| l == mask || l == "*.Mask" || l == "F&B.Mask")
+        };
+        let (top_named, bottom_named) = (names("F.Mask"), names("B.Mask"));
         for (nth, &layer) in targets.iter().enumerate() {
             if nth > 0 {
                 self.further_layers.insert(self.copper.len());
             }
+            let side = self.layers.get(layer).and_then(|l| l.side);
+            let through = drill.is_some() || Some(layer) == all;
+            let covered = |face: Side, named: bool| {
+                ((through || side == Some(face)) && !named).then_some(true)
+            };
+            let tented = [
+                covered(Side::Top, top_named),
+                covered(Side::Bottom, bottom_named),
+            ];
             self.record_paste(layer, drill.is_some(), paste);
             // Where the next copper item gets its settings from.
             if margin_of_footprint {
@@ -3773,7 +3792,7 @@ impl Reader {
                     hole,
                     plated,
                     owner: owner.map(str::to_string),
-                    tented: [None, None],
+                    tented,
                     mask_expansion: [margin, margin],
                 });
                 continue;
@@ -3793,7 +3812,7 @@ impl Reader {
                 hole,
                 plated,
                 owner: owner.map(str::to_string),
-                tented: [None, None],
+                tented,
                 mask_expansion: [margin, margin],
             });
         }
