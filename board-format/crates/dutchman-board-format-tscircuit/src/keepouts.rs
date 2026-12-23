@@ -17,6 +17,9 @@ fn omitted(notes: &mut Vec<Note>, path: &str, why: &str) {
 
 /// Why `pcb_keepout` cannot hold the rules of this keepout; `None` when it can.
 fn unheld_rules(keepout: &Keepout) -> Option<String> {
+    if keepout.affects.is_empty() {
+        return Some("the source does not say what it keeps out".into());
+    }
     let has = |class: ObjectClass| keepout.affects.contains(&class);
     let names: Vec<String> = keepout
         .affects
@@ -85,6 +88,11 @@ pub(super) fn write(
         work.spend(size as u64)?;
         if let Some(why) = unheld_rules(keepout) {
             omitted(notes, &path, &why);
+            growth.report(notes)?;
+            continue;
+        }
+        if keepout.regions.is_empty() {
+            omitted(notes, &path, "it has no area");
             growth.report(notes)?;
             continue;
         }

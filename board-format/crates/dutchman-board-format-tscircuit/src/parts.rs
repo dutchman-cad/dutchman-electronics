@@ -116,8 +116,8 @@ pub(super) fn describe(component: &Component, element: &mut Value) -> Vec<&'stat
     written
 }
 
-/// Makes a `source_component` a resistor, a capacitor, or an inductor when the part states that kind and its
-/// value is a complete quantity of it. We never guess the kind from the designator. Returns
+/// Makes a `source_component` a resistor, a capacitor, or an inductor when the part states that
+/// kind and its value is a complete quantity of it. We never guess the kind from the designator. Returns
 /// whether it did.
 fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     let Some(kind) = component.properties.get(KIND) else {
