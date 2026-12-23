@@ -275,6 +275,19 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
         value.get("pads").map_or(0, least_bytes) / COPIED_BYTES,
     )
 }
+/// Adds each note of `more` that says something new: neither the notes from `start` on nor the ones
+/// before it in `more` say it.
+fn add_new(notes: &mut Vec<Note>, start: usize, more: Vec<Note>) {
+    fn said(note: &Note) -> (&str, &str, &[String]) {
+        (&note.code, &note.message, &note.field_paths)
+    }
+    let new: Vec<bool> = {
+        let mut known: BTreeSet<_> = notes.iter().skip(start).map(said).collect();
+        more.iter().map(|note| known.insert(said(note))).collect()
+    };
+    let more = more.into_iter().zip(new);
+    notes.extend(more.filter_map(|(note, new)| new.then_some(note)));
+}
 fn pads<'a>(
     (copper, planes, others, tally): (
         &areas::Copper,
@@ -292,6 +305,7 @@ fn pads<'a>(
     let place = &component.placement;
     for (id, p) in &fp.pads {
         growth.check(out, notes)?;
+        let told_before = notes.len();
         let element = format!("{owner}/pads/{id}");
         let path = format!("{source}/pads/{id}");
         if areas::copperless_pad(copper, p, place, (owner, path.as_str()), out, notes) {
@@ -639,11 +653,8 @@ fn pads<'a>(
             }
             growth.elements(out)?;
         }
-        for note in again {
-            if !notes.contains(&note) {
-                notes.push(note);
-            }
-        }
+        // Every note about this pad names it, so no note from before the pad says the same.
+        add_new(notes, told_before, again);
         surface::stacked(faces.len(), &path, notes);
         paste::holed(
             copper.board,

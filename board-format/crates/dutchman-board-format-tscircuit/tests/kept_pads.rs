@@ -180,3 +180,50 @@ fn a_turned_round_ring_is_the_same_via() {
     near(&only(&elements, "pcb_via")["outer_diameter"], 0.6);
     assert_eq!(noted(&notes, "/boards/b/vias/v"), [""; 0]);
 }
+
+/// Each pad is a plated hole with a larger surface pad over it on the bottom, whose tenting and
+/// margin are lost. A note of one pad is compared with the notes of that pad only, so the work does
+/// not grow with the square of the number of parts.
+#[test]
+fn many_pads_with_a_surface_pad_over_the_hole_have_each_mask_note_once() {
+    const PARTS: usize = 5000;
+    let (elements, notes) = written(|board| {
+        let stack = &mut pad(board, "plated")["padstack"];
+        stack["layers"]["bottom"] = rectangle(1.0, 1.0, 0.0, 0.0);
+        stack["tenting"] = json!({"mask_bottom": true});
+        stack["margins"] = json!({"mask_bottom": {"absolute": 0.1}});
+        let mut part = board["components"]["c"].clone();
+        part.as_object_mut().unwrap().remove("pad_nets");
+        for i in 1..PARTS {
+            part["designator"] = json!(format!("X{i}"));
+            part["placement"]["position"] =
+                json!({"x":(i % 100) as f64 * 5.0,"y":(i / 100) as f64 * 5.0});
+            board["components"][format!("x{i}")] = part.clone();
+        }
+    });
+    let over = elements.iter().filter(|e| {
+        e["pcb_smtpad_id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("/plated/bottom"))
+    });
+    assert_eq!(over.count(), PARTS);
+    let mut said: Vec<(&str, &str)> = Vec::new();
+    for note in &notes {
+        let paths = note
+            .field_paths
+            .iter()
+            .filter(|p| p.contains("/pads/plated/"));
+        said.extend(paths.map(|p| (note.message.as_str(), p.as_str())));
+    }
+    for field in ["/padstack/tenting", "/padstack/margins"] {
+        let count = said
+            .iter()
+            .filter(|(_, path)| path.ends_with(field))
+            .count();
+        assert!(count >= PARTS && count % PARTS == 0, "{field}: {count}");
+    }
+    let all = said.len();
+    said.sort_unstable();
+    said.dedup();
+    assert_eq!(said.len(), all);
+}
