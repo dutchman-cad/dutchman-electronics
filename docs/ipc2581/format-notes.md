@@ -157,7 +157,7 @@ F11 pins are (-2,-0.5) and (1,1.5). Top rotation is counterclockwise.
 Bottom mirror=true together with the same exported rotation matches the
 model's local Y flip followed by board rotation. F6 uses 90 degrees; F11 uses
 90 and 270 degrees on bottom, 0 and 90 on top. We normalize 270 to -90.
-Other mirror/scale combinations are rejected. No body records were observed.
+A part with another mirror/scale combination is left out with a note. No body records were observed.
 
 F5/F6 BomItem Characteristics/Textual names Value and contains 10k.
 F11 Value is empty. RefDes name joins Component refDes; BOM packageRef is

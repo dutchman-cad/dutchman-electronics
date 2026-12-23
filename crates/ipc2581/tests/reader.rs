@@ -319,8 +319,18 @@ fn copper_and_drilled_via() {
 fn invalid_pad_sizes_and_references() {
     let source = std::str::from_utf8(include_bytes!("boards/k10-one-resistor.xml")).unwrap();
     for size in ["0", "-1", "10001"] {
+        // The shape of the pads and openings is left out; the board is still read.
         let changed = source.replace("width=\"0.90\"", &format!("width=\"{size}\""));
-        assert!(Ipc2581.read(changed.as_bytes()).is_err());
+        let out = Ipc2581.read(changed.as_bytes()).unwrap();
+        assert_eq!(out.board.components.len(), 1);
+        assert!(says(
+            &out,
+            "dictionary shapes with a size that cannot be used"
+        ));
+        assert!(says(
+            &out,
+            "unsupported pad shape (RECT_1) (copper is missing, which can open a net)"
+        ));
     }
     let changed = source.replace(
         "padstackDefRef=\"PADSTACK_1\"",
@@ -755,10 +765,8 @@ fn unsupported_shape_is_counted() {
         "<UnmeasuredPad/>",
     );
     let out = Ipc2581.read(xml.as_bytes()).unwrap();
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.message == "2 unsupported pad shape (RECT_1) omitted"));
+    assert!(out.notes.iter().any(|n| n.message
+        == "2 unsupported pad shape (RECT_1) (copper is missing, which can open a net) omitted"));
     assert!(out
         .notes
         .iter()
@@ -872,15 +880,31 @@ fn measured_placements_and_bom() {
 #[test]
 fn placement_join_errors_and_losses() {
     let source = include_str!("boards/k10-one-resistor.xml");
-    for xml in [
-        source.replace("packageRef=\"R_0603_1\"", "packageRef=\"missing\""),
-        source.replace(
-            "<Location x=\"125.0\" y=\"-115.0\"/>",
-            "<Xform mirror=\"true\"/><Location x=\"125.0\" y=\"-115.0\"/>",
+    let doubled = source.replace("</Component>", "</Component><Component refDes=\"R1\"/>");
+    assert!(Ipc2581.read(doubled.as_bytes()).is_err());
+    // A part that cannot be placed is left out; its pads keep their copper.
+    let whole = Ipc2581.read(source.as_bytes()).unwrap().board.copper.len();
+    let place = "<Location x=\"125.0\" y=\"-115.0\"/>";
+    for (xml, note) in [
+        (
+            source.replace("packageRef=\"R_0603_1\"", "packageRef=\"missing\""),
+            "1 components whose packageRef is missing or unknown omitted",
         ),
-        source.replace("</Component>", "</Component><Component refDes=\"R1\"/>"),
+        (
+            source.replace(place, &format!("<Xform mirror=\"true\"/>{place}")),
+            "1 components with an unsupported Xform mirror, scale, or rotation omitted",
+        ),
+        (
+            source.replace(place, "<Location x=\"?\" y=\"-115.0\"/>"),
+            "1 components without a readable Location omitted",
+        ),
     ] {
-        assert!(Ipc2581.read(xml.as_bytes()).is_err());
+        assert_ne!(xml, source);
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert!(out.board.components.is_empty());
+        assert_eq!(out.board.copper.len(), whole);
+        assert!(says(&out, note), "{:?}", out.notes);
+        assert!(says(&out, "pad links to a component that is not read"));
     }
     // A BOM that disagrees with itself is counted; the board is still read.
     for (xml, note) in [
@@ -1851,5 +1875,180 @@ fn what_a_via_or_a_shared_line_loses_is_counted() {
             ),
             noted
         );
+    }
+}
+
+/// A board with one good track and `odd` beside it: the track is read and `note` says what is not.
+#[allow(clippy::unwrap_used)]
+fn keeps_the_track(odd: &str, note: &str) {
+    let out = Ipc2581
+        .read(with_top_copper("A", &format!("{odd}{TRACK}")).as_bytes())
+        .unwrap();
+    assert!(
+        matches!(out.board.copper.as_slice(), [CopperItem::Track { .. }]),
+        "{:?}",
+        out.board.copper
+    );
+    assert!(says(&out, note), "{:?}", out.notes);
+}
+
+#[test]
+fn one_odd_line_or_pad_does_not_refuse_the_board() {
+    let lost = "(copper is missing, which can open a net) omitted";
+    let line = |x: &str, inner: &str| {
+        format!("<Line startX=\"{x}\" startY=\"-112\" endX=\"120\" endY=\"-112\">{inner}</Line>")
+    };
+    let desc = "<LineDesc lineWidth=\"0.2\" lineEnd=\"ROUND\"/>";
+    keeps_the_track(
+        &line("110", "<LineDesc lineWidth=\"0.0\" lineEnd=\"ROUND\"/>"),
+        &format!("1 drawn lines without a width we can draw {lost}"),
+    );
+    keeps_the_track(
+        &line("110", "<LineDescRef id=\"NOPE\"/>"),
+        &format!("1 lines without a line description we can use {lost}"),
+    );
+    keeps_the_track(
+        &line("?", desc),
+        &format!("1 drawn lines and arcs that cannot be read {lost}"),
+    );
+    keeps_the_track(
+        &format!(
+            "<Polyline><PolyBegin x=\"110\" y=\"-112\"/><PolyStepSegment x=\"?\" y=\"-112\"/>\
+             <PolyStepSegment x=\"112\" y=\"-112\"/>{desc}</Polyline>"
+        ),
+        &format!("1 drawn polylines with unreadable points {lost}"),
+    );
+    keeps_the_track(
+        "<Contour><Polygon><PolyBegin x=\"110\" y=\"-112\"/><PolyStepSegment x=\"112\" y=\"-112\"/>\
+         <PolyStepSegment x=\"112\" y=\"-114\"/></Polygon></Contour>",
+        &format!("1 filled areas with an outline that cannot be used {lost}"),
+    );
+    keeps_the_track(
+        "<Pad><Location x=\"120\" y=\"-112\"/></Pad>",
+        &format!("1 pads that cannot be read {lost}"),
+    );
+}
+
+#[test]
+fn an_unknown_pin_link_leaves_the_pad_without_an_owner() {
+    let base = include_str!("boards/k10-one-resistor.xml");
+    let whole = Ipc2581.read(base.as_bytes()).unwrap().board.copper.len();
+    let xml = base.replace(
+        "componentRef=\"R1\" pin=\"1\"",
+        "componentRef=\"R9\" pin=\"1\"",
+    );
+    assert_ne!(xml, base);
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert_eq!(out.board.copper.len(), whole);
+    assert!(says(&out, "pad links to a component that is not read"));
+}
+
+#[test]
+fn an_unusable_drill_record_or_polygon_does_not_refuse_the_board() {
+    let base = include_str!("boards/k10-one-track-arc-via.xml");
+    let hole = "<Hole name=\"H1\" diameter=\"0.40\"";
+    let xml = base.replacen(hole, "<Hole name=\"H1\" diameter=\"0\"", 1);
+    assert_ne!(xml, base);
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(!out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { .. })));
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { .. })));
+    assert!(says(&out, "1 drill records that cannot be read"));
+    assert!(says(&out, "1 vias without a drill record that can be read"));
+
+    // The padstack's own size is not used, so the via stays.
+    let def = "<PadstackHoleDef name=\"PH400000\" diameter=\"0.40\"";
+    let xml = base.replacen(def, "<PadstackHoleDef name=\"PH400000\" diameter=\"0\"", 1);
+    assert_ne!(xml, base);
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { .. })));
+    assert!(says(
+        &out,
+        "1 unreadable values of padstack hole definitions"
+    ));
+
+    let resistor = include_str!("boards/k10-one-resistor.xml");
+    let xml = resistor.replace(
+        "<RectCenter width=\"0.90\" height=\"0.950\"/>",
+        "<Contour><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='1' y='0'/><PolyStepSegment x='0' y='1'/></Polygon></Contour>",
+    );
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert_eq!(out.board.components.len(), 1);
+    assert!(says(
+        &out,
+        "1 dictionary polygons that are open or cannot be read"
+    ));
+}
+
+#[test]
+fn an_odd_user_shape_or_mask_layer_does_not_refuse_the_board() {
+    let base = include_str!("boards/k10-silkscreen.xml");
+    let whole = Ipc2581.read(base.as_bytes()).unwrap().board.graphics.len();
+    for (from, to, note) in [
+        (
+            "<FillDesc fillProperty=\"HOLLOW\"/>",
+            "<FillDesc/>",
+            "drawn shapes without a readable fill",
+        ),
+        (
+            "<LineDesc lineWidth=\"0.150\" lineEnd=\"ROUND\"/>",
+            "<LineDesc lineWidth=\"0\" lineEnd=\"ROUND\"/>",
+            "drawn outlines without a width we can draw",
+        ),
+    ] {
+        let xml = base.replacen(from, to, 1);
+        assert_ne!(xml, base);
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert!(out.board.graphics.len() < whole);
+        assert!(!out.board.graphics.is_empty());
+        assert!(says(&out, note), "{:?}", out.notes);
+    }
+
+    let resistor = include_str!("boards/k10-one-resistor.xml");
+    let from = "name=\"F.Mask\" layerFunction=\"SOLDERMASK\" polarity=\"POSITIVE\" side=\"TOP\"";
+    let xml = resistor.replace(from, &from.replace("\"TOP\"", "\"ALL\""));
+    assert_ne!(xml, resistor);
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert_eq!(out.board.components.len(), 1);
+    assert!(says(&out, "pads on a layer with no side"));
+}
+
+#[test]
+fn odd_bom_and_package_records_are_counted() {
+    let base = include_str!("boards/k10-one-resistor.xml");
+    for (from, to, note) in [
+        (
+            "quantity=\"1\"",
+            "quantity=\"?\"",
+            "BOM quantities that cannot be read",
+        ),
+        (
+            "<RefDes name=\"R1\"",
+            "<RefDes",
+            "BOM RefDes without a name",
+        ),
+        (
+            "textualCharacteristicValue=\"10k\"",
+            "",
+            "BOM values that cannot be read",
+        ),
+        ("<Pin number=\"1\"", "<Pin", "package pins without a number"),
+    ] {
+        let xml = base.replacen(from, to, 1);
+        assert_ne!(xml, base);
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert_eq!(out.board.components.len(), 1);
+        assert!(says(&out, note), "{:?}", out.notes);
     }
 }

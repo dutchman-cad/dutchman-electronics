@@ -561,17 +561,22 @@ impl Job {
             &format!("steps/{step}/netlists/cadnet/netlist"),
             MAX_FEATURE_BYTES,
         )? {
-            let count = text_lines(&bytes, MAX_FEATURE_BYTES, "cadnet netlist")?
-                .iter()
-                .filter(|line| !line.starts_with('#'))
-                .count();
-            if count > 0 {
-                notes.push(Note {
+            match text_lines(&bytes, MAX_FEATURE_BYTES, "cadnet netlist") {
+                Ok(lines) => {
+                    let count = lines.iter().filter(|line| !line.starts_with('#')).count();
+                    if count > 0 {
+                        notes.push(Note {
+                            severity: Severity::Dropped,
+                            message: format!(
+                                "ODB++: {count} cadnet records describing nets are omitted (not supported yet)"
+                            ),
+                        });
+                    }
+                }
+                Err(_) => notes.push(Note {
                     severity: Severity::Dropped,
-                    message: format!(
-                        "ODB++: {count} cadnet records describing nets are omitted (not supported yet)"
-                    ),
-                });
+                    message: "ODB++: the cadnet netlist cannot be counted and is omitted".into(),
+                }),
             }
         }
         Ok(notes)

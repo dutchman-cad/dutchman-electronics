@@ -83,8 +83,39 @@ fn number(s: &str) -> Result<f64, ReadError> {
         .ok_or_else(|| bad("drills: invalid or excessive number"))
 }
 
-fn tools(bytes: &[u8]) -> Result<Vec<(f64, String)>, ReadError> {
-    let mut out = Vec::new();
+struct Tool {
+    /// The finished size, which the hole gets.
+    finish: f64,
+    /// The drill's own size, when the file gives another one: a hit may name either.
+    drill: Option<f64>,
+    /// `None` for a tool without a type, which cannot be used.
+    kind: Option<String>,
+}
+
+impl Tool {
+    fn has_size(&self, size: f64) -> bool {
+        [Some(self.finish), self.drill]
+            .into_iter()
+            .flatten()
+            .any(|own| (own - size).abs() < 0.000001)
+    }
+}
+
+/// A drill layer's tools.
+#[derive(Default)]
+struct Tools {
+    tools: Vec<Tool>,
+    /// Tools that cannot be used: no finished size or no type.
+    unusable: usize,
+    /// Tools whose drill size is another one than the finished size, or is not given.
+    two_sizes: usize,
+    /// Settings that are not read (tolerances, bit names, header lines).
+    settings: usize,
+}
+
+fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
+    let mut out = Tools::default();
+    let mut blocks = 0usize;
     let mut block = None::<BTreeMap<&str, &str>>;
     for line in text_lines(bytes, MAX_FEATURE_BYTES, "drill tools")? {
         match line {
@@ -93,24 +124,33 @@ fn tools(bytes: &[u8]) -> Result<Vec<(f64, String)>, ReadError> {
                 let b = block
                     .take()
                     .ok_or_else(|| bad("drills: unexpected tools close"))?;
-                let d = number(
-                    b.get("FINISH_SIZE")
-                        .ok_or_else(|| bad("drills: missing finish size"))?,
-                )?;
+                blocks = blocks.saturating_add(1);
+                if blocks > 4096 {
+                    return Err(bad("drills: tool count limit"));
+                }
+                let size = |key: &str| b.get(key).and_then(|v| number(v).ok()).filter(|v| *v > 0.0);
+                let d = size("FINISH_SIZE");
                 let kind = b
                     .get("TYPE")
-                    .ok_or_else(|| bad("drills: missing tool type"))?;
-                if d <= 0.0 || out.len() >= 4096 {
-                    return Err(bad("drills: size or tool count limit"));
+                    .filter(|_| d.is_some())
+                    .map(|kind| kind.to_string());
+                if kind.is_none() {
+                    out.unusable = out.unusable.saturating_add(1);
                 }
-                let drill = number(
-                    b.get("DRILL_SIZE")
-                        .ok_or_else(|| bad("drills: missing drill size"))?,
-                )?;
-                if (drill - d).abs() > 0.000001 {
-                    return Err(bad("drills: unequal finish and drill sizes are unmeasured"));
+                if let Some(finish) = d {
+                    // In our exports the two are equal. The file names the finished one, so that
+                    // is the hole.
+                    let own = size("DRILL_SIZE");
+                    let drill = own.filter(|own| (own - finish).abs() > 0.000001);
+                    if kind.is_some() && (own.is_none() || drill.is_some()) {
+                        out.two_sizes = out.two_sizes.saturating_add(1);
+                    }
+                    out.tools.push(Tool {
+                        finish,
+                        drill,
+                        kind,
+                    });
                 }
-                out.push((d, kind.to_string()));
             }
             _ => {
                 if let Some(b) = block.as_mut() {
@@ -119,7 +159,7 @@ fn tools(bytes: &[u8]) -> Result<Vec<(f64, String)>, ReadError> {
                     if b.len() >= 64 || b.insert(k, v).is_some() {
                         return Err(bad("drills: duplicate or excessive tool fields"));
                     }
-                    if ![
+                    let read = [
                         "NUM",
                         "TYPE",
                         "TYPE2",
@@ -129,18 +169,18 @@ fn tools(bytes: &[u8]) -> Result<Vec<(f64, String)>, ReadError> {
                         "FINISH_SIZE",
                         "DRILL_SIZE",
                     ]
-                    .contains(&k)
-                    {
-                        return Err(bad("drills: unmeasured tool field"));
-                    }
-                    if (k == "TYPE2" && v != "STANDARD")
+                    .contains(&k);
+                    if !read
+                        || (k == "TYPE2" && v != "STANDARD")
                         || (["MIN_TOL", "MAX_TOL"].contains(&k) && v != "0")
                         || (k == "BIT" && !v.is_empty())
                     {
-                        return Err(bad("drills: unmeasured tool settings"));
+                        out.settings = out.settings.saturating_add(1);
                     }
+                } else if line.starts_with("UNITS=") && line != "UNITS=MM" {
+                    return Err(bad("drills: unmeasured tools units"));
                 } else if !["UNITS=MM", "THICKNESS=0", "USER_PARAMS="].contains(&line) {
-                    return Err(bad("drills: unmeasured tools header"));
+                    out.settings = out.settings.saturating_add(1);
                 }
             }
         }
@@ -178,7 +218,11 @@ pub(super) fn all_unplated(tree: &dyn Tree, step: &str, name: &str) -> bool {
     let Ok(found) = tools(&bytes) else {
         return false;
     };
-    !found.is_empty() && found.iter().all(|(_, kind)| kind == "NON_PLATED")
+    !found.tools.is_empty()
+        && found
+            .tools
+            .iter()
+            .all(|tool| tool.kind.as_deref() == Some("NON_PLATED"))
 }
 
 /// The hits of a drill layer's features file, counted as pads (as the IPC-2581 listing counts
@@ -210,7 +254,31 @@ pub(super) fn read(
         let bytes = tree
             .file(&path("tools")?, MAX_FEATURE_BYTES)?
             .ok_or_else(|| bad("drills: missing tools"))?;
-        let tools = tools(&bytes)?;
+        let Tools {
+            tools,
+            unusable,
+            two_sizes,
+            settings,
+        } = tools(&bytes)?;
+        for (count, what) in [
+            (
+                unusable,
+                "drill tool(s) without a usable finished size or type; their hits are omitted",
+            ),
+            (
+                two_sizes,
+                "drill tool(s) whose drill size is not the finished size; each hole has the \
+                 finished size, and the drill size is omitted",
+            ),
+            (settings, "drill tool setting(s) omitted"),
+        ] {
+            if count > 0 {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!("ODB++: {}: {count} {what}", layer.name),
+                });
+            }
+        }
         let span = layer
             .span
             .as_ref()
@@ -234,6 +302,7 @@ pub(super) fn read(
         let mut dropped = 0usize;
         // The attribute `.drill` says what a hit is: 0 plated, 1 unplated, 2 via.
         let mut drill_attribute = None;
+        let mut no_tool = 0usize;
         for line in text_lines(&bytes, MAX_FEATURE_BYTES, "drill features")? {
             if let Some(units) = line.strip_prefix("UNITS=") {
                 if units != "MM" {
@@ -283,11 +352,16 @@ pub(super) fn read(
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
-                let at = Point {
-                    x: number(x)?,
-                    y: number(y)?,
+                let (Ok(x), Ok(y)) = (number(x), number(y)) else {
+                    dropped = dropped.saturating_add(1);
+                    continue;
                 };
-                let turn = (360.0 - number(angle)?.rem_euclid(360.0)).rem_euclid(360.0);
+                let at = Point { x, y };
+                let Ok(angle) = number(angle) else {
+                    dropped = dropped.saturating_add(1);
+                    continue;
+                };
+                let turn = (360.0 - angle.rem_euclid(360.0)).rem_euclid(360.0);
                 let name = symbols.get(symbol).copied().unwrap_or_default();
                 // A slot has no tool: its sizes are the symbol's, its plating the attribute's.
                 let (size, kind) = if let Some(size) = oval(name) {
@@ -303,19 +377,31 @@ pub(super) fn read(
                         dropped = dropped.saturating_add(1);
                         continue;
                     };
-                    let d = number(size)? / 1000.0;
-                    // A via and a pad may be drilled with one size, each by its own tool.
-                    let mut matches: Vec<_> = tools
-                        .iter()
-                        .filter(|(size, _)| (*size - d).abs() < 0.000001)
-                        .collect();
-                    if matches.len() > 1 {
-                        matches.retain(|(_, kind)| Some(kind.as_str()) == meant);
-                    }
-                    let Some((diameter, kind)) = matches.first().copied() else {
-                        return Err(bad("drills: ambiguous or missing tool size"));
+                    let Ok(size) = number(size) else {
+                        dropped = dropped.saturating_add(1);
+                        continue;
                     };
-                    ((*diameter, *diameter), kind.as_str())
+                    let d = size / 1000.0;
+                    let mut matches: Vec<_> =
+                        tools.iter().filter(|tool| tool.has_size(d)).collect();
+                    let agree = |found: &[&Tool]| {
+                        found.windows(2).all(|pair| {
+                            matches!(pair, [a, b] if a.kind == b.kind && a.finish == b.finish)
+                        })
+                    };
+                    // A via and a pad may be drilled with one size, each by its own tool: the
+                    // hit then says which it is.
+                    if !agree(&matches) {
+                        matches.retain(|tool| tool.kind.as_deref() == meant);
+                    }
+                    let known = matches.first().copied().filter(|_| agree(&matches));
+                    let Some((diameter, kind)) =
+                        known.and_then(|tool| Some((tool.finish, tool.kind.as_deref()?)))
+                    else {
+                        no_tool = no_tool.saturating_add(1);
+                        continue;
+                    };
+                    ((diameter, diameter), kind)
                 };
                 if kind == "VIA" {
                     via_hits.push(ViaHit {
@@ -359,12 +445,12 @@ pub(super) fn read(
             }
         }
         if dropped > 0 {
+            notes.push(Note { severity: Severity::Dropped, message: format!("ODB++: {dropped} drill record(s) on {} are not understood and are omitted; a missing plated hole or via can open a net", layer.name) });
+        }
+        if no_tool > 0 {
             notes.push(Note {
                 severity: Severity::Dropped,
-                message: format!(
-                    "ODB++: {dropped} drill record(s) on {} are omitted: they are not understood",
-                    layer.name
-                ),
+                message: format!("ODB++: {no_tool} drill hit(s) on {} have no one tool that can be used and are omitted; a missing plated hole or via can open a net", layer.name),
             });
         }
     }
@@ -529,14 +615,17 @@ mod tests {
     #[test]
     fn hostile_tools_are_errors() {
         for text in [
-            "TOOLS {\nFINISH_SIZE=NaN\nTYPE=VIA\n}",
-            "TOOLS {\nFINISH_SIZE=-1\nTYPE=VIA\n}",
             "TOOLS {",
             "}",
             "UNITS=INCH",
             "TOOLS {\nTYPE=VIA\nTYPE=VIA\n}",
         ] {
             assert!(tools(text.as_bytes()).is_err(), "{text}");
+        }
+        for size in ["NaN", "-1"] {
+            let text = format!("TOOLS {{\nFINISH_SIZE={size}\nTYPE=VIA\n}}");
+            let found = tools(text.as_bytes()).unwrap_or_default();
+            assert_eq!((found.tools.len(), found.unusable), (0, 1), "{text}");
         }
         assert!(tools("x".repeat(4097).as_bytes()).is_err());
         assert!(tools(&[255]).is_err());

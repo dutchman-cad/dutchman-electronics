@@ -247,7 +247,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/copper.rs:145` | a symbol that is not understood |
 | `crates/odbpp/src/copper.rs:150` | a record that is not understood |
 | `crates/odbpp/src/copper.rs:643` | ODB++: net names are not read: {e} |
-| `crates/odbpp/src/drills.rs:300` | ODB++: {dropped} drill record(s) on {} are omitted: they are not understood |
+| `crates/odbpp/src/drills.rs:300` | ODB++: {dropped} drill record(s) on {} are not understood and are omitted; a missing plated hole or via can open a net |
 | `crates/odbpp/src/lib.rs:202` | counted, not read |
 | `crates/odbpp/src/lib.rs:241` | its side is unknown, so its openings are counted, not read |
 | `crates/odbpp/src/lib.rs:416` | ODB++: {unknown} key(s) or block(s) of the job information and matrix are not understood |

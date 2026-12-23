@@ -682,7 +682,7 @@ fn net_names_follow_the_feature_position() {
 fn hostile_copper_is_refused_not_crashed_on() {
     assert!(copper_err("UNITS=INCH\nF 0\n").contains("INCH"));
     assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\n").contains("not closed"));
-    assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\nOB 1 1 I\n").contains("misplaced"));
+    assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\nOB 1 1 I\n").contains("not closed"));
     assert!(copper_err("UNITS=MM\nS P 0\nS P 0\n").contains("not closed"));
     let long = format!("UNITS=MM\nL {}\n", "1 ".repeat(3000));
     assert!(copper_err(&long).contains("line longer"));
@@ -745,8 +745,6 @@ fn hostile_drill_features_are_refused() {
         "UNITS=INCH".to_string(),
         "F 100001".to_string(),
         "x".repeat(4097),
-        "$0 r400\nP NaN 0 0 P 0 8 0.0".to_string(),
-        "$0 r400\nP 0 inf 0 P 0 8 0.0".to_string(),
         "$0 r400\n$0 r400".to_string(),
     ] {
         t.0.insert("steps/pcb/layers/drills/features".into(), text.into_bytes());
@@ -1152,4 +1150,124 @@ fn a_feature_past_the_first_100_000_still_has_its_part() {
     let board = job.read(&t).expect("reads").board;
     assert!(board.copper.iter().any(|c| matches!(c,
         CopperItem::Pad { owner: Some(part), number: Some(pin), .. } if part == "R1" && pin == "1")));
+}
+
+#[test]
+fn one_odd_drill_hit_or_tool_does_not_refuse_the_board() {
+    let matrix = format!(
+        "{STACK_MATRIX}{}",
+        with_layer(7, "DRILL", "DRILLS", "START_NAME=F.CU\nEND_NAME=B.CU\n")
+    );
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    let good = "TOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n";
+    let vias = |job: &Job, t: &MemTree| {
+        let out = job.read(t).expect("reads");
+        let count = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Via { .. }))
+            .count();
+        let notes: Vec<String> = out.notes.iter().map(|n| n.message.clone()).collect();
+        (count, notes)
+    };
+    for (tools, hit, note) in [
+        (
+            good.to_string(),
+            "P NaN 5 0 P 0 8 0.0",
+            "1 drill record(s) on DRILLS are not understood",
+        ),
+        (
+            good.to_string(),
+            "P 6 5 1 P 0 8 0.0",
+            "1 drill hit(s) on DRILLS have no one tool",
+        ),
+        (
+            format!("{good}TOOLS {{\nFINISH_SIZE=0.5\nDRILL_SIZE=0.5\n}}\n"),
+            "P 6 5 1 P 0 8 0.0",
+            "DRILLS: 1 drill tool(s) without a usable finished size or type",
+        ),
+        (
+            format!("THICKNESS=1\n{good}"),
+            "",
+            "DRILLS: 1 drill tool setting(s) omitted",
+        ),
+    ] {
+        t.0.insert("steps/pcb/layers/drills/tools".into(), tools.into_bytes());
+        let features = format!("UNITS=MM\n$0 r400.0\n$1 r500.0\nP 5 5 0 P 0 8 0.0\n{hit}\n");
+        t.0.insert(
+            "steps/pcb/layers/drills/features".into(),
+            features.into_bytes(),
+        );
+        let (count, notes) = vias(&job, &t);
+        assert_eq!(count, 1, "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains(note)), "{notes:?}");
+    }
+}
+
+/// A tool that drills 0.6 mm for a hole of 0.5 mm: the hole stays, whichever size its hit names.
+#[test]
+fn a_drill_larger_than_its_finished_hole_keeps_the_hole() {
+    let matrix = format!(
+        "{STACK_MATRIX}{}",
+        with_layer(7, "DRILL", "DRILLS", "START_NAME=F.CU\nEND_NAME=B.CU\n")
+    );
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nTYPE2=OTHER\nFINISH_SIZE=0.5\nDRILL_SIZE=0.6\n}\n".to_vec(),
+    );
+    for size in ["500.0", "600.0"] {
+        let features = format!("UNITS=MM\n$0 r{size}\nP 5 5 0 P 0 8 0.0\n");
+        t.0.insert(
+            "steps/pcb/layers/drills/features".into(),
+            features.into_bytes(),
+        );
+        let out = job.read(&t).expect("reads");
+        let drills: Vec<f64> = (out.board.copper.iter())
+            .filter_map(|c| match c {
+                CopperItem::Via { drill, .. } => Some(*drill),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drills, [0.5], "{size}");
+        for note in [
+            "1 drill tool(s) whose drill size is not the finished size",
+            "1 drill tool setting(s) omitted",
+        ] {
+            let said = out.notes.iter().any(|n| n.message.contains(note));
+            assert!(said, "{note}: {:?}", out.notes);
+        }
+    }
+}
+
+#[test]
+fn a_contour_inside_a_contour_drops_only_its_surface() {
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}S P 0\nOB 0 0 I\nOB 1 1 I\nOS 2 1\nOS 2 2\nOS 1 1\nOE\nSE\nL 1 2 3 4 0 P 0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert!(matches!(
+        out.board.copper.as_slice(),
+        [CopperItem::Track { .. }]
+    ));
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("open, has an arc")));
+}
+
+#[test]
+fn an_unreadable_netlist_or_document_layer_does_not_refuse_the_board() {
+    let matrix = format!("{STACK_MATRIX}{}", with_layer(7, "DOCUMENT", "NOTES", ""));
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert("steps/pcb/netlists/cadnet/netlist".into(), vec![255]);
+    t.0.insert("steps/pcb/layers/notes/features".into(), vec![255]);
+    let notes = notes_of(&job, &t);
+    for what in [
+        "the cadnet netlist cannot be counted",
+        "the feature attributes on NOTES (features) cannot be counted",
+    ] {
+        assert!(notes.iter().any(|n| n.contains(what)), "{notes:?}");
+    }
 }

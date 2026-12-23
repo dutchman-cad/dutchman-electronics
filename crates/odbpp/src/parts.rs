@@ -23,21 +23,52 @@ fn pin_name(pin: &str) -> Option<String> {
     (!generated).then(|| pin.to_string())
 }
 
-fn word<'a>(words: &[&'a str], n: usize) -> Result<&'a str, ReadError> {
-    words
-        .get(n)
-        .copied()
-        .ok_or_else(|| bad("short part record"))
+fn index(words: &[&str], n: usize) -> Option<usize> {
+    words.get(n)?.parse::<usize>().ok().filter(|v| *v < LIMIT)
 }
-fn index(words: &[&str], n: usize) -> Result<usize, ReadError> {
-    let v = word(words, n)?.parse::<usize>().map_err(bad)?;
-    if v >= LIMIT {
-        return Err(bad("part index limit"));
+fn number(words: &[&str], n: usize) -> Option<f64> {
+    outline::number(words.get(n)?)
+}
+/// One `CMP` record, or why it is left out.
+fn component(w: &[&str], side: Side, mirror: &str) -> Result<Placement, &'static str> {
+    const UNREAD: &str = "component records that cannot be read";
+    let _package = index(w, 1).ok_or(UNREAD)?;
+    if *w.get(5).ok_or(UNREAD)? != mirror {
+        return Err("component records with an unsupported mirror flag");
     }
-    Ok(v)
+    Ok(Placement {
+        designator: w.get(6).ok_or(UNREAD)?.to_string(),
+        footprint: w.get(7).ok_or(UNREAD)?.to_string(),
+        at: Point {
+            x: number(w, 2).ok_or(UNREAD)?,
+            y: number(w, 3).ok_or(UNREAD)?,
+        },
+        rotation_deg: (-number(w, 4).ok_or(UNREAD)? + 180.0).rem_euclid(360.0) - 180.0,
+        side,
+        models: Vec::new(),
+        models_hidden: false,
+        hidden_models: Vec::new(),
+        source_kind: String::new(),
+        comment: String::new(),
+        fitted: true,
+        height: None,
+        properties: Default::default(),
+    })
 }
-fn number(words: &[&str], n: usize) -> Result<f64, ReadError> {
-    outline::number(word(words, n)?).ok_or_else(|| bad("invalid part number"))
+/// One `TOP` record of a component: the pin's index and its name.
+fn pin_record(w: &[&str], mirror: &str) -> Option<(usize, Option<String>)> {
+    let pin = index(w, 1)?;
+    let _ = (number(w, 2)?, number(w, 3)?, number(w, 4)?);
+    if *w.get(5)? != mirror {
+        return None;
+    }
+    let _ = (index(w, 6)?, index(w, 7)?);
+    Some((pin, pin_name(w.get(8)?)))
+}
+/// Counts one record that is left out.
+fn lose(lost: &mut BTreeMap<&'static str, usize>, kind: &'static str) {
+    let n = lost.entry(kind).or_default();
+    *n = n.saturating_add(1);
 }
 
 pub(super) fn read(
@@ -57,6 +88,7 @@ pub(super) fn read(
         MAX_PART_NAME_BYTES,
         "the pins repeat too many bytes of part names",
     );
+    let mut lost = BTreeMap::<&'static str, usize>::new();
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "COMPONENT") {
         let (side, code, mirror) = match layer.name.as_str() {
             "COMP_+_TOP" => (Side::Top, "T", "N"),
@@ -84,89 +116,96 @@ pub(super) fn read(
                     if count >= LIMIT || board.components.len() >= LIMIT {
                         return Err(bad("component count limit"));
                     }
-                    let _package = index(&w, 1)?;
-                    if word(&w, 5)? != mirror {
-                        return Err(bad("unsupported component mirror"));
-                    }
-                    let mut reference = word(&w, 6)?.to_string();
-                    // KiCad keeps references apart within a side only (two sides of a board
-                    // may both write `REF**`), and ownership goes by the reference.
-                    if !references.insert(reference.clone()) {
-                        let next = suffixes.entry(reference.clone()).or_insert(1);
-                        let mut tries = 0usize;
-                        reference = loop {
-                            let candidate = format!("{reference}_{next}");
-                            *next = next.saturating_add(1);
-                            tries = tries.saturating_add(1);
-                            if tries > LIMIT {
-                                return Err(bad("component reference limit"));
-                            }
-                            if references.insert(candidate.clone()) {
-                                break candidate;
-                            }
-                        };
-                        names.spend(reference.len())?;
-                        renamed = renamed.saturating_add(1);
-                    }
-                    current = Some((board.components.len(), count));
+                    // `eda/data` names a component by its place among all the records, so one
+                    // that is left out keeps its place.
+                    let place = count;
                     count = count.saturating_add(1);
-                    board.components.push(Placement {
-                        designator: reference,
-                        footprint: word(&w, 7)?.into(),
-                        at: Point {
-                            x: number(&w, 2)?,
-                            y: number(&w, 3)?,
-                        },
-                        rotation_deg: (-number(&w, 4)? + 180.0).rem_euclid(360.0) - 180.0,
-                        side,
-                        models: Vec::new(),
-                        models_hidden: false,
-                        hidden_models: Vec::new(),
-                        source_kind: String::new(),
-                        comment: String::new(),
-                        fitted: true,
-                        height: None,
-                        properties: Default::default(),
-                    });
+                    match component(&w, side, mirror) {
+                        Ok(mut part) => {
+                            // KiCad keeps references apart within a side only (two sides of a
+                            // board may both write `REF**`), and ownership goes by the reference.
+                            let mut reference = part.designator.clone();
+                            if !references.insert(reference.clone()) {
+                                let next = suffixes.entry(reference.clone()).or_insert(1);
+                                let mut tries = 0usize;
+                                reference = loop {
+                                    let candidate = format!("{reference}_{next}");
+                                    *next = next.saturating_add(1);
+                                    tries = tries.saturating_add(1);
+                                    if tries > LIMIT {
+                                        return Err(bad("component reference limit"));
+                                    }
+                                    if references.insert(candidate.clone()) {
+                                        break candidate;
+                                    }
+                                };
+                                names.spend(reference.len())?;
+                                renamed = renamed.saturating_add(1);
+                                part.designator = reference;
+                            }
+                            current = Some((Some(board.components.len()), place));
+                            board.components.push(part);
+                        }
+                        Err(why) => {
+                            current = Some((None, place));
+                            lose(&mut lost, why);
+                        }
+                    }
                 }
-                Some("PRP") if word(&w, 1)? == "Value" => {
+                Some("PRP") if w.get(1) == Some(&"Value") => {
                     let value = line
                         .strip_prefix("PRP Value ")
                         .and_then(|s| s.strip_prefix('\''))
-                        .and_then(|s| s.strip_suffix('\''))
-                        .ok_or_else(|| bad("invalid Value property"))?;
-                    let c = current
-                        .and_then(|(i, _)| board.components.get_mut(i))
-                        .ok_or_else(|| bad("property without component"))?;
-                    c.comment = value.into();
+                        .and_then(|s| s.strip_suffix('\''));
+                    match (current, value) {
+                        (None, _) => lose(&mut lost, "values that follow no component"),
+                        // Its component is already counted.
+                        (Some((None, _)), _) => {}
+                        (_, None) => lose(&mut lost, "component values that cannot be read"),
+                        (Some((Some(i), _)), Some(value)) => {
+                            if let Some(c) = board.components.get_mut(i) {
+                                c.comment = value.into();
+                            }
+                        }
+                    }
                 }
                 // Every other property is a data field of the part: `PRP name 'value'`, the value
                 // from the first quote to the last.
                 Some("PRP") => {
-                    let name = word(&w, 1)?;
+                    let i = match current {
+                        None => {
+                            lose(&mut lost, "data fields that follow no component");
+                            continue;
+                        }
+                        // Its component is already counted.
+                        Some((None, _)) => continue,
+                        Some((Some(i), _)) => i,
+                    };
+                    let Some(name) = w.get(1).copied() else {
+                        lose(&mut lost, "data fields that cannot be read");
+                        continue;
+                    };
                     let value = line
                         .trim_start()
                         .strip_prefix("PRP")
                         .and_then(|rest| rest.trim_start().strip_prefix(name))
                         .and_then(|rest| rest.trim().strip_prefix('\''))
                         .and_then(|rest| rest.strip_suffix('\''));
-                    let c = current
-                        .and_then(|(i, _)| board.components.get_mut(i))
-                        .ok_or_else(|| bad("property without component"))?;
-                    match value {
-                        Some(value) => field_tally.add(&mut c.properties, name, value),
-                        None => dropped = dropped.saturating_add(1),
+                    match (board.components.get_mut(i), value) {
+                        (Some(c), Some(value)) => field_tally.add(&mut c.properties, name, value),
+                        _ => dropped = dropped.saturating_add(1),
                     }
                 }
                 Some("TOP") => {
-                    let (i, component) = current.ok_or_else(|| bad("pin without component"))?;
-                    let pin = index(&w, 1)?;
-                    let _ = (number(&w, 2)?, number(&w, 3)?, number(&w, 4)?);
-                    if word(&w, 5)? != mirror {
-                        return Err(bad("unsupported pin mirror"));
-                    }
-                    let _ = (index(&w, 6)?, index(&w, 7)?);
-                    let number = pin_name(word(&w, 8)?);
+                    let Some((i, place)) = current else {
+                        lose(&mut lost, "pin records that follow no component");
+                        continue;
+                    };
+                    let Some(i) = i else { continue };
+                    let Some((pin, number)) = pin_record(&w, mirror) else {
+                        lose(&mut lost, "pin records that cannot be read");
+                        continue;
+                    };
                     if pins.len() >= LIMIT {
                         return Err(bad("pin count limit"));
                     }
@@ -178,7 +217,7 @@ pub(super) fn read(
                             .designator,
                     )?;
                     if pins
-                        .insert((code.to_string(), component, pin), Pin { part, number })
+                        .insert((code.to_string(), place, pin), Pin { part, number })
                         .is_some()
                     {
                         return Err(bad("duplicate component pin"));
@@ -201,19 +240,31 @@ pub(super) fn read(
                 Some("LYR") => layers = w.iter().skip(1).map(|s| s.to_string()).collect(),
                 Some("SNT") => {
                     owner = if w.get(1) == Some(&"TOP") {
-                        pins.get(&(word(&w, 2)?.into(), index(&w, 3)?, index(&w, 4)?))
+                        let key = w
+                            .get(2)
+                            .zip(index(&w, 3))
+                            .zip(index(&w, 4))
+                            .map(|((code, part), pin)| (code.to_string(), part, pin));
+                        if key.is_none() {
+                            lose(&mut lost, "pin link records that cannot be read");
+                        }
+                        key.and_then(|key| pins.get(&key))
                     } else {
                         None
                     };
                 }
                 Some("NET") => owner = None,
                 Some("FID") if w.get(1) == Some(&"C") => {
-                    let layer = layers
-                        .get(index(&w, 2)?)
-                        .ok_or_else(|| bad("unknown feature layer"))?;
-                    // A position in the layer's features file, which may hold more records than
-                    // LIMIT; it is only a key, and the count of keys is bounded below.
-                    let feature = word(&w, 3)?.parse::<usize>().map_err(bad)?;
+                    // The feature is a position in the layer's features file, which may hold
+                    // more records than LIMIT; it is only a key, and the count of keys is
+                    // bounded below.
+                    let link = index(&w, 2)
+                        .and_then(|at| layers.get(at))
+                        .zip(w.get(3).and_then(|v| v.parse::<usize>().ok()));
+                    let Some((layer, feature)) = link else {
+                        lose(&mut lost, "pad links that cannot be read");
+                        continue;
+                    };
                     if let Some(pin) = owner {
                         if owned >= LIMIT {
                             return Err(bad("ownership count limit"));
@@ -265,6 +316,12 @@ pub(super) fn read(
             });
         }
     }
+    for (what, n) in lost {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("ODB++: {n} {what} are omitted"),
+        });
+    }
     // As in IPC-2581: the export carries no body or height (format notes, "Bodies"), so each
     // package gets one note and the command supplies bodies as for other formats without them.
     let packages: BTreeSet<&str> = board
@@ -314,34 +371,40 @@ mod tests {
             "../tests/boards/k10-one-resistor/steps/pcb/layers/comp_+_top/components"
         )
         .to_vec();
-        for bytes in [
-            vec![255],
-            vec![b'x'; MAX_LINE_BYTES + 1],
-            b"CMP 0 NaN 0 0 N R1 P".to_vec(),
-            b"CMP 9999999999999999999999 0 0 0 N R1 P".to_vec(),
-            b"TOP 0 0 0 0 N 0 0 1".to_vec(),
-        ] {
-            assert!(read(
-                &job,
-                &Files(bytes, Vec::new()),
-                "pcb",
-                &mut Board::default()
-            )
-            .is_err());
+        let run = |components: Vec<u8>, eda: Vec<u8>| {
+            read(&job, &Files(components, eda), "pcb", &mut Board::default())
+        };
+        for bytes in [vec![255], vec![b'x'; MAX_LINE_BYTES + 1]] {
+            assert!(run(bytes.clone(), Vec::new()).is_err());
+            assert!(run(good.clone(), bytes).is_err());
         }
-        for bytes in [
-            vec![255],
-            vec![b'x'; MAX_LINE_BYTES + 1],
-            b"LYR f.cu\nSNT TOP T 999999999999999999999 0".to_vec(),
-            b"FID C 100000 0".to_vec(),
+        let noted = |found: Result<(Owners, Vec<Note>), ReadError>, what: &str| {
+            found.is_ok_and(|(_, notes)| notes.iter().any(|n| n.message.contains(what)))
+        };
+        for (bytes, what) in [
+            (
+                &b"CMP 0 NaN 0 0 N R1 P"[..],
+                "component records that cannot be read",
+            ),
+            (
+                b"CMP 9999999999999999999999 0 0 0 N R1 P",
+                "component records that cannot be read",
+            ),
+            (
+                b"TOP 0 0 0 0 N 0 0 1",
+                "pin records that follow no component",
+            ),
         ] {
-            assert!(read(
-                &job,
-                &Files(good.clone(), bytes),
-                "pcb",
-                &mut Board::default()
-            )
-            .is_err());
+            assert!(noted(run(bytes.to_vec(), Vec::new()), what), "{what}");
+        }
+        for (bytes, what) in [
+            (
+                &b"LYR f.cu\nSNT TOP T 999999999999999999999 0"[..],
+                "pin link records that cannot be read",
+            ),
+            (b"FID C 100000 0", "pad links that cannot be read"),
+        ] {
+            assert!(noted(run(good.clone(), bytes.to_vec()), what), "{what}");
         }
     }
 
