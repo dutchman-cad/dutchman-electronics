@@ -501,6 +501,23 @@ impl PasteSettings {
     }
 }
 
+/// Replaces each margin ratio of a named face with the pad's own margin in millimeters, the ratio
+/// being of `width`, rounded to KiCad's 1 nm. True when a named face had one.
+fn resolve_ratio(faces: &mut [(bool, Option<PadPaste>); 2], width: f64) -> bool {
+    let mut found = false;
+    for (named, stated) in faces {
+        if let Some(PadPaste::Scaled {
+            expansion, ratio, ..
+        }) = *stated
+        {
+            let margin = ((expansion + ratio * width) * 1e6).round() / 1e6;
+            *stated = Some(PadPaste::Own(margin));
+            found |= *named;
+        }
+    }
+    found
+}
+
 /// What one footprint's `(variant ...)` entry changes in one board variant (`k10-dnp`): KiCad
 /// writes only what differs from the footprint's own flags and fields.
 struct FootprintVariant {
@@ -3775,13 +3792,24 @@ impl Reader {
         let all = self.layer_index(ALL_COPPER);
         let back_copper = self.layer_index("B.Cu");
         let net = self.stated_net(pad, true);
-        let paste = self.paste_faces(pad, footprint_paste);
+        let mut paste = self.paste_faces(pad, footprint_paste);
+        // KiCad 10.0.9 takes a custom pad's ratio of its anchor's width, on both axes
+        // (`k9-custom-paste`). The shape we keep has no anchor size, so we keep millimeters.
+        let scaled_custom = shape_name == "custom" && resolve_ratio(&mut paste, sx);
+        if scaled_custom {
+            self.tally.add(
+                Severity::Info,
+                "custom pad(s) with a paste margin ratio keep the margin it gives in millimeters; \
+                 the ratio is omitted",
+            );
+        }
         let own_paste = PasteSettings::read(
             Some(pad),
             "solder_paste_margin",
             &["solder_paste_margin_ratio"],
         );
-        let paste_of_footprint = own_paste.margin.is_none()
+        let paste_of_footprint = !scaled_custom
+            && own_paste.margin.is_none()
             && own_paste.ratio.is_none()
             && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
         for (nth, &layer) in targets.iter().enumerate() {
