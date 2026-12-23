@@ -278,8 +278,10 @@ fn upright_angle(angle: f64) -> f64 {
 /// The file version whose pads and zones say that they are on no net by having no `net` token.
 /// Measured on our own boards: KiCad's ODB++ export of `k10-one-resistor` lists its two pads, which
 /// have no token, under `NET $NONE$` (`crates/odbpp/tests/boards/k10-one-resistor`), and
-/// `k10-footprint-zone.README.txt` gives the zone without a token no net. No board of ours shows
-/// it for another version, or for a track, a via, or a shape drawn on copper.
+/// `k10-footprint-zone.README.txt` gives the zone without a token no net. In the same version,
+/// `k10-copper-nets` shows that a shape drawn on the board without a token is on no net, and that
+/// KiCad writes a track or via without a net as `(net "")`. No board of ours shows it for another
+/// version, for a track or via without the token, or for a shape drawn in a footprint.
 const STATED_NETS_VERSION: &str = "20260206";
 
 struct Reader {
@@ -464,7 +466,14 @@ impl Reader {
     /// kind of item a missing `net` token says "no net" (see [`STATED_NETS_VERSION`]).
     fn stated_net(&mut self, node: &Node, absent_is_none: bool) -> Option<String> {
         let net = self.net_name(node);
-        if net.is_none() && (!absent_is_none || node.child("net").is_some()) {
+        // KiCad writes a track or via without a net as `(net "")`, and drops that token from a
+        // pad (measured on `k10-copper-nets`), so an empty name says "no net".
+        let empty = node
+            .child("net")
+            .and_then(|n| n.args().first())
+            .and_then(|a| a.text())
+            == Some("");
+        if net.is_none() && !empty && (!absent_is_none || node.child("net").is_some()) {
             self.nets_stated = false;
         }
         net
@@ -561,7 +570,14 @@ impl Reader {
     }
 
     /// One `gr_*` / `fp_*` shape item.
-    fn graphic_item(&mut self, kind: &str, n: &Node, f: &Frame, owner: Option<&str>) {
+    fn graphic_item(
+        &mut self,
+        kind: &str,
+        n: &Node,
+        f: &Frame,
+        owner: Option<&str>,
+        board_drawing: bool,
+    ) {
         if !matches!(kind, "line" | "arc" | "circle" | "rect" | "poly" | "curve") {
             self.tally.add(
                 Severity::Dropped,
@@ -645,7 +661,14 @@ impl Reader {
                     self.silk_shape(layer, shape, width, owner);
                 }
             }
-            Some(LayerKind::Copper) => self.copper_shape(layer, shape, width, filled),
+            Some(LayerKind::Copper) => {
+                // A path that stays artwork is not copper, so its net does not count.
+                let net = match shape {
+                    Shape::Open(_) => None,
+                    _ => self.stated_net(n, board_drawing),
+                };
+                self.copper_shape(layer, shape, width, filled, net)
+            }
             Some(LayerKind::SolderMask) => {
                 match self.layers.get(layer).and_then(|l| l.side) {
                     Some(side) => self.mask_shape(side, shape, width, filled),
@@ -736,13 +759,17 @@ impl Reader {
         }
     }
 
-    /// A line or arc drawn on a copper layer is a track whose net we do not know.
     /// A shape drawn on copper. A filled circle or polygon (rectangles are polygons) is a copper
     /// region, with its stroke drawn round its edge when it has one (KiCad's copper is the fill
     /// and the stroke together); any other shape is its stroke alone.
-    fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
-        // Every other shape becomes copper.
-        self.nets_stated &= matches!(shape, Shape::Open(_));
+    fn copper_shape(
+        &mut self,
+        layer: usize,
+        shape: Shape,
+        width: f64,
+        filled: bool,
+        net: Option<String>,
+    ) {
         match shape {
             Shape::Open(contour) => self.graphics.push(Graphic::Path {
                 layer,
@@ -755,7 +782,7 @@ impl Reader {
                 from,
                 to,
                 width,
-                net: None,
+                net: net.clone(),
             }),
             Shape::Arc(a) => {
                 let (start_deg, end_deg) = a.ccw_angles();
@@ -766,7 +793,7 @@ impl Reader {
                     start_deg,
                     end_deg,
                     width,
-                    net: None,
+                    net: net.clone(),
                 });
             }
             Shape::Circle(center, radius) => {
@@ -777,7 +804,7 @@ impl Reader {
                             segments: vec![circle_segment(center, radius)],
                         },
                         holes: Vec::new(),
-                        net: None,
+                        net: net.clone(),
                     });
                 }
                 if !filled || width > 0.0 {
@@ -788,20 +815,20 @@ impl Reader {
                         start_deg: 0.0,
                         end_deg: 0.0,
                         width,
-                        net: None,
+                        net: net.clone(),
                     });
                 }
             }
             Shape::Poly(c) => {
                 if !filled || width > 0.0 {
-                    self.copper_edge(layer, &c, width);
+                    self.copper_edge(layer, &c, width, &net);
                 }
                 if filled {
                     self.copper.push(CopperItem::Region {
                         layer,
                         contour: c,
                         holes: Vec::new(),
-                        net: None,
+                        net: net.clone(),
                     });
                 }
             }
@@ -891,8 +918,8 @@ impl Reader {
         }
     }
 
-    /// The edge of a polygon drawn on copper as tracks and track arcs of `width`.
-    fn copper_edge(&mut self, layer: usize, c: &Contour, width: f64) {
+    /// The edge of a polygon drawn on copper as tracks and track arcs of `width`, on `net`.
+    fn copper_edge(&mut self, layer: usize, c: &Contour, width: f64, net: &Option<String>) {
         for s in &c.segments {
             match *s {
                 Segment::Line { from, to } => self.copper.push(CopperItem::Track {
@@ -900,7 +927,7 @@ impl Reader {
                     from,
                     to,
                     width,
-                    net: None,
+                    net: net.clone(),
                 }),
                 Segment::Arc {
                     center,
@@ -922,7 +949,7 @@ impl Reader {
                         start_deg,
                         end_deg,
                         width,
-                        net: None,
+                        net: net.clone(),
                     });
                 }
             }
@@ -1136,7 +1163,9 @@ impl Reader {
                     owner: None,
                 }),
                 Some((LayerKind::Copper, _)) => {
-                    self.copper_shape(layer, Shape::Poly(contour), 0.0, true)
+                    // We have no test board that says which net a barcode on copper is on.
+                    self.nets_stated = false;
+                    self.copper_shape(layer, Shape::Poly(contour), 0.0, true, None)
                 }
                 Some((LayerKind::SolderMask, Some(side))) => {
                     self.mask_shape(side, Shape::Poly(contour), 0.0, true)
@@ -1216,7 +1245,7 @@ impl Reader {
                 Node::List(vec![Node::Atom("width".into()), number(width)]),
                 layer.clone(),
             ]);
-            self.graphic_item("line", &line, &Frame::IDENTITY, None);
+            self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
         }
         if node.child("type").and_then(|n| n.str_at(0)) != Some("center") {
             self.tally.add(Severity::Dropped,
@@ -1354,7 +1383,7 @@ impl Reader {
                     Node::List(vec![Node::Atom("width".into()), number(width)]),
                     layer.clone(),
                 ]);
-                self.graphic_item("line", &line, &Frame::IDENTITY, None);
+                self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
             }
             let Some(content) = cell.str_at(0) else {
                 self.tally
@@ -1537,7 +1566,11 @@ impl Reader {
                         });
                     }
                 }
-                LayerKind::Copper => self.copper_shape(layer, shape, pen, false),
+                LayerKind::Copper => {
+                    // Nor which net the border of a text box is on.
+                    self.nets_stated = false;
+                    self.copper_shape(layer, shape, pen, false, None)
+                }
                 _ => self.tally.add(
                     Severity::Dropped,
                     "text box border(s) on an unsupported layer",
@@ -2057,7 +2090,7 @@ impl Reader {
                     if kind == "text_box" {
                         self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
-                        self.graphic_item(kind, item, &frame, owner);
+                        self.graphic_item(kind, item, &frame, owner, false);
                     }
                 }
                 // KiCad writes a footprint's zones, outline and fill, in board coordinates, as it
@@ -3466,7 +3499,7 @@ pub fn read(
             }
             h if h.starts_with("gr_") => {
                 let kind = h.trim_start_matches("gr_");
-                r.graphic_item(kind, item, &Frame::IDENTITY, None);
+                r.graphic_item(kind, item, &Frame::IDENTITY, None, true);
             }
             other => r.tally.add(
                 Severity::Dropped,

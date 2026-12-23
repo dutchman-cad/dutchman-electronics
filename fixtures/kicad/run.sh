@@ -24,6 +24,7 @@ podman run --rm --userns=keep-id -v "$PWD:/work:Z" docker.io/kicad/kicad:10.0 sh
   python3 /work/fixtures/kicad/add_pad_arcs.py /work/$out/k10-all-features.kicad_pcb 1 &&
   python3 /work/fixtures/kicad/embed_fonts.py /work/$out/k10-all-features.kicad_pcb \"TrueType 789=DejaVu Sans Mono\" &&
   python3 /work/fixtures/kicad/build_k10_copper_boards.py /work/$out &&
+  python3 /work/fixtures/kicad/build_k10_copper_nets.py /work/$out &&
   python3 /work/fixtures/kicad/fill_zones.py /work/$out/k10-footprint-zone.kicad_pcb &&
   python3 /work/fixtures/kicad/build_k10_drill_boards.py /work/$out &&
   python3 /work/fixtures/kicad/build_k10_text_upright.py /work/$out"

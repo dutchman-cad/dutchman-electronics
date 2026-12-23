@@ -73,20 +73,48 @@ fn a_board_that_names_every_net_states_them() {
 fn what_our_boards_do_not_show_is_not_stated() {
     // A version whose missing tokens no board of ours explains.
     assert!(!read(&text("one-resistor")).nets_stated);
-    // Shapes drawn on copper.
+    // Shapes drawn in footprints on copper.
     assert!(!read(&text("k10-copper-shapes")).nets_stated);
-    // A track or a via without its token, and a pad whose token holds no name.
+    // A track or a via without its token.
     for net in ["\t\t(net \"SIG\")\n", "\t\t(net \"GND\")\n"] {
         assert!(!changed("k10-one-track-arc-via", net, "").nets_stated);
     }
-    let empty = changed(
-        "k10-zone-thermal",
-        "\t\t\t(net \"GND\")\n",
-        "\t\t\t(net \"\")\n",
-    );
-    assert!(!empty.nets_stated);
     // Artwork mapped to copper has no net of its own.
     let mapping = LayerMap::parse("F.Fab = silkscreen-top").unwrap();
     let mapped = KiCad.read_mapped(text("k10-one-resistor").as_bytes(), &mapping);
     assert!(!mapped.unwrap().board.nets_stated);
+}
+
+/// `k10-copper-nets`: the same kinds of copper with and without a net.
+#[test]
+fn copper_drawings_carry_their_net_and_empty_names_are_no_net() {
+    let board = read(&text("k10-copper-nets"));
+    assert!(board.nets_stated);
+    let (mut regions, mut tracks, mut vias, mut pads) = (vec![], vec![], vec![], vec![]);
+    for item in &board.copper {
+        match item {
+            CopperItem::Region { net, .. } => regions.push(net.as_deref()),
+            CopperItem::Track { net, width, .. } => tracks.push((*width, net.as_deref())),
+            CopperItem::Via { net, .. } => vias.push(net.as_deref()),
+            CopperItem::Pad { net, .. } => pads.push(net.as_deref()),
+            _ => panic!("{item:?}"),
+        }
+    }
+    regions.sort();
+    assert_eq!(regions, [None, Some("GND"), Some("SIG")]);
+    tracks.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // The 0.3 line is a drawing; the 0.5 ones are tracks.
+    assert_eq!(tracks.len(), 3);
+    assert_eq!(tracks[0].1, Some("SIG"));
+    assert!((tracks[0].0 - 0.3).abs() < 0.001);
+    assert_eq!((tracks[1].1, tracks[2].1), (None, Some("SIG")));
+    vias.sort();
+    assert_eq!(vias, [None, Some("GND")]);
+    pads.sort();
+    assert_eq!(pads, [None, Some("SIG")]);
+
+    // An empty name on a drawing is no net too.
+    let empty = changed("k10-copper-nets", "(net \"GND\")", "(net \"\")");
+    assert!(empty.nets_stated);
+    assert!(empty.copper.iter().all(|c| c.net() != Some("GND")));
 }

@@ -1,0 +1,20 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-copper-nets: the same kinds of copper with and without a net, to see how KiCad writes each.
+
+Made with KiCad 10.0.9 (file version 20260206) by fixtures/kicad/build_k10_copper_nets.py. KiCad shows coordinates in millimeters with Y pointing down; the board's top-left corner is at page position (100, 100), and every number below is relative to that corner. The reader gives Y up: model x = 100 + X, model y = -(100 + Y).
+
+- Outline: rectangle (0,0) to (50,30) on Edge.Cuts, line width 0.1; two copper layers, 1.6 mm. Nets SIG and GND.
+- Tracks on F.Cu, width 0.5: (5,5) to (15,5) on SIG; (5,8) to (15,8) without a net.
+- Through vias, size 0.8, drill 0.4: (20,5) on GND; (24,5) without a net.
+- Filled polygons on F.Cu, stroke 0: (5,12) to (9,15) on GND; (12,12) to (16,15) without a net.
+- Filled circle on F.Cu, stroke 0, on SIG: center (22,13.5), radius 1.5.
+- Line on F.Cu, width 0.3, on SIG: (5,18) to (15,18).
+- Footprint U1 (test:TwoPads) at (30,22) with two 1 x 1 surface pads on F.Cu: pad 1 at (28.5,22) on SIG; pad 2 at (31.5,22) without a net.
+
+What KiCad wrote:
+- A track or via without a net has `(net "")`.
+- A pad or a drawing without a net has no `net` token.
+- A drawing with a net has `(net "NAME")`.
+
+We then added `(net "")` by hand to pad 2 and to the polygon without a net and saved the board again with KiCad 10.0.9 (LoadBoard and SaveBoard): KiCad wrote both without the token.
