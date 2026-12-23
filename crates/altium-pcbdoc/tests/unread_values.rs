@@ -251,3 +251,15 @@ fn a_pad_whose_custom_shape_is_on_another_layer_is_noted() {
         "2 pad(s) are named by a copper region on a layer other than their own",
     );
 }
+
+#[test]
+fn a_pad_with_an_unknown_paste_mode_is_noted() {
+    let out = changed("pad-shapes.PcbDoc", &["/Pads6/Data"], |_, data| {
+        let (geometry, _) = pad_with_table(data, true);
+        data[geometry + 101] = 7;
+    });
+    note(
+        &out,
+        "1 pad(s) have a solder paste setting of a kind that is not read",
+    );
+}

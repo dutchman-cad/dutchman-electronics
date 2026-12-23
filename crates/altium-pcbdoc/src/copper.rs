@@ -1341,6 +1341,7 @@ pub(crate) fn pads(
     let mut bottom_unread = 0usize;
     let mut bottom_in_table = 0usize;
     let mut shapes_elsewhere = 0usize;
+    let mut unknown_paste = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
@@ -1466,6 +1467,10 @@ pub(crate) fn pads(
         let own = pad_mask(g);
         own_masks.count(&own);
         // Every pad that gets this far adds one item.
+        unknown_paste += usize::from(
+            g.get(PAD_PASTE_MODE_AT)
+                .is_some_and(|&mode| mode != PASTE_BY_RULE && mode != MASK_MANUAL),
+        );
         if let Some(stated) = pad_paste(g) {
             paste.insert(items.len(), stated);
         }
@@ -1661,6 +1666,15 @@ pub(crate) fn pads(
                 "{bottom_in_table} rounded pad(s) have a last layer shape or corner radius that \
                  differs from the first, likely a bottom shape of their own; it is omitted and \
                  the bottom is drawn like the top"
+            ),
+        });
+    }
+    if unknown_paste > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unknown_paste} pad(s) have a solder paste setting of a kind that is not read; \
+                 their paste is omitted"
             ),
         });
     }
