@@ -1656,41 +1656,36 @@ impl Reader {
                 ]);
                 self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
             }
-            let Some(content) = cell.str_at(0) else {
+            if cell.str_at(0).is_none() {
                 self.tally
                     .add(Severity::Dropped, "table cell(s) without readable text");
                 continue;
-            };
-            let margins = cell.child("margins");
-            let margin = |i| margins.and_then(|m| m.num(i)).unwrap_or(0.5);
-            let justify = cell.child("effects").and_then(|e| e.child("justify"));
-            let has = |w| justify.is_some_and(|j| j.has_flag(w));
-            let x = if has("left") {
-                left + margin(0)
-            } else if has("right") {
-                right - margin(2)
-            } else {
-                (left + margin(0) + right - margin(2)) / 2.0
-            };
-            let y = if has("top") {
-                top + margin(1)
-            } else if has("bottom") {
-                bottom - margin(3)
-            } else {
-                (top + margin(1) + bottom - margin(3)) / 2.0
-            };
-            let mut text_node = (*cell).clone();
-            if let Node::List(items) = &mut text_node {
+            }
+            // A cell is a text box without a border: it wraps and turns as one does.
+            let mut cell_node = (*cell).clone();
+            if let Node::List(items) = &mut cell_node {
                 items.retain(|n| n.head() != Some("layer"));
                 items.push(layer.clone());
+                if cell.child("margins").is_none() {
+                    let half = || Node::Atom("0.5".into());
+                    items.push(Node::List(vec![
+                        Node::Atom("margins".into()),
+                        half(),
+                        half(),
+                        half(),
+                        half(),
+                    ]));
+                }
             }
-            self.text(
-                content,
-                &text_node,
-                TextSpot { x, y, angle: 0.0 },
-                &Frame::IDENTITY,
-                None,
-            );
+            if self
+                .read_text_box(&cell_node, &Frame::IDENTITY, None, None)
+                .is_none()
+            {
+                self.tally.add(
+                    Severity::Dropped,
+                    "table cell(s) with invalid corners or margins (their text is omitted)",
+                );
+            }
         }
     }
 
@@ -1763,7 +1758,7 @@ impl Reader {
         owner: Option<usize>,
         name: Option<&str>,
     ) -> Option<()> {
-        let points: Vec<Point> = if let Some(pts) = n.child("pts") {
+        let mut points: Vec<Point> = if let Some(pts) = n.child("pts") {
             pts.children("xy")
                 .take(5)
                 .map(|p| place(f, p))
@@ -1775,6 +1770,24 @@ impl Reader {
                 .map(|(x, y)| f.point(x, y))
                 .to_vec()
         };
+        // `(start)` and `(end)` name the box before its text is turned: KiCad 10.0.9 keeps
+        // the box there and turns the text in it by `angle`, margins and all. A box at another
+        // angle is saved with its four `pts`.
+        if n.child("pts").is_none() {
+            let angle = match n.child("angle") {
+                Some(a) => a.num(0)?.rem_euclid(360.0),
+                None => 0.0,
+            };
+            let quarters = (angle / 90.0).round();
+            if (angle - quarters * 90.0).abs() > 1e-6 {
+                self.tally.add(
+                    Severity::Dropped,
+                    "text box(es) at an angle without the corners of that angle: the turn is omitted",
+                );
+            } else if points.len() == 4 {
+                points.rotate_right(quarters as usize % 4);
+            }
+        }
         let [a, b, c, d] = points.as_slice() else {
             return None;
         };
