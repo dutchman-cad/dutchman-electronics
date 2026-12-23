@@ -881,10 +881,13 @@ same, we cannot tell what the setting was. Each pad then states its margin, and 
 document's notes that a board rule was applied to each pad are left out of the report of a KiCad
 board that holds the rule.
 
-KiCad's board format page (https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ and
-https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) defines these settings for the board, the
-footprint, and the pad. We wrote them by hand into one of our boards and into copies of openly
-licensed boards and plotted `F.Mask`, `B.Mask`, `F.Paste`, and `B.Paste` with KiCad 10.0.9: every
+KiCad's published pages define the board's settings
+(https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/) and those of a footprint and of a pad
+(https://dev-docs.kicad.org/en/file-formats/sexpr-intro/). For a footprint the page names the
+ratio `solder_paste_ratio`; KiCad 10.0.9 reads that and `solder_paste_margin_ratio`, which we
+write: with a board ratio of -0.2, a 2 x 1 mm pad was plotted 1.2 x 0.6 mm, and 2 x 1 mm in a
+footprint with either token at 0. We added shared settings by hand to one of our boards and to
+copies of openly licensed boards and plotted `F.Mask`, `B.Mask`, `F.Paste`, and `B.Paste`: every
 flash, draw, and area was the same as with the margin written on each pad.
 
 ### Mask settings of vias
