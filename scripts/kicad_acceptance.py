@@ -2238,8 +2238,9 @@ def wanted_opening(layer_shape, place, margin, ratio=0.0):
             if kind == 'oval':
                 radius = short / 2
             elif kind == 'rounded_rectangle':
-                ratio = shape.get('corner_radius_ratio')
-                radius = shape.get('corner_radius') if ratio is None else ratio * short
+                # `ratio` is the margin's, not the corners'.
+                share = shape.get('corner_radius_ratio')
+                radius = shape.get('corner_radius') if share is None else share * short
                 if radius is None:
                     return None
             round_by = {}
