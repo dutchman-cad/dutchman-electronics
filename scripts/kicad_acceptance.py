@@ -16,6 +16,7 @@ Exit code: 0 when KiCad loaded every board (wrong cells are results, not failure
 could not load one, 2 when the check itself broke.
 """
 import argparse
+import collections
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -1582,6 +1583,9 @@ def neutral_pads(board_id, board):
 IN_PIECES = 'pieces that share their edges'
 
 
+SEPARATE_ZONES = re.compile(r'written as ([0-9]+) separate zones')
+
+
 class Losses:
     """The writer's loss notes, by path.
 
@@ -1606,6 +1610,10 @@ class Losses:
         self.pieces = {path for note in notes if IN_PIECES in note.get('message', '')
                        for path in note['paths']}
         self.bounds = chorded(notes)
+        # How many zones a note says one zone's boundary regions were written as.
+        self.zones = {path: int(found[1]) for note in notes
+                      if (found := SEPARATE_ZONES.search(note.get('message', '')))
+                      for path in note['paths']}
         # The notes that say something is left out: only they explain a thing that is not there.
         self.left_out = {path for note in notes if note.get('code') in self.LEFT_OUT
                          for path in note['paths']}
@@ -3028,21 +3036,22 @@ def compare_zones(board_id, board, nets, shapes, losses, saved=None):
     zones = board.get('zones', {})
     cell = Cell(len(zones))
     remaining = list(nets)
-    # The nets of zones that a note says were written by their boundary regions: each of those
-    # may be several zones in the file.
-    split = set()
+    # For each net, how many zones more the file may hold, as the notes on zones written by
+    # their boundary regions say.
+    split = collections.Counter()
     for zone_id, zone in zones.items():
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
-        if f'/boards/{board_id}/zones/{zone_id}/boundary' in losses.paths:
-            split.add(name)
+        several = losses.zones.get(f'/boards/{board_id}/zones/{zone_id}/boundary', 1)
+        split[name] += (several - 1) * max(1, len(zone.get('layers', [])))
         if name in remaining:
             remaining.remove(name)
         else:
             cell.differ(losses, f'/boards/{board_id}/zones/{zone_id}',
                         f'zone {zone_id} on {name or "no net"} is missing')
     for name in remaining:
-        items = cell.noted if name in split else cell.wrong
+        items = cell.noted if split[name] > 0 else cell.wrong
+        split[name] -= 1
         items.append(f'a zone on {name or "no net"} is extra')
     left = compare_copper(cell, board_id, board, shapes, losses)
     compare_copper_drawings(cell, board_id, board, saved, left, losses)

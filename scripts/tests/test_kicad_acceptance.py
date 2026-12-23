@@ -419,9 +419,13 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare(['GND']),
                          'wrong: zone z on sig is missing; a zone on GND is extra')
         # A zone of several boundary regions may be several zones, on its own net only.
-        noted = losses('/boards/b/zones/z/boundary')
+        noted = check.Losses([{
+            'paths': ['/boards/b/zones/z/boundary'],
+            'message': 'The 2 boundary regions of one zone are written as 2 separate zones'}])
         split = lambda nets: check.compare_zones('b', data, nets, [], noted).result()['text']
         self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
+        # As many as the note says, and no more.
+        self.assertTrue(split(['sig', 'sig', 'sig']).startswith('wrong: a zone on sig is extra'))
         self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
         self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
 
