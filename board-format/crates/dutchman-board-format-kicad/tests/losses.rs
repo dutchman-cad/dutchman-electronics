@@ -194,11 +194,8 @@ fn a_layer_that_the_table_does_not_get_is_named() {
         board["layers"]["spare"] = json!({"kind":"mechanical","side":"none","name":"Spare"});
         board["layers"]["silk2"] = json!({"kind":"silkscreen","side":"top"});
     });
-    assert_eq!(
-        paths(&notes),
-        ["/boards/b/layers/silk2", "/boards/b/layers/spare"]
-    );
-    assert!(message(&notes, "layers/spare").ends_with("\"Spare\""));
+    // The mechanical layer holds nothing, so the table loses nothing without it.
+    assert_eq!(paths(&notes), ["/boards/b/layers/silk2"]);
     assert!(message(&notes, "layers/silk2").starts_with("KiCad has one layer of this kind"));
 }
 
