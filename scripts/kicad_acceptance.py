@@ -1272,7 +1272,8 @@ def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask'), user=None):
             outline = None if region.get('fill_rule') else neutral_outline(region)
             # The stroke around an area with holes is drawn by itself.
             own = 0.0 if region.get('holes') else width or 0.0
-            fills.append({**item, 'width': own, 'outline': outline,
+            apart = [neutral_outline({'outer': c}) for c in contours] if outline else []
+            fills.append({**item, 'width': own, 'outline': outline, 'contours': apart,
                           'holed': bool(region.get('holes'))})
             if width is None or not region.get('holes'):
                 continue
@@ -1846,32 +1847,41 @@ def copper_differences(wanted, got):
 
 
 def pieces_of(area, shapes):
-    """The filled shapes that together cover an area with holes, or an empty list. KiCad's file
-    holds an area whose holes cut it apart as one shape for each piece. They are its pieces when
-    they are as large as it, reach as far, and have every corner on its edge."""
+    """The filled shapes that together open an area with holes, or an empty list. KiCad's file
+    holds such an area as one shape for each piece. A hole may reach past the outline, so the area
+    is what the outline covers and no hole does. The pieces are the shapes with every corner on
+    its edge; together they must cover all of it, and nothing of a hole or outside."""
     outline = area['outline']
+    outer, *holes = area['contours']
     left, bottom, right, top = outline.bounds()
+    known = {(round(x, 3), round(y, 3)) for x, y in outline.corners}
+
+    def on_edge(point):
+        return (round(point[0], 3), round(point[1], 3)) in known or any(
+            segment_distance(point, a, b) <= TOLERANCE for a, b in outline.chords)
+
     pieces = []
     for shape in shapes:
         x0, y0, x1, y1 = shape['outline'].bounds()
         if (shape['layer'] == area['layer'] and same_part(area, shape)
                 and x0 >= left - TOLERANCE and y0 >= bottom - TOLERANCE
-                and x1 <= right + TOLERANCE and y1 <= top + TOLERANCE):
+                and x1 <= right + TOLERANCE and y1 <= top + TOLERANCE
+                and all(map(on_edge, shape['outline'].corners))):
             pieces.append(shape)
-    if len(pieces) < 2:
+    filled = [shape['outline'] for shape in pieces]
+    if not filled or sum(len(o.chords) for o in [outline, *filled]) > MOST_FILL_EDGES:
         return []
-    bounds = [shape['outline'].bounds() for shape in pieces]
-    reach = (min(b[0] for b in bounds), min(b[1] for b in bounds),
-             max(b[2] for b in bounds), max(b[3] for b in bounds))
-    total = sum(abs(shape['outline'].area) for shape in pieces)
-    if (not all(near(a, b) for a, b in zip(reach, outline.bounds()))
-            or abs(total - abs(outline.area)) > outline.length * TOLERANCE):
+
+    def size(*outlines):
+        return union_of(outlines)[0]
+
+    cut = size(*holes)
+    covered = size(*holes, *filled)
+    missing = size(outer, *holes, *filled) - covered
+    outside = size(outer, *filled) - size(outer)
+    in_holes = size(*filled) + cut - covered
+    if max(missing, outside, in_holes) > outline.length * TOLERANCE:
         return []
-    known = {(round(x, 3), round(y, 3)) for x, y in outline.corners}
-    for x, y in (corner for shape in pieces for corner in shape['outline'].corners):
-        if (round(x, 3), round(y, 3)) not in known and not any(
-                segment_distance((x, y), a, b) <= TOLERANCE for a, b in outline.chords):
-            return []
     return pieces
 
 
@@ -1899,9 +1909,12 @@ def compare_drawings(expected, actual, losses):
         if not near(area['width'], found['width']):
             cell.differ(losses, f'{area["path"]}/stroke', f'{label}: stroke {found["width"]:g} mm, '
                                                           f'expected {area["width"]:g} mm')
-    # Pieces come last, so that a drawing inside the area has claimed its own shape.
+    # Pieces come last, so that a drawing inside the area has claimed its own shape. Equal
+    # areas share their pieces, as equal drawings share one shape.
+    claimed = []
     for area, label in apart:
-        pieces = pieces_of(area, remaining) if area.get('holed') else []
+        pieces = pieces_of(area, remaining + claimed) if area.get('holed') else []
+        claimed += [piece for piece in pieces if any(piece is shape for shape in remaining)]
         if not pieces:
             cell.differ(losses, area['path'],
                         f'{label} at {where(*area["outline"].bounds()[:2])} is missing')
