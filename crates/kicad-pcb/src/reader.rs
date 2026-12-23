@@ -2208,6 +2208,39 @@ impl Reader {
         rings
     }
 
+    /// What a pad states beside its copper, mask, and paste, and is not read: an offset in one
+    /// layer of its stack, and layers of other kinds that it names.
+    fn lost_pad_settings(&mut self, pad: &Node) {
+        let off = |entry: &Node| {
+            entry
+                .child("offset")
+                .and_then(Node::pair)
+                .is_some_and(|(x, y)| x.abs() > 1e-9 || y.abs() > 1e-9)
+        };
+        if pad
+            .child("padstack")
+            .is_some_and(|stack| stack.children("layer").any(off))
+        {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) with an offset in one layer of their stack (omitted: that layer is centered as the others)",
+            );
+        }
+        let other = |name: &str| {
+            !(name.ends_with(".Cu") || name.ends_with(".Mask") || name.ends_with(".Paste"))
+                && !self
+                    .layer_index(name)
+                    .is_some_and(|i| self.mapped_layers.contains(&i))
+        };
+        let named = pad.child("layers").map(Node::args).unwrap_or(&[]);
+        if named.iter().filter_map(Node::text).any(other) {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) that also name layers other than copper, mask, and paste (those layers are omitted)",
+            );
+        }
+    }
+
     /// The second drilling that a via or a drilled pad states, which the board has no place for.
     fn lost_machining(&mut self, n: &Node) {
         for name in ["backdrill", "front_post_machining", "back_post_machining"] {
@@ -3252,6 +3285,7 @@ impl Reader {
             );
         }
         self.lost_machining(pad);
+        self.lost_pad_settings(pad);
         let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
         let center = f.point(ax, ay);
         let (shape, polygon) = self.pad_outline(pad, shape_name, sx, sy);

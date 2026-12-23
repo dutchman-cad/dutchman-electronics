@@ -145,3 +145,15 @@ fn a_footprint_that_embeds_its_model_is_not_said_to_lose_it() {
         read.notes
     );
 }
+
+#[test]
+fn a_pads_other_layers_and_stack_offsets_are_named() {
+    let read = read(
+        r#"(footprint "x:y" (layer "F.Cu") (at 20 20)
+            (pad "" smd rect (at 0 0) (size 1 1) (layers "F.Paste" "F.SilkS"))
+            (pad "2" thru_hole circle (at 3 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask")
+                (padstack (mode front_inner_back) (layer "B.Cu" (size 2 2) (offset 0.5 0)))))"#,
+    );
+    assert!(noted(&read, "other than copper, mask, and paste"));
+    assert!(noted(&read, "offset in one layer"));
+}
