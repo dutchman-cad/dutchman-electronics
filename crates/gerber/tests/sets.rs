@@ -2009,3 +2009,20 @@ fn a_file_mapped_to_the_mask_draws_its_openings() {
     assert_eq!((areas.len(), notes), (1, 0));
     assert!((areas[0] - (100.0 - disc_area)).abs() < 1e-2, "{areas:?}");
 }
+
+// Original hand-written CC0 job: two copper layers, and a third copper entry without a thickness.
+#[test]
+fn a_stack_up_with_a_copper_entry_without_thickness_is_not_complete() {
+    let mut files = hand_set(None);
+    files.push(SetFile {
+        name: "b.gbrjob".into(),
+        bytes: br#"{"Header":{},"GeneralSpecs":{"LayerNumber":2,"BoardThickness":1.0},
+            "MaterialStackup":[{"Type":"Copper"},{"Type":"Copper","Thickness":0.035},
+            {"Type":"Dielectric","Thickness":0.93},{"Type":"Copper","Thickness":0.035}]}"#
+            .to_vec(),
+    });
+    let out = read_files("stack", "b.gbrjob", files);
+    assert_eq!(out.board.thickness, Some(1.0));
+    assert!(out.board.stack.is_none());
+    assert!(has_note(&out, Severity::Info, "with no complete stack-up"));
+}

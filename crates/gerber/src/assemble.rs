@@ -1461,8 +1461,14 @@ fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
         .filter(|m| m.kind.eq_ignore_ascii_case("copper"))
         .filter_map(|m| m.thickness)
         .collect();
+    // Every copper entry has a thickness, and there is one for each layer.
+    let listed = stackup
+        .iter()
+        .filter(|m| m.kind.eq_ignore_ascii_case("copper"))
+        .count();
     let complete = count >= 1
         && coppers.len() == count as usize
+        && listed == coppers.len()
         && stackup
             .iter()
             .filter(|m| m.kind.eq_ignore_ascii_case("dielectric"))
@@ -1496,7 +1502,7 @@ fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
             total += t;
             let kind = m.kind.to_ascii_lowercase();
             if kind == "copper" {
-                seen_copper -= 1;
+                seen_copper = seen_copper.saturating_sub(1);
                 if let Some(slot) = z_of.get_mut(seen_copper) {
                     *slot = (body, t);
                 }
