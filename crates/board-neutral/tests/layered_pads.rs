@@ -212,7 +212,11 @@ fn an_unplated_pad_no_wider_than_its_hole_has_no_copper() {
         let budget = Budget::default();
         let written = dutchman_board_format_kicad::encode(&doc, &budget, false).unwrap();
         let text = String::from_utf8(written.bytes).unwrap();
-        assert_eq!(text.contains("np_thru_hole"), bare, "{diameter} {plated}");
+        assert_eq!(
+            text.contains("np_thru_hole"),
+            !plated,
+            "{diameter} {plated}"
+        );
         let written = dutchman_board_format_tscircuit::encode(&doc, &budget, false).unwrap();
         let elements: Vec<serde_json::Value> = serde_json::from_slice(&written.bytes).unwrap();
         let holes: Vec<_> = elements

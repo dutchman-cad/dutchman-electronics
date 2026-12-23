@@ -927,16 +927,19 @@ fn same_file(a: &Path, b: &Path) -> bool {
     let (Ok(x), Ok(y)) = (a.canonicalize(), b.canonicalize()) else {
         return false;
     };
-    if x == y {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let id = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino()));
-        matches!((id(&x), id(&y)), (Ok(x), Ok(y)) if x == y)
-    }
-    #[cfg(not(unix))]
+    x == y || same_id(&x, &y)
+}
+
+/// Whether the file system has the same number for both files.
+#[cfg(unix)]
+fn same_id(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino()));
+    matches!((id(a), id(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+#[cfg(not(unix))]
+fn same_id(_: &Path, _: &Path) -> bool {
     false
 }
 

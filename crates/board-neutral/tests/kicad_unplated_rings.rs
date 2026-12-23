@@ -29,20 +29,15 @@ fn a_ring_on_one_face_stays_in_the_written_board() {
             none.filter(|s| matches!(s, LayerShape::NoCopper)).count() == n
         })
     };
-    assert!(bare(2) && bare(3));
+    // H1 names every copper layer, and KiCad 10 plots its ring on all four. H2 has one ring.
+    assert!(bare(0) && bare(3));
     let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
     let text = String::from_utf8(written.bytes).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("(pad ")).collect();
-    // Both rings: one pad for each face. The ring on the back alone: one pad.
-    assert_eq!(lines.len(), 3, "{text}");
-    let holes = lines.iter().filter(|l| l.contains("np_thru_hole"));
-    assert_eq!(holes.count(), 2, "{text}");
-    assert_eq!(
-        lines
-            .iter()
-            .filter(|l| l.contains("(layers \"B.Cu\""))
-            .count(),
-        2,
-        "{text}"
-    );
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|l| l.contains("np_thru_hole")), "{text}");
+    for layers in ["(layers \"*.Cu\" ", "(layers \"B.Cu\" "] {
+        let with = lines.iter().filter(|l| l.contains(layers));
+        assert_eq!(with.count(), 1, "{layers}: {text}");
+    }
 }

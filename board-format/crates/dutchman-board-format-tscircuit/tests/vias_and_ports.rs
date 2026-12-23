@@ -174,9 +174,33 @@ fn a_via_without_a_ring_is_as_wide_as_its_hole() {
 }
 
 #[test]
+fn a_via_with_two_ring_sizes_gets_the_smaller_one() {
+    let written = |change: fn(&mut Value)| {
+        let (elements, notes) = written(VIAS, |board| {
+            board["layers"]["mask_top"] = json!({"kind":"solder_mask","side":"top"});
+            change(&mut board["vias"]["blind"]["padstack"]["layers"]);
+        });
+        let size = via(&elements, "blind").unwrap()["outer_diameter"].clone();
+        (
+            size,
+            noted(&notes, "target.intent_flattened", "/vias/blind"),
+        )
+    };
+    let (size, said) = written(|layers| layers["in1"]["shape"]["diameter"] = 0.7.into());
+    near(&size, 0.7);
+    assert!(said);
+    // An opening in the mask that is smaller than the ring takes no copper away.
+    let (size, said) = written(|layers| {
+        layers["mask_top"] = json!({"state":"shape","shape":{"type":"circle","diameter":0.5}});
+    });
+    near(&size, 0.8);
+    assert!(!said);
+}
+
+#[test]
 fn a_span_that_is_unknown_or_contradicts_itself_is_left_out() {
     type Change = fn(&mut Value);
-    let changes: [(&str, Change); 9] = [
+    let changes: [(&str, Change); 8] = [
         ("no span", |v| {
             v.as_object_mut().unwrap().remove("span");
         }),
@@ -188,9 +212,6 @@ fn a_span_that_is_unknown_or_contradicts_itself_is_left_out() {
         }),
         ("the wrong type", |v| v["via_type"] = "buried".into()),
         ("a through type", |v| v["via_type"] = "through".into()),
-        ("two sizes", |v| {
-            v["padstack"]["layers"]["in1"]["shape"]["diameter"] = 0.7.into();
-        }),
         ("copper beyond the span", |v| {
             v["padstack"]["layers"]["in2"] = v["padstack"]["layers"]["in1"].clone();
         }),

@@ -223,6 +223,9 @@ fn a_pad_inside_its_own_hole_has_no_copper_on_any_layer() {
     let copper = vec![drawing(None, 0, (PadShape::Round, 2.5, 2.5), 2.0)];
     let document = board_neutral::convert(&board(copper), &[]).unwrap();
     let pad = &document.boards["board"].footprints["loose-footprint-0"].pads["pad-0"];
-    let layers: Vec<_> = pad.padstack.layers.keys().collect();
-    assert_eq!(layers, ["layer-0"]);
+    assert_eq!(pad.padstack.layers.len(), 4);
+    for (layer, shape) in &pad.padstack.layers {
+        let bare = *shape == LayerShape::NoCopper;
+        assert_eq!(bare, layer.as_str() != "layer-0", "{layer}");
+    }
 }

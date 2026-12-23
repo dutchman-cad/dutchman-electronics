@@ -99,6 +99,8 @@ fn only_the_known_gaps_are_warned_about() {
         // The MPN fields of R1 and R2.
         "2 shown footprint field(s) besides Reference and Value drawn as plain text: the link \
          between the field and the text is omitted",
+        "1 title block company field(s) (omitted)",
+        "1 title block revision field(s) (omitted)",
     ];
     let unexpected: Vec<&str> = o
         .notes

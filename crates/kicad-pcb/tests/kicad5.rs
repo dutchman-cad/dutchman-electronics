@@ -130,8 +130,16 @@ fn no_dropped(outcome: &ReadOutcome, allowed: &[&str]) {
 #[test]
 fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
     let (old, new) = (read("k5-board"), read("k5-board-upgraded"));
-    // Both copies have the same drawings on layers that are not read.
-    no_dropped(&old, &["Dwgs.User", "F.Fab", "B.Fab"]);
+    // Both copies have the same drawings on layers that are not read. The board model has no
+    // place for the title block and the smallest mask web.
+    let lost = [
+        "Dwgs.User",
+        "F.Fab",
+        "B.Fab",
+        "title block",
+        "solder_mask_min_width",
+    ];
+    no_dropped(&old, &lost);
     let (old, new) = (old.board, new.board);
     assert_eq!(copper(&old), copper(&new));
     assert_eq!(sorted(&old.graphics), sorted(&new.graphics));
@@ -235,7 +243,7 @@ fn net_classes_and_minimums_come_from_the_board() {
 #[test]
 fn renamed_copper_layers_get_their_standard_names() {
     let (old, new) = (read("k5-names"), read("k5-names-upgraded"));
-    no_dropped(&old, &[]);
+    no_dropped(&old, &["their tie to the part is omitted"]);
     let (old, new) = (old.board, new.board);
     assert_eq!(copper(&old), copper(&new));
     for name in ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"] {

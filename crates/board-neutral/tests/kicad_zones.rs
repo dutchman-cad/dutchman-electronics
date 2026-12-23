@@ -146,7 +146,9 @@ fn a_written_board_states_the_zones_again() {
             own
         };
         assert_eq!(others(&s.own), others(&t.own), "{name}");
-        assert!(start(&t.own).is_some(), "{name}");
+        // The teardrop of this board has no ID.
+        let teardrop = s.own.contains_key("kicad.teardrop");
+        assert_eq!(start(&t.own).is_none(), teardrop, "{name}");
         assert!(!t.own.contains_key("kicad.teardrop"), "{name}");
         assert_eq!(s.holes.len(), t.holes.len(), "{name}");
         assert_eq!(a.outline.segments.len(), b.outline.segments.len(), "{name}");

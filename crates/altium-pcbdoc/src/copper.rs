@@ -2975,6 +2975,7 @@ mod tests {
             g[49..52].copy_from_slice(&[2, middle_code, 2]);
             g[60] = 1;
             g[PAD_STACK_MODE_AT] = mode;
+            g[PAD_PASTE_MODE_AT] = PASTE_BY_RULE;
             let mut sizes = Vec::new();
             if let Some((last, code)) = table {
                 for _ in 0..2 {
