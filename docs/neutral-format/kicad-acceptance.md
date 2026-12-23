@@ -85,6 +85,17 @@ must agree within one step, 0.00254 mm.
 A note on a whole part or object explains that it is missing. It does not explain another net,
 number, position, layer, turn, size, or value of it: that takes a note at that field.
 
+Copper that is not in the file at all is `noted` only where a note says that it is left out
+(`target.feature_dropped` or `source.unsupported_dropped`). A note that says how a zone or area is
+written, such as "becomes fixed copper shapes", excuses neither a missing piece nor another shape
+of one; a note at the piece itself may excuse its shape. A zone may be several zones in the file
+only as far as a note on its boundary counts them.
+
+Where a note says that cut-outs are joined, the outline is still compared: every edge in the file
+is an edge of the document, and every edge of the document that no other cut-out covers is in the
+file. Each zone written as a zone joins pads as the document says (solid, by spokes, or not at
+all).
+
 A note on a whole collection of a board, such as `/boards/board/netclasses`, names no object, so
 it explains no single difference. The same holds for a note on the whole `padstack` or `drills` of
 a via.
@@ -99,6 +110,9 @@ four columns stands in `scripts/kicad-known.json`: a list of objects with `board
 `difference` as the JSON has it, and `reason`. One that no longer happens fails the check too, so
 the list stays true. Exit code 2 means that the check itself broke, for example on a line it does
 not know.
+
+The boards of the KiCad and Fusion readers are only opened: CI converts each to a KiCad board,
+and with `--opens FOLDER` the check fails when KiCad cannot load one of them.
 
 For real boards, which are only measured, add `--measure`: the check then fails only when KiCad
 cannot load a board or when the check breaks.
@@ -311,7 +325,8 @@ with the document alone. A difference is `noted` when a note stands at the text'
 For each 3D model of a source part, the part in KiCad's copy has a `model` line, its path starts with
 `${KIPRJMOD}/`, and the file it names lies beside the board and starts as a STEP file does. A model
 without a line is `noted` when a note says why: at the model, or at the part for a body that has no
-file or is hidden. Otherwise the cell is `wrong`. We do not compare where the model stands.
+file or is hidden. Otherwise the cell is `wrong`. Each line's `offset`, `scale`, and `rotate` must
+give the model's transform in the document, and its file must hold the document's bytes.
 
 ## Mask and paste
 
@@ -324,7 +339,7 @@ of lines and arcs, and rings for filled circles.
 | A margin around the copper of a pad or via | Every point within that margin of the copper, or of the hole when the pad has no copper |
 | An opening of its own shape | That shape |
 | A covered side, or a margin that leaves nothing | Nothing |
-| Nothing | Nothing. An unplated hole may open as large as the hole |
+| Nothing | Nothing. An unplated hole may open at most as large as the hole |
 
 KiCad plots an opening that a negative margin leaves nothing of as a flash or region 0.000001 mm
 wide, which we
@@ -335,7 +350,8 @@ whose edges may leave an arc by 0.005 mm.
 
 A margin that the document does not know is never `right`. A flash that no pad or via asks for is
 `wrong`. So is a region, unless the saved board has a filled drawing there, or the layer has texts
-or footprint drawings, which KiCad plots as regions too. A filled drawing of a footprint that is a
+or footprint drawings, which KiCad plots as regions too. Where only texts explain it, it is at
+most as large as a letter, twice the text's height, or for a knockout text as the text itself. A filled drawing of a footprint that is a
 drawing of the document, such as a source's paste artwork, also explains its plot. A difference is `noted` when a note
 stands at the margin, the tenting, or the opening's own layer, or at a copper shape that is
 already written in part.

@@ -73,7 +73,12 @@ The sum of the area alone is too weak for a large plane: its edges may be so lon
 clearance hole stays within the sum. So every corner of the edge of the copper of one net on one
 layer must also lie within 0.0012 mm of an edge of the other file. A corner that lies in a gap of its
 own area, inside another hole or, for a hole, outside the outline, is no corner of the copper: holes
-may cross each other. This is not asked of an area that a note drops or approximates.
+may cross each other. This is not asked of an area that a note drops or approximates. Copper of an
+approximated area may be missing only up to what its edge takes when it moves by the note's error
+bound.
+
+Copper that stands for a text that a note drops lies near the text and fills at most a square of
+the text's height for each letter and two more, four times that for a knockout text.
 
 Planes have thousands of clearance holes, and filled silkscreen becomes thousands of rectangles. So
 the check files both by place and looks only at those near a point or inside a box. This changes how
@@ -309,7 +314,8 @@ silkscreen.
 For each pad whose paste the source knows, we work out the paste from the copper of the pad and its
 margin: side, place, shape, size, and turn. A pad that gets no paste must have none in the file.
 When the source does not say whether a pad gets paste, there is nothing to compare, and paste for
-such a pad is extra. A pad with a hole (pin in paste) is compared on each side that states paste,
+such a pad is extra. Paste that a pad states as a ratio of its size is not written, so a note must
+say so at that pad. A pad with a hole (pin in paste) is compared on each side that states paste,
 also from a KiCad board.
 
 Paste that is drawn on a paste layer is compared too: each filled shape, and each single straight
