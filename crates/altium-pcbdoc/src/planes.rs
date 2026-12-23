@@ -91,6 +91,10 @@ use crate::layer_number::{self, INTERNAL_PLANES};
 const MAX_NAMED_ROUNDED: usize = 20;
 /// The most rule records read before the file is treated as hostile.
 const MAX_RULES: usize = 100_000;
+/// The most fields of one rule record, and of all of them: each takes far more memory than its
+/// bytes in the file. A rule of a real board has less than a thousand.
+const MAX_RULE_FIELDS: usize = 10_000;
+const MAX_ALL_RULE_FIELDS: usize = 1_000_000;
 /// The plane-clearance rule Altium gave our board, used when a file has none: 20 mil.
 const DEFAULT_CLEARANCE: f64 = 0.508;
 /// The plane-connect rule Altium gave our board, used when a file has none: a relief with
@@ -382,6 +386,7 @@ fn connect_of(rule: &Properties, object: &str, notes: &mut Vec<Note>) -> Result<
 pub(crate) fn rule_records(data: &[u8]) -> Result<Vec<Properties>, String> {
     let mut records = Vec::new();
     let mut at = 0usize;
+    let mut all_fields = 0usize;
     while at < data.len() {
         if records.len() >= MAX_RULES {
             return Err(format!("/Rules6/Data has more than {MAX_RULES} records"));
@@ -398,10 +403,23 @@ pub(crate) fn rule_records(data: &[u8]) -> Result<Vec<Properties>, String> {
             .checked_add(len)
             .filter(|&e| e <= data.len())
             .ok_or("/Rules6/Data: record is longer than the stream")?;
-        records.push(Properties::parse(
-            data.get(start..end)
-                .ok_or("/Rules6/Data: record out of range")?,
-        ));
+        let record = data
+            .get(start..end)
+            .ok_or("/Rules6/Data: record out of range")?;
+        // Counted before the fields are built.
+        let fields = record.iter().filter(|&&byte| byte == b'|').count();
+        if fields > MAX_RULE_FIELDS {
+            return Err(format!(
+                "/Rules6/Data: a rule has more than {MAX_RULE_FIELDS} fields"
+            ));
+        }
+        all_fields = all_fields.saturating_add(fields);
+        if all_fields > MAX_ALL_RULE_FIELDS {
+            return Err(format!(
+                "/Rules6/Data: the rules have more than {MAX_ALL_RULE_FIELDS} fields"
+            ));
+        }
+        records.push(Properties::parse(record));
         at = end;
     }
     Ok(records)
@@ -1310,6 +1328,17 @@ mod tests {
         assert_eq!(plane_with(None, &[via(Some((0, 1)))]).0.len(), 1);
         assert_eq!(plane_with(None, &[via(None)]).0.len(), 1);
         assert!(plane_with(None, &[via(Some((2, 2)))]).0.is_empty());
+    }
+
+    #[test]
+    fn rule_records_with_too_many_fields_are_refused() {
+        let with = |fields: usize| rule(0, &"|A=".repeat(fields));
+        assert_eq!(rule_records(&with(MAX_RULE_FIELDS)).unwrap().len(), 1);
+        let error = rule_records(&with(MAX_RULE_FIELDS + 1)).unwrap_err();
+        assert!(error.contains("a rule has more than"), "{error}");
+        let many = with(MAX_RULE_FIELDS).repeat(MAX_ALL_RULE_FIELDS / MAX_RULE_FIELDS + 1);
+        let error = rule_records(&many).unwrap_err();
+        assert!(error.contains("the rules have more than"), "{error}");
     }
 
     #[test]
