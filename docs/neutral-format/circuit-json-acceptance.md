@@ -39,6 +39,10 @@ in the lines that its frame breaks it into, which `NAME.source.json` states besi
 
 ## What each column compares
 
+Where the writer gave nets new names, its note lists them, and we compare under those names, as
+[the KiCad check](kicad-acceptance.md) does. A source board knows a net by its name, so only its
+one net without a name takes the new name.
+
 | Column | Compared |
 |---|---|
 | nets | For each pad and via: its net, its part, and its number. Pads and vias on one net in the source must be on one `source_net`, not on two of the same name |
@@ -69,6 +73,10 @@ clearance hole stays within the sum. So every corner of the edge of the copper o
 layer must also lie within 0.0012 mm of an edge of the other file. A corner that lies in a gap of its
 own area, inside another hole or, for a hole, outside the outline, is no corner of the copper: holes
 may cross each other. This is not asked of an area that a note drops or approximates.
+
+Planes have thousands of clearance holes, and filled silkscreen becomes thousands of rectangles. So
+the check files both by place and looks only at those near a point or inside a box. This changes how
+long it takes, not what it finds.
 
 ## What a cell says
 

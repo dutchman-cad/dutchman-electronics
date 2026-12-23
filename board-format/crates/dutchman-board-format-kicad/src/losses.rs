@@ -6,7 +6,8 @@
 use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, Board, Document, Id, Layer, LayerKind, Side, Stratum, Transform3,
+    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, Side, Stratum,
+    Transform3,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -403,24 +404,27 @@ fn nets(
     path: &str,
 ) -> Result<(), Refusal> {
     let written = written_nets(output);
-    let mut names = BTreeSet::new();
+    let used = used_nets(board);
+    let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+    for net in board.nets.values() {
+        let count = names.entry(net.net_name.as_str()).or_default();
+        *count = count.saturating_add(1);
+    }
     for (id, net) in &board.nets {
         let field = format!("{path}/nets/{}", escaped(id));
         let token = quoted(&net.net_name);
         let token = token.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
-        let message = if net.net_name.is_empty() {
-            Some("KiCad treats a net with no name as no net, so these connections are lost. Name the \
-             net before you convert")
-        } else if !names.insert(net.net_name.as_str()) {
-            Some("Two nets have this name, so KiCad makes them one net. Rename one before you convert")
-        } else if !token.is_some_and(|token| written.contains(token)) {
-            Some(
-                "Nothing in the new file is on this net, and KiCad 10 keeps a net only on its \
-                 copper, so its name is gone",
-            )
-        } else {
-            None
-        };
+        // A net with copper has a name of its own by now. One without copper can share the name
+        // of another net, or have the empty name of the copper that is on no net.
+        let shared = names
+            .get(net.net_name.as_str())
+            .is_some_and(|count| *count > 1);
+        let gone = !token.is_some_and(|token| written.contains(token))
+            || (!used.contains(id.as_str()) && (net.net_name.is_empty() || shared));
+        let message = gone.then_some(
+            "Nothing in the new file is on this net, and KiCad 10 keeps a net only on its \
+             copper, so its name is gone",
+        );
         if let Some(message) = message {
             lost(notes, format!("{field}/net_name"), message);
         }

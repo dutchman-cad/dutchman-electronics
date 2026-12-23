@@ -88,28 +88,30 @@ impl Inventory {
             });
         }
         let mut counts = BTreeMap::<u8, LayerCounts>::new();
-        let mut work = 0usize;
-        let mut placements = BTreeMap::<(String, String), Vec<bool>>::new();
+        // How many times each package is placed: as drawn, and mirrored. A package's shapes are
+        // counted once for each, so the cost does not grow with the number of parts.
+        let mut placements = BTreeMap::<(String, String), [usize; 2]>::new();
         for e in &self.elements {
             let key = (
                 crate::library_key(e, "library", "library_urn"),
                 e.get("package").cloned().unwrap_or_default(),
             );
-            placements
-                .entry(key)
-                .or_default()
-                .push(e.get("rot").is_some_and(|r| r.contains('M')));
+            let [plain, mirrored] = placements.entry(key).or_default();
+            let count = if e.get("rot").is_some_and(|r| r.contains('M')) {
+                mirrored
+            } else {
+                plain
+            };
+            *count = count.saturating_add(1);
         }
         for (tag, a, package) in &self.objects {
-            let mirrors: &[bool] = if let Some(key) = package {
-                placements.get(key).map(Vec::as_slice).unwrap_or_default()
-            } else {
-                &[false]
+            let [plain, mirrored] = match package {
+                Some(key) => placements.get(key).copied().unwrap_or_default(),
+                None => [1, 0],
             };
-            for mirror in mirrors {
-                work = work.saturating_add(1);
-                if work > 200_000 {
-                    return Err(invalid("expanded layer count limit exceeded"));
+            for (mirror, placed) in [(false, plain), (true, mirrored)] {
+                if placed == 0 {
+                    continue;
                 }
                 if a.get("display").is_some_and(|s| s == "off") {
                     continue;
@@ -130,13 +132,7 @@ impl Inventory {
                 } else {
                     a.get("layer")
                         .and_then(|s| s.parse::<u8>().ok())
-                        .map(|id| {
-                            vec![if *mirror {
-                                paired(id).unwrap_or(id)
-                            } else {
-                                id
-                            }]
-                        })
+                        .map(|id| vec![if mirror { paired(id).unwrap_or(id) } else { id }])
                         .unwrap_or_default()
                 };
                 for id in targets {
@@ -150,7 +146,7 @@ impl Inventory {
                         "wire" => &mut c.lines,
                         _ => &mut c.areas,
                     };
-                    *n = n.saturating_add(1);
+                    *n = n.saturating_add(placed);
                 }
             }
         }

@@ -78,6 +78,9 @@ workspace = true
 
 [dev-dependencies]
 board-model = { path = "../board-model", features = ["serde"] }
+# Reads a board back from its JSON so the round-trip test can compare every float to the last
+# bit (`float_roundtrip` parses exactly; the default parser can be one bit off). MIT or Apache-2.0.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
 

@@ -29,7 +29,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Layer mapping by purpose (`--layer "purpose:AssemblyTop=..."`) | Approximated | A `purpose:` entry maps every layer with that purpose (and side) as above, so only the courtyard, fabrication, and adhesive layers; a name entry wins over it. A `User.N` layer used as an assembly drawing is mapped by name. The [layer list tests][layerlist] check on `k10-one-resistor` that `purpose:AssemblyTop` draws exactly what `F.Fab` does. |
 | Keepouts | Read exactly | A conversion reads each rule area: its outline, copper layers, and settings. A package leaves it out with a note. |
 | Fabrication/courtyard graphics | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
-| Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size; a number it has is not kept. Paste drawings are kept. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
+| Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size; a number it has is not kept. Paste drawings and texts are kept. A surface pad that names the paste of a side without its copper gets an area there with its margins; with its own outline and a margin, or with a pad stack, it is noted. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
 | Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
 
 ## Boards of KiCad 4 and 5
@@ -164,10 +164,10 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `host` | Skipped | `kicad5::upgrade`: writer metadata of KiCad 4 and 5. |
 | `page` | Skipped | `kicad5::upgrade`: page size in KiCad 4 and 5. |
 | `net_class` | Read in part | `kicad5::upgrade`: names, nets, and values. Microvia sizes and descriptions are not read. |
-| `target` | Noted | `read`: left out. |
+| `target` | Read in part | `Reader::target`: a circle and two lines on silkscreen, paste, mask, and copper. One on `Edge.Cuts`, and every one in a read for STEP, is left out with a note. |
 | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Drawings on other layers are noted unless mapped. |
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
-| `gr_text` | Read | `Reader::text`: silkscreen, copper, and solder mask. Texts on other layers are noted. |
+| `gr_text` | Read | `Reader::text`: silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Texts on other layers are noted. |
 | `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
 | `table` | Read | `Reader::table`: cell texts and border lines. Patterned lines are drawn solid with a note. |
 | `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes. Other kinds are noted. |

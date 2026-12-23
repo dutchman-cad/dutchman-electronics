@@ -542,6 +542,31 @@ class TrackTests(unittest.TestCase):
         board['board']['copper'] += board['board']['copper'][-2:]
         self.assertEqual(cells(board, elements + [elements[-1]])['tracks']['result'], 'right')
 
+    def test_drawings_on_copper_are_tracks_and_areas_on_no_net(self):
+        # CC0: this original test board is dedicated to the public domain.
+        # A 3 mm line, 0.5 mm wide, and a 2 x 2 mm square, both drawn on the top.
+        def drawn():
+            board, elements = source(), written()
+            board['board']['graphics'] = [
+                {'Line': {'layer': 1, 'from': {'x': 1, 'y': 2}, 'to': {'x': 4, 'y': 2},
+                          'width': 0.5, 'owner': None}},
+                {'Area': {'layer': 1, 'contour': lines(corners(36, 1, 38, 3)), 'holes': [],
+                          'owner': None}}]
+            elements.append({'type': 'pcb_trace', 'route': [
+                {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+                for x in (1, 4)]})
+            elements.append({'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'g',
+                             'shape': 'polygon', 'layer': 'top',
+                             'points': points(corners(36, 1, 38, 3))})
+            return board, elements
+
+        board, elements = drawn()
+        found = cells(board, elements)
+        self.assertEqual(found['tracks']['result'], 'right')
+        self.assertEqual(found['areas']['result'], 'right')
+        self.assertEqual(cells(board, elements[:-2] + elements[-1:])['tracks']['result'], 'wrong')
+        self.assertEqual(cells(board, elements[:-1])['areas']['result'], 'wrong')
+
     def test_arc_chords_and_missing_chord(self):
         board, elements = self.fixture()
         board['board']['copper'] = board['board']['copper'][:-2] + [{'TrackArc': {
@@ -938,8 +963,8 @@ class CornerTests(unittest.TestCase):
         crossing = [{'contours': [self.OUTLINE, self.FIRST, self.SECOND]}]
         joined = [{'contours': [self.OUTLINE, self.JOINED]}]
         self.assertIsNone(check.lost_corner(crossing, joined, 0.0005))
-        self.assertTrue(check.buried((3.999, 3.0), crossing[0]['contours'], 2))
-        self.assertFalse(check.buried((6.0, 3.0), crossing[0]['contours'], 2))
+        self.assertTrue(check.buried((3.999, 3.0), check.Rings(crossing[0]['contours']), 2))
+        self.assertFalse(check.buried((6.0, 3.0), check.Rings(crossing[0]['contours']), 2))
 
     def test_a_missing_corner_is_still_found(self):
         crossing = [{'contours': [self.OUTLINE, self.FIRST, self.SECOND]}]
@@ -949,8 +974,47 @@ class CornerTests(unittest.TestCase):
     def test_a_hole_past_the_outline(self):
         past = [(9.0, 4.0), (9.0, 6.0), (11.0, 6.0), (11.0, 4.0)]
         contours = [self.OUTLINE, past]
-        self.assertTrue(check.buried((11.0, 4.0), contours, 1))
-        self.assertFalse(check.buried((9.0, 4.0), contours, 1))
+        self.assertTrue(check.buried((11.0, 4.0), check.Rings(contours), 1))
+        self.assertFalse(check.buried((9.0, 4.0), check.Rings(contours), 1))
+
+
+class IndexTests(unittest.TestCase):
+    """The indexes only spare comparisons: they answer as a look at everything does."""
+
+    def test_rings_answer_as_every_contour_does(self):
+        def star(x, y, radius, points):
+            return [(x + radius * (1 if k % 2 else 0.6) * math.cos(math.tau * k / points),
+                     y + radius * (1 if k % 2 else 0.6) * math.sin(math.tau * k / points))
+                    for k in range(points)]
+        # Holes in many cells, one over many cells, and contours with many bands of edges.
+        contours = [star(10, 10, 12, 400), *(star(3 + 2 * k, 4 + k, 0.7, 60) for k in range(8)),
+                    star(10, 12, 7, 90)]
+        rings = check.Rings(contours)
+        points = [(x / 7 - 3, y / 7 - 3) for x in range(0, 190, 3) for y in range(0, 190, 3)]
+        points += [corner for contour in contours for corner in contour[::5]]
+        for point in points:
+            for i, contour in enumerate(contours):
+                self.assertEqual(rings.inside(i, point), check.inside(point, contour))
+                if i and check.inside(point, contour):
+                    self.assertIn(i, list(rings.holes_at(point)))
+
+    def test_leftovers_hold_what_lies_in_a_box(self):
+        areas = [{'side': side, 'shape': check.box(x * 0.9, y * 0.9, 0.5, 0.2)}
+                 for side in ('top', 'bottom') for x in range(6) for y in range(6)]
+        left_over = check.Leftovers(areas)
+        window = [[(0.6, 0.7), (3.0, 0.7), (3.0, 2.0), (0.6, 2.0)]]
+
+        def expected(rest):
+            return [a for a in rest if a['side'] == 'bottom'
+                    and all(0.5 <= x <= 3.1 and 0.6 <= y <= 2.1
+                            for c in check.drawing(a['shape']) for x, y in c)]
+        found = left_over.within('bottom', window, 0.1)
+        self.assertTrue(found)
+        self.assertEqual(found, expected(areas))
+        left_over.take(found[:2])
+        rest = [a for a in areas if not any(a is taken for taken in found[:2])]
+        self.assertEqual(left_over.rest(), rest)
+        self.assertEqual(left_over.within('bottom', window, 0.1), expected(rest))
 
 
 class PasteTests(unittest.TestCase):
@@ -1257,6 +1321,24 @@ def circuit():
 
 def noted(*paths):
     return check.Notes([('target.feature_dropped', path) for path in paths], False)
+
+
+class RenamedSourceTests(unittest.TestCase):
+    def source(self):
+        return {'tracks': [{'net': ''}], 'lands': [{'net': 'GND'}, {'net': ''}],
+                'areas': [{'net': None}], 'texts': []}
+
+    def test_the_one_net_without_a_name_takes_its_new_name(self):
+        source = self.source()
+        check.renamed_source(source, [('', 'Net-1')])
+        self.assertEqual(source, {'tracks': [{'net': 'Net-1'}],
+                                  'lands': [{'net': 'GND'}, {'net': 'Net-1'}],
+                                  'areas': [{'net': None}], 'texts': []})
+
+    def test_two_nets_without_a_name_cannot_be_told_apart(self):
+        source = self.source()
+        check.renamed_source(source, [('', 'Net-1'), ('', 'Net-2')])
+        self.assertEqual(source, self.source())
 
 
 class MaskTests(unittest.TestCase):

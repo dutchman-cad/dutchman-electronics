@@ -13,6 +13,7 @@ mod fit;
 mod growth;
 mod joined;
 mod keepouts;
+mod loose;
 mod mask;
 mod parts;
 mod paste;
@@ -998,6 +999,11 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     }
     let mut notes = doc.notes.clone();
     notes.extend(checked.notes);
+    // A connection in Circuit JSON goes by ID, but what reads the file back knows a net by its
+    // name, as our own reader does.
+    let (named, renamed) = dutchman_board_model::name_nets(doc);
+    let doc: &Document = &named;
+    notes.extend(renamed);
     let mut out = Vec::new();
     let mut work = dutchman_board_core::WorkMeter::new(budget);
     let mut growth = Growth::new(budget);
@@ -1340,14 +1346,22 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             growth.check(&out, &notes)?;
         }
         areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
+        let parts = Parts::written(b, bid, &out);
+        let mut counted = drawings::Counted::default();
+        let mut sink = drawings::Sink {
+            out: &mut out,
+            notes: &mut notes,
+            work: &mut work,
+            growth: &mut growth,
+        };
+        let on = (bp.as_str(), &parts);
+        loose::traces(&copper, on, &mut tally, &mut sink, &mut counted)?;
         let limits = (&mut work, &mut growth);
         let exposed = areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
         let limits = (&mut work, &mut growth);
         keepouts::write(&copper, &bp, &mut out, &mut notes, limits)?;
-        let parts = Parts::written(b, bid, &out);
-        let mut counted = drawings::Counted::default();
         silk::graphics(
             b,
             (&bp, &parts),

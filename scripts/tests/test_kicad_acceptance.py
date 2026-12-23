@@ -1622,6 +1622,54 @@ class UnseenLossTests(unittest.TestCase):
         self.assertEqual(found((0, 0)), 'wrong')
 
 
+class RenamingTests(unittest.TestCase):
+    def board(self):
+        return {'nets': {'a': {'net_name': ''}, 'b/c': {'net_name': 'GND'},
+                         'd': {'net_name': 'GND'}}}
+
+    def note(self, said, *nets):
+        return [{'message': check.RENAMED + said,
+                 'paths': [f'/boards/b/nets/{net}/net_name' for net in nets]}]
+
+    def names(self, board):
+        return [net['net_name'] for net in board['nets'].values()]
+
+    def test_the_stated_names_and_no_others_are_taken(self):
+        board = self.board()
+        said = 'a net with no name is now "Net-1"; "GND" is now "GND_2"'
+        changes, problems = check.rename_nets('b', board, self.note(said, 'a', 'd'))
+        self.assertEqual(problems, [])
+        self.assertEqual(changes, [('', 'Net-1'), ('GND', 'GND_2')])
+        self.assertEqual(self.names(board), ['Net-1', 'GND', 'GND_2'])
+
+    def test_a_name_with_quotes_and_a_slash_in_the_id_are_read(self):
+        board = {'nets': {'a/b': {'net_name': 'x"; y'}, 'c': {'net_name': 'x"; y'}}}
+        said = '"x\\"; y" is now "x\\"; y_2"'
+        _, problems = check.rename_nets('b', board, self.note(said, 'a~1b'))
+        self.assertEqual(problems, [])
+        self.assertEqual(self.names(board), ['x"; y_2', 'x"; y'])
+
+    def test_a_wrong_note_changes_nothing(self):
+        for said, nets in (
+                ('"GND" is now "G"', ['a']),
+                ('a net with no name is now "GND"', ['a']),
+                ('"GND" is now "GND_2"; "GND" is now "GND_3"', ['b~1c', 'd']),
+                ('a net with no name is now "N"; "GND" is now "N"', ['a', 'd']),
+                ('a net with no name is now "N"', ['a', 'd']),
+                ('a net with no name is now "N" and more', ['a'])):
+            board = self.board()
+            changes, problems = check.rename_nets('b', board, self.note(said, *nets))
+            self.assertTrue(problems, said)
+            self.assertEqual(changes, [], said)
+            self.assertEqual(self.names(board), ['', 'GND', 'GND'], said)
+
+    def test_another_note_changes_nothing(self):
+        board = self.board()
+        notes = [{'message': 'Something else', 'paths': ['/boards/b/nets/a/net_name']}]
+        self.assertEqual(check.rename_nets('b', board, notes), ([], []))
+        self.assertEqual(self.names(board), ['', 'GND', 'GND'])
+
+
 class CommandTests(unittest.TestCase):
     NETLIST = '''P  UNITS CUST 0
 317SIG              VIA        MD0157PA00X+003937Y+007874X0315Y0000R000 S3
@@ -1781,11 +1829,12 @@ class SourceTests(unittest.TestCase):
             (folder / '3dmodels/a.step').write_bytes(b'ISO-10303-21;\n')
             (folder / '3dmodels/b.step').write_bytes(b'solid\n')
 
-            def found(models, lines, stage=None, path='/c/models/0', hidden=False):
+            def found(models, lines, stage=None, path=None, hidden=False):
                 cell = check.Cell()
+                path = path or ('/c/models/0' if stage == 'kicad' else '/of/source/models/0')
                 notes = {stage: [{'code': 'target.feature_dropped', 'paths': [path]}]} \
                     if stage else {}
-                check.compare_models(cell, '/c', 'part R1',
+                check.compare_models(cell, '/c', '/of/source', 'part R1',
                                      {'models': models, 'models_hidden': hidden},
                                      [f'${{KIPRJMOD}}/3dmodels/{n}' for n in lines], folder, notes)
                 return cell.result()['result']
@@ -1796,7 +1845,11 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(found([linked], []), 'wrong')
             self.assertEqual(found([linked], [], 'kicad_document'), 'noted')
             self.assertEqual(found([embedded], [], 'kicad'), 'noted')
-            self.assertEqual(found([embedded], [], 'kicad_document', '/c', hidden=True), 'noted')
+            self.assertEqual(found([embedded], [], 'kicad_document', '/of/source', hidden=True),
+                             'noted')
+            drawn = {'source': {'Extruded': {}}}
+            self.assertEqual(found([drawn], [], 'kicad_document', '/of/source'), 'noted')
+            self.assertEqual(found([drawn], [], 'kicad_document', '/c'), 'wrong')
             # The second model is the document's first when the first is left out.
             self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
 

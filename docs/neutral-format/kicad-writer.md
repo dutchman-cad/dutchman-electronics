@@ -25,7 +25,10 @@ Copper table entries use canonical names and signal declarations; a plane, a mix
 negative one gets a note. A copper layer's `shown_name` attribute, which our KiCad reader sets
 from the user name of the layer table, follows `signal`, so KiCad names its Gerber file as
 before (`k10-bare-openings`). The outline is written with the line width of the outline layer's
-`outline_width` attribute, which the same reader sets, and 0.1 mm without one. A dielectric says whether it is a core or a prepreg when the document
+`outline_width` attribute, which the same reader sets, and 0.1 mm without one. When the source
+draws its outline with several widths, the `outline_widths` attribute lists one for each piece:
+the outer path's, then each hole's, joined by `;`, with `,` between pieces. A piece that has no
+width in the list, such as one of a cut-out joined to the outline, gets the one width, with a note. A dielectric says whether it is a core or a prepreg when the document
 does (see [the words of the stack](#the-words-of-the-stack)). Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
@@ -38,6 +41,15 @@ written with an empty net name, as KiCad 10.0.9 saves one; when the document doe
 net, a note says so at the object's `net`. Variable widths and unsupported curves omit the entire route with an encode note. Route metadata,
 cap, and join fields receive separate loss notes. So do the aliases, classes, ties, and other
 data of a net. The pads say which pins are on it.
+
+KiCad knows a net by its name only: copper on a net with an empty name is on no net, and two nets
+of one name are one. So before we write, a net without a name that has copper, pads, or zones
+gets `Net-1`, `Net-2`, and so on, in document order, past any name a net already has. Of two
+nets with one name the first keeps it, and each later one gets `_2`, or the next free number,
+such as `GND_2`. That goes for nets with copper, pads, zones, or a class; a net with none of
+these is not written and keeps its name. The board and the project file use the same new names.
+One `target.intent_flattened` note lists each old and new name as JSON strings, with a path for
+each net in the same order.
 
 We write circular through vias and partial-span vias on every stack we write.
 Their order is enough; no thickness is needed.
@@ -108,7 +120,7 @@ what is left out.
 | A layer name that differs from KiCad's | KiCad's name | `layers/ID/name`, one note for the copper layers and one for the others, each listing the names |
 | A layer that the layer table does not get | Not there | `layers/ID`, one note that lists them |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
-| A net that no written object is on, a second net of one name, or a net without a name | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
+| A net that no written object is on | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
 | A footprint that no written part places | Not there | `footprints/ID` |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
@@ -1024,8 +1036,9 @@ because no text could name it.
 ### Net classes
 
 KiCad knows a class by its name, so the name takes the place of our ID. A class without a name
-goes by its ID. A class with an empty name, or with a name another class already has, is left
-out with a note, and so is the membership of its nets.
+goes by its ID. A class with an empty name is left out with a note, and so is the membership of
+its nets. Of two classes with one name the first keeps it, and each later one gets `_2`, or the
+next free number; one note in the project's notes lists the new names.
 
 KiCad gives every net the class `Default`. When the board has no class of that name we write
 none, and a note gives the values KiCad 10.0.9 then fills in: clearance 0.2, track width 0.2, via
@@ -1053,8 +1066,8 @@ A net's classes are a set in the neutral document, without an order. We write a 
 classes with both names, sorted, and with a note, because KiCad chooses which class wins: with
 `Fast` and `USB` it took each value `Fast` states, whichever we wrote first. We leave `Default` out
 beside another class. KiCad adds it to every net anyway, but when we named it there, its values
-won over the other class. Nets with the same name are one net in KiCad and get the classes of
-all of them, with a note when these differ.
+won over the other class. Every net with a class has a name of its own by then, so no net gets
+the classes of another.
 
 ### Board minimums
 

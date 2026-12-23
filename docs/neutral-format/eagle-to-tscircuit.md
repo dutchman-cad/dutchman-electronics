@@ -52,7 +52,8 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `polygon` `isolate`, `rank`, `orphans` | P | Applied to the fill; rules of the zone | The fill only | Reader notes and the same writer note |
 | `polygon` `thermals`, `spacing`, `pour="hatch"` | P | Solid fill | Solid fill | Reader warnings |
 | `polygon` `pour="cutout"` | P | - | - | Reader note |
-| `wire`, `rectangle`, `polygon` on copper, outside a signal or in a package | C, S | Drawing on a copper layer | - | "Circuit JSON has no element for a drawing on such a layer" |
+| `wire`, `rectangle`, `polygon`, `circle` on copper, outside a signal or in a package | C, S | Drawing on a copper layer, on no net; in a package it moves, turns, and is mirrored with its part | A line or arc: `pcb_trace` without a source trace. A filled shape: `pcb_copper_pour` without a net. A `polygon` with a width is both, W, WA | A filled shape belongs to no part in Circuit JSON: writer note. Unstacked layer: reader note |
+| `polygon` `pour="cutout"` on copper, outside a signal or in a package | C, S | - | - | Reader note: it cuts out a pour and is no copper |
 | `wire` on layer 20 | L | Outline and cutouts | `pcb_board` `outline`, `pcb_cutout`, W | Arcs as chords: `geometry.approximated`. Open chains and extra panel contours: reader notes |
 | `circle` on layer 20 | L | Cutout | `pcb_cutout` `circle`, W | Outside the outline: reader note |
 | `hole` `x`, `y`, `drill` | C | Unplated pad | `pcb_hole`, WA | Invalid: reader note |
@@ -110,3 +111,4 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 [The test](../../crates/dutchman-electronics/tests/eagle_tscircuit.rs) writes six of our CC0
 Fusion boards and reads them back. It compares pads, tracks, vias, holes, nets, pour extents,
 parts, and silkscreen text anchors in both directions, within 0.001 mm.
+The same file has a test for copper outside signals, on one of those boards with shapes added.

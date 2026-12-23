@@ -180,6 +180,48 @@ fn path(c: &b::Contour, ccw: Option<bool>) -> n::Path {
     }
     out
 }
+/// The width of each piece [`path`] writes for a contour, from the widths of its segments.
+fn path_widths(c: &b::Contour, widths: &[f64], ccw: bool) -> Vec<f64> {
+    let mut out = Vec::new();
+    for (s, width) in c.segments.iter().zip(widths).filter(|(s, _)| !no_length(s)) {
+        let parts = match s {
+            b::Segment::Arc { .. } if s.sweep_deg().unwrap_or(0.0).abs() > 180.0 => 2,
+            _ => 1,
+        };
+        out.extend(std::iter::repeat_n(*width, parts));
+    }
+    // `path` turns a contour that winds the other way around, and its pieces with it.
+    let first = path(c, None);
+    if (n::signed_area(&n::sample_path(&first, 32)) > 0.0) != ccw {
+        out.reverse();
+    }
+    out
+}
+
+/// The outline layer's `outline_widths` attribute: the widths of the region's outer path, then of
+/// each hole, joined by `;`, with `,` between the pieces of one. `None` when the board has no
+/// list for every contour.
+fn outline_widths(board: &b::Board) -> Option<String> {
+    let contours: Vec<&b::Contour> = std::iter::once(&board.outline.outer)
+        .chain(&board.outline.cutouts)
+        .collect();
+    if board.outline_segment_widths.len() != contours.len() {
+        return None;
+    }
+    let lists = contours
+        .into_iter()
+        .zip(&board.outline_segment_widths)
+        .enumerate()
+        .map(|(i, (c, widths))| {
+            path_widths(c, widths, i == 0)
+                .iter()
+                .map(f64::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        });
+    Some(lists.collect::<Vec<_>>().join(";"))
+}
+
 fn region(c: &b::Contour, holes: &[b::Contour]) -> n::Region {
     n::Region {
         outer: path(c, Some(true)),
@@ -890,6 +932,9 @@ fn build(
         if l.kind == b::LayerKind::Outline {
             if let Some(width) = board.outline_width {
                 attributes.insert("outline_width", width.to_string());
+            }
+            if let Some(widths) = outline_widths(board) {
+                attributes.insert("outline_widths", widths);
             }
         }
         out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"roles":drawings::roles(l),"paired_layer":drawings::partner(board, i).map(|p| format!("layer-{p}")),"mapping_origin":{"origin":"source"},"attributes":attributes})).map_err(invalid)?);

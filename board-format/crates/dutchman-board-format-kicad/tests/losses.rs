@@ -239,7 +239,8 @@ fn a_net_is_named_when_its_name_or_data_is_lost() {
     );
     assert!(message(&notes, "nets/quiet/net_name")
         .starts_with("Nothing in the new file is on this net"));
-    assert!(message(&notes, "nets/twin/net_name").starts_with("Two nets have this name"));
+    // Nothing is on the second net of the name, so it takes no new one.
+    assert!(message(&notes, "nets/twin/net_name").starts_with("Nothing in the new file is on"));
 }
 
 #[test]

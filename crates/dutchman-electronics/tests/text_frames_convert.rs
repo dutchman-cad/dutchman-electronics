@@ -64,6 +64,32 @@ fn places(board: &str, content: &str) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// Where the KiCad board puts the designator of this part, with Y up as in the source. A field
+/// lies in the frame of its footprint, whose turn is counter-clockwise on the screen.
+fn designator(board: &str, name: &str) -> Vec<(f64, f64)> {
+    let numbers = |line: &str| -> Vec<f64> {
+        let at = line.split("(at ").nth(1).unwrap();
+        at.split([' ', ')'])
+            .map_while(|word| word.parse().ok())
+            .collect()
+    };
+    let start = format!("(property \"Reference\" \"{name}\" (at ");
+    let mut part = Vec::new();
+    let mut found = Vec::new();
+    for line in board.lines() {
+        if line.starts_with("(footprint ") {
+            part = numbers(line);
+        } else if line.starts_with(&start) {
+            let (own, turn) = (numbers(line), part.get(2).copied().unwrap_or(0.0));
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let x = part[0] + own[0] * cos + own[1] * sin;
+            let y = part[1] - own[0] * sin + own[1] * cos;
+            found.push((x, -y));
+        }
+    }
+    found
+}
+
 fn has(places: &[(f64, f64)], x: f64, y: f64) {
     assert!(
         places
@@ -161,8 +187,8 @@ fn centered_outline_texts_are_centered_by_their_ink() {
 fn a_stroke_text_starts_where_altium_starts_it() {
     let board = converted("all-features.PcbDoc", "kicad");
     // Height 0.8, pen 0.12: C7 on top and R12 mirrored on the bottom.
-    has(&places(&board, "C7"), 29.288671, 21.895854);
-    has(&places(&board, "R12"), 38.939423, 14.495854);
+    has(&designator(&board, "C7"), 29.288671, 21.895854);
+    has(&designator(&board, "R12"), 38.939423, 14.495854);
 }
 
 #[test]

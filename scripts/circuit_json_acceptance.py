@@ -24,8 +24,8 @@ import sys
 
 from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Shape, TOLERANCE,
                               cell_text, kicad_text_size, near, neutral_holes, neutral_openings,
-                              neutral_pads, open_count, pads, pair, placed, segment_distance,
-                              source_connections, the_board, turned, where, with_spot)
+                              neutral_pads, open_count, pads, pair, placed, rename_nets,
+                              segment_distance, source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
            'paste', 'parts', 'mask', 'connections', 'keepouts')
@@ -349,6 +349,33 @@ def full_circle(arcs):
         last = points[-1]
     once = abs(abs(sum(turn for _, _, turn, _ in arcs)) - 360) <= NOTHING
     return (*middle, size) if once else None
+
+
+def source_copper(graphics, layers, names):
+    """The drawings on copper, which are on no net: each piece of a line or arc as a track, and
+    each filled shape as an area."""
+    tracks, areas = [], []
+    for i, graphic in enumerate(graphics):
+        kind, g = variant(graphic)
+        if layers[g['layer']]['kind'] not in ('Copper', 'Plane'):
+            continue
+        item = {'key': f'/graphics/{i}', 'layer': names.get(g['layer']), 'net': None,
+                'known': True}
+        if kind == 'Area':
+            contours = [contour_of(g['contour']), *filter(None, map(contour_of, g['holes']))]
+            if len(contours[0]) > 2:
+                areas.append({**item, 'contours': contours})
+            continue
+        if kind == 'Path':
+            pieces = [variant(segment) for segment in g['contour']['segments']]
+        elif kind in ('Line', 'Arc'):
+            pieces = [(kind, {'clockwise': False, **g})]
+        else:
+            raise ParseError(f'unknown drawing {kind}')
+        tracks += [{**item, 'points': segment_points(name, piece), 'width': g['width']}
+                   for name, piece in pieces
+                   if g['width'] > 0 and (name == 'Arc' or piece['from'] != piece['to'])]
+    return tracks, areas
 
 
 def source_silk(graphics, layers):
@@ -720,6 +747,9 @@ def source_board(source):
             texts.append({'key': f'/texts/{i}', 'text': framed_content(text), 'at': xy(text['at']),
                           'layer': names.get(text['layer']), **source_look(text),
                           **placed_text(text, fonts)})
+    loose_tracks, loose_areas = source_copper(board.get('graphics', []), layers, names)
+    tracks += loose_tracks
+    areas += loose_areas
     outline = board['outline']
     drawing_texts = [
         {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
@@ -1046,6 +1076,20 @@ def neutral_source(document):
         for layer, regions in fill['regions'].items():
             for area in regions:
                 region(f'{root}/zones/{zone_id}', layer, area, zone.get('net'))
+    # Drawings on copper are on no net: strokes are tracks, and filled shapes are areas.
+    for graphic_id, g in board.get('graphics', {}).items():
+        if g['layer'] not in copper:
+            continue
+        key, form = f'{root}/graphics/{graphic_id}', g['geometry']
+        stroke, none = g.get('stroke'), {'state': 'unconnected'}
+        if form['type'] == 'area' and g.get('filled'):
+            region(key, g['layer'], form['region'], none)
+        if stroke:
+            uses = (form['path'] if form['type'] == 'path' else
+                    [use for c in (form['region']['outer'], *form['region'].get('holes', []))
+                     for use in c])
+            tracks += [{'key': key, 'points': use_points(use), 'layer': names.get(g['layer']),
+                        'width': stroke['width'], **net(none)} for use in uses]
     silk = {i: layer['side'] for i, layer in board['layers'].items()
             if layer['kind'] == 'silkscreen'}
     if any(board['layers'][layer]['kind'] == 'paste'
@@ -1768,21 +1812,98 @@ def compare_drills(source, written, notes):
     return cell
 
 
-def on_copper(point, contours):
+class Rings:
+    """The contours of one area, filed so that a question about a point looks only at what is
+    near it. A plane has thousands of holes with many corners each. The answers are those of
+    `inside` on every contour."""
+
+    # Millimeters: the cells that the holes are filed in.
+    CELL = 1.0
+
+    def __init__(self, contours):
+        self.contours = contours
+        self.boxes = [bounds([c]) for c in contours]
+        self.bands = [None] * len(contours)
+        self.cells, self.large = {}, []
+        for i, (x0, y0, x1, y1) in enumerate(self.boxes[1:], 1):
+            columns = range(math.floor((x0 - 2 * NOTHING) / self.CELL),
+                            math.floor((x1 + 2 * NOTHING) / self.CELL) + 1)
+            rows = range(math.floor((y0 - 2 * NOTHING) / self.CELL),
+                         math.floor((y1 + 2 * NOTHING) / self.CELL) + 1)
+            if len(columns) * len(rows) > 64:
+                self.large.append(i)
+                continue
+            for column in columns:
+                for row in rows:
+                    self.cells.setdefault((column, row), []).append(i)
+
+    def holes_at(self, point):
+        """The holes whose box holds a point: no other one can."""
+        x, y = point
+        for i in (*self.large,
+                  *self.cells.get((math.floor(x / self.CELL), math.floor(y / self.CELL)), ())):
+            if self.boxed(i, point):
+                yield i
+
+    def boxed(self, i, point):
+        x, y = point
+        x0, y0, x1, y1 = self.boxes[i]
+        return (x0 - NOTHING <= x <= x1 + NOTHING) and (y0 - NOTHING <= y <= y1 + NOTHING)
+
+    def edges(self, i, low, high):
+        """The edges of a contour that may reach into these heights."""
+        if self.bands[i] is None:
+            contour = self.contours[i]
+            sides = list(zip(contour, contour[1:] + contour[:1]))
+            _, y0, _, y1 = self.boxes[i]
+            count = min(len(sides) // 8 + 1, 1024)
+            size = (y1 - y0) / count or 1.0
+            bands = [[] for _ in range(count)]
+            for side in sides:
+                (_, ay), (_, by) = side
+                first = min(count - 1, int((min(ay, by) - y0) / size))
+                last = min(count - 1, int((max(ay, by) - y0) / size))
+                for band in range(first, last + 1):
+                    bands[band].append(side)
+            self.bands[i] = y0, size, bands
+        y0, size, bands = self.bands[i]
+        first = max(0, min(len(bands) - 1, int((low - y0) / size)))
+        last = max(0, min(len(bands) - 1, int((high - y0) / size)))
+        if first == last:
+            return bands[first]
+        return [side for band in bands[first:last + 1] for side in band]
+
+    def inside(self, i, point):
+        """`inside(point, contour i)`."""
+        if not self.boxed(i, point):
+            return False
+        x, y = point
+        winding = 0
+        for (ax, ay), (bx, by) in self.edges(i, y, y):
+            if (ay <= y) != (by <= y) and ax + (y - ay) * (bx - ax) / (by - ay) > x:
+                winding += 1 if by > ay else -1
+        return winding != 0
+
+
+def on_copper(point, rings):
     """Whether a point lies in an area: inside its outer contour and in none of its holes."""
-    return inside(point, contours[0]) and not any(inside(point, hole) for hole in contours[1:])
+    return rings.inside(0, point) and not any(rings.inside(i, point)
+                                              for i in rings.holes_at(point))
 
 
-def buried(corner, contours, own):
+def buried(corner, rings, own):
     """Whether a corner of contour `own` of an area lies in a gap that another of its contours
     leaves: inside another hole, or for a hole outside the outline. Holes may cross each other
     and the outline, so such a corner is no corner of the copper."""
-    for i, contour in enumerate(contours):
-        if i != own and inside(corner, contour) == (i > 0) and all(
-                segment_distance(corner, a, b) > NOTHING
-                for a, b in zip(contour, contour[1:] + contour[:1])):
-            return True
-    return False
+    y = corner[1]
+
+    def clear(i):
+        return all(segment_distance(corner, a, b) > NOTHING
+                   for a, b in rings.edges(i, y - 2 * NOTHING, y + 2 * NOTHING))
+
+    if own != 0 and not rings.inside(0, corner) and clear(0):
+        return True
+    return any(i != own and rings.inside(i, corner) and clear(i) for i in rings.holes_at(corner))
 
 
 def lost_corner(areas, others, tolerance):
@@ -1792,6 +1913,7 @@ def lost_corner(areas, others, tolerance):
     edges = [(a, b) for area in others for c in area['contours']
              for a, b in zip(c, c[1:] + c[:1])]
     index = Shape(edges, filled=True) if edges else None
+    rings = [Rings(area['contours']) for area in areas]
     for i, area in enumerate(areas):
         for k_contour, contour in enumerate(area['contours']):
             for k, (x, y) in enumerate(contour):
@@ -1799,17 +1921,17 @@ def lost_corner(areas, others, tolerance):
                                  for a, b in index.near_chords(x - tolerance, y - tolerance,
                                                                x + tolerance, y + tolerance)):
                     continue
-                if buried((x, y), area['contours'], k_contour):
+                if buried((x, y), rings[i], k_contour):
                     continue
                 # A corner inside the area, or inside another one, is no edge of the copper.
                 around = [(x + 2 * tolerance * math.cos(math.tau * k / 16),
                            y + 2 * tolerance * math.sin(math.tau * k / 16)) for k in range(16)]
-                covered_here = [on_copper(q, area['contours']) for q in around]
+                covered_here = [on_copper(q, rings[i]) for q in around]
                 if not any(covered_here):
                     continue
-                for j, other in enumerate(areas):
+                for j, other in enumerate(rings):
                     if j != i and not all(covered_here):
-                        covered_here = [was or on_copper(q, other['contours'])
+                        covered_here = [was or on_copper(q, other)
                                         for was, q in zip(covered_here, around)]
                 if not all(covered_here):
                     return x, y
@@ -1858,7 +1980,11 @@ def compare_areas(source, written, texts, written_texts, notes):
                                 or item['key'] in notes.bounds,
                                 f'{what}: {area:.3f} of {whole:.3f} mm2 missing')
                 elif not item['known']:
-                    cell.differ(notes.on(item['key'], '/net'), f'{what}: unknown net became no net')
+                    # An area of a zone has the note of the zone, whose fill it is.
+                    zones = item.get('zones', [])
+                    cell.differ(notes.on(item['key'], '/net')
+                                or zones and all(notes.on(zone, '/net') for zone in zones),
+                                f'{what}: unknown net became no net')
                 continue
             if item['backward']:
                 cell.wrong.append(f'{what}: a ring runs the wrong way')
@@ -2071,6 +2197,55 @@ def as_close_as(area, shapes, bound):
     return parts if differs <= bound * length_of(area) + CROSSING else None
 
 
+class Leftovers:
+    """The written areas that no source area has taken yet, filed by their place. A board may
+    have thousands of them, and a source area can be drawn only by those inside its box."""
+
+    # Millimeters: the cells that the areas are filed in.
+    CELL = 1.0
+
+    def __init__(self, areas):
+        self.areas, self.cells = {}, {}
+        for i, area in enumerate(areas):
+            box = bounds(drawing(area['shape']))
+            self.areas[i] = area, box
+            self.cells.setdefault((area['side'], *self.cell(box[0], box[1])), []).append(i)
+        self.index = {id(area): i for i, (area, _) in self.areas.items()}
+
+    def cell(self, x, y):
+        return math.floor(x / self.CELL), math.floor(y / self.CELL)
+
+    def within(self, side, contours, reach):
+        """The areas of a side whose box is inside the box of these contours, grown by `reach`,
+        in the order they came in."""
+        x0, y0, x1, y1 = bounds(contours)
+        # A little more than the reach, so that rounding drops none at the rim.
+        x0, y0, x1, y1 = x0 - reach - 1e-9, y0 - reach - 1e-9, x1 + reach + 1e-9, y1 + reach + 1e-9
+        left, bottom = self.cell(x0, y0)
+        right, top = self.cell(x1, y1)
+        found = []
+        if (right - left + 1) * (top - bottom + 1) > len(self.areas):
+            candidates = self.areas
+        else:
+            candidates = sorted(i for column in range(left, right + 1)
+                                for row in range(bottom, top + 1)
+                                for i in self.cells.get((side, column, row), ()))
+        for i in candidates:
+            if i not in self.areas:
+                continue
+            area, (a0, b0, a1, b1) = self.areas[i]
+            if area['side'] == side and a0 >= x0 and b0 >= y0 and a1 <= x1 and b1 <= y1:
+                found.append(area)
+        return found
+
+    def take(self, parts):
+        for part in parts:
+            self.areas.pop(self.index[id(part)], None)
+
+    def rest(self):
+        return [area for area, _ in self.areas.values()]
+
+
 def same_part(item, read):
     """Whether both belong to the same part. A drawing of a board belongs to none."""
     return item['part'] == read['part']
@@ -2150,22 +2325,24 @@ def compare_silk(source, texts, elements, notes):
         lambda a: center(a['area'][:1] if 'area' in a else a['shape']), TOLERANCE, same_area),
         same_area)
     whole += there_too
+    left_over = Leftovers(extra)
     for item in missing:
         # An area that a note says is approximated may differ by that much, and no more.
         bound = notes.bounds.get(item['key'])
         near_it = bound and as_close_as(
-            item['area'], [area for area in extra if area['side'] == item['side']], bound)
+            item['area'], left_over.within(item['side'], item['area'], bound + TOLERANCE), bound)
         if near_it:
-            extra = [area for area in extra if not any(area is part for part in near_it)]
+            left_over.take(near_it)
             for part in near_it:
                 compare_part(cell, item, part, label_of(item), notes)
             whole.append(item)
             continue
         # The document may give an area as several drawings, and some of them may be written.
-        parts = one_of_each(area for area in extra if area['side'] == item['side']
-                            and lies_in(drawing(area['shape']), item['area']))
+        parts = one_of_each(area for area in left_over.within(item['side'], item['area'],
+                                                              TOLERANCE + CHORDS)
+                            if lies_in(drawing(area['shape']), item['area']))
         if parts:
-            extra = [area for area in extra if not any(area is part for part in parts)]
+            left_over.take(parts)
             shapes = [c for part in parts for c in drawing(part['shape'])]
             bare = uncovered([item['area'], *([c] for c in shapes)], 1)[0]
             # One drawing with no hole cannot stand for an area with holes unless it covers
@@ -2180,7 +2357,7 @@ def compare_silk(source, texts, elements, notes):
         cell.differ(notes.left_out(item['key'], '', *(('/parts/',) if parts else ()))
                     or notes.spare(item['group']), f'{label_of(item)} is missing or different')
     cell.wrong += [f'area on {a["side"]} at {where(*center(a["shape"]))} is extra: '
-                   f'{describe(a["shape"])}' for a in extra]
+                   f'{describe(a["shape"])}' for a in left_over.rest()]
     for item in whole:
         there(item, label_of(item))
 
@@ -2978,7 +3155,19 @@ def compare_parts(source, written, notes):
     return cell
 
 
-def compare(source, elements, notes):
+def renamed_source(source, changes):
+    """The copper of a source board under the new names of its nets. A source knows a net by its
+    name, so only the one net without a name can be told apart."""
+    nameless = [new for old, new in changes if not old]
+    if len(nameless) != 1:
+        return
+    for kind in ('tracks', 'lands', 'areas', 'texts'):
+        for item in source[kind]:
+            if item.get('net') == '':
+                item['net'] = nameless[0]
+
+
+def compare(source, elements, notes, misnamed=()):
     """The cells of one board: its source, the elements of its file, and the notes."""
     written = written_board(elements)
     lands = pair_lands(source['lands'], written['lands'])
@@ -2999,11 +3188,31 @@ def compare(source, elements, notes):
         'paste': compare_paste(source['paste'], elements, notes),
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
+    cells['nets'].wrong += misnamed
     document = source.get('document')
     for name, column in (('mask', compare_mask), ('connections', compare_connections),
                          ('keepouts', compare_keepouts)):
         cells[name] = column(document, elements, notes) if document else Cell()
     return {name: cell.result() for name, cell in cells.items()}
+
+
+def mark_zones(areas, document):
+    """Gives each copper area of the source the paths of the zones of the document whose saved fill
+    has it, by its corners: the notes of a zone's copper stand at the zone."""
+    def corner(point):
+        return round(point[0], 4), round(point[1], 4)
+    fills = []
+    for board_id, board in document.get('boards', {}).items():
+        for zone_id, zone in board.get('zones', {}).items():
+            for regions in ((zone.get('fill') or {}).get('regions') or {}).values():
+                for region in regions:
+                    curves = [use['curve'] for use in region['outer']]
+                    if all(curve['type'] == 'line' for curve in curves):
+                        fills.append((f'/boards/{board_id}/zones/{zone_id}',
+                                      {corner(xy(c['start'])) for c in curves}))
+    for area in areas:
+        corners = set(map(corner, area['contours'][0]))
+        area['zones'] = sorted({path for path, own in fills if own == corners})
 
 
 def adapted_notes(notes):
@@ -3029,19 +3238,26 @@ def check_board(path):
     def beside(ending):
         return path.with_name(f'{name}.{ending}.json')
     try:
+        misnamed = []
         if beside('source').exists():
             source = source_board(load(beside('source')))
-            notes = adapted_notes(load(beside('notes')))
+            stated = load(beside('notes'))
+            notes = adapted_notes(stated)
             if beside('neutral').exists():
                 source['document'] = load(beside('neutral'))
+                changes, misnamed = rename_nets(*the_board(source['document']),
+                                                stated['circuit_json'])
+                renamed_source(source, changes)
+                mark_zones(source['areas'], source['document'])
         else:
             document = load(beside('neutral'))
-            source = {**neutral_source(document), 'document': document}
             report = load(beside('report'))['notes']
+            _, misnamed = rename_nets(*the_board(document), report)
+            source = {**neutral_source(document), 'document': document}
             notes = Notes([(note['code'], path, note.get('error_bound'))
                            for note in report for path in note['field_paths']], False,
                           counted(report, 'field_paths'))
-        row['cells'] = compare(source, load(path), notes)
+        row['cells'] = compare(source, load(path), notes, misnamed)
     except Exception as error:  # Report every other board before we fail.
         row['error'] = f'{type(error).__name__}: {error}'
     return row

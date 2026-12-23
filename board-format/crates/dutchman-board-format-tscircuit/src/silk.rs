@@ -59,13 +59,18 @@ pub(super) fn graphics(
             counted.add(&g.layer, drawings::NO_KIND, &path);
             continue;
         };
+        // Drawings on copper are written by `loose.rs` and the pours.
+        if on.kind == LayerKind::Copper {
+            continue;
+        }
         let owner = parts.of(g.owner.as_ref());
         let why = match on.kind {
             LayerKind::Silkscreen
             | LayerKind::Courtyard
             | LayerKind::Fabrication
-            | LayerKind::Mechanical => None,
-            LayerKind::SolderMask | LayerKind::Paste => Some(drawings::OPENING),
+            | LayerKind::Mechanical
+            | LayerKind::Paste => None,
+            LayerKind::SolderMask => Some(drawings::OPENING),
             _ => Some(drawings::NO_KIND),
         };
         if let Some(why) = why {
@@ -76,6 +81,16 @@ pub(super) fn graphics(
             counted.add(&g.layer, drawings::NO_SIDE, &path);
             continue;
         };
+        if on.kind == LayerKind::Paste {
+            let mut sink = Sink {
+                out: &mut *out,
+                notes: &mut *notes,
+                work: &mut *work,
+                growth: &mut *growth,
+            };
+            drawings::paste(g, (&g.layer, side, owner), &path, &mut sink, counted)?;
+            continue;
+        }
         if on.kind != LayerKind::Silkscreen {
             let sheet = Sheet {
                 kind: on.kind,

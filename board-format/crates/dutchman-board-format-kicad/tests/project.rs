@@ -166,17 +166,17 @@ fn a_net_in_two_classes_keeps_both_with_a_note() {
 }
 
 #[test]
-fn nets_that_share_a_name_share_their_classes() {
+fn a_second_net_of_a_name_keeps_its_own_classes() {
     let mut value = example();
-    value["boards"]["b1"]["nets"]["n3"] = json!({ "net_name": "USB_P" });
+    value["boards"]["b1"]["nets"]["n3"] = json!({ "net_name": "USB_P", "classes": ["default"] });
     let doc = document(value);
     let assigned = &written(&doc)["net_settings"]["netclass_assignments"];
     assert_eq!(assigned["USB_P"], json!(["USB"]));
+    assert_eq!(assigned["USB_P_2"], json!(["Default"]));
     let notes = project(&doc).notes;
-    let found = messages(&notes, "/boards/b1/nets/n3/classes");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("same name"), "{found:?}");
-    assert!(messages(&notes, "/boards/b1/nets/n2/classes").is_empty());
+    for net in ["n2", "n3"] {
+        assert!(messages(&notes, &format!("/boards/b1/nets/{net}/classes")).is_empty());
+    }
 }
 
 #[test]
@@ -208,25 +208,25 @@ fn a_class_kicad_cannot_hold_is_noted_with_its_nets() {
     let doc = document(value);
     let file = written(&doc);
     let settings = &file["net_settings"];
+    // The second class of the name gets a new one.
+    assert_eq!(settings["classes"][1]["name"], "Default_2");
     // A class without a name of its own goes by its ID.
     assert_eq!(
-        settings["classes"][1],
+        settings["classes"][2],
         json!({ "name": "y", "track_width": 0.4 })
     );
-    assert_eq!(settings["classes"].as_array().unwrap().len(), 2);
+    assert_eq!(settings["classes"].as_array().unwrap().len(), 3);
     assert_eq!(
         settings["netclass_assignments"],
-        json!({ "GND": ["Default"] })
+        json!({ "GND": ["Default"], "USB_N": ["Default_2"], "USB_P": ["Default_2"] })
     );
     let notes = project(&doc).notes;
     for path in [
-        "netclasses/usb",
+        "netclasses/usb/name",
         "netclasses/x",
         "netclasses/y/clearance",
         "netclasses/y/attributes",
         "netclasses/y/locked",
-        "nets/n2/classes",
-        "nets/n3/classes",
     ] {
         let path = format!("/boards/b1/{path}");
         assert_eq!(messages(&notes, &path).len(), 1, "{path}");

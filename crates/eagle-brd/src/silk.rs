@@ -289,6 +289,17 @@ pub(super) fn draw(
         }
         Ok(())
     };
+    let mut cutouts = 0usize;
+    let mut hatched = 0usize;
+    let mut count_hatch = |tag: &str, a: &Attrs| {
+        let copper = a
+            .get("layer")
+            .and_then(|v| v.parse::<u8>().ok())
+            .is_some_and(|v| (1..=16).contains(&v));
+        if tag == "polygon" && copper && a.get("pour").is_some_and(|v| v == "hatch") {
+            hatched = hatched.saturating_add(1);
+        }
+    };
     for (tag, a, v) in plain {
         // A Dimension circle that is a board cut-out is read with the outline.
         if tag == "circle"
@@ -297,6 +308,11 @@ pub(super) fn draw(
         {
             continue;
         }
+        if copper::cuts_out(tag, a) {
+            cutouts = cutouts.saturating_add(1);
+            continue;
+        }
+        count_hatch(tag, a);
         emit(tag, a, v, Point { x: 0.0, y: 0.0 }, 0.0, false, None, out)?;
     }
     for (index, el) in elements.iter().enumerate() {
@@ -326,11 +342,14 @@ pub(super) fn draw(
                 ) {
                     continue;
                 }
-                if tag != "text"
+                // Copper wires and filled shapes of a package are read with its pads, in
+                // `copper.rs`. Its texts and circles are read here.
+                if !matches!(tag.as_str(), "text" | "circle")
                     && a.get("layer")
                         .and_then(|s| s.parse::<u8>().ok())
                         .is_some_and(|n| n <= 16)
                 {
+                    count_hatch(tag, a);
                     continue;
                 }
                 let content = a.get("content").map(String::as_str).unwrap_or("");
@@ -401,6 +420,20 @@ pub(super) fn draw(
                 )?;
             }
         }
+    }
+    if hatched > 0 {
+        note(
+            &mut out.notes,
+            Severity::Warning,
+            format!("{hatched} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted"),
+        );
+    }
+    if cutouts > 0 {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
+        );
     }
     for (kind, n) in dropped {
         note(

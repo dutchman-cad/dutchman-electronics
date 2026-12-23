@@ -514,4 +514,3 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | {count} zone(s) saved without a fill are written without one; fill them in  the program that opens the result |
 | `crates/kicad-pcb/src/reader.rs` | {count} zone(s) of footprints are written as zones of the board; moving a footprint  does not move them |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept |
-| `crates/kicad-pcb/src/reader.rs` | Edge.Cuts drawings have more than one line width; the whole outline gets the one that most of them have |

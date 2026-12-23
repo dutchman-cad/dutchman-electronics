@@ -4,19 +4,13 @@ use board_model::{connectivity, InputFormat};
 use eagle_brd::Eagle;
 use std::path::Path;
 
-/// Public boards whose check stops at a work bound today, with the note it gives. The check
+/// Public boards whose check stops at a bound today, with the note it gives. The check
 /// says so rather than guess; making it cheap enough for them is its own change, and this
 /// list fails the test once either board is checked in full or its note changes.
-const OVER_BOUND: [(&str, &str); 2] = [
-    (
-        "RedBot",
-        "Copper connectivity was not checked: more than 20,000,000 contact work units",
-    ),
-    (
-        "Edge",
-        "Copper connectivity was not checked: more than 1,000,000 curve points",
-    ),
-];
+const OVER_BOUND: [(&str, &str); 1] = [(
+    "Edge",
+    "Copper connectivity was not checked: more than 1,000,000 curve points",
+)];
 
 fn audit(path: &Path, failures: &mut Vec<String>) {
     let bytes = std::fs::read(path).unwrap();

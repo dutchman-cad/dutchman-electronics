@@ -102,8 +102,9 @@ STROKE_PLACE_TOLERANCE = 0.002
 # by the middle of what its lines need, so the ink of the block can lie 0.0012 mm off on our
 # boards.
 TRUETYPE_PLACE_TOLERANCE = 0.003
-# The letters that stand on the baseline and reach the height of a capital.
-CAPITALS = frozenset('ABCDEFGHIKLMNOPRSTUVWXYZ0123456789 ')
+# The letters that stand on the baseline and reach the height of a capital. KiCad 10.0.9 draws a 4
+# higher than the others, by 1/21 of the text height.
+CAPITALS = frozenset('ABCDEFGHIKLMNOPRSTUVWXYZ012356789 ')
 # A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
 HOLE_TOUCH = 0.0005
 # The mask and paste layers we have KiCad plot, by its names.
@@ -1003,6 +1004,55 @@ def pads(board_id, board):
         for pad_id, pad in footprint['pads'].items():
             path = f'/boards/{board_id}/components/{component_id}/pads/{pad_id}'
             yield path, component, pad_id, pad
+
+
+# What a writer's note on renamed nets starts with, and one renaming in it. The names are JSON
+# strings, in the order of the note's paths.
+RENAMED = ('These nets had no name, or the name of another net, which would lose connections. '
+           'They have new names: ')
+QUOTED = r'"(?:[^"\\]|\\.)*"'
+RENAMING = re.compile(f'(a net with no name|{QUOTED}) is now ({QUOTED})(?:; |$)')
+
+
+def rename_nets(board_id, board, notes):
+    """Gives the nets of the document the new names that the writer's note states, and only
+    those. Returns the changes, as old and new names, and what is wrong with the note; a wrong
+    note changes nothing."""
+    stated = []
+    for note in notes:
+        message = note.get('message', '')
+        if not message.startswith(RENAMED):
+            continue
+        paths = note.get('paths', note.get('field_paths', []))
+        found, at = [], len(RENAMED)
+        while at < len(message) and (match := RENAMING.match(message, at)):
+            old = '' if match[1] == 'a net with no name' else json.loads(match[1])
+            found.append((old, json.loads(match[2])))
+            at = match.end()
+        if at != len(message) or len(found) != len(paths):
+            return [], [f'the note on new net names cannot be read: {message}']
+        stated += zip(paths, found)
+    nets = board.get('nets', {})
+    ids = {'/boards/{}/nets/{}/net_name'.format(*(part.replace('~', '~0').replace('/', '~1')
+                                                   for part in (board_id, net_id))): net_id
+           for net_id in nets}
+    names = [net['net_name'] for net in nets.values()]
+    new_names = [new for _, (_, new) in stated]
+    renamed = [ids.get(path) for path, _ in stated]
+    problems = []
+    for net_id, (path, (old, new)) in zip(renamed, stated):
+        if net_id is None or nets[net_id]['net_name'] != old:
+            problems.append(f'{path}: the note says it was named {old!r}')
+        elif old and not any(other not in renamed and net['net_name'] == old
+                             for other, net in nets.items()):
+            problems.append(f'{path}: renamed, but no other net keeps the name {old!r}')
+        if not new or new in names or new_names.count(new) > 1 or renamed.count(net_id) > 1:
+            problems.append(f'{path}: the new name {new!r} is not its own')
+    if problems:
+        return [], problems
+    for net_id, (_, (_, new)) in zip(renamed, stated):
+        nets[net_id]['net_name'] = new
+    return [change for _, change in stated], []
 
 
 def net_of(board, reference):
@@ -2976,9 +3026,10 @@ def compare_outline(board_id, board, saved, losses):
 
 # --- Parts ----------------------------------------------------------------------------------
 
-def compare_models(cell, path, label, part, lines, folder, notes):
+def compare_models(cell, path, source_path, label, part, lines, folder, notes):
     """A part's `model` lines against the models of the source part: each has its STEP file beside
-    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json."""
+    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json: those
+    of the document name the part as `source_path`, and those of the writer as `path`."""
     def noted(stage):
         return {p for note in notes.get(stage, [])
                 if note['code'] in ('target.feature_dropped', 'resource.unresolved')
@@ -2990,12 +3041,12 @@ def compare_models(cell, path, label, part, lines, folder, notes):
         kind = model['source'] if isinstance(model['source'], str) else next(iter(model['source']))
         what = f'{label}: 3D model {i + 1} ({kind})'
         if part.get('models_hidden'):
-            (cell.noted if path in adapter else cell.wrong).append(f'{what} is hidden')
-        elif f'{path}/models/{i}' in adapter:
+            (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is hidden')
+        elif f'{source_path}/models/{i}' in adapter:
             cell.noted.append(f'{what} is left out')
         elif kind != 'Embedded':
             # A body without a file has its note on the part.
-            (cell.noted if path in adapter else cell.wrong).append(f'{what} is left out')
+            (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is left out')
         else:
             if f'{path}/models/{document_index}' in writer:
                 cell.noted.append(f'{what} is not written')
@@ -3047,8 +3098,8 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
         number = re.fullmatch(r'component-([0-9]+)', component_id)
         parts = source['board'].get('components', []) if source else []
         if number and int(number[1]) < len(parts):
-            compare_models(cell, path, label, parts[int(number[1])], read['models'], folder,
-                           notes or {})
+            compare_models(cell, path, f'/components/{number[1]}', label,
+                           parts[int(number[1])], read['models'], folder, notes or {})
         no_part = component.get('attributes', {}).get('holds') == 'pads_of_no_part'
         if no_part and not read['no part']:
             cell.differ(losses, f'{path}/attributes',
@@ -3605,6 +3656,7 @@ def check_board(kicad, name, source, work):
     document = json.loads((source / f'{name}.neutral.json').read_text(encoding='utf-8'))
     notes = json.loads((source / f'{name}.notes.json').read_text(encoding='utf-8'))
     board_id, board = the_board(document)
+    _, misnamed = rename_nets(board_id, board, notes['kicad'])
     losses = Losses(notes['kicad'])
     original = source / f'{name}.source.json'
     original = json.loads(original.read_text(encoding='utf-8')) if original.exists() else None
@@ -3650,8 +3702,10 @@ def check_board(kicad, name, source, work):
     def nets():
         output = work / 'netlist.d356'
         kicad.make(output, 'pcb', 'export', 'ipcd356', '-o', str(output), str(pcb))
-        return compare_nets(neutral_points(board_id, board),
+        cell = compare_nets(neutral_points(board_id, board),
                             parse_ipcd356(output.read_text(encoding='utf-8')), losses)
+        cell.wrong += misnamed
+        return cell
 
     def stackup():
         folder = work / 'gerbers'
