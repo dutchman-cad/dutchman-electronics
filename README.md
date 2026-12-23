@@ -180,6 +180,14 @@ dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_pcb --not
 
 `--to` takes `kicad`, `tscircuit`, or `neutral`. The board you convert is never changed.
 
+Sometimes the board you give us already has a short: copper of two nets that touches, or copper
+without a net that joins two nets. We keep it as it is, and after converting we name it under
+`In the source file itself:`, with both nets, the layer, and a place, so that you can check it in
+the program you designed the board in. We also name two pads of one part that have the same number
+and different nets, which KiCad reports as a short. A net tie that you made on purpose is named
+too. These are warnings: `--strict` does not refuse them, because nothing is lost. What is compared
+and what is not is in [copper connectivity](docs/connectivity.md#shorts-that-the-source-has).
+
 A KiCad board keeps its net classes, its smallest allowed track width, hole, and clearance, and its
 text variables in a second file, the project file. When your board has any of these, we write
 that file too, beside the board and with the same name. The command above then prints:
