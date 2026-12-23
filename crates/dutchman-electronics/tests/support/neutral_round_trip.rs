@@ -476,7 +476,6 @@ fn net_names(node: &kicad_pcb::sexpr::Node, names: &mut BTreeSet<String>) {
     }
 }
 
-/// Removes the first item that matches.
 /// The circle that a pen of `width` leaves where it does not move.
 pub fn dot(center: Point, width: f64) -> Contour {
     Contour {
@@ -490,6 +489,7 @@ pub fn dot(center: Point, width: f64) -> Contour {
     }
 }
 
+/// Removes the first item that matches.
 fn take<T>(left: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> bool {
     match left.iter().position(matches) {
         Some(i) => {
