@@ -26,7 +26,7 @@
 //! or [`DesignRule::board_wide`] says that it was not read. We add no note here: the rules are
 //! handed over whole, and whoever converts them says what the target cannot hold.
 
-use board_model::{DesignRule, LeastClearance, RuleConstraint};
+use board_model::{DesignRule, LeastClearance, Note, RuleConstraint, RuleTarget, Severity};
 use std::collections::BTreeSet;
 
 use crate::board::Properties;
@@ -77,6 +77,7 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         name: text("NAME"),
         // Both scopes must be there and say so: a missing one is unknown, not every object.
         board_wide: scopes.len() == 2 && scopes.iter().all(|s| s == "All"),
+        target: target(&scopes),
         enabled: text("ENABLED") == "TRUE",
         // Altium's lowest number wins (`plane-polygon-connect`); here the highest does.
         priority: text("PRIORITY")
@@ -88,6 +89,27 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         constraint,
         fields: record.into_fields(),
     }
+}
+
+/// The net or net class of a first scope that is exactly `InNet('name')` or `InNetClass('name')`,
+/// beside a second scope of `All`. A scope joined with `And`, `Or`, or `Not` is neither.
+fn target(scopes: &[String]) -> Option<RuleTarget> {
+    let [first, second] = scopes else {
+        return None;
+    };
+    if second != "All" {
+        return None;
+    }
+    let name = |start: &str| {
+        first
+            .strip_prefix(start)?
+            .strip_suffix("')")
+            .filter(|name| !name.is_empty() && !name.contains('\''))
+            .map(str::to_string)
+    };
+    name("InNet('")
+        .map(RuleTarget::Net)
+        .or_else(|| name("InNetClass('").map(RuleTarget::NetClass))
 }
 
 /// A length of zero or more, when the field holds one.
@@ -339,6 +361,43 @@ mod tests {
         }
         let rule = parsed(&WIDTH.replace("=All|SCOPE2", "=InNet('GND')|SCOPE2"));
         assert_eq!(rule.scopes, ["InNet('GND')", "All"]);
+    }
+
+    #[test]
+    fn only_a_plain_net_or_class_scope_has_a_target() {
+        let of = |first: &str, second: &str| {
+            let text = WIDTH.replace(
+                "SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All",
+                &format!("SCOPE1EXPRESSION={first}|SCOPE2EXPRESSION={second}"),
+            );
+            parsed(&text).target
+        };
+        assert_eq!(
+            of("InNet('GND')", "All"),
+            Some(RuleTarget::Net("GND".into()))
+        );
+        assert_eq!(
+            of("InNetClass('A (1) B')", "All"),
+            Some(RuleTarget::NetClass("A (1) B".into()))
+        );
+        for scope in [
+            "All",
+            "InNet('')",
+            "InNet('A') Or InNet('B')",
+            "(InNet('A'))",
+            "Not InNet('A')",
+            "InNetClass('A') And OnLayer('Top Layer')",
+            "InComponent('U1')",
+            "InDifferentialPairClass('A')",
+            "InNet('A",
+            "InNet(",
+        ] {
+            assert_eq!(of(scope, "All"), None, "{scope}");
+        }
+        assert_eq!(of("All", "InNet('A')"), None);
+        assert_eq!(of("InNet('A')", "InNet('B')"), None);
+        let long = "InNet('A') Or ".repeat(100_000);
+        assert_eq!(of(&long, "All"), None);
     }
 
     #[test]

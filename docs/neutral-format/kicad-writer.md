@@ -116,7 +116,7 @@ what is left out.
 | The project's name or an attribute | Not there; a project file holds attributes | `/project/name`, `/project/attributes/NAME` |
 | An extension | Not there | `/extensions/NAME` |
 | An origin other than (0, 0), or a source transform other than the identity | Not there | `frame/origin`, `frame/source_transform` |
-| A design rule | Not there; a project file holds some | `rules/ID` |
+| A design rule | Not there; a project file holds some, and the [custom rules file](#rules-for-one-net-or-net-class) others | `rules/ID` |
 | A layer name that differs from KiCad's | KiCad's name | `layers/ID/name`, one note for the copper layers and one for the others, each listing the names |
 | A layer that the layer table does not get | Not there | `layers/ID`, one note that lists them |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
@@ -1138,6 +1138,9 @@ expression of another program, a length, or a differential pair keeps its note. 
 preferred and largest track width, a rule's priority, and rules that state different values for
 one minimum.
 
+A clearance or track width rule whose scope is one net or one net class goes to the custom rules
+file instead; see the next section.
+
 A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
 the source allows, so we leave it out with a note. A hole size rule gives
 `min_through_hole_diameter`; its largest size gets a note. A rule for the distance from copper
@@ -1239,6 +1242,45 @@ arcs in the outline of a custom pad where they are. Our minimum is then a little
 Text on a copper layer is not measured, because only KiCad has the shapes of its letters. Text that
 is closer to a hole or to the edge than everything else is still reported.
 
+### Rules for one net or net class
+
+A net class in the project file holds a clearance and a preferred track width. KiCad's PCB editor
+documentation says of the widths: "They are not minimum or maximum values." So a neutral rule with
+the one selector `net_class` or `net` and a `clearance` or `track_width` constraint goes into
+`<board>.kicad_dru`, in the form that [documentation](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#custom-design-rules)
+shows:
+
+```
+(rule "Width_POWER"
+ (condition "A.hasNetclass('POWER')")
+ (constraint track_width (min 0.2mm) (opt 0.3mm) (max 0.4mm)))
+```
+
+A net has the condition `A.NetName == 'name'`, and a clearance rule the constraint
+`(constraint clearance (min 0.4mm))`. The same page says: "Rules are evaluated in reverse order,
+meaning the last rule in the file is checked first." So we write the rules from the lowest
+priority to the highest.
+
+Seen in `kicad-cli pcb drc` of KiCad 10.0.9:
+
+- A custom rule's clearance takes the place of a net class's, also when it is smaller.
+- A custom rule with a `min` takes the place of the board's minimum track width or clearance,
+  also when it is smaller. The documentation says that no rule may override those minimums. A rule
+  with only `max` or `opt` left the minimum track width in force.
+- `A.NetName` matches a net name without regard to case. `hasNetclass` does not.
+- Brackets, a comma, a space, a slash, and a letter outside ASCII in a name match only that name.
+
+So these rules are left out, each with a note at its path:
+
+- One that asks for less than the rule for the whole board, which it would replace.
+- One that a rule for the whole board ranks as high as or above, or whose priority is unknown.
+- One for a class named `Default`, which KiCad gives every net; for a name with a quote, a
+  backslash, `*`, `?` (wildcards), or `${` (a text variable); and for a net whose name another net
+  has in other letters' case.
+- One ranked below a rule that is left out, for some of the same nets.
+
+The board's minimums in the project file do not change.
+
 ### Zones that are filled again
 
 A zone has settings of its own for the clearance to copper, but none for the distance from the
@@ -1287,8 +1329,8 @@ that are narrower throughout. A fill that another program saved may hold such co
 Each of these gets a `target.feature_dropped` note at its own path:
 
 - Every differential pair. The project file has no place for one: KiCad pairs nets by their names.
-- The attributes, source reference, and lock of a net class, and of a rule we write, and a rule's
-  name.
+- The attributes, source reference, and lock of a net class, and of a rule we write, and the name
+  of a board-wide rule.
 - The project's ID and name. The note on the ID also covers the IDs of classes and rules.
 
 These notes replace the board's general notes on the project, net classes, rules, and
