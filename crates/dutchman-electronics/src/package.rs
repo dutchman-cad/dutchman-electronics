@@ -985,6 +985,16 @@ fn read_design_board(
         };
         return kicad_pcb::read_for_design(&input.bytes, &variables).map_err(|e| e.to_string());
     }
+    // A design file also keeps a Gerber set's paste, drawings, and part data fields.
+    #[cfg(feature = "gerber")]
+    if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
+        return crate::gerber_set::read_with(
+            &input.path,
+            &input.bytes,
+            selection.entry,
+            &gerber::read_set_for_design,
+        );
+    }
     read_board(
         format,
         &input.path,

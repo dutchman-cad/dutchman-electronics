@@ -1,0 +1,28 @@
+%TF.FileFunction,Component,L1,Top*%
+%FSLAX46Y46*%
+%MOMM*%
+G01*
+%LPD*%
+%TA.AperFunction,ComponentMain*%
+%ADD10C,0.3*%
+%TD*%
+D10*
+%TO.C,R1*%
+%TO.CRot,0*%
+%TO.CFtp,R_0603*%
+%TO.CVal,10k*%
+%TO.CMfr,Acme*%
+%TO.CMPN,R-10K*%
+%TO.CMnt,SMD*%
+%TO.CPgN,0603*%
+%TO.CPgD,chip resistor*%
+%TO.CLbN,passives*%
+%TO.CLbD,our library*%
+%TO.CSup,Shop,123,Other,456*%
+X6000000Y5000000D03*
+%TD*%
+%TO.C,U1*%
+%TO.CRot,0*%
+X13500000Y5000000D03*
+%TD*%
+M02*

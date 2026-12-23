@@ -10,6 +10,7 @@ use board_model::{
 };
 
 use crate::component;
+use crate::design;
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
 use crate::lands;
@@ -236,7 +237,12 @@ fn names(list: &[String]) -> String {
 
 /// Reads one board's fab files. `entry` is the file the user gave (a job file or an X2
 /// Gerber), one of `files`.
-pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
+/// `design` adds what only a design file keeps (see [`crate::read_set_for_design`]).
+pub(crate) fn read_set(
+    entry: &str,
+    files: &[SetFile],
+    design: bool,
+) -> Result<ReadOutcome, ReadError> {
     let mut notes = Notes(Vec::new());
     let entry_file = files
         .iter()
@@ -340,6 +346,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
+    let mut extras: Vec<design::Extra<'_>> = Vec::new();
     for r in &read {
         match &r.kind {
             Kind::Layer(l) => {
@@ -376,6 +383,21 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 };
                 if let Role::Drill { plated } = role {
                     x2_drills.push((r.name.as_str(), plated, l.as_ref()));
+                    continue;
+                }
+                let kept = function.as_deref().filter(|_| design);
+                if let Some(meaning) = kept.and_then(design::meaning) {
+                    let negative = l
+                        .polarity
+                        .clone()
+                        .or_else(|| job_function(&r.name).and_then(|f| f.polarity.clone()))
+                        .is_some_and(|p| p.eq_ignore_ascii_case("negative"));
+                    extras.push(design::Extra {
+                        meaning,
+                        name: r.name.as_str(),
+                        file: l.as_ref(),
+                        negative,
+                    });
                     continue;
                 }
                 let Some(key) = role.key() else {
@@ -702,7 +724,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             );
             continue;
         }
-        let parts = component::read(name, *side, file, &mut tally);
+        let parts = component::read(name, *side, file, &mut tally, design);
         owners
             .entry(*layer)
             .or_default()
@@ -1133,7 +1155,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         .values()
         .map(|(_, n, _)| n.to_string())
         .chain(drills.iter().map(|(n, _)| n.to_string()))
+        .chain(extras.iter().map(|e| e.name.to_string()))
         .collect();
+    design::add(&mut board, &extras, board_area.as_ref(), &mut notes);
     notes.add(
         Severity::Info,
         format!("read the Gerber set: {}", names(&read_names)),
@@ -1229,7 +1253,7 @@ fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
 /// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
 /// area and there is none.
-fn areas_of(
+pub(crate) fn areas_of(
     objects: &[Object],
     want_image: bool,
     board_area: Option<&Area>,
