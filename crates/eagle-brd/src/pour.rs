@@ -1,6 +1,7 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
 use super::{copper::Attrs, *};
 use geo::buffer::{BufferStyle, LineJoin};
+use geo::Area as _;
 use geo::{
     BooleanOps, BoundingRect, Buffer, Coord, Intersects, Line, LineString, MultiPolygon, Polygon,
     Rect,
@@ -16,6 +17,8 @@ const OPERATIONS: usize = 40_000;
 /// The obstacle and anchor vertices all pours of a board may use together.
 const TOTAL_VERTICES: usize = 10 * VERTICES;
 const TOLERANCE: f64 = 0.001;
+/// Two fills that share no more than this, in mm², only touch.
+const SHARED: f64 = 1e-6;
 /// Points closer than this are one point: an arc's computed end and the saved vertex there.
 const SAME_POINT: f64 = 1e-6;
 type Area = MultiPolygon<f64>;
@@ -906,8 +909,139 @@ fn fill(
             fixed,
         });
     }
+    close_fills(&drawn, ids, &mut out.notes);
     zones(drawn, edge.unwrap_or(0.0), out);
     Ok(())
+}
+
+/// The distance of a point from a line segment.
+fn off(point: Coord<f64>, line: Line<f64>) -> f64 {
+    let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
+    let (px, py) = (point.x - line.start.x, point.y - line.start.y);
+    let length = dx * dx + dy * dy;
+    let along = if length > 0.0 {
+        ((px * dx + py * dy) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (px - along * dx).hypot(py - along * dy)
+}
+
+/// Whether two line segments come closer than `distance`.
+fn closer(a: Line<f64>, b: Line<f64>, distance: f64) -> bool {
+    a.intersects(&b)
+        || [
+            off(a.start, b),
+            off(a.end, b),
+            off(b.start, a),
+            off(b.end, a),
+        ]
+        .iter()
+        .any(|gap| *gap < distance)
+}
+
+/// Whether an edge of `other` comes closer than `distance` to an edge of one of the `pieces`.
+/// Each edge is compared only with those in the cells of the grid near it.
+fn near_edges(
+    pieces: &[Piece<'_>],
+    other: &Area,
+    distance: f64,
+    work: &Work,
+) -> Result<bool, ReadError> {
+    for polygon in &other.0 {
+        for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
+            for line in ring.lines() {
+                let reach = grown(line.bounding_rect(), distance);
+                for piece in pieces {
+                    work.spend(1)?;
+                    if !reach.intersects(&piece.bounds) {
+                        continue;
+                    }
+                    for key in piece.cells(reach) {
+                        let edges = piece.edges.get(&key).map_or(&[][..], Vec::as_slice);
+                        work.spend(edges.len().saturating_add(1))?;
+                        if edges.iter().any(|edge| closer(line, *edge, distance)) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Says which fills of two nets with one rank overlap, or come closer than the clearance that
+/// one of the two polygons states. Neither of the two gives way to the other in our fill.
+fn close_fills(drawn: &[Drawn], ids: &[u8], notes: &mut Vec<Note>) {
+    let work = Work(Cell::new(COMPARISONS));
+    let mut unchecked = 0usize;
+    for (i, a) in drawn.iter().enumerate() {
+        let Some(bounds) = a.fill.bounding_rect() else {
+            continue;
+        };
+        let mut pieces: Option<Vec<Piece<'_>>> = None;
+        for b in drawn.iter().skip(i.saturating_add(1)) {
+            // To a ten-thousandth of a millimeter, so that the note reads as the source does.
+            let distance = (a.isolate.max(b.isolate) * 1e4).round() / 1e4;
+            if a.layer != b.layer
+                || a.rank != b.rank
+                || a.net == b.net
+                || !b
+                    .fill
+                    .bounding_rect()
+                    .is_some_and(|r| grown(r, distance).intersects(&bounds))
+            {
+                continue;
+            }
+            let compared = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
+                // A fill lies within its pen, so only pens that meet can hold shared copper.
+                let outlines = a.pen.intersects(&b.pen);
+                let shared = outlines && a.fill.intersection(&b.fill).unsigned_area() > SHARED;
+                let close = shared || {
+                    let pieces = pieces
+                        .get_or_insert_with(|| a.fill.0.iter().filter_map(Piece::new).collect());
+                    near_edges(pieces, &b.fill, distance - TOLERANCE, &work)?
+                };
+                Ok((outlines, shared, close))
+            }));
+            let Ok(Ok((outlines, shared, close))) = compared else {
+                unchecked = unchecked.saturating_add(1);
+                continue;
+            };
+            if !close {
+                continue;
+            }
+            let found = if shared {
+                "their copper overlaps, which shorts them".to_string()
+            } else {
+                format!(
+                    "their copper comes closer than the {distance} mm clearance that the source file states"
+                )
+            };
+            let source = if outlines {
+                "and their outlines overlap in the source file"
+            } else {
+                "though their outlines do not overlap in the source file"
+            };
+            let id = ids.get(a.layer).copied().unwrap_or_default();
+            note(
+                notes,
+                Severity::Warning,
+                format!(
+                    "Polygon nets {} and {} on layer {id}: {found}. Both polygons have one rank, so neither gives way, {source}; check them",
+                    a.net, b.net
+                ),
+            );
+        }
+    }
+    if unchecked > 0 {
+        note(
+            notes,
+            Severity::Warning,
+            format!("{unchecked} pair(s) of polygons of one rank and different nets were not compared: whether their copper comes too close is unknown"),
+        );
+    }
 }
 
 /// The edge of the pen's area with sharp corners: a refill rounds them again with half the

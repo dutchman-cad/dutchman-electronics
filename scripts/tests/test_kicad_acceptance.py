@@ -556,6 +556,45 @@ class CompareTests(unittest.TestCase):
         # A board with no saved fill has nothing to compare.
         self.assertEqual(compare(filled(), filled((0, 10))), 'right')
 
+    def test_refill_probe(self):
+        def filled(width, net='GND'):
+            return check.parse_board(
+                f'(kicad_pcb (zone (net "{net}") (layer "F.Cu") (filled_polygon (layer "F.Cu") '
+                f'(pts (xy 0 0) (xy {width} 0) (xy {width} 10) (xy 0 10)))))')
+
+        def compare(again, finer):
+            return check.compare_refill(filled(10), again, lambda: finer).result()
+
+        # The copper that a refill loses is back with a finer width and arc: a note.
+        noted = compare(filled(9), filled(9.999))
+        self.assertEqual((noted['result'], noted['wrong']), ('noted', []))
+        self.assertIn('90.000 mm2 in 1 piece(s), saved 100.000', noted['noted'][0])
+        self.assertIn('minimum width', noted['noted'][0])
+        # Copper that stays lost, or a probe with copper to spare, has another cause.
+        self.assertEqual(compare(filled(9), filled(9.5))['result'], 'wrong')
+        self.assertEqual(compare(filled(9), filled(11))['result'], 'wrong')
+        # A whole fill that is gone, also from the probe.
+        self.assertEqual(compare(filled(9), check.parse_board('(kicad_pcb)'))['result'], 'wrong')
+        # A refill that adds copper is wrong, and no probe is asked.
+        def unasked():
+            self.fail('the probe was asked')
+        added = check.compare_refill(filled(10), filled(11), unasked).result()
+        self.assertEqual(added['result'], 'wrong')
+        # Nothing differs, so nothing is asked.
+        same = check.compare_refill(filled(10), filled(10), unasked).result()
+        self.assertEqual(same['result'], 'right')
+
+    def test_probe_files(self):
+        text = '(kicad_pcb (zone (connect_pads yes (clearance 0.2)) (min_thickness 0.254)))'
+        project = '{"board": {"design_settings": {"rules": {"min_clearance": 0.15}}}}'
+        board_text, finer = check.probe_files(text, project)
+        self.assertEqual(board_text, text.replace('0.254', '0.001'))
+        self.assertEqual(json.loads(finer)['board']['design_settings']['rules'],
+                         {'min_clearance': 0.15, 'max_error': 0.001})
+        _, alone = check.probe_files(text, None)
+        self.assertEqual(json.loads(alone)['board']['design_settings']['rules'],
+                         {'max_error': 0.001})
+
     def test_filled_copper(self):
         right = self.copper(self.PLATE, self.HALF)
         self.assertEqual((right['text'], right['compared']), ('right', 2))

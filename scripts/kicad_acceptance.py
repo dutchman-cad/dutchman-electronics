@@ -38,6 +38,9 @@ AREA_TOLERANCE = 0.001
 GRID = 0.000001
 # The share of a saved fill that filling again in KiCad may add or take away.
 REFILL_SHARE = 0.001
+# The minimum width of zones, and the largest distance of a chord from its arc, in millimeters,
+# with which we fill again to see why a saved fill lost copper. See `compare_refill`.
+PROBE = 0.001
 # The most edges of one layer and net whose union we work out, so that the check ends.
 MOST_FILL_EDGES = 200_000
 # One step of the netlist's coordinates, 0.0001 inch, in millimeters.
@@ -3334,14 +3337,35 @@ def union_of(outlines):
     return area, len({root(i) for i in range(len(parent))})
 
 
-def compare_refill(written, refilled):
-    """The copper of each net on each layer as we saved it, and as KiCad fills it again."""
-    groups = [{}, {}]
-    for group, board in zip(groups, (written, refilled)):
-        for fill in zone_fills(board):
-            group.setdefault((fill['layer'], fill['net']), []).append(fill['outline'])
-    saved, filled = groups
+def probe_files(board, project):
+    """The texts of a board file and its project file, changed so that filling again keeps
+    copper down to the width `PROBE` and follows round clearances that closely. All else stays."""
+    board = re.sub(r'\(min_thickness [0-9.eE+-]+\)', f'(min_thickness {PROBE})', board)
+    project = json.loads(project) if project else {'meta': {'version': 3}}
+    settings = project.setdefault('board', {}).setdefault('design_settings', {})
+    settings.setdefault('rules', {})['max_error'] = PROBE
+    return board, json.dumps(project, indent=2)
+
+
+def fills_by_net(board):
+    """The outlines of the saved zone fills, by layer and net name."""
+    groups = {}
+    for fill in zone_fills(board):
+        groups.setdefault((fill['layer'], fill['net']), []).append(fill['outline'])
+    return groups
+
+
+def compare_refill(written, refilled, probe=None):
+    """The copper of each net on each layer as we saved it, and as KiCad fills it again.
+
+    A difference is a note, not a fault, for one reason only: KiCad leaves out copper narrower
+    than a zone's minimum width, and cuts round clearances as chords. `probe` gives the board
+    filled again with both set to `PROBE`, and is asked only when something differs. The
+    difference then needs a fill that adds no copper, and a probe that has the saved area.
+    Connections are a column of their own, which this does not change."""
+    saved, filled = fills_by_net(written), fills_by_net(refilled)
     cell = Cell(len(saved))
+    probed = None
     for (layer, net), outlines in sorted(saved.items()):
         again = filled.get((layer, net), [])
         label = f'{net or "no net"} on {layer}'
@@ -3349,9 +3373,24 @@ def compare_refill(written, refilled):
             cell.wrong.append(f'{label}: not measured, too many edges')
             continue
         (area, pieces), (new_area, new_pieces) = union_of(outlines), union_of(again)
-        if abs(new_area - area) > REFILL_SHARE * area + AREA_TOLERANCE or new_pieces != pieces:
-            cell.wrong.append(f'{label}: {new_area:.3f} mm2 in {new_pieces} piece(s), saved '
-                              f'{area:.3f} mm2 in {pieces}')
+        allowed = REFILL_SHARE * area + AREA_TOLERANCE
+        if abs(new_area - area) <= allowed and new_pieces == pieces:
+            continue
+        text = (f'{label}: {new_area:.3f} mm2 in {new_pieces} piece(s), saved '
+                f'{area:.3f} mm2 in {pieces}')
+        # A fill that adds copper has another cause, and needs no probe to say so.
+        if probe is None or new_area > area + allowed:
+            cell.wrong.append(text)
+            continue
+        if probed is None:
+            probed = fills_by_net(probe())
+        fine = probed.get((layer, net), [])
+        if (sum(len(o.chords) for o in fine) <= MOST_FILL_EDGES
+                and abs(union_of(fine)[0] - area) <= allowed):
+            cell.noted.append(f'{text}; KiCad leaves out copper narrower than the minimum width, '
+                              f'and has the saved area with a width and arc error of {PROBE} mm')
+        else:
+            cell.wrong.append(text)
     return cell
 
 
@@ -3940,8 +3979,26 @@ def check_board(kicad, name, source, work):
     def parts():
         return compare_parts(board_id, board, kept, losses, original, source, notes)
 
+    def refill_finer():
+        folder = work / 'probe'
+        folder.mkdir()
+        beside = source / f'{name}.kicad_pro'
+        board_text, project = probe_files(
+            pcb.read_text(encoding='utf-8'),
+            beside.read_text(encoding='utf-8') if beside.exists() else None)
+        finer = folder / pcb.name
+        finer.write_text(board_text, encoding='utf-8')
+        (folder / beside.name).write_text(project, encoding='utf-8')
+        rules = source / f'{name}.kicad_dru'
+        if rules.exists():
+            shutil.copyfile(rules, folder / rules.name)
+        output = folder / 'drc.json'
+        kicad.make(output, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
+                   '--save-board', '-o', str(output), str(finer))
+        return parse_board(finer.read_text(encoding='utf-8'))
+
     def refill():
-        return compare_refill(written, kept)
+        return compare_refill(written, kept, refill_finer)
 
     def texts():
         wanted = neutral_texts(board_id, board, user_layers(kept, board))

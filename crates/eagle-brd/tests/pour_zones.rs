@@ -193,3 +193,46 @@ fn hatch_no_clearance_and_no_pen_stay_fixed_copper() {
     assert!(out.board.pours.is_empty());
     assert!(out.board.copper.is_empty());
 }
+
+/// Two squares of one rank: the second starts at `x`, so the gap between their pens is
+/// `x` - 10 - 0.2.
+fn neighbors(x: f64, rank: &str) -> ReadOutcome {
+    let first = square(0.0, r#"width="0.2" isolate="0.5" rank="1""#);
+    let second = square(x, &format!(r#"width="0.2" isolate="0.3" rank="{rank}""#));
+    board(&format!(
+        r#"<signal name="A">{first}</signal><signal name="B">{second}</signal>"#
+    ))
+}
+
+#[test]
+fn fills_of_two_nets_with_one_rank_that_come_too_close_are_noted() {
+    let count = |out: &ReadOutcome, words: &str| {
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains(words))
+            .count()
+    };
+    let close = "closer than the 0.5 mm clearance that the source file states";
+    // 0.4 mm apart: within the larger of the two isolations. The outlines do not overlap.
+    let out = neighbors(10.6, "1");
+    assert_eq!(count(&out, close), 1, "{:?}", out.notes);
+    assert_eq!(count(&out, "do not overlap in the source file"), 1);
+    assert_eq!(count(&out, "Polygon nets A and B on layer 1"), 1);
+    assert_eq!(count(&out, "shorts"), 0);
+    // Outlines that overlap give copper of two nets in one place.
+    let out = neighbors(9.0, "1");
+    assert_eq!(count(&out, "their copper overlaps, which shorts them"), 1);
+    assert_eq!(
+        count(&out, "and their outlines overlap in the source file"),
+        1
+    );
+    // Far enough, or with ranks that say which gives way, there is nothing to say.
+    for out in [neighbors(10.8, "1"), neighbors(10.6, "2")] {
+        assert_eq!(
+            count(&out, "one rank, so neither gives way"),
+            0,
+            "{:?}",
+            out.notes
+        );
+    }
+}
