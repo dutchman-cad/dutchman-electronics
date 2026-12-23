@@ -2504,9 +2504,13 @@ def compare_paste(source, elements, notes):
     wanted = []
     for paste in (p for p in source if p['shape'] is not None):
         # A pad whose copper lies in pieces may have one element for each of them. They come first,
-        # so that the piece in its middle is not taken for the whole pad.
+        # so that the piece in its middle is not taken for the whole pad. When one element has the
+        # whole shape, nothing else is a piece of it: what else lies inside is other paste.
         if (isinstance(paste['shape'], list) and paste['known']
-                and not notes.left_out(paste['key'], '/paste')):
+                and not notes.left_out(paste['key'], '/paste')
+                and not any(e['layer'] == paste['layer']
+                            and math.dist(center(e['shape']), center(paste['shape'])) <= TOLERANCE
+                            and same_shape(paste['shape'], e['shape']) for e in written)):
             x0, y0, x1, y1 = bounds(paste['shape'])
             pieces = []
             for e in written:

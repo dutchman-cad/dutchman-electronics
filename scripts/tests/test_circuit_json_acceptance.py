@@ -1144,6 +1144,27 @@ class PasteTests(unittest.TestCase):
         self.assertEqual((found['result'], found['compared']), ('right', 5), found)
         self.assertEqual(self.paste(board, elements + drawn[:1])['result'], 'wrong')
 
+    def test_other_paste_inside_a_whole_element_is_no_piece_of_it(self):
+        board, elements, _ = self.fixture()
+        layers = board['board']['layers']
+        layers.append({**layers[0], 'kind': 'Paste', 'side': 'Top'})
+        layer = len(layers) - 1
+        square = [{'x': 50, 'y': 0}, {'x': 52, 'y': 0}, {'x': 52, 'y': 1}, {'x': 50, 'y': 1}]
+        edges = [{'Line': {'from': a, 'to': b}} for a, b in zip(square, square[1:] + square[:1])]
+        area = {'Area': {'contour': {'segments': edges}, 'holes': [], 'layer': layer,
+                         'owner': None}}
+        thin = {'Line': {'from': {'x': 50, 'y': 0}, 'to': {'x': 52, 'y': 0}, 'width': 0.001,
+                         'layer': layer, 'owner': None}}
+        rect = {**elements[-1], 'shape': 'rect', 'x': 51, 'y': 0.5, 'width': 2, 'height': 1}
+        pill = {**elements[-1], 'shape': 'rotated_pill', 'x': 51, 'y': 0, 'width': 2.001,
+                'height': 0.001, 'ccw_rotation': 0}
+        # A drawing with its outline drawn over it, and one area given twice.
+        for graphics, drawn in (([area, thin], [rect, pill]), ([area, area], [rect, rect])):
+            board['board']['graphics'] = graphics
+            found = self.paste(board, elements + drawn)
+            self.assertEqual((found['result'], found['compared']), ('right', 5), found)
+            self.assertEqual(self.paste(board, elements + drawn[:1])['result'], 'wrong')
+
     def test_missing_paste_needs_its_own_note(self):
         board, elements, first = self.fixture()
         path = f'/boards/board/components/loose-pad-{first + 1}/pads/pad-{first + 1}'
