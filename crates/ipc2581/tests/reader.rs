@@ -1509,3 +1509,24 @@ fn an_outline_line_of_no_length_is_passed_over() {
     let without = Ipc2581.read(source.as_bytes()).unwrap().board;
     assert_eq!(with.outline, without.outline);
 }
+
+/// A filled area on a solder mask layer is a drawing there, not copper on a layer that has none.
+#[test]
+fn a_filled_area_on_a_mask_layer_is_a_drawing() {
+    let source = include_str!("boards/k10-one-zone.xml");
+    let xml = source.replace(
+        "<LayerFeature layerRef=\"F.Cu\">",
+        "<LayerFeature layerRef=\"F.Mask\">",
+    );
+    assert_ne!(xml, source);
+    let board = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    let mask = board
+        .layers
+        .iter()
+        .position(|l| l.name == "F.Mask")
+        .unwrap();
+    assert!(!board.copper.iter().any(|item| matches!(item,
+        CopperItem::Region { layer, .. } if *layer == mask)));
+    assert!(board.graphics.iter().any(|g| matches!(g,
+        board_model::Graphic::Area { layer, .. } if *layer == mask)));
+}

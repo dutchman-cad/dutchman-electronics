@@ -679,13 +679,29 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     .ok_or_else(|| bad("pour cutout outside copper"))?;
                                 piece.1.push(hole);
                             }
+                            let index = layer.ok_or_else(|| bad("region layer"))?;
+                            // A filled area on a mask or another drawing layer is a drawing.
+                            let copper = out
+                                .board
+                                .layers
+                                .get(index)
+                                .is_some_and(|l| l.kind == LayerKind::Copper);
                             for (contour, holes) in pieces {
-                                out.board.copper.push(CopperItem::Region {
-                                    layer: layer.ok_or_else(|| bad("region layer"))?,
-                                    contour,
-                                    holes,
-                                    net: names.copy_some(net.as_ref())?,
-                                });
+                                if copper {
+                                    out.board.copper.push(CopperItem::Region {
+                                        layer: index,
+                                        contour,
+                                        holes,
+                                        net: names.copy_some(net.as_ref())?,
+                                    });
+                                } else {
+                                    out.board.graphics.push(Graphic::Area {
+                                        layer: index,
+                                        contour,
+                                        holes,
+                                        owner: names.copy_some(owner.as_ref())?,
+                                    });
+                                }
                             }
                         }
                         contours.clear();
