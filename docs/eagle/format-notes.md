@@ -281,6 +281,10 @@ Artemis, and Edge save 25mil (0.635 mm). We interpret drills at or below it
 as covered, larger drills as open. This is a saved-rule interpretation,
 not an independently measured manufactured opening.
 
+No board we read saves a `cap` or `style` on a wire, and no source we may use
+lists their values. We draw every wire solid with round ends, and a counted
+Warning says how many saved one of the two.
+
 A via with `alwaysstop="yes"` is open at any drill: our own Fusion boards save
 that switch on their vias next to a 32mil `mlViaStopLimit`, which alone would
 cover them. This reads the saved switch as `stop="no"` is read on a pad; no

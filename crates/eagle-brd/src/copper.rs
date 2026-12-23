@@ -24,6 +24,31 @@ pub(super) struct Saved {
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
 }
+/// Styles of the shapes we draw that the model has no place for, counted by what was lost.
+pub(super) type Unkept = BTreeMap<&'static str, usize>;
+/// Counts what a drawn shape loses. A hatched polygon on copper has its own notes.
+pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
+    let mut lost = |what| {
+        let count: &mut usize = unkept.entry(what).or_default();
+        *count = count.saturating_add(1);
+    };
+    if tag == "wire" {
+        // No source we may use lists the values of these two, so any that is saved counts.
+        if a.contains_key("cap") {
+            lost("line(s) with a saved end style (cap) drawn with round ends: the end style was omitted");
+        }
+        if a.contains_key("style") {
+            lost("line(s) with a saved line style drawn solid: the line style was omitted");
+        }
+    }
+    let copper = a
+        .get("layer")
+        .and_then(|v| v.parse::<u8>().ok())
+        .is_some_and(|v| (1..=16).contains(&v));
+    if tag == "polygon" && !copper && a.get("pour").is_some_and(|v| v == "hatch") {
+        lost("hatched drawing polygon(s) drawn solid: their hatch was omitted");
+    }
+}
 fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
     a.get(k)
         .map(String::as_str)
@@ -405,6 +430,7 @@ impl Saved {
             .iter()
             .map(|p| p.as_ref().map(|(index, _)| *index))
             .collect();
+        let mut unkept = Unkept::new();
         super::silk::draw(
             &self.plain,
             &self.packages,
@@ -412,6 +438,7 @@ impl Saved {
             &owners,
             &self.attributes,
             legend_ids,
+            &mut unkept,
             out,
         )?;
         let mut omitted = BTreeMap::<String, usize>::new();
@@ -477,6 +504,7 @@ impl Saved {
                     }
                 }
             };
+            count_unkept("wire", &a, &mut unkept);
             out.board.copper.push(item);
         }
         if unreadable > 0 {
@@ -704,7 +732,10 @@ impl Saved {
                     let result =
                         package_graphic(tag, a, vertices, ids, origin, angle, mirror, &owner);
                     match result {
-                        Ok(g) => out.board.graphics.extend(g),
+                        Ok(g) => {
+                            count_unkept(tag, a, &mut unkept);
+                            out.board.graphics.extend(g);
+                        }
                         Err(why) => {
                             *dropped
                                 .entry(format!("package {tag}s omitted {why}"))
@@ -980,6 +1011,9 @@ impl Saved {
                     out.board.copper.push(item);
                 }
             }
+        }
+        for (what, count) in unkept {
+            note(&mut out.notes, Severity::Warning, format!("{count} {what}"));
         }
         for (what, count) in dropped {
             note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));

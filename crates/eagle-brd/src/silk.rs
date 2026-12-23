@@ -240,6 +240,7 @@ fn draw_one(
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     plain: &[Shape],
     packages: &BTreeMap<(String, String), Vec<Shape>>,
@@ -247,6 +248,7 @@ pub(super) fn draw(
     owners: &[Option<usize>],
     attributes: &BTreeMap<usize, Vec<Attrs>>,
     ids: &[u8],
+    unkept: &mut copper::Unkept,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     let mut dropped = BTreeMap::<String, usize>::new();
@@ -273,6 +275,8 @@ pub(super) fn draw(
                     a.get("layer").map(String::as_str).unwrap_or("invalid")
                 ))
                 .or_default() += 1;
+        } else {
+            copper::count_unkept(tag, a, unkept);
         }
         mask_work = out
             .board
