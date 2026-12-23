@@ -92,6 +92,9 @@ report and the `--notes` file, not into the converted board.
 - On an inner layer, the ring of a via or drilled pad counts only where a track of its net joins
   it, or where the file states a shape for that layer: a design program may leave out a ring that
   nothing joins. The hole itself always counts. So a short of such a ring can be missed.
+- Where pads of one part, or pads and a copper drawing of one part, join two nets, the note says so in
+  milder words, since net ties, solder jumpers, and antennas do this by design. We can't tell from the
+  file whether it is meant.
 - Work is bounded. When the bound is reached, a note says that the check is not complete.
 
 ## JSON

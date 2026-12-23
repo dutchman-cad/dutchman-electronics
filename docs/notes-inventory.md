@@ -268,6 +268,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 |---|---|
 | `crates/board-model/src/source_shorts.rs` | Nets {a} and {b} touch on {layer} at ({x}, {y}) mm{and at {n} more places} in  the source file itself; kept as it is. Please check this place before making the board |
 | `crates/board-model/src/source_shorts.rs` | Copper without a net joins nets {a} and {b} on {layer} at ({x}, {y}) mm{and at {n}  more places} in the source file itself; kept as it is. Please check this place before making the board |
+| `crates/board-model/src/source_shorts.rs` | The source file joins nets {a} and {b} within one part on {layer} at ({x}, {y}) mm{and at {n} more places}, as net ties, solder jumpers, and antennas do by design; kept as it is |
 | `crates/board-model/src/source_shorts.rs` | {rest} more pair(s) of nets touch or are joined in the source file itself and are  not named here |
 | `crates/board-model/src/source_shorts.rs` | Part {designator} has {count} pads numbered {number} on different nets ({nets}) in  the source file; KiCad reports them as a short |
 | `crates/board-model/src/source_shorts.rs` | {rest} more pad number(s) are on different nets within one part in the source file  and are not named here |

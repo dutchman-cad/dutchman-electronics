@@ -160,6 +160,46 @@ fn a_drawing_without_a_net_joins_two_nets() {
 }
 
 #[test]
+fn nets_joined_within_one_part_get_milder_words() {
+    let of = |name: Option<&str>| {
+        let mut line = drawing((0.0, 0.0), (3.0, 0.0));
+        if let Graphic::Line { owner, .. } = &mut line {
+            *owner = name.map(str::to_string);
+        }
+        line
+    };
+    // A net tie: two pads of J1 and its own copper drawing between them, with a track that
+    // reaches both the first pad and the drawing.
+    let mut tie = board(vec![
+        pad("A", 0.0, "1"),
+        pad("B", 3.0, "2"),
+        track(0, "A", (-2.0, 0.0), (0.6, 0.0)),
+    ]);
+    tie.graphics = vec![of(Some("J1"))];
+    let notes = said(&tie);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("The source file joins nets A and B within one part on F.Cu at ("));
+    assert!(notes[0].ends_with("solder jumpers, and antennas do by design; kept as it is"));
+    // Two pads of one part that overlap.
+    let notes = said(&board(vec![pad("A", 0.0, "1"), pad("B", 0.5, "2")]));
+    assert!(notes[0].starts_with("The source file joins nets A and B within one part"));
+    // A drawing of another part, and one of no part, are no net tie.
+    for owner in [Some("J2"), None] {
+        tie.graphics = vec![of(owner)];
+        let notes = said(&tie);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("Copper without a net joins nets A and B on F.Cu"));
+    }
+    // A pair that also touches elsewhere needs a look.
+    tie.graphics = vec![of(Some("J1"))];
+    tie.copper.push(track(0, "A", (9.0, 0.0), (11.0, 0.0)));
+    tie.copper.push(track(0, "B", (10.0, -1.0), (10.0, 1.0)));
+    let notes = said(&tie);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("Nets A and B touch on F.Cu at (10.000, 0.000) mm and at 1 more"));
+}
+
+#[test]
 fn a_drawing_on_one_net_is_not_a_short() {
     let mut one = board(vec![
         pad("A", 0.0, "1"),

@@ -64,8 +64,8 @@ fn check_within(board: &Board, filled: Filled, y_down: bool, max_work: usize) ->
         most: max_work,
     };
     let mut copper = Copper::new(board, filled);
-    let complete =
-        copper.collect().is_ok() && compare(copper.layers, &mut pairs, &mut work).is_ok();
+    let complete = copper.collect().is_ok()
+        && compare(copper.layers, &copper.owners, &mut pairs, &mut work).is_ok();
     let mut notes = pair_notes(board, &pairs, y_down);
     notes.extend(pad_notes(board));
     if !complete || copper.unreadable {
@@ -305,7 +305,10 @@ struct Copper<'a> {
     layers: BTreeMap<usize, Vec<Piece<'a>>>,
     pieces: usize,
     vertices: usize,
-    nodes: usize,
+    /// The part that each node belongs to. Nodes count from 1.
+    owners: Vec<Option<&'a str>>,
+    /// The part of the item being read.
+    owner: Option<&'a str>,
     /// Some copper has a shape that cannot be compared.
     unreadable: bool,
 }
@@ -329,7 +332,8 @@ impl<'a> Copper<'a> {
             layers: BTreeMap::new(),
             pieces: 0,
             vertices: 0,
-            nodes: 0,
+            owners: Vec::new(),
+            owner: None,
             unreadable: false,
         }
     }
@@ -393,8 +397,8 @@ impl<'a> Copper<'a> {
     }
 
     fn node(&mut self) -> usize {
-        self.nodes = self.nodes.saturating_add(1);
-        self.nodes
+        self.owners.push(self.owner);
+        self.owners.len()
     }
 
     /// The chords of a chain of segments. Arcs are cut finely enough to stay within
@@ -478,9 +482,21 @@ impl<'a> Copper<'a> {
     fn collect(&mut self) -> Result<(), Full> {
         let board = self.board;
         for item in &board.copper {
+            self.owner = match item {
+                CopperItem::Pad { owner, .. } | CopperItem::PolygonPad { owner, .. } => {
+                    owner.as_deref()
+                }
+                _ => None,
+            };
             self.item(item)?;
         }
         for graphic in &board.graphics {
+            self.owner = match graphic {
+                Graphic::Path { owner, .. }
+                | Graphic::Area { owner, .. }
+                | Graphic::Line { owner, .. }
+                | Graphic::Arc { owner, .. } => owner.as_deref(),
+            };
             self.graphic(graphic)?;
         }
         Ok(())
@@ -787,6 +803,8 @@ fn pad_land(form: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Option<Shap
 
 /// Where two nets short.
 struct Short {
+    /// Every place lies within one part, as in a net tie, a solder jumper, or an antenna.
+    in_part: bool,
     /// The copper of the two touches; else only copper without a net joins them.
     direct: bool,
     layer: usize,
@@ -800,13 +818,14 @@ type Pairs<'a> = BTreeMap<(&'a str, &'a str), Short>;
 fn record<'a>(
     pairs: &mut Pairs<'a>,
     (a, b): (&'a str, &'a str),
-    direct: bool,
+    (direct, in_part): (bool, bool),
     layer: usize,
     at: Coord<f64>,
     place: (usize, usize),
 ) {
     let key = if a <= b { (a, b) } else { (b, a) };
     let short = pairs.entry(key).or_insert_with(|| Short {
+        in_part: true,
         direct,
         layer,
         at,
@@ -816,6 +835,7 @@ fn record<'a>(
     if direct && !short.direct {
         (short.direct, short.layer, short.at) = (true, layer, at);
     }
+    short.in_part &= in_part;
     short.places.insert(place);
 }
 
@@ -832,12 +852,19 @@ impl RTreeObject for Placed {
 
 fn compare<'a>(
     layers: BTreeMap<usize, Vec<Piece<'a>>>,
+    owners: &[Option<&str>],
     pairs: &mut Pairs<'a>,
     work: &mut Work,
 ) -> Result<(), Full> {
     // Which pieces of copper without a net touch each other, and which nets each of them meets.
     let mut joined = BTreeMap::new();
-    let mut met: Vec<(usize, &str, usize, Coord<f64>)> = Vec::new();
+    let mut met: Vec<(usize, &str, usize, Coord<f64>, bool)> = Vec::new();
+    // Copper without a net that touches such copper of another part, or of none.
+    let mut mixed: Vec<usize> = Vec::new();
+    let same_part = |a: usize, b: usize| {
+        let part = |node: usize| owners.get(node.saturating_sub(1)).copied().flatten();
+        part(a).is_some_and(|name| !name.is_empty() && part(b) == Some(name))
+    };
     let mut full = false;
     for (layer, mut pieces) in layers {
         if joined_rings(&mut pieces, work).is_err() {
@@ -867,15 +894,21 @@ fn compare<'a>(
                     let Some(at) = piece.shape.contact(&other.shape, work)? else {
                         continue;
                     };
+                    let within = same_part(piece.node, other.node);
                     match (other.net, piece.net) {
                         (Some(a), Some(b)) => {
                             let (first, second) = (piece.node, other.node);
                             let place = (first.min(second), first.max(second));
-                            record(pairs, (a, b), true, layer, at, place);
+                            record(pairs, (a, b), (true, within), layer, at, place);
                         }
-                        (Some(net), None) => met.push((piece.node, net, layer, at)),
-                        (None, Some(net)) => met.push((other.node, net, layer, at)),
-                        (None, None) => join(&mut joined, piece.node, other.node),
+                        (Some(net), None) => met.push((piece.node, net, layer, at, within)),
+                        (None, Some(net)) => met.push((other.node, net, layer, at, within)),
+                        (None, None) => {
+                            if !within {
+                                mixed.push(piece.node);
+                            }
+                            join(&mut joined, piece.node, other.node);
+                        }
                     }
                 }
                 tree.insert(Placed {
@@ -891,20 +924,28 @@ fn compare<'a>(
         }
     }
     // What was found counts, also when the rest was not compared.
-    let mut groups: BTreeMap<usize, BTreeMap<&str, (usize, Coord<f64>)>> = BTreeMap::new();
-    for (node, net, layer, at) in met {
-        groups
+    let mut groups: BTreeMap<usize, BTreeMap<&str, (usize, Coord<f64>, bool)>> = BTreeMap::new();
+    for (node, net, layer, at, within) in met {
+        let meets = groups
             .entry(root(&mut joined, node))
             .or_default()
             .entry(net)
-            .or_insert((layer, at));
+            .or_insert((layer, at, within));
+        // A track that ends on a pad of the part may reach its drawing too.
+        meets.2 |= within;
     }
+    let mixed: BTreeSet<usize> = mixed
+        .into_iter()
+        .map(|node| root(&mut joined, node))
+        .collect();
     for (&group, nets) in &groups {
-        for (i, (&first, _)) in nets.iter().enumerate() {
-            for (&second, &(layer, at)) in nets.iter().skip(i.saturating_add(1)) {
+        for (i, (&first, &(_, _, one))) in nets.iter().enumerate() {
+            for (&second, &(layer, at, two)) in nets.iter().skip(i.saturating_add(1)) {
                 work.spend()?;
                 // Nodes count from 1, so 0 marks a place of this kind.
-                record(pairs, (first, second), false, layer, at, (0, group));
+                let within = one && two && !mixed.contains(&group);
+                let kind = (false, within);
+                record(pairs, (first, second), kind, layer, at, (0, group));
             }
         }
     }
@@ -978,9 +1019,16 @@ fn pair_notes(board: &Board, pairs: &Pairs<'_>, y_down: bool) -> Vec<Note> {
                 1 => (" and at 1 more place".into(), "these places"),
                 n => (format!(" and at {n} more places"), "these places"),
             };
+            let place = format!("on {layer} at ({x:.3}, {y:.3}) mm{more}");
+            if short.in_part {
+                return warning(format!(
+                    "The source file joins nets {a} and {b} within one part {place}, as net \
+                     ties, solder jumpers, and antennas do by design; kept as it is"
+                ));
+            }
             warning(format!(
-                "{what} on {layer} at ({x:.3}, {y:.3}) mm{more} in the source file itself; kept \
-                 as it is. Please check {these} before making the board"
+                "{what} {place} in the source file itself; kept as it is. Please check {these} \
+                 before making the board"
             ))
         })
         .collect();
