@@ -321,6 +321,21 @@ fn an_existing_output_is_never_replaced_without_overwrite() {
 }
 
 #[test]
+fn no_writer_and_no_report_replaces_the_input() {
+    let scratch = Scratch::new("input");
+    let bytes = std::fs::read(example("valid/minimal.json")).unwrap();
+    let input = scratch.write("in.json", &bytes);
+    for args in [
+        &["write-tscircuit", "--overwrite", "--out"][..],
+        &["check", "--overwrite", "--report"],
+    ] {
+        let out = run_path(args, &[&input, &input]);
+        assert_eq!(code(&out), 2, "{args:?}");
+        assert_eq!(std::fs::read(&input).unwrap(), bytes, "{args:?}");
+    }
+}
+
+#[test]
 fn the_input_limit_is_a_budget_refusal() {
     let input = example("valid/two-layer-board.json");
     let out = run_path(&["check", "--json", "--max-input-bytes", "100"], &[&input]);

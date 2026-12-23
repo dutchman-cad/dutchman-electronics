@@ -170,12 +170,31 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
             return Err(usage("--out and --project need different file names"));
         }
     }
+    // `decode` may rewrite a document in place; nothing else may take the input's place.
+    if let Some(input) = o.input.as_deref().filter(|input| *input != "-") {
+        let out = o.out.as_deref().filter(|_| o.command != "decode");
+        for path in [out, o.project.as_deref(), o.report.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if same_file(input, path) {
+                return Err(usage(format!(
+                    "{path} is the input; choose another file to write"
+                )));
+            }
+        }
+    }
     if o.json && stdout_artifact && o.command != "check" {
         return Err(usage(
             "--json and an artifact on standard output conflict; use --out FILE or --report FILE",
         ));
     }
     Ok(o)
+}
+
+/// Whether both paths lead to one file that is there.
+fn same_file(a: &str, b: &str) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn status_of(refusal: &Refusal) -> Status {
