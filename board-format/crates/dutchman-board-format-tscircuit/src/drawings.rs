@@ -31,6 +31,8 @@ const NO_INK: &str =
 const HOLES: &str = "Circuit JSON cannot hold a drawn area with holes, so it is left out";
 const NO_CURVE: &str = "Circuit JSON cannot hold the curves of this drawing, so it is left out";
 const NO_FILL: &str = "This is a filled shape with no outline, which Circuit JSON cannot hold here, so it is left out";
+pub(super) const UNKNOWN_FILL: &str = "The source does not say whether this area is filled, and \
+    the file holds it as not filled";
 const CROSSING: &str =
     "The source says which parts inside this drawing are filled where its lines \
     cross, and Circuit JSON cannot say that, so the file holds its lines alone";
@@ -310,6 +312,10 @@ pub(super) fn graphic(
     }
     for field in &lost.fields {
         loss(sink.notes, &format!("{path}/{field}"));
+    }
+    // The outline of a courtyard says nothing about a fill.
+    if area && !courtyard && g.filled.is_none() {
+        counted.add(sheet.layer, UNKNOWN_FILL, &format!("{path}/filled"));
     }
     if let GraphicGeometry::Area { region } = &g.geometry {
         let inside = courtyard || ink.filled;

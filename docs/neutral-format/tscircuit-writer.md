@@ -755,6 +755,10 @@ has no pen width, a `pcb_note_text` has no turn, and a `pcb_fabrication_note_tex
 A `pcb_note_*` element holds the name of its mechanical layer in `name`; the definitions do not say what
 `name` means.
 
+An area with a stroke that does not say whether it is filled is written as not filled, with a note at its
+`filled`, on these layers and on copper. The outline of a courtyard says nothing about a fill, so it needs
+no note.
+
 An outline that crosses itself needs a fill rule to say what lies inside it, and no element has one. A
 board outline, a courtyard area, or a filled fabrication or mechanical area with such a rule is written as
 its lines, with a note at its `fill_rule`. A paste area with one is left out, as a copper area is.

@@ -308,3 +308,27 @@ fn a_dashed_path_with_an_arc_says_that_the_arc_is_solid() {
         assert_eq!(noted(&notes, style), lost, "{notes:?}");
     }
 }
+
+#[test]
+fn an_area_that_does_not_say_whether_it_is_filled_has_a_note() {
+    let corners = [(-14.0, 3.0), (-10.0, 3.0), (-12.0, 6.0)];
+    for layer in ["fab", "mech", "top"] {
+        for shape in [&RECT[..], &corners[..]] {
+            for filled in [Value::Null, json!(false)] {
+                let (_, notes) = written(|board| {
+                    let mut drawing = area(layer, shape);
+                    drawing["stroke"] = json!({"width":0.1});
+                    if !filled.is_null() {
+                        drawing["filled"] = filled.clone();
+                    }
+                    board["graphics"]["g"] = drawing;
+                });
+                assert_eq!(
+                    noted(&notes, "/boards/b/graphics/g/filled"),
+                    filled.is_null(),
+                    "{layer} {filled}: {notes:?}"
+                );
+            }
+        }
+    }
+}
