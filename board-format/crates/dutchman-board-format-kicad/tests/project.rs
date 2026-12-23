@@ -339,7 +339,6 @@ fn only_what_is_left_out_or_changed_has_a_note() {
     assert_eq!(
         paths(&notes),
         [
-            "/project/id",
             "/project/name",
             "/boards/b1/rules/expression",
             "/boards/b1/rules/pair",
@@ -349,6 +348,21 @@ fn only_what_is_left_out_or_changed_has_a_note() {
     for note in &notes {
         assert_eq!(note.code, "target.feature_dropped");
         Registry::core().check_note(note).unwrap();
+    }
+}
+
+/// A minimum that a KiCad project stated is named after its setting, and that setting has it.
+#[test]
+fn a_rule_named_after_kicads_setting_loses_no_name() {
+    for (name, noted) in [("min_clearance", 0), ("Clearance around power", 1)] {
+        let mut value = example();
+        value["boards"]["b1"]["rules"] = json!({
+            "r": { "name": name, "scope": [{ "type": "all" }],
+                "constraint": { "type": "clearance", "min": 0.2 } }
+        });
+        let encoded = project(&document(value));
+        let found = messages(&encoded.notes, "/boards/b1/rules/r/name");
+        assert_eq!(found.len(), noted, "{name}");
     }
 }
 

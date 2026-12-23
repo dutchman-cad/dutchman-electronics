@@ -957,6 +957,12 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     write_board(document, budget, strict, false).map(|(encoded, _, _)| encoded)
 }
 
+/// Whether the KiCad board of `document` keeps the shared setting that this note of the document
+/// calls applied to each pad. A caller leaves such a note out of the report of that board.
+pub fn keeps_shared_setting(document: &Document, note: &Note) -> bool {
+    pad_shapes::keeps_the_rule(document, note)
+}
+
 /// The board of [`encode`] with its parts' 3D models, and the STEP files it links. The caller
 /// writes each file at its path, which starts at the folder of the board.
 pub fn encode_with_models(
@@ -1172,7 +1178,7 @@ fn write_board(
         losses::write_finish(&mut output, &finish);
     }
     losses::write_marks(board, &mut output, &mut notes, &format!("/boards/{id}"));
-    mask_settings::write_board_margin(&mut output, layers.mask_margin());
+    mask_settings::write_board_margin(&mut output, layers.mask_margin(), layers.paste_rule());
     if let Some(title) = losses::title_block(board) {
         // Where our boards have it: before the layer table.
         if let Some(at) = output.find("(layers ") {

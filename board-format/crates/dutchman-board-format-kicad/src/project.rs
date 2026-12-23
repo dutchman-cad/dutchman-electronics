@@ -128,12 +128,7 @@ fn text_variables(
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let project = &document.project;
-    dropped(
-        notes,
-        "/project/id".into(),
-        "We do not know where a KiCad project file holds the IDs of the project, net classes, \
-         or rules, so they are left out",
-    );
+    // The ID of the project, like those of classes and rules, is the document's own handle.
     if project.name.is_some() {
         dropped(
             notes,
@@ -629,12 +624,18 @@ fn minimums(
                 continue;
             }
         }
-        leftover(
-            serde_json::to_value(rule),
-            &["scope", "constraint"],
-            &path,
-            notes,
-        )?;
+        // A rule that is named after KiCad's setting, as one read from a KiCad project is, keeps
+        // its name in that setting.
+        let kicads = rule
+            .name
+            .as_deref()
+            .is_some_and(|name| SAVED_MINIMUMS.contains(&name));
+        let held: &[&str] = if kicads {
+            &["scope", "constraint", "name"]
+        } else {
+            &["scope", "constraint"]
+        };
+        leftover(serde_json::to_value(rule), held, &path, notes)?;
     }
     let mut meter = WorkMeter::new(growth.budget);
     let mut smallest = written.sizes.smallest(&mut meter)?.to_vec();

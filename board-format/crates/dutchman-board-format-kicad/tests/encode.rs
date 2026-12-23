@@ -546,19 +546,8 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     let path = format!("/boards/{id}/layers/a-unused");
     let (text, notes) = encoded(value.clone());
     assert_eq!(text, before);
-    // No copper is lost with the layer; the layer itself is not in KiCad's table.
-    let about: Vec<_> = notes
-        .iter()
-        .filter(|n| n.field_paths.contains(&path))
-        .collect();
-    assert_eq!(about.len(), 1);
-    assert!(
-        about[0]
-            .message
-            .starts_with("KiCad's layer table does not get"),
-        "{}",
-        about[0].message
-    );
+    // The layer holds nothing, so nothing is lost when KiCad's table does not have it.
+    assert!(notes.iter().all(|n| !n.field_paths.contains(&path)));
 
     let board = &mut value["boards"][&id];
     board["vias"]["through"]["padstack"]["layers"]["a-unused"] =
@@ -639,4 +628,33 @@ fn a_very_short_outline_segment_is_joined_to_the_line_beside_it() {
     assert!(edges[1].starts_with("(gr_line (start 10.0000025 0) (end 10.0000025 -5)"));
     assert!(notes.iter().any(|n| n.code == "target.intent_flattened"
         && n.field_paths.iter().any(|p| p == "/boards/b1/boundary/0")));
+}
+
+/// A layer that the table does not get is noted only when something is on it.
+#[test]
+fn only_a_layer_that_holds_something_is_missed_in_the_table() {
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/six-layer-board.json")).unwrap();
+    let id = value["boards"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let board = &mut value["boards"][&id];
+    for spare in ["spare", "used"] {
+        board["layers"][spare] =
+            serde_json::json!({"kind":"unclassified","side":"none","name": spare});
+    }
+    board["graphics"]["stray"] = serde_json::json!({"layer": "used", "filled": false,
+        "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [
+            {"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 1, "y": 0}}}]}});
+    let (_, notes) = encoded(value);
+    let missed: Vec<_> = notes
+        .iter()
+        .filter(|n| n.message.starts_with("KiCad's layer table does not get"))
+        .collect();
+    assert_eq!(missed.len(), 1, "{missed:?}");
+    assert_eq!(missed[0].field_paths, [format!("/boards/{id}/layers/used")]);
 }

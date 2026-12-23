@@ -325,6 +325,16 @@ fn convert(
             )
         })?;
     let mut notes = encoded.notes;
+    if request.target == Target::Kicad {
+        // Notes of the document that are not true of a KiCad board: a board rule that it holds as
+        // its own setting, and the purpose of a layer that it keeps.
+        // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none.
+        notes.retain(|n| {
+            !dutchman_board_format_kicad::keeps_shared_setting(&document, n)
+                && !board_neutral::kicad_keeps_purpose(&outcome.board, n)
+                && !(own_rules && is_pad_net(n))
+        });
+    }
     *losses = summary(&document, &notes, request);
     // Shorts that the source has itself are reported apart: nothing is lost, so `--strict` does
     // not refuse them, and they are in the report alone, never in a written board.
@@ -412,6 +422,17 @@ fn convert(
         return Err(error);
     }
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// Whether a note of the KiCad writer is only that pads get no net. A KiCad board gives a pad a
+/// net or none, and the reader notes a net that it cannot find.
+fn is_pad_net(note: &Note) -> bool {
+    note.code == "target.feature_dropped"
+        && !note.field_paths.is_empty()
+        && note
+            .field_paths
+            .iter()
+            .all(|path| path.contains("/pads/") && path.ends_with("/net"))
 }
 
 /// The shorts of the source's own copper, as notes of the report.

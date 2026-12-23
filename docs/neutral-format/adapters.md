@@ -494,6 +494,7 @@ stack](#the-sheets-of-the-stack) needs them. Only a sheet gives them a thickness
 | Tented or open, by side | `tenting` on the mask layer of that side. A side the source does not mention stays unknown |
 | An expansion of the pad or via itself | `margins` on that side, with no `inherited_from`. It stays on a tented side too |
 | The board's expansion | `margins` on each open side without a value of its own, with `inherited_from` set to `board_rule`. A via takes it only on the sides its ring reaches |
+| A footprint's expansion | `margins` on each open side of its pads without a value of their own, with `inherited_from` set to `footprint` |
 
 The document has no field for the board's expansion itself, so a `target.intent_flattened` note at
 `/solder_mask_expansion` gives its value and counts the pads and vias that took it. When none
@@ -543,6 +544,7 @@ A pad through the board has no paste setting in the Altium reader, so a mapping 
 |---|---|
 | The board's paste rule | `margins` on the paste layer, with `inherited_from` set to `board_rule` |
 | An expansion of the pad itself | `margins` on the paste layer, with no `inherited_from` |
+| A footprint's paste margin or ratio, for a pad that sets neither | `margins` on the paste layer, with `inherited_from` set to `footprint` |
 | No paste | `no_copper` on the paste layer |
 | Unknown | Nothing |
 

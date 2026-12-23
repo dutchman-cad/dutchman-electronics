@@ -112,8 +112,14 @@ impl Masks {
 
     /// Writes a pad's settings. `flip` is true for a footprint on the bottom, whose layers are
     /// described as if it were placed on the top.
-    pub(crate) fn pad(&mut self, item: &b::CopperItem, flip: bool, stack: &mut n::Padstack) {
-        self.pads += usize::from(self.apply(item, flip, [true, true], stack));
+    /// `footprint` says that the item's own expansion is a setting of its footprint.
+    pub(crate) fn pad(
+        &mut self,
+        item: &b::CopperItem,
+        (flip, footprint): (bool, bool),
+        stack: &mut n::Padstack,
+    ) {
+        self.pads += usize::from(self.apply(item, (flip, footprint), [true, true], stack));
     }
 
     /// Writes a via's settings. The board's expansion goes only to the sides its ring reaches.
@@ -123,14 +129,14 @@ impl Masks {
         reaches: [bool; 2],
         stack: &mut n::Padstack,
     ) {
-        self.vias += usize::from(self.apply(item, false, reaches, stack));
+        self.vias += usize::from(self.apply(item, (false, false), reaches, stack));
     }
 
     /// Whether the item took the board's expansion on any side.
     fn apply(
         &self,
         item: &b::CopperItem,
-        flip: bool,
+        (flip, footprint): (bool, bool),
         reaches: [bool; 2],
         stack: &mut n::Padstack,
     ) -> bool {
@@ -161,7 +167,10 @@ impl Masks {
                         absolute: own.or(board),
                         ratio: None,
                         order: None,
-                        inherited_from: board.map(|_| n::Inheritance::BoardRule),
+                        inherited_from: match board {
+                            Some(_) => Some(n::Inheritance::BoardRule),
+                            None => footprint.then_some(n::Inheritance::Footprint),
+                        },
                     },
                 );
             }
