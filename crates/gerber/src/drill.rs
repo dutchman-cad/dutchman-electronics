@@ -8,6 +8,8 @@ use board_model::Point;
 pub(crate) const MAX_HOLES: usize = 1_000_000;
 /// The most tools one drill file may declare.
 const MAX_TOOLS: usize = 10_000;
+/// Why a drill file without its header is not read.
+const NO_HEADER: &str = "the file does not start with M48, so its holes were not read";
 
 /// One hole: drilled round, or a slot from `at` to `to`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,6 +142,28 @@ pub(crate) fn looks_like_drill(head: &[u8]) -> bool {
         .take(2)
         .find(|l| *l != "%")
         .is_some_and(|l| l == "M48")
+}
+
+/// Whether a file without an XNC header still reads like a drill file: a tool line and a line of
+/// coordinates alone, with no word of a Gerber layer file. It cannot be read (XNC 3.2), but a set
+/// must say that its holes are missing.
+pub(crate) fn looks_like_drill_without_header(head: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(head);
+    let lines = || text.lines().map(str::trim);
+    let tool = lines().any(|l| {
+        l.strip_prefix('T').is_some_and(|r| {
+            r.starts_with(|c: char| c.is_ascii_digit())
+                && r.chars()
+                    .all(|c| c.is_ascii_digit() || "CFSBHZ.+-".contains(c))
+        })
+    });
+    let hit = lines().any(|l| {
+        l.starts_with(['X', 'Y'])
+            && l.contains(|c: char| c.is_ascii_digit())
+            && l.chars()
+                .all(|c| c.is_ascii_digit() || "XYG.+-".contains(c))
+    });
+    tool && hit
 }
 
 fn parse_attribute(line: &str) -> Option<(&str, Vec<String>)> {
@@ -377,7 +401,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             _ => {}
         }
         if !seen_m48 {
-            return Err("the file does not start with M48".into());
+            return Err(NO_HEADER.into());
         }
         if let Some(rest) = line.strip_prefix('T') {
             // A tool declaration (header) or selection (body): T<n>[F..][S..][C<diameter>].
@@ -517,7 +541,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
         &mut counts,
     );
     if !seen_m48 {
-        return Err("the file does not start with M48".into());
+        return Err(NO_HEADER.into());
     }
     if counts.undefined > 0 {
         out.warnings.push(format!(

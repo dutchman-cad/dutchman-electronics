@@ -1919,3 +1919,35 @@ fn file_units_arrive_as_millimeters_and_ccw_degrees() {
     }
     assert_eq!(part.side, Side::Bottom);
 }
+
+// Original hand-written CC0 text: a drill file that declares its unit, tool, and one hole but no
+// M48 header.
+#[test]
+fn a_drill_file_without_its_header_is_named_and_not_called_missing() {
+    let bare = "%\nT1C1.0\nMETRIC\nT1\nX2.0Y2.0\nM30\n";
+    let mut files = hand_set(None);
+    files.push(SetFile {
+        name: "b.drl".into(),
+        bytes: bare.into(),
+    });
+    assert!(gerber::is_set_file(bare.as_bytes()));
+    assert!(!gerber::is_set_file(
+        b"T1 is the first tool.\nX1.0Y1.0 is a hit.\n"
+    ));
+    let says = "b.drl was omitted: the file does not start with M48, so its holes were not read";
+    let out = read_files("no header", "b.gtl", files.clone());
+    assert!(has_note(&out, Severity::Warning, says), "{:?}", out.notes);
+    assert!(gerber::set_layers(&files).is_ok());
+    files.push(SetFile {
+        name: "b.gbrjob".into(),
+        bytes:
+            br#"{"Header":{},"FilesAttributes":[{"Path":"b.drl","FileFunction":"Plated,1,1,PTH"}]}"#
+                .to_vec(),
+    });
+    let out = read_files("no header, job", "b.gbrjob", files);
+    assert!(has_note(&out, Severity::Warning, says));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("not in the folder")));
+}

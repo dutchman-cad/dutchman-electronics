@@ -216,6 +216,10 @@ pub fn set_layers_mapped(
     for f in files {
         let looks = assemble::looks(&f.bytes);
         if looks == assemble::Looks::Drill {
+            // A drill file without its header has no holes to list; reading the set says so.
+            if !drill::looks_like_drill(&f.bytes) {
+                continue;
+            }
             let drill = drill::read(&f.bytes)
                 .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
             let known_job = job.as_ref().is_some_and(|j| {

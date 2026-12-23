@@ -205,6 +205,9 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
     {
         return Looks::Layer;
     }
+    if drill::looks_like_drill_without_header(head) {
+        return Looks::Drill;
+    }
     Looks::Other
 }
 
