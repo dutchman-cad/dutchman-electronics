@@ -15,6 +15,7 @@ use dutchman_board_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod abutting;
+mod apart;
 
 /// Lengths closer than this are equal, millimeters, and angles, degrees.
 const SAME: f64 = 1e-9;
@@ -32,6 +33,7 @@ pub(super) struct Layers<'a> {
     /// The copper layers and their KiCad names, from the top down.
     stack: &'a [(String, String)],
     joins: Joins<'a>,
+    fills: apart::Fills<'a>,
     copper: BTreeMap<Side, Vec<&'a String>>,
     mask: BTreeMap<Side, Vec<&'a String>>,
     /// The paste layers of both faces.
@@ -48,6 +50,7 @@ impl<'a> Layers<'a> {
             board,
             stack,
             joins: Joins::new(board),
+            fills: apart::Fills::new(board),
             copper: BTreeMap::new(),
             mask: BTreeMap::new(),
             paste: Vec::new(),
@@ -173,6 +176,18 @@ pub(super) fn write_pads(
                 "This pad touches a pad of its net by less than KiCad's grid holds, so it is written a few nanometers larger",
             );
         }
+        let away = layers
+            .fills
+            .keep_away(layers.stack, component, (id.as_str(), pad), flip);
+        if away {
+            note(
+                notes,
+                "target.intent_flattened",
+                &format!("{path}/zone_connection"),
+                "The saved fill of a zone of this pad's net stays away from it, so the pad is written as joined by no zone",
+            );
+        }
+        let joined = if away { " (zone_connect 0)" } else { "" };
         for built in &parts {
             let opening = openings(layers, pad, flip, built, notes, &path);
             let unused = if built.bare && built.kind == "thru_hole" {
@@ -210,6 +225,7 @@ pub(super) fn write_pads(
             ));
             output.push_str(&opening.margins);
             output.push_str(&net_name);
+            output.push_str(joined);
             output.push_str(&built.stack);
             output.push_str(")\n");
         }
