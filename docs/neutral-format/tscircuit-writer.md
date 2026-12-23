@@ -174,8 +174,10 @@ with the same name stay two layers.
 
 Traces, surface pads, and pours name their layer. Through vias and plated pads list
 the layers where their padstack has copper. They also list an inner layer without a ring when a
-copper region of the same net covers the hole there, as an [internal plane](planes.md) does, with
-a `target.intent_flattened` note at `padstack/layers`. Zone fills are not looked at for this. For a
+copper region or a current zone fill of the same net covers the hole there, as an
+[internal plane](planes.md) does. Where one area of that copper holds the whole ring, the ring adds
+no copper and there is no note; where the ring reaches past it, there is a `target.intent_flattened`
+note at `padstack/layers`. For a
 part on the bottom side the model does not
 say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
 pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
