@@ -1264,7 +1264,7 @@ fn filled_ink_does_not_require_a_positive_outline_pen() {
 fn route_only_via_keeps_exported_diameters() {
     let e = serde_json::json!({"route": [{"route_type":"via", "x":20, "y":0,
         "hole_diameter":0.7, "outer_diameter":1.3, "from_layer":"top", "to_layer":"bottom"}]});
-    let (_, vias) = traces(&e, &|_| Some(0)).unwrap();
+    let vias = traces(&e, &Value::Null, &|_| Some(0)).unwrap().vias;
     assert!(matches!(&vias[0], CopperItem::Via { diameter, drill, .. }
         if close(*diameter, 1.3) && close(*drill, 0.7)));
 }

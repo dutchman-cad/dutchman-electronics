@@ -76,7 +76,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
             "pcb_trace" => {
                 let layer_of =
                     |n: Option<&str>| n.and_then(|n| stack.iter().position(|l| l.name == n));
-                if let Some((tracks, vias)) = traces(e, &layer_of) {
+                if let Some(Route { tracks, vias, .. }) = traces(e, &Value::Null, &layer_of) {
                     for track in tracks {
                         if let CopperItem::Track { layer, .. } = track {
                             if let Some(l) = stack.get(layer) {

@@ -29,7 +29,7 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Unsupported generic bodies and unavailable models | Noted and left out | We omit bodies that have neither a usable model nor a supported viewer body. Later [viewer findings][viewer] disable the older pad-inferred fallback described near the start of the linking guide. Notes name the omissions. |
 | Layer mapping and stack | Approximated | We use top, inner, and bottom copper with assumed depths and thickness, reported in notes. No measured worst difference for a real manufacturing stack is established. See [stack tests][tests] and the [shared behavior description](../../README.md#tscircuit-boards). |
 | Layer list (`layers`) | Read exactly | We list used copper in stack order, silkscreen, mask openings, and outline with counts. We map these names with `read --layer` or `--layer-map`, including with `--board`; the outline keeps its role. Courtyards are listed as left out. Models have no layer assignment, so bodies are zero; vias count on every copper layer they span. See the [layer list test][layerlist] and the [layer mapping tests][layermap]. |
-| Part courtyards | Read exactly | A plain read leaves out `courtyard-top` and `courtyard-bottom` with a counted note; this follows how we treat KiCad courtyard layers. A mapping such as `--layer courtyard-top=silkscreen-top` or `--layer purpose:CourtyardTop=silkscreen-top` reads rectangles, circles, and point outlines with a 0.1 mm line, owned by their part. The [courtyard tests][courtyards] check them within 0.001 mm. Polygon and pill courtyards stay noted and left out. |
+| Part courtyards | Read exactly | A plain read leaves out `courtyard-top` and `courtyard-bottom` with a counted note; this follows how we treat KiCad courtyard layers. A mapping such as `--layer courtyard-top=silkscreen-top` or `--layer purpose:CourtyardTop=silkscreen-top` reads rectangles, circles, polygons, and point outlines with a 0.1 mm line, owned by their part. The [courtyard tests][courtyards] check them within 0.001 mm. Pill courtyards stay noted and left out. A conversion keeps all the others on the courtyard layers. |
 | Copper weight extension | Noted and left out | We report `copper_weight` instead of interpreting units the public board type does not define. See the [format limits](../../README.md#tscircuit-boards). |
 | Assembly variants | Not read | We make no claim of reading selectable assembly variants from Circuit JSON. The documented [input modes][linking] select one compiled board; the [fixture inventory][boards] establishes no variant measurement. Export the intended assembly as its own board for comparison. |
 | Unsupported model features | Noted and left out | We report unsupported nodes, mesh features, opacity, and texture options as described in the [model limits][modelrules]. Some unsupported models use the documented body fallback instead. |
@@ -44,6 +44,11 @@ pour element exists.
 
 [pourshapes]: ../../crates/tscircuit-json/tests/pour_shapes.rs
 
+## Conversion to KiCad
+
+`convert` reads more than a plain read: courtyards, fabrication notes, notes, solder paste,
+copper text, and round or slotted holes without plating. See the [element and field table](../neutral-format/tscircuit-to-kicad.md).
+
 ## Element types on our test boards
 
 These are all the `type` values in the Circuit JSON boards under
@@ -57,7 +62,7 @@ reader's [`lib.rs`][libsource] unless another file is named.
 |---|---|---|
 | `pcb_board` | Read in part | `Reader::read` (outline, or center, width, and height; thickness; layer count) and `view_look` (colors). The material and copper weight are only noted. |
 | `pcb_hole` | Read | `hole_contour`, into the outline's cutouts. |
-| `pcb_cutout` | Read | `cutout_contour` (rectangle, circle, and polygon), into the outline's cutouts. |
+| `pcb_cutout` | Read in part | `cutout_contour` (rectangle, circle, and polygon), into the outline's cutouts. A `path` cutout is noted and left out. |
 | `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. |
 | `pcb_smtpad` | Read | `smt_pad` and `pad_mask`, into pads and mask openings. |
 | `pcb_trace` | Read | `traces`, into tracks and vias. |
@@ -67,9 +72,9 @@ reader's [`lib.rs`][libsource] unless another file is named.
 | `pcb_silkscreen_text` | Read | `silk_text`, as pen strokes. |
 | `pcb_component` | Read in part | Placements in `Reader::read`. `do_not_place` leaves the part out. A part without a named source component is noted. |
 | `pcb_port` | Read in part | Only links a pad to its part. |
-| `pcb_courtyard_circle`, `pcb_courtyard_outline`, `pcb_courtyard_rect` | Read in part | [`courtyard.rs`][courtyardsource]: listed by `layers`, and read by a layer mapping. A plain read notes them as dropped. |
-| `pcb_fabrication_note_path`, `pcb_fabrication_note_rect`, `pcb_fabrication_note_text` | Noted as dropped | The `pcb_fabrication_note` arm of `Reader::read`. |
-| `pcb_solder_paste` | Noted as dropped | The `pcb_solder_paste` arm of `Reader::read`. |
+| `pcb_courtyard_circle`, `pcb_courtyard_outline`, `pcb_courtyard_rect` | Read in part | [`courtyard.rs`][courtyardsource]: listed by `layers`, and read by a layer mapping or a conversion. A plain read notes them as dropped. |
+| `pcb_fabrication_note_path`, `pcb_fabrication_note_rect`, `pcb_fabrication_note_text` | Noted as dropped | The `pcb_fabrication_note` arm of `Reader::read`. A conversion reads them, in [`design.rs`][designsource]. |
+| `pcb_solder_paste` | Noted as dropped | The `pcb_solder_paste` arm of `Reader::read`. A conversion reads it, in [`design.rs`][designsource]. |
 | `pcb_panel` | Noted as dropped | `board_elements`; a file with one board uses the note for unread `pcb_` elements. |
 | `cad_component` | Read in part | Model links and the footprint string, in `Reader::read`. |
 | `source_component` | Read in part | Designator, part kind, and the displayed value (`display_value`, or that of a resistor or capacitor; at most 256 bytes; a longer one is noted as omitted), in `Reader::read`. |
@@ -89,6 +94,7 @@ them.
 [testboards]: ../../crates/tscircuit-json/tests/boards
 [libsource]: ../../crates/tscircuit-json/src/lib.rs
 [netsource]: ../../crates/tscircuit-json/src/nets.rs
+[designsource]: ../../crates/tscircuit-json/src/design.rs
 [losssource]: ../../crates/tscircuit-json/src/loss.rs
 [courtyardsource]: ../../crates/tscircuit-json/src/courtyard.rs
 [courtyards]: ../../crates/tscircuit-json/tests/courtyards.rs
