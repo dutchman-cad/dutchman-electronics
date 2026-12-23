@@ -235,3 +235,53 @@ fn a_wrap_width_note_says_what_is_shown() {
         .iter()
         .any(|n| n.message.contains("can reach past its frame")));
 }
+
+/// A star with five corners in one stroke, which crosses itself, about (x, 0).
+fn star(x: f64) -> Vec<(f64, f64)> {
+    let corner = |i: i32| {
+        let (sin, cos) = (90.0 + 144.0 * f64::from(i)).to_radians().sin_cos();
+        (x + 3.0 * cos, 3.0 * sin)
+    };
+    (0..5).map(corner).collect()
+}
+
+#[test]
+fn a_lost_fill_rule_has_a_note() {
+    let crossing = |layer: &str, filled: bool| {
+        let mut drawing = area(layer, &star(-12.0));
+        drawing["geometry"]["region"]["fill_rule"] = json!("even_odd");
+        drawing["filled"] = json!(filled);
+        drawing["stroke"] = json!({"width":0.1});
+        owned(drawing)
+    };
+    let (elements, notes) = written(|board| {
+        board["layers"]["paste"] = json!({"kind":"paste","side":"top"});
+        let mut paste = crossing("paste", true);
+        paste.as_object_mut().unwrap().remove("stroke");
+        board["graphics"] = json!({
+            "court": crossing("court", false),
+            "edge": crossing("fab", false),
+            "fab": crossing("fab", true),
+            "mech": crossing("mech", true),
+            "paste": paste,
+        });
+        let edge = area("court", &star(0.0));
+        board["boundary"][0]["outer"] = edge["geometry"]["region"]["outer"].clone();
+        board["boundary"][0]["holes"] = json!([]);
+        board["boundary"][0]["fill_rule"] = json!("even_odd");
+    });
+    let rule = |id: &str| format!("/boards/b/graphics/{id}/geometry/region/fill_rule");
+    for id in ["court", "fab", "mech"] {
+        assert!(noted(&notes, &rule(id)), "{id}");
+    }
+    // Only the edge is drawn, and the file holds all of it.
+    assert!(!noted(&notes, &rule("edge")));
+    // As a pour is, paste whose area the file cannot say is left out.
+    assert!(of(&elements, "pcb_solder_paste").is_empty());
+    assert!(noted(&notes, "/boards/b/graphics/paste"));
+    let [board] = of(&elements, "pcb_board")[..] else {
+        panic!("one board");
+    };
+    assert_eq!(board["outline"].as_array().unwrap().len(), 5);
+    assert!(noted(&notes, "/boards/b/boundary/fill_rule"));
+}

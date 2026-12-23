@@ -57,6 +57,9 @@ fn loss(notes: &mut Vec<Note>, path: &str) {
         .with_path(path),
     );
 }
+const CROSSING_BOARD: &str = "The source says which parts inside the outlines of the board are \
+    board where their lines cross, and Circuit JSON cannot say that, so the file holds the lines \
+    alone. Compare the outline with the original board";
 /// The most characters of a font name that a note repeats.
 const MAX_FONT_NAME: usize = 40;
 /// Why a text's font is lost, which names the font.
@@ -1133,6 +1136,11 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let mut element = json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers});
                 fields.mark(&mut element);
                 out.push(element);
+                if region.fill_rule.is_some() {
+                    let at = format!("{bp}/boundary/fill_rule");
+                    let note = Note::new("target.feature_dropped", Stage::Encode, CROSSING_BOARD);
+                    notes.push(note.with_path(at));
+                }
                 for (i, h) in region.holes.iter().enumerate() {
                     let cutout = format!("{bid}/cutout/{i}");
                     let path = format!("{bp}/boundary/holes/{i}");

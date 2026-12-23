@@ -4,7 +4,7 @@
 //! rectangle needs a part and cannot be turned. A note path cannot be filled. What no element
 //! says is noted, not guessed.
 use super::growth::Growth;
-use super::silk::rectangle;
+use super::silk::{is_one_element, rectangle};
 use super::{arc_points, contour_points, extras, full_circle, loss, serialized};
 use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
@@ -31,6 +31,9 @@ const NO_INK: &str =
 const HOLES: &str = "Circuit JSON cannot hold a drawn area with holes, so it is left out";
 const NO_CURVE: &str = "Circuit JSON cannot hold the curves of this drawing, so it is left out";
 const NO_FILL: &str = "This is a filled shape with no outline, which Circuit JSON cannot hold here, so it is left out";
+const CROSSING: &str =
+    "The source says which parts inside this drawing are filled where its lines \
+    cross, and Circuit JSON cannot say that, so the file holds its lines alone";
 const NO_PEN: &str = "The pen width was omitted; a courtyard in Circuit JSON has none";
 
 /// A layer, what kind of object, and the reason.
@@ -308,6 +311,13 @@ pub(super) fn graphic(
     for field in &lost.fields {
         loss(sink.notes, &format!("{path}/{field}"));
     }
+    if let GraphicGeometry::Area { region } = &g.geometry {
+        let inside = courtyard || ink.filled;
+        if inside && region.fill_rule.is_some() && !is_one_element(region) {
+            let at = format!("{path}/geometry/region/fill_rule");
+            counted.add(sheet.layer, CROSSING, &at);
+        }
+    }
     if courtyard && g.stroke.is_some() {
         counted.add(sheet.layer, NO_PEN, &format!("{path}/stroke"));
     } else if g.stroke.as_ref().is_some_and(|s| {
@@ -407,8 +417,8 @@ fn paste_area(region: &Region, width: f64, path: &str, sink: &mut Sink) -> Resul
         sink.push("pcb_solder_paste", path, element);
         return Ok(true);
     }
-    // A stroke round another shape is not worked out.
-    if width > 0.0 {
+    // A stroke round another shape is not worked out, and no field holds a fill rule.
+    if width > 0.0 || region.fill_rule.is_some() {
         return Ok(false);
     }
     let Some(points) = sink.closed(&region.outer, path)? else {

@@ -209,7 +209,7 @@ pub(super) fn rectangle(corners: &[Point]) -> Option<Rectangle> {
 }
 
 /// Whether a circle or a rectangle element draws this filled area whole.
-fn is_one_element(region: &Region) -> bool {
+pub(super) fn is_one_element(region: &Region) -> bool {
     region.holes.is_empty()
         && (full_circle(&region.outer).is_some()
             || polygon(&region.outer)
