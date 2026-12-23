@@ -3301,21 +3301,47 @@ def edge_outlines(saved):
     return found
 
 
+def split_at(a, b, chords, tolerance):
+    """The parts of the line from a to b between the places where the chords cross it or end on
+    it, as pairs of fractions of its length."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    size = dx * dx + dy * dy
+    if not size:
+        return []
+    low = min(a[0], b[0]) - tolerance, min(a[1], b[1]) - tolerance
+    high = max(a[0], b[0]) + tolerance, max(a[1], b[1]) + tolerance
+    cuts = {0.0, 1.0}
+    for c, d in chords:
+        if (max(c[0], d[0]) < low[0] or min(c[0], d[0]) > high[0]
+                or max(c[1], d[1]) < low[1] or min(c[1], d[1]) > high[1]):
+            continue
+        # How far each end lies to the left of the line.
+        s, t = (dx * (p[1] - a[1]) - dy * (p[0] - a[0]) for p in (c, d))
+        meets = [p for p in (c, d) if segment_distance(p, a, b) <= tolerance]
+        if s * t < 0:
+            k = s / (s - t)
+            meets.append((c[0] + (d[0] - c[0]) * k, c[1] + (d[1] - c[1]) * k))
+        cuts.update(min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / size))
+                    for p in meets)
+    cuts = sorted(cuts)
+    return list(zip(cuts, cuts[1:]))
+
+
 def open_edges(outlines, tolerance):
-    """The pieces, at most 1 mm long, of a board's outer edge and cut-outs that stay edges when
-    the cut-outs are joined: not inside or on another cut-out, and a cut-out's inside the outer
-    edge. `outlines` holds the outer edge first."""
+    """The pieces of a board's outer edge and cut-outs that stay edges when the cut-outs are
+    joined: not inside or on another cut-out, and a cut-out's inside the outer edge.
+    `outlines` holds the outer edge first."""
     outer, *holes = outlines
 
     def near_edge(outline, point):
         return any(segment_distance(point, a, b) <= tolerance for a, b in outline.chords)
 
     for i, outline in enumerate(outlines):
+        others = [chord for j, other in enumerate(outlines) if j != i for chord in other.chords]
         for a, b in outline.chords:
-            steps = max(1, math.ceil(math.dist(a, b)))
-            for k in range(steps):
-                p, q = ((a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps)
-                        for t in (k, k + 1))
+            for start, end in split_at(a, b, others, tolerance):
+                p, q = ((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                        for t in (start, end))
                 middle = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
                 if i and (near_edge(outer, middle) or not inside(outer, middle)):
                     continue
