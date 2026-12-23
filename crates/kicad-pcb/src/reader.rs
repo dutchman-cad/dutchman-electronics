@@ -2920,13 +2920,32 @@ impl Reader {
                     .child("start")
                     .and_then(local)
                     .zip(prim.child("end").and_then(local))
-                    .map(|(a, b)| {
-                        padshape::polygon(&[
+                    .and_then(|(a, b)| {
+                        // A corner radius rounds the rectangle, as on a board's own.
+                        let radius = match prim.child("radius") {
+                            Some(r) => r.num(0).filter(|r| *r >= 0.0)?,
+                            None => 0.0,
+                        };
+                        if radius > 0.0 {
+                            let c = padshape::rounded_chamfered_rect(
+                                (b.x - a.x).abs(),
+                                (b.y - a.y).abs(),
+                                radius,
+                                0.0,
+                                padshape::Corners::default(),
+                            );
+                            let center = Point {
+                                x: (a.x + b.x) / 2.0,
+                                y: (a.y + b.y) / 2.0,
+                            };
+                            return Some(padshape::placed(&c, center, 0.0));
+                        }
+                        Some(padshape::polygon(&[
                             a,
                             Point { x: b.x, y: a.y },
                             b,
                             Point { x: a.x, y: b.y },
-                        ])
+                        ]))
                     }),
                 Some("gr_circle") => {
                     let c = prim.child("center").and_then(local);

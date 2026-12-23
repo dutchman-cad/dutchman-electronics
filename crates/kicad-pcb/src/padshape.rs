@@ -228,8 +228,8 @@ pub fn placed(c: &Contour, at: Point, rotation_deg: f64) -> Contour {
 }
 
 /// The point list of a custom pad's `gr_poly` as a closed contour in the pad's frame (Y negated
-/// from the file), with `(arc (start) (mid) (end))` items kept as real arcs. `None` when fewer
-/// than three corners (and no arc) can be read.
+/// from the file), with `(arc (start) (mid) (end))` items kept as real arcs. `None` when a point
+/// or an arc cannot be read, and when there are fewer than three corners (and no arc).
 pub fn pts_contour(pts: &Node) -> Option<Contour> {
     let local = |n: &Node| n.pair().map(|(x, y)| pt(x, -y));
     let mut segments = Vec::new();
@@ -238,7 +238,9 @@ pub fn pts_contour(pts: &Node) -> Option<Contour> {
     for item in pts.args() {
         let (start, piece, end) = match item.head() {
             Some("xy") => {
-                let Some(p) = local(item) else { continue };
+                // One point that cannot be read leaves the shape unknown: the others would
+                // join up into another one.
+                let p = local(item)?;
                 (p, None, p)
             }
             Some("arc") => {
@@ -247,7 +249,7 @@ pub fn pts_contour(pts: &Node) -> Option<Contour> {
                     item.child("mid").and_then(local),
                     item.child("end").and_then(local),
                 ) else {
-                    continue;
+                    return None;
                 };
                 (s, arc_through(s, m, e).map(|a| a.segment()), e)
             }

@@ -34,3 +34,43 @@ fn a_drilled_pad_without_a_usable_drill_says_that_its_hole_is_lost() {
         assert!(noted(&read, "their holes are omitted"), "{drill:?}");
     }
 }
+
+/// The corners of the one polygon pad, as contour pieces.
+fn pad_pieces(read: &ReadOutcome) -> Vec<Vec<board_model::Segment>> {
+    read.board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            board_model::CopperItem::PolygonPad { shapes, .. } => Some(shapes),
+            _ => None,
+        })
+        .flatten()
+        .map(|c| c.segments.clone())
+        .collect()
+}
+
+fn custom_pad(primitive: &str) -> ReadOutcome {
+    read(&format!(
+        r#"(footprint "x:y" (layer "F.Cu") (at 20 20)
+            (pad "1" smd custom (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask")
+                (options (clearance outline) (anchor circle)) (primitives {primitive})))"#
+    ))
+}
+
+#[test]
+fn a_custom_pad_keeps_its_shape_or_says_that_it_is_lost() {
+    let broken = custom_pad(
+        "(gr_poly (pts (xy -2 -2) (xy 2 -2) (xy 2 oops) (xy -2 2)) (width 0) (fill yes))",
+    );
+    assert!(noted(&broken, "(omitted from the pad)"));
+    // Only the round anchor is left: no triangle of the points that could be read.
+    assert_eq!(pad_pieces(&broken).len(), 1);
+
+    let rounded = custom_pad("(gr_rect (start -2 -1) (end 2 1) (radius 0.8) (width 0) (fill yes))");
+    let arcs = pad_pieces(&rounded)
+        .iter()
+        .flatten()
+        .filter(|s| matches!(s, board_model::Segment::Arc { radius, .. } if (radius - 0.8).abs() < 1e-9))
+        .count();
+    assert_eq!(arcs, 4);
+}
