@@ -457,7 +457,10 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
 | `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
 | `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
-| `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: {their copper overlaps, which shorts them \| their copper comes closer than the {distance} mm clearance that the source file states}. Both polygons have one rank, so neither gives way, {and their outlines overlap \| though their outlines do not overlap} in the source file; check them |
+| `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: these two areas overlap in the source file. We left a gap of at least {distance} mm between them near ({x}, {y}) mm{ and at {n} more place(s)}, which takes {area} mm2 of copper out of the two; please check this place before making the board |
+| `crates/eagle-brd/src/pour.rs` | Polygon net {net}: the gap cuts off {n} part(s) of the net that this copper joined before, one at ({x}, {y}) mm; connect them before making the board |
+| `crates/eagle-brd/src/pour.rs` | Polygon net {net}: whether the gap cuts a part of the net off was not checked; check its connections before making the board |
+| `crates/eagle-brd/src/pour.rs` | Polygon nets {a} and {b} on layer {id}: their copper comes closer than the {distance} mm clearance that the source file states. Both polygons have one rank, so neither gives way, {and their outlines overlap \| though their outlines do not overlap} in the source file; check them |
 | `crates/eagle-brd/src/pour.rs` | {unchecked} pair(s) of polygons of one rank and different nets were not compared: whether their copper comes too close is unknown |
 | `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
 | `crates/eagle-brd/src/silk.rs:261` | layer |

@@ -884,16 +884,6 @@ fn fill(
         } else {
             None
         };
-        let mut items = Vec::new();
-        for p in &result.0 {
-            items.push(out.board.copper.len());
-            out.board.copper.push(CopperItem::Region {
-                layer,
-                contour: contour(p.exterior()),
-                holes: p.interiors().iter().map(contour).collect(),
-                net: Some(net.clone()),
-            });
-        }
         drawn.push(Drawn {
             layer,
             net,
@@ -905,11 +895,22 @@ fn fill(
             pen,
             boundary,
             fill: result,
-            items,
+            items: Vec::new(),
             fixed,
         });
     }
-    close_fills(&drawn, ids, &mut out.notes);
+    keep_apart(&mut drawn, ids, &out.board, &mut out.notes);
+    for d in &mut drawn {
+        for p in &d.fill.0 {
+            d.items.push(out.board.copper.len());
+            out.board.copper.push(CopperItem::Region {
+                layer: d.layer,
+                contour: contour(p.exterior()),
+                holes: p.interiors().iter().map(contour).collect(),
+                net: Some(d.net.clone()),
+            });
+        }
+    }
     zones(drawn, edge.unwrap_or(0.0), out);
     Ok(())
 }
@@ -971,17 +972,88 @@ fn near_edges(
     Ok(false)
 }
 
-/// Says which fills of two nets with one rank overlap, or come closer than the clearance that
-/// one of the two polygons states. Neither of the two gives way to the other in our fill.
-fn close_fills(drawn: &[Drawn], ids: &[u8], notes: &mut Vec<Note>) {
-    let work = Work(Cell::new(COMPARISONS));
+/// Two fills of one rank and different nets that overlap or touch, and what each loses.
+struct Meeting {
+    first: usize,
+    second: usize,
+    distance: f64,
+    /// Around the first fill and the second, as far as the copper of the other must stay.
+    around: [Area; 2],
+    /// The middle of the largest place where they meet, and how many places there are.
+    place: (Coord<f64>, usize),
+    /// The copper that the two lose, in mm².
+    lost: f64,
+}
+
+/// The middle of the box around the largest polygon of an area, and the number of polygons.
+fn place(area: &Area) -> Option<(Coord<f64>, usize)> {
+    let largest = area
+        .0
+        .iter()
+        .max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))?;
+    let bounds = largest.bounding_rect()?;
+    Some((bounds.center(), area.0.len()))
+}
+
+/// The gap between two fills that meet: each loses what is within `distance` of the other.
+/// Both are measured before either is cut, so neither gives way to the other.
+fn meeting(
+    drawn: &[Drawn],
+    first: usize,
+    second: usize,
+    distance: f64,
+    spent: &mut usize,
+) -> Result<Meeting, ReadError> {
+    let (Some(a), Some(b)) = (drawn.get(first), drawn.get(second)) else {
+        return Err(invalid("missing pour"));
+    };
+    let around = [
+        expanded(a.fill.clone(), distance)?,
+        expanded(b.fill.clone(), distance)?,
+    ];
+    for polygon in around.iter().flat_map(|area| &area.0) {
+        for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
+            *spent = spent.saturating_add(ring.0.len());
+        }
+    }
+    if *spent > TOTAL_VERTICES {
+        return Err(invalid("vertex limit of all gaps together exceeded"));
+    }
+    let [around_a, around_b] = &around;
+    let from_a = checked(a.fill.intersection(around_b))?;
+    let from_b = checked(b.fill.intersection(around_a))?;
+    let shared = checked(a.fill.intersection(&b.fill))?;
+    let place = place(&shared)
+        .or_else(|| place(&from_a))
+        .or_else(|| place(&from_b))
+        .ok_or_else(|| invalid("no place where the pours meet"))?;
+    Ok(Meeting {
+        first,
+        second,
+        distance,
+        lost: from_a.unsigned_area() + from_b.unsigned_area(),
+        around,
+        place,
+    })
+}
+
+/// Which pairs of fills of two nets with one rank overlap or touch. Each pair that only comes
+/// closer than the clearance that one of the two states gets its note here, and keeps its
+/// copper. A pair whose outlines meet and that cannot be compared counts as meeting.
+fn meetings(
+    drawn: &[Drawn],
+    ids: &[u8],
+    notes: &mut Vec<Note>,
+    work: &Work,
+) -> Vec<(usize, usize, f64)> {
+    let mut found = Vec::new();
     let mut unchecked = 0usize;
     for (i, a) in drawn.iter().enumerate() {
         let Some(bounds) = a.fill.bounding_rect() else {
             continue;
         };
         let mut pieces: Option<Vec<Piece<'_>>> = None;
-        for b in drawn.iter().skip(i.saturating_add(1)) {
+        for (j, b) in drawn.iter().enumerate().skip(i.saturating_add(1)) {
             // To a ten-thousandth of a millimeter, so that the note reads as the source does.
             let distance = (a.isolate.max(b.isolate) * 1e4).round() / 1e4;
             if a.layer != b.layer
@@ -990,35 +1062,35 @@ fn close_fills(drawn: &[Drawn], ids: &[u8], notes: &mut Vec<Note>) {
                 || !b
                     .fill
                     .bounding_rect()
-                    .is_some_and(|r| grown(r, distance).intersects(&bounds))
+                    .is_some_and(|r| grown(r, distance.max(TOLERANCE)).intersects(&bounds))
             {
                 continue;
             }
+            // A fill lies within its pen, so only pens that meet can hold shared copper.
+            let outlines = catch_unwind(AssertUnwindSafe(|| a.pen.intersects(&b.pen)));
+            let outlines = outlines.unwrap_or(true);
             let compared = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
-                // A fill lies within its pen, so only pens that meet can hold shared copper.
-                let outlines = a.pen.intersects(&b.pen);
-                let shared = outlines && a.fill.intersection(&b.fill).unsigned_area() > SHARED;
-                let close = shared || {
-                    let pieces = pieces
-                        .get_or_insert_with(|| a.fill.0.iter().filter_map(Piece::new).collect());
-                    near_edges(pieces, &b.fill, distance - TOLERANCE, &work)?
-                };
-                Ok((outlines, shared, close))
+                let pieces =
+                    pieces.get_or_insert_with(|| a.fill.0.iter().filter_map(Piece::new).collect());
+                let meets = (outlines && a.fill.intersection(&b.fill).unsigned_area() > SHARED)
+                    || near_edges(pieces, &b.fill, TOLERANCE, work)?;
+                let close = !meets && near_edges(pieces, &b.fill, distance - TOLERANCE, work)?;
+                Ok((meets, close))
             }));
-            let Ok(Ok((outlines, shared, close))) = compared else {
-                unchecked = unchecked.saturating_add(1);
-                continue;
+            let (meets, close) = match compared {
+                Ok(Ok(compared)) => compared,
+                _ if outlines => (true, false),
+                _ => {
+                    unchecked = unchecked.saturating_add(1);
+                    continue;
+                }
             };
+            if meets {
+                found.push((i, j, distance));
+            }
             if !close {
                 continue;
             }
-            let found = if shared {
-                "their copper overlaps, which shorts them".to_string()
-            } else {
-                format!(
-                    "their copper comes closer than the {distance} mm clearance that the source file states"
-                )
-            };
             let source = if outlines {
                 "and their outlines overlap in the source file"
             } else {
@@ -1029,7 +1101,7 @@ fn close_fills(drawn: &[Drawn], ids: &[u8], notes: &mut Vec<Note>) {
                 notes,
                 Severity::Warning,
                 format!(
-                    "Polygon nets {} and {} on layer {id}: {found}. Both polygons have one rank, so neither gives way, {source}; check them",
+                    "Polygon nets {} and {} on layer {id}: their copper comes closer than the {distance} mm clearance that the source file states. Both polygons have one rank, so neither gives way, {source}; check them",
                     a.net, b.net
                 ),
             );
@@ -1042,6 +1114,225 @@ fn close_fills(drawn: &[Drawn], ids: &[u8], notes: &mut Vec<Note>) {
             format!("{unchecked} pair(s) of polygons of one rank and different nets were not compared: whether their copper comes too close is unknown"),
         );
     }
+    found
+}
+
+/// Leaves a gap where fills of two nets with one rank overlap or touch, since copper there would
+/// short the nets, and says where the gap cuts a net apart. Other fills are not changed.
+fn keep_apart(drawn: &mut [Drawn], ids: &[u8], board: &Board, notes: &mut Vec<Note>) {
+    let work = Work(Cell::new(COMPARISONS));
+    let pairs = meetings(drawn, ids, notes, &work);
+    if pairs.is_empty() {
+        return;
+    }
+    let mut spent = 0usize;
+    let mut gaps = Vec::new();
+    // Pours whose gap cannot be computed are left out: we write no copper that we know shorts.
+    let mut omitted = BTreeSet::new();
+    for (i, j, distance) in pairs {
+        let gap = catch_unwind(AssertUnwindSafe(|| {
+            meeting(drawn, i, j, distance, &mut spent)
+        }));
+        match gap {
+            Ok(Ok(gap)) => gaps.push(gap),
+            _ => omitted.extend([i, j]),
+        }
+    }
+    let mut around: BTreeMap<usize, Vec<Polygon<f64>>> = BTreeMap::new();
+    for gap in &gaps {
+        let [first, second] = &gap.around;
+        around
+            .entry(gap.first)
+            .or_default()
+            .extend(second.0.iter().cloned());
+        around
+            .entry(gap.second)
+            .or_default()
+            .extend(first.0.iter().cloned());
+    }
+    let mut cut = BTreeMap::new();
+    for (i, shapes) in around {
+        let Some(d) = drawn.get(i) else {
+            continue;
+        };
+        let left = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
+            let mut left = checked(d.fill.difference(&batch(shapes)?))?;
+            left.0.retain(|p| p.unsigned_area() > SHARED);
+            Ok(left)
+        }));
+        match left {
+            Ok(Ok(left)) => {
+                cut.insert(i, left);
+            }
+            _ => {
+                omitted.insert(i);
+            }
+        }
+    }
+    for &i in &omitted {
+        let Some(d) = drawn.get(i) else {
+            continue;
+        };
+        let id = ids.get(d.layer).copied().unwrap_or_default();
+        note(
+            notes,
+            Severity::Dropped,
+            format!(
+                "Polygon net {} on layer {id} omitted: its area overlaps one of another net in the source file, and the gap between them could not be computed",
+                d.net
+            ),
+        );
+        cut.insert(i, MultiPolygon(Vec::new()));
+    }
+    for gap in gaps {
+        if omitted.contains(&gap.first) || omitted.contains(&gap.second) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (drawn.get(gap.first), drawn.get(gap.second)) else {
+            continue;
+        };
+        let id = ids.get(a.layer).copied().unwrap_or_default();
+        let (at, places) = gap.place;
+        let more = if places > 1 {
+            format!(" and at {} more place(s)", places.saturating_sub(1))
+        } else {
+            String::new()
+        };
+        note(
+            notes,
+            Severity::Warning,
+            format!(
+                "Polygon nets {} and {} on layer {id}: these two areas overlap in the source file. We left a gap of at least {} mm between them near ({:.3}, {:.3}) mm{more}, which takes {:.3} mm2 of copper out of the two; please check this place before making the board",
+                a.net, b.net, gap.distance, at.x, at.y, gap.lost
+            ),
+        );
+    }
+    // The fills as they were, to compare what each net joins with them and with the gaps.
+    let nets: BTreeSet<String> = cut
+        .keys()
+        .filter_map(|&i| drawn.get(i).map(|d| d.net.clone()))
+        .collect();
+    for net in nets {
+        let checked = catch_unwind(AssertUnwindSafe(|| {
+            cut_apart(drawn, &mut cut, &net, board, &work)
+        }));
+        match checked {
+            Ok(Ok((islands, parts))) => {
+                if islands > 0 {
+                    note(
+                        notes,
+                        Severity::Dropped,
+                        format!("Polygon net {net}: {islands} unconnected islands omitted"),
+                    );
+                }
+                if let Some(at) = parts.first() {
+                    note(
+                        notes,
+                        Severity::Warning,
+                        format!(
+                            "Polygon net {net}: the gap cuts off {} part(s) of the net that this copper joined before, one at ({:.3}, {:.3}) mm; connect them before making the board",
+                            parts.len(), at.x, at.y
+                        ),
+                    );
+                }
+            }
+            _ => note(
+                notes,
+                Severity::Warning,
+                format!("Polygon net {net}: whether the gap cuts a part of the net off was not checked; check its connections before making the board"),
+            ),
+        }
+    }
+    for (i, fill) in cut {
+        if let Some(d) = drawn.get_mut(i) {
+            d.fill = fill;
+            d.fixed.get_or_insert(Fixed::EqualRank);
+        }
+    }
+}
+
+/// For one net: drops the islands that the gaps leave without a connection, where the polygon
+/// asks for that, and finds what the net's copper joined before and no longer does. Returns the
+/// number of islands dropped and a place in each part that is cut off.
+fn cut_apart(
+    drawn: &[Drawn],
+    cut: &mut BTreeMap<usize, Area>,
+    net: &str,
+    board: &Board,
+    work: &Work,
+) -> Result<(usize, Vec<Coord<f64>>), ReadError> {
+    let contacts = Contacts::new(board, net, work)?;
+    let of_net: Vec<(usize, &Drawn)> = drawn
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.net == net)
+        .collect();
+    let mut dropped = 0usize;
+    for &(i, d) in &of_net {
+        if !d.remove_islands {
+            continue;
+        }
+        let Some(left) = cut.get(&i) else {
+            continue;
+        };
+        let under = contacts.under(d.layer, left)?;
+        let mut kept = Vec::new();
+        for (polygon, items) in left.0.iter().zip(under) {
+            let mut anchored = !items.is_empty();
+            for &(k, other) in &of_net {
+                if anchored {
+                    break;
+                }
+                if k != i && other.layer == d.layer {
+                    work.spend(1)?;
+                    anchored = polygon.intersects(cut.get(&k).unwrap_or(&other.fill));
+                }
+            }
+            if anchored {
+                kept.push(polygon.clone());
+            } else {
+                dropped = dropped.saturating_add(1);
+            }
+        }
+        cut.insert(i, MultiPolygon(kept));
+    }
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for &(i, d) in &of_net {
+        before.push(Filled::new(&contacts, d.layer, &d.fill)?);
+        after.push(Filled::new(
+            &contacts,
+            d.layer,
+            cut.get(&i).unwrap_or(&d.fill),
+        )?);
+    }
+    let before = roots(&contacts, &before.iter().collect::<Vec<_>>())?;
+    let after = roots(&contacts, &after.iter().collect::<Vec<_>>())?;
+    // The items of each group of before, by the group they are in now.
+    let mut groups: BTreeMap<usize, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+    for (item, (&was, &is)) in before.iter().zip(&after).enumerate() {
+        groups
+            .entry(was)
+            .or_default()
+            .entry(is)
+            .or_default()
+            .push(item);
+    }
+    let mut places = Vec::new();
+    for parts in groups.into_values() {
+        let mut parts: Vec<Vec<usize>> = parts.into_values().collect();
+        // The largest part stays; the others are cut off from it.
+        parts.sort_by_key(|part| std::cmp::Reverse(part.len()));
+        for part in parts.iter().skip(1) {
+            let at = contacts
+                .shapes
+                .iter()
+                .find(|shape| part.first() == Some(&shape.0))
+                .map(|shape| shape.3.center());
+            places.extend(at);
+        }
+    }
+    Ok((dropped, places))
 }
 
 /// The edge of the pen's area with sharp corners: a refill rounds them again with half the
@@ -1287,9 +1578,9 @@ impl<'a> Contacts<'a> {
         Ok(all)
     }
 
-    /// The islands of the net when pieces of fill join these items, with `overlaps` naming the
-    /// pieces that touch one another.
-    fn islands(&self, pieces: &[&Vec<usize>], overlaps: &[(usize, usize)]) -> usize {
+    /// The island of each item of the net when pieces of fill join these items, with `overlaps`
+    /// naming the pieces that touch one another.
+    fn roots(&self, pieces: &[&Vec<usize>], overlaps: &[(usize, usize)]) -> Vec<usize> {
         let items = self.joined.len();
         let mut joined = self.joined.clone();
         joined.extend(items..items.saturating_add(pieces.len()));
@@ -1305,10 +1596,7 @@ impl<'a> Contacts<'a> {
                 items.saturating_add(b),
             );
         }
-        (0..items)
-            .map(|i| root(&mut joined, i))
-            .collect::<BTreeSet<_>>()
-            .len()
+        (0..items).map(|i| root(&mut joined, i)).collect()
     }
 }
 
@@ -1331,6 +1619,12 @@ impl<'a> Filled<'a> {
 
 /// The islands of a net with these fills.
 fn islands(contacts: &Contacts<'_>, fills: &[&Filled<'_>]) -> Result<usize, ReadError> {
+    let roots = roots(contacts, fills)?;
+    Ok(roots.into_iter().collect::<BTreeSet<_>>().len())
+}
+
+/// The island of each item of a net with these fills.
+fn roots(contacts: &Contacts<'_>, fills: &[&Filled<'_>]) -> Result<Vec<usize>, ReadError> {
     let pieces: Vec<&Vec<usize>> = fills.iter().flat_map(|f| &f.under).collect();
     // Fills of two polygons of the net may join where they overlap, with nothing else there.
     let mut overlaps = Vec::new();
@@ -1367,7 +1661,7 @@ fn islands(contacts: &Contacts<'_>, fills: &[&Filled<'_>]) -> Result<usize, Read
         }
         before = before.saturating_add(a.fill.0.len());
     }
-    Ok(contacts.islands(&pieces, &overlaps))
+    Ok(contacts.roots(&pieces, &overlaps))
 }
 
 /// Marks each polygon whose refill would split its net into more islands than the saved copper.
