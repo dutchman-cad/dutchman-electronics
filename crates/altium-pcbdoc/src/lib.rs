@@ -490,6 +490,7 @@ impl Altium {
             copper.extend(planes.copper);
             polygon_pours = planes.others;
         }
+        planes::note_bare(&layers, &copper, &mut notes);
         // Past the limit the copies are empty, so nothing made from them may be handed over.
         layers.net_copies.check().map_err(ReadError::Invalid)?;
         components.copies.check().map_err(ReadError::Invalid)?;

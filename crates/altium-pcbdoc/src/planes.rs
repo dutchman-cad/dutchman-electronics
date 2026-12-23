@@ -85,7 +85,7 @@ use board_model::{Contour, CopperItem, Hole, MaskOpening, Note, Point, Segment, 
 use crate::board::{vertex_contour, Properties};
 use crate::components::text_records;
 use crate::copper::{CopperLayers, Drill, DrillOf, PlaneLine};
-use crate::layer_number;
+use crate::layer_number::{self, INTERNAL_PLANES};
 
 /// The most slot or square holes named one by one in the note on their round thermal reliefs.
 const MAX_NAMED_ROUNDED: usize = 20;
@@ -807,6 +807,33 @@ fn read_within(
         });
     }
     Ok(planes)
+}
+
+/// A Dropped note for the planes of the stack that got no copper: a plane's copper is read from
+/// its split-plane regions only.
+pub(crate) fn note_bare(layers: &CopperLayers, copper: &[CopperItem], notes: &mut Vec<Note>) {
+    let bare: Vec<String> = INTERNAL_PLANES
+        .filter_map(|number| layers.plane_index(number))
+        .filter(|&index| {
+            !copper
+                .iter()
+                .any(|item| matches!(item, CopperItem::Region { layer, .. } if *layer == index))
+        })
+        .filter_map(|index| layers.layers.get(index))
+        .map(|layer| layer.name.clone())
+        .collect();
+    if bare.is_empty() {
+        return;
+    }
+    notes.push(Note {
+        severity: Severity::Dropped,
+        message: format!(
+            "the copper of {} internal plane(s) is omitted: {}. The file holds no split-plane \
+             region that could be read for them",
+            bare.len(),
+            board_model::english_list(&bare, board_model::Conjunction::And)
+        ),
+    });
 }
 
 /// A board cutout with what is needed to tell, for each region, whether to grow it.

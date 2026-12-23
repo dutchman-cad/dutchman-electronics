@@ -401,6 +401,8 @@ pub(crate) struct CopperLayers {
     mech_pairs: Vec<Option<u8>>,
     /// Set when the net of a piece of copper is not known (see [`CopperLayers::nets_stated`]).
     net_unknown: std::cell::Cell<bool>,
+    /// The layer bytes of the planes that `/Polygons6/Data` gives a split-plane region.
+    region_planes: std::collections::BTreeSet<u8>,
 }
 
 /// What a typed mechanical layer is for (`LAYERnMECHKIND`), and its pair.
@@ -627,6 +629,7 @@ impl CopperLayers {
             pull_backs,
             mech,
             net_unknown: Default::default(),
+            region_planes: Default::default(),
         }
     }
 
@@ -898,6 +901,11 @@ impl CopperLayers {
     /// Keeps the net of each record of `/Polygons6/Data`; `nets` must be read already.
     pub(crate) fn set_polygons(&mut self, polygons: &[Properties]) {
         self.polygon_nets = polygons.iter().map(|p| polygon_net(p, self)).collect();
+        self.region_planes = polygons
+            .iter()
+            .filter(|p| p.get("POLYGONTYPE").map(str::trim) == Some("Split Plane"))
+            .filter_map(|p| p.get("LAYER").and_then(layer_number::of_plane))
+            .collect();
     }
 
     /// The net of the polygon with this record index: `Ok(None)` for a polygon on no net,
@@ -1010,6 +1018,8 @@ struct Skipped {
     /// Whether the items on a plane are lines, which there mark where copper is left out and are
     /// already in the plane's split-plane regions; anything else on a plane is not read yet.
     plane_lines: bool,
+    /// The layers of `on_plane` that have no split-plane region in the file.
+    bare_planes: std::collections::BTreeSet<String>,
     /// Items on the Keep-Out layer.
     keepout_layer: usize,
     /// Items on a copper layer with the Keepout box ticked, by layer name.
@@ -1027,6 +1037,9 @@ impl Skipped {
             return false;
         }
         *self.on_plane.entry(layers.name(number)).or_default() += 1;
+        if !layers.region_planes.contains(&number) {
+            self.bare_planes.insert(layers.name(number));
+        }
         true
     }
 
@@ -1092,7 +1105,16 @@ impl Skipped {
             });
         }
         for (layer, count) in self.on_plane {
-            notes.push(if self.plane_lines {
+            notes.push(if self.plane_lines && self.bare_planes.contains(&layer) {
+                Note {
+                    severity: Severity::Info,
+                    message: format!(
+                        "{count} {what} on plane layer {layer} are omitted: on a plane they mark \
+                         where copper is left out, and the file holds no split-plane region for \
+                         that plane"
+                    ),
+                }
+            } else if self.plane_lines {
                 Note {
                     severity: Severity::Info,
                     message: format!(
