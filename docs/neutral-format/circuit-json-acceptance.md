@@ -69,6 +69,10 @@ layer must also lie within 0.0012 mm of an edge of the other file. A corner that
 own area, inside another hole or, for a hole, outside the outline, is no corner of the copper: holes
 may cross each other. This is not asked of an area that a note drops or approximates.
 
+Planes have thousands of clearance holes, and filled silkscreen becomes thousands of rectangles. So
+the check files both by place and looks only at those near a point or inside a box. This changes how
+long it takes, not what it finds.
+
 ## What a cell says
 
 - `right`: everything we compared agrees.
