@@ -1220,11 +1220,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     }
                 }
             }
-            // At height 0 the part sits on the board, where every part of the target does.
+            // At height 0 the part sits on the board, where every part of the target does. A
+            // mirrored part is left out above, so a `mirror` here says that there is none.
             let placed: &[&str] = if p.z == 0.0 {
-                &["position", "rotation", "side", "z"]
+                &["position", "rotation", "side", "mirror", "z"]
             } else {
-                &["position", "rotation", "side"]
+                &["position", "rotation", "side", "mirror"]
             };
             extras(
                 &serialized(p),
