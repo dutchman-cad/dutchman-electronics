@@ -237,11 +237,14 @@ fn unsupported_zone_settings_are_named() {
     zone["thermal"] = json!({"mode":"solid","gap":0.7});
     let (text, encoded) = write(&value);
     assert!(!text.contains("priority") && !text.contains("0.7"));
-    for key in ["name", "priority", "tie", "island_removal", "thermal"] {
+    assert!(text.contains("(connect_pads yes (clearance 0.5))"));
+    for key in ["name", "priority", "tie", "island_removal", "thermal/gap"] {
         assert!(dropped(&encoded, &format!("zones/plain/{key}")), "{key}");
     }
-    value["boards"]["b1"]["zones"]["plain"]["thermal"] =
-        json!({"mode":"relief","gap":0.7,"spoke_count":4,"spoke_angle":45});
+    let zone = &mut value["boards"]["b1"]["zones"]["plain"];
+    // Without a saved fill, an unknown spoke width leaves the zone a zone.
+    zone.as_object_mut().unwrap().remove("fill");
+    zone["thermal"] = json!({"mode":"relief","gap":0.7,"spoke_count":4,"spoke_angle":45});
     let (text, encoded) = write(&value);
     assert!(text.contains("(fill yes (thermal_gap 0.7))"));
     for key in ["spoke_width", "spoke_count", "spoke_angle"] {
@@ -1207,6 +1210,23 @@ fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
     let (text, encoded) = write(&value);
     assert!(dropped(&encoded, "zones/plain"));
     assert_areas(&text, "gr_poly", &[800.0]);
+}
+
+/// A refill with KiCad's own values would open connections, so a zone with a saved fill and an
+/// unknown setting is written as that copper.
+#[test]
+fn a_filled_zone_with_an_unknown_setting_is_written_as_its_copper() {
+    for key in ["clearance", "min_width", "thermal"] {
+        let mut value = only("zones");
+        let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+        zones.remove("with_hole");
+        zones["plain"].as_object_mut().unwrap().remove(key);
+        let (text, encoded) = write(&value);
+        assert!(!text.contains("(zone "), "{key}");
+        assert_areas(&text, "gr_poly", &[800.0]);
+        assert!(text.contains("(net \"GND\"))"), "{key}");
+        assert!(flattened(&encoded, "zones/plain"), "{key}");
+    }
 }
 
 /// An unknown priority is a loss only where a zone overlaps another one on its layer.

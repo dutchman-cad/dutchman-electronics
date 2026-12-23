@@ -300,6 +300,22 @@ impl Writer<'_> {
                 String::new()
             }
         };
+        if has_saved_copper(zone) && !states_refill_settings(zone) {
+            self.flattened(
+                path,
+                "This zone is written as its saved copper, in filled shapes, not as a KiCad zone: \
+                 the document does not state every setting a refill follows, and filling it again \
+                 could open connections. KiCad has no zone here to fill again or reshape",
+            );
+            self.metadata(
+                path,
+                &zone.name,
+                &zone.attributes,
+                &zone.source_ref,
+                zone.locked,
+            );
+            return self.fill_as_copper(path, zone, &BTreeMap::new());
+        }
         let settings = self.zone_settings(path, zone);
         let fills = self.current_fill(path, zone)?;
         self.fill_as_copper(path, zone, &fills)?;
@@ -462,11 +478,19 @@ impl Writer<'_> {
             Some(priority @ 1..) => out.push_str(&format!(" (priority {priority})")),
             Some(_) => self.dropped(&format!("{path}/priority"), OUTSIDE),
         }
+        // A solid connection is a form of its own.
+        let solid = matches!(&zone.thermal, Some(t) if t.mode == ThermalMode::Solid);
+        let connect = if solid { " yes" } else { "" };
         match zone.clearance {
             Some(clearance) => {
-                out.push_str(&format!(" (connect_pads (clearance {clearance}))"));
+                out.push_str(&format!(" (connect_pads{connect} (clearance {clearance}))"));
             }
-            None => self.dropped(&format!("{path}/clearance"), UNKNOWN),
+            None => {
+                if solid {
+                    out.push_str(" (connect_pads yes)");
+                }
+                self.dropped(&format!("{path}/clearance"), UNKNOWN);
+            }
         }
         match zone.min_width {
             Some(width) => out.push_str(&format!(" (min_thickness {width})")),
@@ -537,10 +561,25 @@ impl Writer<'_> {
             self.dropped(path, UNKNOWN);
             return;
         };
+        if thermal.mode == ThermalMode::Solid {
+            // Written with the pad connection; a solid one has no gap or spokes.
+            for (key, present) in [
+                ("gap", thermal.gap.is_some()),
+                ("spoke_width", thermal.spoke_width.is_some()),
+                ("spoke_count", thermal.spoke_count.is_some()),
+                ("spoke_angle", thermal.spoke_angle.is_some()),
+            ] {
+                if present {
+                    self.dropped(&format!("{path}/{key}"), OUTSIDE);
+                }
+            }
+            return;
+        }
         if thermal.mode != ThermalMode::Relief {
             self.dropped(
                 path,
-                "Only thermal relief is written; KiCad may apply relief to this zone",
+                "Only thermal relief and solid connections are written; KiCad may apply relief to \
+                 this zone",
             );
             return;
         }
@@ -722,6 +761,24 @@ impl Writer<'_> {
         );
         Ok(())
     }
+}
+
+/// Whether the zone has copper that a refill would replace.
+fn has_saved_copper(zone: &Zone) -> bool {
+    zone.fill.as_ref().is_some_and(|fill| {
+        fill.validity == FillValidity::Current && fill.regions.values().any(|r| !r.is_empty())
+    })
+}
+
+/// Whether the zone states what a refill follows: the clearance, the minimum width, and the pad
+/// connection. With KiCad's own values for any of these, filling again can open connections.
+fn states_refill_settings(zone: &Zone) -> bool {
+    let connection = zone.thermal.as_ref().is_some_and(|t| match t.mode {
+        ThermalMode::Solid => true,
+        ThermalMode::Relief => t.gap.is_some() && t.spoke_width.is_some(),
+        _ => false,
+    });
+    zone.clearance.is_some() && zone.min_width.is_some() && connection
 }
 
 /// Whether the outlines of two zones share an area. Also when there is too much to compare.

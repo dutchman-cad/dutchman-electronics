@@ -254,7 +254,7 @@ fn an_outline_that_crosses_itself_gives_up_the_zone_and_keeps_the_copper() {
 }
 
 #[test]
-fn kicad_gets_zones_with_the_saved_fill_and_circuit_json_the_same_pours() {
+fn kicad_gets_the_saved_fill_as_copper_and_circuit_json_the_same_pours() {
     let source = read("small-board.PcbDoc");
     let mut plain = source.clone();
     plain.pours.clear();
@@ -265,9 +265,9 @@ fn kicad_gets_zones_with_the_saved_fill_and_circuit_json_the_same_pours() {
     };
     let (text, before) = (kicad(&doc), kicad(&plain));
     let count = |text: &str, start: &str| text.lines().filter(|l| l.starts_with(start)).count();
-    assert_eq!(count(&text, "(zone "), 2);
-    assert_eq!(count(&text, "(filled_polygon "), 2);
-    assert_eq!(count(&text, "(gr_poly "), 0);
+    // No minimum width is read, so a refill could open connections: KiCad gets no zone.
+    assert_eq!(count(&text, "(zone "), 0);
+    assert_eq!(count(&text, "(gr_poly "), 2);
     assert_eq!(count(&before, "(gr_poly "), 2);
     let pours = |doc: &Document| {
         let written =
@@ -351,10 +351,6 @@ fn the_pour_with_the_copper_in_the_overlap_is_higher() {
     assert_eq!(priorities(&doc, 2), [Some(0), Some(1)]);
     assert!(noted(&doc, "derived from the saved copper"));
     assert!(!noted(&doc, "pour order"));
-    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
-    let text = String::from_utf8(written.bytes).unwrap();
-    assert_eq!(text.matches("(priority 1)").count(), 1);
-    assert_eq!(text.matches("(priority ").count(), 1);
 }
 
 #[test]

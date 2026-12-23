@@ -366,7 +366,8 @@ a pour with a curved edge, a pour without saved copper, and a pour with anything
 A zone that validation refuses becomes plain copper regions again, with a note. These notes are
 made only here; the notes of the read, which package manifests hold, do not change.
 
-KiCad gets a zone with its saved fill. Circuit JSON has no zones, so it gets the fill as pours,
+KiCad gets the saved fill as [filled shapes, not as a zone](kicad-writer.md#saved-fills-and-a-refill),
+as we read no minimum width for these pours. Circuit JSON has no zones, so it gets the fill as pours,
 one for each filled region.
 
 ## Repeated designators
