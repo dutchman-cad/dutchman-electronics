@@ -289,6 +289,25 @@ impl Saved {
                 );
             }
         }
+        // NAME and VALUE become the part's name and value. No other attribute has a field.
+        let values = self
+            .attributes
+            .values()
+            .flatten()
+            .filter(|a| {
+                !matches!(a.get("name").map(String::as_str), Some("NAME" | "VALUE"))
+                    && a.get("value").is_some_and(|v| !v.is_empty())
+            })
+            .count();
+        if values > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!(
+                    "{values} part attribute values omitted as part data: a part keeps its name, value, and package, and a shown attribute stays as silkscreen text only"
+                ),
+            );
+        }
         let mask = super::mask::Rules::new(rules, out);
         super::silk::draw(
             &self.plain,
