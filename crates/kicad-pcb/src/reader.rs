@@ -10,7 +10,7 @@
 //! the pad's x axis and its WIDTH along its y axis; a drill offset leaves the hole at the pad's
 //! position and moves the copper. Both are checked against KiCad on `k10-oval-drills`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
@@ -281,7 +281,7 @@ struct Reader {
     nets_stated: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
-    mapped_layers: std::collections::HashSet<usize>,
+    mapped_layers: HashSet<usize>,
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
@@ -3851,13 +3851,18 @@ fn read_stack(
 /// part is never in both lists: when two entries of one variant disagree, the first is kept.
 fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) -> Vec<Variant> {
     let mut variants: Vec<Variant> = Vec::new();
+    // The place of each name, and the parts each variant fits and leaves out so far.
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut fitted: HashSet<(usize, &str)> = HashSet::new();
+    let mut not_fitted: HashSet<(usize, &str)> = HashSet::new();
     for v in root
         .child("variants")
         .into_iter()
         .flat_map(|v| v.children("variant"))
     {
         match v.child("name").and_then(|n| n.str_at(0)) {
-            Some(name) if !variants.iter().any(|seen| seen.name == name) => {
+            Some(name) if !places.contains_key(name) => {
+                places.insert(name, variants.len());
                 variants.push(Variant {
                     name: name.to_string(),
                     ..Variant::default()
@@ -3874,7 +3879,8 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
         }
     }
     for e in entries {
-        let Some(variant) = variants.iter_mut().find(|v| v.name == e.variant) else {
+        let place = places.get(e.variant.as_str()).copied();
+        let Some((place, variant)) = place.and_then(|i| Some((i, variants.get_mut(i)?))) else {
             tally.add(
                 Severity::Warning,
                 format!(
@@ -3893,16 +3899,15 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
                 e.variant
             )
         };
+        let part = (place, d.as_str());
         match e.dnp {
-            Some(true) if variant.fitted.contains(d) => tally.add(Severity::Warning, both()),
-            Some(true) if !variant.not_fitted.contains(d) => variant.not_fitted.push(d.clone()),
+            Some(true) if fitted.contains(&part) => tally.add(Severity::Warning, both()),
+            Some(true) if not_fitted.insert(part) => variant.not_fitted.push(d.clone()),
             // Fitting a part the board fits changes nothing; only a DNP part is listed.
-            Some(false) if e.board_dnp && variant.not_fitted.contains(d) => {
+            Some(false) if e.board_dnp && not_fitted.contains(&part) => {
                 tally.add(Severity::Warning, both());
             }
-            Some(false) if e.board_dnp && !variant.fitted.contains(d) => {
-                variant.fitted.push(d.clone());
-            }
+            Some(false) if e.board_dnp && fitted.insert(part) => variant.fitted.push(d.clone()),
             _ => {}
         }
         if let Some(comment) = &e.value {
