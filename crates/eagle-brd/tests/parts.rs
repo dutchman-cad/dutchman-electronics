@@ -325,3 +325,21 @@ fn package_circles_are_read_and_cutouts_are_not_copper() {
         assert!(r.notes.iter().any(|n| n.message.contains(text)), "{text}");
     }
 }
+
+/// We draw a hatched polygon of no signal solid, and say so.
+#[test]
+fn a_hatched_polygon_of_no_signal_is_noted() {
+    let plain = concat!(
+        r#"<polygon width="0.2" layer="1" pour="hatch" spacing="1"><vertex x="30" y="2"/>"#,
+        r#"<vertex x="32" y="2"/><vertex x="30" y="4"/></polygon>"#,
+    );
+    let xml = include_str!("boards/fusion/f02-track-via/f02-track-via.brd").replacen(
+        "<plain>",
+        &format!("<plain>{plain}"),
+        1,
+    );
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    assert!(r.notes.iter().any(|n| n
+        .message
+        .contains("1 hatched copper polygon(s) of no signal")));
+}
