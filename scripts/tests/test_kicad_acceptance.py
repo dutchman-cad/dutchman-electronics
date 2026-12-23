@@ -2407,6 +2407,27 @@ class SharperTests(unittest.TestCase):
         self.assertIn('pads join by spokes, expected solid', judged('solid', ''))
         self.assertIn('pads join yes, expected relief', judged('relief', 'yes'))
 
+    def test_a_bare_hole_and_a_letter_open_only_so_much(self):
+        def judged(size, holes=(), texts=()):
+            plotted = {'F.Mask': [check.opening_of(self.square(size))]}
+            return check.compare_openings([], list(holes), plotted, check.Cell(), [],
+                                          dict(texts), losses()).result()['result']
+        hole = [('F.Mask', (0.0, 0.0), (-0.5, -0.5, 0.5, 0.5))]
+        self.assertEqual(judged(1.0, hole), 'right')
+        self.assertEqual(judged(20.0, hole), 'wrong')
+        texts = [('F.Mask', [((0.0, 0.0), 10.0, 2.0)])]
+        self.assertEqual(judged(1.0, texts=texts), 'right')
+        self.assertEqual(judged(4.0, texts=texts), 'wrong')
+
+    @staticmethod
+    def square(size):
+        outline = check.Outline()
+        corners = [(-size / 2, -size / 2), (size / 2, -size / 2), (size / 2, size / 2),
+                   (-size / 2, size / 2)]
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            outline.line(a, b)
+        return outline
+
 
 if __name__ == '__main__':
     unittest.main()

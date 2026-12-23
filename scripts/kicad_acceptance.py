@@ -2572,7 +2572,10 @@ def neutral_openings(board_id, board):
             said = pad['openings'].get(layer)
             if said is None:
                 if pad['bare'] and layer.endswith('.Mask'):
-                    holes.append((layer, pad['hole']))
+                    # The opening is at most as large as the hole.
+                    hole = wanted_opening(pad['bore'], pad['place'], 0.0) if pad['bore'] else None
+                    bounds = hole['bounds'] if hole else None
+                    holes.append((layer, pad['hole'], bounds))
                 continue
             face = f'{layer[0]}.Cu'
             used = pad['shapes'].get(face) or next(iter(pad['shapes'].values()), None)
@@ -2704,18 +2707,24 @@ def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
         if near_by:
             near_by[0]['claimed'] = True
             differ(item, 'open, expected covered')
-    for layer, at in holes:
-        near_by = close(layer, at, TOLERANCE)
-        if near_by:
-            near_by[0]['claimed'] = True
+    for layer, at, bounds in holes:
+        for got in close(layer, at, TOLERANCE):
+            slack = CHORD if got['chordal'] else TOLERANCE
+            if bounds is None or all(got['bounds'][i + 2] - got['bounds'][i]
+                                     <= bounds[i + 2] - bounds[i] + slack for i in (0, 1)):
+                got['claimed'] = True
+                break
     def lettering(layer, got):
         """Whether an opening can be a letter: `texts` has for each layer the place and reach
         of its texts, or None where anything may be drawn."""
         if layer not in texts:
             return False
         near_texts = texts[layer] if isinstance(texts, dict) else None
-        return near_texts is None or any(math.dist(mid_of(got['bounds']), at) <= reach
-                                         for at, reach in near_texts)
+        size = max(got['bounds'][i + 2] - got['bounds'][i] for i in (0, 1))
+        # A text's entry may end with the size of its largest letter.
+        return near_texts is None or any(
+            math.dist(mid_of(got['bounds']), at) <= reach and (not limit or size <= limit[0])
+            for at, reach, *limit in near_texts)
 
     for layer, openings in plotted.items():
         for got in openings:
@@ -4794,7 +4803,9 @@ def check_board(kicad, name, source, work):
         texts = {}
         for text in neutral_texts(board_id, board):
             reach = (len(text['text']) + 2) * text['height'] * 1.5
-            texts.setdefault(text['layer'], []).append((text['at'], reach))
+            # A letter is at most twice the text's height; a knockout text is one box.
+            largest = 2 * (reach if text.get('knockout') else text['height'])
+            texts.setdefault(text['layer'], []).append((text['at'], reach, largest))
         if own_items(board, 'texts') or own_items(board, 'graphics'):
             texts.update(dict.fromkeys(layers))
         return compare_openings(items, holes, {layer: plots[layer] for layer in layers},
