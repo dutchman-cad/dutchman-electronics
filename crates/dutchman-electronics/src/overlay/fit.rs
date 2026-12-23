@@ -8,6 +8,10 @@
 //! and after the first letter's side bearing (`docs/kicad-text-metrics.md`). Altium starts the
 //! pen at the position itself, or one pen width inside a frame's edge
 //! (`docs/altium-text-frames.md`).
+//!
+//! For Circuit JSON we move an Altium text that is placed by the line its letters stand on, so
+//! that the letters of Circuit JSON's font stand there (`docs/neutral-format/adapters.md`,
+//! "Where a text stands in Circuit JSON").
 
 use board_model::{
     EmbeddedFont, HorizontalAnchor, Point, StrokeFont, Text, TextFont, VerticalAnchor,
@@ -15,7 +19,7 @@ use board_model::{
 };
 use board_text::FrameLine;
 use dutchman_board_core::{Note, Stage};
-use dutchman_board_model::{Document, KICAD_EM_PER_SIZE};
+use dutchman_board_model::{Document, LayerKind, KICAD_EM_PER_SIZE};
 use std::collections::BTreeSet;
 
 use super::system_fonts::{LocalFace, SystemFonts};
@@ -52,6 +56,77 @@ const UNEVEN: &str = "KiCad lines up the lines of this text by their spacing and
 
 const SPACED: &str = "KiCad spaces the lines of its stroke font by its own rule, so they can lie \
     a little higher or lower than in the source";
+
+/// The note on the texts that we moved for Circuit JSON, with the farthest that one of them
+/// moved from the original's point, in mm.
+fn anchor_note(far: f64) -> String {
+    format!(
+        "Circuit JSON does not say which point of a text its anchor is. We place these texts so \
+         that their letters stand where the original has them when a program puts the outer \
+         edges of the drawn letters on the anchor. A program that reads the anchor in another \
+         way can draw them up to {far:.3} mm from there."
+    )
+}
+
+/// Where the anchor of a `bottom_left` text of Circuit JSON lies from the position of `text`, in
+/// the text's own frame before it is mirrored and turned (x toward its end, y up), so that the
+/// letters stand on the line and start at the point where the source has them. `text` is placed
+/// by the left end of that line, which for a stroke font is a pen line and for a TrueType font
+/// the lower and left edge of the ink. `written` is what the file says, on a layer of this kind.
+///
+/// `None` for a text placed another way, and for one that Circuit JSON does not turn or mirror
+/// as the source does.
+#[cfg(feature = "tscircuit")]
+fn circuit_json_anchor(
+    text: &Text,
+    written: &dutchman_board_model::Text,
+    layer: LayerKind,
+) -> Option<(f64, f64)> {
+    if text.anchor != board_model::TextAnchor::default()
+        || text.wrap_width.is_some()
+        || text.line_pitch.is_some()
+        || text.knockout
+    {
+        return None;
+    }
+    // A note text has no turn, and a fabrication note text no mirroring.
+    let held = match layer {
+        LayerKind::Silkscreen | LayerKind::Copper => true,
+        LayerKind::Fabrication => !text.mirrored,
+        LayerKind::Mechanical => text.rotation_deg == 0.0,
+        _ => false,
+    };
+    if !held {
+        return None;
+    }
+    let size = written.kicad_size();
+    let (left, up) = tscircuit_json::bottom_left_letters(&written.text)?;
+    Some(match text.font {
+        TextFont::Stroke { .. } => (-left * size, -up * size),
+        // The ink starts at the anchor already, and its lower edge is half a pen under the pen
+        // line.
+        TextFont::TrueType { .. } => (0.0, -(up - left) * size),
+    })
+}
+
+#[cfg(not(feature = "tscircuit"))]
+fn circuit_json_anchor(
+    _: &Text,
+    _: &dutchman_board_model::Text,
+    _: LayerKind,
+) -> Option<(f64, f64)> {
+    None
+}
+
+/// Whether the adapter keeps this text's baseline by putting its bottom anchor under it, which
+/// is where KiCad has the baseline: a one-line text of a named TrueType font.
+fn moved_to_the_bottom(text: &Text) -> bool {
+    matches!(&text.font, TextFont::TrueType { name, .. } if !name.trim().is_empty())
+        && text.anchor.vertical == VerticalAnchor::Baseline
+        && text.line_pitch.is_none()
+        && text.wrap_width.is_none()
+        && !text.content.contains('\n')
+}
 
 /// The lines of a framed text, or `None` when we do not have the widths of its letters.
 struct Rows {
@@ -273,8 +348,8 @@ fn trimmed(text: &str) -> Option<String> {
     (!joined.is_empty() && joined != text).then(|| joined.to_string())
 }
 
-/// Writes the lines of each framed text into the document and, for a KiCad board made from an
-/// Altium board, moves each text to where Altium draws it.
+/// Writes the lines of each framed text into the document and, for a file made from an Altium
+/// board, moves each text to where Altium draws it.
 pub(crate) fn fit_texts(
     source: &board_model::ReadOutcome,
     altium: bool,
@@ -285,6 +360,9 @@ pub(crate) fn fit_texts(
     let mut notes = Vec::new();
     // The paths of the adapter's notes that the move makes untrue.
     let mut placed = Vec::new();
+    // The texts we moved for Circuit JSON, and the farthest of those moves.
+    let mut anchored = Vec::new();
+    let mut far = 0.0f64;
     let mut local = LocalFonts {
         system,
         found: Vec::new(),
@@ -334,6 +412,30 @@ pub(crate) fn fit_texts(
                     Note::new("target.intent_flattened", Stage::Encode, BROKEN)
                         .with_path(format!("{path}/wrap_width")),
                 );
+            }
+            if altium && !kicad {
+                let layer = out_board.layers.get(&out.layer).map(|l| l.kind);
+                if let Some((x, y)) = layer.and_then(|kind| circuit_json_anchor(text, out, kind)) {
+                    far = far.max(x.hypot(y));
+                    let x = if text.mirrored { -x } else { x };
+                    let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
+                    // From the source's point: the adapter may have moved the document's.
+                    out.position.x = text.at.x + x * cos - y * sin;
+                    out.position.y = text.at.y + x * sin + y * cos;
+                    placed.push(format!("/texts/{index}"));
+                    anchored.push(format!("{path}/position"));
+                } else if moved_to_the_bottom(text) {
+                    // The adapter moved it to its bottom for KiCad and says nothing.
+                    notes.push(
+                        Note::new(
+                            "geometry.approximated",
+                            Stage::Encode,
+                            board_neutral::PLACED_BY_BASELINE,
+                        )
+                        .with_path(format!("{path}/position"))
+                        .with_disposition(dutchman_board_core::Disposition::Approximated),
+                    );
+                }
             }
             // A frame whose lines we do not know stays where the adapter put it.
             if !(altium && kicad) || framed != rows.is_some() {
@@ -405,6 +507,14 @@ pub(crate) fn fit_texts(
                 out.position.y += x * sin + y * cos;
             }
         }
+    }
+    for path in anchored {
+        let mut note = Note::new("geometry.approximated", Stage::Encode, anchor_note(far))
+            .with_path(path)
+            .with_disposition(dutchman_board_core::Disposition::Approximated);
+        note.method = Some("letter edges on the anchor".into());
+        note.error_bound = Some(far);
+        notes.push(note);
     }
     // A counted note can name texts that moved and texts that did not. Those that did not keep
     // the words as they are.

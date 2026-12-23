@@ -1572,6 +1572,38 @@ fn glyph(c: char) -> Option<Vec<Vec<Point>>> {
     )
 }
 
+/// Where the letters of the one-line text `line` lie when its `anchor_alignment` is
+/// `bottom_left`, as [`silk_text`] draws them, both as shares of the font size: how far right of
+/// the anchor the pen line of the first letter's left end is, and how far above the anchor the
+/// pen line is that the letters stand on ([`alphabet::BASELINE`]). A letter that reaches below
+/// that line lifts it.
+///
+/// `None` for a text that starts with a space, has a line break, has a character without a
+/// glyph, or draws nothing.
+pub fn bottom_left_letters(line: &str) -> Option<(f64, f64)> {
+    if line.starts_with(char::is_whitespace)
+        || line.contains(['\n', '\r'])
+        || line.contains("\\n")
+        || line.chars().count() > MAX_TEXT_CHARS
+    {
+        return None;
+    }
+    let mut lowest: Option<f64> = None;
+    for c in line.chars() {
+        match glyph(c) {
+            Some(runs) => {
+                for p in runs.iter().flatten() {
+                    lowest = Some(lowest.map_or(p.y, |low| low.max(p.y)));
+                }
+            }
+            None if c.is_whitespace() => {}
+            None => return None,
+        }
+    }
+    let half_pen = alphabet::STROKE_WIDTH_RATIO / 2.0;
+    Some((half_pen, lowest? - alphabet::BASELINE + half_pen))
+}
+
 /// Gives every drawing of one silkscreen element its part.
 fn set_owner(graphics: &mut [Graphic], part: Option<&str>) {
     for graphic in graphics {

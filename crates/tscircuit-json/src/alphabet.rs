@@ -32,6 +32,10 @@ pub const ADVANCE_RATIO: f64 = 0.692052;
 /// The distance between lines, as a share of the font size.
 pub const LINE_HEIGHT_RATIO: f64 = 1.152;
 
+/// Where the capitals without a round bottom stand: the height of the pen line at their lowest
+/// points in the unit box of [`GLYPHS`] (Y down).
+pub const BASELINE: f64 = 0.94897;
+
 /// Each glyph as SVG-like pen paths in a unit box, Y down: `M x y L x y ...`.
 pub const GLYPHS: &[(char, &str)] = &[
     ('!', "M0.301026 0.270996 L0.301026 0.749566 M0.251466 0.94897 L0.350587 0.94897"),

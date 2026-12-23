@@ -162,6 +162,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
 | `crates/gerber/src/assemble.rs:1561` | the set has no drill file in Gerber form: the holes are as the drill files give them, so a square hole is read as a round one |
 | `crates/tscircuit-json/src/via_span.rs:8` | {count} drill layer pairs of vias that name no span on this board (the vias are read as through) |
+| `crates/dutchman-electronics/src/overlay/fit.rs` | Circuit JSON does not say which point of a text its anchor is. We place these texts so that their letters stand where the original has them when a program puts the outer edges of the drawn letters on the anchor. A program that reads the anchor in another way can draw them up to {far:.3} mm from there. |
 
 ## Unsupported records
 

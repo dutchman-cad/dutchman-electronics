@@ -1001,13 +1001,52 @@ class TrueTypeTextTests(unittest.TestCase):
 
     def test_size_and_place(self):
         size = 2048 / 2384 / check.KICAD_EM_PER_SIZE
+        # R and B stand on the line at the bottom of their ink, so the anchor is the place.
         found = check.placed_text(self.TEXT, self.FONTS)
         self.assertAlmostEqual(found['height'], 0.614043, delta=0.000001)
-        self.assertAlmostEqual(found['at'][0], 10.0)
-        self.assertAlmostEqual(found['at'][1], 10.0 - 0.17 * size)
-        turned = check.placed_text({**self.TEXT, 'rotation_deg': 90.0}, self.FONTS)
-        self.assertAlmostEqual(turned['at'][0], 10.0 + 0.17 * size)
+        self.assertEqual(found['at'], (10.0, 10.0))
+        # The g of Circuit JSON's font reaches 0.211631 of its size under that line.
+        low = {**self.TEXT, 'content': 'Rg'}
+        found = check.placed_text(low, self.FONTS)
+        self.assertAlmostEqual(found['at'][1], 10.0 - 0.211631 * size)
+        turned = check.placed_text({**low, 'rotation_deg': 90.0}, self.FONTS)
+        self.assertAlmostEqual(turned['at'][0], 10.0 + 0.211631 * size)
         self.assertAlmostEqual(turned['at'][1], 10.0)
+
+    def test_a_knockout_keeps_the_place_by_its_bottom(self):
+        size = 2048 / 2384 / check.KICAD_EM_PER_SIZE
+        found = check.placed_text({**self.TEXT, 'knockout': True}, self.FONTS)
+        self.assertAlmostEqual(found['at'][1], 10.0 - 0.17 * size)
+
+    def test_a_stroke_text_stands_on_its_pen_line(self):
+        text = {**self.TEXT, 'content': 'TEST', 'height': 2.0,
+                'font': {'Stroke': {'width': 0.2, 'font': 'Default'}}}
+        # README.txt of one-text: half a pen of 0.09 left, and the S reaches 0.012244 lower.
+        found = check.placed_text(text, [])
+        self.assertAlmostEqual(found['at'][0], 9.91)
+        self.assertAlmostEqual(found['at'][1], 9.885512)
+        mirrored = check.placed_text({**text, 'mirrored': True}, [])
+        self.assertAlmostEqual(mirrored['at'][0], 10.09)
+        for unmoved in ({'content': ' T'}, {'content': 'T\nT'}, {'content': 'T\u03a9'}):
+            self.assertEqual(check.placed_text({**text, **unmoved}, [])['at'], (10.0, 10.0))
+        drawn = check.placed_text({**text, 'rotation_deg': 90.0}, [], ('mechanical', 'top'))
+        self.assertEqual(drawn['at'], (10.0, 10.0))
+
+    def test_the_old_place_is_reported(self):
+        stroke = {**self.TEXT, 'font': {'Stroke': {'width': 0.1, 'font': 'Default'}}}
+        for text in (stroke, {**self.TEXT, 'content': 'Rg'}):
+            placed = check.placed_text(text, self.FONTS)
+            source = {'key': '/boards/board/texts/text-0', 'group': 0, 'part': '',
+                      'side': 'top', 'text': text['content'], **placed}
+            # The converter used to write a stroke text at the source's point, and a TrueType
+            # text 0.17 of its size below it.
+            old = (10.0, 10.0 if 'Stroke' in text['font'] else 10.0 - 0.17 * placed['height'])
+            for at, clean in ((placed['at'], True), (old, False)):
+                element = {'type': 'pcb_silkscreen_text', 'layer': 'top', 'text': text['content'],
+                           'anchor_position': {'x': at[0], 'y': at[1]},
+                           'font_size': placed['height']}
+                cell = check.compare_silk([], [source], [element], check.Notes([], False))
+                self.assertEqual(not cell.wrong, clean, cell.wrong)
 
     def test_without_the_file(self):
         found = check.placed_text(self.TEXT, [])

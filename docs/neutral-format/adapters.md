@@ -156,8 +156,41 @@ factor lies in the middle. A symbol font can be far outside this range.
 
 A one-line text placed by its baseline keeps it: its place moves down by 0.17 KiCad sizes, to the
 bottom anchor. KiCad 10.0.9 puts the baseline there in every family above, and our DejaVu boards
-show that an Altium text's place is its baseline. Along the line, KiCad starts the first letter at
+show that an Altium text's place is its baseline. (Circuit JSON has a rule of its own:
+[Where a text stands in Circuit JSON](#where-a-text-stands-in-circuit-json).) Along the line, KiCad starts the first letter at
 its side bearing and Altium starts the ink at the anchor, which the note of the text says.
+
+### Where a text stands in Circuit JSON
+
+Altium places a string by the left end of the line its letters stand on: for a stroke font the
+pen line starts there (our `altium-all-features` Gerber export starts the pen lines of "Sans" at
+(25, 27), the text's own place), and for a TrueType font the ink starts there and stands on it.
+The neutral document cannot say that: its anchors are the nine of a box. So `convert --to
+tscircuit` moves such a text itself, from the place in the source board.
+
+The definitions we vendor give a text `anchor_position`, `anchor_alignment`, and `font_size`
+without saying what they are measured from ([`pcb_silkscreen_text.ts`](../../third_party/circuit-json/src/pcb/pcb_silkscreen_text.ts)),
+and the repository's [README](https://github.com/tscircuit/circuit-json/blob/main/README.md) says
+no more: it declares `anchor_alignment: NinePointAnchor`. Our assumption is the one our reader
+draws with: the outer edges of the drawn letters of `tscircuit2024` (the alphabet's pen strokes,
+0.09 of the size wide) lie on the anchor. So for `bottom_left`:
+
+| Source font | The anchor, from the source's place, in the text's own frame |
+|---|---|
+| Stroke | Half a pen left. Down by half a pen and by what the lowest letter reaches below the line of the capitals (0.94897 of the alphabet's unit box) |
+| TrueType | Not sideways. Down by what the lowest letter reaches below that line, so that the lower edge of the ink of the other letters is on the baseline |
+
+Turned and mirrored texts, also on the bottom, move in their own frame. A `geometry.approximated`
+note gives the farthest move of the file: a program that reads the anchor in another way can
+draw the letters that far from there. We do not move a text of several lines, one that starts
+with a space, one with a character the alphabet does not have, a knockout text, a turned note
+text, or a mirrored fabrication note text; the note on the baseline stays for those, also for a
+TrueType text that the adapter put by its bottom. The letters
+are still those of Circuit JSON's font, whose capitals are about 0.68 of the size high and not as
+wide as the source's.
+
+A Circuit JSON made from a neutral document has no source board: there the texts stay where the
+document has them.
 
 ## Text on copper
 

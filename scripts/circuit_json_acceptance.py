@@ -685,23 +685,86 @@ def compare_look(cell, text, read, label, notes):
                     f'{label}: {words}')
 
 
-def placed_text(text, fonts):
-    """The height and place that the written file should give a text of a source board. Only a
-    TrueType text differs from the source. A source that states a line pitch is KiCad, whose size
-    and place we keep. Else the source states the height of the font's cell and we write KiCad's
-    size, and a one-line text placed by its baseline moves down to its bottom."""
+def tscircuit_letters():
+    """The lowest point of each letter of Circuit JSON's font in its unit box (y down), and the
+    pen and the line the capitals stand on, from the tables of the reader's alphabet."""
+    source = (Path(__file__).resolve().parent.parent
+              / 'crates/tscircuit-json/src/alphabet.rs').read_text(encoding='utf-8')
+    numbers = {name: float(re.search(rf'const {name}: f64 = ([0-9.]+);', source)[1])
+               for name in ('STROKE_WIDTH_RATIO', 'BASELINE')}
+    lowest = {}
+    for letter, path in re.findall(r"""\(\s*'(\\.|[^'\\])',\s*"([^"]*)",?\s*\)""", source):
+        lows = [float(y) for y in re.findall(r'[ML]\s*\S+\s+([0-9.+-]+)', path)]
+        if lows:
+            lowest[letter[-1]] = max(lows)
+    return lowest, numbers['STROKE_WIDTH_RATIO'], numbers['BASELINE']
+
+
+TSCIRCUIT_LETTERS = tscircuit_letters()
+
+
+def anchor_from_line(text, content, sheet):
+    """Where the `bottom_left` anchor lies from the position of a source text that is placed by
+    the left end of the line its letters stand on, in font sizes and in the text's own frame (y
+    up). None when the file keeps the place another way (docs/neutral-format/adapters.md,
+    "Where a text stands in Circuit JSON")."""
+    lowest, pen, baseline = TSCIRCUIT_LETTERS
+    anchor = text.get('anchor')
+    if not anchor:
+        return None
+    if (anchor['vertical'], anchor.get('horizontal', 'Left')) != ('Baseline', 'Left'):
+        return None
+    if ('frame' in text or text.get('wrap_width') is not None
+            or text.get('line_pitch') is not None or text.get('knockout')):
+        return None
+    kind = sheet[0] if sheet else None
+    if (kind == 'courtyard' or (kind == 'fabrication' and text.get('mirrored'))
+            or (kind == 'mechanical' and text['rotation_deg'])):
+        return None
+    if (not content or content[0].isspace() or '\n' in content or '\r' in content
+            or '\\n' in content):
+        return None
+    if any(c not in lowest and not c.isspace() for c in content):
+        return None
+    lows = [lowest[c] for c in content if c in lowest]
+    if not lows:
+        return None
+    below = max(lows) - baseline
+    if isinstance(text.get('font'), dict) and 'TrueType' in text['font']:
+        return 0.0, -below
+    return -pen / 2, -below - pen / 2
+
+
+def placed_text(text, fonts, sheet=None):
+    """The height and place that the written file should give a text of a source board, on a
+    drawing layer of the kind and side `sheet` or on silkscreen or copper.
+
+    A TrueType text has another height: a source that states a line pitch is KiCad, whose size we
+    keep, and else the source states the height of the font's cell and we write KiCad's size. A
+    text placed by the line its letters stand on has its anchor where the letters of Circuit
+    JSON's font stand on that line. Else a one-line TrueType text placed by its baseline moves
+    down to its bottom."""
     at, height = xy(text['at']), text['height']
     font = (text.get('font') or {}).get('TrueType') if isinstance(text.get('font'), dict) else None
-    if not font or not font['name'].strip() or text.get('line_pitch') is not None:
-        return {'at': at, 'height': height}
-    wanted = (font['name'].lower(), font['bold'], font['italic'])
-    data = next((bytes(f['data']) for f in fonts
-                 if (f['family'].lower(), f['bold'], f['italic']) == wanted), b'')
-    size = height * (em_per_height(data) or EM_PER_HEIGHT) / KICAD_EM_PER_SIZE
-    if text['anchor']['vertical'] == 'Baseline' and '\n' not in text['content']:
-        down, turn = size * BASELINE_ABOVE_BOTTOM, math.radians(text['rotation_deg'])
-        at = at[0] + down * math.sin(turn), at[1] - down * math.cos(turn)
-    return {'at': at, 'height': round(size, 6)}
+    truetype = bool(font and font['name'].strip() and text.get('line_pitch') is None)
+    if truetype:
+        wanted = (font['name'].lower(), font['bold'], font['italic'])
+        data = next((bytes(f['data']) for f in fonts
+                     if (f['family'].lower(), f['bold'], f['italic']) == wanted), b'')
+        height = height * (em_per_height(data) or EM_PER_HEIGHT) / KICAD_EM_PER_SIZE
+    offset = anchor_from_line(text, framed_content(text), sheet)
+    if offset:
+        x, y = offset[0] * height, offset[1] * height
+    elif truetype and text.get('anchor', {}).get('vertical') == 'Baseline' and '\n' not in text['content']:
+        x, y = 0.0, -height * BASELINE_ABOVE_BOTTOM
+    else:
+        x, y = 0.0, 0.0
+    if x or y:
+        x = -x if text.get('mirrored') else x
+        turn = math.radians(text['rotation_deg'])
+        at = (at[0] + x * math.cos(turn) - y * math.sin(turn),
+              at[1] + x * math.sin(turn) + y * math.cos(turn))
+    return {'at': at, 'height': round(height, 6) if truetype else height}
 
 
 def framed_content(text):
@@ -780,13 +843,13 @@ def source_board(source):
     areas += loose_areas
     outline = board['outline']
     drawing_texts = [
-        {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
-         'layer': sheet_of(layers[t['layer']]), 'text': framed_content(t), **placed_text(t, fonts),
-         **source_look(t),
+        {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'], 'layer': sheet,
+         'text': framed_content(t), **placed_text(t, fonts, sheet), **source_look(t),
          'part': '' if t.get('component') is None else
          board['components'][t['component']]['designator']}
         for i, t in enumerate(board['texts'])
-        if sheet_of(layers[t['layer']]) and t['content'].strip()]
+        for sheet in [sheet_of(layers[t['layer']])]
+        if sheet and t['content'].strip()]
     return {'parts': source_parts(board),
             'drawings': source_drawings(board.get('graphics', []), layers),
             'drawing_texts': drawing_texts,

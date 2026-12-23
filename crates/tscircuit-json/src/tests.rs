@@ -1454,3 +1454,19 @@ fn a_display_value_is_the_value_before_a_typed_display_field() {
     assert_eq!(read("simple_resistor", both), "10k 1%");
     assert_eq!(read("simple_chip", r#","display_resistance":"10k""#), "");
 }
+
+#[test]
+fn the_letters_of_a_bottom_left_text_lie_where_its_glyphs_say() {
+    // The pen is 0.09 of the size. T and E stand on the line at 0.94897 of the unit box, and g
+    // reaches 1.160601, so it lifts them.
+    let near = |text: &str, up: f64| {
+        let (left, found) = bottom_left_letters(text).unwrap();
+        assert!((left - 0.045).abs() < 1e-9, "{left}");
+        assert!((found - up).abs() < 1e-6, "{text}: {found}");
+    };
+    near("TE", 0.045);
+    near("T g", 0.045 + 0.211631);
+    for none in ["", " T", "T\nE", "T\\nE", "T\u{3a9}"] {
+        assert_eq!(bottom_left_letters(none), None, "{none:?}");
+    }
+}
