@@ -276,8 +276,8 @@ pub fn set_layers_mapped(
         if looks != assemble::Looks::Layer {
             continue;
         }
-        let l =
-            layer::read(&f.bytes).map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
+        let l = layer::attributes(&f.bytes)
+            .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
         let (function, source) = {
             if let Some(function) = l.function.clone() {
                 (Some(function), "attribute")

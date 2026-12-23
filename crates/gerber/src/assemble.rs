@@ -161,8 +161,37 @@ pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<Strin
     ])
 }
 
+/// Where a layer file's role comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoleSource {
+    /// The file's own `.FileFunction`, or the job file.
+    Stated,
+    /// Altium's copper position comment.
+    Comment,
+    FileName,
+}
+
+/// The file function of a layer file, from the first source that has one: the file itself, its
+/// entry in the job file, Altium's own copper position (which beats a file-name guess), its name.
+fn function_of(
+    file: &LayerFile,
+    name: &str,
+    job: Option<&job::JobFile>,
+) -> Option<(Vec<String>, RoleSource)> {
+    file.function
+        .clone()
+        .or_else(|| job.map(|f| f.function.clone()))
+        .map(|f| (f, RoleSource::Stated))
+        .or_else(|| comment_function(file, name).map(|f| (f, RoleSource::Comment)))
+        .or_else(|| filename_function(name).map(|f| (f, RoleSource::FileName)))
+}
+
+/// Whether a file of another board, by the `.ProjectId` both state.
+fn another_board(mine: Option<&String>, theirs: Option<&String>) -> bool {
+    mine.zip(theirs).is_some_and(|(m, t)| m.trim() != t.trim())
+}
+
 enum Kind {
-    Job(Job),
     Layer(Box<LayerFile>),
     Drill(DrillFile),
 }
@@ -254,44 +283,23 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         )));
     }
 
-    // Read every file that identifies itself by content.
-    let mut read: Vec<Read> = Vec::new();
-    let mut unreadable: Vec<String> = Vec::new();
+    // The job file: the entry when it is one, else the only one in the folder.
+    let mut jobs: Vec<(&str, Job)> = Vec::new();
     for f in files {
-        let head = f.bytes.get(..65536).unwrap_or(&f.bytes);
-        let kind = match looks(head) {
-            Looks::Job => job::read(&f.bytes).map(Kind::Job),
-            Looks::Layer => layer::read(&f.bytes).map(|l| Kind::Layer(Box::new(l))),
-            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
-            Looks::Other => continue,
-        };
-        match kind {
-            Ok(kind) => read.push(Read {
-                name: f.name.clone(),
-                kind,
-            }),
+        if looks(f.bytes.get(..65536).unwrap_or(&f.bytes)) != Looks::Job {
+            continue;
+        }
+        match job::read(&f.bytes) {
+            Ok(j) => jobs.push((f.name.as_str(), j)),
             Err(e) if f.name == entry => {
                 return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
             }
-            Err(e) => {
-                unreadable.push(f.name.clone());
-                notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name));
-            }
+            Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
         }
     }
-    let _ = unreadable;
-
-    // The job file: the entry when it is one, else the only one in the folder.
-    let jobs: Vec<(&str, &Job)> = read
-        .iter()
-        .filter_map(|r| match &r.kind {
-            Kind::Job(j) => Some((r.name.as_str(), j)),
-            _ => None,
-        })
-        .collect();
     let job: Option<(&str, &Job)> = match (entry_looks, jobs.as_slice()) {
-        (Looks::Job, _) => jobs.iter().find(|(n, _)| *n == entry).copied(),
-        (_, [one]) => Some(*one),
+        (Looks::Job, _) => jobs.iter().find(|(n, _)| *n == entry),
+        (_, [one]) => Some(one),
         (_, []) => None,
         (_, many) => {
             let list: Vec<String> = many.iter().map(|(n, _)| n.to_string()).collect();
@@ -305,23 +313,54 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             );
             None
         }
-    };
-    let entry_project: Option<String> = match (entry_looks, job) {
-        (Looks::Job, Some((_, j))) => j.project.clone(),
-        _ => read
-            .iter()
-            .find(|r| r.name == entry)
-            .and_then(|r| match &r.kind {
-                Kind::Layer(l) => l.project.clone(),
-                _ => None,
-            }),
     }
-    .or_else(|| job.and_then(|(_, j)| j.project.clone()));
-
-    // Roles of the layer files, keeping only this board's (by .ProjectId).
+    .map(|(n, j)| (*n, j));
     let job_function = |name: &str| -> Option<&job::JobFile> {
         job.and_then(|(_, j)| j.files.iter().find(|f| f.path.eq_ignore_ascii_case(name)))
     };
+    let entry_project: Option<String> = match (entry_looks, job) {
+        (Looks::Job, Some((_, j))) => j.project.clone(),
+        _ => {
+            layer::attributes(&entry_file.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{entry}: {e}")))?
+                .project
+        }
+    }
+    .or_else(|| job.and_then(|(_, j)| j.project.clone()));
+
+    // Read every layer and drill file, by its content. A layer file's attributes come first: one
+    // the board does not use is not drawn, so it costs neither time nor memory.
+    let mut read: Vec<Read> = Vec::new();
+    let mut set_budget = layer::SetBudget::default();
+    for f in files {
+        let kind = match looks(f.bytes.get(..65536).unwrap_or(&f.bytes)) {
+            Looks::Layer => layer::attributes(&f.bytes)
+                .and_then(|own| {
+                    let unused = function_of(&own, &f.name, job_function(&f.name))
+                        .is_none_or(|(f, _)| matches!(role(&f), Some(Role::Unused(_))));
+                    if unused || another_board(entry_project.as_ref(), own.project.as_ref()) {
+                        Ok(own)
+                    } else {
+                        layer::read_in_set(&f.bytes, &mut set_budget)
+                    }
+                })
+                .map(|l| Kind::Layer(Box::new(l))),
+            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
+            Looks::Job | Looks::Other => continue,
+        };
+        match kind {
+            Ok(kind) => read.push(Read {
+                name: f.name.clone(),
+                kind,
+            }),
+            Err(e) if f.name == entry => {
+                return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
+            }
+            Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
+        }
+    }
+
+    // Roles of the layer files, keeping only this board's (by .ProjectId).
     let mut other_boards: Vec<String> = Vec::new();
     let mut no_role: Vec<String> = Vec::new();
     let mut named = Vec::new();
@@ -346,32 +385,26 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     for r in &read {
         match &r.kind {
             Kind::Layer(l) => {
-                if let (Some(mine), Some(theirs)) = (&entry_project, &l.project) {
-                    if mine.trim() != theirs.trim() {
-                        other_boards.push(r.name.clone());
-                        continue;
-                    }
+                if another_board(entry_project.as_ref(), l.project.as_ref()) {
+                    other_boards.push(r.name.clone());
+                    continue;
                 }
-                let function = l
-                    .function
-                    .clone()
-                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()))
-                    // Altium's own copper position beats a file-name guess.
-                    .or_else(|| {
-                        let f = comment_function(l, &r.name)?;
-                        commented.push(r.name.clone());
-                        Some(f)
-                    })
-                    .or_else(|| {
-                        let mut f = filename_function(&r.name)?;
-                        if f.get(1).is_some_and(|v| v == "Lbottom") {
-                            if let Some(n) = f.get_mut(1) {
-                                *n = format!("L{bottom}");
+                let function =
+                    function_of(l, &r.name, job_function(&r.name)).map(|(mut function, source)| {
+                        match source {
+                            RoleSource::Stated => {}
+                            RoleSource::Comment => commented.push(r.name.clone()),
+                            RoleSource::FileName => {
+                                if let Some(n) =
+                                    function.get_mut(1).filter(|n| n.as_str() == "Lbottom")
+                                {
+                                    *n = format!("L{bottom}");
+                                }
+                                named.push(format!("{} as {}", r.name, function.join(" ")));
+                                named_files.insert(r.name.clone());
                             }
                         }
-                        named.push(format!("{} as {}", r.name, f.join(" ")));
-                        named_files.insert(r.name.clone());
-                        Some(f)
+                        function
                     });
                 let Some(role) = function.as_deref().and_then(role) else {
                     no_role.push(r.name.clone());
@@ -401,7 +434,6 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 by_role.insert(key, (role, r.name.as_str(), l.as_ref()));
             }
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
-            Kind::Job(_) => {}
         }
     }
     let has_copper = by_role
@@ -517,10 +549,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
 
     // The job file's list against the folder.
     if let Some((_, j)) = job {
-        let present = |p: &str| {
-            read.iter().any(|r| r.name.eq_ignore_ascii_case(p))
-                || files.iter().any(|f| f.name.eq_ignore_ascii_case(p))
-        };
+        let present = |p: &str| files.iter().any(|f| f.name.eq_ignore_ascii_case(p));
         let missing: Vec<String> = j
             .files
             .iter()
