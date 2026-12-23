@@ -1,5 +1,6 @@
 """We check the KiCad acceptance script on small hand-written samples, without KiCad."""
 
+import math
 import contextlib
 import importlib.util
 import io
@@ -617,6 +618,12 @@ class CompareTests(unittest.TestCase):
         # A refill that adds copper is wrong, and no probe is asked.
         def unasked():
             self.fail('the probe was asked')
+        # The source's own board, filled again, explains a saved fill that is out of date.
+        old = check.compare_refill(filled(10), filled(11), None, lambda: filled(11)).result()
+        self.assertEqual(old['wrong'], [])
+        self.assertIn('out of date', old['noted'][0])
+        other = check.compare_refill(filled(10), filled(11), None, lambda: filled(12)).result()
+        self.assertEqual(len(other['wrong']), 1)
         added = check.compare_refill(filled(10), filled(11), unasked).result()
         self.assertEqual(added['result'], 'wrong')
         # Nothing differs, so nothing is asked.
@@ -1590,6 +1597,25 @@ class OpeningTests(unittest.TestCase):
             self.assertEqual(opening(0.0, **corners), (0.7, 1.1))
             # A ratio adds its share of each side at both ends: 0.6 * 0.8 and 1.0 * 0.8.
             self.assertEqual(opening(-0.1, **corners), (0.58, 0.9))
+        # On a square pad the two margins are equal, and the radius shrinks by the margin:
+        # 0.4 - 0.2 on a side of 2 - 2 * 0.2.
+        shape = {'type': 'rounded_rectangle', 'width': 2.0, 'height': 2.0,
+                 'corner_radius_ratio': 0.2}
+        found = check.wanted_opening({'shape': shape}, lambda x, y: (x, y), 0.0, -0.1)
+        self.assertAlmostEqual(found['area'][0], 1.6 * 1.6 - (4 - math.pi) * 0.2 * 0.2, 2)
+
+    def test_a_grown_outline_may_fall_short_by_the_chords_of_its_corners(self):
+        want = {'bounds': (0.0, 0.0, 1.25, 2.6), 'area': (2.5, 2.5), 'length': 6.0,
+                'inside': False, 'chords': True}
+
+        def same(top, area=2.498):
+            got = {'bounds': (0.0, 0.0, 1.25, top), 'area': area, 'chordal': False}
+            return check.same_opening(want, got)
+
+        self.assertTrue(same(2.596))
+        self.assertFalse(same(2.58))
+        self.assertFalse(same(2.604))
+        self.assertFalse(same(2.6, area=2.4))
 
     VIA_PATH = '/boards/b/vias/v'
     PAD = '/boards/b/components/c/pads/p'
@@ -1917,6 +1943,13 @@ class ConnectionTests(unittest.TestCase):
 
         self.assertEqual(check.compare_connections({'a': 1}, counted(a=1), counted(a=1))
                          .result()['text'], 'right')
+        # Open after a refill as in the source's own board, filled again.
+        both = check.compare_connections({}, counted(), counted(a=1),
+                                         original=lambda: counted(a=1)).result()
+        self.assertEqual(both['wrong'], [])
+        self.assertIn('as many in the source board', both['noted'][0])
+        ours = check.compare_connections({}, counted(), counted(a=1), original=counted).result()
+        self.assertEqual(len(ours['wrong']), 1)
         self.assertEqual(check.compare_connections({'a': 1}, counted(a=3), counted(a=3))
                          .result()['text'], 'wrong: net a: 3 open in KiCad, 1 in the source')
         self.assertEqual(check.compare_connections({'a': 1}, counted(), counted())
@@ -2250,6 +2283,39 @@ M30
         self.assertEqual(self.run_script([])[0], 2)
 
 
+class NetlistNameTests(unittest.TestCase):
+    def test_a_cut_name_is_read_whole_from_the_board(self):
+        name = '/' + 'A' * 40 + '{slash}' + 'B' * 30
+        cut = check.net_key(name)[-check.NETLIST_NAME:]
+        board = parsed(f'(via (at 1 1) (net "{name}"))')
+        self.assertEqual(check.whole_names([{'net': cut}], board)[0]['net'], check.net_key(name))
+        # Two nets that end alike cannot be told apart, and another name stays as it is.
+        twin = parsed(f'(via (at 1 1) (net "{name}"))', f'(via (at 2 2) (net "/C{name}"))')
+        self.assertEqual(check.whole_names([{'net': cut}], twin)[0]['net'], cut)
+        self.assertEqual(check.whole_names([{'net': 'GND'}, {'net': None}], board),
+                         [{'net': 'GND'}, {'net': None}])
+
+
+class TextWidthTests(unittest.TestCase):
+    def test_letters_are_as_wide_as_the_document_states(self):
+        def result(width, written):
+            data = board()
+            data['texts'] = {'t': {'text': 'A', 'layer': 'silk', 'anchor': 'bottom_left',
+                                   'position': {'x': 1.0, 'y': 2.0}, 'size': 1.0}}
+            data['layers']['silk'] = {'kind': 'silkscreen', 'side': 'top'}
+            if width is not None:
+                data['texts']['t']['width'] = width
+            saved = check.file_texts(kicad(
+                f'(gr_text "A" (at 1 -2 0) (layer "F.SilkS") (effects (font (size 1 {written}) '
+                '(thickness 0.15)) (justify left bottom)))'))
+            return check.compare_texts(check.neutral_texts('b', data), saved, losses()).result()
+
+        self.assertEqual(result(0.6, 0.6)['wrong'], [])
+        self.assertEqual(result(None, 1)['wrong'], [])
+        self.assertIn('0.6 mm wide', result(None, 0.6)['wrong'][0])
+        self.assertIn('1 mm wide', result(0.6, 1)['wrong'][0])
+
+
 class ViaOpeningTests(unittest.TestCase):
     def test_a_circle_over_a_tented_side_is_no_drawing(self):
         def circle(x, layer, fill='yes'):
@@ -2263,6 +2329,11 @@ class ViaOpeningTests(unittest.TestCase):
         self.assertEqual(len(check.via_openings(board)), 1)
         _, fills = check.file_drawings(board)
         self.assertEqual([fill['layer'] for fill in fills], ['B.Mask', 'F.Mask'])
+        # A circle that the document draws over a via is a drawing, whatever the via says.
+        said = [{'layer': 'F.Mask', 'outline': check.file_drawings(
+            parsed(circle(10, 'F.Mask')))[1][0]['outline']}]
+        _, fills = check.file_drawings(board, said=said)
+        self.assertEqual([fill['layer'] for fill in fills], ['F.Mask', 'B.Mask', 'F.Mask'])
 
 
 class SourceTests(unittest.TestCase):

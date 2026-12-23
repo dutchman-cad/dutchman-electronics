@@ -533,8 +533,21 @@ fn pad(
     let placed = |j: usize| if flip { lookup.mirrored(j) } else { j };
     // The first contours a pad has for an inner layer count.
     let mut own_shapes = BTreeMap::new();
+    let mut further = 0_usize;
     for (j, contours) in inner {
-        own_shapes.entry(*j).or_insert(contours);
+        if *own_shapes.entry(*j).or_insert(contours) != contours {
+            further += 1;
+        }
+    }
+    if further > 0 {
+        dropped(
+            doc,
+            &format!("/copper/{i}/inner"),
+            format!(
+                "The source gives this pad {further} more shape(s) on a copper layer that has one \
+                 already. The new file has the first one only."
+            ),
+        );
     }
     let all = board.is_all_copper(layer);
     let mut ps = n::Padstack::default();
@@ -624,6 +637,14 @@ fn pad(
                 rotation: 0.0,
             },
         );
+    }
+    // A drilled pad that is not plated has copper only where the source draws it. Say so for
+    // the other copper layers: without that, a writer cannot tell none from unknown.
+    if hole.is_some() && !plated {
+        for &j in stack {
+            let key = format!("layer-{}", placed(j));
+            ps.layers.entry(key).or_insert(n::LayerShape::NoCopper);
+        }
     }
     if lines > 0 {
         dropped(
@@ -1135,6 +1156,16 @@ fn build(
     if !board.outline.outer.segments.is_empty() {
         out.boundary
             .push(region(&board.outline.outer, &board.outline.cutouts));
+    } else if !board.outline.cutouts.is_empty() {
+        dropped(
+            &mut doc,
+            "/outline/cutouts",
+            format!(
+                "{} cutout(s) of the board are missing from the new file, because the board has \
+                 no outline that they could cut. Draw the outline and the cutouts there.",
+                board.outline.cutouts.len()
+            ),
+        );
     }
     let lookup = Lookup::new(board);
     let stack = &lookup.stack;

@@ -677,9 +677,16 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             if span.is_some_and(|(a, b)| !layers.contains(&a) || !layers.contains(&b)) {
                 return Err("a via span refers to a nonphysical copper layer");
             }
+            // A reader may list the layers in another order than the stack, so the depths count where
+            // the layers have them.
+            let depth = |l: usize| Some(board.layers.get(l)?.position?.depth);
+            let within = |l: usize, a: usize, b: usize| match (depth(l), depth(a), depth(b)) {
+                (Some(l), Some(a), Some(b)) if a != b => a.min(b) <= l && l <= a.max(b),
+                _ => a.min(b) <= l && l <= a.max(b),
+            };
             return Ok(layers
                 .iter()
-                .filter(|&&l| span.is_none_or(|(a, b)| l >= a.min(b) && l <= a.max(b)))
+                .filter(|&&l| span.is_none_or(|(a, b)| within(l, a, b)))
                 .map(|&l| {
                     (
                         l,
@@ -851,6 +858,59 @@ mod tests {
             width: 0.4,
             net: net.map(str::to_owned),
         }
+    }
+
+    /// The layers are listed as top, bottom, and the one between them, as a source may do that lists
+    /// its planes last. A via from the top to the inner layer does not reach the bottom.
+    #[test]
+    fn a_blind_via_spans_the_layers_between_its_ends_by_depth() {
+        let layer = |name: &str, side, depth| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side,
+            position: Some(crate::StackPosition {
+                depth,
+                thickness: 0.035,
+            }),
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        let mut board = board();
+        board.layers = vec![
+            layer("top", Some(Side::Top), 0.0),
+            layer("bottom", Some(Side::Bottom), 1.5),
+            layer("inner", None, 0.7),
+        ];
+        let via = |layers| CopperItem::Via {
+            protection: crate::ViaProtection::default(),
+            net: Some("A".into()),
+            at: Point { x: 0.0, y: 0.0 },
+            diameter: 0.8,
+            drill: 0.4,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+            layers,
+        };
+        let on = |layer: usize, net: &str| {
+            let mut track = track(Some(net), 0.0, 0.0);
+            if let CopperItem::Track { layer: own, .. } = &mut track {
+                *own = layer;
+            }
+            track
+        };
+        // Net B on the bottom lies under the via of net A.
+        let mut shorts = |layers| {
+            board.copper = vec![via(layers), on(1, "B")];
+            check(&board).0.shorts.len()
+        };
+        assert_eq!(shorts(Some((0, 2))), 0);
+        assert_eq!(shorts(Some((0, 1))), 1);
+        assert_eq!(shorts(Some((2, 1))), 1);
+        assert_eq!(shorts(None), 1);
+        // From the top to the bottom, the inner layer is between the two.
+        board.copper = vec![via(Some((0, 1))), on(2, "B")];
+        assert_eq!(check(&board).0.shorts.len(), 1);
     }
 
     /// Drawing layers do not count toward the work bound: only copper and plane layers are

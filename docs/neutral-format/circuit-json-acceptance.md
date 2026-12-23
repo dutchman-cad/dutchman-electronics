@@ -115,6 +115,10 @@ compared with their own.
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
 A pad with a hole, plated or not, has no ring on a plane unless the source draws copper there.
 
+A source may give an unplated pad once for each face. Two such pads of one part, number, place, and
+hole, one on each face, have one hole, so one element is right for both. A note on the net of the
+first is for both.
+
 A plated pad may have more copper on some layers than on others, and a `pcb_plated_hole` has one shape
 for all of them. Where one of the shapes lies inside all the others, we write it as the plated hole and
 put a `pcb_smtpad` with the larger shape over it on each layer that has more, with the same part,
@@ -247,7 +251,9 @@ and 0.0001 mm for the chords we compare arcs with. Tracks shorter than 0.001 mm 
 because a longer track that starts at the same place could otherwise take their piece. Of pieces that are
 equally long, such as the chords of two arcs that meet, a track takes the nearest one.
 
-A missing track needs a note at its exact path. No note excuses another layer, width, or position. The
+A missing track needs a note at its exact path. No note excuses another layer, width, or position. Of
+tracks that the same pieces draw, such as two shorter than the tolerance at one place, one that a
+note says is left out takes a piece last. The
 check refuses a route point of an unknown kind, a width that is not fixed, a trimmed curve, and any
 other kind of curve.
 
@@ -317,6 +323,10 @@ also from a KiCad board.
 
 Paste that is drawn on a paste layer is compared too: each filled shape, and each single straight
 line, which is a pill. Other paste drawings have no shape in Circuit JSON and are not compared.
+
+A pad whose copper lies in pieces may have paste in one element for each piece. We take elements
+inside its shape as those pieces only when no element has the whole shape: paste drawn over a pad,
+such as the outline around a filled shape, is paste of its own.
 
 A margin moves every edge of the pad: a rounded corner's radius changes by the margin and does not go
 below zero, and a sharp corner stays sharp. A pad drawn as one contour moves the same way when it is

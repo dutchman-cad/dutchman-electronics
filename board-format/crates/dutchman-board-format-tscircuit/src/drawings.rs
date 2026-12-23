@@ -4,7 +4,7 @@
 //! rectangle needs a part and cannot be turned. A note path cannot be filled. What no element
 //! says is noted, not guessed.
 use super::growth::Growth;
-use super::silk::rectangle;
+use super::silk::{is_one_element, rectangle};
 use super::{arc_points, contour_points, extras, full_circle, loss, serialized};
 use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
@@ -20,6 +20,11 @@ pub(super) const NO_KIND: &str =
     "Circuit JSON cannot hold a drawing on such a layer, so it is left out";
 pub(super) const NO_TEXT_KIND: &str =
     "Circuit JSON cannot hold a text on such a layer, so it is left out";
+pub(super) const HIDDEN_TEXT: &str =
+    "The source hides this text, and Circuit JSON shows every text \
+    it holds, so it is left out";
+pub(super) const NEGATIVE_TEXT: &str = "A text on a negative plane is a gap in its copper, which \
+    Circuit JSON cannot hold, so it is left out";
 pub(super) const NO_SIDE: &str = "Circuit JSON places it on the top or the bottom, and the layer \
     is on neither";
 pub(super) const NOT_DRAWN: &str =
@@ -31,6 +36,11 @@ const NO_INK: &str =
 const HOLES: &str = "Circuit JSON cannot hold a drawn area with holes, so it is left out";
 const NO_CURVE: &str = "Circuit JSON cannot hold the curves of this drawing, so it is left out";
 const NO_FILL: &str = "This is a filled shape with no outline, which Circuit JSON cannot hold here, so it is left out";
+pub(super) const UNKNOWN_FILL: &str = "The source does not say whether this area is filled, and \
+    the file holds it as not filled";
+const CROSSING: &str =
+    "The source says which parts inside this drawing are filled where its lines \
+    cross, and Circuit JSON cannot say that, so the file holds its lines alone";
 const NO_PEN: &str = "The pen width was omitted; a courtyard in Circuit JSON has none";
 
 /// A layer, what kind of object, and the reason.
@@ -308,6 +318,17 @@ pub(super) fn graphic(
     for field in &lost.fields {
         loss(sink.notes, &format!("{path}/{field}"));
     }
+    // The outline of a courtyard says nothing about a fill.
+    if area && !courtyard && g.filled.is_none() {
+        counted.add(sheet.layer, UNKNOWN_FILL, &format!("{path}/filled"));
+    }
+    if let GraphicGeometry::Area { region } = &g.geometry {
+        let inside = courtyard || ink.filled;
+        if inside && region.fill_rule.is_some() && !is_one_element(region) {
+            let at = format!("{path}/geometry/region/fill_rule");
+            counted.add(sheet.layer, CROSSING, &at);
+        }
+    }
     if courtyard && g.stroke.is_some() {
         counted.add(sheet.layer, NO_PEN, &format!("{path}/stroke"));
     } else if g
@@ -409,8 +430,8 @@ fn paste_area(region: &Region, width: f64, path: &str, sink: &mut Sink) -> Resul
         sink.push("pcb_solder_paste", path, element);
         return Ok(true);
     }
-    // A stroke round another shape is not worked out.
-    if width > 0.0 {
+    // A stroke round another shape is not worked out, and no field holds a fill rule.
+    if width > 0.0 || region.fill_rule.is_some() {
         return Ok(false);
     }
     let Some(points) = sink.closed(&region.outer, path)? else {
@@ -425,7 +446,13 @@ fn paste_area(region: &Region, width: f64, path: &str, sink: &mut Sink) -> Resul
     }
     let mut element = json!({"shape":"polygon"});
     if let Some(fields) = element.as_object_mut().filter(|_| !holes.is_empty()) {
-        fields.insert("holes".into(), json!(holes));
+        fields.insert("holes".into(), json!([]));
+        let mut list = Vec::new();
+        for hole in &holes {
+            let points = hole.iter().map(|p| json!(p));
+            sink.growth.contour(&mut list, ("[", "]"), points)?;
+        }
+        sink.growth.keep(sink.out.len(), "holes", list);
     }
     let kind = "pcb_solder_paste";
     sink.listed((kind, path), element, "points", &points)?;
@@ -540,6 +567,8 @@ fn pieces(
 ) -> Result<Option<&'static str>, Refusal> {
     let start = sink.out.len();
     let width = ink.width.unwrap_or(0.0);
+    // Whether a piece is an element without a field for dashes.
+    let mut solid = false;
     for (i, s) in segments.iter().enumerate() {
         let Some(points) = sink.piece(s, path)? else {
             lost.fields.push(format!("{field}/{i}"));
@@ -557,6 +586,7 @@ fn pieces(
                 }
             }
         } else if kind == LayerKind::Fabrication {
+            solid = true;
             let element = json!({"stroke_width":width});
             sink.listed(
                 ("pcb_fabrication_note_path", &id),
@@ -567,8 +597,8 @@ fn pieces(
         } else if let (true, [a, b]) = (straight, points.as_slice()) {
             let element = json!({"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y,"stroke_width":width,"is_dashed":ink.dashed});
             sink.push("pcb_note_line", &id, element);
-            lost.dashes_held = ink.dashed;
         } else {
+            solid = true;
             let element = json!({"stroke_width":width});
             sink.listed(("pcb_note_path", &id), element, "route", &points)?;
         }
@@ -578,6 +608,7 @@ fn pieces(
         lost.fields.clear();
         return Ok(Some(NO_CURVE));
     }
+    lost.dashes_held = ink.dashed && !solid;
     if ink.filled {
         lost.fields.push("filled".into());
     }

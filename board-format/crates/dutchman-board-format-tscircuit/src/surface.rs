@@ -42,7 +42,9 @@ pub(super) fn id(pad: &str, layer: &str, first: bool, piece: usize) -> String {
 
 /// The elements for the copper of one face, one for each piece.
 pub(super) struct Written {
-    pub(super) elements: Vec<Value>,
+    /// Each element with the corners of its polygon on the board, which are not in the element: as
+    /// JSON values they would take many times the room of their text.
+    pub(super) elements: Vec<(Value, Vec<Point>)>,
     /// Says that arcs became chords.
     pub(super) chords: Option<Note>,
 }
@@ -57,7 +59,7 @@ pub(super) fn copper(
 ) -> Result<Option<Written>, Refusal> {
     if let Some(element) = plain(face) {
         return Ok(Some(Written {
-            elements: vec![element],
+            elements: vec![(element, Vec::new())],
             chords: None,
         }));
     }
@@ -75,7 +77,8 @@ pub(super) fn copper(
     }
     let polygon = |points: &Vec<Point>| {
         let points: Vec<_> = points.iter().map(&on_board).collect();
-        json!({"type":"pcb_smtpad","shape":"polygon","points":points})
+        let element = json!({"type":"pcb_smtpad","shape":"polygon","points":[]});
+        (element, points)
     };
     Ok(Some(Written {
         elements: drawing.pieces.iter().map(polygon).collect(),
@@ -121,11 +124,13 @@ pub(super) fn unheld(
     path: &str,
     notes: &mut Vec<Note>,
 ) {
+    let has = |side| faces.iter().any(|face| face.local == Some(side));
+    let (top, bottom) = (has(Side::Top), has(Side::Bottom));
     // Paste and mask on a face with copper.
     let on_face = |id: &str| {
         copper.board.layers.get(id).is_some_and(|l| {
             matches!(l.kind, LayerKind::Paste | LayerKind::SolderMask)
-                && faces.iter().any(|face| face.local == Some(l.side))
+                && ((top && l.side == Side::Top) || (bottom && l.side == Side::Bottom))
         })
     };
     for (id, drawn) in &stack.layers {

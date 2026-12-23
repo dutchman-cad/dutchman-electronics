@@ -17,6 +17,8 @@ pub(crate) struct Pastes<'a> {
     /// The ratio of the board's rule, when it has one.
     rule_ratio: Option<f64>,
     pads: usize,
+    /// Pads with paste that has no face to go on.
+    faceless: usize,
 }
 
 /// The face a pad has its copper on.
@@ -45,6 +47,7 @@ impl<'a> Pastes<'a> {
             rule: None,
             rule_ratio: None,
             pads: 0,
+            faceless: 0,
         })
     }
 
@@ -56,6 +59,8 @@ impl<'a> Pastes<'a> {
         if let Some(paste) = self.board.pad_paste.get(&pad) {
             if let Some(side) = face(self.board, pad) {
                 ruled |= self.on_side(*paste, side, (flip, footprint), stack);
+            } else if *paste != b::PadPaste::Off {
+                self.faceless += 1;
             }
         }
         if let Some(faces) = self.board.hole_paste.get(&pad) {
@@ -137,6 +142,14 @@ impl<'a> Pastes<'a> {
 
     /// Says what became of the board's expansion, which the document has no field for.
     pub(crate) fn finish(&self, doc: &mut n::Document) {
+        if self.faceless > 0 {
+            let message = format!(
+                "The solder paste of {} pad(s) is missing from the new file, because the pads are \
+                 not on the top or bottom copper alone, so nothing says which side it is on.",
+                self.faceless
+            );
+            crate::dropped(doc, "/pad_paste", message);
+        }
         let Some(expansion) = self.rule else {
             return;
         };

@@ -449,6 +449,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-unplated-rings.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-via-default-open.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -482,6 +488,12 @@
     "shorts": []
   },
   "k10-zone-drawn.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zone-ids.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

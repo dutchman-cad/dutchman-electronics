@@ -235,3 +235,149 @@ fn a_wrap_width_note_says_what_is_shown() {
         .iter()
         .any(|n| n.message.contains("can reach past its frame")));
 }
+
+/// A star with five corners in one stroke, which crosses itself, about (x, 0).
+fn star(x: f64) -> Vec<(f64, f64)> {
+    let corner = |i: i32| {
+        let (sin, cos) = (90.0 + 144.0 * f64::from(i)).to_radians().sin_cos();
+        (x + 3.0 * cos, 3.0 * sin)
+    };
+    (0..5).map(corner).collect()
+}
+
+#[test]
+fn a_lost_fill_rule_has_a_note() {
+    let crossing = |layer: &str, filled: bool| {
+        let mut drawing = area(layer, &star(-12.0));
+        drawing["geometry"]["region"]["fill_rule"] = json!("even_odd");
+        drawing["filled"] = json!(filled);
+        drawing["stroke"] = json!({"width":0.1});
+        owned(drawing)
+    };
+    let (elements, notes) = written(|board| {
+        board["layers"]["paste"] = json!({"kind":"paste","side":"top"});
+        let mut paste = crossing("paste", true);
+        paste.as_object_mut().unwrap().remove("stroke");
+        board["graphics"] = json!({
+            "court": crossing("court", false),
+            "edge": crossing("fab", false),
+            "fab": crossing("fab", true),
+            "mech": crossing("mech", true),
+            "paste": paste,
+        });
+        let edge = area("court", &star(0.0));
+        board["boundary"][0]["outer"] = edge["geometry"]["region"]["outer"].clone();
+        board["boundary"][0]["holes"] = json!([]);
+        board["boundary"][0]["fill_rule"] = json!("even_odd");
+    });
+    let rule = |id: &str| format!("/boards/b/graphics/{id}/geometry/region/fill_rule");
+    for id in ["court", "fab", "mech"] {
+        assert!(noted(&notes, &rule(id)), "{id}");
+    }
+    // Only the edge is drawn, and the file holds all of it.
+    assert!(!noted(&notes, &rule("edge")));
+    // As a pour is, paste whose area the file cannot say is left out.
+    assert!(of(&elements, "pcb_solder_paste").is_empty());
+    assert!(noted(&notes, "/boards/b/graphics/paste"));
+    let [board] = of(&elements, "pcb_board")[..] else {
+        panic!("one board");
+    };
+    assert_eq!(board["outline"].as_array().unwrap().len(), 5);
+    assert!(noted(&notes, "/boards/b/boundary/fill_rule"));
+}
+
+#[test]
+fn a_dashed_path_with_an_arc_says_that_the_arc_is_solid() {
+    let style = "/boards/b/graphics/g/stroke/style";
+    let arc = json!({"curve":{"type":"arc","center":{"x":-10,"y":3},"radius":1,
+        "start_angle":-90,"sweep":90}});
+    for (path, lost) in [
+        (vec![line((-12.0, 2.0), (-10.0, 2.0))], false),
+        (vec![line((-12.0, 2.0), (-10.0, 2.0)), arc.clone()], true),
+        (vec![arc.clone(), line((-9.0, 3.0), (-9.0, 5.0))], true),
+    ] {
+        let (elements, notes) = written(|board| {
+            board["graphics"]["g"] = json!({"layer":"mech",
+                "stroke":{"width":0.1,"style":"dashed"},"geometry":{"type":"path","path":path}});
+        });
+        let [dashed] = of(&elements, "pcb_note_line")[..] else {
+            panic!("one line");
+        };
+        assert_eq!(dashed["is_dashed"], true);
+        assert_eq!(of(&elements, "pcb_note_path").len(), usize::from(lost));
+        assert_eq!(noted(&notes, style), lost, "{notes:?}");
+    }
+}
+
+#[test]
+fn an_area_that_does_not_say_whether_it_is_filled_has_a_note() {
+    let corners = [(-14.0, 3.0), (-10.0, 3.0), (-12.0, 6.0)];
+    for layer in ["fab", "mech", "top"] {
+        for shape in [&RECT[..], &corners[..]] {
+            for filled in [Value::Null, json!(false)] {
+                let (_, notes) = written(|board| {
+                    let mut drawing = area(layer, shape);
+                    drawing["stroke"] = json!({"width":0.1});
+                    if !filled.is_null() {
+                        drawing["filled"] = filled.clone();
+                    }
+                    board["graphics"]["g"] = drawing;
+                });
+                assert_eq!(
+                    noted(&notes, "/boards/b/graphics/g/filled"),
+                    filled.is_null(),
+                    "{layer} {filled}: {notes:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_text_on_a_negative_plane_is_no_copper() {
+    for negative in [false, true] {
+        let (elements, notes) = written(|board| {
+            if negative {
+                board["layers"]["top"]["polarity"] = json!("negative");
+            }
+            board["texts"]["t"] = json!({"layer":"top","text":"A","position":{"x":0,"y":0},
+                "size":1,"anchor":"center"});
+        });
+        let texts = of(&elements, "pcb_copper_text").len();
+        assert_eq!(texts, usize::from(!negative));
+        assert_eq!(noted(&notes, "/boards/b/texts/t"), negative, "{notes:?}");
+    }
+}
+
+#[test]
+fn a_hidden_text_is_left_out_with_a_note() {
+    for (layer, kind) in [("top", "pcb_copper_text"), ("mech", "pcb_note_text")] {
+        for visible in [true, false] {
+            let (elements, notes) = written(|board| {
+                board["texts"]["t"] = json!({"layer":layer,"text":"A","visible":visible,
+                    "position":{"x":0,"y":0},"size":1,"anchor":"center"});
+            });
+            assert_eq!(of(&elements, kind).len(), usize::from(visible));
+            assert_eq!(noted(&notes, "/boards/b/texts/t"), !visible, "{notes:?}");
+            assert!(!noted(&notes, "/boards/b/texts/t/visible"), "{notes:?}");
+        }
+    }
+}
+
+#[test]
+fn the_name_of_a_layer_with_nothing_written_has_a_note() {
+    let name = "/boards/b/layers/mech/name";
+    // A line without a width is left out.
+    let mut bare = stroked("mech", (0.0, 0.0), (1.0, 0.0));
+    bare.as_object_mut().unwrap().remove("stroke");
+    for (written_too, lost) in [(false, true), (true, false)] {
+        let (_, notes) = written(|board| {
+            board["graphics"]["bare"] = bare.clone();
+            if written_too {
+                board["graphics"]["line"] = stroked("mech", (0.0, 1.0), (1.0, 1.0));
+            }
+        });
+        assert!(noted(&notes, "/boards/b/graphics/bare"));
+        assert_eq!(noted(&notes, name), lost, "{notes:?}");
+    }
+}

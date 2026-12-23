@@ -305,3 +305,40 @@ fn stands(model: &ModelInstance) -> Option<Stands> {
         rotate: [about_x, about_y, about_z].map(|a| -round(a.to_degrees())),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dutchman_board_core::{Budget, NoteMeter};
+    use serde_json::json;
+
+    /// A document whose one resource has this data.
+    fn document(base64: &str) -> serde_json::Result<Document> {
+        let mut document = Document::new("p");
+        let resource = serde_json::from_value(json!({"media_type": "model/step",
+            "byte_length": 5, "sha256": "00",
+            "data": {"storage": "embedded", "base64": base64}}))?;
+        document.resources.insert("m".into(), resource);
+        Ok(document)
+    }
+
+    #[test]
+    fn a_file_that_is_refused_is_decoded_once() -> serde_json::Result<()> {
+        let budget = Budget::default();
+        let growth = Growth {
+            budget: &budget,
+            notes: NoteMeter::default(),
+            sizes: crate::sizes::Sizes::default(),
+            held: Vec::new(),
+        };
+        let id: Id = "m".into();
+        let mut models = Models::new(true);
+        // `solid` in base64, which is no STEP file, and then one: the answer is remembered.
+        for base64 in ["c29saWQ=", "SVNPLTEwMzAzLTIxOw=="] {
+            let answer = models.file(&document(base64)?, &id, &growth, 0);
+            let wanted = Err("Only a STEP model is written".to_string());
+            assert!(matches!(answer, Ok(found) if found == wanted), "{base64}");
+        }
+        Ok(())
+    }
+}

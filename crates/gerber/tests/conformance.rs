@@ -1033,6 +1033,8 @@ fn the_polarity_of_a_solder_mask_file_says_what_its_dark_is() {
         edge(),
     ]);
     check(&openings(&positive), 192.0, [0.0, 0.0, 20.0, 10.0]);
+    let says = "mask.gbr states no polarity (.FilePolarity): it was read as positive";
+    assert!(has_note(&positive, Severity::Warning, says));
     // Negative: dark is the openings: the 4 by 2 rectangle, 8 mm².
     let negative = read_files(&[
         (
@@ -1046,5 +1048,6 @@ fn the_polarity_of_a_solder_mask_file_says_what_its_dark_is() {
         edge(),
     ]);
     check(&openings(&negative), 8.0, [8.0, 4.0, 12.0, 6.0]);
+    assert!(!has_note(&negative, Severity::Warning, says));
     assert_eq!(negative.board.mask_openings[0].side, Side::Top);
 }

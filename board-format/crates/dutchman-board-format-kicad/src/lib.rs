@@ -306,6 +306,9 @@ fn shown_names<'a>(
     copper: &'a [(String, String)],
 ) -> std::collections::BTreeMap<&'a str, String> {
     let mut taken = std::collections::BTreeSet::from(["Edge.Cuts"]);
+    // One of these as a shown name would pass for a layer of the table, and give the stack a
+    // line for a layer that the table does not have.
+    taken.extend(annotations::table_names());
     taken.extend(copper.iter().map(|(_, name)| name.as_str()));
     let mut shown = std::collections::BTreeMap::new();
     for (id, name) in copper {
@@ -1034,7 +1037,12 @@ fn write_board(
         held: Vec::new(),
     };
     // Report every excluded field, including metadata; no native opaque data is replayed.
-    let value = serde_json::to_value(document).map_err(|_| refuse("Cannot inspect document"))?;
+    // A tree of JSON values takes many times the memory of what it holds, so what is skipped
+    // here is emptied first.
+    let mut said = Document::clone(document);
+    said.boards.clear();
+    said.resources.clear();
+    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect document"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
             if !matches!(
@@ -1057,7 +1065,22 @@ fn write_board(
     }
     losses::document(document, &mut growth, &mut notes)?;
     let copper = copper_names(board);
-    let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
+    let mut said = board.clone();
+    said.boundary.clear();
+    said.routes.clear();
+    said.vias.clear();
+    said.zones.clear();
+    said.copper_regions.clear();
+    said.keepouts.clear();
+    said.drills.clear();
+    said.graphics.clear();
+    said.texts.clear();
+    said.variants.clear();
+    said.nets.clear();
+    said.rules.clear();
+    said.footprints.clear();
+    said.components.clear();
+    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
             if !matches!(
@@ -1329,6 +1352,20 @@ fn write_board(
         &format!("/boards/{id}"),
     )?;
     pad_shapes::count_inherited(&mut notes);
+    // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
+    let nuls = output.matches('\0').count();
+    if nuls > 0 {
+        output = output.replace('\0', "\u{fffd}");
+        let mut note = Note::new(
+            "target.intent_flattened",
+            Stage::Encode,
+            "KiCad 10.0.9 cuts a name off at a NUL character, so each one in a name or a text is \
+             written as the replacement character U+FFFD",
+        )
+        .with_path(format!("/boards/{id}"));
+        note.count = nuls as u64;
+        notes.push(note);
+    }
     if strict
         && (notes
             .iter()

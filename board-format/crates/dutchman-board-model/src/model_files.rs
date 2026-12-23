@@ -54,6 +54,9 @@ pub struct ModelFiles {
     names: BTreeMap<String, String>,
     /// The names that are taken, in small letters.
     taken: BTreeSet<String>,
+    /// Why the data of a resource is no file, so that it is decoded once however many parts name
+    /// it.
+    refused: BTreeMap<Id, NoModelFile>,
     files: Vec<ModelFile>,
     total: u64,
 }
@@ -75,6 +78,9 @@ impl ModelFiles {
         if let Some(name) = self.names.get(&resource.sha256) {
             return Ok(Ok(name.clone()));
         }
+        if let Some(why) = self.refused.get(id) {
+            return Ok(Err(*why));
+        }
         let ResourceData::Embedded { base64 } = &resource.data else {
             return Ok(Err(NoModelFile::Linked));
         };
@@ -91,12 +97,18 @@ impl ModelFiles {
                 bytes: MAX_TOTAL,
             }));
         }
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(base64) else {
-            return Ok(Err(NoModelFile::Damaged));
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(base64) {
+            Ok(bytes) if is_step(&bytes) => bytes,
+            refused => {
+                let why = if refused.is_ok() {
+                    NoModelFile::NotStep
+                } else {
+                    NoModelFile::Damaged
+                };
+                self.refused.insert(id.clone(), why);
+                return Ok(Err(why));
+            }
         };
-        if !is_step(&bytes) {
-            return Ok(Err(NoModelFile::NotStep));
-        }
         budget.check(
             "max_output_bytes",
             budget.max_output_bytes,

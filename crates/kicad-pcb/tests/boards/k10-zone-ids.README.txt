@@ -1,0 +1,12 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-zone-ids: two copper zones of one priority that overlap.
+
+Written by hand, then filled and saved with KiCad 10.0.9 (kicad-cli pcb drc --refill-zones --save-board). Positions are relative to the board's top-left corner at page position (100, 100), Y down.
+
+- Outline 40 x 20.
+- Nets: A, B. Each has one square pad of 2 x 2: A at (8, 10), B at (32, 10).
+- Zone "A" on F.Cu: (5,5), (25,5), (25,15), (5,15), ID ffffffff-ffff-4fff-8fff-fffffffffff1.
+- Zone "B" on F.Cu: (15,5), (35,5), (35,15), (15,15), ID 11111111-1111-4111-8111-111111111111.
+- Neither states a priority. Minimum width 0.25, clearance 0.5, islands removed.
+- KiCad gave the shared area to zone A: A holds 199.985 mm2 and B 94.928 mm2. With the two IDs exchanged, a refill gave B the 199.985 mm2 and A the 94.928 mm2.

@@ -272,7 +272,14 @@ impl<'a> Others<'a> {
         work: &mut WorkMeter,
     ) -> Result<bool, BudgetExceeded> {
         let board = self.board;
-        for (id, layer) in &board.layers {
+        // Copper lies on one layer, but for a part on the bottom of a board whose strata do not
+        // give the order: only there we look at every layer.
+        let one = !bottom || copper.has_order();
+        let named = board.layers.get_key_value(copper.placed(from, bottom));
+        let named = named.filter(|_| one).into_iter();
+        let every = board.layers.iter().filter(|_| !one);
+        work.spend(if one { 1 } else { board.layers.len() as u64 })?;
+        for (id, layer) in named.chain(every) {
             if !lands(board, copper, from, bottom, id) {
                 continue;
             }

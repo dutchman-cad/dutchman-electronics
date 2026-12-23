@@ -180,3 +180,81 @@ fn a_turned_round_ring_is_the_same_via() {
     near(&only(&elements, "pcb_via")["outer_diameter"], 0.6);
     assert_eq!(noted(&notes, "/boards/b/vias/v"), [""; 0]);
 }
+
+/// Each pad is a plated hole with a larger surface pad over it on the bottom, whose tenting and
+/// margin are lost. A note of one pad is compared with the notes of that pad only, so the work does
+/// not grow with the square of the number of parts.
+#[test]
+fn many_pads_with_a_surface_pad_over_the_hole_have_each_mask_note_once() {
+    const PARTS: usize = 5000;
+    let (elements, notes) = written(|board| {
+        let stack = &mut pad(board, "plated")["padstack"];
+        stack["layers"]["bottom"] = rectangle(1.0, 1.0, 0.0, 0.0);
+        stack["tenting"] = json!({"mask_bottom": true});
+        stack["margins"] = json!({"mask_bottom": {"absolute": 0.1}});
+        let mut part = board["components"]["c"].clone();
+        part.as_object_mut().unwrap().remove("pad_nets");
+        for i in 1..PARTS {
+            part["designator"] = json!(format!("X{i}"));
+            part["placement"]["position"] =
+                json!({"x":(i % 100) as f64 * 5.0,"y":(i / 100) as f64 * 5.0});
+            board["components"][format!("x{i}")] = part.clone();
+        }
+    });
+    let over = elements.iter().filter(|e| {
+        e["pcb_smtpad_id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("/plated/bottom"))
+    });
+    assert_eq!(over.count(), PARTS);
+    let mut said: Vec<(&str, &str)> = Vec::new();
+    for note in &notes {
+        let paths = note
+            .field_paths
+            .iter()
+            .filter(|p| p.contains("/pads/plated/"));
+        said.extend(paths.map(|p| (note.message.as_str(), p.as_str())));
+    }
+    for field in ["/padstack/tenting", "/padstack/margins"] {
+        let count = said
+            .iter()
+            .filter(|(_, path)| path.ends_with(field))
+            .count();
+        assert!(count >= PARTS && count % PARTS == 0, "{field}: {count}");
+    }
+    let all = said.len();
+    said.sort_unstable();
+    said.dedup();
+    assert_eq!(said.len(), all);
+}
+
+#[test]
+fn a_margin_beside_an_opening_of_one_face_is_right_or_has_a_note() {
+    // Both faces of the plated pad, 0.6 across, open by the board's rule of 0.1, but for the one
+    // that draws its own opening on the top.
+    let opened = |diameter: f64| {
+        written(|board| {
+            let stack = &mut pad(board, "plated")["padstack"];
+            let rule = json!({"absolute":0.1,"inherited_from":"board_rule"});
+            stack["margins"] = json!({"mask_top": rule, "mask_bottom": rule});
+            stack["layers"]["mask_top"] =
+                json!({"state":"shape","shape":{"type":"circle","diameter":diameter}});
+        })
+    };
+    // Exactly at the copper: the file opens the top by 0.1 too.
+    let (elements, notes) = opened(0.6);
+    near(
+        &only(&elements, "pcb_plated_hole")["soldermask_margin"],
+        0.1,
+    );
+    assert_eq!(noted(&notes, PLATED), ["/padstack/layers/mask_top"]);
+    // Wider than the rule: the file opens both faces at the copper.
+    let (elements, notes) = opened(1.0);
+    let plated = only(&elements, "pcb_plated_hole");
+    assert!(plated.get("soldermask_margin").is_none());
+    assert_eq!(plated["is_covered_with_solder_mask"], false);
+    assert_eq!(
+        noted(&notes, PLATED),
+        ["/padstack/layers/mask_top", "/padstack/margins"]
+    );
+}

@@ -382,3 +382,45 @@ fn an_edge_that_is_not_cut_up_is_noted() {
     assert_eq!(lost.len(), 1);
     assert!(lost[0].contains("spline"), "{lost:?}");
 }
+
+#[test]
+fn an_area_that_takes_too_much_work_does_not_stop_the_board() {
+    // A comb with 100 teeth of 100 mm and one slanted edge: each of its 2,000 strips crosses all
+    // of the teeth, which takes about ten million units.
+    let mut corners = vec![(0.0, 0.5), (0.5, 0.0), (10.0, 0.0)];
+    for i in (0..100).rev() {
+        let left = 0.1 * f64::from(i) + 0.05;
+        if i < 99 {
+            corners.push((left + 0.05, 1.0));
+        }
+        corners.extend([(left + 0.05, 101.0), (left, 101.0), (left, 1.0)]);
+    }
+    corners.push((0.0, 1.0));
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-connectivity.json"
+    ))
+    .unwrap();
+    value["boards"]["b"]["graphics"] = json!({
+        "comb": filled(&contour(&corners), &[]),
+        "plate": filled(&outer(0.0, 0.0, 2.0, 1.0), &[]),
+    });
+    let document = serde_json::from_value(value).unwrap();
+    let budget = Budget {
+        max_work_units: 4_000_000,
+        ..Budget::default()
+    };
+    let encoded = encode(&document, &budget, false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let rects = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_silkscreen_rect")
+        .count();
+    assert_eq!(rects, 1);
+    let lost: Vec<&Note> = encoded
+        .notes
+        .iter()
+        .filter(|n| n.field_paths.iter().any(|p| p == "/boards/b/graphics/comb"))
+        .collect();
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(lost[0].message.contains("too much of the work"), "{lost:?}");
+}

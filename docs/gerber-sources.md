@@ -183,9 +183,32 @@ A mask file known only by its name is read as negative: its dark image is the op
 export's X2 mask files state `.FilePolarity,Negative`, and with the attribute removed the plain file's
 image is unchanged, so the openings read the same as from the X2 set.
 
+A file that a layer mapping makes a solder mask is read the same way when neither it nor its job
+file entry states a polarity, with a note. A file that states a solder mask function but no polarity
+is still read as positive, and a note says so: the Job Format warns that masks are normally negative.
+
 Attributes take precedence, followed by job-file roles, then names. We do not infer
 Altium `.GP<n>` plane roles from names; the layer-comment fallback below can identify them.
 No existing fixture or package hash changes: this is a new fixture.
+
+### Drill files without a header, and coordinates in rout mode
+
+XNC 3.2 puts `M48` on the first line. A file with tool lines and hole coordinates but no `M48`
+is not read, and a note names it: its units and tools have no defined place.
+
+In rout mode (after `G00`) every move has its own command (XNC 3.7 and 3.12 to 3.14); coordinates
+alone are a drill hit in drill mode only (3.9). So coordinates alone in rout mode never make a
+hole. With the tool down, the whole path is omitted with a count; with the tool up, they count as a
+line that XNC does not define.
+
+### Drill files of several boards in one folder
+
+XNC attributes follow the Gerber ones (XNC section 4), so a drill file may state `TF.ProjectId`.
+A drill file that states another board's is omitted. When it states none, the job file does not
+list it, and the folder holds layer files of another board, its name decides: it belongs to the
+board whose layer files share the longer start of the name, up to a separator (`board-PTH.drl`
+beside `board-F_Cu.gtl`). This is a reader policy, not a claim from the format. When the names
+decide nothing, the holes are read and a note says that the board is not known.
 
 ### Unknown drill plating
 

@@ -464,16 +464,24 @@ fn parse_regex(text: &str) -> Option<Vec<(Atom, Repeat)>> {
     Some(atoms)
 }
 
-/// Marks state `at`, and every state reached from it without taking a character.
-fn reach(states: &mut [bool], regex: &[(Atom, Repeat)], at: usize) {
+/// Marks state `at`, and every state reached from it without taking a character. Returns how many
+/// were not marked before. A marked state has all that follows from it marked too, so we stop there:
+/// one character marks each state once, however many optional parts follow each other.
+fn reach(states: &mut [bool], regex: &[(Atom, Repeat)], at: usize) -> usize {
     let mut at = at;
+    let mut marked = 0_usize;
     while let Some(state) = states.get_mut(at) {
+        if *state {
+            break;
+        }
         *state = true;
+        marked = marked.saturating_add(1);
         match regex.get(at) {
             Some((_, Repeat::Optional | Repeat::Star)) => at = at.saturating_add(1),
             _ => break,
         }
     }
+    marked
 }
 
 /// Follows every way through the expression at once, so no pattern takes more than its length
@@ -535,6 +543,17 @@ mod tests {
         assert!(Pattern::new("(OLD|STR)").unevaluated);
         assert!(!Pattern::new("Net-(U1-*)").unevaluated);
         assert!(!Pattern::new("*/+3V8").unevaluated);
+    }
+
+    #[test]
+    fn a_chain_of_optional_parts_marks_each_state_once() {
+        let regex = parse_regex(&"a*".repeat(50)).unwrap_or_default();
+        let mut states = vec![false; 51];
+        assert_eq!(reach(&mut states, &regex, 10), 41);
+        assert_eq!(reach(&mut states, &regex, 10), 0);
+        assert_eq!(reach(&mut states, &regex, 0), 10);
+        assert!(run(&regex, &"a".repeat(80)));
+        assert!(!run(&regex, "aab"));
     }
 
     #[test]

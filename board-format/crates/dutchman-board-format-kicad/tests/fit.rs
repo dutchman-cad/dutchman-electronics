@@ -227,3 +227,22 @@ fn a_variant_can_fit_a_part_the_board_leaves_out() {
     let (text, _) = written(&document(json!({"fitted": false}), json!([]), variants));
     assert!(text.contains("\n(variant (name \"LITE\") (dnp no))\n"));
 }
+
+#[test]
+fn a_variable_in_a_designator_or_a_value_is_noted() {
+    let component = json!({"designator": "R${LAYER}", "value": "1${LAYER}"});
+    let variants = json!({"v": {"overrides": {"c": {"value": "2${LAYER}"}}}});
+    let (text, encoded) = written(&document(component, json!([]), variants));
+    assert!(
+        text.contains("\"R${LAYER}\"") && text.contains("\"2${LAYER}\""),
+        "{text}"
+    );
+    for field in [
+        "components/c/designator",
+        "components/c/value",
+        "variants/v/overrides/c/value",
+    ] {
+        let path = format!("/boards/b/{field}");
+        assert!(noted(&encoded, &path), "{path}: {:?}", encoded.notes);
+    }
+}

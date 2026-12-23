@@ -306,7 +306,13 @@ fn follows<T: PartialEq>(
 
 /// What the pad says about the zones around it: its clearance and its connection. KiCad has one
 /// connection for a pad, on every layer. A pad that `away` already names gets no second one.
-fn zone_tokens(pad: &Pad, away: bool, notes: &mut Vec<Note>, path: &str) -> String {
+fn zone_tokens(
+    layers: &Layers,
+    pad: &Pad,
+    away: bool,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> String {
     let mut out = String::new();
     let length = |v: &f64| v.is_finite() && *v >= 0.0;
     if let Some(clearance) = pad.padstack.clearance.filter(length) {
@@ -326,6 +332,7 @@ fn zone_tokens(pad: &Pad, away: bool, notes: &mut Vec<Note>, path: &str) -> Stri
         );
         return out;
     }
+    let before = out.len();
     let connection = match thermal.mode {
         ThermalMode::None => Some("0"),
         ThermalMode::Relief => Some("1"),
@@ -361,6 +368,23 @@ fn zone_tokens(pad: &Pad, away: bool, notes: &mut Vec<Note>, path: &str) -> Stri
             "target.feature_dropped",
             &format!("{path}/padstack/thermal"),
             "KiCad has no number of spokes on a pad",
+        );
+    }
+    // A way stated for some of the pad's copper layers reaches the others too.
+    let elsewhere = [Side::Top, Side::Internal, Side::Bottom]
+        .into_iter()
+        .flat_map(|side| layers.copper(side))
+        .any(|id| {
+            matches!(pad.padstack.layers.get(*id), Some(LayerShape::Shape { .. }))
+                && !pad.padstack.thermal.contains_key(*id)
+        });
+    if elsewhere && out.len() > before {
+        note(
+            notes,
+            "target.intent_flattened",
+            &format!("{path}/padstack/thermal"),
+            "This pad says how zones join it on some of its copper layers only. KiCad has one \
+             way per pad, so it is used on the other layers too. Check how the pad joins there",
         );
     }
     out
@@ -456,7 +480,7 @@ pub(super) fn write_pads(
             );
         }
         let joined = if away { " (zone_connect 0)" } else { "" };
-        let zones = zone_tokens(pad, away, notes, &path);
+        let zones = zone_tokens(layers, pad, away, notes, &path);
         for built in &parts {
             let opening = openings((layers, shared), pad, flip, built, notes, &path);
             let unused = if built.bare && built.kind == "thru_hole" {
@@ -1144,7 +1168,11 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     }
     // The front-local side of each pad of a split pair, which each write their own mask and paste.
     let halves = apart.map(|_| (front, far));
-    let named = if some_layers || split {
+    // Of a split pair, this pad is the front ring alone. The inner layers have no copper, also
+    // where the pad says nothing about them.
+    let named = if split {
+        Some(vec!["\"F.Cu\"".to_string()])
+    } else if some_layers {
         Some(layers.named(pad, flip, &groups)?)
     } else {
         None
@@ -2033,15 +2061,23 @@ fn openings(
         out.margins.push_str(" (solder_mask_margin 0)");
     }
     for (field, margin) in &margins {
-        if margin.is_none() || common.is_none() {
-            note(
-                notes,
-                "target.feature_dropped",
-                field,
+        let message = match (margin, common) {
+            (Some(_), Some(_)) => continue,
+            (None, Some(_)) => {
                 "A KiCad pad has one solder mask margin for both sides, so this side uses the \
-                 other one. Check the opening",
-            );
-        }
+                 other one. Check the opening"
+            }
+            (Some(_), None) => {
+                "A KiCad pad has one solder mask margin for both sides, and the two of this pad \
+                 differ, so neither is written: the mask opens just to the edge of the copper on \
+                 both. Check the openings"
+            }
+            (None, None) => {
+                "The original does not say how far the solder mask opens past the copper of \
+                 this pad, so the mask opens just to the edge of the copper. Check the opening"
+            }
+        };
+        note(notes, "target.feature_dropped", field, message);
     }
     if drilled || built.half.is_some() {
         holed_paste((layers, shared), pad, flip, built, &mut out, notes, path);

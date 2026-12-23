@@ -30,6 +30,8 @@ const CURVE: &str = "Circuit JSON fills only rectangles and circles. We do not c
     a spline edge into rectangles, so its fill was left out";
 const TOO_LARGE: &str = "The fill of this silkscreen area was left out: it has more than 10,000 \
     corners, or needs more than 4,096 rectangles, or more than are left of the 20,000 for the board";
+const TOO_SLOW: &str = "The fill of this silkscreen area was left out: to cut it into rectangles \
+    takes too much of the work that is allowed for one board";
 const UNJOINED: &str =
     "The fill of this silkscreen area was left out: we cannot join its contours \
     into pieces of material";
@@ -209,7 +211,7 @@ pub(super) fn rectangle(corners: &[Point]) -> Option<Rectangle> {
 }
 
 /// Whether a circle or a rectangle element draws this filled area whole.
-fn is_one_element(region: &Region) -> bool {
+pub(super) fn is_one_element(region: &Region) -> bool {
     region.holes.is_empty()
         && (full_circle(&region.outer).is_some()
             || polygon(&region.outer)
@@ -229,7 +231,15 @@ fn filled_area(
     left: &mut usize,
 ) -> Result<Option<Vec<String>>, Refusal> {
     let start = out.len();
-    let why = match rectangles(region, work, (*left).min(MOST_PIECES))? {
+    let (most, mut own) = growth.half(work);
+    let found = rectangles(region, &mut own, (*left).min(MOST_PIECES));
+    // The spending that passes the limit asks for work that is not done.
+    work.spend(own.used().min(most))?;
+    let found = match found {
+        Err(e) if e.code == "budget.max_work_units" => Err(TOO_SLOW),
+        found => found?,
+    };
+    let why = match found {
         Ok(fill) => {
             *left = left.saturating_sub(fill.boxes.len());
             fill.write(l, path, out);

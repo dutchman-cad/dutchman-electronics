@@ -21,6 +21,9 @@ use crate::nearby::Inside;
 use crate::pads::*;
 use crate::routing::*;
 
+/// The most straight pieces of one arc where we look at a contour more closely.
+const MAX_ARC_POINTS: usize = 1024;
+
 /// Findings plus the notes validation derives (unresolved fonts, stale fills, opaque rules).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckReport {
@@ -1006,6 +1009,30 @@ impl V<'_> {
         sample_path(uses, 24)
     }
 
+    /// Points along a contour whose circular arcs stray from it by no more than the tolerance, up to
+    /// [`MAX_ARC_POINTS`]. `None` once the budget is spent.
+    fn fine_points(&mut self, uses: &[CurveUse]) -> Option<Vec<Point>> {
+        let mut out: Vec<Point> = Vec::new();
+        for used in uses {
+            let (radius, sweep) = match used.curve {
+                Curve::Circle { radius, .. } => (radius, 360.0),
+                Curve::Arc { radius, sweep, .. } => (radius, sweep.abs()),
+                _ => (0.0, 0.0),
+            };
+            // The turn of a chord whose middle is the tolerance away from the arc.
+            let step = 2.0 * (1.0 - (self.tol / radius).clamp(0.0, 1.0)).acos();
+            let count = (sweep.to_radians() / step).ceil();
+            // A conversion from a float saturates, and gives 0 for what is not a number.
+            let count = (count as usize).clamp(24, MAX_ARC_POINTS);
+            if !self.spend(count as u64) {
+                return None;
+            }
+            let skip = usize::from(!out.is_empty());
+            out.extend(used.sample(count).into_iter().skip(skip));
+        }
+        Some(out)
+    }
+
     fn region(&mut self, path: &str, r: &Region) {
         self.path_(&j(path, "outer"), &r.outer, Closure::Closed);
         let outer = self.contour_points(&r.outer);
@@ -1057,10 +1084,28 @@ impl V<'_> {
             return;
         }
         let around = Inside::new(&outer);
+        let mut outside = Vec::new();
         for (hp, pts) in &hole_points {
             if pts.is_empty() {
                 continue;
             }
+            let Some(reaches) = self.answer(|meter| around.reached_by(pts, meter)) else {
+                return;
+            };
+            if !reaches {
+                outside.push((hp, pts));
+            }
+        }
+        if outside.is_empty() {
+            return;
+        }
+        // The chords of an arc run inside it, so a small hole near a large round edge can lie between
+        // the two. We look again with finer arcs.
+        let Some(finer) = self.fine_points(&r.outer) else {
+            return;
+        };
+        let around = Inside::new(&finer);
+        for (hp, pts) in outside {
             let Some(reaches) = self.answer(|meter| around.reached_by(pts, meter)) else {
                 return;
             };

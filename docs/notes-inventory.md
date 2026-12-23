@@ -49,6 +49,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/fonts.rs:67` | embedded file(s) that are neither fonts nor 3D models were not read |
 | `crates/kicad-pcb/src/reader.rs:778` | arc(s) on a mask layer whose stroke is wider than their diameter (not read) |
 | `crates/kicad-pcb/src/reader.rs:985` | barcode(s) on an unsupported layer |
+| `crates/kicad-pcb/src/barcode.rs` | barcode(s) omitted: the board's barcodes take more work than we allow |
 | `crates/kicad-pcb/src/reader.rs:1382` | text box border(s) on an unsupported layer |
 | `crates/kicad-pcb/src/reader.rs:1470` | track(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:1505` | track arc(s) with unreadable numbers |
@@ -171,6 +172,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:505` | vias saved with a ring smaller than their hole, drawn without a ring |
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
+| `crates/gerber/src/assemble.rs` | {name} states no polarity (.FilePolarity): it was read as positive, so what it draws is solder mask and the rest of the board is open |
+| `crates/gerber/src/lib.rs` | {name} states no polarity (.FilePolarity): what it draws was read as the openings of the solder mask |
+| `crates/gerber/src/assemble.rs` | the folder also holds another board's files, and nothing says which board these drill files are for, so their holes were read into this one: {} |
 | `crates/gerber/src/assemble.rs:1561` | the set has no drill file in Gerber form: the holes are as the drill files give them, so a square hole is read as a round one |
 | `crates/tscircuit-json/src/via_span.rs:8` | {count} drill layer pairs of vias that name no span on this board (the vias are read as through) |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | Circuit JSON does not say which point of a text its anchor is. We place these texts so that their letters stand where the original has them when a program puts the outer edges of the drawn letters on the anchor. A program that reads the anchor in another way can draw them up to {far:.3} mm from there. |
@@ -255,6 +259,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:475` | the job file's {} design rule entr(ies) (DesignRules: spacing and minimum line width) are not kept |
 | `crates/gerber/src/assemble.rs:485` | the job file marks the board {}; this is not kept |
 | `crates/gerber/src/assemble.rs:494` | the job file's stack-up gives {} for its materials; not kept |
+| `crates/gerber/src/assemble.rs` | the job file gives the board's vias protection of IPC-4761 type {}, without saying which vias; this is not kept |
 | `crates/gerber/src/layer.rs:1495` | attributes with no place in the board model were not used: {} |
 | `crates/gerber/src/assemble.rs` | the copper layers have no .N net attributes: {count} net(s), named Net-1 and on, were made from copper that touches, joined through plated holes |
 | `crates/gerber/src/assemble.rs` | {bare_pads} flash(es) under a solder mask opening, with no .P attribute and no hole, became pads of no part |
@@ -334,6 +339,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/planes.rs:743` | {} split line(s) that lie on the copper of a split-plane region are cut out of it |
 | `crates/altium-pcbdoc/src/planes.rs:469` | board cutouts cut out of split-plane regions {cut} time(s), each grown by its  plane's pull-back from the board edge |
 | `crates/altium-pcbdoc/src/planes.rs:487` | {} split-plane region(s) read as plane copper, with clearances and thermal  reliefs from the plane rules |
+| `crates/altium-pcbdoc/src/planes.rs` | the plane clearance rule gives a negative value, {clearance:.3} mm; it is used  as written, so the gaps in the planes are smaller than the holes |
 | `crates/altium-pcbdoc/src/planes.rs:736` | {} internal plane(s) name no net in the file: {}. Their split-plane regions are  read without a net, and vias and pads are cleared from them, not joined; to  join them, set each plane's net in Altium and save the board |
 | `crates/altium-pcbdoc/src/project.rs:193` | variant \"{}\" sets the parameter {parameter} of {designator} to  {new_value}; only a part's Comment is read |
 | `crates/altium-pcbdoc/src/project.rs:220` | variant \"{}\" fits the alternate part {alternate} for  {designator}; alternate part not applied |
@@ -419,6 +425,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/text_vars.rs:289` | and {more} more text variable name(s) that nothing defines were drawn as written, too |
 | `crates/kicad-pcb/src/text_vars.rs:294` | {n} text(s) use the text variable ${{{name}}}, whose value leads back to itself;  drawn as written |
 | `crates/kicad-pcb/src/text_vars.rs:300` | {} text(s) hold text variables nested more than {MAX_DEPTH} deep; drawn as written |
+| `crates/kicad-pcb/src/text_vars.rs` | {} text(s) hold text variables that take too many steps to fill in; drawn as  written |
 | `crates/kicad-pcb/src/text_vars.rs:306` | {} text(s) would grow past {MAX_LEN} bytes with their text variables filled in;  drawn as written |
 | `crates/gerber/src/component.rs:201` | designator(s) given to more than one part, all placed; their pads cannot be told  apart, so they get no standard body: {} |
 | `crates/gerber/src/component.rs:211` | part(s) without a .CRot, placed at 0 degrees: {} |

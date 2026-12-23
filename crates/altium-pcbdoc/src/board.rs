@@ -389,6 +389,38 @@ fn closed_polygon(points: &[Point]) -> Contour {
     Contour { segments }
 }
 
+/// A Dropped note for the stack layers numbered past a gap: the stack is walked from 0 up to the
+/// first number without a name, here as for the thickness, the copper, and the sheets.
+pub(crate) fn note_stack_gap(board: &Properties, notes: &mut Vec<Note>) {
+    let number = |key: &str| {
+        key.strip_prefix("V9_STACK_LAYER")?
+            .strip_suffix("_NAME")?
+            .parse::<usize>()
+            .ok()
+    };
+    let numbers: std::collections::BTreeSet<usize> = board
+        .fields()
+        .keys()
+        .filter_map(|key| number(key))
+        .collect();
+    // The first number that is not at its own place is past the gap.
+    let walked = numbers
+        .iter()
+        .enumerate()
+        .take_while(|&(place, &n)| place == n)
+        .count();
+    let past = numbers.len().saturating_sub(walked);
+    if past > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{past} layer(s) of the layer stack are omitted: their numbers come after a gap \
+                 in the file's numbering, which starts at layer {walked}"
+            ),
+        });
+    }
+}
+
 /// The thickness of one stack: every `DIELHEIGHT` and `COPTHICK` of the `V9_STACK_LAYERn`
 /// layers, without the layers left out of sub-stack `stack` (see [`left_out`]); `None` for the
 /// whole stack. Also gives the number of stack layers.

@@ -30,6 +30,9 @@ const MAX_EDGE_SAMPLES: u32 = 10_000;
 const MAX_CHORDS: u32 = 72;
 /// The most work we spend on the order of one board's pours. Pairs beyond it get no order.
 const MAX_STEPS: u64 = 20_000_000;
+/// What keeping one pair costs beyond looking at it, so that [`MAX_STEPS`] bounds the memory of the
+/// pairs too: at most about two million of them. Comparing a pair takes far more steps than this.
+const KEEP_PAIR: usize = 8;
 /// Outlines of one net this close to each other count as touching, millimeters.
 const TOUCH: f64 = 0.001;
 
@@ -266,9 +269,11 @@ fn compare(
             };
             if one.net == other.net {
                 if first.reaches(&second) {
+                    steps.spend(KEEP_PAIR)?;
                     one_net.push((a.min(c), a.max(c)));
                 }
             } else if let Some(window) = first.common(&second) {
+                steps.spend(KEEP_PAIR)?;
                 pairs.push((a.min(c), a.max(c), layer, window));
             }
         }
@@ -920,6 +925,64 @@ fn components(above: &[(usize, usize)]) -> (BTreeMap<usize, usize>, Vec<Vec<usiz
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pair_costs_what_keeping_it_takes() {
+        let square = || {
+            let at = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+            let point = |i: usize| b::Point {
+                x: at[i % 4].0,
+                y: at[i % 4].1,
+            };
+            b::Contour {
+                segments: (0..4)
+                    .map(|i| b::Segment::Line {
+                        from: point(i),
+                        to: point(i + 1),
+                    })
+                    .collect(),
+            }
+        };
+        let pour = |net: usize| b::Pour {
+            outline: square(),
+            layers: BTreeSet::from([0]),
+            net: Some(format!("N{net}")),
+            fill: b::PourFill::Solid,
+            copper: Vec::new(),
+            clearance: None,
+            thermal: None,
+            min_width: None,
+            islands: None,
+            priority: None,
+        };
+        let board = b::Board {
+            pours: (0..20).map(pour).collect(),
+            ..b::Board::default()
+        };
+        let pours: Vec<usize> = (0..20).collect();
+        // The 20 outlines of 4 corners, and the 190 pairs of them, but nothing to compare them.
+        let list = 20 * 4 + 190 * (1 + KEEP_PAIR as u64);
+        for (left, kept) in [(list, true), (list - 1, false)] {
+            let mut work = WorkMeter::new(&dutchman_board_core::Budget::default());
+            let mut steps = Steps {
+                left,
+                work: &mut work,
+            };
+            let (mut above, mut same, mut unknown) = (Vec::new(), Vec::new(), 0);
+            let result = compare(
+                &board,
+                &pours,
+                &mut steps,
+                &mut above,
+                &mut same,
+                &mut unknown,
+            );
+            assert!(matches!(result, Err(Stop::Limit)));
+            // Without the last pair, the list itself is what stops it.
+            assert!(steps.left < 1 + KEEP_PAIR as u64);
+            assert_eq!(steps.left == 0, kept);
+        }
+    }
 
     #[test]
     fn ranks_are_the_lowest_that_keep_the_order_and_a_cycle_gives_none() {

@@ -11,28 +11,43 @@ use serde_json::{json, Value};
 /// A polygon with more corners than this gets no margin, which bounds the work.
 const MOST_CORNERS: usize = 2000;
 
+/// The fields that give one paste element its shape, and the corners of a polygon, which are not in
+/// the fields: as JSON values they would take many times the room of their text.
+pub(super) type Drawn = (Value, Vec<Point>);
+
 /// The paste of one face of a pad.
 pub(super) enum Paste {
     None,
     /// The paste is the copper of the polygon pads, so each of them gets its own.
     Copper,
-    /// The paste of the whole face: the fields that give each of its elements a shape.
-    Whole(Vec<Value>),
+    /// The paste of the whole face, one entry for each of its elements.
+    Whole(Vec<Drawn>),
 }
 
 impl Paste {
-    /// The paste elements that follow the pad element `pad`, which is piece `piece` of its face.
-    pub(super) fn elements(&self, pad: &Value, piece: usize) -> Vec<Value> {
-        let shapes = match self {
-            Paste::Copper => vec![json!({"shape":"polygon","points":pad.get("points")})],
-            Paste::Whole(shapes) if piece == 0 => shapes.clone(),
-            _ => Vec::new(),
+    /// Writes the paste elements that follow the pad element `pad`, which is piece `piece` of its
+    /// face and has these corners.
+    pub(super) fn write(
+        &self,
+        (pad, corners): (&Value, &[Point]),
+        piece: usize,
+        out: &mut Vec<Value>,
+        growth: &mut Growth,
+    ) -> Result<(), Refusal> {
+        let copper;
+        let shapes: &[Drawn] = match self {
+            Paste::Copper => {
+                copper = [(json!({"shape":"polygon","points":[]}), corners.to_vec())];
+                &copper
+            }
+            Paste::Whole(shapes) if piece == 0 => shapes,
+            _ => &[],
         };
         let Some(id) = pad.get("pcb_smtpad_id").and_then(Value::as_str) else {
-            return Vec::new();
+            return Ok(());
         };
-        let mut out = Vec::new();
-        for (i, mut shape) in shapes.into_iter().enumerate() {
+        for (i, (shape, points)) in shapes.iter().enumerate() {
+            let mut shape = shape.clone();
             let own = if i == 0 {
                 format!("{id}/paste")
             } else {
@@ -47,11 +62,25 @@ impl Paste {
                         fields.insert(key.into(), value.clone());
                     }
                 }
-                out.push(shape);
+                push(shape, points, out, growth)?;
             }
         }
-        out
+        Ok(())
     }
+}
+
+/// Writes one element, with the corners of a polygon kept as text.
+fn push(
+    element: Value,
+    corners: &[Point],
+    out: &mut Vec<Value>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    if !corners.is_empty() {
+        growth.points(out.len(), "points", corners)?;
+    }
+    out.push(element);
+    Ok(())
 }
 
 /// Whether this layer is the paste of the top or the bottom.
@@ -137,7 +166,7 @@ pub(super) fn holed(
         let Paste::Whole(shapes) = solder else {
             continue;
         };
-        for (i, mut shape) in shapes.into_iter().enumerate() {
+        for (i, (mut shape, points)) in shapes.into_iter().enumerate() {
             let own = if i == 0 {
                 format!("{element}/paste/{layer}")
             } else {
@@ -148,7 +177,7 @@ pub(super) fn holed(
                 fields.insert("pcb_solder_paste_id".into(), json!(own));
                 fields.insert("layer".into(), json!(layer));
                 fields.insert("pcb_component_id".into(), json!(owner));
-                out.push(shape);
+                push(shape, &points, out, growth)?;
             }
         }
         growth.elements(out)?;
@@ -166,15 +195,16 @@ pub(super) fn holed(
     Ok(())
 }
 
-/// What the document says about the paste of a face.
+/// What the document says about the paste of a face on one paste layer.
+#[derive(PartialEq)]
 enum Stated<'s> {
     Margin(f64),
     /// An opening of its own shape, with its offset and rotation in the pad's frame.
     Opening(&'s Shape, Point, f64),
 }
 
-/// `None` when the face gets no paste, the document says nothing about it, or we cannot write what
-/// it says. The last gets a note.
+/// What each paste layer of the face says, with a note for what we cannot write. A layer that says
+/// nothing, or that the pad has no paste, is not in the list.
 fn stated<'s>(
     board: &Board,
     stack: &'s Padstack,
@@ -182,21 +212,22 @@ fn stated<'s>(
     copper_at: (Point, f64),
     path: &str,
     notes: &mut Vec<Note>,
-) -> Option<Stated<'s>> {
-    let on_face = |id: &&String| {
+) -> Vec<Stated<'s>> {
+    let on_face = |id: &str| {
         board
             .layers
-            .get(*id)
+            .get(id)
             .is_some_and(|l| l.kind == LayerKind::Paste && Some(l.side) == face.local)
     };
-    if let Some(id) = stack.layers.keys().find(on_face) {
-        let Some(LayerShape::Shape {
+    let mut all: Vec<Stated> = Vec::new();
+    for (id, drawn) in stack.layers.iter().filter(|(id, _)| on_face(id)) {
+        let LayerShape::Shape {
             shape,
             offset,
             rotation,
-        }) = stack.layers.get(id)
+        } = drawn
         else {
-            return None;
+            continue;
         };
         // A drawn opening is the paste, so a margin of the pad's own beside it is not applied.
         let own = stack.margins.get(id).is_some_and(|m| {
@@ -209,29 +240,33 @@ fn stated<'s>(
             loss(notes, &format!("{path}/padstack/margins/{id}"));
         }
         let copper = shape == face.shape && (*offset, *rotation) == copper_at;
-        return Some(if copper {
+        all.push(if copper {
             Stated::Margin(0.0)
         } else {
             Stated::Opening(shape, *offset, *rotation)
         });
     }
-    let margin = stack
-        .margins
-        .keys()
-        .find(on_face)
-        .and_then(|id| stack.margins.get(id))?;
-    // The neutral model does not say which length of a pad a ratio is a share of.
-    match (margin.absolute, margin.ratio) {
-        (absolute, ratio)
-            if (absolute.is_some() || ratio.is_some()) && ratio.is_none_or(|r| r == 0.0) =>
-        {
-            Some(Stated::Margin(absolute.unwrap_or(0.0)))
+    let mut unknown = false;
+    for (id, margin) in stack.margins.iter().filter(|(id, _)| on_face(id)) {
+        if stack.layers.contains_key(id) {
+            continue;
         }
-        _ => {
-            loss(notes, &format!("{path}/paste"));
-            None
+        // The neutral model does not say which length of a pad a ratio is a share of.
+        match (margin.absolute, margin.ratio) {
+            (absolute, ratio)
+                if (absolute.is_some() || ratio.is_some()) && ratio.is_none_or(|r| r == 0.0) =>
+            {
+                all.push(Stated::Margin(absolute.unwrap_or(0.0)));
+            }
+            _ => unknown = true,
         }
     }
+    if unknown {
+        loss(notes, &format!("{path}/paste"));
+    }
+    // Two layers that say the same are one paste. Only neighbors are compared, which is fast.
+    all.dedup();
+    all
 }
 
 /// The paste on one face. `on_board` places a point of the pad's frame, and `mirrored` says that
@@ -247,11 +282,45 @@ pub(super) fn plan(
     (growth, work): (&mut Growth, &mut WorkMeter),
     holed: Option<(Point, f64)>,
 ) -> Result<Paste, Refusal> {
-    let (at_copper, turned) = holed.unwrap_or_default();
-    let Some(stated) = stated(board, stack, face, (at_copper, turned), path, notes) else {
-        return Ok(Paste::None);
-    };
+    let layers = stack.layers.len().saturating_add(stack.margins.len());
+    work.spend(layers as u64)?;
+    let all = stated(board, stack, face, holed.unwrap_or_default(), path, notes);
     let at = format!("{path}/paste");
+    let alone = all.len() == 1;
+    let (mut drawn, mut unknown) = (Vec::new(), false);
+    for one in all {
+        let place = (&on_board, mirrored);
+        let told = (at.as_str(), &mut *notes);
+        let limits = (&mut *growth, &mut *work);
+        match layer((one, alone), face, place, told, limits, holed)? {
+            Some(Paste::None) => {}
+            Some(Paste::Copper) => return Ok(Paste::Copper),
+            Some(Paste::Whole(shapes)) => drawn.extend(shapes),
+            None => unknown = true,
+        }
+    }
+    // One note for the face, on however many layers.
+    if unknown {
+        loss(notes, &at);
+    }
+    Ok(if drawn.is_empty() {
+        Paste::None
+    } else {
+        Paste::Whole(drawn)
+    })
+}
+
+/// The paste of one paste layer of a face, or `None` when we cannot work it out. Only the paste
+/// that is `alone` on its face can be the copper of the polygon pads.
+fn layer(
+    (stated, alone): (Stated, bool),
+    face: &Face,
+    (on_board, mirrored): (impl Fn(&Point) -> Point, bool),
+    (at, notes): (&str, &mut Vec<Note>),
+    (growth, work): (&mut Growth, &mut WorkMeter),
+    holed: Option<(Point, f64)>,
+) -> Result<Option<Paste>, Refusal> {
+    let (at_copper, turned) = holed.unwrap_or_default();
     let (shape, offset, rotation) = match stated {
         Stated::Margin(margin) => {
             let fields = match face.shape {
@@ -261,22 +330,20 @@ pub(super) fn plan(
                 }
                 _ => false,
             };
-            if margin == 0.0 && !fields && holed.is_none() {
-                return Ok(Paste::Copper);
+            let own = holed.is_some() || !alone;
+            if margin == 0.0 && !fields && !own {
+                return Ok(Some(Paste::Copper));
             }
             // A drawn shape without a margin is kept as it is.
-            let grew = if margin == 0.0 && holed.is_some() {
+            let grew = if margin == 0.0 && own {
                 Grown::Shape(face.shape.clone())
             } else {
                 grown(face.shape, margin, work)?
             };
             match grew {
-                Grown::Nothing => return Ok(Paste::None),
+                Grown::Nothing => return Ok(Some(Paste::None)),
                 Grown::Shape(shape) => (shape, at_copper, turned),
-                Grown::Unknown => {
-                    loss(notes, &at);
-                    return Ok(Paste::None);
-                }
+                Grown::Unknown => return Ok(None),
             }
         }
         Stated::Opening(shape, offset, rotation) => (shape.clone(), offset, rotation),
@@ -286,14 +353,16 @@ pub(super) fn plan(
     let angle = one_turn(face.angle, sign * rotation);
     let circle =
         |diameter: f64| json!({"shape":"circle","radius":diameter/2.0,"x":center.x,"y":center.y});
+    // A shape with fields of its own has no corners.
+    let plain = |fields: Value| Ok(Some(Paste::Whole(vec![(fields, Vec::new())])));
     let rectangle = |width: f64, height: f64| json!({"shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"x":center.x,"y":center.y});
     let pill = |width: f64, height: f64| json!({"shape":"rotated_pill","width":width,"height":height,"radius":width.min(height)/2.0,"ccw_rotation":angle,"x":center.x,"y":center.y});
     match &shape {
-        Shape::Circle { diameter } => return Ok(Paste::Whole(vec![circle(*diameter)])),
+        Shape::Circle { diameter } => return plain(circle(*diameter)),
         Shape::Rectangle { width, height } => {
-            return Ok(Paste::Whole(vec![rectangle(*width, *height)]));
+            return plain(rectangle(*width, *height));
         }
-        Shape::Oval { width, height } => return Ok(Paste::Whole(vec![pill(*width, *height)])),
+        Shape::Oval { width, height } => return plain(pill(*width, *height)),
         Shape::RoundedRectangle {
             width,
             height,
@@ -306,7 +375,7 @@ pub(super) fn plan(
                 corner_radius.or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
             if let Some(radius) = radius {
                 if radius <= SAME_POINT || corners.as_ref().is_some_and(|c| c.is_empty()) {
-                    return Ok(Paste::Whole(vec![rectangle(*width, *height)]));
+                    return plain(rectangle(*width, *height));
                 }
                 if corners.as_ref().is_none_or(|c| c.len() == 4) {
                     let element = if radius >= half - SAME_POINT {
@@ -316,16 +385,15 @@ pub(super) fn plan(
                         super::areas::set(&mut element, "corner_radius", json!(radius));
                         element
                     };
-                    return Ok(Paste::Whole(vec![element]));
+                    return plain(element);
                 }
             }
         }
         _ => {}
     }
     // Every other shape is one polygon for each of its pieces.
-    let Some(drawing) = pieces::drawing(&shape, &at, notes, (growth, work))? else {
-        loss(notes, &at);
-        return Ok(Paste::None);
+    let Some(drawing) = pieces::drawing(&shape, at, notes, (growth, work))? else {
+        return Ok(None);
     };
     notes.extend(drawing.chords);
     let (sin, cos) = (rotation % 360.0).to_radians().sin_cos();
@@ -337,9 +405,9 @@ pub(super) fn plan(
     };
     let elements = drawing.pieces.iter().map(|points| {
         let points: Vec<_> = points.iter().map(&place).collect();
-        json!({"shape":"polygon","points":points})
+        (json!({"shape":"polygon","points":[]}), points)
     });
-    Ok(Paste::Whole(elements.collect()))
+    Ok(Some(Paste::Whole(elements.collect())))
 }
 
 /// A pad's shape with a margin around it.

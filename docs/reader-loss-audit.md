@@ -82,9 +82,12 @@ or deliberately ignored as bookkeeping.
 | Net names (`.N`) | Objects on copper layers | Counted Info: the number of distinct names. `N/C` and empty names are no net. Copper is kept as shapes, so pin and net pairing (`.P` outside parts) goes with it |
 | Design rules (`DesignRules`) | Job file | Counted Info by entry |
 | Impedance control, castellated, edge plating, and edge connector flags | Job file `GeneralSpecs`, when true | Counted Info naming each flag |
+| Via protection (`ViaProtection`, IPC-4761 types) | Job file `GeneralSpecs` | Info naming the types: the file does not say which vias |
 | Material, dielectric constant, and loss tangent | Job file `MaterialStackup` | Counted Info naming each property that some entry gives |
 | Back drills and castellated drills | `TA.AperFunction` of a drill tool | Counted Info per file: the holes are read as ordinary holes, so the extra meaning is named |
 | Paste, other roles, files of another board, files without a role | Layer files | Existing notes |
+| Drill files of another board, or of a board that nothing names; drill files without their `M48` header | Drill files | Warning naming the files |
+| Solder mask files that state no polarity | Layer files | Warning (Info for a mapped file) saying how the file was read |
 | Unplated default, plating from a name or comment, tools of a mixed file without plating | Drill files | Existing notes |
 | Commands, attributes, or lines the specifications do not define; arcs, draws, and contours that cannot be read as written; attributes past our limits | All files | Existing counted notes |
 

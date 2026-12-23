@@ -2,7 +2,7 @@
 //! the vendored `pcb_board.ts` holds, and one note at each exact field for the rest.
 use super::areas::Copper;
 use super::growth::Growth;
-use super::SAME_POINT;
+use super::{side, SAME_POINT};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -553,7 +553,8 @@ fn layers(
             })
         };
         let origin = layer.mapping_origin.as_ref();
-        // A `pcb_note_*` element holds the name of its mechanical layer.
+        // A `pcb_note_*` element holds the name of its mechanical layer. `note_names` looks for it
+        // once the drawings are written.
         let in_notes = layer.kind == LayerKind::Mechanical && used.contains(id.as_str());
         let fields = [
             (named(&layer.name).is_some() && !in_notes, "name", "name"),
@@ -592,6 +593,46 @@ fn layers(
         );
         let paths = stated.iter().map(|f| format!("{path}/{}", f.1));
         lost(notes, growth, paths, message)?;
+    }
+    Ok(())
+}
+
+/// Notes the name of each mechanical layer with drawings or texts, none of which is written with
+/// it. The names of the other layers have their notes from `layers`.
+pub(super) fn note_names(
+    board: &Board,
+    path: &str,
+    out: &[Value],
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    fn text<'a>(element: &'a Value, field: &str) -> Option<&'a str> {
+        element.get(field).and_then(Value::as_str)
+    }
+    let kept: BTreeSet<(Option<&str>, Option<&str>)> = out
+        .iter()
+        .filter(|e| text(e, "type").is_some_and(|kind| kind.starts_with("pcb_note_")))
+        .map(|e| (text(e, "layer"), text(e, "name")))
+        .collect();
+    let drawn = board.graphics.values().map(|g| g.layer.as_str());
+    let used: BTreeSet<&str> = drawn
+        .chain(board.texts.values().map(|t| t.layer.as_str()))
+        .collect();
+    for id in used {
+        let Some(layer) = board.layers.get(id) else {
+            continue;
+        };
+        let (Some(called), Some(side)) = (named(&layer.name), side(layer.side)) else {
+            continue;
+        };
+        if layer.kind != LayerKind::Mechanical || kept.contains(&(Some(side), Some(called))) {
+            continue;
+        }
+        let message = format!(
+            "Circuit JSON has no list of layers, and nothing that is drawn on layer {called:?} is \
+             written, so the file does not hold its name"
+        );
+        lost(notes, growth, [format!("{path}/layers/{id}/name")], message)?;
     }
     Ok(())
 }

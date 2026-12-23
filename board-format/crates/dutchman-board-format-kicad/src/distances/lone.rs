@@ -39,13 +39,13 @@ pub(crate) fn note(
         notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
         return;
     };
+    // Each name by the form the file writes it in, so that no net looks through all of them.
+    let mut names: BTreeMap<String, &str> = BTreeMap::new();
+    for net in board.nets.values() {
+        names.entry(quoted(&net.net_name)).or_insert(&net.net_name);
+    }
     for lone in found {
-        let written = format!("\"{}\"", lone.net);
-        let name = board
-            .nets
-            .values()
-            .map(|net| net.net_name.as_str())
-            .find(|name| quoted(name) == written);
+        let name = names.get(&format!("\"{}\"", lone.net)).copied();
         let message = format!(
             "{} piece(s) of saved copper on net {} touch no pad, via, or track; KiCad's design \
              rule check lists each as unconnected",
@@ -223,15 +223,24 @@ impl<'t> Parts<'t> {
             group.anchored |= anchored.get(i) == Some(&true);
             group.shapes.extend(shape);
         }
+        // Sorted by net once: there can be as many nets as shapes.
+        let mut by_net: BTreeMap<&str, Vec<&Group>> = BTreeMap::new();
+        for (&(net, _), group) in &groups {
+            if !group.anchored && !group.shapes.is_empty() {
+                by_net.entry(net).or_default().push(group);
+            }
+        }
+        let others: BTreeSet<&str> = self
+            .copper
+            .iter()
+            .filter(|c| !is_area(c))
+            .map(|c| c.net)
+            .collect();
         let mut found = Vec::new();
         for net in nets {
-            let lone: Vec<&Group> = groups
-                .iter()
-                .filter(|((of, _), g)| *of == net && !g.anchored && !g.shapes.is_empty())
-                .map(|(_, group)| group)
-                .collect();
+            let lone = by_net.get(net).map_or(&[][..], Vec::as_slice);
             // A net of such copper alone needs one connection less than it has groups.
-            let other = self.copper.iter().any(|c| c.net == net && !is_area(c));
+            let other = others.contains(net);
             let count = lone.len().saturating_sub(usize::from(!other));
             if count > 0 {
                 let shapes = lone.iter().flat_map(|g| g.shapes.iter().copied()).collect();

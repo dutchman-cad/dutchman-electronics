@@ -389,3 +389,60 @@ fn a_drawing_on_a_paste_layer_is_written_as_solder_paste() {
         assert!((got - want).abs() < 1e-9, "{key}: {got}");
     }
 }
+
+#[test]
+fn every_paste_layer_of_a_side_gives_its_paste() {
+    // Pad `p` with these two paste layers over its top, and these margins.
+    let written = |a: Value, b: Value, margins: Value| {
+        let mut value: Value = serde_json::from_str(include_str!(
+            "../../../examples/valid/tscircuit-connectivity.json"
+        ))
+        .unwrap();
+        let board = &mut value["boards"]["b"];
+        let stack = &mut board["footprints"]["fp"]["pads"]["p"]["padstack"];
+        for (id, drawn) in [("paste_a", a), ("paste_b", b)] {
+            if !drawn.is_null() {
+                stack["layers"][id] = drawn;
+            }
+        }
+        stack["margins"] = margins;
+        for id in ["paste_a", "paste_b"] {
+            board["layers"][id] = json!({"kind":"paste","side":"top"});
+        }
+        let document = serde_json::from_value(value).unwrap();
+        let encoded = encode(&document, &Budget::default(), false).unwrap();
+        let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+        let paste: Vec<Value> = elements
+            .into_iter()
+            .filter(|e| e["type"] == "pcb_solder_paste" && e["pcb_smtpad_id"] == "b/c/pads/p")
+            .collect();
+        assert!(!lost(&encoded.notes), "{:?}", encoded.notes);
+        paste
+    };
+    let dot = |x: f64| {
+        json!({"state":"shape","shape":{"type":"circle","diameter":0.3},
+            "offset":{"x":x,"y":0}})
+    };
+    // Two openings, 0.3 to each side of the pad's center.
+    let paste = written(dot(-0.3), dot(0.3), json!({}));
+    assert_eq!(paste.len(), 2, "{paste:?}");
+    near(&paste[0]["x"], -11.3);
+    near(&paste[1]["x"], -10.7);
+    assert_eq!(paste[0]["pcb_solder_paste_id"], "b/c/pads/p/paste");
+    assert_eq!(paste[1]["pcb_solder_paste_id"], "b/c/pads/p/paste/1");
+    // The same opening twice is one paste.
+    assert_eq!(written(dot(0.3), dot(0.3), json!({})).len(), 1);
+    // A layer without paste says nothing about the other one.
+    let paste = written(json!({"state":"no_copper"}), dot(0.3), json!({}));
+    assert_eq!(paste.len(), 1, "{paste:?}");
+    near(&paste[0]["x"], -10.7);
+    // An opening on one layer, and a margin around the copper, 1 by 0.8, on the other.
+    let paste = written(
+        dot(0.3),
+        Value::Null,
+        json!({"paste_b": {"absolute": -0.1}}),
+    );
+    assert_eq!(paste.len(), 2, "{paste:?}");
+    near(&paste[1]["width"], 0.8);
+    near(&paste[1]["height"], 0.6);
+}

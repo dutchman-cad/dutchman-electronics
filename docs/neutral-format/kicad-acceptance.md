@@ -38,6 +38,11 @@ lines of each framed text; `NAME.neutral.json`, the neutral document as the KiCa
 That the command's printed report has every note of the document and of the writer is tested in
 `crates/dutchman-electronics/tests/convert_report.rs` and `src/convert.rs`, not in this table.
 
+A source that is a KiCad board can also give the board itself, as `NAME.original.kicad_pcb` with its
+project as `NAME.original.kicad_pro`. A saved fill can be out of date, so where ours changes at a
+refill, KiCad fills the source board too. A net's copper or open connections that come out the same
+there are `noted`, not `wrong`.
+
 ## What each column compares
 
 | Column | What KiCad prints | Compared with the neutral document |
@@ -60,6 +65,8 @@ That the command's printed report has every note of the document and of the writ
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | shorts | `pcb drc --format json`, on the file as written and after KiCad filled its zones, and the files themselves | [No two nets may touch](#shorts) that do not touch in the source |
 | notes | Nothing | Number of notes from reading and from writing |
+
+The netlist export keeps only the last 58 characters of a longer net name, so the check reads the whole name from the saved board where one net alone ends so.
 
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
 that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.
@@ -174,8 +181,10 @@ not find is added, says `only KiCad reports it`, and is `wrong`.
 The cell is `noted` for an entry only where the source board itself has copper of both sides at
 every place where the two touch. We prove that by geometry from `NAME.source.json`: its tracks,
 vias, pads, plated holes, and copper drawings, and the drawn copper regions of the document that
-have no net and no hole. Fills do not count: neither file says which fills the source saved and
-which we worked out. A document written by hand has no `NAME.source.json`, and is its own source.
+have no net and no hole. The fill of a zone that came from a KiCad file counts too: the document
+marks such a zone with `kicad.zone`, and our KiCad reader fills no zone, so the fill is the one the
+file saved. No other fill counts: neither file says which fills the source saved and which we worked
+out. A document written by hand has no `NAME.source.json`, and is its own source.
 No note of the writer explains a short.
 
 One entry that only KiCad reports is `noted` too: two pads of one part with one number, on

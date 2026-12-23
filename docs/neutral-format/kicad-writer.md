@@ -134,6 +134,7 @@ what is left out.
 | A layer that the layer table does not get | Not there | `layers/ID`, one note that lists those that an object of the board names; a layer that holds nothing is no loss |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
 | A net that no written object is on | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
+| A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B) | The board, counted, `target.intent_flattened` |
 | A footprint that no written part places | Not there | `footprints/ID` |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
@@ -351,6 +352,11 @@ end of a line shares that corner.
 | Hatched fill | `mode hatch`, `hatch_thickness`, `hatch_gap`, and `hatch_orientation` in `fill` | `k10-feature-sweep` |
 | Saved fill | `filled_polygon` | `k10-one-zone` and `k10-zone-cutout` |
 | Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
+
+Two things of a zone that came from KiCad decide what a refill there gives:
+
+- Its ID (`kicad.uuid`, written as `uuid`). Where two zones of one priority overlap, KiCad gives the shared area by their IDs: on `k10-zone-ids`, exchanging the two IDs exchanged the winner. Where one zone of the document becomes several KiCad zones, the last two digits of the ID number them.
+- A teardrop mark is not written. With it, a refill in KiCad 10.0.9 removed the zone when its pad or via carried no teardrop settings, and we do not keep those. The zone is written as an ordinary zone, with a `target.intent_flattened` note.
 
 A copper region stays a graphic and never becomes a zone. It may hold lines and
 circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a
@@ -692,6 +698,8 @@ its hole in the drill file. It joins copper on the first of its layers from the 
 pad with two or more has a `target.intent_flattened` note at `padstack/layers`. We do not write one
 pad for each layer instead: the drill file then has the hole once for each, and the rule check
 reports holes in one place. A layer that says nothing about its copper still leaves such a pad out.
+A board read from another format states no copper for the other layers of a drilled unplated pad,
+so its ring on one face stays in the file.
 
 No board of ours shows a custom or chamfered shape inside a `padstack`, or a plated pad without
 copper, so we asked KiCad 10.0.9 with a board written by hand, on four copper layers. It loaded

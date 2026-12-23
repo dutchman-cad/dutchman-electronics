@@ -2,6 +2,7 @@
 //! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
 use super::beyond::{Lost, Tally};
 use super::growth::Growth;
+use super::shapes::chords_within;
 use super::{
     extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side, transform,
     SAME_POINT,
@@ -19,6 +20,9 @@ pub(super) const INNER: [&str; 8] = [
 const MAX_TURN: f64 = 90.0;
 /// Chords for one curve when we test whether two contours cross.
 const CROSSING_SAMPLES: usize = 64;
+/// The most chords of one arc for that test, and how far they may lie from it in millimeters.
+const MOST_SAMPLES: usize = 1024;
+const CROSSING_REACH: f64 = 0.0005;
 /// The most chords of one region that we join.
 const MOST_CHORDS: f64 = 1_000_000.0;
 
@@ -34,6 +38,10 @@ pub(super) struct Copper<'a> {
     by_id: BTreeMap<&'a str, &'static str>,
     /// Every copper layer ID from the top down; empty when the strata do not give the order.
     order: Vec<&'a str>,
+    /// The place of each layer in `order`.
+    places: BTreeMap<&'a str, usize>,
+    /// The first layer of the top and of the bottom.
+    outer: [Option<&'a str>; 2],
     /// The inner copper layers of the stack below `inner8`, from the top down. The target has no
     /// name for them.
     beyond: Vec<&'a str>,
@@ -78,6 +86,10 @@ impl<'a> Copper<'a> {
             }
         }
         let by_id = names.iter().copied().collect();
+        // A pad asks for each of its layers, so none of these questions may search a list.
+        let places = order.iter().enumerate().map(|(at, id)| (*id, at)).collect();
+        let first = |side: &str| names.iter().find(|(_, name)| *name == side).map(|n| n.0);
+        let outer = [first("top"), first("bottom")];
         let outside = if order.is_empty() {
             BTreeMap::new()
         } else {
@@ -88,6 +100,8 @@ impl<'a> Copper<'a> {
             names,
             by_id,
             order,
+            places,
+            outer,
             beyond,
             outside,
             plugged: false,
@@ -107,7 +121,8 @@ impl<'a> Copper<'a> {
 
     /// Whether this is an inner copper layer of the stack that the target cannot name.
     pub(super) fn is_beyond(&self, id: &str) -> bool {
-        self.beyond.contains(&id)
+        // The outer layers of the stack and `inner1` to `inner8` have a name.
+        self.places.contains_key(id) && !self.by_id.contains_key(id)
     }
 
     /// The inner copper layers of the stack that the target cannot name, from the top down.
@@ -122,16 +137,18 @@ impl<'a> Copper<'a> {
         if !bottom {
             return id;
         }
-        if let Some(at) = self.order.iter().position(|l| *l == id) {
-            return self.order.iter().rev().nth(at).copied().unwrap_or(id);
+        if let Some(at) = self.places.get(id) {
+            let mirrored = self.order.len().checked_sub(at.saturating_add(1));
+            let found = mirrored.and_then(|at| self.order.get(at));
+            return found.copied().unwrap_or(id);
         }
+        let [top, bottom] = self.outer;
         let other = match self.by_id.get(id) {
-            Some(&"top") => "bottom",
-            Some(&"bottom") => "top",
-            _ => return id,
+            Some(&"top") => bottom,
+            Some(&"bottom") => top,
+            _ => None,
         };
-        let found = self.names.iter().find(|(_, name)| *name == other);
-        found.map_or(id, |&(layer, _)| layer)
+        other.unwrap_or(id)
     }
 
     /// The name in the target of the layer where the layer `id` of a part's footprint lies.
@@ -198,8 +215,7 @@ impl<'a> Copper<'a> {
     /// `None` when the order or the name of an end is unknown, or `end` is not below `start`. A
     /// layer in between without a name is not in the list.
     pub(super) fn between(&self, start: &str, end: &str) -> Option<(Vec<Named<'a>>, bool)> {
-        let place = |id: &str| self.order.iter().position(|l| *l == id);
-        let (from, to) = (place(start)?, place(end)?);
+        let (from, to) = (*self.places.get(start)?, *self.places.get(end)?);
         if from >= to || !self.is_listed(start) || !self.is_listed(end) {
             return None;
         }
@@ -329,8 +345,10 @@ impl<'a> Copper<'a> {
                 }
                 name => {
                     // The padstack's layer that lies on this one.
-                    let shape = padstack.layers.get(self.placed(id, bottom));
-                    if has(shape) || joined.contains(&name) {
+                    let on = self.placed(id, bottom);
+                    // On a negative plane, a drawn shape is a gap.
+                    let drawn = has(padstack.layers.get(on)) && self.name(id).is_some();
+                    if drawn || joined.contains(&name) {
                         inner.push(name);
                     }
                 }
@@ -384,8 +402,11 @@ fn ring(path: &[CurveUse], split: usize) -> Option<Vec<(Point, f64)>> {
     Some(vertices)
 }
 
-/// A ring with at least three vertices, as the element's JSON.
-fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
+/// The vertices of a ring, each with the bulge of the edge that starts there.
+type Ring = Vec<(Point, f64)>;
+
+/// A ring with at least three vertices.
+fn whole_ring(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Ring>, Refusal> {
     let vertices = match ring(path, 1) {
         // An arc and its chord are two edges; half arcs make three or more.
         Some(few) if few.len() < 3 => ring(path, 2),
@@ -395,22 +416,53 @@ fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>
         return Ok(None);
     };
     work.spend(vertices.len() as u64)?;
-    let vertices: Vec<Value> = vertices
-        .into_iter()
-        .map(|(p, bulge)| {
-            if bulge == 0.0 {
-                json!({"x":p.x,"y":p.y})
-            } else {
-                json!({"x":p.x,"y":p.y,"bulge":bulge})
+    Ok(Some(vertices))
+}
+
+fn vertex((p, bulge): &(Point, f64)) -> Value {
+    if *bulge == 0.0 {
+        json!({"x":p.x,"y":p.y})
+    } else {
+        json!({"x":p.x,"y":p.y,"bulge":bulge})
+    }
+}
+
+/// The shape of one pour.
+enum Drawn {
+    Polygon(Vec<Point>),
+    Brep { outer: Ring, inner: Vec<Ring> },
+}
+
+impl Drawn {
+    /// The shape fields of the element that will stand at `place`. Its points are kept as text: as
+    /// JSON values they would take many times that room.
+    fn element(&self, place: usize, growth: &mut Growth) -> Result<Value, Refusal> {
+        Ok(match self {
+            Drawn::Polygon(points) => {
+                growth.points(place, "points", points)?;
+                json!({"type":"pcb_copper_pour","shape":"polygon","points":[]})
+            }
+            Drawn::Brep { outer, inner } => {
+                let mut list = Vec::new();
+                for v in outer {
+                    growth.entry(&mut list, &vertex(v))?;
+                }
+                growth.keep(place, "vertices", list);
+                let mut rings = Vec::new();
+                for ring in inner {
+                    let around = ("{\"vertices\":[", "]}");
+                    growth.contour(&mut rings, around, ring.iter().map(vertex))?;
+                }
+                growth.keep(place, "inner_rings", rings);
+                json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":{"vertices":[]},"inner_rings":[]}})
             }
         })
-        .collect();
-    Ok(Some(json!({"vertices":vertices})))
+    }
 }
 
 /// The pours of one region: the region itself, or the pieces of its copper.
 struct Shapes {
-    elements: Vec<Value>,
+    drawn: Vec<Drawn>,
     /// Whether crossing contours were joined, so the pours do not follow them one by one.
     joined: bool,
     /// The largest distance of a written chord from its arc.
@@ -418,7 +470,7 @@ struct Shapes {
 }
 
 fn pours_of(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Refusal> {
-    let Some(element) = pour(region, work)? else {
+    let Some(whole) = pour(region, work)? else {
         return Ok(None);
     };
     // Rings that cross have no single meaning, so we join them first.
@@ -426,7 +478,7 @@ fn pours_of(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Ref
         return joined(region, work);
     }
     Ok(Some(Shapes {
-        elements: vec![element],
+        drawn: vec![whole],
         joined: false,
         deviation: None,
     }))
@@ -509,56 +561,53 @@ fn joined(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Refus
         MergedRing::Input(i) => contours.get(*i).cloned().unwrap_or_default(),
         MergedRing::Traced(points) => points.clone(),
     };
-    let elements: Vec<Value> = pieces
+    let drawn: Vec<Drawn> = pieces
         .iter()
         .map(|piece| {
             let outer = points(&piece.outer);
             if piece.holes.is_empty() {
-                return json!({"type":"pcb_copper_pour","shape":"polygon","points":outer});
+                return Drawn::Polygon(outer);
             }
             // The target wants outer rings clockwise and inner rings counterclockwise.
-            let ring = |mut points: Vec<Point>| {
-                points.reverse();
-                json!({"vertices":points})
+            let ring = |points: Vec<Point>| -> Ring {
+                points.into_iter().rev().map(|p| (p, 0.0)).collect()
             };
-            let inner: Vec<Value> = piece.holes.iter().map(|h| ring(points(h))).collect();
-            json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":ring(outer),"inner_rings":inner}})
+            Drawn::Brep {
+                outer: ring(outer),
+                inner: piece.holes.iter().map(|h| ring(points(h))).collect(),
+            }
         })
         .collect();
-    Ok((!elements.is_empty()).then_some(Shapes {
-        elements,
+    Ok((!drawn.is_empty()).then_some(Shapes {
+        drawn,
         joined: true,
         deviation,
     }))
 }
 
-/// The shape fields of a pour: a polygon for straight edges without holes, else a boundary
+/// The shape of a pour: a polygon for straight edges without holes, else a boundary
 /// representation. `None` when the definitions have no exact form for the region.
-fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
+fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Drawn>, Refusal> {
     // The definitions name no fill rule for a contour that crosses itself.
     if region.fill_rule.is_some() {
         return Ok(None);
     }
     if region.holes.is_empty() {
         if let Some(points) = polygon(&region.outer) {
-            return Ok(Some(
-                json!({"type":"pcb_copper_pour","shape":"polygon","points":points}),
-            ));
+            return Ok(Some(Drawn::Polygon(points)));
         }
     }
-    let Some(outer) = ring_element(&region.outer, work)? else {
+    let Some(outer) = whole_ring(&region.outer, work)? else {
         return Ok(None);
     };
     let mut inner = Vec::new();
     for hole in &region.holes {
-        let Some(hole) = ring_element(hole, work)? else {
+        let Some(hole) = whole_ring(hole, work)? else {
             return Ok(None);
         };
         inner.push(hole);
     }
-    Ok(Some(
-        json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":outer,"inner_rings":inner}}),
-    ))
+    Ok(Some(Drawn::Brep { outer, inner }))
 }
 
 /// Millimeters: a hole this far past the outline is cut into it, not written as a ring of its own.
@@ -578,7 +627,8 @@ fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal
             let parts = if matches!(used.curve, Curve::Line { .. }) {
                 1
             } else {
-                CROSSING_SAMPLES
+                // On a large arc, more: contours that cross by a little cross there too.
+                CROSSING_SAMPLES.max(chords_within(&used.curve, CROSSING_REACH, MOST_SAMPLES))
             };
             work.spend(parts as u64)?;
             let points = used.sample(parts);
@@ -670,7 +720,8 @@ pub(super) fn pours<'a>(
                 notes.push(note);
             }
         }
-        for (k, mut element) in shapes.elements.into_iter().enumerate() {
+        for (k, drawn) in shapes.drawn.into_iter().enumerate() {
+            let mut element = drawn.element(out.len(), growth)?;
             let piece = if k == 0 {
                 id.clone()
             } else {

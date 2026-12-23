@@ -6,8 +6,8 @@
 use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, Side, Stackup, Stratum,
-    Transform3,
+    copper_outside_stack, used_nets, Board, Document, Footprint, Id, Layer, LayerKind, MarginOrder,
+    Pad, Padstack, Side, Stackup, Stratum, Transform3,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,11 +55,13 @@ fn rest(
             other => meaningful(other),
         };
         if says && !written.contains(&key.as_str()) {
-            lost(
-                notes,
-                format!("{path}/{key}"),
-                format!("A KiCad board file cannot hold the {key} of a {what}, so it is left out"),
-            );
+            // KiCad has locks of its own; we just do not write this one.
+            let why = if key == "locked" {
+                format!("The new file does not keep that this {what} is locked")
+            } else {
+                format!("A KiCad board file cannot hold the {key} of a {what}, so it is left out")
+            };
+            lost(notes, format!("{path}/{key}"), why);
         }
     }
     Ok(())
@@ -521,7 +523,7 @@ fn footprints(
             continue;
         }
         rest(
-            serde_json::to_value(footprint),
+            footprint_value(footprint),
             &["name", "pads", "graphics", "texts", "net_tie_pad_groups"],
             &field,
             "footprint",
@@ -539,15 +541,16 @@ fn footprints(
                 said.attributes.remove("kicad.zone_connect");
             }
             rest(
-                serde_json::to_value(&said),
+                pad_value(said),
                 &["number", "position", "rotation", "padstack", "drills"],
                 &field,
                 "pad",
                 notes,
             )?;
+            paste_order(board, &pad.padstack, &format!("{field}/padstack"), notes);
             // What a pad's clearance and connection cannot say is noted where the pad is written.
             rest(
-                serde_json::to_value(&pad.padstack),
+                padstack_value(&pad.padstack),
                 &["layers", "margins", "tenting", "clearance", "thermal"],
                 &format!("{field}/padstack"),
                 "pad",
@@ -567,6 +570,55 @@ fn footprints(
         growth.report(notes)?;
     }
     Ok(())
+}
+
+// A tree of JSON values takes many times the memory of what it holds. These three leave out the
+// lists that hold the shapes of a board, which are all among the written fields.
+
+fn footprint_value(footprint: &Footprint) -> serde_json::Result<Value> {
+    let mut said = footprint.clone();
+    said.pads.clear();
+    said.graphics.clear();
+    said.texts.clear();
+    serde_json::to_value(said)
+}
+
+fn pad_value(mut said: Pad) -> serde_json::Result<Value> {
+    said.padstack = Default::default();
+    said.drills.clear();
+    serde_json::to_value(said)
+}
+
+fn padstack_value(padstack: &Padstack) -> serde_json::Result<Value> {
+    let mut said = padstack.clone();
+    said.layers.clear();
+    serde_json::to_value(said)
+}
+
+/// Notes a stated order of a paste margin and its ratio. Only where both change the opening does
+/// the order matter, and a KiCad pad has no place for it.
+fn paste_order(board: &Board, stack: &Padstack, path: &str, notes: &mut Vec<Note>) {
+    for (id, margin) in &stack.margins {
+        let paste = board
+            .layers
+            .get(id)
+            .is_some_and(|layer| layer.kind == LayerKind::Paste);
+        let both = [margin.absolute, margin.ratio]
+            .iter()
+            .all(|value| value.is_some_and(|v| v != 0.0));
+        let stated = matches!(
+            margin.order,
+            Some(MarginOrder::AbsoluteThenRatio | MarginOrder::RatioThenAbsolute)
+        );
+        if paste && both && stated {
+            lost(
+                notes,
+                format!("{path}/margins/{id}/order"),
+                "The new file does not say whether this paste margin or its ratio applies \
+                 first; KiCad uses its own order. Check the paste opening",
+            );
+        }
+    }
 }
 
 fn components(
@@ -964,4 +1016,30 @@ pub(super) fn no_stack(
         format!("{path}/stackup"),
         format!("The sheets of the stack{what} are not written: {why}"),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_shapes_of_a_footprint_are_not_turned_into_values() -> serde_json::Result<()> {
+        let points: Vec<Value> = (0..1000).map(|i| json!({"x": i, "y": i * i})).collect();
+        let pad = json!({
+            "position": {"x": 0, "y": 0},
+            "padstack": {"layers": {"top": {"state": "shape",
+                "shape": {"type": "polygon", "points": points}}}}});
+        let footprint: Footprint = serde_json::from_value(json!({"pads": {"p": pad.clone()}}))?;
+        let pad: Pad = serde_json::from_value(pad)?;
+        for value in [
+            footprint_value(&footprint)?,
+            padstack_value(&pad.padstack)?,
+            pad_value(pad)?,
+        ] {
+            let text = value.to_string();
+            assert!(text.len() < 300, "{text}");
+        }
+        Ok(())
+    }
 }

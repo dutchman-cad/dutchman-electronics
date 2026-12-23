@@ -3,7 +3,7 @@
 //! `pcb_trace.ts`. A filled shape becomes a `pcb_copper_pour`, which `areas::pours` writes.
 use super::areas::Copper;
 use super::beyond::{Lost, Tally};
-use super::drawings::{Counted, Sink};
+use super::drawings::{Counted, Sink, UNKNOWN_FILL};
 use super::{loss, serialized, SAME_POINT};
 use dutchman_board_core::Refusal;
 use dutchman_board_model::*;
@@ -82,6 +82,9 @@ pub(super) fn traces(
                 // A filled path has no inside that the model gives.
                 if area.is_none() && g.filled == Some(true) {
                     loss(sink.notes, &format!("{path}/filled"));
+                }
+                if matches!(g.geometry, GraphicGeometry::Area { .. }) && g.filled.is_none() {
+                    counted.add(&g.layer, UNKNOWN_FILL, &format!("{path}/filled"));
                 }
             }
             None if area.is_none() => {

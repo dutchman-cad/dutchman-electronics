@@ -11,6 +11,12 @@ use crate::shape::{self, pt, Area, Transform};
 const MAX_MACRO_WORDS: usize = 10_000;
 /// Most area and contour segments accumulated by one macro instantiation.
 const MAX_MACRO_SEGMENTS: usize = 1_000_000;
+/// The most macro text (bytes of all words, once per aperture made from them) the files of a set
+/// may work out. An aperture may be defined again and again, and one of zero size costs nothing of
+/// the limit on geometry. 100,000 apertures of a 5,000-byte macro are within it.
+const MAX_MACRO_TEXT: usize = 500_000_000;
+/// The most points the macros of a set that erase a part of their own shape may take to draw.
+const MAX_MACRO_POINTS: usize = 60_000_000;
 /// The most nested brackets and unary signs in one macro expression.
 const MAX_EXPRESSION_DEPTH: usize = 64;
 /// The most operators one macro expression may chain. A long chain builds a deep tree that
@@ -366,6 +372,24 @@ enum Word {
 #[derive(Clone, Debug)]
 pub(crate) struct Macro {
     words: Vec<Word>,
+    /// The bytes of its words: what one aperture made from it takes from [`MacroWork`].
+    text: usize,
+}
+
+/// The work the apertures made from macros may still take, for all files of a set.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MacroWork {
+    text: usize,
+    points: usize,
+}
+
+impl Default for MacroWork {
+    fn default() -> Self {
+        MacroWork {
+            text: MAX_MACRO_TEXT,
+            points: MAX_MACRO_POINTS,
+        }
+    }
 }
 
 /// Reads the words of an AM command after its name (each word without its `*`).
@@ -404,16 +428,33 @@ pub(crate) fn parse_macro(words: &[&str]) -> Result<Macro, String> {
         let params = parts.map(parse_expression).collect::<Result<Vec<_>, _>>()?;
         out.push(Word::Primitive(code, params));
     }
-    Ok(Macro { words: out })
+    let text = words
+        .iter()
+        .fold(0usize, |n, word| n.saturating_add(word.len()));
+    Ok(Macro { words: out, text })
 }
 
 impl Macro {
-    /// The areas of an aperture made from this macro with the AD values `values`.
-    pub(crate) fn instantiate(&self, values: &[f64]) -> Result<Vec<Area>, String> {
-        self.instantiate_within(values, MAX_MACRO_SEGMENTS)
+    /// The areas of an aperture made from this macro with the AD values `values`. Takes the work
+    /// from `work`, also when the aperture turns out to be empty.
+    pub(crate) fn instantiate(
+        &self,
+        values: &[f64],
+        work: &mut MacroWork,
+    ) -> Result<Vec<Area>, String> {
+        self.instantiate_within(values, MAX_MACRO_SEGMENTS, work)
     }
 
-    fn instantiate_within(&self, values: &[f64], limit: usize) -> Result<Vec<Area>, String> {
+    fn instantiate_within(
+        &self,
+        values: &[f64],
+        limit: usize,
+        work: &mut MacroWork,
+    ) -> Result<Vec<Area>, String> {
+        work.text = work
+            .text
+            .checked_sub(self.text)
+            .ok_or("the apertures made from macros take too much work")?;
         let mut remaining = limit;
         let mut vars: HashMap<u32, f64> = HashMap::new();
         for (i, v) in values.iter().enumerate().take(MAX_VARIABLE as usize) {
@@ -453,6 +494,10 @@ impl Macro {
         }
         // Exposure off erases what the macro made before it (4.5.2).
         let objects: Vec<(bool, &Area)> = parts.iter().map(|(on, a)| (*on, a)).collect();
+        work.points = work
+            .points
+            .checked_sub(shape::points_to_render(&objects))
+            .ok_or("the apertures made from macros take too much work")?;
         shape::render(&objects).map_err(|_| "a macro's shape could not be worked out".into())
     }
 }
@@ -721,12 +766,43 @@ mod tests {
             .sum()
     }
 
+    // Original hand-written CC0 text: a circle of zero size, and a circle with a smaller one erased.
+    #[test]
+    fn apertures_made_from_macros_share_one_budget_also_when_empty() {
+        let empty = parse_macro(&["1,1,0,0,0"]).expect("reads");
+        let mut work = MacroWork {
+            text: 20,
+            points: 1_000_000,
+        };
+        assert!(empty.instantiate(&[], &mut work).is_ok());
+        assert!(empty.instantiate(&[], &mut work).is_ok());
+        assert_eq!(work.text, 2);
+        assert!(empty
+            .instantiate(&[], &mut work)
+            .unwrap_err()
+            .contains("take too much work"));
+
+        let erased = parse_macro(&["1,1,2,0,0", "1,0,1,0,0"]).expect("reads");
+        let mut work = MacroWork::default();
+        assert_eq!(erased.instantiate(&[], &mut work).unwrap().len(), 1);
+        let used = MAX_MACRO_POINTS - work.points;
+        assert!(used > 0);
+        work.points = used - 1;
+        assert!(erased.instantiate(&[], &mut work).is_err());
+    }
+
     #[test]
     fn repeated_macro_primitives_share_one_geometry_budget() {
         let macro_shape = parse_macro(&["1,1,2,0,0", "1,1,2,0,0"]).unwrap();
-        assert_eq!(macro_shape.instantiate_within(&[], 6).unwrap().len(), 2);
+        assert_eq!(
+            macro_shape
+                .instantiate_within(&[], 6, &mut MacroWork::default())
+                .unwrap()
+                .len(),
+            2
+        );
         assert!(macro_shape
-            .instantiate_within(&[], 5)
+            .instantiate_within(&[], 5, &mut MacroWork::default())
             .unwrap_err()
             .contains("resource limit"));
     }
@@ -734,10 +810,13 @@ mod tests {
     #[test]
     fn excessive_moire_rings_are_refused_instead_of_truncated() {
         let m = parse_macro(&["6,0,0,10000,1,1,1000000000,0,0,0"]).unwrap();
-        let error = m.instantiate(&[]).unwrap_err();
+        let error = m.instantiate(&[], &mut MacroWork::default()).unwrap_err();
         assert!(error.contains("more than 1000 rings"), "{error}");
         let m = parse_macro(&["6,0,0,10,1,1,2,0,0,0"]).unwrap();
-        assert_eq!(m.instantiate(&[]).unwrap().len(), 2);
+        assert_eq!(
+            m.instantiate(&[], &mut MacroWork::default()).unwrap().len(),
+            2
+        );
     }
 
     #[test]
@@ -777,14 +856,18 @@ mod tests {
             "1,1,0.15000,0.67500,0.22500",
         ])
         .expect("parses");
-        let areas = m.instantiate(&[]).expect("makes");
+        let areas = m
+            .instantiate(&[], &mut MacroWork::default())
+            .expect("makes");
         assert_eq!(areas.len(), 6);
     }
 
     #[test]
     fn exposure_off_cuts_a_hole() {
         let m = parse_macro(&["21,1,10,10,0,0,0", "1,0,5,0,0"]).expect("parses");
-        let areas = m.instantiate(&[]).expect("makes");
+        let areas = m
+            .instantiate(&[], &mut MacroWork::default())
+            .expect("makes");
         let expected = 100.0 - std::f64::consts::PI * 6.25;
         assert!(
             (area_of(&areas) - expected).abs() < 0.01,
@@ -796,11 +879,15 @@ mod tests {
     #[test]
     fn variables_from_the_ad_command_and_defined_ones() {
         let m = parse_macro(&["1,1,$1,$2,$3", "$5=$4x0.25", "1,0,$5,$2,$3"]).expect("parses");
-        let areas = m.instantiate(&[2.0, 0.0, 0.0, 4.0]).expect("makes");
+        let areas = m
+            .instantiate(&[2.0, 0.0, 0.0, 4.0], &mut MacroWork::default())
+            .expect("makes");
         let expected = std::f64::consts::PI * (1.0 - 0.25);
         assert!((area_of(&areas) - expected).abs() < 0.01);
         let twice = parse_macro(&["$1=2"]).expect("parses");
-        assert!(twice.instantiate(&[1.0]).is_err());
+        assert!(twice
+            .instantiate(&[1.0], &mut MacroWork::default())
+            .is_err());
     }
 
     #[test]

@@ -250,6 +250,11 @@ fn shapes_on_a_negative_plane_are_not_copper() {
     // The layers below keep their places.
     let half = pour(&elements, "copper_regions/half/0").unwrap();
     assert_eq!(half["layer"], "inner4");
+    // The hole has a ring on each layer but that plane, where its shape is a gap.
+    let pad = element(&elements, "pcb_plated_hole_id", "b/c/pads/all").unwrap();
+    let listed = json!(["top", "bottom", "inner2", "inner3", "inner4"]);
+    assert_eq!(pad["layers"], listed);
+    assert!(lost(&notes, "components/c/pads/all/padstack/layers/z"));
 }
 
 #[test]

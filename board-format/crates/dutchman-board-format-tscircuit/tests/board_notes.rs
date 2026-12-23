@@ -310,3 +310,11 @@ fn the_type_of_a_dielectric_is_noted() {
     let path = "/boards/b/stackup/strata/0/dielectric_type";
     assert!(message(&notes, path).contains("core or prepreg"));
 }
+
+#[test]
+fn a_part_that_is_not_mirrored_has_no_note() {
+    let (_, notes) = written(|document| {
+        document["boards"]["b"]["components"]["c"]["placement"]["mirror"] = json!(false);
+    });
+    assert_eq!(paths(&notes), [""; 0]);
+}

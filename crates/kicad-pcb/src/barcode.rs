@@ -4,6 +4,21 @@ use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 
 use crate::{geom::Frame, outline, sexpr::Node};
 
+/// The most work for the barcodes of one board. Finding the shortest code for a text costs the
+/// square of its length, and a symbol costs its squares. This is enough for thousands of labels.
+pub(crate) const MAX_WORK: u64 = 200_000_000;
+/// The work for one square of a symbol: it is tried with eight masks, and half of them become an
+/// area each.
+const SQUARE_WORK: u64 = 40;
+
+/// Takes `cost` from what is left.
+fn spend(left: &mut u64, cost: u64) -> Result<(), &'static str> {
+    *left = left
+        .checked_sub(cost)
+        .ok_or("barcode(s) omitted: the board's barcodes take more work than we allow")?;
+    Ok(())
+}
+
 pub(crate) struct Barcode {
     pub frame: Frame,
     pub width: f64,
@@ -16,7 +31,8 @@ pub(crate) struct Barcode {
     pub modules: Vec<Contour>,
 }
 
-pub(crate) fn read(node: &Node, mirrored: bool) -> Result<Barcode, &'static str> {
+/// `left` is what is left of [`MAX_WORK`].
+pub(crate) fn read(node: &Node, mirrored: bool, left: &mut u64) -> Result<Barcode, &'static str> {
     if node.child("type").and_then(|n| n.str_at(0)) != Some("qr") {
         return Err("barcode(s) of an unsupported kind");
     }
@@ -51,8 +67,12 @@ pub(crate) fn read(node: &Node, mirrored: bool) -> Result<Barcode, &'static str>
         .and_then(|n| n.num(0))
         .filter(|v| *v > 0.0 && *v <= crate::sexpr::MAX_SIZE)
         .ok_or("barcode(s) with unreadable caption size")?;
+    let length = text.len() as u64;
+    spend(left, length.saturating_mul(length))?;
     let qr = encode(text, ecc)?;
     let size = qr.size();
+    let side = u64::from(size.unsigned_abs());
+    spend(left, side.saturating_mul(side).saturating_mul(SQUARE_WORK))?;
     let point = |x: f64, y: f64| frame.point(if mirrored { -x } else { x }, y);
     let mut modules = Vec::new();
     for row in 0..size {
@@ -287,6 +307,32 @@ mod tests {
                 .collect();
             assert!(segments(text, [10, 9, 8]).unwrap() == measured, "{text}");
         }
+    }
+
+    #[test]
+    fn long_barcodes_stop_at_the_work_limit_and_short_ones_do_not() {
+        let node = |text: &str| {
+            let text = format!(
+                "(barcode (type qr) (at 1 1 0) (size 5 5) (text \"{text}\") (ecc_level L)
+                 (text_height 1))"
+            );
+            crate::sexpr::parse(&text).unwrap()
+        };
+        let mut left = MAX_WORK;
+        // Too long for any symbol, which only the search shows.
+        let long = node(&"a".repeat(4_000));
+        assert_eq!(
+            read(&long, false, &mut left).err(),
+            Some("barcode(s) whose text cannot fit in a QR symbol")
+        );
+        assert_eq!(left, MAX_WORK - 16_000_000);
+        left = 15_999_999;
+        assert!(read(&long, false, &mut left)
+            .err()
+            .is_some_and(|e| e.contains("omitted")));
+        // A label of 20 characters still fits in what is left, and a whole board of them would.
+        assert!(read(&node("ABC-0123456789-XYZ-1"), false, &mut left).is_ok());
+        assert!((15_999_999 - left) * 5_000 < MAX_WORK);
     }
 
     #[test]

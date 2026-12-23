@@ -16,6 +16,7 @@ use dutchman_board_model::{validate, Document, FillStyle, ThermalMode, Zone};
 const BOARD: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-settings.kicad_pcb");
 const LAYERED: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-layers.kicad_pcb");
 const HATCHED: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb");
+const IDS: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-ids.kicad_pcb");
 
 fn converted(read: &ReadOutcome) -> Document {
     let doc = convert_read(read).unwrap();
@@ -130,7 +131,23 @@ fn a_written_board_states_the_zones_again() {
             (s.thermal_gap, s.spoke_width),
             (t.thermal_gap, t.spoke_width)
         );
-        assert_eq!(s.own, t.own, "{name}");
+        // A zone written once for each layer has an ID for each, alike but for its end. A
+        // teardrop comes back as an ordinary zone.
+        let start = |own: &std::collections::BTreeMap<String, String>| {
+            own.get("kicad.uuid")
+                .and_then(|id| id.get(..34))
+                .map(str::to_string)
+        };
+        assert_eq!(start(&s.own), start(&t.own), "{name}");
+        let others = |own: &std::collections::BTreeMap<String, String>| {
+            let mut own = own.clone();
+            own.remove("kicad.uuid");
+            own.remove("kicad.teardrop");
+            own
+        };
+        assert_eq!(others(&s.own), others(&t.own), "{name}");
+        assert!(start(&t.own).is_some(), "{name}");
+        assert!(!t.own.contains_key("kicad.teardrop"), "{name}");
         assert_eq!(s.holes.len(), t.holes.len(), "{name}");
         assert_eq!(a.outline.segments.len(), b.outline.segments.len(), "{name}");
         assert_eq!(a.copper.is_empty(), b.copper.is_empty(), "{name}");
@@ -180,6 +197,56 @@ fn a_zone_and_a_rule_area_on_two_layers_stay_one_each() {
     assert_eq!(zone_forms(&again), zone_forms(&third));
 }
 
+/// A board with one zone that was saved without a fill, through these corners.
+fn unfilled(corners: &str) -> String {
+    format!(
+        "(kicad_pcb (version 20260206) (generator \"t\") (general (thickness 1.6))
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))
+         (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1) (type solid)) (fill no)
+          (layer \"Edge.Cuts\"))
+         (zone (net \"A\") (layer \"F.Cu\") (name \"Z1\") (hatch edge 0.5)
+          (connect_pads (clearance 0.2)) (min_thickness 0.2) (filled_areas_thickness no)
+          (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {corners}))))"
+    )
+}
+
+#[test]
+fn an_unfilled_zone_that_crosses_itself_keeps_its_zone() {
+    let text = unfilled("(xy 5 5) (xy 20 20) (xy 20 5) (xy 5 20)");
+    let (source, text, _) = round_trip(text.as_bytes());
+    let doc = converted(&source);
+    let zone = zone(&doc, "Z1");
+    // Two triangles that meet at (12.5, 12.5), each 15 mm by 7.5 mm / 2.
+    let area = |r: &dutchman_board_model::Region| {
+        dutchman_board_model::signed_area(&dutchman_board_model::sample_path(&r.outer, 8))
+    };
+    assert_eq!(zone.boundary.len(), 2);
+    assert!(zone
+        .boundary
+        .iter()
+        .all(|r| (area(r) - 56.25).abs() < 0.001));
+    assert_eq!(zone.clearance, Some(0.2));
+    assert!(zone.fill.is_none());
+    assert!(text.contains("(zone "), "{text}");
+    let says = |words: &str| doc.notes.iter().any(|n| n.message.contains(words));
+    assert!(says("taken apart into 2 contour(s)"));
+    assert!(!says("plain shapes"));
+}
+
+#[test]
+fn an_unfilled_zone_without_a_clear_outline_is_left_out_with_its_reason() {
+    // Twice around the square from (20, 20) to (25, 25), so the fill rules disagree there.
+    let text = unfilled(
+        "(xy 10 10) (xy 30 10) (xy 30 25) (xy 20 25) (xy 20 20) (xy 25 20) (xy 25 30) (xy 10 30)",
+    );
+    let doc = converted(&kicad_pcb::KiCad.read(text.as_bytes()).unwrap());
+    assert!(doc.boards["board"].zones.is_empty());
+    let says = |words: &str| doc.notes.iter().any(|n| n.message.contains(words));
+    assert!(says("This copper pour was left out"));
+    assert!(says("no copper of it is left"));
+    assert!(!says("plain shapes"));
+}
+
 #[test]
 fn a_hatched_zone_stays_a_hatched_zone() {
     let (source, _, back) = round_trip(HATCHED);
@@ -208,4 +275,46 @@ fn an_attribute_that_kicad_does_not_save_is_not_written() {
             .insert("kicad.smoothing".into(), "fillet) (net \"A\"".into());
     }
     assert!(!written(&doc).contains("fillet)"));
+}
+
+#[test]
+fn a_written_zone_keeps_its_id() {
+    // KiCad's refill gives the area that two zones of one priority share by their IDs.
+    let (_, text, back) = round_trip(IDS);
+    for id in [
+        "ffffffff-ffff-4fff-8fff-fffffffffff1",
+        "11111111-1111-4111-8111-111111111111",
+    ] {
+        assert_eq!(text.matches(&format!("(uuid \"{id}\")")).count(), 1, "{id}");
+    }
+    let ids: Vec<_> = pours(&back.board)
+        .into_iter()
+        .map(|(name, _, _, settings)| (name, settings.own.get("kicad.uuid").cloned()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (
+                "A".to_string(),
+                Some("ffffffff-ffff-4fff-8fff-fffffffffff1".to_string())
+            ),
+            (
+                "B".to_string(),
+                Some("11111111-1111-4111-8111-111111111111".to_string())
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_teardrop_is_written_as_an_ordinary_zone() {
+    let (source, text, _) = round_trip(BOARD);
+    let teardrops = source
+        .board
+        .zone_settings
+        .pours
+        .values()
+        .filter(|s| s.own.contains_key("kicad.teardrop"));
+    assert_eq!(teardrops.count(), 1);
+    assert!(!text.contains("(teardrop"));
 }

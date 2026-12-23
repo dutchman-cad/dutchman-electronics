@@ -376,10 +376,12 @@ fn a_drilled_pad_has_one_mask_margin() {
     let (text, result) = write(&document(pad(0.1, 0.2), "top", 0.0));
     assert!(!text.contains("solder_mask_margin"));
     for id in ["top_mask", "bottom_mask"] {
-        assert_eq!(
-            codes(&result, &format!("{PAD}/padstack/margins/{id}/absolute")),
-            ["target.feature_dropped"]
-        );
+        let path = format!("{PAD}/padstack/margins/{id}/absolute");
+        assert_eq!(codes(&result, &path), ["target.feature_dropped"]);
+        // Neither margin is written, so no side can use the other one's.
+        let note = result.notes.iter().find(|n| n.field_paths.contains(&path));
+        let message = &note.unwrap().message;
+        assert!(message.contains("neither is written"), "{message}");
     }
     // Tented on its own top side: only the other side of the board opens.
     let mut tented = pad(0.1, 0.2);
@@ -480,6 +482,22 @@ fn an_unplated_ring_over_inner_copper_is_one_pad_for_each_face() {
     assert!(!lines.iter().any(|l| l.contains("Paste")), "{text}");
     let layers = codes(&result, &format!("{PAD}/padstack/layers"));
     assert_eq!(layers, ["target.intent_flattened"]);
+}
+
+/// The converter states only the two outer layers of such a pad.
+#[test]
+fn an_unplated_ring_with_no_word_on_the_inner_layers_is_split_too() {
+    let mut doc = serde_json::to_value(unplated_over_inner_copper(1.7)).unwrap();
+    let layers = doc["boards"]["b"]["footprints"]["f"]["pads"]["p"]["padstack"]["layers"]
+        .as_object_mut()
+        .unwrap();
+    layers.retain(|_, layer| layer["state"] != "no_copper");
+    assert_eq!(layers.len(), 2);
+    let (text, _) = write(&serde_json::from_value(doc).unwrap());
+    let lines = pad_lines(&text);
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_has(lines[0], "(layers \"F.Cu\" \"F.Mask\")");
+    assert_has(lines[1], "(layers \"B.Cu\" \"B.Mask\")");
 }
 
 /// Copper no wider than the hole is drilled away: there is no ring to keep off the inner layers.
@@ -961,4 +979,18 @@ fn an_unplated_hole_with_copper_on_some_layers_names_them() {
     pad["drills"][0]["plating"] = json!("plated");
     let (text, _) = write(&document(pad, "top", 0.0));
     assert!(!text.contains("(pad "));
+}
+
+#[test]
+fn a_zone_connection_of_one_layer_is_noted_for_the_others() {
+    let square = shape(json!({"type": "rectangle", "width": 2, "height": 2}));
+    let mut pad = drilled(square, json!({"profile": {"type": "round", "diameter": 1}}));
+    let path = format!("{PAD}/padstack/thermal");
+    pad["padstack"]["thermal"] = json!({"top": {"mode": "solid"}});
+    let (text, result) = write(&document(pad.clone(), "top", 0.0));
+    assert_has(&text, "(zone_connect 2)");
+    assert_eq!(codes(&result, &path), ["target.intent_flattened"]);
+    pad["padstack"]["thermal"]["bottom"] = json!({"mode": "solid"});
+    let (_, result) = write(&document(pad, "top", 0.0));
+    assert!(codes(&result, &path).is_empty());
 }

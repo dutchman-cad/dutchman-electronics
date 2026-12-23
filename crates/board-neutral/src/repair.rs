@@ -66,6 +66,15 @@ impl Object {
         })
     }
 
+    /// The ID of a zone that has a saved fill.
+    fn filled_zone(&self, doc: &n::Document) -> Option<n::Id> {
+        let Object::Zone(id) = self else {
+            return None;
+        };
+        let zone = doc.boards.get("board")?.zones.get(id)?;
+        zone.fill.is_some().then(|| id.clone())
+    }
+
     fn path(&self) -> String {
         match self {
             Object::Outline(i) => format!("{BOARD}/boundary/{i}"),
@@ -90,7 +99,11 @@ impl Object {
             Object::Route(_) => ("track", ""),
             Object::Via(_) => ("via", ""),
             Object::CopperRegion(_) => ("filled copper area", ""),
-            Object::Zone(_) => ("copper pour", ""),
+            // Only a zone without a saved fill is left out.
+            Object::Zone(_) => (
+                "copper pour",
+                " It was saved without a fill, so no copper of it is left. Draw it again.",
+            ),
             Object::Graphic(_) => ("drawing", ""),
             Object::Text(_) => ("text", ""),
             Object::Rule(_) => ("design rule", " Set it again in your design program."),
@@ -149,11 +162,13 @@ pub(crate) fn settle(
         }
         for (object, found) in objects {
             limits.check(1, doc)?;
-            if let Object::Zone(id) = &object {
+            // A zone with saved copper gives up the zone and keeps that copper. One without has only
+            // its outline, so we repair that.
+            if let Some(id) = object.filled_zone(doc) {
                 let Some(board) = doc.boards.get_mut("board") else {
                     return Err(refused(&found));
                 };
-                let Some(pieces) = unzone(board, source, id, &mut limits.work)? else {
+                let Some(pieces) = unzone(board, source, &id, &mut limits.work)? else {
                     return Err(refused(&found));
                 };
                 let (code, message) = if pieces == 0 {
@@ -281,6 +296,7 @@ fn mend(
         outline: matches!(object, Object::Outline(_)),
         added: match object {
             Object::Graphic(_) => "the drawing is filled there",
+            Object::Zone(_) => "the pour covers it",
             _ => "copper was added there",
         },
         frame: match object {
@@ -325,6 +341,10 @@ fn mend(
             None => Err(None),
         },
         Object::Graphic(id) => repair.graphic(&mut board.graphics, id, &path)?,
+        Object::Zone(id) => match board.zones.get_mut(id) {
+            Some(zone) => repair.zone(zone, &path)?,
+            None => Err(None),
+        },
         Object::Pad(footprint, id) => {
             let footprint = board.footprints.get_mut(footprint);
             match footprint.and_then(|f| f.pads.get_mut(id)) {
@@ -482,6 +502,22 @@ impl Repair<'_> {
             };
             graphics.insert(id, part);
         }
+        Ok(Ok(()))
+    }
+
+    /// The outline of a pour may have several areas.
+    fn zone(&mut self, zone: &mut n::Zone, path: &str) -> Result<Attempt<()>, BudgetExceeded> {
+        let mut boundary = Vec::new();
+        for (i, region) in zone.boundary.iter().enumerate() {
+            match self.region(region, &format!("{path}/boundary/{i}"))? {
+                Ok(parts) => boundary.extend(parts),
+                Err(stuck) => return Ok(Err(stuck)),
+            }
+        }
+        if boundary.is_empty() {
+            return Ok(Err(None));
+        }
+        zone.boundary = boundary;
         Ok(Ok(()))
     }
 

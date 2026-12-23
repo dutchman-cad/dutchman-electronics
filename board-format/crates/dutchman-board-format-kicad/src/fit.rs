@@ -23,6 +23,9 @@ const OWN_FIELDS: [&str; 3] = ["Reference", "Value", "Footprint"];
 
 /// KiCad's own fields for a data sheet and a description, in its spelling.
 const KICAD_FIELDS: [&str; 2] = ["Datasheet", "Description"];
+/// The note of a designator or a value that names a variable.
+pub(super) const VARIABLE: &str = "KiCad reads part of this text as a variable, so it can show \
+                                   other words. Check it there";
 
 fn dropped(notes: &mut Vec<Note>, path: &str, message: &str) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
@@ -97,6 +100,13 @@ impl<'a> Variants<'a> {
                     if present {
                         outside(notes, &format!("{field}/{key}"));
                     }
+                }
+                // Only a value of its own is written in the entry.
+                let own = change.value.as_ref();
+                if own != placed.and_then(|c| c.value.as_ref())
+                    && own.is_some_and(|value| value.contains("${"))
+                {
+                    dropped(notes, &format!("{field}/value"), VARIABLE);
                 }
                 changes.entry(component).or_default().push((name, change));
             }
