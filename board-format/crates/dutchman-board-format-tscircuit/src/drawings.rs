@@ -423,7 +423,13 @@ fn paste_area(region: &Region, width: f64, path: &str, sink: &mut Sink) -> Resul
     }
     let mut element = json!({"shape":"polygon"});
     if let Some(fields) = element.as_object_mut().filter(|_| !holes.is_empty()) {
-        fields.insert("holes".into(), json!(holes));
+        fields.insert("holes".into(), json!([]));
+        let mut list = Vec::new();
+        for hole in &holes {
+            let points = hole.iter().map(|p| json!(p));
+            sink.growth.contour(&mut list, ("[", "]"), points)?;
+        }
+        sink.growth.keep(sink.out.len(), "holes", list);
     }
     let kind = "pcb_solder_paste";
     sink.listed((kind, path), element, "points", &points)?;

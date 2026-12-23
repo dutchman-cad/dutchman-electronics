@@ -19,7 +19,7 @@ pub(super) struct Growth<'a> {
     /// Point lists that are finished text already, by the place of their element: the name of the
     /// empty list in that element, and its entries. As JSON values the chords of one short arc
     /// would take many times the room of their text.
-    lists: BTreeMap<usize, (&'static str, Vec<u8>)>,
+    lists: BTreeMap<usize, Vec<(&'static str, Vec<u8>)>>,
 }
 
 impl<'a> Growth<'a> {
@@ -59,7 +59,7 @@ impl<'a> Growth<'a> {
 
     /// Keeps the text of the list `field`, which is empty in the element at `place`.
     pub(super) fn keep(&mut self, place: usize, field: &'static str, list: Vec<u8>) {
-        self.lists.insert(place, (field, list));
+        self.lists.entry(place).or_default().push((field, list));
     }
 
     /// Keeps points as the text of the list `field`, which is empty in the element at `place`.
@@ -77,6 +77,28 @@ impl<'a> Growth<'a> {
         Ok(())
     }
 
+    /// Adds one contour to a list of contours that is kept as text. `around` is the text before
+    /// and after the points of each contour.
+    pub(super) fn contour(
+        &mut self,
+        list: &mut Vec<u8>,
+        around: (&str, &str),
+        points: impl Iterator<Item = Value>,
+    ) -> Result<(), Refusal> {
+        let mut contour = Vec::new();
+        for point in points {
+            self.entry(&mut contour, &point)?;
+        }
+        if !list.is_empty() {
+            list.push(b',');
+        }
+        list.extend(around.0.as_bytes());
+        list.append(&mut contour);
+        list.extend(around.1.as_bytes());
+        self.add(around.0)?;
+        self.add(around.1)
+    }
+
     /// The canonical text of all elements, with every kept list in its place.
     pub(super) fn finish(mut self, out: Vec<Value>) -> Result<Vec<u8>, Refusal> {
         let limit = self.budget.max_output_bytes;
@@ -86,20 +108,14 @@ impl<'a> Growth<'a> {
                 bytes.push(b',');
             }
             let text = canonical_bytes(&element, limit.saturating_sub(bytes.len() as u64))?;
-            if let Some((field, list)) = self.lists.remove(&i) {
-                let (before, after) = around_list(&text, field).ok_or_else(|| {
-                    Refusal::new(
-                        RefusalKind::Internal,
-                        "encode.internal",
-                        "a point list has lost its element",
-                    )
-                })?;
-                bytes.extend_from_slice(before);
-                bytes.extend(list);
-                bytes.extend_from_slice(after);
-            } else {
-                bytes.extend(text);
-            }
+            let lists = self.lists.remove(&i).unwrap_or_default();
+            fill(&text, lists, &mut bytes).ok_or_else(|| {
+                Refusal::new(
+                    RefusalKind::Internal,
+                    "encode.internal",
+                    "a point list has lost its element",
+                )
+            })?;
             self.budget
                 .check("max_output_bytes", limit, bytes.len() as u64)?;
         }
@@ -135,14 +151,28 @@ impl<'a> Growth<'a> {
     }
 }
 
-/// The text before and after the entries of an empty list. A quotation mark inside a string is
-/// escaped, so only the field itself matches.
-fn around_list<'t>(text: &'t [u8], field: &str) -> Option<(&'t [u8], &'t [u8])> {
-    let empty = format!("\"{field}\":[]");
-    let at = text
-        .windows(empty.len())
-        .position(|part| part == empty.as_bytes())?;
-    text.split_at_checked(at + empty.len() - 1)
+/// Adds the text of an element to `bytes`, with the entries of each list in the empty list of that
+/// name. `None` when the element has no such list. A quotation mark inside a string is escaped, so
+/// only the field itself matches.
+fn fill(text: &[u8], lists: Vec<(&'static str, Vec<u8>)>, bytes: &mut Vec<u8>) -> Option<()> {
+    let mut places = Vec::new();
+    for (field, list) in lists {
+        let empty = format!("\"{field}\":[]");
+        let at = text
+            .windows(empty.len())
+            .position(|part| part == empty.as_bytes())?;
+        // Between the two brackets.
+        places.push((at.checked_add(empty.len())?.checked_sub(1)?, list));
+    }
+    places.sort_by_key(|(at, _)| *at);
+    let mut done = 0usize;
+    for (at, list) in places {
+        bytes.extend_from_slice(text.get(done..at)?);
+        bytes.extend(list);
+        done = at;
+    }
+    bytes.extend_from_slice(text.get(done..)?);
+    Some(())
 }
 
 /// A size that the canonical JSON of a value never falls below.

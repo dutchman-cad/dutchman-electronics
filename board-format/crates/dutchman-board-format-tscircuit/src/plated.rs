@@ -34,6 +34,9 @@ impl Spot<'_> {
 /// One element for a pad.
 pub(super) struct Written {
     pub(super) element: Value,
+    /// The entries of the element's `pad_outline`, which is empty in it: as JSON values they would
+    /// take many times the room of their text.
+    pub(super) outline: Vec<Point>,
     /// The copper the element draws. It is the pad's own shape where that is written as it is.
     pub(super) shape: Shape,
     /// What to say at each layer whose copper differs.
@@ -46,6 +49,7 @@ pub(super) struct Written {
 /// An element for the shape of some of the layers.
 struct Held<'s> {
     element: Value,
+    outline: Vec<Point>,
     /// The shape on those layers, and how many they are.
     source: &'s Shape,
     count: usize,
@@ -158,8 +162,9 @@ fn plain(shape: &Shape, profile: &DrillProfile, spot: &Spot) -> Option<Value> {
     }
 }
 
-/// The element with an outline of its own. The outline is given from the middle of the hole.
-fn polygon(points: &[Point], profile: &DrillProfile, spot: &Spot) -> Option<Value> {
+/// The element with an outline of its own, and that outline, which is given from the middle of the
+/// hole.
+fn polygon(points: &[Point], profile: &DrillProfile, spot: &Spot) -> Option<(Value, Vec<Point>)> {
     let from_hole = |p: &Point| {
         let p = (spot.on_board)(p);
         Point::new(p.x - spot.at.x, p.y - spot.at.y)
@@ -198,13 +203,13 @@ fn polygon(points: &[Point], profile: &DrillProfile, spot: &Spot) -> Option<Valu
     let fields = element.as_object_mut()?;
     fields.insert("type".into(), json!("pcb_plated_hole"));
     fields.insert("shape".into(), json!("hole_with_polygon_pad"));
-    fields.insert("pad_outline".into(), json!(outline));
+    fields.insert("pad_outline".into(), json!([]));
     fields.insert("hole_offset_x".into(), json!(0));
     fields.insert("hole_offset_y".into(), json!(0));
     // Without a turn this is a whole number, as in the exports we have.
     let turn = if turn == 0.0 { json!(0) } else { json!(turn) };
     fields.insert("ccw_rotation".into(), turn);
-    Some(element)
+    Some((element, outline))
 }
 
 /// The corners of the copper around the hole, and whether they are all there is of the shape.
@@ -272,6 +277,7 @@ fn hold<'s>(
     if let Some(element) = plain(source, profile, spot) {
         return Ok(Some(Held {
             element,
+            outline: Vec::new(),
             source,
             count,
             shape: source.clone(),
@@ -289,21 +295,24 @@ fn hold<'s>(
     };
     // One note says that the pad has chords, however many arcs it has.
     notes.truncate(1);
-    Ok(polygon(&points, profile, spot).map(|element| Held {
-        element,
-        source,
-        count,
-        shape: if exact {
-            source.clone()
-        } else {
-            Shape::Polygon {
-                points: points.clone(),
-            }
-        },
-        edge: points,
-        exact,
-        notes,
-    }))
+    Ok(
+        polygon(&points, profile, spot).map(|(element, outline)| Held {
+            element,
+            outline,
+            source,
+            count,
+            shape: if exact {
+                source.clone()
+            } else {
+                Shape::Polygon {
+                    points: points.clone(),
+                }
+            },
+            edge: points,
+            exact,
+            notes,
+        }),
+    )
 }
 
 /// Only the wall of the hole: copper no wider than the hole itself.
@@ -488,6 +497,7 @@ pub(super) fn pad(
             notes.extend(h.notes);
             return Ok(Some(Written {
                 element: h.element,
+                outline: h.outline,
                 shape: h.shape,
                 why: BTreeMap::new(),
                 over,
@@ -519,6 +529,7 @@ pub(super) fn pad(
             notes.extend(h.notes);
             return Ok(Some(Written {
                 element: h.element,
+                outline: h.outline,
                 shape: h.shape,
                 why,
                 over: Vec::new(),
@@ -531,6 +542,7 @@ pub(super) fn pad(
             .map(|(id, own)| (id.to_string(), differs(WALL, own, &shape)));
         Written {
             element,
+            outline: Vec::new(),
             why: ids.collect(),
             shape,
             over: Vec::new(),

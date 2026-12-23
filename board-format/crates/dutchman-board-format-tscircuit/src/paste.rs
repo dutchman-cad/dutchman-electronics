@@ -11,28 +11,43 @@ use serde_json::{json, Value};
 /// A polygon with more corners than this gets no margin, which bounds the work.
 const MOST_CORNERS: usize = 2000;
 
+/// The fields that give one paste element its shape, and the corners of a polygon, which are not in
+/// the fields: as JSON values they would take many times the room of their text.
+pub(super) type Drawn = (Value, Vec<Point>);
+
 /// The paste of one face of a pad.
 pub(super) enum Paste {
     None,
     /// The paste is the copper of the polygon pads, so each of them gets its own.
     Copper,
-    /// The paste of the whole face: the fields that give each of its elements a shape.
-    Whole(Vec<Value>),
+    /// The paste of the whole face, one entry for each of its elements.
+    Whole(Vec<Drawn>),
 }
 
 impl Paste {
-    /// The paste elements that follow the pad element `pad`, which is piece `piece` of its face.
-    pub(super) fn elements(&self, pad: &Value, piece: usize) -> Vec<Value> {
-        let shapes = match self {
-            Paste::Copper => vec![json!({"shape":"polygon","points":pad.get("points")})],
-            Paste::Whole(shapes) if piece == 0 => shapes.clone(),
-            _ => Vec::new(),
+    /// Writes the paste elements that follow the pad element `pad`, which is piece `piece` of its
+    /// face and has these corners.
+    pub(super) fn write(
+        &self,
+        (pad, corners): (&Value, &[Point]),
+        piece: usize,
+        out: &mut Vec<Value>,
+        growth: &mut Growth,
+    ) -> Result<(), Refusal> {
+        let copper;
+        let shapes: &[Drawn] = match self {
+            Paste::Copper => {
+                copper = [(json!({"shape":"polygon","points":[]}), corners.to_vec())];
+                &copper
+            }
+            Paste::Whole(shapes) if piece == 0 => shapes,
+            _ => &[],
         };
         let Some(id) = pad.get("pcb_smtpad_id").and_then(Value::as_str) else {
-            return Vec::new();
+            return Ok(());
         };
-        let mut out = Vec::new();
-        for (i, mut shape) in shapes.into_iter().enumerate() {
+        for (i, (shape, points)) in shapes.iter().enumerate() {
+            let mut shape = shape.clone();
             let own = if i == 0 {
                 format!("{id}/paste")
             } else {
@@ -47,11 +62,25 @@ impl Paste {
                         fields.insert(key.into(), value.clone());
                     }
                 }
-                out.push(shape);
+                push(shape, points, out, growth)?;
             }
         }
-        out
+        Ok(())
     }
+}
+
+/// Writes one element, with the corners of a polygon kept as text.
+fn push(
+    element: Value,
+    corners: &[Point],
+    out: &mut Vec<Value>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    if !corners.is_empty() {
+        growth.points(out.len(), "points", corners)?;
+    }
+    out.push(element);
+    Ok(())
 }
 
 /// Whether this layer is the paste of the top or the bottom.
@@ -137,7 +166,7 @@ pub(super) fn holed(
         let Paste::Whole(shapes) = solder else {
             continue;
         };
-        for (i, mut shape) in shapes.into_iter().enumerate() {
+        for (i, (mut shape, points)) in shapes.into_iter().enumerate() {
             let own = if i == 0 {
                 format!("{element}/paste/{layer}")
             } else {
@@ -148,7 +177,7 @@ pub(super) fn holed(
                 fields.insert("pcb_solder_paste_id".into(), json!(own));
                 fields.insert("layer".into(), json!(layer));
                 fields.insert("pcb_component_id".into(), json!(owner));
-                out.push(shape);
+                push(shape, &points, out, growth)?;
             }
         }
         growth.elements(out)?;
@@ -286,14 +315,16 @@ pub(super) fn plan(
     let angle = one_turn(face.angle, sign * rotation);
     let circle =
         |diameter: f64| json!({"shape":"circle","radius":diameter/2.0,"x":center.x,"y":center.y});
+    // A shape with fields of its own has no corners.
+    let plain = |fields: Value| Ok(Paste::Whole(vec![(fields, Vec::new())]));
     let rectangle = |width: f64, height: f64| json!({"shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"x":center.x,"y":center.y});
     let pill = |width: f64, height: f64| json!({"shape":"rotated_pill","width":width,"height":height,"radius":width.min(height)/2.0,"ccw_rotation":angle,"x":center.x,"y":center.y});
     match &shape {
-        Shape::Circle { diameter } => return Ok(Paste::Whole(vec![circle(*diameter)])),
+        Shape::Circle { diameter } => return plain(circle(*diameter)),
         Shape::Rectangle { width, height } => {
-            return Ok(Paste::Whole(vec![rectangle(*width, *height)]));
+            return plain(rectangle(*width, *height));
         }
-        Shape::Oval { width, height } => return Ok(Paste::Whole(vec![pill(*width, *height)])),
+        Shape::Oval { width, height } => return plain(pill(*width, *height)),
         Shape::RoundedRectangle {
             width,
             height,
@@ -306,7 +337,7 @@ pub(super) fn plan(
                 corner_radius.or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
             if let Some(radius) = radius {
                 if radius <= SAME_POINT || corners.as_ref().is_some_and(|c| c.is_empty()) {
-                    return Ok(Paste::Whole(vec![rectangle(*width, *height)]));
+                    return plain(rectangle(*width, *height));
                 }
                 if corners.as_ref().is_none_or(|c| c.len() == 4) {
                     let element = if radius >= half - SAME_POINT {
@@ -316,7 +347,7 @@ pub(super) fn plan(
                         super::areas::set(&mut element, "corner_radius", json!(radius));
                         element
                     };
-                    return Ok(Paste::Whole(vec![element]));
+                    return plain(element);
                 }
             }
         }
@@ -337,7 +368,7 @@ pub(super) fn plan(
     };
     let elements = drawing.pieces.iter().map(|points| {
         let points: Vec<_> = points.iter().map(&place).collect();
-        json!({"shape":"polygon","points":points})
+        (json!({"shape":"polygon","points":[]}), points)
     });
     Ok(Paste::Whole(elements.collect()))
 }

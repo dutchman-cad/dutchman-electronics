@@ -384,8 +384,11 @@ fn ring(path: &[CurveUse], split: usize) -> Option<Vec<(Point, f64)>> {
     Some(vertices)
 }
 
-/// A ring with at least three vertices, as the element's JSON.
-fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
+/// The vertices of a ring, each with the bulge of the edge that starts there.
+type Ring = Vec<(Point, f64)>;
+
+/// A ring with at least three vertices.
+fn whole_ring(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Ring>, Refusal> {
     let vertices = match ring(path, 1) {
         // An arc and its chord are two edges; half arcs make three or more.
         Some(few) if few.len() < 3 => ring(path, 2),
@@ -395,22 +398,53 @@ fn ring_element(path: &[CurveUse], work: &mut WorkMeter) -> Result<Option<Value>
         return Ok(None);
     };
     work.spend(vertices.len() as u64)?;
-    let vertices: Vec<Value> = vertices
-        .into_iter()
-        .map(|(p, bulge)| {
-            if bulge == 0.0 {
-                json!({"x":p.x,"y":p.y})
-            } else {
-                json!({"x":p.x,"y":p.y,"bulge":bulge})
+    Ok(Some(vertices))
+}
+
+fn vertex((p, bulge): &(Point, f64)) -> Value {
+    if *bulge == 0.0 {
+        json!({"x":p.x,"y":p.y})
+    } else {
+        json!({"x":p.x,"y":p.y,"bulge":bulge})
+    }
+}
+
+/// The shape of one pour.
+enum Drawn {
+    Polygon(Vec<Point>),
+    Brep { outer: Ring, inner: Vec<Ring> },
+}
+
+impl Drawn {
+    /// The shape fields of the element that will stand at `place`. Its points are kept as text: as
+    /// JSON values they would take many times that room.
+    fn element(&self, place: usize, growth: &mut Growth) -> Result<Value, Refusal> {
+        Ok(match self {
+            Drawn::Polygon(points) => {
+                growth.points(place, "points", points)?;
+                json!({"type":"pcb_copper_pour","shape":"polygon","points":[]})
+            }
+            Drawn::Brep { outer, inner } => {
+                let mut list = Vec::new();
+                for v in outer {
+                    growth.entry(&mut list, &vertex(v))?;
+                }
+                growth.keep(place, "vertices", list);
+                let mut rings = Vec::new();
+                for ring in inner {
+                    let around = ("{\"vertices\":[", "]}");
+                    growth.contour(&mut rings, around, ring.iter().map(vertex))?;
+                }
+                growth.keep(place, "inner_rings", rings);
+                json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":{"vertices":[]},"inner_rings":[]}})
             }
         })
-        .collect();
-    Ok(Some(json!({"vertices":vertices})))
+    }
 }
 
 /// The pours of one region: the region itself, or the pieces of its copper.
 struct Shapes {
-    elements: Vec<Value>,
+    drawn: Vec<Drawn>,
     /// Whether crossing contours were joined, so the pours do not follow them one by one.
     joined: bool,
     /// The largest distance of a written chord from its arc.
@@ -418,7 +452,7 @@ struct Shapes {
 }
 
 fn pours_of(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Refusal> {
-    let Some(element) = pour(region, work)? else {
+    let Some(whole) = pour(region, work)? else {
         return Ok(None);
     };
     // Rings that cross have no single meaning, so we join them first.
@@ -426,7 +460,7 @@ fn pours_of(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Ref
         return joined(region, work);
     }
     Ok(Some(Shapes {
-        elements: vec![element],
+        drawn: vec![whole],
         joined: false,
         deviation: None,
     }))
@@ -509,56 +543,53 @@ fn joined(region: &Region, work: &mut WorkMeter) -> Result<Option<Shapes>, Refus
         MergedRing::Input(i) => contours.get(*i).cloned().unwrap_or_default(),
         MergedRing::Traced(points) => points.clone(),
     };
-    let elements: Vec<Value> = pieces
+    let drawn: Vec<Drawn> = pieces
         .iter()
         .map(|piece| {
             let outer = points(&piece.outer);
             if piece.holes.is_empty() {
-                return json!({"type":"pcb_copper_pour","shape":"polygon","points":outer});
+                return Drawn::Polygon(outer);
             }
             // The target wants outer rings clockwise and inner rings counterclockwise.
-            let ring = |mut points: Vec<Point>| {
-                points.reverse();
-                json!({"vertices":points})
+            let ring = |points: Vec<Point>| -> Ring {
+                points.into_iter().rev().map(|p| (p, 0.0)).collect()
             };
-            let inner: Vec<Value> = piece.holes.iter().map(|h| ring(points(h))).collect();
-            json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":ring(outer),"inner_rings":inner}})
+            Drawn::Brep {
+                outer: ring(outer),
+                inner: piece.holes.iter().map(|h| ring(points(h))).collect(),
+            }
         })
         .collect();
-    Ok((!elements.is_empty()).then_some(Shapes {
-        elements,
+    Ok((!drawn.is_empty()).then_some(Shapes {
+        drawn,
         joined: true,
         deviation,
     }))
 }
 
-/// The shape fields of a pour: a polygon for straight edges without holes, else a boundary
+/// The shape of a pour: a polygon for straight edges without holes, else a boundary
 /// representation. `None` when the definitions have no exact form for the region.
-fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal> {
+fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Drawn>, Refusal> {
     // The definitions name no fill rule for a contour that crosses itself.
     if region.fill_rule.is_some() {
         return Ok(None);
     }
     if region.holes.is_empty() {
         if let Some(points) = polygon(&region.outer) {
-            return Ok(Some(
-                json!({"type":"pcb_copper_pour","shape":"polygon","points":points}),
-            ));
+            return Ok(Some(Drawn::Polygon(points)));
         }
     }
-    let Some(outer) = ring_element(&region.outer, work)? else {
+    let Some(outer) = whole_ring(&region.outer, work)? else {
         return Ok(None);
     };
     let mut inner = Vec::new();
     for hole in &region.holes {
-        let Some(hole) = ring_element(hole, work)? else {
+        let Some(hole) = whole_ring(hole, work)? else {
             return Ok(None);
         };
         inner.push(hole);
     }
-    Ok(Some(
-        json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":outer,"inner_rings":inner}}),
-    ))
+    Ok(Some(Drawn::Brep { outer, inner }))
 }
 
 /// Millimeters: a hole this far past the outline is cut into it, not written as a ring of its own.
@@ -670,7 +701,8 @@ pub(super) fn pours<'a>(
                 notes.push(note);
             }
         }
-        for (k, mut element) in shapes.elements.into_iter().enumerate() {
+        for (k, drawn) in shapes.drawn.into_iter().enumerate() {
+            let mut element = drawn.element(out.len(), growth)?;
             let piece = if k == 0 {
                 id.clone()
             } else {

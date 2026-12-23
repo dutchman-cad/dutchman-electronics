@@ -417,7 +417,7 @@ fn pads<'a>(
                     (&mut *growth, &mut *work),
                     None,
                 )?;
-                for (piece, mut e) in written.elements.into_iter().enumerate() {
+                for (piece, (mut e, points)) in written.elements.into_iter().enumerate() {
                     // Every piece has the mask and paste of its face. The first one says what of
                     // them is lost.
                     let mut again = Vec::new();
@@ -441,9 +441,11 @@ fn pads<'a>(
                             m.insert("y".into(), json!(pos.y));
                         }
                     }
-                    let paste = solder.elements(&e, piece);
-                    out.push(e);
-                    out.extend(paste);
+                    if drawn {
+                        growth.points(out.len(), "points", &points)?;
+                    }
+                    out.push(e.clone());
+                    solder.write((&e, &points), piece, out, growth)?;
                 }
                 layers += 1;
                 growth.elements(out)?;
@@ -571,6 +573,9 @@ fn pads<'a>(
             m.insert("x".into(), json!(pos.x));
             m.insert("y".into(), json!(pos.y));
         }
+        if !written.outline.is_empty() {
+            growth.points(out.len(), "pad_outline", &written.outline)?;
+        }
         out.push(e);
         let mut faces: Vec<_> = ls
             .iter()
@@ -604,7 +609,7 @@ fn pads<'a>(
                 continue;
             };
             notes.extend(more.chords);
-            for (piece, mut e) in more.elements.into_iter().enumerate() {
+            for (piece, (mut e, points)) in more.elements.into_iter().enumerate() {
                 mask::on_face(&masks, face.local, &mut e, &path, &mut again);
                 let side = face.local.as_slice();
                 mask::openings(copper.board, &own.padstack, side, &mut e, &path, &mut again);
@@ -622,6 +627,9 @@ fn pads<'a>(
                         m.insert("x".into(), json!(pos.x));
                         m.insert("y".into(), json!(pos.y));
                     }
+                }
+                if drawn {
+                    growth.points(out.len(), "points", &points)?;
                 }
                 out.push(e);
             }
