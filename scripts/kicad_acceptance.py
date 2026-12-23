@@ -26,8 +26,8 @@ import sys
 import tempfile
 import threading
 
-COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'tracks', 'vias', 'pads', 'mask', 'paste',
-           'zones', 'refill', 'texts', 'drawings', 'connections', 'notes')
+COLUMNS = ('loads', 'nets', 'stackup', 'outline', 'drills', 'tracks', 'vias', 'pads', 'mask',
+           'paste', 'zones', 'refill', 'texts', 'drawings', 'parts', 'connections', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
@@ -428,7 +428,9 @@ def filled_copper(board):
         layer, fill = children(shape, 'layer')[0][1], children(shape, 'fill')
         if layer.endswith('.Cu') and fill and fill[0][1] in ('yes', 'solid'):
             net = children(shape, 'net')
-            found.append({'layer': layer, 'net': net[0][-1] if net else '',
+            stroke = children(shape, 'stroke')
+            found.append({'layer': layer, 'net': net[0][-1] if net else '', 'part': '',
+                          'width': float(value(stroke[0], 'width', 0)) if stroke else 0.0,
                           'outline': file_outline(shape)})
     return found
 
@@ -614,6 +616,7 @@ def file_vias(board):
         covered = {layer for layer, width in drawn.items()
                    if under_plane(copper.get((layer, net), []), hole / 2, [discs[width]])}
         found.append({'at': at, 'type': words[0] if words else 'through', 'layers': (first, last),
+                      'net': net,
                       'copper': {layer: [discs[width]] for layer, width in drawn.items()},
                       'covered': covered, 'unjoined': unjoined})
     return found
@@ -634,6 +637,15 @@ def part_frame(part):
 
 def is_yes(node, name):
     return any(c[1:] in ([], ['yes']) for c in children(node, name)) or name in node[1:]
+
+
+def file_font(font):
+    """What the font of a text in a board file says beside its height."""
+    size, thickness = children(font, 'size')[0], value(font, 'thickness')
+    return {'width': float(size[2] if len(size) > 2 else size[1]),
+            'thickness': None if thickness is None else float(thickness),
+            'bold': is_yes(font, 'bold'), 'italic': is_yes(font, 'italic'),
+            'face': value(font, 'face')}
 
 
 def file_texts(board, own=False):
@@ -661,14 +673,20 @@ def file_texts(board, own=False):
         found.append({'text': content, 'layer': value(text, 'layer'), 'at': place(*xy(spot)),
                       'turn': turn, 'part': part, 'uncompared': bool(part and own),
                       'height': float(value(children(effects, 'font')[0], 'size')),
+                      **file_font(children(effects, 'font')[0]),
                       'justify': {word for j in children(effects, 'justify') for word in j[1:]},
                       'knockout': 'knockout' in children(text, 'layer')[0][2:]})
     return found
 
 
+# The layers of the drawings column.
+DRAWING_LAYERS = ('.SilkS', '.Mask', '.Fab', '.CrtYd',
+                  *(f'User.{number}' for number in range(1, 46)))
+
+
 def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask')):
-    """The strokes and the filled shapes that the board and its parts have on a silkscreen or
-    solder mask layer. A circle that is not filled is two half circles, as in `neutral_drawings`.
+    """The strokes and the filled shapes that the board and its parts have on a layer of
+    `suffixes`. A circle that is not filled is two half circles, as in `neutral_drawings`.
     `own` says that footprints have drawings of their own, which we do not compare."""
     shapes = [(shape, '', lambda x, y: (x, y)) for shape in board
               if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text']
@@ -883,6 +901,7 @@ def file_pad(pad, stack, on_board, joining=None):
                    if under_plane(joining.get((layer, value(pad, 'net', '')), []),
                                   min(hole) / 2, outlines)}
     return {'number': number, 'at': at, 'copper': copper, 'open': layers - set(stack),
+            'net': value(pad, 'net', ''),
             'covered': covered, 'unjoined': unjoined,
             # An unplated pad as large as its hole is how KiCad says a hole without copper.
             'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
@@ -926,6 +945,21 @@ def net_of(board, reference):
     """(state, name) of a net reference; an absent one is unknown."""
     state = (reference or {}).get('state', 'unknown')
     return state, net_key(board['nets'][reference['id']]['net_name']) if state == 'net' else None
+
+
+def net_name(board, reference):
+    """The name of the net of a reference as the document writes it, or None without one."""
+    reference = reference or {}
+    return (board['nets'][reference['id']]['net_name'] if reference.get('state') == 'net'
+            else None)
+
+
+def compare_net_name(cell, item, read, label, losses):
+    """The netlist cannot tell upper case from lower case, or one letter beyond ASCII from
+    another, so we look at the file too. `compare_nets` judges every other difference."""
+    want, got = item.get('net'), read.get('net', '')
+    if want is not None and want != got and net_key(want) == net_key(got):
+        cell.differ(losses, f'{item["path"]}/net', f'{label}: net {got}, expected {want}')
 
 
 def neutral_points(board_id, board):
@@ -1062,12 +1096,12 @@ def own_items(board, kind):
     return any(footprint.get(kind) for footprint in board.get('footprints', {}).values())
 
 
-def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask')):
+def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask'), user=None):
     """What a board file should hold for the board's drawings on silkscreen and solder mask, with
     or without a part: the curves of each stroke, and each filled area."""
     strokes, fills = [], []
     for graphic_id, graphic in board.get('graphics', {}).items():
-        layer = drawing_layer(board, graphic['layer'])
+        layer = drawing_layer(board, graphic['layer'], user)
         if not layer or not layer.endswith(suffixes):
             continue
         geometry, width = graphic['geometry'], (graphic.get('stroke') or {}).get('width')
@@ -1100,8 +1134,9 @@ def kicad_text_size(text):
     return text['size']
 
 
-def neutral_texts(board_id, board):
-    """What a board file should say about each text of the board, with or without a part."""
+def neutral_texts(board_id, board, user=None):
+    """What a board file should say about each text of the board, with or without a part. `user`
+    is `user_layers` of the file."""
     found = []
     for text_id, text in board.get('texts', {}).items():
         up, _, across = text['anchor'].rpartition('_')
@@ -1109,14 +1144,24 @@ def neutral_texts(board_id, board):
         at = text['position']['x'], text['position']['y']
         found.append({'path': f'/boards/{board_id}/texts/{text_id}', 'at': at, 'text': text['text'],
                       'label': f'text {text_id} at {where(*at)}', 'height': kicad_text_size(text),
-                      'layer': drawing_layer(board, text['layer']),
+                      'layer': drawing_layer(board, text['layer'], user),
                       'expression': bool(text.get('expression')), 'part': owner_of(board, text),
                       'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),
+                      'bold': bool(text.get('bold')), 'italic': bool(text.get('italic')),
+                      'thickness': text.get('pen_width'),
+                      'face': (font.get('name') if (font := text.get('font') or {}).get('type')
+                               == 'true_type' else None),
                       'justify': words | ({'mirror'} if text.get('mirror') else set())})
     return found
 
 
-def drawing_layer(board, layer_id):
+def user_layers(board_file):
+    """The user layers of a board file, by the name that its layer table gives each."""
+    return {entry[3]: entry[1] for table in children(board_file, 'layers') for entry in table[1:]
+            if str(entry[1]).startswith('User.') and len(entry) > 3}
+
+
+def drawing_layer(board, layer_id, user=None):
     """KiCad's name of the layer of a text or drawing, or None for a kind we do not compare."""
     layer = board['layers'][layer_id]
     if layer['kind'] == 'copper':
@@ -1124,7 +1169,9 @@ def drawing_layer(board, layer_id):
     kind = {'silkscreen': 'SilkS', 'solder_mask': 'Mask', 'paste': 'Paste', 'fabrication': 'Fab',
             'courtyard': 'CrtYd'}.get(layer['kind'])
     side = {'top': 'F', 'bottom': 'B'}.get(layer.get('side'))
-    return f'{side}.{kind}' if kind and side else None
+    if kind and side:
+        return f'{side}.{kind}'
+    return (user or {}).get(layer.get('name'))
 
 
 def board_layer(board, layer_id, bottom=False):
@@ -1222,7 +1269,7 @@ def neutral_vias(board_id, board):
         span = via.get('span')
         found.append({
             'path': f'/boards/{board_id}/vias/{via_id}', 'at': (x, y), 'type': via['via_type'],
-            'label': f'via {via_id} at {where(x, y)}',
+            'label': f'via {via_id} at {where(x, y)}', 'net': net_name(board, via.get('net')),
             'layers': span and tuple(copper_name(board, span[end]) for end in ('start', 'end')),
             'copper': stack_copper(board, via['padstack'],
                                    lambda dx, dy, x=x, y=y: (x + dx, y + dy))})
@@ -1307,6 +1354,7 @@ def neutral_pads(board_id, board):
                           'ref': component['designator'], 'number': pad.get('number'), 'at': at,
                           'hole': place(offset.get('x', 0.0), offset.get('y', 0.0)),
                           'copper': own, 'openings': openings, 'drilled': bool(drills),
+                          'net': net_name(board, component.get('pad_nets', {}).get(pad_id)),
                           'split': split and face == faces[0], 'shapes': shapes, 'place': place,
                           'bare': bool(drills) and drills[0].get('plating') == 'unplated',
                           'bore': bore_shape(drills[0]) if drills else None})
@@ -1324,8 +1372,12 @@ class Losses:
     """The writer's loss notes, by path.
 
     A note on a whole collection of a board (`/boards/ID/netclasses`) explains no single
-    difference, and neither does one on the whole `padstack` or `drills` of a via.
+    difference, and neither does one on the whole `padstack` or `drills` of a via. A note on a
+    whole object explains that it is missing, and never another value of one of `OWN_FIELDS`.
     """
+    OWN_FIELDS = frozenset(('anchor', 'ends', 'fitted', 'knockout', 'layer', 'net', 'number',
+                            'owner', 'position', 'rotation', 'side', 'size', 'text', 'thickness',
+                            'value', 'via_type', 'width'))
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
     def __init__(self, notes):
@@ -1333,10 +1385,17 @@ class Losses:
         self.paths = {path for note in notes for path in note['paths']
                       if not (LONE_NOTE.match(note.get('message', ''))
                               or self.EVERY_VIA.fullmatch(path))}
+        self.bounds = chorded(notes)
 
     def cover(self, path):
         parts = path.split('/')
-        return any('/'.join(parts[:n]) in self.paths for n in range(5, len(parts) + 1))
+        for n in range(5, len(parts) + 1):
+            if '/'.join(parts[:n]) not in self.paths:
+                continue
+            whole = n == 5 or n == 7 and parts[5] == 'pads'
+            if n == len(parts) or not (whole and parts[-1] in self.OWN_FIELDS):
+                return True
+        return False
 
 
 class Cell:
@@ -1346,7 +1405,6 @@ class Cell:
         self.compared = compared
         self.wrong = []
         self.noted = []
-        self.written = True
 
     def differ(self, losses, path, text):
         (self.noted if losses.cover(path) else self.wrong).append(text)
@@ -1354,8 +1412,6 @@ class Cell:
     def result(self):
         if self.wrong:
             word, items = 'wrong', self.wrong
-        elif not self.written:
-            word, items = 'not written', []
         elif self.noted:
             word, items = 'noted', self.noted
         else:
@@ -1542,11 +1598,12 @@ def compare_tracks(expected, actual, losses, once=False):
         label, path = f'{track["label"]} at {where(*track["middle"])}', track['path']
         compare_part(cell, track, read, label, losses)
         if not layer:
-            cell.differ(losses, path, f'{label}: on {read["layer"]}, expected '
-                                      f'{track["layer"] or "a layer outside the stack"}')
+            cell.differ(losses, f'{path}/layer', f'{label}: on {read["layer"]}, expected '
+                        f'{track["layer"] or "a layer outside the stack"}')
         if not ends:
-            cell.differ(losses, path, f'{label}: from {to(where(*p) for p in read["ends"])}, '
-                                      f'expected {to(where(*p) for p in track["ends"])}')
+            found_ends, wanted_ends = (to(where(*p) for p in item['ends']) for item in (read, track))
+            cell.differ(losses, f'{path}/ends',
+                        f'{label}: from {found_ends}, expected {wanted_ends}')
         if not width:
             cell.differ(losses, f'{path}/width', f'{label}: {read["width"]:g} mm wide, expected '
                                                  f'{track["width"]:g} mm')
@@ -1644,7 +1701,8 @@ def compare_texts(expected, actual, losses):
             cell.differ(losses, f'{path}/{"expression" if text["expression"] else "text"}',
                         f'{label}: {read["text"]!r}, expected {text["text"]!r}')
         if text['layer'] and text['layer'] != read['layer']:
-            cell.differ(losses, path, f'{label}: on {read["layer"]}, expected {text["layer"]}')
+            cell.differ(losses, f'{path}/layer',
+                        f'{label}: on {read["layer"]}, expected {text["layer"]}')
         if not near((text['turn'] - read['turn'] + 180) % 360, 180):
             cell.differ(losses, f'{path}/rotation', f'{label}: turned {read["turn"]:g}, expected '
                                                     f'{text["turn"]:g} degrees')
@@ -1656,6 +1714,20 @@ def compare_texts(expected, actual, losses):
             cell.differ(losses, f'{path}/anchor', f'{label}: {words[0]}, expected {words[1]}')
         if text['knockout'] != read['knockout']:
             cell.differ(losses, f'{path}/knockout', f'{label}: another knockout')
+        if 'width' in read and not near(read['height'], read['width']):
+            cell.differ(losses, f'{path}/size', f'{label}: letters {read["width"]:g} mm wide and '
+                                                f'{read["height"]:g} mm high')
+        if text.get('thickness') is not None and read.get('thickness') is not None \
+                and not near(text['thickness'], read['thickness']):
+            cell.differ(losses, f'{path}/pen_width', f'{label}: a pen of {read["thickness"]:g} mm, '
+                                                     f'expected {text["thickness"]:g} mm')
+        for field in ('bold', 'italic'):
+            if field in read and text.get(field, False) != read[field]:
+                cell.differ(losses, f'{path}/{field}',
+                            f'{label}: {"" if read[field] else "not "}{field}')
+        if 'face' in read and text.get('face') != read['face']:
+            cell.differ(losses, f'{path}/font', f'{label}: font {read["face"]}, '
+                                                f'expected {text.get("face")}')
     for text in missing:
         cell.differ(losses, text['path'], f'{text["label"]} is missing')
     for read in compared(extra):
@@ -1691,6 +1763,7 @@ def compare_vias(expected, actual, losses):
             cell.differ(losses, f'{via["path"]}/span',
                         f'{via["label"]}: from {to(read["layers"])}, expected '
                         + (to(via['layers']) if via['layers'] else 'an unknown span'))
+        compare_net_name(cell, via, read, via['label'], losses)
         drawn = without_plane_rings(via['copper'], read)
         for field, text in copper_differences(via['copper'], drawn):
             cell.differ(losses, f'{via["path"]}/padstack/{field}', f'{via["label"]}: {text}')
@@ -1766,8 +1839,9 @@ def compare_pads(expected, actual, losses):
         if read['hole_alone'] and not any(said['outlines'] for said in pad['copper'].values()):
             read['copper'] = {}
         label, path = f'{pad["label"]} at {where(*pad["at"])}', pad['path']
+        compare_net_name(cell, pad, read, label, losses)
         if pad['ref'] != read['ref']:
-            cell.differ(losses, path, f'{label}: part {read["ref"] or "without a name"}')
+            cell.differ(losses, f'{path}/owner', f'{label}: part {read["ref"] or "without a name"}')
         if pad['number'] != read['number']:
             cell.differ(losses, f'{path}/number', f'{label}: number {read["number"] or "empty"}, '
                                                   f'expected {expected_number(pad["number"])}')
@@ -2166,9 +2240,18 @@ def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
         near_by = close(layer, at, TOLERANCE)
         if near_by:
             near_by[0]['claimed'] = True
+    def lettering(layer, got):
+        """Whether an opening can be a letter: `texts` has for each layer the place and reach
+        of its texts, or None where anything may be drawn."""
+        if layer not in texts:
+            return False
+        near_texts = texts[layer] if isinstance(texts, dict) else None
+        return near_texts is None or any(math.dist(mid_of(got['bounds']), at) <= reach
+                                         for at, reach in near_texts)
+
     for layer, openings in plotted.items():
         for got in openings:
-            if not got.get('claimed') and (got['flash'] or layer not in texts):
+            if not got.get('claimed') and (got['flash'] or not lettering(layer, got)):
                 cell.wrong.append(f'opening of {size_text(got["bounds"])} on {layer} at '
                                   f'{where(*mid_of(got["bounds"]))} is extra')
     return cell
@@ -2252,7 +2335,7 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
     if not strata:
         return cell
     if not written:
-        cell.written = False
+        cell.differ(losses, f'/boards/{board_id}/stackup', 'no stack in the file')
         return cell
     kinds = {'copper': 'Copper', 'solder_mask': 'SolderMask', 'dielectric': 'Dielectric'}
     copper = [s for s in strata
@@ -2381,22 +2464,27 @@ def compare_copper(cell, board_id, board, shapes, losses):
                                                    f'expected {net or "none"}')
             if difference:
                 cell.differ(losses, f'{path}/{i}', f'{label}: {difference}')
-    # A drawing on copper is written as a filled shape too, and we compare no drawings.
-    drawn = {copper_name(board, graphic['layer']) for graphic in board.get('graphics', {}).values()
-             if board['layers'][graphic['layer']]['kind'] == 'copper'}
-    for shape in remaining:
-        if shape['layer'] not in drawn:
-            cell.wrong.append(f'copper on {shape["layer"]} at '
-                              f'{where(*shape["outline"].bounds()[:2])} is extra')
+    return remaining
 
 
-def compare_zones(board_id, board, nets, shapes, losses):
-    zones, regions = board.get('zones', {}), board.get('copper_regions', {})
+def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
+    """The drawings of the document on copper against the lines of the file and the filled
+    shapes that no copper area accounts for. Every other such shape is extra."""
+    strokes, fills = neutral_drawings(board_id, board, ('.Cu',))
+    drawn = file_drawings(saved, own_items(board, 'graphics'), ('.Cu',))[0] if saved else []
+    found = compare_drawings((strokes, fills), (drawn, [s for s in shapes if not s['net']]),
+                             losses)
+    cell.compared += found.compared
+    cell.wrong += [text.replace('filled shape on', 'copper on') for text in found.wrong]
+    cell.noted += found.noted
+    cell.wrong += [f'copper on {shape["layer"]} at {where(*shape["outline"].bounds()[:2])} is extra'
+                   for shape in shapes if shape['net']]
+
+
+def compare_zones(board_id, board, nets, shapes, losses, saved=None):
+    zones = board.get('zones', {})
     cell = Cell(len(zones))
     remaining = list(nets)
-    if not nets and not shapes and (zones or regions):
-        cell.written = False
-        return cell
     # The nets of zones that a note says were written by their boundary regions: each of those
     # may be several zones in the file.
     split = set()
@@ -2413,7 +2501,272 @@ def compare_zones(board_id, board, nets, shapes, losses):
     for name in remaining:
         items = cell.noted if name in split else cell.wrong
         items.append(f'a zone on {name or "no net"} is extra')
-    compare_copper(cell, board_id, board, shapes, losses)
+    left = compare_copper(cell, board_id, board, shapes, losses)
+    compare_copper_drawings(cell, board_id, board, saved, left, losses)
+    if saved:
+        compare_boundaries(cell, board_id, board, saved, losses)
+        compare_keepouts(cell, board_id, board, saved, losses)
+    return cell
+
+
+# --- Edges: the outline of the board, of a zone, and of a rule area --------------------------
+
+# How far the chords of two drawings of one arc may lie apart.
+CHORD_PAIR = 2 * CHORD_ERROR
+CHORDED = re.compile(r'chords at most ([0-9.]+) mm')
+
+
+def chorded(notes):
+    """How far the chords at each path may lie from the arcs, as the writer's notes say."""
+    return {path: float(found[1]) for note in notes
+            if (found := CHORDED.search(note.get('message', ''))) for path in note['paths']}
+
+
+def off_edges(chords, others, tolerance):
+    """A point of the chords, at most 1 mm from the next one, that lies on none of the others,
+    or None."""
+    if not others:
+        return chords[0][0] if chords else None
+    index = Shape(others, filled=True)
+    for a, b in chords:
+        steps = 2 * max(1, math.ceil(math.dist(a, b)))
+        for k in range(steps + 1):
+            x, y = (a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps)
+            if not any(segment_distance((x, y), c, d) <= tolerance for c, d in
+                       index.near_chords(x - tolerance, y - tolerance, x + tolerance,
+                                         y + tolerance)):
+                return x, y
+    return None
+
+
+def compare_boundaries(cell, board_id, board, saved, losses):
+    """The layers, edge, and settings of each zone that the file holds as a zone."""
+    written = [zone for zone in children(saved, 'zone') if not children(zone, 'keepout')]
+    bounds = losses.bounds
+    for zone_id, zone in board.get('zones', {}).items():
+        path = f'/boards/{board_id}/zones/{zone_id}'
+        # A zone written as its saved copper has no edge in the file, and its note says so.
+        if path in losses.paths or not zone.get('boundary'):
+            continue
+        outlines = [neutral_outline(region) for region in zone['boundary']]
+        if None in outlines:
+            cell.differ(losses, f'{path}/boundary', f'zone {zone_id}: an edge we cannot compare')
+            continue
+        want = [chord for outline in outlines for chord in outline.chords]
+        holed = any(region.get('holes') for region in zone['boundary'])
+        several = len(zone['boundary']) > 1
+        tolerance = TOLERANCE + CHORD_PAIR + max(
+            (bounds.get(f'{path}/boundary/{i}', 0.0) for i in range(len(outlines))), default=0.0)
+        state = (zone.get('net') or {}).get('state')
+        net = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
+        for layer_id in zone.get('layers', []):
+            layer = copper_name(board, layer_id)
+            here = [z for z in written
+                    if layer in [word for n in children(z, 'layer') + children(z, 'layers')
+                                 for word in n[1:]]
+                    and (children(z, 'net')[0][-1] if children(z, 'net') else '') == net]
+            label = f'zone {zone_id} on {layer}'
+            cell.compared += 1
+            if not here:
+                cell.differ(losses, f'{path}/layers', f'{label}: no zone of its net there')
+                continue
+            got = [[chord for node in children(z, 'polygon')
+                    for chord in file_outline(node).chords] for z in here]
+            fits = [i for i, chords in enumerate(got)
+                    if off_edges(want, chords, tolerance) is None
+                    # A bridge to a hole is an edge of its own.
+                    and (holed or several or off_edges(chords, want, tolerance) is None)]
+            if not fits:
+                # Rings that were joined or merged have edges of their own, and a note says so.
+                said = (f'{path}/boundary' in losses.paths
+                        or any(f'{path}/boundary/{i}' in losses.paths
+                               and f'{path}/boundary/{i}' not in bounds
+                               for i in range(len(outlines))))
+                (cell.noted if said else cell.wrong).append(f'{label}: another edge')
+                continue
+            compare_zone_settings(cell, path, label, zone, here[fits[0]], losses)
+
+
+def compare_zone_settings(cell, path, label, zone, written, losses):
+    def number(*names):
+        node = written
+        for name in names[:-1]:
+            node = next(iter(children(node, name)), [])
+        found = value(node, names[-1])
+        return None if found is None else float(found)
+
+    thermal = zone.get('thermal') or {}
+    relief = thermal.get('mode') == 'relief'
+    for field, wanted, got in (
+            ('clearance', zone.get('clearance'), number('connect_pads', 'clearance')),
+            ('min_width', zone.get('min_width'), number('min_thickness')),
+            ('priority', zone.get('priority') or None, number('priority')),
+            ('thermal/gap', thermal.get('gap') if relief else None,
+             number('fill', 'thermal_gap')),
+            ('thermal/spoke_width', thermal.get('spoke_width') if relief else None,
+             number('fill', 'thermal_bridge_width'))):
+        if wanted is not None and (got is None or not near(wanted, got)):
+            cell.differ(losses, f'{path}/{field}', f'{label}: {field} {got}, expected {wanted}')
+
+
+KEEPOUT_WORDS = (('tracks', 'track'), ('vias', 'via'), ('pads', 'pad'), ('copperpour', 'pour'),
+                 ('footprints', 'component'))
+
+
+def compare_keepouts(cell, board_id, board, saved, losses):
+    """Each prohibiting keepout against the rule areas of the file, layer by layer."""
+    areas = []
+    for zone in children(saved, 'zone'):
+        for rules in children(zone, 'keepout'):
+            kept = frozenset(name for word, name in KEEPOUT_WORDS
+                             if value(rules, word) == 'not_allowed')
+            chords = [chord for node in children(zone, 'polygon')
+                      for chord in file_outline(node).chords]
+            for node in children(zone, 'layer') + children(zone, 'layers'):
+                areas += [{'layer': layer, 'affects': kept, 'chords': chords, 'used': False}
+                          for layer in node[1:]]
+    bounds = losses.bounds
+    for keepout_id, keepout in board.get('keepouts', {}).items():
+        path = f'/boards/{board_id}/keepouts/{keepout_id}'
+        layers = ([copper_name(board, i) for i in keepout.get('layers', [])]
+                  or stack_names(board))
+        for layer in layers:
+            for i, region in enumerate(keepout.get('regions', [])):
+                cell.compared += 1
+                label = f'keepout {keepout_id} on {layer or "a layer outside the stack"}'
+                region_path = f'{path}/regions/{i}'
+                outline = neutral_outline(region)
+                if keepout.get('restriction') != 'prohibit' or outline is None:
+                    cell.differ(losses, region_path, f'{label} is missing')
+                    continue
+                tolerance = TOLERANCE + CHORD_PAIR + bounds.get(region_path, 0.0)
+                holed = bool(region.get('holes'))
+                here = [a for a in areas if not a['used'] and a['layer'] == layer
+                        and off_edges(outline.chords, a['chords'], tolerance) is None
+                        and (holed or off_edges(a['chords'], outline.chords, tolerance) is None)]
+                if not here:
+                    joined = (region_path in losses.paths and region_path not in bounds)
+                    if joined:
+                        cell.noted.append(f'{label}: another edge')
+                    else:
+                        cell.differ(losses, region_path, f'{label} is missing')
+                    continue
+                wanted = frozenset(keepout.get('affects', [])) & {n for _, n in KEEPOUT_WORDS}
+                area = next((a for a in here if a['affects'] == wanted), here[0])
+                area['used'] = True
+                if area['affects'] != wanted:
+                    cell.differ(losses, f'{path}/affects',
+                                f'{label}: keeps out {", ".join(sorted(area["affects"]))}, '
+                                f'expected {", ".join(sorted(wanted))}')
+    cell.wrong += [f'a rule area on {a["layer"]} is extra' for a in areas if not a['used']]
+
+
+def edge_outlines(saved):
+    """The lines, arcs, and circles of the edge layer of a board file."""
+    found = []
+    for shape in saved:
+        if not (isinstance(shape, list) and shape[0].startswith('gr_')
+                and value(shape, 'layer') == 'Edge.Cuts'):
+            continue
+        outline = Outline()
+        if shape[0] == 'gr_circle':
+            center, edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
+            outline.disc(center, math.dist(center, edge))
+        elif shape[0] in ('gr_line', 'gr_arc'):
+            start, end = (xy(children(shape, name)[0]) for name in ('start', 'end'))
+            if shape[0] == 'gr_arc':
+                arc_through(outline, start, xy(children(shape, 'mid')[0]), end)
+            else:
+                outline.line(start, end)
+        else:
+            raise ParseError(f'an edge we do not know: {shape[0]}')
+        found.append(outline)
+    return found
+
+
+def compare_outline(board_id, board, saved, losses):
+    """The outline of the board and its cut-outs: every point of each edge in the document
+    lies on an edge of the file, the other way around too, and the lengths agree."""
+    cell = Cell()
+    edges = edge_outlines(saved)
+    got = [chord for outline in edges for chord in outline.chords]
+    want, length, merged = [], 0.0, False
+    for i, region in enumerate(board.get('boundary', [])):
+        path = f'/boards/{board_id}/boundary/{i}'
+        outline = neutral_outline(region)
+        cell.compared += 1 + len(region.get('holes', []))
+        if outline is None or region.get('fill_rule') or path in losses.paths:
+            cell.differ(losses, path, f'region {i} of the outline is missing')
+            continue
+        merged = merged or f'{path}/holes' in losses.paths
+        want += outline.chords
+        length += outline.length
+    if not want:
+        cell.wrong += ['an edge that the document does not have'] if got and not cell.noted else []
+        return cell
+    # Cut-outs that the writer merged have other edges, and its note says so.
+    found = cell.noted if merged else cell.wrong
+    tolerance = TOLERANCE + CHORD_PAIR
+    for chords, others, word in ((want, got, 'missing'), (got, want, 'extra')):
+        point = off_edges(chords, others, tolerance)
+        if point:
+            found.append(f'the edge at {where(*point)} is {word}')
+    written = sum(outline.length for outline in edges)
+    if not found and abs(written - length) > TOLERANCE * len(edges) + ROUNDING:
+        found.append(f'edges of {written:.3f} mm, expected {length:.3f} mm')
+    return cell
+
+
+# --- Parts ----------------------------------------------------------------------------------
+
+def compare_parts(board_id, board, saved, losses):
+    """Each part by its designator: place, side, turn, value, footprint name, and whether it is
+    fitted."""
+    footprints = []
+    for part in children(saved, 'footprint'):
+        reference, turn, on_board = part_frame(part)
+        attributes = [word for node in children(part, 'attr') for word in node[1:]]
+        footprints.append({
+            'ref': reference, 'turn': turn, 'at': on_board(0.0, 0.0), 'name': part[1],
+            'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
+            'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
+    cell = Cell()
+    for component_id, component in board.get('components', {}).items():
+        path = f'/boards/{board_id}/components/{component_id}'
+        label = f'part {component["designator"]}'
+        placement = component['placement']
+        at = placement['position']['x'], placement['position']['y']
+        cell.compared += 1
+        here = sorted((f for f in footprints if f['ref'] == component['designator']),
+                      key=lambda f: math.dist(f['at'], at))
+        if not here:
+            cell.differ(losses, path, f'{label} is missing')
+            continue
+        read = here[0]
+        footprints.remove(read)
+        if not all(near(a, b) for a, b in zip(at, read['at'])):
+            cell.differ(losses, f'{path}/placement/position',
+                        f'{label}: at {where(*read["at"])}, expected {where(*at)}')
+        side = 'B.Cu' if placement['side'] == 'bottom' else 'F.Cu'
+        if read['side'] != side:
+            cell.differ(losses, f'{path}/placement/side', f'{label}: on {read["side"]}')
+        turn = placement.get('rotation', 0.0)
+        if abs((turn - read['turn'] + 180) % 360 - 180) > 0.01:
+            cell.differ(losses, f'{path}/placement/rotation',
+                        f'{label}: turned {read["turn"]:g}, expected {turn:g} degrees')
+        if read['value'] != (component.get('value') or ''):
+            cell.differ(losses, f'{path}/value', f'{label}: value {read["value"]!r}, '
+                                                 f'expected {component.get("value")!r}')
+        name = board['footprints'].get(component['footprint'], {}).get('name')
+        if name and read['name'] != name:
+            cell.differ(losses, f'/boards/{board_id}/footprints/{component["footprint"]}/name',
+                        f'{label}: footprint {read["name"]!r}, expected {name!r}')
+        if read['fitted'] != (component.get('fitted') is not False):
+            cell.differ(losses, f'{path}/fitted',
+                        f'{label}: {"fitted" if read["fitted"] else "not fitted"}')
+    # A hole of the board itself is a footprint without a designator.
+    cell.wrong += [f'part {f["ref"]} at {where(*f["at"])} is extra'
+                   for f in footprints if f['ref']]
     return cell
 
 
@@ -2991,9 +3344,12 @@ def check_board(kicad, name, source, work):
         filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,))
         drawings = compare_drawings(neutral_drawings(board_id, board, (suffix,)), filed, losses)
         excused = [(fill['layer'], fill['outline']) for fill in filed[1] if not fill['part']]
-        texts = {text['layer'] for text in neutral_texts(board_id, board)}
+        texts = {}
+        for text in neutral_texts(board_id, board):
+            reach = (len(text['text']) + 2) * text['height'] * 1.5
+            texts.setdefault(text['layer'], []).append((text['at'], reach))
         if own_items(board, 'texts') or own_items(board, 'graphics'):
-            texts.update(layers)
+            texts.update(dict.fromkeys(layers))
         return compare_openings(items, holes, {layer: plots[layer] for layer in layers},
                                 drawings, excused, texts, losses)
 
@@ -3006,18 +3362,25 @@ def check_board(kicad, name, source, work):
     def zones():
         # KiCad filled the zones again in its copy, so the saved fills are those we wrote.
         shapes = filled_copper(kept) + zone_fills(written)
-        return compare_zones(board_id, board, zone_nets(kept), shapes, losses)
+        return compare_zones(board_id, board, zone_nets(kept), shapes, losses, kept)
+
+    def outline():
+        return compare_outline(board_id, board, kept, losses)
+
+    def parts():
+        return compare_parts(board_id, board, kept, losses)
 
     def refill():
         return compare_refill(written, kept)
 
     def texts():
-        return compare_texts(neutral_texts(board_id, board),
+        return compare_texts(neutral_texts(board_id, board, user_layers(kept)),
                              file_texts(kept, own_items(board, 'texts')), losses)
 
     def drawings():
-        return compare_drawings(neutral_drawings(board_id, board),
-                                file_drawings(kept, own_items(board, 'graphics')), losses)
+        return compare_drawings(
+            neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept)),
+            file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS), losses)
 
     def connections():
         fills = zone_fills(written)
@@ -3025,7 +3388,8 @@ def check_board(kicad, name, source, work):
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
                                    source_lone(board_id, board, fills), notes['kicad'])
 
-    for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
+    for column, compare in (('nets', nets), ('stackup', stackup), ('outline', outline),
+                            ('parts', parts), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
                             ('mask', mask), ('paste', paste), ('zones', zones),
                             ('refill', refill), ('texts', texts), ('drawings', drawings),
@@ -3051,7 +3415,7 @@ def markdown(report):
              f'| Result ({len(rows)} boards) | ' + ' | '.join(COLUMNS[:-1]) + ' |',
              '|---' * len(COLUMNS) + '|']
     checked = [row['cells'] for row in rows if row['cells']]
-    for word in ('right', 'noted', 'not written', 'wrong'):
+    for word in ('right', 'noted', 'wrong'):
         counts = [str(sum(cells[c]['result'] == word for cells in checked)) for c in COLUMNS[:-1]]
         lines.append(f'| {word} | ' + ' | '.join(counts) + ' |')
     empty = [str(sum(cells[c]['result'] == 'right' and not cells[c]['compared']
