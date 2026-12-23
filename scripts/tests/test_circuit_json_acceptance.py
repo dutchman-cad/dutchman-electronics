@@ -923,7 +923,7 @@ class TrueTypeTextTests(unittest.TestCase):
 
 
 class CornerTests(unittest.TestCase):
-    """Two holes of one area that cross: round 2 x 2 squares in a plane of 10 x 10."""
+    """Two square holes of one area that cross, in a plane of 10 x 10."""
 
     OUTLINE = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
     FIRST = [(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)]
