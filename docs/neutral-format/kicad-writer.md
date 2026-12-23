@@ -631,8 +631,15 @@ chamfered rectangle, and a custom shape on both faces. Its design check found no
 plotted the same copper, mask, and paste on both faces, so a pad on the far face has the same
 place, turn, shape, and margins, and only its layer names change.
 
-A pad with copper on both faces and no hole becomes two KiCad pads with the same number and net, each
-with the mask and paste of its face, and a `target.intent_flattened` note at `padstack/layers`.
+A pad without a hole that has one shape on every copper layer, the same mask margin (or none) on
+both faces, and nothing about paste is one KiCad pad on `*.Cu`. We measured this form with KiCad
+10.0.9, on a four-layer board of our own with such a pad. It saved the pad as `smd` on `"*.Cu"`
+and `"*.Mask"`, and listed it once in the IPC-D-356 netlist, on side `A00`. Its design check gave
+one warning, `Padstack is questionable (SMD pad has copper on both sides of the board)`.
+
+Any other pad with copper on both faces and no hole becomes two KiCad pads with the same number and
+net, each with the mask and paste of its face, and a `target.intent_flattened` note at
+`padstack/layers`.
 
 When a margin makes the paste larger than a rectangular pad, KiCad rounds the corners of the opening by
 that margin. A margin that leaves nothing of the pad gives no paste.
