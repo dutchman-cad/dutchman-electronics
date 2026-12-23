@@ -2146,6 +2146,7 @@ fn explicit_body_plane_overrides_the_general_thickness() {
             copper: [0.035; 2],
             mask: [0.01; 2],
             part_plane: [1.595, -0.085],
+            assumed: false,
         }),
         ..Board::default()
     };

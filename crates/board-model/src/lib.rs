@@ -345,6 +345,10 @@ pub struct Appearance {
     /// Only a read that keeps a design gives them. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub line_styles: std::collections::BTreeMap<usize, LineStyle>,
+    /// True when each solder mask and silkscreen color without a word in `color_words` is the
+    /// reader's own default and not in the file. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub default_colors: bool,
 }
 
 /// A line pattern that is not solid. The lengths of its dashes and gaps are the drawing
@@ -1146,6 +1150,10 @@ pub struct Stack {
     pub mask: [f64; 2],
     /// Component model planes, top then bottom, including the measured assembly gap.
     pub part_plane: [f64; 2],
+    /// True when the file states no stack and these planes and the copper positions are the
+    /// reader's defaults. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub assumed: bool,
 }
 
 /// What a [`Stratum`] is made of, as far as the board needs to know.
@@ -1181,6 +1189,34 @@ pub struct Stratum {
     pub loss_tangent: Option<f64>,
     /// The finish on this copper sheet, in the file's own words, when the file gives one.
     pub finish: Option<String>,
+    /// The color of a dielectric sheet, in the file's own word, when the file gives one. The
+    /// colors of the solder mask and silkscreen are in [`Appearance`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub color: Option<String>,
+    /// Whether the file locks this sheet's thickness against changes.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub locked: bool,
+}
+
+/// What the file asks of the board maker beyond shapes and sheets. `false` and `None` where the
+/// file does not ask.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fabrication {
+    /// The finished dielectrics must meet the stated values (controlled impedance).
+    pub impedance_controlled: bool,
+    /// The board has a connector made of its edge.
+    pub edge_connector: bool,
+    /// That edge connector is beveled.
+    pub bevelled_edge_connector: bool,
+    /// The board edge has castellated pads.
+    pub castellated_pads: bool,
+    /// The board edge is plated.
+    pub edge_plating: bool,
+    /// The material of the silkscreen, top then bottom.
+    pub silkscreen_material: [Option<String>; 2],
 }
 
 /// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
@@ -1515,6 +1551,9 @@ pub struct Board {
     /// gap is never given. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub strata: Vec<Stratum>,
+    /// What the file asks of the board maker beyond the sheets. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub fabrication: Fabrication,
     /// The solder paste on pads without a hole and with copper on one face, by index into
     /// `copper`. The paste is on that face. A pad that is not in it gets paste or not: the file
     /// does not say, or the reader does not know. It is not written to JSON.

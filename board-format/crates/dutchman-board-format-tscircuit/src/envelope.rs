@@ -431,6 +431,39 @@ impl<'a> Fields<'a> {
             }
             lost(notes, growth, fields, message)?;
         }
+        let mut fields = Vec::new();
+        let mut words = Vec::new();
+        for (asked, field, word) in [
+            (
+                stackup.impedance_controlled,
+                "impedance_controlled",
+                "impedance control",
+            ),
+            (stackup.edge_connector, "edge_connector", "edge connector"),
+            (
+                stackup.bevelled_edge_connector,
+                "bevelled_edge_connector",
+                "beveled edge",
+            ),
+            (
+                stackup.castellated_pads,
+                "castellated_pads",
+                "castellated pads",
+            ),
+            (stackup.edge_plating, "edge_plating", "edge plating"),
+        ] {
+            if asked == Some(true) {
+                fields.push(format!("{path}/{field}"));
+                words.push(word.to_string());
+            }
+        }
+        if !fields.is_empty() {
+            let message = format!(
+                "Circuit JSON does not say what the board maker is asked for: {}",
+                listed(&words)
+            );
+            lost(notes, growth, fields, message)?;
+        }
         Ok(())
     }
 }

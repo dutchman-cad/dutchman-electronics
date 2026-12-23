@@ -446,7 +446,8 @@ fn dielectrics_that_touch_are_the_sheets_of_one() {
     let (text, notes) = stacked(&[MASK, TOP, (None, 0.25), (None, 0.5), (None, 0.75), BOTTOM]);
     assert!(text.contains(
         "(setup (stackup\n(layer \"F.SilkS\" (type \"Top Silk Screen\"))\n\
-         (layer \"F.Paste\" (type \"Top Solder Paste\"))\n(layer \"F.Mask\" (thickness 0.01))\n\
+         (layer \"F.Paste\" (type \"Top Solder Paste\"))\n\
+         (layer \"F.Mask\" (type \"Top Solder Mask\") (thickness 0.01))\n\
          (layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n\
          (layer \"dielectric 1\" (thickness 0.25) addsublayer (thickness 0.5) addsublayer (thickness 0.75))\n\
          (layer \"B.Cu\" (type \"copper\") (thickness 0.035))\n"
@@ -466,7 +467,7 @@ fn the_stack_lists_the_layers_of_the_table() {
     for (strata, mask) in [
         (
             vec![MASK, TOP, (None, 1.5), BOTTOM],
-            "(layer \"F.Mask\" (thickness 0.01))",
+            "(layer \"F.Mask\" (type \"Top Solder Mask\") (thickness 0.01))",
         ),
         // A mask without a sheet has a line without a thickness, and a note.
         (

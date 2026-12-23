@@ -299,6 +299,8 @@ fn strata(layers: &[Layer], ids: &[u8], isolate: Option<&[f64]>) -> Vec<Stratum>
         dielectric_constant: None,
         loss_tangent: None,
         finish: None,
+        color: None,
+        locked: false,
     };
     let mut strata = Vec::new();
     for (i, (id, layer)) in ids.iter().zip(layers).enumerate() {

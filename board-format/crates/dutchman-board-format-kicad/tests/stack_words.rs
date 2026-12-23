@@ -81,8 +81,12 @@ fn each_word_is_written_where_kicad_saves_it() {
         assert!(text.contains(line), "{line}: {text}");
         assert!(saved.contains(line), "{line}");
     }
-    assert!(text.contains("(layer \"F.Mask\" (color \"#33CC99CC\") (thickness 0.01))"));
-    assert!(text.contains("(layer \"B.Mask\" (color \"Matte Black\") (thickness 0.01))"));
+    assert!(text.contains(
+        "(layer \"F.Mask\" (type \"Top Solder Mask\") (color \"#33CC99CC\") (thickness 0.01))"
+    ));
+    assert!(text.contains(
+        "(layer \"B.Mask\" (type \"Bottom Solder Mask\") (color \"Matte Black\") (thickness 0.01))"
+    ));
     assert!(text.contains("(layer \"dielectric 1\" (type \"core\") (thickness 1.51))"));
     assert!(saved.contains("(type \"core\")"));
     assert!(notes.is_empty(), "{notes:?}");

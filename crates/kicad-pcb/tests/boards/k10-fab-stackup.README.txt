@@ -1,0 +1,32 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+A four-layer board with a full stack-up, written by a script of ours and saved again by KiCad 10.0.9
+(kicad-cli pcb upgrade --force, file version 20260206). We then named the net of each track.
+
+- Outline: 30 x 20 mm, corners (100, 100) and (130, 120), KiCad Y down.
+- Board thickness: 1.5894 mm.
+- One 10 x 0.25 mm track on each copper layer, x 105..115: F.Cu at y 105 (net N1), B.Cu, In1.Cu,
+  and In2.Cu (nets N2 to N4).
+
+Stack, top to bottom (mm, then material, dielectric constant, loss tangent):
+
+- F.SilkS: White, material Epoxy
+- F.Mask: Blue, 0.012, LPI, 3.8, 0.025
+- F.Cu: 0.035
+- dielectric 1, prepreg, two sheets:
+  - FR4 natural, 0.11, 2116, 4.29, 0.015
+  - Polyimide, 0.09 locked, 1080, 3.91, 0.018
+- In1.Cu: 0.0152
+- dielectric 2, core: #1A2B3CFF, 1.065 locked, FR408, 3.66, 0.0127
+- In2.Cu: 0.0152
+- dielectric 3, prepreg: 0.2, 2116, 4.29, 0.015
+- B.Cu: 0.035
+- B.Mask: Red, 0.012, LPI, 3.8, 0.025
+- B.SilkS: Yellow, material Liquid Photo
+
+Finish ENIG; dielectric_constraints yes; edge_connector bevelled; edge_plating yes. The script also
+stated castellated_pads yes, which KiCad 10.0.9 left out when it saved the file.
+
+The Gerber job file that KiCad 10.0.9 exports from it says: BoardThickness 1.5894, Finish ENIG,
+ImpedanceControlled true, EdgePlating true, EdgeConnector true, EdgeConnectorBevelled true, and
+lists each sheet with the values above.

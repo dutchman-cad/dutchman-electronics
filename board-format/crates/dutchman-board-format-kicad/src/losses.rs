@@ -6,7 +6,7 @@
 use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, Side, Stratum,
+    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, Side, Stackup, Stratum,
     Transform3,
 };
 use serde_json::Value;
@@ -334,6 +334,16 @@ fn layers(
         if own_name {
             if let Some(stated) = value.get_mut("attributes").and_then(Value::as_object_mut) {
                 stated.remove("shown_name");
+            }
+        }
+        let written_material = layer.kind == LayerKind::Silkscreen
+            && layer
+                .attributes
+                .get("material")
+                .is_some_and(|m| output.contains(&format!("(material {})", quoted(m))));
+        if written_material {
+            if let Some(stated) = value.get_mut("attributes").and_then(Value::as_object_mut) {
+                stated.remove("material");
             }
         }
         rest(
@@ -694,8 +704,13 @@ pub(super) fn sheet(
             "KiCad names the sheets of the layer stack itself, so this sheet's own name is gone",
         );
     }
+    // The color of a dielectric and the lock are written with the thickness.
+    let mut said = stratum.clone();
+    if dielectric && said.attributes.get("color").is_some_and(|c| !c.is_empty()) {
+        said.attributes.remove("color");
+    }
     rest(
-        serde_json::to_value(stratum),
+        serde_json::to_value(said),
         &[
             "id",
             "name",
@@ -708,6 +723,7 @@ pub(super) fn sheet(
             "dielectric_constant",
             "loss_tangent",
             "finish",
+            "locked",
         ],
         &field,
         "sheet of the stack",
@@ -802,6 +818,76 @@ pub(super) fn write_finish(output: &mut String, finish: &str) {
     }
 }
 
+/// Adds what the stack asks of the board maker after its copper finish.
+pub(super) fn write_marks(board: &Board, output: &mut String, notes: &mut Vec<Note>, path: &str) {
+    let Some(stack) = &board.stackup else {
+        return;
+    };
+    let mut marks = String::new();
+    if let Some(asked) = stack.impedance_controlled {
+        let word = if asked { "yes" } else { "no" };
+        marks.push_str(&format!("\n(dielectric_constraints {word})"));
+    }
+    let bevelled = stack.bevelled_edge_connector == Some(true);
+    if stack.edge_connector == Some(true) {
+        let word = if bevelled { "bevelled" } else { "yes" };
+        marks.push_str(&format!("\n(edge_connector {word})"));
+    }
+    if stack.castellated_pads == Some(true) {
+        marks.push_str("\n(castellated_pads yes)");
+    }
+    if stack.edge_plating == Some(true) {
+        marks.push_str("\n(edge_plating yes)");
+    }
+    let Some(start) = output.find(annotations::STACK_START) else {
+        // Without a stack, the note on its sheets names these.
+        return;
+    };
+    if bevelled && stack.edge_connector != Some(true) {
+        lost(
+            notes,
+            format!("{path}/stackup/bevelled_edge_connector"),
+            "KiCad bevels only an edge connector, and this board states none",
+        );
+    }
+    let end = output
+        .get(start..)
+        .and_then(|sheets| sheets.find(annotations::STACK_END));
+    if let Some(end) = end {
+        output.insert_str(start.saturating_add(end), &marks);
+    }
+}
+
+/// What the stack says that only a written stack holds, each in words.
+fn said(stack: &Stackup) -> Vec<&'static str> {
+    let any = |says: fn(&Stratum) -> bool| stack.strata.iter().any(says);
+    let asked = |mark: Option<bool>| mark == Some(true);
+    [
+        (any(|s| s.thickness.is_some()), "thicknesses"),
+        (any(|s| s.material.is_some()), "materials"),
+        (
+            any(|s| s.dielectric_type.is_some()),
+            "core or prepreg kinds",
+        ),
+        (
+            any(|s| s.dielectric_constant.is_some()),
+            "dielectric constants",
+        ),
+        (any(|s| s.loss_tangent.is_some()), "loss tangents"),
+        (any(|s| s.attributes.contains_key("color")), "colors"),
+        (any(|s| s.locked == Some(true)), "thickness locks"),
+        (any(|s| s.copper_weight_oz.is_some()), "copper weights"),
+        (any(|s| s.finish.is_some()), "copper finish"),
+        (asked(stack.impedance_controlled), "impedance control"),
+        (asked(stack.edge_connector), "edge connector"),
+        (asked(stack.castellated_pads), "castellated pads"),
+        (asked(stack.edge_plating), "edge plating"),
+    ]
+    .into_iter()
+    .filter_map(|(said, word)| said.then_some(word))
+    .collect()
+}
+
 /// Notes that the sheets of the stack, with all they say, are not written.
 pub(super) fn no_stack(
     board: &Board,
@@ -812,9 +898,17 @@ pub(super) fn no_stack(
     let Some(stack) = &board.stackup else {
         return;
     };
-    if stack.strata.is_empty() {
+    let said = said(stack);
+    // Copper layers in order, with nothing said of them, are all in the layer table.
+    if said.is_empty() && (stack.strata.is_empty() || !copper.is_empty()) {
         return;
     }
+    let what = match said.split_last() {
+        None => String::new(),
+        Some((last, [])) => format!(", with their {last},"),
+        Some((last, [first])) => format!(", with their {first} and {last},"),
+        Some((last, rest)) => format!(", with their {}, and {last},", rest.join(", ")),
+    };
     let why = if copper.is_empty() {
         "we cannot build a KiCad layer list for this number or order of copper layers"
     } else if stack.strata.iter().any(|s| s.thickness.is_none()) {
@@ -825,6 +919,6 @@ pub(super) fn no_stack(
     lost(
         notes,
         format!("{path}/stackup"),
-        format!("The sheets of the stack are not written: {why}"),
+        format!("The sheets of the stack{what} are not written: {why}"),
     );
 }

@@ -1641,35 +1641,33 @@ fn build(
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
     classes::differential_pairs(board, &mut out, &doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
-    let look_kept = stackup::colors(board, &mut out);
-    for (field, present, message) in [
-        (
-            "stack",
-            board.stack.is_some(),
-            "The exact heights of the copper, solder mask, and parts in the layer stack are \
-             missing from the new file. Tell the board maker if it matters.",
-        ),
-        (
-            "free_models",
-            !options.make_bodies && !board.free_models.is_empty(),
+    let lost_look = stackup::colors(board, &mut out);
+    if !lost_look.is_empty() {
+        dropped(
+            &mut doc,
+            "/appearance",
+            format!(
+                "Some details of how the board looks are missing from the new file: {}. Tell the \
+                 board maker what you want.",
+                b::english_list(&lost_look, b::Conjunction::And)
+            ),
+        );
+    }
+    if !options.make_bodies && !board.free_models.is_empty() {
+        dropped(
+            &mut doc,
+            "/free_models",
             "3D models that belong to no part are missing from the new file. The copper is not \
              affected.",
-        ),
-        (
-            "appearance",
-            !look_kept,
-            "Some colors or other details of how the board looks are missing from the new \
-             file. Tell the board maker what you want.",
-        ),
-    ] {
-        if present {
-            dropped(&mut doc, &format!("/{field}"), message);
-        }
+        );
     }
     masks.finish(&mut doc);
     pastes.finish(&mut doc);
     for note in notes.iter().chain(&board.pour_notes) {
         if options.keep_links && models::kept_link_answers(&note.message) {
+            continue;
+        }
+        if stackup::kept_field_answers(&note.message) {
             continue;
         }
         let code = match note.severity {

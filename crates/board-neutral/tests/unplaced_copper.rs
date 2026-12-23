@@ -176,6 +176,8 @@ fn a_stack_that_lists_a_layer_twice_copies_no_copper() {
         dielectric_constant: None,
         loss_tangent: None,
         finish: None,
+        color: None,
+        locked: false,
     };
     board.strata = vec![
         sheet(StratumKind::Copper, 0.035, Some(0)),

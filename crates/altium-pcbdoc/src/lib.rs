@@ -611,6 +611,7 @@ impl Altium {
                 pours: pours.pours,
                 pour_notes: pours.notes,
                 shown_names: Default::default(),
+                fabrication: Default::default(),
                 outline_width: None,
                 outline_segment_widths: Vec::new(),
                 ..Board::default()
