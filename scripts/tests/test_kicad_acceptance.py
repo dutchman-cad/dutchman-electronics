@@ -619,8 +619,18 @@ class CompareTests(unittest.TestCase):
     def test_copper_that_a_note_explains_is_not_right(self):
         path = '/boards/b/copper_regions/r'
         for paths in [(path,), (f'{path}/regions/0',)]:
-            self.assertEqual(self.copper(self.HALF, paths=paths)['text'],
+            data = {**board(), 'copper_regions': self.COPPER}
+            found = check.filled_copper(check.parse_board(f'(kicad_pcb {self.HALF})'))
+
+            def judged(code, shapes=found):
+                said = check.Losses([{'code': code, 'paths': list(paths)}])
+                return check.compare_zones('b', data, [], shapes, said).result()['text']
+
+            self.assertEqual(judged('target.feature_dropped'),
                              'noted: copper r on F.Cu at (30, 20) is missing')
+            # A note that says how copper is written explains none that is not there.
+            self.assertEqual(judged('target.intent_flattened'),
+                             'wrong: copper r on F.Cu at (30, 20) is missing')
         # The note on a bridge says that no copper is lost.
         self.assertEqual(self.copper(self.HALF, paths=(f'{path}/regions/0/holes',))['result'],
                          'wrong')

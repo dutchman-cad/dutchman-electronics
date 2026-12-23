@@ -1591,6 +1591,7 @@ class Losses:
     OWN_FIELDS = frozenset(('anchor', 'ends', 'fitted', 'knockout', 'layer', 'net', 'number',
                             'owner', 'position', 'rotation', 'side', 'size', 'text', 'thickness',
                             'value', 'via_type', 'width'))
+    LEFT_OUT = frozenset(('source.unsupported_dropped', 'target.feature_dropped'))
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
     def __init__(self, notes):
@@ -1604,6 +1605,22 @@ class Losses:
         self.pieces = {path for note in notes if IN_PIECES in note.get('message', '')
                        for path in note['paths']}
         self.bounds = chorded(notes)
+        # The notes that say something is left out: only they explain a thing that is not there.
+        self.left_out = {path for note in notes if note.get('code') in self.LEFT_OUT
+                         for path in note['paths']}
+
+    def cover_gone(self, path):
+        """Whether a note says that the thing at `path` is left out."""
+        parts = path.split('/')
+        return any('/'.join(parts[:n]) in self.left_out for n in range(5, len(parts) + 1))
+
+    def cover_shape(self, path):
+        """Whether a note explains another shape of the copper at `path`: one that says it is
+        left out, or one at the piece itself or below. A note on a whole zone or area says how
+        it is written, not that its copper may differ."""
+        parts = path.split('/')
+        return self.cover_gone(path) or any(
+            '/'.join(parts[:n]) in self.paths for n in range(6, len(parts) + 1))
 
     def cover(self, path):
         parts = path.split('/')
@@ -1628,6 +1645,10 @@ class Cell:
 
     def differ(self, losses, path, text):
         (self.noted if losses.cover(path) else self.wrong).append(text)
+
+    def gone(self, losses, path, text):
+        """`differ` for a thing that is not in the file at all."""
+        (self.noted if losses.cover_gone(path) else self.wrong).append(text)
 
     def result(self):
         if self.wrong:
@@ -2918,7 +2939,7 @@ def compare_copper(cell, board_id, board, shapes, losses):
                     and outline_difference(wanted, shape['outline']) is None for shape in matched):
                 continue
             if not options:
-                cell.differ(losses, f'{path}/{i}', f'{label} at {where(*box[:2])} is missing')
+                cell.gone(losses, f'{path}/{i}', f'{label} at {where(*box[:2])} is missing')
                 continue
             other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
             remaining = [other for other in remaining if other is not shape]
@@ -2930,7 +2951,8 @@ def compare_copper(cell, board_id, board, shapes, losses):
                 cell.differ(losses, net_path, f'{label}: net {shape["net"] or "none"}, '
                                                    f'expected {net or "none"}')
             if difference:
-                cell.differ(losses, f'{path}/{i}', f'{label}: {difference}')
+                items = cell.noted if losses.cover_shape(f'{path}/{i}') else cell.wrong
+                items.append(f'{label}: {difference}')
     # Last, so that another area inside a hole of a large one has its own shape already.
     for label, layer, net, path, wanted, bound in cut_up:
         remaining = take_pieces(cell, label, layer, net, path, wanted, bound, remaining, losses)
@@ -2954,7 +2976,7 @@ def take_pieces(cell, label, layer, net, path, wanted, bound, shapes, losses):
             piece = point is None or inside(wanted, point)
         (taken if piece else others).append(shape)
     if not taken:
-        cell.differ(losses, path, f'{label} at {where(left, bottom)} is missing')
+        cell.gone(losses, path, f'{label} at {where(left, bottom)} is missing')
         return others
     limit = AREA_TOLERANCE + (GRID + bound) * wanted.length
     outlines = [shape['outline'] for shape in taken]
