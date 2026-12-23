@@ -14,9 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
-    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadPaste, PadShape, Placement,
-    Point, ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont,
-    Variant, VariantValue, VerticalAnchor, KICAD_LINE_PITCH,
+    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadPaste, PadShape, PadZone,
+    Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment, Severity, Side,
+    StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor, ZoneSettings,
+    KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
@@ -24,6 +25,7 @@ use crate::outline;
 use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
+use crate::zones;
 
 pub(crate) mod layer_list;
 
@@ -87,7 +89,9 @@ impl Tally {
 
 /// Count editor and electrical data separately from the geometry it accompanies.
 fn audit_metadata(node: &Node, tally: &mut Tally) {
-    if node.has_flag("locked") || node.child("locked").is_some() {
+    // A copper zone's lock is read with the zone.
+    let zone = node.head() == Some("zone") && node.child("keepout").is_none();
+    if !zone && (node.has_flag("locked") || node.child("locked").is_some()) {
         tally.add(
             Severity::Info,
             "locked flag(s) (editor state is not retained)",
@@ -102,28 +106,6 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
         }
     }
     match node.head() {
-        // A zone's outline and fill settings tell how KiCad made the fill; we read the saved
-        // fill itself, so the settings have no place in the model.
-        Some("zone") => {
-            for item in node.args() {
-                if let Some(
-                    h @ ("connect_pads"
-                    | "min_thickness"
-                    | "priority"
-                    | "hatch"
-                    | "fill"
-                    | "filled_areas_thickness"
-                    | "placement"
-                    | "polygon"),
-                ) = item.head()
-                {
-                    tally.field(
-                        "zone setting(s) (how KiCad made the fill; the saved fill is read)",
-                        h.to_string(),
-                    );
-                }
-            }
-        }
         // Per-via protection is read; the board's own defaults are not.
         Some("setup") => {
             for item in node.args() {
@@ -149,8 +131,14 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
         }
         _ => {}
     }
+    // Where the zone settings of pads, footprints, and zones are, which are read.
+    let head = node.head();
     for item in node.args() {
         match item.head() {
+            Some("clearance" | "zone_connect")
+                if matches!(head, Some("pad" | "footprint" | "module" | "connect_pads")) => {}
+            Some("thermal_bridge_angle" | "thermal_gap")
+                if matches!(head, Some("pad" | "fill")) => {}
             Some(
                 "thermal_bridge_angle"
                 | "pinfunction"
@@ -334,6 +322,16 @@ struct Reader {
     /// [`Board::hole_paste`]).
     pad_paste: std::collections::BTreeMap<usize, PadPaste>,
     hole_paste: std::collections::BTreeMap<usize, [Option<PadPaste>; 2]>,
+    /// The zones kept whole, and their settings by index into `pours`.
+    pours: Vec<Pour>,
+    pour_settings: BTreeMap<usize, PourSettings>,
+    /// What the footprint being read says about zones, and each pad's own or inherited
+    /// settings by index into `copper`.
+    footprint_zone: PadZone,
+    pad_zones: BTreeMap<usize, PadZone>,
+    /// Zones that could not be kept whole, by why, and the kept zones of footprints.
+    zones_left: zones::Left,
+    footprint_pours: usize,
 }
 
 /// The solder paste margin, in mm, and margin ratio that a pad, a footprint, or the board's setup
@@ -2073,6 +2071,7 @@ impl Reader {
         }
         let net = self.stated_net(n, true);
         let mut filled = 0usize;
+        let first = self.copper.len();
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
                 .child("layer")
@@ -2136,6 +2135,58 @@ impl Reader {
                 Severity::Dropped,
                 "zone(s) with no filled copper in the file (fill them in KiCad and save)",
             );
+        }
+        self.pour(n, net, first..self.copper.len());
+    }
+
+    /// Keeps a copper zone as a pour with its settings. `copper` holds its saved fill.
+    fn pour(&mut self, n: &Node, net: Option<String>, copper: std::ops::Range<usize>) {
+        let mut layers = BTreeSet::new();
+        let names = ["layer", "layers"]
+            .iter()
+            .filter_map(|key| n.child(key))
+            .flat_map(|l| l.args().iter().filter_map(Node::text));
+        for name in names {
+            let named = |l: &Layer| {
+                l.kind == LayerKind::Copper
+                    && l.name != ALL_COPPER
+                    && match name {
+                        ALL_COPPER => true,
+                        "F&B.Cu" => matches!(l.name.as_str(), "F.Cu" | "B.Cu"),
+                        other => l.name == other,
+                    }
+            };
+            layers.extend(
+                self.layers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| named(l))
+                    .map(|(i, _)| i),
+            );
+        }
+        // A zone on silk or mask is no pour of copper; its fill has a note of its own.
+        if layers.is_empty() {
+            return;
+        }
+        match zones::settings(n) {
+            Ok(found) => {
+                self.pour_settings.insert(self.pours.len(), found.more);
+                self.pours.push(Pour {
+                    outline: found.outline,
+                    layers,
+                    net,
+                    fill: PourFill::Solid,
+                    copper: copper.collect(),
+                    clearance: Some(found.clearance),
+                    thermal: Some(found.thermal),
+                    min_width: Some(found.min_width),
+                    islands: Some(found.islands),
+                });
+            }
+            Err(why) => {
+                let count = self.zones_left.entry(why).or_default();
+                *count = count.saturating_add(1);
+            }
         }
     }
 
@@ -2205,6 +2256,7 @@ impl Reader {
             "solder_paste_margin",
             &["solder_paste_margin_ratio", "solder_paste_ratio"],
         );
+        self.footprint_zone = zones::pad_zone(fp);
         if holds_pads_of_no_part(fp) {
             // The footprint is there only to hold its pads, so they have no part.
             self.fields.pop();
@@ -2249,7 +2301,13 @@ impl Reader {
                     Severity::Dropped,
                     "footprint zone(s) omitted to match KiCad STEP export",
                 ),
-                "zone" => self.zone(item),
+                "zone" => {
+                    let before = self.pours.len();
+                    self.zone(item);
+                    if self.pours.len() > before {
+                        self.footprint_pours = self.footprint_pours.saturating_add(1);
+                    }
+                }
                 "at"
                 | "layer"
                 | "model"
@@ -2967,6 +3025,7 @@ impl Reader {
                 // A polygon pad has no turn of its own: its hole's turn is the pad's plus the
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
+                self.record_zone(pad);
                 self.copper.push(CopperItem::PolygonPad {
                     number: number.clone(),
                     net: net.clone(),
@@ -2983,6 +3042,7 @@ impl Reader {
                 });
                 continue;
             }
+            self.record_zone(pad);
             self.copper.push(CopperItem::Pad {
                 number: number.clone(),
                 net: net.clone(),
@@ -3119,6 +3179,14 @@ impl Reader {
         faces.map(|named| (named, stated))
     }
 
+    /// What the next pad item says about the zones around it.
+    fn record_zone(&mut self, pad: &Node) {
+        let zone = zones::inherited(zones::pad_zone(pad), self.footprint_zone);
+        if zone != PadZone::default() {
+            self.pad_zones.insert(self.copper.len(), zone);
+        }
+    }
+
     /// Keeps the paste of the copper item that comes next, on `layer`. A pad with a hole may have
     /// paste on each side it names; one without has it on the side of its copper, or none.
     fn record_paste(&mut self, layer: usize, drilled: bool, faces: [(bool, Option<PadPaste>); 2]) {
@@ -3167,6 +3235,10 @@ fn rekey<T>(map: &mut BTreeMap<usize, T>, moved: &[(usize, usize)]) -> usize {
         }
     }
     old.len()
+}
+
+fn pour_note(severity: Severity, message: String) -> Note {
+    Note { severity, message }
 }
 
 /// A plain pad shape `w` by `h` as a contour in the pad's frame.
@@ -3650,6 +3722,12 @@ pub fn read(
         .filter(|c| *c >= 0.0)
         .or(Some(0.0));
     let mut r = Reader {
+        pours: Vec::new(),
+        pour_settings: BTreeMap::new(),
+        footprint_zone: PadZone::default(),
+        pad_zones: BTreeMap::new(),
+        zones_left: zones::Left::new(),
+        footprint_pours: 0,
         step,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
@@ -3872,6 +3950,7 @@ pub fn read(
         // Only tracks, arcs, and regions leave the copper here, so no pad's paste is lost.
         rekey(&mut r.pad_paste, &kept);
         rekey(&mut r.hole_paste, &kept);
+        rekey(&mut r.pad_zones, &kept);
     }
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
@@ -3883,6 +3962,7 @@ pub fn read(
             &r.layers,
             &mut mapping_notes,
         )?;
+        rekey(&mut r.pad_zones, &kept);
         let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
         for _ in 0..lost {
             r.tally.add(
@@ -3890,6 +3970,49 @@ pub fn read(
                 "pad(s) that the layer mapping changes: their solder paste was omitted",
             );
         }
+    }
+    // A layer mapping moves copper, so a zone's settings would no longer say what its fill is.
+    let mut pour_notes = Vec::new();
+    if !mapping.0.is_empty() && !r.pours.is_empty() {
+        pour_notes.push(pour_note(
+            Severity::Dropped,
+            format!(
+                "{} zone(s): with a layer mapping the outline and settings are omitted; the \
+                 saved copper is kept",
+                r.pours.len()
+            ),
+        ));
+        r.pours.clear();
+        r.pour_settings.clear();
+    }
+    for (why, count) in &r.zones_left {
+        pour_notes.push(pour_note(
+            Severity::Dropped,
+            format!(
+                "{count} zone(s) {why}: the outline and settings are omitted; the saved copper \
+                 is kept, and KiCad has no zone there to fill again"
+            ),
+        ));
+    }
+    let unfilled = r.pours.iter().filter(|p| p.copper.is_empty()).count();
+    if unfilled > 0 {
+        pour_notes.push(pour_note(
+            Severity::Info,
+            format!(
+                "{unfilled} zone(s) saved without a fill are written without one; fill them in \
+                 the program that opens the result"
+            ),
+        ));
+    }
+    if r.footprint_pours > 0 && !r.pours.is_empty() {
+        pour_notes.push(pour_note(
+            Severity::Info,
+            format!(
+                "{} zone(s) of footprints are written as zones of the board; moving a footprint \
+                 does not move them",
+                r.footprint_pours
+            ),
+        ));
     }
     // Every layer of the table is already in `r.layers`; it gets its counts, purpose and pair.
     layer_list::complete(&mut r.layers, root);
@@ -3953,8 +4076,12 @@ pub fn read(
             strata,
             pad_paste: r.pad_paste,
             hole_paste: r.hole_paste,
-            pours: Vec::new(),
-            pour_notes: Vec::new(),
+            pours: r.pours,
+            pour_notes,
+            zone_settings: ZoneSettings {
+                pours: r.pour_settings,
+                pads: r.pad_zones,
+            },
             shown_names,
             outline_width,
         },

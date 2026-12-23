@@ -1221,6 +1221,7 @@ pub struct Pour {
     pub net: Option<String>,
     pub fill: PourFill,
     /// The saved fill, as indexes into [`Board::copper`]. Each is a [`CopperItem::Region`].
+    /// Empty for a pour of [`ZoneSettings`] that was saved without one.
     pub copper: Vec<usize>,
     /// The distance a rule of the board keeps between this pour and other nets, in mm; `None`
     /// when the reader cannot tell which rule holds for the pour.
@@ -1232,6 +1233,56 @@ pub struct Pour {
     /// What filling does with copper that reaches nothing of the pour's net; `None` when the
     /// reader does not know it.
     pub islands: Option<PourIslands>,
+}
+
+/// The zone settings a source states beyond what [`Pour`] holds. A pour listed here came with
+/// all the settings a refill follows, so a writer may write it as a zone to fill again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZoneSettings {
+    /// By index into [`Board::pours`].
+    pub pours: std::collections::BTreeMap<usize, PourSettings>,
+    /// Pads with zone settings of their own, by index into [`Board::copper`].
+    pub pads: std::collections::BTreeMap<usize, PadZone>,
+}
+
+/// More of one pour's settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PourSettings {
+    pub name: Option<String>,
+    pub locked: bool,
+    /// Where two pours overlap, the higher number is filled first.
+    pub priority: i32,
+    /// The holes of the designed outline.
+    pub holes: Vec<Contour>,
+    /// The gap and spoke width of thermal reliefs, also of a pour that does not relieve pads
+    /// itself: a pad may ask for a relief.
+    pub thermal_gap: Option<f64>,
+    pub spoke_width: Option<f64>,
+    /// The grid of a hatched pour: line width, open gap, and angle in degrees. `None` is solid.
+    pub hatch: Option<[f64; 3]>,
+    /// Settings that only the source's own program knows, by its name for each.
+    pub own: std::collections::BTreeMap<String, String>,
+}
+
+/// What a pad says about the pours around it. `None` leaves it to the pour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PadZone {
+    pub clearance: Option<f64>,
+    pub connection: Option<PadConnection>,
+    pub thermal_gap: Option<f64>,
+    pub spoke_width: Option<f64>,
+    /// Degrees.
+    pub spoke_angle: Option<f64>,
+}
+
+/// How a pad asks a pour to join it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadConnection {
+    Isolated,
+    Relief,
+    Solid,
+    /// A relief on a pad with a plated hole, and solid on another pad.
+    ReliefThroughHoles,
 }
 
 /// What filling a pour does with a piece of copper that reaches nothing of the pour's net.
@@ -1260,6 +1311,8 @@ pub enum PourThermal {
         spoke_width: f64,
         spoke_count: u32,
     },
+    /// Spokes across a gap, where the source states no number of spokes.
+    Spokes { gap: f64, spoke_width: f64 },
     /// The pour runs into the pad.
     Solid,
     /// The pour does not join the pad.
@@ -1403,6 +1456,9 @@ pub struct Board {
     /// these, so they are not among the notes of the read. They are not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub pour_notes: Vec<Note>,
+    /// Zone settings beyond `pours`, of pours and of pads. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub zone_settings: ZoneSettings,
     /// The names the source shows for layers, by the layer's own name, when they differ: KiCad's
     /// user names of copper layers. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]

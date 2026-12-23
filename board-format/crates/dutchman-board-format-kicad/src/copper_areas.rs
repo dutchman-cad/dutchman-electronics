@@ -31,6 +31,9 @@ const MOST_ORDER_WORK: u64 = 40_000_000;
 /// The boundary hatch KiCad draws on screen. It is a display choice, not a design value.
 const DISPLAY_HATCH: &str = "(hatch edge 0.5)";
 
+/// The attribute that marks a zone with all the settings of a KiCad zone.
+const KICAD_ZONE: &str = "kicad.zone";
+
 const OUTSIDE: &str = "Outside the KiCad board writer envelope";
 const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
 
@@ -297,7 +300,24 @@ impl Writer<'_> {
     }
 
     fn zone(&mut self, path: &str, zone: &Zone) -> Result<(), Refusal> {
-        let Some(found) = merged::union(&zone.boundary, Arcs::Chords, &mut self.meter)? else {
+        let kicad = has_kicad_settings(zone);
+        // A KiCad zone states each hole of its outline as a polygon of its own.
+        let apart = match zone.boundary.as_slice() {
+            [region] if kicad && region.fill_rule.is_none() && !region.holes.is_empty() => {
+                outline_and_holes(region, &mut self.meter)?
+            }
+            _ => None,
+        };
+        let (found, holes, chords) = match apart {
+            Some((found, holes, chords)) => (Some(found), holes, chords),
+            None => (
+                merged::union(&zone.boundary, Arcs::Chords, &mut self.meter)?,
+                Vec::new(),
+                None,
+            ),
+        };
+        self.chorded(&format!("{path}/boundary/0/holes"), chords);
+        let Some(found) = found else {
             self.dropped(
                 path,
                 "A zone is written with boundary regions of lines and circular arcs, and not too much to join",
@@ -328,7 +348,7 @@ impl Writer<'_> {
         }
         for (i, region) in zone.boundary.iter().enumerate() {
             self.check()?;
-            if !region.holes.is_empty() {
+            if !region.holes.is_empty() && holes.is_empty() {
                 self.flattened(&format!("{path}/boundary/{i}/holes"), BRIDGED);
             }
         }
@@ -365,6 +385,19 @@ impl Writer<'_> {
             return self.fill_as_copper(path, zone, &BTreeMap::new());
         }
         let settings = self.zone_settings(path, zone);
+        let display = display_hatch(zone);
+        let (locked, named) = match (kicad, zone.locked, &zone.name) {
+            (false, _, _) => (String::new(), String::new()),
+            (true, locked, name) => (
+                match locked {
+                    Some(true) => " (locked yes)".to_string(),
+                    _ => String::new(),
+                },
+                name.as_ref()
+                    .map(|name| format!(" (name {})", quoted(name)))
+                    .unwrap_or_default(),
+            ),
+        };
         let fills = self.current_fill(path, zone)?;
         self.fill_as_copper(path, zone, &fills)?;
         let written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
@@ -390,9 +423,13 @@ impl Writer<'_> {
             }
             for (piece, outline) in boundary.rings.iter().enumerate() {
                 self.output.push_str(&format!(
-                    "(zone{net} (layer {name}) {DISPLAY_HATCH}{settings}\n(polygon {})\n",
+                    "(zone{net}{locked} (layer {name}){named} {display}{settings}\n(polygon {})\n",
                     points(&outline.corners)
                 ));
+                for hole in &holes {
+                    self.output
+                        .push_str(&format!("(polygon {})\n", points(hole)));
+                }
                 for (ring, _) in saved
                     .iter()
                     .zip(&owners)
@@ -407,13 +444,19 @@ impl Writer<'_> {
                 self.check()?;
             }
         }
-        self.metadata(
-            path,
-            &zone.name,
-            &zone.attributes,
-            &zone.source_ref,
-            zone.locked,
-        );
+        if kicad {
+            let mut attributes = zone.attributes.clone();
+            attributes.retain(|key, value| !written_attribute(key, value));
+            self.metadata(path, &None, &attributes, &zone.source_ref, None);
+        } else {
+            self.metadata(
+                path,
+                &zone.name,
+                &zone.attributes,
+                &zone.source_ref,
+                zone.locked,
+            );
+        }
         self.placed.push(Placed {
             path: path.to_string(),
             layers: written,
@@ -526,6 +569,14 @@ impl Writer<'_> {
             Some(priority @ 1..) => out.push_str(&format!(" (priority {priority})")),
             Some(_) => self.dropped(&format!("{path}/priority"), OUTSIDE),
         }
+        let kicad = has_kicad_settings(zone);
+        let own = |key: &str| {
+            let value = zone.attributes.get(key)?;
+            (kicad && written_attribute(key, value)).then_some(value.as_str())
+        };
+        if let Some(kind) = own("kicad.teardrop") {
+            out.push_str(&format!(" (attr (teardrop (type {kind})))"));
+        }
         // A solid connection and no connection are forms of their own; no word means relief.
         let connect = match zone.thermal.as_ref().map(|t| t.mode) {
             Some(ThermalMode::Solid) => " yes",
@@ -547,14 +598,40 @@ impl Writer<'_> {
             Some(width) => out.push_str(&format!(" (min_thickness {width})")),
             None => self.dropped(&format!("{path}/min_width"), UNKNOWN),
         }
-        out.push_str(" (fill yes");
+        // KiCad saves a zone that was never filled without the word.
+        out.push_str(if kicad && zone.fill.is_none() {
+            " (fill"
+        } else {
+            " (fill yes"
+        });
         let hatch = self.hatch(path, zone);
         if hatch.is_some() {
             out.push_str(" (mode hatch)");
         }
-        self.thermal(&format!("{path}/thermal"), zone.thermal.as_ref(), &mut out);
+        self.thermal(
+            &format!("{path}/thermal"),
+            zone.thermal.as_ref(),
+            kicad,
+            &mut out,
+        );
+        if let Some(kind) = own("kicad.smoothing") {
+            out.push_str(&format!(" (smoothing {kind})"));
+        }
+        if let Some(radius) = own("kicad.radius") {
+            out.push_str(&format!(" (radius {radius})"));
+        }
         self.islands(&format!("{path}/island_removal"), zone, &mut out);
-        out.push_str(&hatch.unwrap_or_default());
+        if let Some(hatch) = hatch {
+            out.push_str(&hatch);
+            for (key, token) in [
+                ("kicad.hatch_border_algorithm", "hatch_border_algorithm"),
+                ("kicad.hatch_min_hole_area", "hatch_min_hole_area"),
+            ] {
+                if let Some(value) = own(key) {
+                    out.push_str(&format!(" ({token} {value})"));
+                }
+            }
+        }
         out.push(')');
         if zone.tie.is_some() {
             self.dropped(&format!("{path}/tie"), OUTSIDE);
@@ -624,16 +701,27 @@ impl Writer<'_> {
         tokens
     }
 
-    fn thermal(&mut self, path: &str, thermal: Option<&Thermal>, out: &mut String) {
+    fn thermal(&mut self, path: &str, thermal: Option<&Thermal>, kicad: bool, out: &mut String) {
         let Some(thermal) = thermal else {
             self.dropped(path, UNKNOWN);
             return;
         };
         if matches!(thermal.mode, ThermalMode::Solid | ThermalMode::None) {
-            // Written with the pad connection; only relief has a gap and spokes.
+            // Written with the pad connection. A KiCad zone keeps its gap and spoke width for
+            // the pads that ask for a relief themselves; another source's have no use.
+            if kicad {
+                for (token, value) in [
+                    ("thermal_gap", thermal.gap),
+                    ("thermal_bridge_width", thermal.spoke_width),
+                ] {
+                    if let Some(value) = value {
+                        out.push_str(&format!(" ({token} {value})"));
+                    }
+                }
+            }
             for (key, present) in [
-                ("gap", thermal.gap.is_some()),
-                ("spoke_width", thermal.spoke_width.is_some()),
+                ("gap", thermal.gap.is_some() && !kicad),
+                ("spoke_width", thermal.spoke_width.is_some() && !kicad),
                 ("spoke_count", thermal.spoke_count.is_some()),
                 ("spoke_angle", thermal.spoke_angle.is_some()),
             ] {
@@ -828,6 +916,65 @@ impl Writer<'_> {
         );
         Ok(())
     }
+}
+
+/// Whether the zone came with all the settings of a KiCad zone.
+pub(super) fn has_kicad_settings(zone: &Zone) -> bool {
+    zone.attributes.contains_key(KICAD_ZONE)
+}
+
+/// Whether an attribute of a KiCad zone is one we write back. The values come from the document,
+/// so only the words and numbers KiCad saves pass.
+fn written_attribute(key: &str, value: &str) -> bool {
+    let number = |v: &str| v.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0);
+    match key {
+        KICAD_ZONE => true,
+        "kicad.teardrop" => value == "padvia",
+        "kicad.smoothing" => matches!(value, "fillet" | "chamfer"),
+        "kicad.radius" | "kicad.hatch_min_hole_area" => number(value),
+        "kicad.hatch_border_algorithm" => value == "hatch_thickness",
+        "kicad.hatch_display" => value.strip_prefix("edge ").is_some_and(number),
+        _ => false,
+    }
+}
+
+/// How KiCad draws the outline of the zone on screen.
+fn display_hatch(zone: &Zone) -> String {
+    let own = zone.attributes.get("kicad.hatch_display");
+    match own.filter(|value| written_attribute("kicad.hatch_display", value)) {
+        Some(value) if has_kicad_settings(zone) => format!("(hatch {value})"),
+        _ => DISPLAY_HATCH.to_string(),
+    }
+}
+
+/// An outline, its holes, and how far the chords of the holes lie from their arcs.
+type Apart = (merged::Union, Vec<Vec<Corner>>, Option<f64>);
+
+/// The outline of a region as one ring and each hole as a ring of its own, when each is one.
+fn outline_and_holes(region: &Region, meter: &mut WorkMeter) -> Result<Option<Apart>, Refusal> {
+    let alone = |path: &dutchman_board_model::Path| {
+        [Region {
+            outer: path.clone(),
+            holes: Vec::new(),
+            fill_rule: None,
+        }]
+    };
+    let one = |found: &merged::Union| found.rings.rings.len() == 1 && !found.joined;
+    let Some(outline) = merged::union(&alone(&region.outer), Arcs::Chords, meter)?.filter(one)
+    else {
+        return Ok(None);
+    };
+    let mut holes = Vec::new();
+    let mut chords = None;
+    for hole in &region.holes {
+        let found = merged::union(&alone(hole), Arcs::Chords, meter)?.filter(one);
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        chords = larger(chords, found.rings.deviation());
+        holes.extend(found.rings.rings.into_iter().map(|r| r.corners));
+    }
+    Ok(Some((outline, holes, chords)))
 }
 
 /// Whether the zone has copper that a refill would replace.

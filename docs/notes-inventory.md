@@ -495,3 +495,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/mask.rs:343` | {NOTE} {} solder mask opening(s) are read as drawn ({top} top, {bottom} bottom) |
 | `crates/gerber/src/assemble.rs:908` | Via filling, capping, plugging, and covering are unavailable in the read Gerber layers and drills |
 | `crates/ipc2581/src/lib.rs:822` | Via protection values absent from the export remain unknown |
+| `crates/kicad-pcb/src/reader.rs` | {count} zone(s) saved without a fill are written without one; fill them in  the program that opens the result |
+| `crates/kicad-pcb/src/reader.rs` | {count} zone(s) of footprints are written as zones of the board; moving a footprint  does not move them |

@@ -48,7 +48,7 @@ were accepted without a limit.
 | copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes; shapes drawn on copper (`gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly`, `gr_curve`), with the net their `net` token names (`k10-copper-nets`) |
 | silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts |
 
-Rule areas are read as keepouts, except in a package read, which notes them. Everything else is a note: zones without a saved fill, unsupported dimension styles, text boxes,
+Rule areas are read as keepouts, except in a package read, which notes them. Everything else is a note: zones without a saved fill (a copper zone is still kept, with its settings), unsupported dimension styles, text boxes,
 drawings on layers other than silkscreen, mask, paste, copper, and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
@@ -131,13 +131,17 @@ against every head in our test boards at board, footprint, pad, zone, graphic, a
 - `embedded_fonts` (inside a footprint): whether the editor embeds fonts; the fonts themselves are read from `embedded_files`.
 - `render_cache`: the editor's cached outlines of a text; we draw the text from its font.
 - `net_name` (in a zone): repeats the zone's `net`, which is read.
+- `filled_areas_thickness` (in a zone of an older file): about the saved fill, which we read as it is.
 - `island` (in a zone fill): marks a fill piece with no connection; the piece itself is read.
 - `pcbplotparams`, `zone_defaults`: the plot dialog's settings and the defaults for zones drawn later.
 
-These get an Info note, counted, instead: `locked`, net-tie groups, `clearance`, `zone_connect`,
-`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`,
-`pinfunction`, `pintype`, `die_length`, the settings of a zone (`connect_pads`, `min_thickness`,
-`priority`, `hatch`, `fill`, `filled_areas_thickness`, `placement`, `polygon`), the board's
+We read the settings of a zone (`zones.rs`, `k10-zone-settings`). We also read the `clearance`
+of a pad or footprint and its `zone_connect`, and a pad's `thermal_gap`,
+`thermal_bridge_width`, and `thermal_bridge_angle`.
+
+These get an Info note, counted, instead: `locked` (but on a copper zone it is read), net-tie
+groups, `thermal_width`, the zone settings of one layer of a pad stack, `teardrops`,
+`pinfunction`, `pintype`, `die_length`, the board's
 via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,
 a footprint's `exclude_from_bom`, `exclude_from_pos_files`, and `board_only` marks, and a graphic
 stroke that is not solid (a Warning, drawn solid).

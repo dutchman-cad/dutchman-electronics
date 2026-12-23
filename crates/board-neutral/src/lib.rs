@@ -522,6 +522,7 @@ fn pad(
         );
     }
     masks.pad(item, flip, &mut ps);
+    pours::pad_zone(board, i, &mut ps);
     let has_copper = |s: &n::LayerShape| matches!(s, n::LayerShape::Shape { .. });
     if ps.layers.values().any(has_copper) {
         pastes.pad(i, flip, &mut ps);
@@ -545,7 +546,7 @@ fn pad(
     // An empty number is kept: the source states that the pad has none.
     let number = item.pad_number();
     let p = serde_json::from_value(
-        json!({"attributes":{},"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
+        json!({"attributes":pours::pad_attributes(board, i),"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
     )
     .map_err(invalid)?;
     if let Some(f) = out.footprints.get_mut(&fid) {

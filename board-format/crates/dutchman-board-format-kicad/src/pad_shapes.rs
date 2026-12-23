@@ -11,7 +11,7 @@ use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Drill, DrillProfile,
     DrillSpan, LayerKind, LayerShape, Margin, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp,
-    Side,
+    Side, ThermalMode,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,6 +189,67 @@ impl<'a> Layers<'a> {
     }
 }
 
+/// What the pad says about the zones around it: its clearance and its connection. KiCad has one
+/// connection for a pad, on every layer. A pad that `away` already names gets no second one.
+fn zone_tokens(pad: &Pad, away: bool, notes: &mut Vec<Note>, path: &str) -> String {
+    let mut out = String::new();
+    let length = |v: &f64| v.is_finite() && *v >= 0.0;
+    if let Some(clearance) = pad.padstack.clearance.filter(length) {
+        out.push_str(&format!(" (clearance {clearance})"));
+    }
+    let mut stated = pad.padstack.thermal.values();
+    let Some(thermal) = stated.next() else {
+        return out;
+    };
+    if stated.any(|other| other != thermal) {
+        note(
+            notes,
+            "target.feature_dropped",
+            &format!("{path}/padstack/thermal"),
+            "The pad joins zones differently by layer, which KiCad's pad settings cannot say; none is written",
+        );
+        return out;
+    }
+    let connection = match thermal.mode {
+        ThermalMode::None => Some("0"),
+        ThermalMode::Relief => Some("1"),
+        ThermalMode::Solid => Some("2"),
+        ThermalMode::Inherit => pad
+            .attributes
+            .get("kicad.zone_connect")
+            .filter(|v| *v == "3")
+            .map(|_| "3"),
+    };
+    match connection {
+        Some(connection) if !away => out.push_str(&format!(" (zone_connect {connection})")),
+        Some(connection) if connection != "0" => note(
+            notes,
+            "target.feature_dropped",
+            &format!("{path}/padstack/thermal"),
+            "The pad is written as joined by no zone, so its own connection to zones is not",
+        ),
+        _ => {}
+    }
+    if let Some(width) = thermal.spoke_width.filter(length) {
+        out.push_str(&format!(" (thermal_bridge_width {width})"));
+    }
+    if let Some(angle) = thermal.spoke_angle.filter(|a| a.is_finite()) {
+        out.push_str(&format!(" (thermal_bridge_angle {angle})"));
+    }
+    if let Some(gap) = thermal.gap.filter(length) {
+        out.push_str(&format!(" (thermal_gap {gap})"));
+    }
+    if thermal.spoke_count.is_some() {
+        note(
+            notes,
+            "target.feature_dropped",
+            &format!("{path}/padstack/thermal"),
+            "KiCad has no number of spokes on a pad",
+        );
+    }
+    out
+}
+
 /// Writes every pad of one placed footprint, then the mask openings drawn for them.
 pub(super) fn write_pads(
     layers: &Layers,
@@ -261,6 +322,7 @@ pub(super) fn write_pads(
             );
         }
         let joined = if away { " (zone_connect 0)" } else { "" };
+        let zones = zone_tokens(pad, away, notes, &path);
         for built in &parts {
             let opening = openings(layers, pad, flip, built, notes, &path);
             let unused = if built.bare && built.kind == "thru_hole" {
@@ -299,6 +361,7 @@ pub(super) fn write_pads(
             output.push_str(&opening.margins);
             output.push_str(&net_name);
             output.push_str(joined);
+            output.push_str(&zones);
             output.push_str(&built.stack);
             output.push_str(")\n");
         }

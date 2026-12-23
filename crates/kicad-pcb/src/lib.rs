@@ -27,6 +27,7 @@ mod reader;
 pub mod sexpr;
 mod stackup;
 mod text_vars;
+mod zones;
 
 pub use project::{has_custom_rules, project_rules, ProjectClass, ProjectRules};
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
