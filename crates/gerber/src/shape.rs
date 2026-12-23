@@ -554,7 +554,18 @@ fn inside(ring: &[Point], p: Point) -> bool {
     })
 }
 
+/// Whether two contours run along one another, whatever their directions and starts: every point
+/// of each lies within `tolerance` of the other.
+pub(crate) fn same_course(a: &Contour, b: &Contour, tolerance: f64) -> bool {
+    let (a, b) = (flatten(a), flatten(b));
+    a.iter().all(|p| near_ring(&b, *p, tolerance)) && b.iter().all(|p| near_ring(&a, *p, tolerance))
+}
+
 fn near_edge(ring: &[Point], p: Point) -> bool {
+    near_ring(ring, p, 1e-6)
+}
+
+fn near_ring(ring: &[Point], p: Point, tolerance: f64) -> bool {
     edges(ring).any(|(a, b)| {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let len2 = dx * dx + dy * dy;
@@ -563,7 +574,7 @@ fn near_edge(ring: &[Point], p: Point) -> bool {
         } else {
             0.0
         };
-        dist(p, pt(a.x + t * dx, a.y + t * dy)) <= 1e-6
+        dist(p, pt(a.x + t * dx, a.y + t * dy)) <= tolerance
     })
 }
 

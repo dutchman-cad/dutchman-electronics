@@ -2172,3 +2172,18 @@ fn a_cutout_with_a_flat_arc_stays_in_the_board() {
         "1 closed path(s) outside"
     ));
 }
+
+// Two triangles that fill one 4 mm square from opposite corners have the same box and area. The
+// first one drawn again, the other way round and as a region, is the same path.
+#[test]
+fn two_cutouts_of_one_size_in_one_box_are_both_kept() {
+    let first = "X10000000Y10000000D02*\nX14000000Y10000000D01*\nX10000000Y14000000D01*\n\
+                 X10000000Y10000000D01*\n";
+    let second = "X14000000Y14000000D02*\nX10000000Y14000000D01*\nX14000000Y10000000D01*\n\
+                  X14000000Y14000000D01*\n";
+    let again = "G36*\nX10000000Y14000000D02*\nX14000000Y10000000D01*\nX10000000Y10000000D01*\n\
+                 X10000000Y14000000D01*\nG37*\n";
+    let cutouts = |body: &str| with_profile(body).board.outline.cutouts.len();
+    assert_eq!(cutouts(&format!("{first}{again}")), 1);
+    assert_eq!(cutouts(&format!("{again}{second}")), 2);
+}

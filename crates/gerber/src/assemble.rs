@@ -35,6 +35,8 @@ const MAX_SQUARE_CHECKS: usize = 10_000_000;
 /// The most comparisons joining the profile's lines and arcs, and finding paths drawn twice, get.
 /// A grid finds the candidates, so only ends that lie on one another are compared.
 const MAX_PROFILE_CHECKS: usize = 20_000_000;
+/// The most comparisons of points with lines that telling two profile paths of one size apart gets.
+const MAX_COURSE_CHECKS: usize = 200_000_000;
 
 /// What a layer file is for, from its `.FileFunction`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1606,21 +1608,67 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             format!("{name}: {left_open} path(s) of the profile do not close; they were omitted"),
         );
     }
-    // The same contour drawn twice (as a region and as draws) counts once.
+    // The same contour drawn twice (as a region and as draws) counts once. Two shapes of one size
+    // in one box are both kept.
     let mut contours: Vec<(Contour, f64, Bounds)> = Vec::new();
+    let mut corners: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    let (mut checks, mut work, mut assumed) = (0usize, 0usize, 0usize);
     for c in closed {
         let area = shape::contour_area(&c).abs();
         let Some(b) = shape::contour_extent(&c) else {
             continue;
         };
-        let twin = contours.iter().any(|(_, a, ob)| {
-            (a - area).abs() <= 1e-3 * area.max(1e-9)
-                && shape::dist(ob.min, b.min) <= JOIN
-                && shape::dist(ob.max, b.max) <= JOIN
-        });
-        if area > 1e-12 && !twin {
+        if area <= 1e-12 {
+            continue;
+        }
+        let points = shape::flattened_points(&c);
+        let twin = join_cells(b.min)
+            .filter_map(|cell| corners.get(&cell))
+            .flatten()
+            .filter_map(|&i| contours.get(i))
+            .any(|(other, a, ob)| {
+                checks = checks.saturating_add(1);
+                if checks > MAX_PROFILE_CHECKS
+                    || (a - area).abs() > 1e-3 * area.max(1e-9)
+                    || shape::dist(ob.min, b.min) > JOIN
+                    || shape::dist(ob.max, b.max) > JOIN
+                {
+                    return false;
+                }
+                let cost = points.saturating_mul(shape::flattened_points(other));
+                work = work.saturating_add(cost.saturating_mul(2));
+                if work > MAX_COURSE_CHECKS {
+                    assumed = assumed.saturating_add(1);
+                    return true;
+                }
+                shape::same_course(other, &c, 2.0 * JOIN)
+            });
+        if !twin {
+            corners
+                .entry(join_cell(b.min))
+                .or_default()
+                .push(contours.len());
             contours.push((c, area, b));
         }
+    }
+    if checks > MAX_PROFILE_CHECKS {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: more than {MAX_PROFILE_CHECKS} comparisons to find paths of the profile \
+                 drawn twice; the check of the others was omitted, so such a path may count twice"
+            ),
+        );
+    }
+    if assumed > 0 {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: {assumed} path(s) of the size and in the box of another one were omitted \
+                 as the same path drawn twice, without comparing the two (more than \
+                 {MAX_COURSE_CHECKS} comparisons)"
+            ),
+        );
     }
     let biggest = contours
         .iter()
