@@ -292,6 +292,15 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
         missing.push("PlaneClearance");
         DEFAULT_CLEARANCE
     });
+    if clearance < 0.0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "the plane clearance rule gives a negative value, {clearance:.3} mm; it is used \
+                 as written, so the gaps in the planes are smaller than the holes"
+            ),
+        });
+    }
     let (connect, connect_vias) = match connect_rule {
         Some(rule) => {
             let pads = connect_of(rule, "PAD.", notes)?;
@@ -1789,6 +1798,23 @@ mod tests {
         out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
         out.extend(text.as_bytes());
         out
+    }
+
+    #[test]
+    fn a_negative_plane_clearance_is_noted() {
+        let data = rule(
+            0x31,
+            "|RULEKIND=PlaneClearance|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All\
+             |CLEARANCE=-11.811mil",
+        );
+        let mut notes = Vec::new();
+        rules(Some(&data), &mut notes).unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.message.contains("negative value, -0.300 mm")),
+            "{notes:?}"
+        );
     }
 
     #[test]
