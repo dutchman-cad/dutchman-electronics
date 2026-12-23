@@ -227,3 +227,34 @@ fn many_pads_with_a_surface_pad_over_the_hole_have_each_mask_note_once() {
     said.dedup();
     assert_eq!(said.len(), all);
 }
+
+#[test]
+fn a_margin_beside_an_opening_of_one_face_is_right_or_has_a_note() {
+    // Both faces of the plated pad, 0.6 across, open by the board's rule of 0.1, but for the one
+    // that draws its own opening on the top.
+    let opened = |diameter: f64| {
+        written(|board| {
+            let stack = &mut pad(board, "plated")["padstack"];
+            let rule = json!({"absolute":0.1,"inherited_from":"board_rule"});
+            stack["margins"] = json!({"mask_top": rule, "mask_bottom": rule});
+            stack["layers"]["mask_top"] =
+                json!({"state":"shape","shape":{"type":"circle","diameter":diameter}});
+        })
+    };
+    // Exactly at the copper: the file opens the top by 0.1 too.
+    let (elements, notes) = opened(0.6);
+    near(
+        &only(&elements, "pcb_plated_hole")["soldermask_margin"],
+        0.1,
+    );
+    assert_eq!(noted(&notes, PLATED), ["/padstack/layers/mask_top"]);
+    // Wider than the rule: the file opens both faces at the copper.
+    let (elements, notes) = opened(1.0);
+    let plated = only(&elements, "pcb_plated_hole");
+    assert!(plated.get("soldermask_margin").is_none());
+    assert_eq!(plated["is_covered_with_solder_mask"], false);
+    assert_eq!(
+        noted(&notes, PLATED),
+        ["/padstack/layers/mask_top", "/padstack/margins"]
+    );
+}

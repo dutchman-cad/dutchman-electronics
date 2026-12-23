@@ -301,6 +301,15 @@ const UNSAID: &str = "Circuit JSON cannot say this solder mask opening of the pa
                       pad is left uncovered: the mask opens over all of its copper, also where \
                       the source covers it, and not beyond the copper";
 
+const OTHER_MARGIN: &str =
+    "Circuit JSON has one solder mask margin for both faces of a plated pad. \
+    The source opens the mask on this face exactly at the copper, and the file opens it by the \
+    margin of the other face";
+const LOST_BESIDE: &str =
+    "Circuit JSON has one solder mask setting for both faces of a plated pad, \
+    and one face has an opening of its own, so the margin of the other face was omitted: the mask \
+    opens there exactly at the copper";
+
 /// Writes the mask openings that the padstack draws itself on `sides`, the faces the element opens
 /// to. An element has a margin and no shape, so an opening that is the copper with one margin, the
 /// same on all of these faces, is written as that margin. Any other leaves the pad uncovered, which
@@ -360,13 +369,25 @@ pub(super) fn openings(
     };
     let said = faces == sides.len() && drawn.iter().all(|(_, margin)| alike(*margin));
     let at_copper = |margin: Option<f64>| margin.is_some_and(|m| m.abs() <= SAME_POINT);
+    let written = element.get("soldermask_margin").and_then(Value::as_f64);
+    let written = written.is_some_and(|m| m.abs() > SAME_POINT);
     // An opening at the copper on one face says nothing against the setting of the other.
     if !said && drawn.iter().all(|(_, margin)| at_copper(*margin)) {
+        for (id, _) in drawn.iter().filter(|_| written) {
+            notes.push(
+                Note::new("target.feature_dropped", Stage::Encode, OTHER_MARGIN)
+                    .with_path(format!("{path}/padstack/layers/{id}")),
+            );
+        }
         return;
     }
     let margin = first.filter(|m| said && m.abs() > SAME_POINT);
     if let Some(fields) = element.as_object_mut() {
         fields.remove("soldermask_margin");
+    }
+    // The face without a drawing of its own loses the margin that it had.
+    if written && faces < sides.len() {
+        lost_margin(notes, path, LOST_BESIDE);
     }
     set(
         element,

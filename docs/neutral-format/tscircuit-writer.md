@@ -593,7 +593,10 @@ side, at the same offset and rotation, is written as that margin; for a plated p
 to open by the same one. Every other opening leaves the pad uncovered
 (`is_covered_with_solder_mask` set to false), with a `target.feature_dropped` note at the opening:
 the mask then opens over all of the copper, also where the source covers it, and not beyond the
-copper. That opens no less than the source does over the pad. We do not write the per-side margins
+copper. That opens no less than the source does over the pad. A plated pad has one setting for both
+faces. When one face draws its opening exactly at the copper and the other has a margin, we write the
+margin, with a note at the opening. When one face draws another opening, the margin of the other face
+is left out, with a note at `padstack/margins`. We do not write the per-side margins
 of a rectangle: the definitions do not say in which frame a turned rectangle reads them.
 
 A margin that comes from a rule of the board is written like one of the pad's own. Where it came from
