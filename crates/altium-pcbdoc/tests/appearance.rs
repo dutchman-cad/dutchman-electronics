@@ -26,6 +26,7 @@ fn both_sides(mask: Option<Color>, silk: Option<Color>) -> Appearance {
         bottom_solder_mask: mask,
         top_silkscreen: silk,
         bottom_silkscreen: silk,
+        view_colors: mask.is_some() || silk.is_some(),
         ..Appearance::default()
     }
 }

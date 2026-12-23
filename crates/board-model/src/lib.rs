@@ -357,6 +357,11 @@ pub struct Appearance {
     /// reader's own default and not in the file. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub default_colors: bool,
+    /// True when the solder mask and silkscreen colors are settings of the design program's 3D
+    /// view, so nothing in the file says that a board is ordered in them. It is not written to
+    /// JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub view_colors: bool,
 }
 
 /// A line pattern that is not solid. The lengths of its dashes and gaps are the drawing

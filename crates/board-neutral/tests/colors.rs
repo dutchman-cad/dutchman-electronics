@@ -94,10 +94,19 @@ fn a_color_without_a_word_is_written_by_its_numbers() {
     }
     let text = kicad(&doc);
     assert!(text.contains("(color \"#1155CC99\")"), "{text}");
+    // Altium states them for its 3D view only, and the new file's reader must know.
+    let view = |d: &Document| {
+        d.notes
+            .iter()
+            .filter(|n| n.message.contains("3D view"))
+            .count()
+    };
+    assert_eq!(view(&doc), 1);
     // Read back, the word holds the same numbers.
     let back = neutral(&kicad_pcb::KiCad.read(text.as_bytes()).unwrap());
     let (word, rgba) = mask(&back, Side::Bottom);
     assert_eq!(word.as_deref(), Some("#1155CC99"));
+    assert_eq!(view(&back), 0);
     assert_eq!(rgba, Some(bytes([17, 85, 204], 153.0 / 255.0)));
 }
 

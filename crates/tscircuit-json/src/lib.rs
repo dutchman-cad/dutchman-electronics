@@ -1482,6 +1482,7 @@ properties,
                         board_edge: look.edge,
                         line_styles: Default::default(),
                         default_colors: true,
+                        view_colors: false,
                     }
                 },
                 // tscircuit's view opens the mask exactly over an uncovered pad or via.

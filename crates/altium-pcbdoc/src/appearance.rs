@@ -268,13 +268,21 @@ fn colors(board: &Properties, notes: &mut Vec<Note>) -> Appearance {
         }
         found
     };
-    let appearance = Appearance {
+    let mut appearance = Appearance {
         top_solder_mask: color("TOPSOLDERMASK"),
         bottom_solder_mask: color("BOTSOLDERMASK"),
         top_silkscreen: color("TOPSILKSCREEN"),
         bottom_silkscreen: color("BOTSILKSCREEN"),
         ..Appearance::default()
     };
+    appearance.view_colors = [
+        appearance.top_solder_mask,
+        appearance.bottom_solder_mask,
+        appearance.top_silkscreen,
+        appearance.bottom_silkscreen,
+    ]
+    .iter()
+    .any(Option::is_some);
     if unreadable > 0 {
         notes.push(Note {
             severity: Severity::Warning,
