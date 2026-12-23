@@ -28,7 +28,7 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 // Its part number becomes a field of the part.
                 if kind == "source_component"
                     && key.as_str() == "manufacturer_part_number"
-                    && fields.get(key).is_some_and(Value::is_string)
+                    && fields.get(key.as_str()).is_some_and(Value::is_string)
                 {
                     return false;
                 }
