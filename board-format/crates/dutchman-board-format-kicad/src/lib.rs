@@ -764,7 +764,7 @@ fn footprints(
             placement.rotation
         ));
         annotations.fields(id, component, footprint, output, notes)?;
-        fit::part(component, footprint, growth, output, notes, &field)?;
+        fit::part(id, component, footprint, growth, output, notes, &field)?;
         pad_shapes::write_pads(
             layers,
             component,

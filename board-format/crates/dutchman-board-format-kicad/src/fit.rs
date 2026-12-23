@@ -2,11 +2,18 @@
 //! evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
-use dutchman_board_model::{Board, Component, Footprint, Id, Placement, Side, VariantOverride};
+use dutchman_board_model::{
+    Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What KiCad calls the board without a variant, so no variant may have that name.
 const BASE: &str = "< Default >";
+
+/// What KiCad is told about a footprint that is no part: it has no symbol, and it belongs in no
+/// position file and no bill of materials.
+pub(super) const NOT_A_PART: [&str; 3] =
+    ["board_only", "exclude_from_pos_files", "exclude_from_bom"];
 
 /// The fields that the designator and the value fill.
 const OWN_FIELDS: [&str; 2] = ["Reference", "Value"];
@@ -138,8 +145,9 @@ pub(super) fn hidden_field(name: &str, text: &str, layer: &str, placement: &Plac
     )
 }
 
-/// Writes a component's properties as hidden fields, and its do-not-populate mark.
+/// Writes a component's properties as hidden fields, and its `attr` words.
 pub(super) fn part(
+    id: &Id,
     component: &Component,
     footprint: &Footprint,
     growth: &mut Growth,
@@ -169,16 +177,51 @@ pub(super) fn part(
         }
         output.push_str(&hidden_field(name, text, "Fab", &component.placement));
     }
+    let mut words: Vec<&str> = mounting(footprint).into_iter().collect();
+    if is_carrier(id, component) {
+        words.extend(NOT_A_PART);
+    }
     if component.fitted == Some(false) {
-        // The words KiCad 10.0.9 itself saves for a part of each kind.
-        let kind = if footprint.pads.is_empty() {
-            ""
-        } else if footprint.pads.values().all(|p| p.drills.is_empty()) {
-            "smd "
-        } else {
-            "through_hole "
-        };
-        output.push_str(&format!("(attr {kind}dnp)\n"));
+        words.push("dnp");
+    }
+    if !words.is_empty() {
+        output.push_str(&format!("(attr {})\n", words.join(" ")));
     }
     Ok(())
+}
+
+/// The mounting kind of a footprint: through hole when a pad has a plated hole, surface mount
+/// when it has pads without a hole, and none otherwise. A plated pad with the number of a surface
+/// pad, such as a via in a thermal pad, does not make a part through-hole.
+fn mounting(footprint: &Footprint) -> Option<&'static str> {
+    let surface: BTreeSet<&str> = footprint
+        .pads
+        .values()
+        .filter(|pad| pad.drills.is_empty())
+        .filter_map(|pad| pad.number.as_deref())
+        .filter(|number| !number.is_empty())
+        .collect();
+    let through = footprint.pads.values().any(|pad| {
+        pad.drills.iter().any(|d| d.plating == Plating::Plated)
+            && !pad.number.as_deref().is_some_and(|n| surface.contains(n))
+    });
+    if through {
+        Some("through_hole")
+    } else if footprint.pads.values().any(|pad| pad.drills.is_empty()) {
+        Some("smd")
+    } else {
+        None
+    }
+}
+
+/// Whether a component only carries a pad that belongs to no part: the neutral adapter names the
+/// component, its footprint, and its designator after the one piece of copper.
+fn is_carrier(id: &Id, component: &Component) -> bool {
+    component
+        .designator
+        .strip_prefix("loose-pad-")
+        .is_some_and(|n| {
+            id.strip_prefix("loose-component-") == Some(n)
+                && component.footprint.strip_prefix("loose-footprint-") == Some(n)
+        })
 }
