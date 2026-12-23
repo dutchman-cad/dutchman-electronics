@@ -153,6 +153,16 @@ pub(super) fn holed(
         }
         growth.elements(out)?;
     }
+    // A margin on paste of neither the top nor the bottom has no face to be written on.
+    for (id, margin) in &stack.margins {
+        let beside = board.layers.get(id).is_some_and(|l| {
+            l.kind == LayerKind::Paste && !matches!(l.side, Side::Top | Side::Bottom)
+        });
+        // The rule of the board says nothing about such a layer.
+        if beside && margin.inherited_from != Some(Inheritance::BoardRule) {
+            loss(notes, &format!("{path}/padstack/margins/{id}"));
+        }
+    }
     Ok(())
 }
 

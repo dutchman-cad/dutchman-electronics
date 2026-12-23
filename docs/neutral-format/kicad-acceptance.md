@@ -35,16 +35,18 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | loads | `pcb drc --format json --refill-zones --save-board` | KiCad must read the file, write its report, and save its own copy. Rule violations are counted in the JSON; they are not failures |
 | nets | `pcb export ipcd356` | One record per pad and via: position, net, reference, and pin |
 | stackup | The job file of `pcb export gerbers` | Board thickness, number of copper layers, and the order, names, and thicknesses of copper, dielectric, and solder mask. For each dielectric sheet, sublayers included, also the material and the constants that the document states, from the saved copy |
+| outline | The saved copy | Every edge of the board and its cut-outs on `Edge.Cuts`: each point lies on an edge of the other, and the lengths agree |
 | drills | `pcb export drill --format excellon` | Every hole: position, diameter, slot ends, plating, and the first and last copper layer it joins |
 | tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle |
 | vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
 | pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
 | mask | `pcb export gerbers` of `F.Mask` and `B.Mask`, and the saved copy | [Every opening](#mask-and-paste) over a pad or via, and the drawings on the mask |
 | paste | `pcb export gerbers` of `F.Paste` and `B.Paste`, and the saved copy | [Every opening](#mask-and-paste) over a pad, and the drawings on the paste layers |
-| zones | The saved copy | Number of copper zones and the net of each, and [every copper region](#copper-regions) |
+| zones | The saved copy | Number of copper zones and the net of each, [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
 | refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces |
 | texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
-| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen and solder mask, with or without a part |
+| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name |
+| parts | The saved copy | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted |
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | notes | Nothing | Number of notes from reading and from writing |
 
@@ -63,8 +65,9 @@ must agree within one step, 0.00254 mm.
   nothing could be measured.
 - `noted: ...`: every difference has a KiCad writer note at the path of that object, or of a field
   in question. It is a declared loss, so it is never `right`.
-- `not written`: the document has a stackup, and the file has none; or it has zones or copper
-  regions, and the file has neither a zone nor a filled shape on copper.
+
+A note on a whole part or object explains that it is missing. It does not explain another net,
+number, position, layer, turn, size, or value of it: that takes a note at that field.
 
 A note on a whole collection of a board, such as `/boards/board/netclasses`, names no object, so
 it explains no single difference. The same holds for a note on the whole `padstack` or `drills` of
@@ -224,7 +227,8 @@ KiCad's grid, 0.000001 mm. On our test boards no area differs by more than 0.000
 
 Thirteen of our Altium boards have copper regions, 62 in all with 741 holes. KiCad 10.0.9 saved
 each of them with the right layer, net, and outline. Filled drawings on copper are written in the same
-form. We do not compare drawings on copper, so on a layer that has one we report no extra shape.
+form. A drawing of the document on copper must be there as the same line or filled shape, and a filled
+shape on copper that is neither such a drawing nor copper of a region or zone is extra.
 
 ## What the first run found
 
@@ -261,16 +265,20 @@ A small board with one via per name showed how net names are printed. They are i
 a space or a letter outside ASCII becomes `?`. A name of more than 14 characters
 is replaced by `M0000`, `M0001`, and so on, and a line `P  NNAMEM0000 NAME` gives it in full.
 We change the neutral name the same way before we compare, so two nets that differ only in
-upper and lower case look the same here. We read no other column.
+upper and lower case look the same here. So for each pad and via we also compare the net name in the
+saved copy, exactly. We read no other column.
 
 For drill files and the job file we follow [the Gerber sources page](../gerber-sources.md).
 
 ## What this does not check
 
-- The saved fill of a zone, and the thermal settings of pads and zones.
-- The texts and drawings that the document has in a footprint, drawings on copper and on other layers, the pen width and font of
-  a text.
-- Copper layers of a board whose stackup is not written: the cell is `not written`.
+- The thermal and connection settings of pads, the hatch and island removal of zones, and whether
+  anything is locked.
+- The texts, drawings, and rule areas that the document has in a footprint, paste drawings on other
+  layers than paste, the line style of a drawing, and 3D models.
+- Design rules, net classes, assembly variants, and the project file.
+- A cut-out that the writer merged with another one or with the outline: its note makes every
+  difference of the outline `noted`.
 - KiCad's own edit and save of our boards. The Circuit JSON output has
   [its own comparison](circuit-json-acceptance.md).
 

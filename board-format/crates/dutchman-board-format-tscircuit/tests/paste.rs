@@ -287,6 +287,7 @@ fn pin_in_paste(margins: Value, side: &str) -> (Vec<Value>, Vec<Note>) {
     let board = &mut value["boards"]["b"];
     board["layers"]["top_paste"] = json!({"kind":"paste","side":"top"});
     board["layers"]["bottom_paste"] = json!({"kind":"paste","side":"bottom"});
+    board["layers"]["inner_paste"] = json!({"kind":"paste","side":"internal"});
     board["components"]["c"]["placement"]["side"] = json!(side);
     board["footprints"]["fp"]["pads"]["plated"]["padstack"]["margins"] = margins;
     let document = serde_json::from_value(value).unwrap();
@@ -329,4 +330,13 @@ fn a_pad_with_a_hole_gets_paste_on_each_side_that_states_it() {
 
     let (paste, _) = pin_in_paste(json!({}), "top");
     assert!(paste.is_empty(), "{paste:?}");
+}
+
+#[test]
+fn a_margin_on_paste_of_neither_side_of_a_pad_with_a_hole_is_noted() {
+    let margins = json!({"inner_paste": {"absolute": -0.05}});
+    let (paste, notes) = pin_in_paste(margins, "top");
+    assert!(paste.is_empty(), "{paste:?}");
+    let margin = "/boards/b/components/c/pads/plated/padstack/margins/inner_paste";
+    assert!(noted(&notes, DROPPED, margin), "{notes:?}");
 }

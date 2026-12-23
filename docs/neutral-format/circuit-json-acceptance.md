@@ -36,13 +36,13 @@ does not see it. The tests of each reader compare it with the numbers in the boa
 | nets | For each pad and via: its net, its part, and its number. Pads and vias on one net in the source must be on one `source_net`, not on two of the same name |
 | drills | For each hole: its place, its size, its turn, whether it is plated, and its first and last layer |
 | pads | For each pad on each layer, and for the ring of each via: place, shape, size, corner radius, turn, and layers |
-| areas | For each net on each layer: the area that only one of the two files covers. Text on copper is looked for by its place |
+| areas | For each net on each layer: the area that only one of the two files covers, and every corner of the edge, which must lie on an edge of the other file. Text on copper is looked for by its place, and its size, turn, mirroring, knockout, and anchor are compared |
 | outline | The edge of the board, its width, height, center, and thickness, the number of copper layers, and every cutout |
 | tracks | See [Tracks](#tracks) |
 | silkscreen | See [Silkscreen](#silkscreen) |
 | drawings | See [Other drawings](#other-drawings) |
 | paste | See [Solder paste](#solder-paste) |
-| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its kind, and the number of a resistor or capacitor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
+| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its turn, whether it is fitted, its kind, and the number of a resistor or capacitor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
 | mask | For each pad and via, on each face of which the source says something: the solder mask opening. See [Solder mask](#solder-mask) |
 | connections | For each net: how many connections its copper still needs, and the net of each port. See [Connections](#connections) |
 
@@ -54,6 +54,11 @@ Lengths must agree within 0.001 mm. We draw arcs as chords at most 0.0001 mm off
 that more where we compare drawn edges. An edge of a copper area may move by 0.001 mm, so two areas
 may differ by the length of the edges times 0.001 mm. The area is not only a total: copper that moved
 counts as missing in one place and as extra in the other.
+
+The sum of the area alone is too weak for a large plane: its edges may be so long that a filled
+clearance hole stays within the sum. So every corner of the edge of the copper of one net on one
+layer must also lie within 0.0012 mm of an edge of the other file. This is not asked of an area that
+a note drops or approximates.
 
 ## What a cell says
 
@@ -75,7 +80,9 @@ read a note narrowly:
 | A surface pad became several pads, one for each piece of its copper. Together they must be exactly that copper, each with the part, the number, and the net of the pad | One at its `padstack/layers` |
 | A pad or via lists a layer where it has no ring, and its shape reaches past the same-net copper there | One at its `padstack/layers`. It never explains a layer that is left out |
 | The part or the number of a pad | One at its `owner` or `number` |
-| Text on copper became plain areas | One at the text |
+| Text on copper became plain areas. Every corner of an area must then lie near the text | One at the text |
+| A text stands another way: its turn, mirroring, knockout, anchor, or size | One at that field of the text |
+| The mask is open where the source covers it, or covered where it is open | One at the pad, or at the mask layer, tenting, or copper layer. A note on the margins explains only another size |
 | A silkscreen drawing or text, or one piece of a drawing, is missing | One at that drawing, text, or piece that says it is left out |
 | The paste of a pad is missing | One at the `paste` of that pad, or at the pad |
 | The thickness | One at `stackup/nominal_thickness` |
@@ -138,8 +145,8 @@ cannot hold, and only with a note at them:
 - A pad with a square plated hole, several plated holes, or a hole that does not go through, noted
   at the pad. No element of `pcb_plated_hole.ts` has those, and `pcb_hole.ts` has no copper.
 
-Each `pcb_port` must have a `source_port` on exactly one net, which is the net of the pad at its
-place. A pad element of a pad on a net must have a port.
+Each `pcb_port` must stand at a pad and have a `source_port` on exactly one net, which is the net of
+that pad. A pad element of a pad on a net must have a port.
 
 Copper text has no net and joins nothing here. An unknown net of the source is not counted.
 
@@ -175,11 +182,13 @@ and our reader do, so this check cannot confirm that meaning.
 ## What this does not check
 
 - The letters of text on copper. We only check that they are near the place of their text.
-- The turn, the anchor, and the font of text on the silkscreen.
+- The font of text, and the width, thickness, or bold and italic shape of its letters.
 - Drawings on layers other than copper, silkscreen, courtyard, fabrication, and mechanical layers, such
   as openings in the solder mask.
-- The pen width of a courtyard, the dashes of a line, and the turn, anchor, and font of note texts.
-- The place and turn of parts, and the generated names of ports.
+- The pen width of a courtyard, the dashes of a line, and the names of notes.
+- The width and height of parts, and the names and layers of ports.
+- Keepouts, design rules, and net classes.
+- Parts that the adapter makes for pads of no part, and two equal areas drawn twice.
 - Whether tscircuit draws the elements as we understand them.
 
 ## Tracks
@@ -217,7 +226,7 @@ so two identical lines need two identical lines in the file, and one more is ext
 | Lines and arcs | Side, place, and stroke width, with the same matching as for the tracks |
 | Circles, also when the source draws one as arcs | Side, center, radius, and stroke width |
 | Filled areas | Side, place, and shape |
-| Texts | Side, content, place, and height |
+| Texts | Side, content, place, height, turn, mirroring, knockout, and anchor |
 
 A TrueType text of a source board is not written as tall as the source states it, unless the source is
 KiCad. We work out its size and place from the rule in [Fonts](adapters.md#fonts), with the font's

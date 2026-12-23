@@ -295,7 +295,7 @@ class ComparisonTests(unittest.TestCase):
         far = {**letter, 'points': points(corners(5, 15, 5.3, 17))}
         self.assertEqual(self.results(board, elements + [far], '/texts/0')['areas'], 'wrong')
         text = {'type': 'pcb_copper_text', 'text': 'I', 'layer': 'top',
-                'anchor_position': {'x': 25, 'y': 10}}
+                'anchor_position': {'x': 25, 'y': 10}, 'font_size': 2.0}
         self.assertEqual(self.results(board, elements + [text])['areas'], 'right')
 
     def test_a_plated_pad_may_differ_only_on_a_layer_with_its_own_note(self):
@@ -1643,6 +1643,106 @@ class DrawingTests(unittest.TestCase):
                 {'code': 'target.feature_dropped', 'paths': [self.DRAWN + '2'], 'count': count}]}
             found = check.compare(check.source_board(board), without, check.adapted_notes(notes))
             self.assertEqual(found['drawings']['result'], result, found)
+
+class UnseenLossTests(unittest.TestCase):
+    """Faults that once came out right."""
+
+    def test_a_small_gap_that_is_filled_is_wrong(self):
+        # 0.03 mm2, less than the edges of the plane times the tolerance.
+        board = source()
+        board['board']['copper'][4]['Region']['holes'].append(ring(10, 12, 0.1))
+        found = cells(board, written())['areas']
+        self.assertEqual(found['result'], 'wrong', found)
+        self.assertTrue(all('is missing' in text for text in found['wrong']), found)
+
+    def test_a_small_gap_that_is_extra_is_wrong(self):
+        elements = written()
+        by_type(elements, 'pcb_copper_pour')['brep_shape']['inner_rings'].append(
+            {'vertices': [{'x': 10.1, 'y': 12, 'bulge': 1}, {'x': 9.9, 'y': 12, 'bulge': 1}]})
+        found = cells(source(), elements)['areas']
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_silkscreen_text_must_stand_as_the_source_has_it(self):
+        fixture = SilkscreenTests('test_each_fault_is_wrong').fixture
+        for field, value, path in (('ccw_rotation', 90, '/rotation'),
+                                   ('is_mirrored', True, '/mirror'),
+                                   ('is_knockout', True, '/knockout'),
+                                   ('anchor_alignment', 'top_left', '/anchor')):
+            board, elements = fixture()
+            board['board']['texts'][0].update(
+                rotation_deg=0.0, mirrored=False, knockout=False,
+                anchor={'horizontal': 'Center', 'vertical': 'Center'})
+            drawn = SilkscreenTests.DRAWN + '0', '/boards/board/texts/text-0'
+            text = by_type(elements, 'pcb_silkscreen_text')
+            before = cells(board, elements, drawn[0])['silkscreen']
+            self.assertEqual(before['wrong'], [], before)
+            text[field] = value
+            found = cells(board, elements, drawn[0])['silkscreen']
+            self.assertEqual(len(found['wrong']), 1, (field, found))
+            found = cells(board, elements, drawn[0], drawn[1] + path)['silkscreen']
+            self.assertEqual((found['wrong'], found['result']), ([], 'noted'), (field, found))
+
+    def test_copper_text_keeps_its_size(self):
+        board, elements = source(), written()
+        board['board']['texts'] = [{'layer': 1, 'content': 'I', 'height': 2.0,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        text = {'type': 'pcb_copper_text', 'text': 'I', 'layer': 'top',
+                'anchor_position': {'x': 25, 'y': 10}, 'font_size': 1.0}
+        self.assertEqual(cells(board, elements + [text])['areas']['result'], 'wrong')
+
+    def test_copper_far_larger_than_a_letter_is_not_one(self):
+        board, elements = source(), written()
+        board['board']['texts'] = [{'layer': 1, 'content': 'I', 'height': 2.0,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        blob = {'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'i', 'shape': 'polygon',
+                'layer': 'top', 'points': points(corners(15, 2, 35, 18))}
+        found = cells(board, elements + [blob], '/texts/0')['areas']
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_part_keeps_its_turn_and_whether_it_is_fitted(self):
+        part = {'designator': 'R1', 'side': 'Top', 'at': {'x': 1, 'y': 2},
+                'fitted': False, 'rotation_deg': 90.0}
+        placed = {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's',
+                  'center': {'x': 1, 'y': 2}, 'layer': 'top', 'do_not_place': True, 'rotation': 90}
+        def found(**changes):
+            elements = [{'type': 'source_component', 'source_component_id': 's', 'name': 'R1'},
+                        {**placed, **changes}]
+            return check.compare_parts(check.source_parts({'components': [part]}),
+                                       check.written_parts(elements),
+                                       check.Notes([], False)).wrong
+        self.assertEqual(found(), [])
+        self.assertEqual(len(found(do_not_place=False)), 1)
+        self.assertEqual(len(found(do_not_place=None)), 1)
+        self.assertEqual(len(found(rotation=270)), 1)
+
+    def test_a_port_away_from_every_pad_is_wrong(self):
+        elements = circuit()
+        next(e for e in elements if e['type'] == 'pcb_port')['x'] += 0.05
+        found = check.compare_connections(neutral_board(), elements, noted()).result()
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_note_that_nothing_is_left_out_excuses_nothing_missing(self):
+        elements = written()
+        elements.remove(by_type(elements, 'pcb_via'))
+        notes = {'document': [], 'circuit_json': [
+            {'code': 'geometry.approximated', 'paths': ['/boards/board/vias/copper-0']}]}
+        found = check.compare(check.source_board(source()), elements, check.adapted_notes(notes))
+        for column in ('nets', 'drills', 'pads'):
+            self.assertEqual(found[column]['result'], 'wrong', found[column])
+
+    def test_a_note_on_the_margins_does_not_say_that_a_mask_is_open(self):
+        elements = circuit()
+        elements[0].pop('soldermask_margin')
+        elements[0]['is_covered_with_solder_mask'] = True
+        found = check.compare_mask(neutral_board(), elements,
+                                   noted(f'{SMT}/padstack/margins')).result()
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_wire_keeps_its_width_to_its_end(self):
+        board, elements = TrackTests('test_tracks_and_each_fault').fixture()
+        elements[-1]['route'][-1]['width'] = 0.7
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
 
 
 if __name__ == '__main__':

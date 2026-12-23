@@ -381,7 +381,8 @@ class CompareTests(unittest.TestCase):
 
     def test_stackup(self):
         self.assertEqual(self.stackup(board())['text'], 'right')
-        self.assertEqual(self.stackup(board(), written=False)['text'], 'not written')
+        self.assertEqual(self.stackup(board(), written=False)['text'],
+                         'wrong: no stack in the file')
         thicker = board()
         thicker['stackup']['strata'][1]['thickness'] = 1.55
         self.assertEqual(self.stackup(thicker)['text'],
@@ -398,7 +399,7 @@ class CompareTests(unittest.TestCase):
         compare = lambda nets: check.compare_zones('b', data, nets, [], losses()).result()['text']
         self.assertEqual(compare([]), 'right')
         data['zones'] = {'z': {'net': {'state': 'net', 'id': 'n1'}}}
-        self.assertEqual(compare([]), 'not written')
+        self.assertEqual(compare([]), 'wrong: zone z on sig is missing')
         self.assertEqual(compare(['sig']), 'right')
         self.assertEqual(compare(['GND']),
                          'wrong: zone z on sig is missing; a zone on GND is extra')
@@ -479,7 +480,7 @@ class CompareTests(unittest.TestCase):
     def test_filled_copper(self):
         right = self.copper(self.PLATE, self.HALF)
         self.assertEqual((right['text'], right['compared']), ('right', 2))
-        self.assertEqual(self.copper()['text'], 'not written')
+        self.assertIn('copper r on F.Cu at (30, 20) is missing', self.copper()['text'])
         for old, new, expected in [
                 ('(net "GND")', '', 'copper half on B.Cu: net none, expected GND'),
                 ('(net "GND")', '(net "sig")', 'copper half on B.Cu: net sig, expected GND'),
@@ -510,7 +511,14 @@ class CompareTests(unittest.TestCase):
         circle = '(gr_circle (center 5 -5) (end 6 -5) (fill yes) (layer "F.Cu"))'
         shapes = self.PLATE, self.HALF, circle
         self.assertEqual(self.copper(*shapes)['text'], 'wrong: copper on F.Cu at (4, 4) is extra')
-        self.assertEqual(self.copper(*shapes, graphics={'g': {'layer': 'top'}})['text'], 'right')
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 5.0}, 'radius': 1.0}}
+        graphic = {'layer': 'top', 'filled': True,
+                   'geometry': {'type': 'area', 'region': {'outer': [disc]}}}
+        self.assertEqual(self.copper(*shapes, graphics={'g': graphic})['text'], 'right')
+        # A drawing on the layer does not excuse other copper there.
+        other = '(gr_circle (center 9 -9) (end 10 -9) (fill yes) (layer "F.Cu"))'
+        self.assertEqual(self.copper(*shapes, other, graphics={'g': graphic})['text'],
+                         'wrong: copper on F.Cu at (8, 8) is extra')
 
     def test_an_inner_layer_is_named_by_the_stack(self):
         data = {'layers': {name: {'kind': 'copper', 'side': 'internal'} for name in 'abc'},
@@ -1335,6 +1343,136 @@ class ConnectionTests(unittest.TestCase):
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the stand-in program needs a #! line')
+def square(x0, y0, x1, y1):
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    return {'holes': [], 'outer': [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]}
+
+
+def kicad(*items):
+    return check.parse_board(f'(kicad_pcb {" ".join(items)})')
+
+
+class UnseenLossTests(unittest.TestCase):
+    """Faults that once came out right."""
+
+    def test_a_note_on_a_whole_object_does_not_explain_another_value(self):
+        said = losses('/boards/b/components/c', '/boards/b/components/c/pads/p',
+                      '/boards/b/routes/r/width')
+        for path in ('/boards/b/components/c/pads/p/net', '/boards/b/components/c/pads/p/number',
+                     '/boards/b/components/c/value'):
+            self.assertFalse(said.cover(path), path)
+        for path in ('/boards/b/components/c', '/boards/b/components/c/pads/p/padstack/layers/l',
+                     '/boards/b/routes/r/width'):
+            self.assertTrue(said.cover(path), path)
+
+    def edge(self, *lines, more=()):
+        data = {'boundary': [square(0, 0, 10, 10)]}
+        return check.compare_outline('b', data, kicad(*lines), losses(*more)).result()
+
+    def test_the_outline(self):
+        def side(a, b):
+            return f'(gr_line (start {a}) (end {b}) (layer "Edge.Cuts"))'
+        sides = [side('0 0', '10 0'), side('10 0', '10 -10'), side('10 -10', '0 -10'),
+                 side('0 -10', '0 0')]
+        self.assertEqual(self.edge(*sides)['result'], 'right')
+        for changed in (sides[:3], [*sides, sides[0]], [*sides[:3], side('0 -10', '0.05 0')],
+                        [*sides, side('2 -2', '3 -2')]):
+            self.assertEqual(self.edge(*changed)['result'], 'wrong', changed)
+
+    def keepout(self, *areas, affects=('track',)):
+        data = {**board(), 'keepouts': {'k': {
+            'layers': ['top'], 'affects': list(affects), 'restriction': 'prohibit',
+            'regions': [square(1, 1, 4, 4)]}}}
+        return check.compare_zones('b', data, [], [], losses(), kicad(*areas)).result()
+
+    def test_keepouts(self):
+        def area(tracks='not_allowed', layer='F.Cu', right=4):
+            return (f'(zone (layer "{layer}") (keepout (tracks {tracks}) (vias allowed))'
+                    f' (polygon (pts (xy 1 -1) (xy {right} -1) (xy {right} -4) (xy 1 -4))))')
+        self.assertEqual(self.keepout(area())['result'], 'right')
+        for areas in ((), (area('allowed'),), (area(layer='B.Cu'),), (area(right=4.05),),
+                      (area(), area())):
+            self.assertEqual(self.keepout(*areas)['result'], 'wrong', areas)
+
+    def test_the_edge_and_settings_of_a_zone(self):
+        data = {**board(), 'copper_regions': {}, 'zones': {'z': {
+            'net': {'state': 'net', 'id': 'n2'}, 'layers': ['top'], 'clearance': 0.25,
+            'boundary': [square(1, 1, 4, 4)]}}}
+
+        def found(layer='F.Cu', right=4, clearance=0.25):
+            zone = (f'(zone (net "GND") (layer "{layer}") (connect_pads (clearance {clearance}))'
+                    f' (polygon (pts (xy 1 -1) (xy {right} -1) (xy {right} -4) (xy 1 -4))))')
+            return check.compare_zones('b', data, ['GND'], [], losses(), kicad(zone)).result()
+        data['nets']['n2']['net_name'] = 'GND'
+        self.assertEqual(found()['result'], 'right', found())
+        for changes in ({'layer': 'B.Cu'}, {'right': 4.3}, {'clearance': 0.15}):
+            self.assertEqual(found(**changes)['result'], 'wrong', changes)
+
+    def test_parts(self):
+        data = {'footprints': {'f': {'name': 'R0402'}}, 'components': {'c': {
+            'designator': 'R1', 'value': '10k', 'footprint': 'f', 'fitted': True,
+            'placement': {'position': {'x': 3.0, 'y': 4.0}, 'rotation': 90, 'side': 'top'}}}}
+
+        def found(name='R0402', ref='R1', value='10k', turn=90, layer='F.Cu', attributes='smd'):
+            part = (f'(footprint "{name}" (layer "{layer}") (at 3 -4 {turn})'
+                    f' (property "Reference" "{ref}") (property "Value" "{value}")'
+                    f' (attr {attributes}))')
+            return check.compare_parts('b', data, kicad(part), losses()).result()['result']
+        self.assertEqual(found(), 'right')
+        for changes in ({'name': 'R0603'}, {'ref': 'R2'}, {'value': '1k'}, {'turn': 270},
+                        {'layer': 'B.Cu'}, {'attributes': 'smd dnp'}):
+            self.assertEqual(found(**changes), 'wrong', changes)
+
+    def test_a_net_that_differs_only_in_case(self):
+        cell = check.Cell(1)
+        item = {'net': 'GND', 'path': '/boards/b/vias/v'}
+        check.compare_net_name(cell, item, {'net': 'GND'}, 'via', losses())
+        self.assertEqual(cell.wrong, [])
+        check.compare_net_name(cell, item, {'net': 'gnd'}, 'via', losses())
+        self.assertEqual(cell.wrong, ['via: net gnd, expected GND'])
+
+    def test_the_letters_of_a_text(self):
+        def found(font='(size 1 1) (thickness 0.2)'):
+            text = (f'(gr_text "A" (at 0 0 0) (layer "F.SilkS")'
+                    f' (effects (font {font})))')
+            data = {'layers': {'s': {'kind': 'silkscreen', 'side': 'top'}}, 'texts': {'t': {
+                'text': 'A', 'layer': 's', 'anchor': 'center', 'size': 1.0, 'pen_width': 0.2,
+                'position': {'x': 0.0, 'y': 0.0}}}}
+            return check.compare_texts(check.neutral_texts('b', data),
+                                       check.file_texts(kicad(text)), losses()).result()
+        self.assertEqual(found()['result'], 'right', found())
+        for font in ('(size 1 2) (thickness 0.2)', '(size 1 1) (thickness 0.3)',
+                     '(size 1 1) (thickness 0.2) (bold yes)',
+                     '(size 1 1) (thickness 0.2) (italic yes)',
+                     '(face "Arial") (size 1 1) (thickness 0.2)'):
+            self.assertEqual(found(font)['result'], 'wrong', font)
+
+    def test_a_mechanical_drawing_is_on_the_user_layer_of_its_name(self):
+        saved = kicad('(layers (39 "User.1" user "Mechanical 2"))')
+        data = {'layers': {'m': {'kind': 'mechanical', 'side': 'none', 'name': 'Mechanical 2'}},
+                'graphics': {'g': {'layer': 'm', 'stroke': {'width': 0.1}, 'geometry': {
+                    'type': 'path', 'path': [line((0, 0), (1, 0))]}}}}
+        strokes, _ = check.neutral_drawings('b', data, check.DRAWING_LAYERS,
+                                            check.user_layers(saved))
+        self.assertEqual([stroke['layer'] for stroke in strokes], ['User.1'])
+        self.assertEqual(check.compare_drawings((strokes, []), ([], []), losses()).result()
+                         ['result'], 'wrong')
+
+    def test_an_extra_opening_far_from_every_text_is_not_a_letter(self):
+        outline = check.Outline()
+        outline.line((20, 20), (21, 20))
+        outline.line((21, 20), (21, 21))
+        outline.line((21, 21), (20, 20))
+
+        def found(at):
+            plotted = {'F.Mask': [check.opening_of(outline)]}
+            near_text = {'F.Mask': [(at, 5.0)]}
+            return check.compare_openings([], [], plotted, check.Cell(), [], near_text,
+                                          losses()).result()['result']
+        self.assertEqual(found((20, 20)), 'right')
+        self.assertEqual(found((0, 0)), 'wrong')
+
+
 class CommandTests(unittest.TestCase):
     NETLIST = '''P  UNITS CUST 0
 317SIG              VIA        MD0157PA00X+003937Y+007874X0315Y0000R000 S3
@@ -1393,7 +1531,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good |' + ' right |' * 14 + ' 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 16 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):
