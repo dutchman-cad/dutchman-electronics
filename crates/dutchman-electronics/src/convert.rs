@@ -7,6 +7,8 @@
 //! under a temporary name first, and an existing file is replaced only with `--force`.
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "gerber")]
+use std::io::Read;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -362,7 +364,7 @@ fn convert(
     files.push((request.out.clone(), encoded.bytes));
     if request.notes {
         let mut report = CommandReport::new("convert");
-        report.source = Some(format);
+        report.source = Some(format.clone());
         report.target = Some(request.target.identity());
         report.artifacts = files
             .iter()
@@ -381,6 +383,11 @@ fn convert(
         text.push(b'\n');
         // First in place, so a converted board never lacks the notes that were asked for.
         files.insert(0, (beside, text));
+    }
+    // Nothing is written yet: no destination may be a file that was read on the way here.
+    let read = ReadFiles::of(request, &input, &format);
+    for (path, _) in &files {
+        read.check(path)?;
     }
     let made = make_folder(models.folder.as_deref())?;
     if let Err(error) = publish(&files, request.force) {
@@ -687,13 +694,140 @@ fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Res
     Err(exists(&taken))
 }
 
+/// The files a conversion reads besides the ones named: what `--force` never writes over.
+#[derive(Default)]
+struct ReadFiles {
+    files: Vec<PathBuf>,
+    /// The folder whose Gerber and drill files are one set.
+    gerber: Option<PathBuf>,
+    /// The folder of an ODB++ job: everything in its subfolders is the job's.
+    job: Option<PathBuf>,
+    /// A tscircuit project whose imports could not be listed: no source file there is replaced.
+    code: Option<PathBuf>,
+}
+
+impl ReadFiles {
+    fn of(request: &Request, input: &package::Input, format: &str) -> Self {
+        let mut read = ReadFiles::default();
+        let folder = match input.path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        #[cfg(feature = "gerber")]
+        if format == board_model::InputFormat::name(&gerber::Gerber)
+            && !crate::is_archive(&input.bytes)
+        {
+            read.gerber = folder.canonicalize().ok();
+        }
+        #[cfg(feature = "odbpp")]
+        if let Ok(Some(root)) = crate::odb_job::locate_dir(&input.path) {
+            read.job = root.canonicalize().ok();
+        }
+        // A KiCad board's project and rules, and the projects that may name an Altium board.
+        if has_extension(&input.path, "kicad_pcb") {
+            read.files.push(input.path.with_extension("kicad_pro"));
+            read.files.push(input.path.with_extension("kicad_dru"));
+        }
+        if has_extension(&input.path, "pcbdoc") {
+            let beside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            let projects = beside.map(|entry| entry.path());
+            read.files
+                .extend(projects.filter(|path| has_extension(path, "prjpcb")));
+        }
+        #[cfg(feature = "tscircuit")]
+        if has_extension(&request.input, "tsx") {
+            read.tscircuit(&request.input);
+        }
+        #[cfg(not(feature = "tscircuit"))]
+        let _ = request;
+        let _ = format;
+        read
+    }
+
+    /// The saved build output of a `.tsx` entry, or the sources that its export compiles.
+    #[cfg(feature = "tscircuit")]
+    fn tscircuit(&mut self, entry: &Path) {
+        let Ok(root) = crate::source_inputs::project_root(entry) else {
+            return;
+        };
+        match crate::tsx::source(entry, None) {
+            Ok((_, Some(saved))) => self.files.push(saved),
+            _ => match crate::source_inputs::collect(entry) {
+                Ok(rows) => {
+                    let paths = rows.iter().filter_map(|row| row.get("path")?.as_str());
+                    self.files.extend(paths.map(|path| root.join(path)));
+                }
+                Err(_) => self.code = Some(root),
+            },
+        }
+    }
+
+    fn check(&self, path: &Path) -> Result<(), String> {
+        // A new file replaces nothing.
+        let Ok(target) = path.canonicalize() else {
+            return Ok(());
+        };
+        let held = self.files.iter().any(|file| same_file(file, &target));
+        #[cfg(feature = "gerber")]
+        let held = held
+            || self.gerber.as_ref().is_some_and(|folder| {
+                target.parent().is_some_and(|p| same_file(p, folder)) && is_gerber(&target)
+            });
+        let held = held
+            || self.job.as_ref().is_some_and(|root| {
+                target
+                    .strip_prefix(root)
+                    .is_ok_and(|rest| rest.components().count() > 1)
+            });
+        let held = held
+            || self.code.as_ref().is_some_and(|root| {
+                target.starts_with(root)
+                    && ["ts", "tsx", "js", "jsx"]
+                        .iter()
+                        .any(|e| has_extension(&target, e))
+            });
+        if held {
+            return Err(format!(
+                "{} is a file this conversion reads; choose another --out file",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Whether the file at `path` starts like one of a Gerber set.
+#[cfg(feature = "gerber")]
+fn is_gerber(path: &Path) -> bool {
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(4096).read_to_end(&mut head))
+        .is_ok_and(|_| gerber::is_set_file(&head))
+}
+
+/// Whether two paths lead to one file, also where the file system takes another spelling of the
+/// name for the same file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(x), Ok(y)) = (a.canonicalize(), b.canonicalize()) else {
+        return false;
+    };
+    if x == y {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino()));
+        matches!((id(&x), id(&y)), (Ok(x), Ok(y)) if x == y)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 /// Refuses to write over a file the conversion reads.
 fn check_source<'a>(path: &Path, sources: impl Iterator<Item = &'a Path>) -> Result<(), String> {
-    let Ok(target) = path.canonicalize() else {
-        return Ok(());
-    };
     for source in sources {
-        if source.canonicalize().is_ok_and(|s| s == target) {
+        if same_file(source, path) {
             return Err(format!(
                 "{} is the board to convert or its project; choose another --out file",
                 path.display()
