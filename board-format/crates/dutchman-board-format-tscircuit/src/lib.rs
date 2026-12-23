@@ -342,7 +342,8 @@ fn pads<'a>(
         let bare = areas::drill_holes(p, place, (owner, path.as_str()), out, notes);
         if p.drills.is_empty() || bare {
             let net = component.pad_nets.get(id);
-            let gone = !bare && ls.iter().all(|(lid, _)| copper.is_beyond(lid));
+            let lost = |lid: &str| copper.is_beyond(copper.placed(lid, bottom));
+            let gone = !bare && ls.iter().all(|(lid, _)| lost(lid));
             if gone {
                 tally.pad(path, net);
                 continue;
@@ -353,19 +354,21 @@ fn pads<'a>(
                 if bare && drawn.is_some_and(|l| areas::no_copper_left(l, &p.drills)) {
                     continue;
                 }
-                if copper.is_beyond(lid) {
+                if lost(lid) {
                     let at = format!("{path}/padstack/layers/{lid}");
                     tally.add(beyond::Lost::Face, at, net);
                     continue;
                 }
-                let (layer, local) = match copper.name(lid) {
-                    Some("top") => (Some(if bottom { "bottom" } else { "top" }), Some(Side::Top)),
-                    Some("bottom") => {
-                        let layer = if bottom { "top" } else { "bottom" };
-                        (Some(layer), Some(Side::Bottom))
-                    }
-                    // The model does not say which inner layer a bottom-side part's pad ends up on.
-                    Some(_) if bottom => (None, None),
+                // The footprint's own side of an outer layer is the other one on the bottom.
+                let (layer, local) = match copper.placed_name(lid, bottom) {
+                    Some("top") => (
+                        Some("top"),
+                        Some(if bottom { Side::Bottom } else { Side::Top }),
+                    ),
+                    Some("bottom") => (
+                        Some("bottom"),
+                        Some(if bottom { Side::Top } else { Side::Bottom }),
+                    ),
                     name => (name, None),
                 };
                 let Some(layer) = layer else {
@@ -385,7 +388,7 @@ fn pads<'a>(
             for (lid, drawn) in &p.padstack.layers {
                 let off = matches!(drawn, LayerShape::Shape { offset, rotation, .. }
                     if *offset != Point::default() || *rotation != 0.0);
-                if off && copper.in_stack(lid) && !copper.is_beyond(lid) {
+                if off && copper.in_stack(lid) && !lost(lid) {
                     loss(notes, &format!("{path}/padstack/layers/{lid}"));
                 }
             }
@@ -478,7 +481,7 @@ fn pads<'a>(
         // A shape of a layer that the file lacks must not choose the pad's one shape.
         let held: Vec<_> = ls
             .iter()
-            .filter(|(lid, _)| !copper.is_beyond(lid))
+            .filter(|(lid, _)| !copper.is_beyond(copper.placed(lid, bottom)))
             .copied()
             .collect();
         let ls = if held.is_empty() { ls } else { held };
@@ -489,15 +492,16 @@ fn pads<'a>(
             on_board: &on_board,
         };
         let clear = |layer: &str, edge: &[Point], work: &mut dutchman_board_core::WorkMeter| {
-            others.clear((layer, bottom), edge, ((component, stated), net), work)
+            others.clear(
+                copper,
+                (layer, bottom),
+                edge,
+                ((component, stated), net),
+                work,
+            )
         };
-        // A surface pad needs a layer we can name, and for an inner one of a part on the bottom
-        // the model does not say which that is.
-        let stackable = |id: &str| match copper.name(id) {
-            Some("top" | "bottom") => true,
-            Some(_) => !bottom,
-            None => false,
-        };
+        // A surface pad needs a layer we can name.
+        let stackable = |id: &str| copper.placed_name(id, bottom).is_some();
         let limits = (&mut *growth, &mut *work);
         let Some(written) = plated::pad(
             &ls,
@@ -564,9 +568,11 @@ fn pads<'a>(
             .iter()
             .filter(|(lid, _)| written.over.contains(*lid))
             .filter_map(|(lid, shape)| {
-                let (layer, local) = match copper.name(lid)? {
-                    "top" => (if bottom { "bottom" } else { "top" }, Some(Side::Top)),
-                    "bottom" => (if bottom { "top" } else { "bottom" }, Some(Side::Bottom)),
+                let (layer, local) = match copper.placed_name(lid, bottom)? {
+                    "top" if bottom => ("top", Some(Side::Bottom)),
+                    "top" => ("top", Some(Side::Top)),
+                    "bottom" if bottom => ("bottom", Some(Side::Top)),
+                    "bottom" => ("bottom", Some(Side::Bottom)),
                     name => (name, None),
                 };
                 Some(surface::Face {
@@ -628,7 +634,7 @@ fn pads<'a>(
             (&mut *growth, &mut *work),
             out,
         )?;
-        tally.ring(copper, &p.padstack, &path);
+        tally.ring(copper, (&p.padstack, bottom), &path);
         extras(&serialized(p), &kept, &path, notes);
         extras(
             &serialized(&p.padstack),
@@ -1220,7 +1226,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             if spans::via(&copper, (v, joined.as_slice()), &path, &mut out, &mut notes) {
                 let told = (path.as_str(), &mut notes);
                 planes.note_via(&copper, &joined, v, out.last(), told, &mut work)?;
-                tally.ring(&copper, &v.padstack, &path);
+                tally.ring(&copper, (&v.padstack, false), &path);
                 growth.check(&out, &notes)?;
                 continue;
             }
@@ -1267,7 +1273,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     let told = (path.as_str(), &mut notes);
                     planes.note_via(&copper, &joined, v, Some(&e), told, &mut work)?;
                     out.push(e);
-                    tally.ring(&copper, &v.padstack, &path);
+                    tally.ring(&copper, (&v.padstack, false), &path);
                     growth.check(&out, &notes)?;
                     continue;
                 }

@@ -238,10 +238,10 @@ fn eighteen_layers_leave_out_eight_with_bounded_notes() {
     assert!(via(&elements, "down").is_none());
 }
 
-/// A part on the bottom side may mirror its inner layers. With copper on `in1` to `in8` and none
-/// on `in9`, the mirrored pad would differ, so no inner layer is listed.
+/// A part on the bottom side mirrors its inner layers. With copper on `in1` to `in8` and none on
+/// `in9`, the part has none on `in1`, and its ring on `in1` lies on `in9`, which is left out.
 #[test]
-fn a_bottom_pad_looks_at_every_inner_layer() {
+fn a_bottom_pad_mirrors_every_inner_layer() {
     let (elements, _) = written(9, |board| {
         board["components"]["c"]["placement"]["side"] = "bottom".into();
         let layers = &mut board["footprints"]["fp"]["pads"]["plated"]["padstack"]["layers"];
@@ -251,5 +251,8 @@ fn a_bottom_pad_looks_at_every_inner_layer() {
         layers["in9"] = json!({"state":"no_copper"});
     });
     let plated = element(&elements, "pcb_plated_hole_id", "b/c/pads/plated").unwrap();
-    assert_eq!(plated["layers"], json!(["top", "bottom"]));
+    let listed = json!([
+        "top", "bottom", "inner2", "inner3", "inner4", "inner5", "inner6", "inner7", "inner8"
+    ]);
+    assert_eq!(plated["layers"], listed);
 }

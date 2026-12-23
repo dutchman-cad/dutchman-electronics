@@ -288,6 +288,29 @@ fn a_sliver_thinner_than_a_strip_does_not_vanish() {
     assert!(bound < 0.0051, "{bound}");
 }
 
+/// A corner at the height of a strip's middle counts as one edge there, not none, so the strip is
+/// not lost. The corner at (1.25, 0.015625) is in the middle of the lower of two strips, in numbers
+/// that binary fractions hold exactly.
+#[test]
+fn a_corner_at_the_middle_of_a_strip_keeps_the_strip() {
+    let corners = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.25, 0.015625),
+        (1.0, 0.0625),
+        (0.0, 0.0625),
+    ];
+    let (rects, _) = strips(&filled(&contour(&corners), &[]));
+    let upper = 1.0 + 0.25 / 3.0;
+    rectangles(
+        &rects,
+        &[
+            [0.625, 0.015625, 1.25, 0.03125],
+            [upper / 2.0, 0.046875, upper, 0.03125],
+        ],
+    );
+}
+
 #[test]
 fn a_stroke_around_strips_is_drawn_along_each_contour() {
     let mut triangle = filled(

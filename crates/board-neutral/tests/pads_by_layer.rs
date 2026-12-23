@@ -142,6 +142,42 @@ fn drawings_of_one_drilled_pad_become_one_pad() {
     assert_eq!(text.matches(" thru_hole ").count(), 1, "{text}");
 }
 
+/// The footprint of a bottom part names its inner layers as if the part were on the top, so they
+/// change places too, and a writer mirrors them back.
+#[test]
+fn the_inner_layers_of_a_bottom_part_mirror_there_and_back() {
+    let nothing = (PadShape::Round, 0.0, 0.0);
+    let shapes = [ROUND, nothing, SMALL, RECTANGLE];
+    let drawn = shapes.into_iter().enumerate();
+    let copper = drawn.map(|(l, s)| drawing(Some("1"), l, s, 0.8)).collect();
+    let document = board_neutral::convert(&board(copper), &[]).unwrap();
+    let pad = &document.boards["board"].footprints["footprint-0"].pads["pad-0"];
+    // The first inner layer of the board has no ring: the footprint's second one.
+    assert_eq!(pad.padstack.layers["layer-2"], LayerShape::NoCopper);
+    assert!(matches!(
+        pad.padstack.layers["layer-1"],
+        LayerShape::Shape {
+            shape: Shape::Circle { .. },
+            ..
+        }
+    ));
+
+    let written =
+        dutchman_board_format_tscircuit::encode(&document, &Budget::default(), false).unwrap();
+    let elements: Vec<serde_json::Value> = serde_json::from_slice(&written.bytes).unwrap();
+    let holes: Vec<_> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_plated_hole")
+        .collect();
+    let [hole] = holes.as_slice() else {
+        panic!("{holes:?}")
+    };
+    assert_eq!(
+        hole["layers"],
+        serde_json::json!(["top", "bottom", "inner2"])
+    );
+}
+
 #[test]
 fn a_layer_without_a_drawing_stays_unknown() {
     let copper = [0, 3].map(|l| drawing(Some("1"), l, ROUND, 0.8)).to_vec();

@@ -46,6 +46,13 @@ Side and explicit mirror are separate fields; readers must not apply either twic
 For example, local `(1,2)` at `(10,20)`, bottom, 90 degrees, no explicit mirror,
 becomes board `(12,21)`. Text has its own local mirror and anchor.
 
+A footprint's layers are described the same way, as if its component were on the top. Where a
+component places it on the bottom, the layers that the footprint names change places with their
+mirror images in the stack: top with bottom (copper, mask, paste, and the other sided layers), and
+the first inner copper layer with the last, the second with the second to last, and so on. So a
+padstack's layer is the board's layer only for a component on the top. Every adapter describes a
+bottom footprint this way, and every writer mirrors the layers back.
+
 A component's local +Z points outward from its seating plane. The bottom-side 3D
 transform flips local Y and Z (a proper 180-degree rotation about X), followed by
 board rotation and translation. Model-local scale, rotation, and translation

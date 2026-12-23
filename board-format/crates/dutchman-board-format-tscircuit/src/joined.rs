@@ -258,8 +258,7 @@ impl<'a> Joined<'a> {
     }
 
     /// The inner layers where this padstack has no ring, and copper of its net reaches the hole at
-    /// `at`. For a part on the bottom side the model does not say which inner layer is which, so
-    /// they count only when the padstack has copper on none of them.
+    /// `at`. For a part on the bottom side (`bottom`) the padstack's layers change places.
     pub(super) fn layers(
         &self,
         copper: &Copper,
@@ -270,12 +269,9 @@ impl<'a> Joined<'a> {
         let Some(NetRef::Net { id: net }) = net.filter(|_| !self.0.is_empty()) else {
             return Ok(Vec::new());
         };
-        let none = |id: &str| padstack.layers.get(id) == Some(&LayerShape::NoCopper);
-        let mut inner = copper.inner().map(|(id, _)| id);
-        let mut beyond = copper.beyond().iter();
-        if bottom && !(inner.all(none) && beyond.all(|id| none(id))) {
-            return Ok(Vec::new());
-        }
+        let none = |id: &str| {
+            padstack.layers.get(copper.placed(id, bottom)) == Some(&LayerShape::NoCopper)
+        };
         let mut found = Vec::new();
         for (id, name) in copper.inner() {
             let drawn = copper.name(id).is_some();

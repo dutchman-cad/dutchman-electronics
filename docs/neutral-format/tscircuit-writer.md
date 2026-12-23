@@ -178,10 +178,9 @@ the layers where their padstack has copper. They also list an inner layer withou
 copper region or a current zone fill of the same net covers the hole there, as an
 [internal plane](planes.md) does. Where one area of that copper holds the whole ring, the ring adds
 no copper and there is no note; where the ring reaches past it, there is a `target.intent_flattened`
-note at `padstack/layers`. For a
-part on the bottom side the model does not
-say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
-pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
+note at `padstack/layers`. A footprint is
+described as if its component were on the top ([frames and sides](model.md#frames-and-sides)), so
+for a part on the bottom side we mirror all its copper layers back, the inner ones too. Shapes on a plane with negative
 polarity are gaps, not copper, and are left out. [Internal planes](planes.md)
 lists the planes of our boards with their areas. The next section covers blind and buried vias.
 
@@ -279,8 +278,8 @@ with the number of objects and the first ten of their paths. One more note names
 nets that lose copper this way, and counts the rest. Those nets may not join all their pads in the
 file. The file's `source_trace` still lists the ports of each net.
 
-A part on the bottom side may mirror its inner layers. So a through pad lists inner layers only
-when mirroring makes no difference over all inner layers of the stack, also the lost ones.
+A part on the bottom side mirrors its inner layers over the whole stack, so what its footprint has
+on `In1` may lie on a lost layer, and the other way around.
 
 Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/many_inner_layers.rs` write
 hand-made boards of 10, 11, and 18 copper layers. No test board of ours in another format has more
@@ -504,8 +503,7 @@ a round hole or a slot at its own position. The fields come from the vendored
 has exactly copper that the pad has, so the file is exact and no layer gets a loss note. Each surface
 pad lies on one layer (`pcb_smtpad.ts`, `layer`), inner ones included, and has the part, number, port,
 and net of the plated hole, and on an outer layer the mask settings of that face. The other shapes
-must be circles, ovals, rectangles, or rounded rectangles with one corner radius, and a part on the
-bottom side gets no surface pad on an inner layer, because the source does not say which one it is. A
+must be circles, ovals, rectangles, or rounded rectangles with one corner radius. A
 reader that does not put the two together sees more than one pad with that number.
 
 **What the note says.** At each layer whose copper differs, the note says why, and names the shape

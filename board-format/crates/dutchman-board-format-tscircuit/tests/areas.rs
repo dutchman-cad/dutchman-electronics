@@ -253,16 +253,22 @@ fn shapes_on_a_negative_plane_are_not_copper() {
 }
 
 #[test]
-fn a_bottom_side_part_keeps_only_layers_that_are_certain() {
+fn a_bottom_side_part_mirrors_its_copper_layers() {
     let (elements, notes) = written(|board| {
         board["components"]["c"]["placement"]["side"] = "bottom".into();
         board["footprints"]["fp"]["pads"]["all"]["padstack"]["layers"]["z"] =
             json!({"state":"no_copper"});
     });
     let pad = element(&elements, "pcb_plated_hole_id", "b/c/pads/all").unwrap();
-    assert_eq!(pad["layers"], json!(["top", "bottom"]));
-    assert!(element(&elements, "pcb_smtpad_id", "b/c/pads/embedded").is_none());
-    assert!(lost(&notes, "components/c/pads/embedded"));
+    // The footprint has no ring on inner1 (z), so the part has none on inner4.
+    let listed = json!(["top", "bottom", "inner1", "inner2", "inner3"]);
+    assert_eq!(pad["layers"], listed);
+    // Its pad on inner1 lies on inner4.
+    let embedded = element(&elements, "pcb_smtpad_id", "b/c/pads/embedded").unwrap();
+    assert_eq!(embedded["layer"], "inner4");
+    near(&embedded["width"], 1.0);
+    near(&embedded["height"], 0.5);
+    assert!(!lost(&notes, "components/c/pads/embedded"));
     // The bare slot's turn flips with the part.
     let slot = element(
         &elements,
@@ -403,8 +409,18 @@ fn a_plated_pad_lists_the_planes_that_join_it() {
             ["y"].as_slice(),
             json!(["top", "bottom", "inner1", "inner2", "inner3", "inner4"]),
         ),
-        // On the bottom the inner layers count only when the pad has a ring on none of them.
-        ("bottom", ["y"].as_slice(), json!(["top", "bottom"])),
+        // On the bottom the footprint's inner2 (y) lies on inner3, away from the plane.
+        (
+            "bottom",
+            ["y"].as_slice(),
+            json!(["top", "bottom", "inner1", "inner2", "inner4"]),
+        ),
+        // Its inner3 (x) lies on inner2, where the plane joins the hole.
+        (
+            "bottom",
+            ["x"].as_slice(),
+            json!(["top", "bottom", "inner1", "inner2", "inner3", "inner4"]),
+        ),
         (
             "bottom",
             ["z", "y", "x", "w"].as_slice(),

@@ -57,9 +57,9 @@ counts as missing in one place and as extra in the other.
 
 The sum of the area alone is too weak for a large plane: its edges may be so long that a filled
 clearance hole stays within the sum. So every corner of the edge of the copper of one net on one
-layer must also lie within 0.0012 mm of an edge of the other file, and a sharp corner as much farther
-as its two edges move it, at most 0.006 mm. This is not asked of an area that
-a note drops or approximates.
+layer must also lie within 0.0012 mm of an edge of the other file. A corner that lies in a gap of its
+own area, inside another hole or, for a hole, outside the outline, is no corner of the copper: holes
+may cross each other. This is not asked of an area that a note drops or approximates.
 
 ## What a cell says
 

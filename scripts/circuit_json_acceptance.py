@@ -1756,12 +1756,16 @@ def on_copper(point, contours):
     return inside(point, contours[0]) and not any(inside(point, hole) for hole in contours[1:])
 
 
-def corner_reach(before, corner, after, tolerance):
-    """How far a corner may move when each of its two edges moves by `tolerance`: the sharper the
-    corner, the farther, as where two clearance circles meet. At most five times as far."""
-    turn = (math.atan2(before[1] - corner[1], before[0] - corner[0])
-            - math.atan2(after[1] - corner[1], after[0] - corner[0]))
-    return tolerance / max(abs(math.sin(turn / 2)), 0.2)
+def buried(corner, contours, own):
+    """Whether a corner of contour `own` of an area lies in a gap that another of its contours
+    leaves: inside another hole, or for a hole outside the outline. Holes may cross each other
+    and the outline, so such a corner is no corner of the copper."""
+    for i, contour in enumerate(contours):
+        if i != own and inside(corner, contour) == (i > 0) and all(
+                segment_distance(corner, a, b) > NOTHING
+                for a, b in zip(contour, contour[1:] + contour[:1])):
+            return True
+    return False
 
 
 def lost_corner(areas, others, tolerance):
@@ -1772,13 +1776,13 @@ def lost_corner(areas, others, tolerance):
              for a, b in zip(c, c[1:] + c[:1])]
     index = Shape(edges, filled=True) if edges else None
     for i, area in enumerate(areas):
-        for contour in area['contours']:
+        for k_contour, contour in enumerate(area['contours']):
             for k, (x, y) in enumerate(contour):
-                reach = corner_reach(contour[k - 1], (x, y), contour[(k + 1) % len(contour)],
-                                     tolerance)
-                if index and any(segment_distance((x, y), a, b) <= reach
-                                 for a, b in index.near_chords(x - reach, y - reach,
-                                                               x + reach, y + reach)):
+                if index and any(segment_distance((x, y), a, b) <= tolerance
+                                 for a, b in index.near_chords(x - tolerance, y - tolerance,
+                                                               x + tolerance, y + tolerance)):
+                    continue
+                if buried((x, y), area['contours'], k_contour):
                     continue
                 # A corner inside the area, or inside another one, is no edge of the copper.
                 around = [(x + 2 * tolerance * math.cos(math.tau * k / 16),

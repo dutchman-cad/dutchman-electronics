@@ -105,6 +105,34 @@ impl<'a> Copper<'a> {
         &self.beyond
     }
 
+    /// The board layer where the layer `id` of a part's footprint lies. A footprint is described
+    /// as if it were on the top, so for a part on the bottom (`bottom`) the copper layers change
+    /// places, the inner ones too. Without the order of the strata only the outer two can.
+    pub(super) fn placed<'b>(&'b self, id: &'b str, bottom: bool) -> &'b str {
+        if !bottom {
+            return id;
+        }
+        if let Some(at) = self.order.iter().position(|l| *l == id) {
+            return self.order.iter().rev().nth(at).copied().unwrap_or(id);
+        }
+        let other = match self.by_id.get(id) {
+            Some(&"top") => "bottom",
+            Some(&"bottom") => "top",
+            _ => return id,
+        };
+        let found = self.names.iter().find(|(_, name)| *name == other);
+        found.map_or(id, |&(layer, _)| layer)
+    }
+
+    /// The name in the target of the layer where the layer `id` of a part's footprint lies.
+    pub(super) fn placed_name(&self, id: &str, bottom: bool) -> Option<&'static str> {
+        match self.name(id) {
+            Some("top") if bottom => Some("bottom"),
+            Some("bottom") if bottom => Some("top"),
+            _ => self.name(self.placed(id, bottom)),
+        }
+    }
+
     /// Whether the strata give the order of the copper layers.
     pub(super) fn has_order(&self) -> bool {
         !self.order.is_empty()
@@ -211,7 +239,7 @@ impl<'a> Copper<'a> {
     ) {
         for (id, drawn) in &padstack.layers {
             // The layers the target cannot name have their own notes.
-            if self.is_beyond(id) {
+            if self.is_beyond(self.placed(id, bottom)) {
                 continue;
             }
             let LayerShape::Shape {
@@ -223,14 +251,9 @@ impl<'a> Copper<'a> {
                 continue;
             };
             let listed = self.is_copper(id)
-                && self.name(id).is_some_and(|name| {
-                    let name = match name {
-                        "top" if bottom => "bottom",
-                        "bottom" if bottom => "top",
-                        name => name,
-                    };
-                    layers.contains(&name)
-                });
+                && self
+                    .placed_name(id, bottom)
+                    .is_some_and(|name| layers.contains(&name));
             let turned = *rotation != 0.0 && !matches!(shape, Shape::Circle { .. });
             if !listed || shape != ring || *offset != Point::default() || turned {
                 loss(notes, &format!("{path}/padstack/layers/{id}"));
@@ -283,31 +306,28 @@ impl<'a> Copper<'a> {
         let mut outer = Vec::new();
         let mut inner = Vec::new();
         for (id, name) in &self.names {
-            let shape = padstack.layers.get(*id);
             match *name {
-                "top" | "bottom" if has(shape) || shape.is_none() => outer.push(match *name {
-                    "top" if bottom => "bottom",
-                    "bottom" if bottom => "top",
-                    name => name,
-                }),
-                "top" | "bottom" => {}
-                name => inner.push((name, has(shape))),
+                "top" | "bottom" => {
+                    let shape = padstack.layers.get(*id);
+                    if has(shape) || shape.is_none() {
+                        outer.push(match *name {
+                            "top" if bottom => "bottom",
+                            "bottom" if bottom => "top",
+                            name => name,
+                        });
+                    }
+                }
+                name => {
+                    // The padstack's layer that lies on this one.
+                    let shape = padstack.layers.get(self.placed(id, bottom));
+                    if has(shape) || joined.contains(&name) {
+                        inner.push(name);
+                    }
+                }
             }
         }
         outer.sort_by_key(|name| *name == "bottom");
-        // The model does not say whether a bottom-side part mirrors its inner layers, so they
-        // are listed only when that makes no difference.
-        // Every inner layer of the stack counts for that, also one the target cannot name.
-        let drawn: Vec<bool> = inner
-            .iter()
-            .map(|(_, on)| *on)
-            .chain(self.beyond.iter().map(|id| has(padstack.layers.get(*id))))
-            .collect();
-        let same = drawn.iter().eq(drawn.iter().rev());
-        if !bottom || same {
-            let listed = |(name, on): &&(&'static str, bool)| *on || joined.contains(name);
-            outer.extend(inner.iter().filter(listed).map(|(name, _)| *name));
-        }
+        outer.append(&mut inner);
         outer
     }
 }

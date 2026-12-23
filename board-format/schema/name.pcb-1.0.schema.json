@@ -2033,7 +2033,7 @@
     },
     "Footprint": {
       "additionalProperties": false,
-      "description": "A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.",
+      "description": "A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.\nIts layers are described as if its component were on the top. For a component on the bottom\neach layer it names changes places with its mirror image in the stack: top with bottom, and\nthe first inner copper layer with the last, and so on.",
       "properties": {
         "anchors": {
           "default": [],

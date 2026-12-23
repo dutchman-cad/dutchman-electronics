@@ -112,9 +112,11 @@ impl<'a> Tally<'a> {
 
     /// Counts a written via or plated pad that has copper on a layer the file lacks. Its hole
     /// still connects the layers of the file, so it takes nothing from its net.
-    pub(super) fn ring(&mut self, copper: &Copper, stack: &Padstack, path: &str) {
+    pub(super) fn ring(&mut self, copper: &Copper, (stack, bottom): (&Padstack, bool), path: &str) {
         let mut layers = stack.layers.iter();
-        if layers.any(|(id, l)| copper.is_beyond(id) && matches!(l, LayerShape::Shape { .. })) {
+        if layers.any(|(id, l)| {
+            copper.is_beyond(copper.placed(id, bottom)) && matches!(l, LayerShape::Shape { .. })
+        }) {
             self.add(Lost::Ring, path.to_string(), None);
         }
     }
