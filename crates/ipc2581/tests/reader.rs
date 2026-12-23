@@ -1456,3 +1456,121 @@ fn sets_after_a_negative_set_are_read() {
     let sets = set(negative, "") + &set("", TRACK);
     assert_eq!(read(&sets), (2, vec![]));
 }
+
+/// An empty board with `features` in a set of `layer`, and a 4 mm by 2 mm rectangle and a circle
+/// of 2 mm in its dictionary of standard shapes.
+fn with_shapes(layer: &str, features: &str) -> board_model::ReadOutcome {
+    let xml = with_top_copper("A", features);
+    let shapes = "<DictionaryStandard units=\"MILLIMETER\">\
+        <EntryStandard id=\"BAR\"><RectCenter width=\"4.0\" height=\"2.0\"/></EntryStandard>\
+        <EntryStandard id=\"DOT\"><Circle diameter=\"2.0\"/></EntryStandard>\
+        <EntryStandard id=\"ODD\"><Donut/></EntryStandard></DictionaryStandard>";
+    let xml = xml
+        .replacen("<DictionaryStandard units=\"MILLIMETER\"/>", shapes, 1)
+        .replacen(
+            "<LayerFeature layerRef=\"F.Cu\"><Set",
+            &format!("<LayerFeature layerRef=\"{layer}\"><Set"),
+            1,
+        );
+    assert!(xml.contains("id=\"BAR\"") && xml.contains(&format!("\"{layer}\"><Set")));
+    Ipc2581.read(xml.as_bytes()).unwrap()
+}
+
+/// The box around a contour's lines: low x, low y, high x, high y.
+fn lines_box(contour: &board_model::Contour) -> [f64; 4] {
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for s in &contour.segments {
+        if let Segment::Line { from, to } = s {
+            for p in [from, to] {
+                out = [
+                    out[0].min(p.x),
+                    out[1].min(p.y),
+                    out[2].max(p.x),
+                    out[3].max(p.y),
+                ];
+            }
+        }
+    }
+    out
+}
+
+fn says(out: &board_model::ReadOutcome, text: &str) -> bool {
+    out.notes.iter().any(|n| n.message.contains(text))
+}
+
+#[test]
+fn a_shape_drawn_outside_a_pad_is_read_with_its_turn() {
+    use board_model::Graphic;
+    let bar = "<Xform rotation=\"90.0\"/><Location x=\"120\" y=\"-110\"/><StandardPrimitiveRef id=\"BAR\"/>";
+    let silk = with_shapes("F.Silkscreen", bar);
+    let [Graphic::Area { contour, .. }] = silk.board.graphics.as_slice() else {
+        panic!("one area: {:?}", silk.board.graphics);
+    };
+    let turned = [119.0, -112.0, 121.0, -108.0];
+    for (found, wanted) in lines_box(contour).into_iter().zip(turned) {
+        close(found, wanted);
+    }
+    // On copper it is copper of its net.
+    let copper = with_shapes("F.Cu", bar);
+    let [CopperItem::Region { contour, net, .. }] = copper.board.copper.as_slice() else {
+        panic!("one region: {:?}", copper.board.copper);
+    };
+    assert_eq!(net.as_deref(), Some("A"));
+    for (found, wanted) in lines_box(contour).into_iter().zip(turned) {
+        close(found, wanted);
+    }
+    // A shape that is not read, and what is not applied, are counted.
+    let odd = with_shapes("F.Silkscreen", "<StandardPrimitiveRef id=\"ODD\"/>");
+    assert!(odd.board.graphics.is_empty());
+    assert!(says(
+        &odd,
+        "1 drawn standard shapes of a kind not read omitted"
+    ));
+    let mirrored = "<Xform mirror=\"true\"/><StandardPrimitiveRef id=\"DOT\"/>";
+    assert!(says(
+        &with_shapes("F.Silkscreen", mirrored),
+        "1 mirrors, scales, or offsets of drawn features omitted"
+    ));
+    let line = format!("<Xform rotation=\"90.0\"/>{TRACK}");
+    assert!(says(
+        &with_shapes("F.Silkscreen", &line),
+        "1 turns of drawn lines and fills omitted"
+    ));
+}
+
+#[test]
+fn a_polyline_keeps_its_curved_steps_and_its_own_width() {
+    use board_model::Graphic;
+    let steps = "<PolyBegin x=\"110\" y=\"-110\"/><PolyStepSegment x=\"112\" y=\"-110\"/>\
+        <PolyStepCurve x=\"114\" y=\"-112\" centerX=\"112\" centerY=\"-112\" clockwise=\"true\"/>\
+        <PolyStepSegment x=\"114\" y=\"-115\"/>";
+    let width = "<LineDesc lineWidth=\"0.2\" lineEnd=\"ROUND\"/>";
+    let out = with_shapes(
+        "F.Silkscreen",
+        &format!("<Polyline>{steps}{width}</Polyline>"),
+    );
+    let [Graphic::Path { contour, width, .. }] = out.board.graphics.as_slice() else {
+        panic!("one path: {:?}", out.board.graphics);
+    };
+    close(*width, 0.2);
+    assert_eq!(contour.segments.len(), 3);
+    for (found, wanted) in lines_box(contour)
+        .into_iter()
+        .zip([110.0, -115.0, 114.0, -110.0])
+    {
+        close(found, wanted);
+    }
+    assert!(says(
+        &out,
+        "1 curve bulges on drawn lines (each kept as a straight line) omitted"
+    ));
+    // Without a width there is nothing to draw, and that is said.
+    let bare = with_shapes("F.Silkscreen", &format!("<Polyline>{steps}</Polyline>"));
+    assert!(bare.board.graphics.is_empty());
+    assert!(says(&bare, "1 features with no width omitted"));
+}

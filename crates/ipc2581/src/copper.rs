@@ -94,6 +94,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut polyline = Vec::new();
     let mut owner = None;
     let mut location = Point::default();
+    // The turn of the open Features, in degrees.
+    let mut turn = 0.0;
     let mut styles = BTreeMap::<String, (f64, bool)>::new();
     let mut mask_centers = std::collections::BTreeSet::new();
     // Nine neighboring 0.001 mm cells bound each lookup to at most 576 candidates.
@@ -264,22 +266,79 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         styles.entry(entry.clone()).or_default().1 =
                             get(&a, "fillProperty")? == "HOLLOW";
                     }
+                    "LineDesc" if path.iter().any(|p| p == "EntryStandard") => {
+                        if let Ok(width) = size(&a, "lineWidth") {
+                            styles.entry(entry.clone()).or_default().0 = width;
+                        }
+                    }
+                    "FillDesc" if path.iter().any(|p| p == "EntryStandard") => {
+                        styles.entry(entry.clone()).or_default().1 =
+                            a.get("fillProperty").is_some_and(|p| p == "HOLLOW");
+                    }
+                    "Features" => turn = 0.0,
                     "Location" if layer.is_some() && pad.is_none() => {
                         location = point(&a, "x", "y")?
                     }
-                    "UserPrimitiveRef" if layer.is_some() && pad.is_none() => {
+                    "Xform" if layer.is_some() && pad.is_none() => {
+                        turn = a.get("rotation").map_or(Ok(0.0), |r| num(r))?;
+                        let plain = a.iter().all(|(key, value)| match key.as_str() {
+                            "rotation" => true,
+                            "mirror" => value == "false",
+                            "scale" => num(value).is_ok_and(|s| s == 1.0),
+                            _ => false,
+                        });
+                        if !plain {
+                            *losses
+                                .entry("mirrors, scales, or offsets of drawn features".into())
+                                .or_default() += 1;
+                        }
+                    }
+                    "UserPrimitiveRef" | "StandardPrimitiveRef"
+                        if layer.is_some() && pad.is_none() =>
+                    {
                         let id = get(&a, "id")?;
                         let contour = if let Some(c) = polygons.get(id) {
-                            placed(c, location, 0.0, &mut copied)?
-                        } else if let Some((shape, x, y)) = shapes.get(id) {
-                            let mut contour = pad_outline(*shape, *x, *y, Point::default(), 0.0);
-                            move_contour(&mut contour, location, 0.0);
-                            contour
+                            Some(placed(c, location, turn, &mut copied)?)
                         } else {
-                            return Err(bad("unsupported graphic primitive"));
+                            shapes
+                                .get(id)
+                                .map(|(shape, x, y)| pad_outline(*shape, *x, *y, location, turn))
                         };
                         let l = layer.ok_or_else(|| bad("graphic layer"))?;
                         let (width, hollow) = styles.get(id).copied().unwrap_or_default();
+                        let standard = name == "StandardPrimitiveRef";
+                        let Some(contour) =
+                            contour.filter(|_| !(standard && hollow && width <= 0.0))
+                        else {
+                            if !standard {
+                                return Err(bad("unsupported graphic primitive"));
+                            }
+                            *losses
+                                .entry("drawn standard shapes of a kind not read".into())
+                                .or_default() += 1;
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        };
+                        let copper = out
+                            .board
+                            .layers
+                            .get(l)
+                            .is_some_and(|l| l.kind == LayerKind::Copper);
+                        if standard && copper && !hollow {
+                            // Copper of a net, and not a drawing on the copper layer.
+                            out.board.copper.push(CopperItem::Region {
+                                layer: l,
+                                contour,
+                                holes: vec![],
+                                net: names.copy_some(net.as_ref())?,
+                            });
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        }
                         out.board.graphics.push(if hollow {
                             Graphic::Path {
                                 layer: l,
@@ -296,7 +355,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             }
                         });
                     }
-                    "Polyline" if layer.is_some() => polyline.clear(),
+                    "Polyline" if layer.is_some() => {
+                        polyline.clear();
+                        lose_turn(turn, &mut losses);
+                    }
                     "PolyBegin" | "PolyStepSegment"
                         if layer.is_some() && path.iter().any(|p| p == "Polyline") =>
                     {
@@ -304,6 +366,32 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             return Err(bad("polyline limit"));
                         }
                         polyline.push(point(&a, "x", "y")?);
+                    }
+                    "PolyStepCurve" if layer.is_some() && path.iter().any(|p| p == "Polyline") => {
+                        // As on a pour's edge: the bulge is not sourced, the curve's end is.
+                        if polyline.len() >= 400_000 {
+                            return Err(bad("polyline limit"));
+                        }
+                        polyline.push(point(&a, "x", "y")?);
+                        *losses
+                            .entry(
+                                "curve bulges on drawn lines (each kept as a straight line)".into(),
+                            )
+                            .or_default() += 1;
+                    }
+                    "LineDesc" if layer.is_some() && !polyline.is_empty() => {
+                        let width = size(&a, "lineWidth")?;
+                        if let Some(end) = a.get("lineEnd").filter(|s| *s != "ROUND") {
+                            *losses.entry(format!("line ends ({end})")).or_default() += 1;
+                        } else {
+                            out.board.graphics.push(Graphic::Path {
+                                layer: layer.ok_or_else(|| bad("polyline layer"))?,
+                                contour: joined(&polyline),
+                                width,
+                                owner: names.copy_some(owner.as_ref())?,
+                            });
+                        }
+                        polyline.clear();
                     }
                     "LineDescRef" if layer.is_some() => {
                         let desc = line_defs
@@ -321,18 +409,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 out,
                             )?;
                         } else if !polyline.is_empty() {
-                            let segments = polyline
-                                .windows(2)
-                                .filter_map(|w| {
-                                    Some(Segment::Line {
-                                        from: *w.first()?,
-                                        to: *w.get(1)?,
-                                    })
-                                })
-                                .collect();
                             out.board.graphics.push(Graphic::Path {
                                 layer: layer.ok_or_else(|| bad("polyline layer"))?,
-                                contour: Contour { segments },
+                                contour: joined(&polyline),
                                 width,
                                 owner: names.copy_some(owner.as_ref())?,
                             });
@@ -351,6 +430,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         net = a.get("net").cloned();
                         owner = a.get("componentRef").cloned();
                         location = Point::default();
+                        turn = 0.0;
                         layer = feature_layer;
                         protection_role = feature_role.clone();
                         negative_set = false;
@@ -400,6 +480,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Line" | "Arc" if layer.is_some() => {
                         line = Some((name.clone(), a.clone()));
+                        lose_turn(turn, &mut losses);
                     }
                     "LineDesc" if line.is_some() => {
                         let (kind, b) = line.take().ok_or_else(|| bad("missing line"))?;
@@ -424,6 +505,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         )?;
                     }
 
+                    "Contour" if layer.is_some() => lose_turn(turn, &mut losses),
                     "Polygon" | "Cutout" if layer.is_some() => {
                         if contours.len() >= 4096 {
                             return Err(bad("copper contour limit"));
@@ -489,6 +571,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             polygons.insert(entry.clone(), polygon(&primitive_points)?);
                             primitive_points.clear();
                         }
+                    }
+                    b"Polyline" if !polyline.is_empty() => {
+                        polyline.clear();
+                        *losses.entry("features with no width".into()).or_default() += 1;
                     }
                     b"Line" | b"Arc" if line.is_some() => {
                         line = None;
@@ -954,6 +1040,30 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
         return Err(bad(format!("primitive reference cycle at {}", key.1)));
     }
     Ok(())
+}
+
+/// Counts a line or fill that a turn applies to: they are read at the positions written, unturned.
+fn lose_turn(turn: f64, losses: &mut BTreeMap<String, usize>) {
+    if turn != 0.0 {
+        *losses
+            .entry("turns of drawn lines and fills".into())
+            .or_default() += 1;
+    }
+}
+
+/// The straight lines from point to point.
+fn joined(points: &[Point]) -> Contour {
+    Contour {
+        segments: points
+            .windows(2)
+            .filter_map(|w| {
+                Some(Segment::Line {
+                    from: *w.first()?,
+                    to: *w.get(1)?,
+                })
+            })
+            .collect(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
