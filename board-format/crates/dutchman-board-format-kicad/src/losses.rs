@@ -6,8 +6,8 @@
 use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, used_nets, Board, Document, Id, Layer, LayerKind, Side, Stratum,
-    Transform3,
+    copper_outside_stack, used_nets, Board, Document, Footprint, Id, Layer, LayerKind, Pad,
+    Padstack, Side, Stratum, Transform3,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -471,7 +471,7 @@ fn footprints(
             continue;
         }
         rest(
-            serde_json::to_value(footprint),
+            footprint_value(footprint),
             &["name", "pads", "graphics", "texts"],
             &field,
             "footprint",
@@ -489,7 +489,7 @@ fn footprints(
                 said.attributes.remove("kicad.zone_connect");
             }
             rest(
-                serde_json::to_value(&said),
+                pad_value(said),
                 &["number", "position", "rotation", "padstack", "drills"],
                 &field,
                 "pad",
@@ -497,7 +497,7 @@ fn footprints(
             )?;
             // What a pad's clearance and connection cannot say is noted where the pad is written.
             rest(
-                serde_json::to_value(&pad.padstack),
+                padstack_value(&pad.padstack),
                 &["layers", "margins", "tenting", "clearance", "thermal"],
                 &format!("{field}/padstack"),
                 "pad",
@@ -517,6 +517,29 @@ fn footprints(
         growth.report(notes)?;
     }
     Ok(())
+}
+
+// A tree of JSON values takes many times the memory of what it holds. These three leave out the
+// lists that hold the shapes of a board, which are all among the written fields.
+
+fn footprint_value(footprint: &Footprint) -> serde_json::Result<Value> {
+    let mut said = footprint.clone();
+    said.pads.clear();
+    said.graphics.clear();
+    said.texts.clear();
+    serde_json::to_value(said)
+}
+
+fn pad_value(mut said: Pad) -> serde_json::Result<Value> {
+    said.padstack = Default::default();
+    said.drills.clear();
+    serde_json::to_value(said)
+}
+
+fn padstack_value(padstack: &Padstack) -> serde_json::Result<Value> {
+    let mut said = padstack.clone();
+    said.layers.clear();
+    serde_json::to_value(said)
 }
 
 fn components(
@@ -820,4 +843,30 @@ pub(super) fn no_stack(
         format!("{path}/stackup"),
         format!("The sheets of the stack are not written: {why}"),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_shapes_of_a_footprint_are_not_turned_into_values() {
+        let points: Vec<Value> = (0..1000).map(|i| json!({"x": i, "y": i * i})).collect();
+        let footprint: Footprint = serde_json::from_value(json!({"pads": {"p": {
+            "position": {"x": 0, "y": 0},
+            "padstack": {"layers": {"top": {"state": "shape",
+                "shape": {"type": "polygon", "points": points}}}}}}}))
+        .unwrap();
+        let pad = footprint.pads.values().next().unwrap();
+        for value in [
+            footprint_value(&footprint),
+            pad_value(pad.clone()),
+            padstack_value(&pad.padstack),
+        ] {
+            let text = value.unwrap().to_string();
+            assert!(text.len() < 300, "{text}");
+        }
+    }
 }

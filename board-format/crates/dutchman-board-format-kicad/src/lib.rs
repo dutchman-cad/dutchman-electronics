@@ -976,7 +976,12 @@ fn write_board(
         held: Vec::new(),
     };
     // Report every excluded field, including metadata; no native opaque data is replayed.
-    let value = serde_json::to_value(document).map_err(|_| refuse("Cannot inspect document"))?;
+    // A tree of JSON values takes many times the memory of what it holds, so what is skipped
+    // here is emptied first.
+    let mut said = Document::clone(document);
+    said.boards.clear();
+    said.resources.clear();
+    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect document"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
             if !matches!(
@@ -999,7 +1004,22 @@ fn write_board(
     }
     losses::document(document, &mut growth, &mut notes)?;
     let copper = copper_names(board);
-    let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
+    let mut said = board.clone();
+    said.boundary.clear();
+    said.routes.clear();
+    said.vias.clear();
+    said.zones.clear();
+    said.copper_regions.clear();
+    said.keepouts.clear();
+    said.drills.clear();
+    said.graphics.clear();
+    said.texts.clear();
+    said.variants.clear();
+    said.nets.clear();
+    said.rules.clear();
+    said.footprints.clear();
+    said.components.clear();
+    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
             if !matches!(
