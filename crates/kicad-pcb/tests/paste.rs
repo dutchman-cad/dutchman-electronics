@@ -1,0 +1,191 @@
+//! Solder paste of pads, on copies of our CC0 boards with paste tokens added in memory. The
+//! sizes these tokens give were measured: KiCad 10.0.9, run as a program, plotted the paste
+//! layers of the changed `k10-one-thru-hole-pads` (pad "1" is 1.8 mm round, pad "2" a 2.0 x 1.4
+//! oval, both plated).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use board_model::{Board, CopperItem, InputFormat, LayerMap, PadPaste};
+use kicad_pcb::KiCad;
+
+const HOLES: &str = include_str!("boards/k10-one-thru-hole-pads.kicad_pcb");
+const LAYERS: &str = r#"(layers "*.Cu" "*.Mask")"#;
+
+fn read(text: &str) -> (Board, Vec<String>) {
+    let out = KiCad.read(text.as_bytes()).unwrap();
+    let notes = out.notes.iter().map(|n| n.message.clone()).collect();
+    (out.board, notes)
+}
+
+/// The text with `with` in place of the layers of the pad of this number.
+fn pad_layers(text: &str, number: &str, with: &str) -> String {
+    let pad = text.find(&format!(r#"(pad "{number}" thru_hole"#)).unwrap();
+    let at = pad + text[pad..].find(LAYERS).unwrap();
+    format!("{}{with}{}", &text[..at], &text[at + LAYERS.len()..])
+}
+
+/// Pad "1" with paste on the front and a margin of its own, pad "2" with paste on both sides.
+fn pasted(margin: f64) -> String {
+    let one = pad_layers(
+        HOLES,
+        "1",
+        &format!(r#"(layers "*.Cu" "*.Mask" "F.Paste") (solder_paste_margin {margin})"#),
+    );
+    pad_layers(&one, "2", r#"(layers "*.Cu" "*.Mask" "F.Paste" "B.Paste")"#)
+}
+
+/// The paste of the pad with a hole of this number.
+fn holed(board: &Board, wanted: &str) -> [Option<PadPaste>; 2] {
+    let at = board
+        .copper
+        .iter()
+        .position(|c| matches!(c, CopperItem::Pad { number: Some(n), .. } if n == wanted))
+        .unwrap();
+    board.hole_paste.get(&at).copied().unwrap_or_default()
+}
+
+#[test]
+fn a_pad_with_a_hole_keeps_the_paste_of_each_side_it_names() {
+    assert!(read(HOLES).0.hole_paste.is_empty());
+    let (board, _) = read(&pasted(-0.1));
+    assert_eq!(holed(&board, "1"), [Some(PadPaste::Own(-0.1)), None]);
+    let rule = Some(PadPaste::Rule(0.0));
+    assert_eq!(holed(&board, "2"), [rule, rule]);
+    assert!(board.pad_paste.is_empty());
+}
+
+/// KiCad plotted 1.8 mm for pad "1" (its own margin of 0 wins over the board's -0.2) and
+/// 1.6 x 1.0 mm on both sides for pad "2".
+#[test]
+fn a_pad_without_a_margin_follows_the_boards_paste_clearance() {
+    let text = pasted(0.0).replace(
+        "(pad_to_mask_clearance 0)",
+        "(pad_to_mask_clearance 0) (pad_to_paste_clearance -0.2)",
+    );
+    let (board, _) = read(&text);
+    assert_eq!(holed(&board, "1"), [Some(PadPaste::Own(0.0)), None]);
+    let rule = Some(PadPaste::Rule(-0.2));
+    assert_eq!(holed(&board, "2"), [rule, rule]);
+}
+
+/// KiCad plotted 1.6 mm for pad "1" and 1.4 x 0.8 mm for pad "2": the pad's margin wins over the
+/// footprint's, which wins over the board's.
+#[test]
+fn a_footprints_paste_margin_wins_over_the_boards() {
+    let text = pasted(-0.1)
+        .replace(
+            "(pad_to_mask_clearance 0)",
+            "(pad_to_mask_clearance 0) (pad_to_paste_clearance -0.2)",
+        )
+        .replace(r#"(pad "" "#, r#"(solder_paste_margin -0.3) (pad "" "#);
+    let (board, _) = read(&text);
+    assert_eq!(holed(&board, "1"), [Some(PadPaste::Own(-0.1)), None]);
+    let footprint = Some(PadPaste::Own(-0.3));
+    assert_eq!(holed(&board, "2"), [footprint, footprint]);
+}
+
+#[test]
+fn a_margin_ratio_leaves_the_paste_unknown_with_a_note() {
+    let text = pasted(-0.1).replace(
+        "(solder_paste_margin -0.1)",
+        "(solder_paste_margin -0.1) (solder_paste_margin_ratio -0.1)",
+    );
+    let (board, notes) = read(&text);
+    assert_eq!(holed(&board, "1"), [None, None]);
+    assert!(
+        notes.iter().any(|n| n.contains("paste margin ratio")),
+        "{notes:?}"
+    );
+}
+
+/// k10-one-resistor.README.txt: R1's two surface pads are each on F.Cu, F.Paste, and F.Mask.
+#[test]
+fn a_surface_pad_has_paste_where_it_names_its_paste_layer() {
+    let text = include_str!("boards/k10-one-resistor.kicad_pcb");
+    let (board, _) = read(text);
+    let paste: Vec<_> = board.pad_paste.values().copied().collect();
+    assert_eq!(paste, [PadPaste::Rule(0.0); 2]);
+    let (bare, _) = read(&text.replace(r#" "F.Mask" "F.Paste")"#, r#" "F.Mask")"#));
+    let paste: Vec<_> = bare.pad_paste.values().copied().collect();
+    assert_eq!(paste, [PadPaste::Off; 2]);
+}
+
+/// A mapping takes the B.Cu track, which comes before the pads, out of the copper. Each pad keeps
+/// its own paste.
+#[test]
+fn a_mapping_that_moves_an_earlier_item_keeps_the_paste_with_its_pad() {
+    let track = r#"(segment (start 100 100) (end 105 100) (width 0.2) (layer "B.Cu"))"#;
+    let text = include_str!("boards/k10-one-resistor.kicad_pcb")
+        .replacen(
+            r#"(layers "F.Cu" "F.Mask" "F.Paste")"#,
+            r#"(layers "F.Cu" "F.Mask")"#,
+            1,
+        )
+        .replacen(
+            r#"(layers "F.Cu" "F.Mask" "F.Paste")"#,
+            r#"(layers "F.Cu" "F.Mask" "F.Paste") (solder_paste_margin -0.1)"#,
+            1,
+        )
+        .replacen("(footprint ", &format!("{track}\n\t(footprint "), 1);
+    let mapping = LayerMap::parse("B.Cu=silkscreen-bottom").unwrap();
+    let (plain, _) = read(&text);
+    let mapped = KiCad.read_mapped(text.as_bytes(), &mapping).unwrap().board;
+    assert_eq!(mapped.copper.len() + 1, plain.copper.len());
+    let paste = |board: &Board, wanted: &str| {
+        let at = board
+            .copper
+            .iter()
+            .position(|c| matches!(c, CopperItem::Pad { number: Some(n), .. } if n == wanted))
+            .unwrap();
+        board.pad_paste.get(&at).copied()
+    };
+    for board in [&plain, &mapped] {
+        assert_eq!(paste(board, "1"), Some(PadPaste::Off));
+        assert_eq!(paste(board, "2"), Some(PadPaste::Own(-0.1)));
+    }
+}
+
+/// A pad that the mapping changes loses its paste, with a note.
+#[test]
+fn a_pad_that_the_mapping_changes_says_that_its_paste_is_omitted() {
+    let text = include_str!("boards/k10-one-resistor.kicad_pcb");
+    let mapping = LayerMap::parse("F.Cu=copper-B.Cu").unwrap();
+    let out = KiCad.read_mapped(text.as_bytes(), &mapping).unwrap();
+    assert!(out.board.pad_paste.is_empty());
+    assert!(
+        out.notes
+            .iter()
+            .any(|n| n.message.contains("their solder paste was omitted")),
+        "{:?}",
+        out.notes
+    );
+}
+
+/// KiCad 10.0.9 plotted 1.8 mm paste for pad "1" on both sides when it names `*.Paste`, and
+/// saves a pad with paste on both sides that way.
+#[test]
+fn a_wildcard_names_the_paste_of_both_sides() {
+    let text = pad_layers(HOLES, "1", r#"(layers "*.Cu" "*.Paste" "*.Mask")"#);
+    let (board, _) = read(&text);
+    let rule = Some(PadPaste::Rule(0.0));
+    assert_eq!(holed(&board, "1"), [rule, rule]);
+}
+
+/// KiCad 10.0.9 reads a footprint's `solder_paste_ratio` as its margin ratio, and plotted pad "1"
+/// smaller for it: 1.44 mm at -0.1.
+#[test]
+fn a_footprints_margin_ratio_leaves_the_paste_unknown_under_either_name() {
+    for name in ["solder_paste_ratio", "solder_paste_margin_ratio"] {
+        let text = pasted(0.0).replace(r#"(pad "" "#, &format!(r#"({name} -0.1) (pad "" "#));
+        let (board, notes) = read(&text);
+        assert_eq!(holed(&board, "2"), [None, None], "{name}");
+        assert!(
+            notes.iter().any(|n| n.contains("paste margin ratio")),
+            "{notes:?}"
+        );
+    }
+}

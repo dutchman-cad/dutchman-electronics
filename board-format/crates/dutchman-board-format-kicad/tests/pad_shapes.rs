@@ -748,3 +748,46 @@ fn a_plated_hole_without_copper_is_kept_and_gets_no_ring() {
         assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
     }
 }
+
+/// KiCad 10.0.9 plots a pad with a hole that names a paste layer with its copper and its
+/// `solder_paste_margin` there.
+#[test]
+fn a_drilled_pad_has_paste_on_the_sides_that_state_it() {
+    let pad = |margins: Value| {
+        let mut pad = drilled(
+            shape(json!({"type": "circle", "diameter": 2})),
+            json!({"profile": {"type": "round", "diameter": 1}}),
+        );
+        pad["padstack"]["margins"] = margins;
+        pad
+    };
+    let front = json!({"top_paste": {"absolute": -0.1}});
+    for (side, letter) in [("top", "F"), ("bottom", "B")] {
+        let (text, result) = write(&document(pad(front.clone()), side, 0.0));
+        assert_has(&text, &format!("(layers \"*.Cu\" \"{letter}.Paste\")"));
+        assert_has(&text, "(solder_paste_margin -0.1)");
+        assert!(codes(&result, &format!("{PAD}/padstack/layers/top_paste")).is_empty());
+    }
+    let both = json!({"top_paste": {"absolute": 0}, "bottom_paste": {"absolute": 0}});
+    let (text, _) = write(&document(pad(both), "top", 0.0));
+    assert_has(&text, "(layers \"*.Cu\" \"F.Paste\" \"B.Paste\")");
+    assert_has(&text, "(solder_paste_margin 0)");
+    // One margin serves both sides.
+    let unlike = json!({"top_paste": {"absolute": -0.1}, "bottom_paste": {"absolute": 0.1}});
+    let (text, result) = write(&document(pad(unlike), "top", 0.0));
+    assert_has(&text, "(layers \"*.Cu\" \"F.Paste\")");
+    assert_has(&text, "(solder_paste_margin -0.1)");
+    assert_eq!(
+        codes(&result, &format!("{PAD}/padstack/layers/bottom_paste")),
+        ["target.feature_dropped"]
+    );
+    // A drawn opening that is not the copper is not written.
+    let mut drawn = pad(json!({}));
+    drawn["padstack"]["layers"]["top_paste"] = shape(json!({"type": "circle", "diameter": 1.5}));
+    let (text, result) = write(&document(drawn, "top", 0.0));
+    assert!(!text.contains("F.Paste\")"));
+    assert_eq!(
+        codes(&result, &format!("{PAD}/padstack/layers/top_paste")),
+        ["target.feature_dropped"]
+    );
+}

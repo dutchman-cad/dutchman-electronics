@@ -1613,11 +1613,7 @@ fn openings(
         }
     }
     if drilled {
-        for (id, _) in &layers.paste {
-            if pad.padstack.layers.contains_key(*id) || pad.padstack.margins.contains_key(*id) {
-                dropped(notes, &format!("{path}/padstack/layers/{id}"));
-            }
-        }
+        holed_paste(layers, pad, flip, built, &mut out, notes, path);
     } else {
         // A pad with copper on both faces has a KiCad pad for the settings of each.
         let has_copper = |side: Side| {
@@ -1798,6 +1794,107 @@ pub(super) fn count_inherited(notes: &mut Vec<Note>) {
         counted.count = paths.len() as u64;
         counted.field_paths = paths;
         notes.push(counted);
+    }
+}
+
+/// The paste over a pad with a hole (pin in paste): the paste layer of each side whose opening
+/// is the copper KiCad has there with a margin. A KiCad pad has one margin for both sides.
+fn holed_paste(
+    layers: &Layers,
+    pad: &Pad,
+    flip: Flip,
+    built: &Built,
+    out: &mut Openings,
+    notes: &mut Vec<Note>,
+    path: &str,
+) {
+    let stack = &pad.padstack;
+    let mut common = None;
+    // Whether the front and the back of the board name their paste layer.
+    let mut named = [false; 2];
+    for side in [Side::Top, Side::Bottom] {
+        let stated = layers
+            .paste
+            .iter()
+            .filter(|(_, on)| *on == side)
+            .map(|(id, _)| *id)
+            .find(|id| stack.layers.contains_key(*id) || stack.margins.contains_key(*id));
+        let Some(id) = stated else {
+            continue;
+        };
+        let margin = stack.margins.get(id);
+        let layer_path = format!("{path}/padstack/layers/{id}");
+        let margin_path = format!("{path}/padstack/margins/{id}");
+        let drawn = stack.layers.get(id);
+        if drawn.is_some() && margin.is_some() {
+            note(
+                notes,
+                "target.feature_dropped",
+                &margin_path,
+                "The paste opening is drawn or absent, so its margin is not written",
+            );
+        }
+        if drawn == Some(&LayerShape::NoCopper) {
+            continue;
+        }
+        let copper = layers.copper(side).iter().find_map(|copper| {
+            let shape = stack.layers.get(*copper)?;
+            parts(shape).map(|_| (*copper, shape))
+        });
+        let follows = copper.is_some_and(|(copper, shape)| {
+            !built.bare
+                && !built.approximated.iter().any(|(id, _)| *id == copper)
+                && drawn.is_none_or(|drawn| drawn == shape)
+        });
+        if !follows {
+            note(
+                notes,
+                "target.feature_dropped",
+                &layer_path,
+                "The paste of a pad with a hole is written only where it follows the pad's own copper",
+            );
+            continue;
+        }
+        let value = match margin.filter(|_| drawn.is_none()) {
+            Some(margin) => {
+                if margin.ratio.is_some() {
+                    dropped(notes, &format!("{margin_path}/ratio"));
+                }
+                if margin.absolute.is_none() {
+                    dropped(notes, &format!("{margin_path}/absolute"));
+                }
+                margin.absolute
+            }
+            None => Some(0.0),
+        };
+        if let Some(value) = value {
+            if *common.get_or_insert(value) != value {
+                note(
+                    notes,
+                    "target.feature_dropped",
+                    &layer_path,
+                    "A KiCad pad has one paste margin for both sides, so the paste of this side is not written",
+                );
+                continue;
+            }
+        }
+        let front = flip.front(side);
+        let [on_front, on_back] = &mut named;
+        *(if front { on_front } else { on_back }) = true;
+        if drawn.is_none() && margin.is_some_and(|m| m.inherited_from.is_some()) {
+            let path = format!("{margin_path}/inherited_from");
+            inherited(notes, &path, INHERITED_PASTE, front);
+        }
+    }
+    for (named, layer) in named.into_iter().zip([" \"F.Paste\"", " \"B.Paste\""]) {
+        if named {
+            out.layers.push_str(layer);
+        }
+    }
+    // A drawn opening is the copper itself, which is a margin of zero.
+    if let Some(value) = common.filter(|_| named.contains(&true)) {
+        out.margins
+            .push_str(&format!(" (solder_paste_margin {})", num(value)));
     }
 }
 

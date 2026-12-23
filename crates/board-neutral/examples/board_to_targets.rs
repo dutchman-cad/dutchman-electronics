@@ -133,6 +133,7 @@ fn main() -> Result<(), String> {
         json!({"board": source.board, "nets_stated": source.board.nets_stated, "fonts": fonts});
     if let Some(board) = read.get_mut("board").and_then(Value::as_object_mut) {
         board.insert("pad_paste".into(), json!(source.board.pad_paste));
+        board.insert("hole_paste".into(), json!(source.board.hole_paste));
     }
     let read = serde_json::to_vec(&read).map_err(|e| format!("{name}: source board: {e}"))?;
 

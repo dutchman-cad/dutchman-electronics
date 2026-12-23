@@ -276,3 +276,57 @@ fn an_opening_of_its_own_shape_is_the_paste() {
         assert!(!lost(&notes));
     }
 }
+
+/// The paste elements and notes of pad `plated`, a plated pad with a 0.3 mm hole and 0.6 mm round
+/// copper on both sides, with these paste margins, on a part on this side.
+fn pin_in_paste(margins: Value, side: &str) -> (Vec<Value>, Vec<Note>) {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-connectivity.json"
+    ))
+    .unwrap();
+    let board = &mut value["boards"]["b"];
+    board["layers"]["top_paste"] = json!({"kind":"paste","side":"top"});
+    board["layers"]["bottom_paste"] = json!({"kind":"paste","side":"bottom"});
+    board["components"]["c"]["placement"]["side"] = json!(side);
+    board["footprints"]["fp"]["pads"]["plated"]["padstack"]["margins"] = margins;
+    let document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let paste = elements
+        .into_iter()
+        .filter(|e| e["type"] == "pcb_solder_paste")
+        .filter(|e| e["pcb_smtpad_id"].is_null())
+        .collect();
+    (paste, encoded.notes)
+}
+
+#[test]
+fn a_pad_with_a_hole_gets_paste_on_each_side_that_states_it() {
+    let (paste, notes) = pin_in_paste(json!({"top_paste": {"absolute": -0.05}}), "top");
+    assert_eq!(paste.len(), 1, "{paste:?} {notes:?}");
+    assert_eq!(paste[0]["pcb_solder_paste_id"], "b/c/pads/plated/paste/top");
+    assert_eq!(paste[0]["pcb_component_id"], "b/c");
+    assert_eq!(paste[0]["layer"], "top");
+    assert_eq!(paste[0]["shape"], "circle");
+    near(&paste[0]["radius"], 0.25);
+    near(&paste[0]["x"], -9.0);
+    near(&paste[0]["y"], 0.0);
+    let margin = "/boards/b/components/c/pads/plated/padstack/margins/top_paste";
+    assert!(!noted(&notes, DROPPED, margin), "{notes:?}");
+
+    let both = json!({"top_paste": {"absolute": 0.0}, "bottom_paste": {"absolute": 0.1}});
+    let (paste, _) = pin_in_paste(both, "bottom");
+    let sides: Vec<_> = paste
+        .iter()
+        .map(|e| (e["layer"].as_str(), e["radius"].as_f64()))
+        .collect();
+    assert_eq!(sides.len(), 2, "{paste:?}");
+    // The part is on the bottom, so its own top is the bottom of the board.
+    assert_eq!(sides[0].0, Some("bottom"));
+    assert_eq!(sides[1].0, Some("top"));
+    near(&paste[0]["radius"], 0.3);
+    near(&paste[1]["radius"], 0.4);
+
+    let (paste, _) = pin_in_paste(json!({}), "top");
+    assert!(paste.is_empty(), "{paste:?}");
+}
