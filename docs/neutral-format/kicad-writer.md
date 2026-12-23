@@ -650,6 +650,8 @@ its hole in the drill file. It joins copper on the first of its layers from the 
 pad with two or more has a `target.intent_flattened` note at `padstack/layers`. We do not write one
 pad for each layer instead: the drill file then has the hole once for each, and the rule check
 reports holes in one place. A layer that says nothing about its copper still leaves such a pad out.
+A board read from another format states no copper for the other layers of a drilled unplated pad,
+so its ring on one face stays in the file.
 
 No board of ours shows a custom or chamfered shape inside a `padstack`, or a plated pad without
 copper, so we asked KiCad 10.0.9 with a board written by hand, on four copper layers. It loaded
