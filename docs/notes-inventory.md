@@ -1,6 +1,6 @@
 # Reader note inventory
 
-We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations, and so were two IPC-2581 messages about holes without a pad. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
@@ -506,6 +506,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/parts.rs:220` | {count} {label} |
 | `crates/odbpp/src/copper.rs:783` | ODB++: {unmarked} pad(s) are not marked surface-mount; any hole they have comes  with the drill layers |
 | `crates/odbpp/src/copper.rs:796` | ODB++: {unowned} copper pads have no established component ownership |
+| `crates/ipc2581/src/copper.rs:899` | {count} plated hole(s) match no copper pad; each is a round pad of the hole's size |
+| `crates/ipc2581/src/copper.rs:903` | {count} via hole(s) match no via pad; the ring of each is the hole's size |
 | `crates/odbpp/src/drills.rs:355` | ODB++: {bare_vias} via drill hit(s) match no round via pad; their ring diameter is the drill's, and tenting is unknown |
 | `crates/odbpp/src/drills.rs:412` | ODB++: {bare_plated} plated drill hit(s) match no copper pad; each is a round pad of the hole's size |
 | `crates/odbpp/src/lib.rs:341` | ODB++: the job has no {OUTLINE_LAYER} layer; the outline is the profile's  polygon, so any curved edge is made of straight segments |

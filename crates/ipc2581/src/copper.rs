@@ -719,6 +719,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         let hole = if noncopper { None } else { holes.get(&key) };
         if let Some(contour) = polygons.get(&p.shape) {
             let contour = placed(contour, p.at, p.rotation, &mut copied)?;
+            if hole.is_some() {
+                emitted.insert(key);
+            }
             if noncopper {
                 out.board.mask_openings.push(MaskOpening {
                     side: out
@@ -833,8 +836,40 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         .layers
         .iter()
         .position(|l| l.kind == LayerKind::Copper);
-    for ((stack, x, y), (d, status, _)) in holes {
-        if status == "NONPLATED" && !emitted.contains(&(stack, x, y)) {
+    let (mut bare_holes, mut bare_vias) = (0usize, 0usize);
+    for ((stack, x, y), (d, status, drill_layer)) in holes {
+        let key = (stack, x, y);
+        if !emitted.contains(&key) {
+            let copper = |name: &String| {
+                let i = layer_index.get(name).copied()?;
+                let layer = out.board.layers.get(i)?;
+                (layer.kind == LayerKind::Copper).then_some(i)
+            };
+            let span = spans
+                .get(&drill_layer)
+                .and_then(|(a, b)| copper(a).zip(copper(b)))
+                .filter(|(a, b)| a <= b);
+            if let Some(span) = span.filter(|_| status == "VIA") {
+                bare_vias = bare_vias.saturating_add(1);
+                out.board.copper.push(CopperItem::Via {
+                    protection: protections.remove(&key).unwrap_or_default(),
+                    net: None,
+                    at: Point {
+                        x: f64::from_bits(x),
+                        y: f64::from_bits(y),
+                    },
+                    diameter: d,
+                    drill: d,
+                    tented: [None; 2],
+                    mask_expansion: [None; 2],
+                    layers: Some(span),
+                });
+                continue;
+            }
+            let plated = status != "NONPLATED";
+            if plated {
+                bare_holes = bare_holes.saturating_add(1);
+            }
             let layer = first_copper.ok_or_else(|| bad("hole without copper layer"))?;
             out.board.copper.push(CopperItem::Pad {
                 number: None,
@@ -851,10 +886,27 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 bottom: None,
                 rotation_deg: 0.0,
                 hole: Some(Hole::Round { diameter: d }),
-                plated: false,
+                plated,
                 owner: None,
                 tented: [None; 2],
                 mask_expansion: [None; 2],
+            });
+        }
+    }
+    for (count, message) in [
+        (
+            bare_holes,
+            "plated hole(s) match no copper pad; each is a round pad of the hole's size",
+        ),
+        (
+            bare_vias,
+            "via hole(s) match no via pad; the ring of each is the hole's size",
+        ),
+    ] {
+        if count > 0 {
+            out.notes.push(Note {
+                severity: Severity::Info,
+                message: format!("{count} {message}"),
             });
         }
     }

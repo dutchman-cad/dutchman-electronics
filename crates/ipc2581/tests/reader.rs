@@ -1574,3 +1574,64 @@ fn a_polyline_keeps_its_curved_steps_and_its_own_width() {
     assert!(bare.board.graphics.is_empty());
     assert!(says(&bare, "1 features with no width omitted"));
 }
+
+#[test]
+fn a_plated_hole_or_via_hole_without_a_pad_is_kept() {
+    use board_model::Hole;
+    // The board's plated hole of 1 mm, moved 2 mm away from its pads.
+    let base = include_str!("boards/k10-one-thru-hole-pads.xml");
+    let hole = |x: &str| format!("minusTol=\"0.0\" x=\"{x}\" y=\"-115.0\"/>");
+    let moved = base.replacen(&hole("120.0"), &hole("122.0"), 1);
+    assert_ne!(moved, base);
+    let holes = |xml: &str| {
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        let mut found = Vec::new();
+        for item in &out.board.copper {
+            if let CopperItem::Pad {
+                at,
+                size_x,
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } = item
+            {
+                if (*diameter - 1.0).abs() < 0.001 {
+                    found.push((at.x, *size_x));
+                }
+            }
+        }
+        (found, says(&out, "1 plated hole(s) match no copper pad"))
+    };
+    assert_eq!(holes(base), (vec![(120.0, 1.8); 2], false));
+    assert_eq!(holes(&moved), (vec![(122.0, 1.0)], true));
+
+    let base = include_str!("boards/k10-one-track-arc-via.xml");
+    let from = "minusTol=\"0.0\" x=\"140.0\"";
+    assert!(base.contains(from));
+    let more =
+        "<Hole name=\"H2\" diameter=\"0.40\" platingStatus=\"VIA\" x=\"142.0\" y=\"-120.0\"/>\
+        <Hole name=\"H1\" ";
+    let out = Ipc2581
+        .read(base.replacen("<Hole name=\"H1\" ", more, 1).as_bytes())
+        .unwrap();
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                layers,
+                ..
+            } => Some((at.x, *diameter, *layers)),
+            _ => None,
+        })
+        .collect();
+    let [ringed, bare] = vias.as_slice() else {
+        panic!("two vias: {vias:?}");
+    };
+    assert_eq!((ringed.0, ringed.1), (140.0, 0.8));
+    assert_eq!((bare.0, bare.1, bare.2), (142.0, 0.4, ringed.2));
+    assert!(says(&out, "1 via hole(s) match no via pad"));
+}
