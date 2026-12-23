@@ -1077,15 +1077,37 @@ list the other two `attr` words.
 | `exclude_from_bom`, `exclude_from_position_files`, `board_only` | `exclude_from_bom`, `exclude_from_pos_files`, `board_only` among the `attr` words |
 | `allow_missing_courtyard`, `allow_solder_mask_bridges` | `allow_missing_courtyard`, `allow_soldermask_bridges` among the `attr` words |
 | A footprint's `net_tie_pad_groups` | `(net_tie_pad_groups "1,2")`, one string for each entry |
-| A copper region that a part with a net tie owns, without a net | A filled `fp_poly` inside its footprint |
+| A copper region that a part owns | Filled `fp_poly` or `fp_circle` inside its footprint: see [Copper that a part owns](#copper-that-a-part-owns) |
 | `locked` on a part, track, via, drawing, text, copper shape, zone, or keepout | `(locked yes)` in its form |
 | A group | `(group "NAME" (uuid ...) (locked yes) (members ...))` |
 
 A copper shape of a net tie has to be in the footprint: as a drawing of the board, KiCad 10.0.9
-reports it shorting the two nets. Only the objects that a group names get a `uuid`; the IDs
+reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`; the IDs
 are numbers of ours, so the same document gives the same file. KiCad keeps one group for each
 item. A locked pad, or a locked drawing or text inside a footprint, is not locked in the new
 file, and a note says so.
+
+## Copper that a part owns
+
+A route or a copper region whose `owner` is a component is written in the footprint of that
+component too: a route as `fp_line` and `fp_arc` of its width, a region as `fp_poly` or
+`fp_circle`, each with `(net "NAME")` when it has a net. A solder mask opening that a footprint
+draws is a graphic with an owner: see
+[What a part owns](#what-a-part-owns). Without this, moving the part in the new file leaves
+its copper behind.
+
+What KiCad 10.0.9 does with such a shape, measured on small boards of our own:
+
+- It keeps the net that a footprint's shape states: `GetNetname` gives it, and a saved copy
+  states it again, also for a shape that touches no pad and for a net that the pad it touches is
+  not on.
+- Its design rule check and its count of open connections do not use that net. A footprint's
+  shape joins nothing, and one that touches a pad is reported as copper without a net
+  (`shorting_items` or `clearance`). As a drawing of the board, the same shape is on its net.
+
+So a shape of a footprint in a KiCad source is checked in the new file as it was in the source.
+The shapes of `k10-part-copper` come back in their footprints, on a turned part on the front and
+one on the back. A lock of such a shape is not written, and a note says so.
 
 ## Text and graphics
 

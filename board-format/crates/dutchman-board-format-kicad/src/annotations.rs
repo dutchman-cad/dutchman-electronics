@@ -6,9 +6,9 @@ use super::pad_shapes::{num, one_turn};
 use super::{curve, fit, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    Anchor, Board, Component, CopperRegion, Curve, CurveUse, FontRef, Footprint, Graphic,
-    GraphicGeometry, Id, LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side,
-    StrokeStyle, Text, KICAD_EM_PER_SIZE,
+    Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
+    LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
+    KICAD_EM_PER_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -253,8 +253,18 @@ struct Owned<'a> {
     texts: Vec<(&'a Id, &'a Text)>,
 }
 
+/// An outline that a part owns, in the frame of its footprint.
+pub(super) fn in_footprint(placement: &Placement, path: &[CurveUse]) -> Option<Vec<CurveUse>> {
+    Local::owned(placement).path(path)
+}
+
+/// An area that a part owns, in the frame of its footprint.
+pub(super) fn area_in_footprint(placement: &Placement, region: &Region) -> Option<Region> {
+    Local::owned(placement).region(region)
+}
+
 /// The part whose footprint an object of the board is written in, if it has one.
-fn owner<'a>(board: &'a Board, owner: Option<&'a ObjectRef>) -> Option<&'a Id> {
+pub(super) fn owner<'a>(board: &'a Board, owner: Option<&'a ObjectRef>) -> Option<&'a Id> {
     let owner = owner.filter(|o| o.kind == ObjectKind::Component)?;
     let part = board.components.get(&owner.id)?;
     let placed = matches!(part.placement.side, Side::Top | Side::Bottom)
@@ -571,53 +581,6 @@ impl<'a> Writer<'a> {
                 marks.stamp(output, from, ObjectKind::Text, id, false);
             }
         }
-        Ok(())
-    }
-
-    /// Writes a copper shape of a net tie inside the footprint of its part.
-    pub(super) fn tie_copper(
-        &mut self,
-        id: &Id,
-        region: &CopperRegion,
-        placement: &Placement,
-        output: &mut String,
-        notes: &mut Vec<Note>,
-    ) -> Result<(), Refusal> {
-        let path = format!("{}/copper_regions/{id}", self.path);
-        for (i, area) in region.regions.iter().enumerate() {
-            let graphic = Graphic {
-                name: None,
-                attributes: BTreeMap::new(),
-                source_ref: None,
-                locked: None,
-                layer: region.layer.clone(),
-                geometry: GraphicGeometry::Area {
-                    region: area.clone(),
-                },
-                stroke: None,
-                filled: Some(true),
-                owner: None,
-            };
-            let local = Some(Local::owned(placement));
-            self.graphic(
-                &format!("{path}/regions/{i}"),
-                &graphic,
-                local,
-                output,
-                notes,
-            )?;
-        }
-        metadata(
-            notes,
-            &path,
-            [
-                ("name", region.name.is_some()),
-                ("attributes", !region.attributes.is_empty()),
-                ("source_ref", region.source_ref.is_some()),
-                ("locked", region.locked == Some(true)),
-            ],
-            None,
-        );
         Ok(())
     }
 

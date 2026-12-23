@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use board_model::{CopperItem, ItemGroup, MarkedItem, Marks, Note, PartMarks, Severity};
+use board_model::{ItemGroup, MarkedItem, Marks, Note, PartMarks, Severity};
 
 use crate::sexpr::Node;
 
@@ -22,6 +22,7 @@ const READ_NOTES: [&str; 4] = [
     "locked flag(s) (editor state is not retained)",
     "net-tie pad group(s) (electrical grouping is not retained)",
     "(the marks are not retained)",
+    "their tie to the part is omitted, so moving the part does not move them",
     "editor group(s) of the board (\"group\") omitted: their items are read one by one",
 ];
 /// With a layer mapping only the marks of the parts are kept.
@@ -57,8 +58,6 @@ pub(crate) struct Collector<'a> {
     group_of: BTreeMap<&'a str, usize>,
     /// How many of the file's lock flags are kept.
     locks: usize,
-    /// Parts with a net tie that has copper lines, which stay copper of the board.
-    tie_lines: usize,
     /// Groups and members past the limits, listed twice, or in a cycle.
     left: usize,
 }
@@ -83,7 +82,6 @@ impl<'a> Collector<'a> {
             groups: Vec::new(),
             group_of: BTreeMap::new(),
             locks: 0,
-            tie_lines: 0,
             left: 0,
         };
         let mut ids: BTreeMap<&str, usize> = BTreeMap::new();
@@ -180,15 +178,17 @@ impl<'a> Collector<'a> {
         }
     }
 
-    /// Takes the marks of the footprint that became part `part`, whose copper is `copper`, the
-    /// items of the reader's list from `first` on.
-    pub(crate) fn footprint(
-        &mut self,
-        node: &Node,
-        part: usize,
-        first: usize,
-        copper: &[CopperItem],
-    ) {
+    /// Takes the marks of the footprint that became part `part`, whose own shapes on copper and
+    /// the solder mask are `shapes`.
+    pub(crate) fn footprint(&mut self, node: &Node, part: usize, shapes: &[MarkedItem]) {
+        for shape in shapes {
+            match *shape {
+                MarkedItem::Copper(index) => self.marks.part_copper.insert(index, part),
+                MarkedItem::MaskOpening(index) => self.marks.part_mask_openings.insert(index, part),
+                MarkedItem::Graphic(index) => self.marks.part_graphics.insert(index, part),
+                _ => None,
+            };
+        }
         let said = |word: &str| {
             node.child("attr")
                 .is_some_and(|a| a.args().iter().any(|k| k.text() == Some(word)))
@@ -210,23 +210,6 @@ impl<'a> Collector<'a> {
             })
             .filter(|group| !group.is_empty())
             .collect();
-        if !ties.is_empty() {
-            let mut lines = false;
-            for (index, item) in copper.iter().enumerate() {
-                match item {
-                    CopperItem::Region { .. } => {
-                        self.marks
-                            .tie_copper
-                            .insert(first.saturating_add(index), part);
-                    }
-                    CopperItem::Track { .. } | CopperItem::TrackArc { .. } => lines = true,
-                    _ => {}
-                }
-            }
-            if lines {
-                self.tie_lines = self.tie_lines.saturating_add(1);
-            }
-        }
         let marks = PartMarks {
             exclude_from_bom: said("exclude_from_bom"),
             exclude_from_position_files: said("exclude_from_pos_files"),
@@ -240,6 +223,38 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// Follows the mask openings to their new places after the reader took those at `taken` out
+    /// of its list.
+    pub(crate) fn openings_removed(&mut self, taken: &BTreeSet<usize>) {
+        if taken.is_empty() {
+            return;
+        }
+        let taken: Vec<usize> = taken.iter().copied().collect();
+        // The new place of an opening, unless it is one that left.
+        let place = |old: usize| match taken.binary_search(&old) {
+            Ok(_) => None,
+            Err(before) => Some(old.saturating_sub(before)),
+        };
+        let item = |item: MarkedItem| match item {
+            MarkedItem::MaskOpening(old) => place(old).map(MarkedItem::MaskOpening),
+            other => Some(other),
+        };
+        self.marks.locked = std::mem::take(&mut self.marks.locked)
+            .into_iter()
+            .filter_map(item)
+            .collect();
+        for group in &mut self.groups {
+            group.members = std::mem::take(&mut group.members)
+                .into_iter()
+                .filter_map(item)
+                .collect();
+        }
+        self.marks.part_mask_openings = std::mem::take(&mut self.marks.part_mask_openings)
+            .into_iter()
+            .filter_map(|(old, part)| Some((place(old)?, part)))
+            .collect();
+    }
+
     /// The marks, with what of `notes` and of `flags` lock flags of the file they answer.
     /// `mapped` says that a layer mapping moved items, so only the marks of the parts hold.
     pub(crate) fn finish(mut self, notes: &[Note], flags: usize, mapped: bool) -> Marks {
@@ -251,7 +266,9 @@ impl<'a> Collector<'a> {
             .collect();
         if mapped {
             self.marks.locked.clear();
-            self.marks.tie_copper.clear();
+            self.marks.part_copper.clear();
+            self.marks.part_mask_openings.clear();
+            self.marks.part_graphics.clear();
             return self.marks;
         }
         // A group with nothing in the result, and no group that has something, is left out.
@@ -332,13 +349,6 @@ impl<'a> Collector<'a> {
                 Severity::Info,
                 "locked flag(s) of pads, of items inside footprints, or of items that are not \
                  in the result omitted",
-            ),
-            (
-                self.tie_lines,
-                Severity::Dropped,
-                "net-tie footprint(s) with copper lines: the lines are omitted from the \
-                 footprint and written as copper of the board, where KiCad's design check \
-                 reports a short",
             ),
         ] {
             if count > 0 {

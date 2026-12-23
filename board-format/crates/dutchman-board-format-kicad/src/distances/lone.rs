@@ -110,7 +110,7 @@ impl<'t> Parts<'t> {
         let nets: BTreeSet<&str> = self
             .copper
             .iter()
-            .filter(|c| c.kind == Kind::Drawing && !c.net.is_empty())
+            .filter(|c| c.kind == Kind::Drawing && !c.of_part && !c.net.is_empty())
             .map(|c| c.net)
             .collect();
         if nets.is_empty() {
@@ -133,7 +133,10 @@ impl<'t> Parts<'t> {
         let mut anchored = vec![false; self.copper.len()];
         for (a, copper) in self.copper.iter().enumerate() {
             // Zone fill and filled shapes look for what they touch; a filled pad may hold one.
-            if !nets.contains(copper.net) || !(is_area(copper) || !copper.filled.is_empty()) {
+            if copper.of_part
+                || !nets.contains(copper.net)
+                || !(is_area(copper) || !copper.filled.is_empty())
+            {
                 continue;
             }
             let pieces = self
@@ -143,6 +146,7 @@ impl<'t> Parts<'t> {
             let beside = |b: usize| {
                 self.copper.get(b).filter(|other| {
                     b != a
+                        && !other.of_part
                         && other.net == copper.net
                         && other.layers & copper.layers != 0
                         && (is_area(copper) || is_area(other))
@@ -206,7 +210,7 @@ impl<'t> Parts<'t> {
         let mut groups: BTreeMap<(&str, usize), Group> = BTreeMap::new();
         let mut shapes = 0usize;
         for (i, copper) in self.copper.iter().enumerate() {
-            if !is_area(copper) || copper.net.is_empty() {
+            if copper.of_part || !is_area(copper) || copper.net.is_empty() {
                 continue;
             }
             // Its place among the shapes that have a net.

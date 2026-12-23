@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by fixtures/kicad/build_k10_part_copper.py, then loaded and saved by KiCad 10.0.9
+(`kicad-cli pcb upgrade --force`). Coordinates are millimeters from the board's top left corner at
+page (100, 100), with Y down as KiCad shows it. The board is 36 x 20 mm with 2 copper layers,
+1.6 mm thick, and nets A and B.
+
+Two parts that draw copper and solder mask shapes of their own:
+
+- U1 at (10, 10), on the front, turned 90 degrees.
+- U2 at (26, 10), on the back, turned 30 degrees.
+
+Each has two surface pads at x = -3 and +3 in its footprint, 1 x 1 mm, pad 1 on net A and pad 2
+on net B, and these shapes on the side of the part, in the footprint's own coordinates as the
+file stores them:
+
+- a filled copper polygon without a net, with the corners (-1, 1), (2, 1), (2, 2), (0, 2),
+  (0, 3), and (-1, 3);
+- a copper line of net A, 0.25 mm wide, from (-2, -2) to (3, -2);
+- a filled solder mask polygon with the corners (-1, -1), (1, -1), and (-1, 0.5).
+
+No shape touches a pad. With KiCad 10.0.9 run as a program, the design rule check reports no
+short and two open connections, one between the two pads of each net, and no other error.

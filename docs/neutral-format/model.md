@@ -139,7 +139,8 @@ the position files (`exclude_from_position_files`), that it has no schematic sym
 (`allow_missing_courtyard`) or with mask openings that bridge two nets
 (`allow_solder_mask_bridges`). These are apart from `fitted`; absent means unknown. A
 footprint's `net_tie_pad_groups` lists the pad numbers that it joins on purpose although their
-nets differ. A copper region may name the component whose footprint it is part of (`owner`).
+nets differ. A copper region, a route, and a graphic may name the component whose footprint it is
+part of (`owner`). Such a route is a line or an arc that the footprint draws on copper, not a track.
 
 A board can have pads that belong to no part, such as a mounting hole drawn on its own, while
 a pad is always held by a footprint. A component that is there only to hold such pads has the

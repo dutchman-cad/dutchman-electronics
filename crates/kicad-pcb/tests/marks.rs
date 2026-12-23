@@ -51,7 +51,7 @@ fn every_footprint_mark_is_read() {
         [vec!["1".to_string(), "2".to_string()]]
     );
     assert_eq!(
-        read.board.marks.tie_copper.values().collect::<Vec<_>>(),
+        read.board.marks.part_copper.values().collect::<Vec<_>>(),
         [&tie]
     );
 }
@@ -130,4 +130,28 @@ fn broken_groups_stay_bounded_and_are_never_a_cycle() {
         .kept_notes
         .iter()
         .any(|n| n.message.contains("in a cycle")));
+}
+
+#[test]
+fn a_footprint_opening_keeps_its_part_when_a_via_takes_an_earlier_one() {
+    // The first circle is the opening of the via beside it, so it leaves the list of openings.
+    let text = r#"(kicad_pcb (version 20260206)
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (25 "Edge.Cuts" user))
+        (gr_circle (center 5 30) (end 5.45 30) (stroke (width 0) (type solid)) (fill yes)
+            (layer "F.Mask"))
+        (via (at 5 30) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (tenting (front yes) (back yes)))
+        (footprint "probe:p" (layer "F.Cu") (at 10 10)
+            (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS") (hide yes))
+            (fp_poly (pts (xy 0 0) (xy 3 0) (xy 3 1)) (stroke (width 0) (type solid)) (fill yes)
+                (layer "F.Mask"))))"#;
+    let read = design(text);
+    assert_eq!(read.board.mask_openings.len(), 1);
+    assert_eq!(
+        read.board
+            .marks
+            .part_mask_openings
+            .iter()
+            .collect::<Vec<_>>(),
+        [(&0, &part(&read, "U1"))]
+    );
 }

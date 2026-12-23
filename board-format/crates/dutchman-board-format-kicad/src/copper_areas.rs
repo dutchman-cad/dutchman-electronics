@@ -3,7 +3,8 @@
 //! A plain copper region becomes a filled graphic, never a zone. A zone keeps its designed
 //! boundary and known settings; its saved fill is written only when it is current. A keepout
 //! becomes a rule area. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
-use super::marks::{tie_part, Marks};
+use super::annotations::{area_in_footprint, owner as part_of};
+use super::marks::Marks;
 use super::{point, quoted};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
@@ -62,8 +63,8 @@ pub(super) fn write(
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
-        // A shape of a net tie is in the footprint of its part.
-        if tie_part(board, region).is_some() {
+        // A shape of a part is in its footprint.
+        if part_of(board, region.owner.as_ref()).is_some() {
             continue;
         }
         let from = writer.output.len();
@@ -89,6 +90,80 @@ pub(super) fn write(
         marks.stamp(writer.output, from, ObjectKind::Keepout, id, locked);
     }
     Ok(writer.shapes)
+}
+
+/// The copper shapes of each part that owns some, as they stand in its footprint: in its frame,
+/// with the net of each. KiCad keeps the net that a shape of a footprint states.
+pub(super) fn footprint_shapes(
+    board: &Board,
+    copper: &[(String, String)],
+    budget: &Budget,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<BTreeMap<Id, String>, Refusal> {
+    let mut output = String::new();
+    // Where the text of each shape is, and whose it is.
+    let mut spans: Vec<(&Id, std::ops::Range<usize>)> = Vec::new();
+    let mut writer = Writer {
+        board,
+        layers: layer_names(board, copper),
+        stacked: !copper.is_empty(),
+        meter: WorkMeter::new(budget),
+        report: NoteMeter::default(),
+        budget,
+        output: &mut output,
+        notes,
+        placed: Vec::new(),
+        shapes: Vec::new(),
+    };
+    for (id, region) in &board.copper_regions {
+        let Some(part) = part_of(board, region.owner.as_ref()) else {
+            continue;
+        };
+        let Some(component) = board.components.get(part) else {
+            continue;
+        };
+        writer.check()?;
+        let path = format!("{path}/copper_regions/{id}");
+        let turned: Option<Vec<_>> = region
+            .regions
+            .iter()
+            .map(|area| area_in_footprint(&component.placement, area))
+            .collect();
+        let Some(regions) = turned else {
+            writer.dropped(
+                &path,
+                "This copper shape of a part has a curve that we cannot turn with the part, so \
+                 it is missing from the new file",
+            );
+            continue;
+        };
+        let local = CopperRegion {
+            regions,
+            ..region.clone()
+        };
+        let from = writer.output.len();
+        writer.copper_region(&path, &local, false)?;
+        spans.push((part, from..writer.output.len()));
+        if region.locked == Some(true) {
+            writer.left_out(&format!("{path}/locked"));
+        }
+    }
+    let mut held: BTreeMap<Id, String> = BTreeMap::new();
+    for (part, span) in spans {
+        let text = held.entry(part.clone()).or_default();
+        // Each shape is one line.
+        for line in output.get(span).unwrap_or_default().split_inclusive('\n') {
+            match line.strip_prefix("(gr_") {
+                Some(rest) => {
+                    text.push_str("(fp_");
+                    text.push_str(rest);
+                }
+                None => text.push_str(line),
+            }
+        }
+    }
+    Ok(held)
 }
 
 /// The written name of each copper layer. Internal layers have one only in the layer table.

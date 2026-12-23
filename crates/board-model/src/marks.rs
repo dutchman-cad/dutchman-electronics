@@ -15,9 +15,15 @@ pub struct Marks {
     /// The editor's groups, in the source's order. An object is in at most one, and groups do
     /// not form a cycle.
     pub groups: Vec<ItemGroup>,
-    /// The copper shapes that belong to a part with a net tie: the index into
+    /// The copper shapes that a part's footprint draws: the index into
     /// [`crate::Board::copper`], and the part's index.
-    pub tie_copper: BTreeMap<usize, usize>,
+    pub part_copper: BTreeMap<usize, usize>,
+    /// The solder mask openings that a part's footprint draws: the index into
+    /// [`crate::Board::mask_openings`], and the part's index.
+    pub part_mask_openings: BTreeMap<usize, usize>,
+    /// The drawings on copper that a part's footprint draws and that name no owner themselves:
+    /// the index into [`crate::Board::graphics`], and the part's index.
+    pub part_graphics: BTreeMap<usize, usize>,
     /// The messages of the read's notes that hold only for an output that keeps no marks.
     pub read_notes: BTreeSet<String>,
     /// What is still lost by an output that keeps marks.

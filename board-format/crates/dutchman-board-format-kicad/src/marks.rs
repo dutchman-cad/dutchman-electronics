@@ -2,24 +2,8 @@
 //! saved. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{quoted, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
-use dutchman_board_model::{Board, CopperRegion, Id, NetRef, ObjectKind, ObjectRef, Side};
+use dutchman_board_model::{Board, Id, ObjectKind, ObjectRef};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The component whose footprint holds this copper shape: a shape of a part with a net tie,
-/// which KiCad allows to join two nets only inside the footprint.
-pub(super) fn tie_part<'a>(board: &Board, region: &'a CopperRegion) -> Option<&'a Id> {
-    let owner = region
-        .owner
-        .as_ref()
-        .filter(|o| o.kind == ObjectKind::Component)?;
-    let component = board.components.get(&owner.id)?;
-    let placed = matches!(component.placement.side, Side::Top | Side::Bottom);
-    let tie = board
-        .footprints
-        .get(&component.footprint)
-        .is_some_and(|f| !f.net_tie_pad_groups.is_empty());
-    (placed && tie && !matches!(region.net, NetRef::Net { .. })).then_some(&owner.id)
-}
 
 /// The `net_tie_pad_groups` line of a footprint.
 pub(super) fn net_ties(

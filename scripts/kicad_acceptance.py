@@ -499,17 +499,30 @@ def closed(pieces, place=lambda x, y: (x, y)):
     return outline
 
 
+def footprint_shapes(board, *kinds):
+    """The drawings of these kinds in footprints, each as the board's drawing of that kind, with
+    the designator of its part and what puts its points on the board."""
+    for part in children(board, 'footprint'):
+        reference, _, on_board = part_frame(part)
+        for kind in kinds:
+            for shape in children(part, f'fp_{kind}'):
+                yield ['gr_' + kind, *shape[1:]], reference, on_board
+
+
 def filled_copper(board):
-    """The filled polygons and circles on copper: layer, net name (empty for none), and outline."""
+    """The filled polygons and circles on copper, of the board and of its footprints: layer, net
+    name (empty for none), part, and outline."""
     found = []
-    for shape in children(board, 'gr_poly') + children(board, 'gr_circle'):
+    shapes = [(shape, '', lambda x, y: (x, y))
+              for shape in children(board, 'gr_poly') + children(board, 'gr_circle')]
+    for shape, reference, place in [*shapes, *footprint_shapes(board, 'poly', 'circle')]:
         layer, fill = children(shape, 'layer')[0][1], children(shape, 'fill')
         if layer.endswith('.Cu') and fill and fill[0][1] in ('yes', 'solid'):
             net = children(shape, 'net')
             stroke = children(shape, 'stroke')
-            found.append({'layer': layer, 'net': net[0][-1] if net else '', 'part': '',
+            found.append({'layer': layer, 'net': net[0][-1] if net else '', 'part': reference,
                           'width': float(value(stroke[0], 'width', 0)) if stroke else 0.0,
-                          'outline': file_outline(shape)})
+                          'outline': file_outline(shape, place)})
     return found
 
 
@@ -575,15 +588,24 @@ def copper_layers(board):
 
 
 def file_tracks(board):
-    """Every track and arc: layer, net name (empty for none), width, ends, and middle."""
+    """Every track and arc, and every line and arc on copper in a footprint: layer, net name
+    (empty for none), part (empty for a track), width, ends, and middle."""
     found = []
-    for track in children(board, 'segment') + children(board, 'arc'):
-        start, end = xy(children(track, 'start')[0]), xy(children(track, 'end')[0])
-        half = (xy(children(track, 'mid')[0]) if track[0] == 'arc'
+    tracks = [(track, '', lambda x, y: (x, y))
+              for track in children(board, 'segment') + children(board, 'arc')]
+    for shape, reference, place in footprint_shapes(board, 'line', 'arc'):
+        if value(shape, 'layer', '').endswith('.Cu'):
+            tracks.append((shape, reference, place))
+    for track, reference, place in tracks:
+        arc = track[0] in ('arc', 'gr_arc')
+        start, end = (place(*xy(children(track, name)[0])) for name in ('start', 'end'))
+        half = (place(*xy(children(track, 'mid')[0])) if arc
                 else tuple((a + b) / 2 for a, b in zip(start, end)))
-        found.append({'type': 'arc' if track[0] == 'arc' else 'track',
+        width = (value(children(track, 'stroke')[0], 'width') if track[0].startswith('gr_')
+                 else value(track, 'width'))
+        found.append({'type': 'arc' if arc else 'track', 'part': reference,
                       'layer': value(track, 'layer'), 'net': value(track, 'net', ''),
-                      'width': float(value(track, 'width')), 'ends': (start, end), 'middle': half})
+                      'width': float(width), 'ends': (start, end), 'middle': half})
     return found
 
 
@@ -621,7 +643,7 @@ def joining_copper(board):
             for a, b in zip(points, points[1:] + points[:1]):
                 outline.line(a, b)
             add(value(fill, 'layer'), value(zone, 'net', ''), 'zone', outline, 0.0)
-    for shape in filled_copper(board):
+    for shape in [shape for shape in filled_copper(board) if not shape['part']]:
         add(shape['layer'], shape['net'], 'shape', shape['outline'], 0.0)
     return found
 
@@ -1327,6 +1349,7 @@ def neutral_tracks(board_id, board):
     for route_id, route in board.get('routes', {}).items():
         state = (route.get('net') or {}).get('state', 'unknown')
         track = {'path': f'/boards/{board_id}/routes/{route_id}', 'label': f'track {route_id}',
+                 'part': owner_of(board, route),
                  'layer': copper_name(board, route['layer']), 'state': state,
                  'net': board['nets'][route['net']['id']]['net_name'] if state == 'net' else '',
                  'width': route['width'].get('width')}
@@ -1355,6 +1378,11 @@ def owner_of(board, item):
     if owner.get('kind') != 'component':
         return ''
     return board['components'][owner['id']]['designator']
+
+
+def of_part(item):
+    """Whether an object of the board is part of a component's footprint."""
+    return (item.get('owner') or {}).get('kind') == 'component'
 
 
 def own_items(board, kind):
@@ -3029,6 +3057,10 @@ def compare_copper(cell, board_id, board, shapes, losses):
             other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
             remaining = [other for other in remaining if other is not shape]
             matched.append(shape)
+            area = board.get('copper_regions', {}).get(path.rsplit('/', 1)[-1], {})
+            if of_part(area):
+                compare_part(cell, {'part': owner_of(board, area), 'path': path}, shape, label,
+                             losses)
             if state == 'unknown':
                 cell.differ(losses, net_path,
                             f'{label}: unknown net became {shape["net"] or "no net"}')
@@ -3089,13 +3121,20 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
                      if saved else ([], []))
     # A part's own filled copper can be a drawing of the document, and is never extra here.
     parts = [{**s, 'uncompared': True} for s in filled if s['part']]
-    found = compare_drawings((strokes, fills),
-                             (drawn, [s for s in shapes if not s['net']] + parts), losses)
+    # A part's lines that are routes of the document are compared with the tracks.
+    for track in neutral_tracks(board_id, board):
+        same = next((s for s in drawn if track['part'] and track['ends']
+                     and s['part'] == track['part'] and s['layer'] == track['layer']
+                     and all(near(a, b) for a, b in zip(track['middle'], s['middle']))), None)
+        if same is not None:
+            drawn = [s for s in drawn if s is not same]
+    loose = [s for s in shapes if not s['net'] and not s.get('part')]
+    found = compare_drawings((strokes, fills), (drawn, loose + parts), losses)
     cell.compared += found.compared
     cell.wrong += [text.replace('filled shape on', 'copper on') for text in found.wrong]
     cell.noted += found.noted
     cell.wrong += [f'copper on {shape["layer"]} at {where(*shape["outline"].bounds()[:2])} is extra'
-                   for shape in shapes if shape['net']]
+                   for shape in shapes if shape['net'] and not shape.get('part')]
 
 
 def compare_zones(board_id, board, written, shapes, losses, saved=None):
@@ -3796,12 +3835,14 @@ def front_copper(stack, rings):
     return [ring for ring in rings if ring[0] == first]
 
 
-def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=()):
+def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=(),
+                 parts_join=False):
     """The pieces of copper of each net of the document, by net name. `fills` are the zone fills
     of the written file. `loose`, when given, gets the pieces that have no net and through which
     KiCad joins others: tracks, vias, and filled shapes, but no pads and no zone fill.
     `front_only` gives an unplated pad its copper on the front-most layer only, as KiCad joins
-    it, unless the file holds its back as a pad of its own (`apart`, by path)."""
+    it, unless the file holds its back as a pad of its own (`apart`, by path). Copper in a
+    footprint joins nothing in KiCad 10.0.9; `parts_join` counts it all the same."""
     found = {}
 
     def add(reference, node, pad=False):
@@ -3812,6 +3853,8 @@ def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=
             loose.append(node)
 
     for route in board.get('routes', {}).values():
+        if of_part(route) and not parts_join:
+            continue
         layer, width = copper_name(board, route['layer']), route['width'].get('width')
         for used in route['path']:
             pieces = curve_pieces(used)
@@ -3857,7 +3900,12 @@ def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=
         for node in holed_nodes(rings, barrels):
             add(via.get('net'), node)
     zoned = written_as_zones(board_id, board, fills)
-    for name, layer_id, net, _, _, pieces in saved_copper(board_id, board):
+    held = {f'/boards/{board_id}/copper_regions/{region_id}/regions'
+            for region_id, region in board.get('copper_regions', {}).items()
+            if of_part(region) and not parts_join}
+    for name, layer_id, net, path, _, pieces in saved_copper(board_id, board):
+        if path in held:
+            continue
         layer = copper_name(board, layer_id)
         for piece in pieces:
             outline = neutral_outline(piece)
@@ -3931,7 +3979,7 @@ def source_connections(board_id, board, fills=(), kicad=True, apart=()):
     join their faces."""
     loose = []
     found = source_nodes(board_id, board, fills, loose if kicad else None, front_only=kicad,
-                         apart=apart)
+                         apart=apart, parts_join=not kicad)
     nodes = [node for own in found.values() for node in own] + loose
     names = [name for name, own in found.items() for _ in own] + [None] * len(loose)
     groups = dict.fromkeys(found, 0)
@@ -4467,7 +4515,8 @@ def evidence_of(source, board_id, board, stack, names):
         return found
     found = {}
     loose = []
-    for net, nodes in [*source_nodes(board_id, board, loose=loose).items(), ('', loose)]:
+    found_nodes = source_nodes(board_id, board, loose=loose, parts_join=True)
+    for net, nodes in [*found_nodes.items(), ('', loose)]:
         for node in nodes:
             for layer, shape in node:
                 found.setdefault((layer, (names.get(net, net)) or None), []).append(shape)
