@@ -443,7 +443,7 @@ fn what_is_left_out_is_said_in_plain_words() {
         ),
         (
             "/free_models",
-            "This is not in the file: the board's free models. The copper is not affected.",
+            "This is not in the file: the board's free models. Compare it with the original board.",
         ),
     ] {
         assert_eq!(dutchman_board_core::not_written("the file", path), message);

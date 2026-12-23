@@ -413,7 +413,7 @@ pub fn not_written(target: &str, path: &str) -> String {
             .find(|p| p.parse::<u64>().is_err())
             .unwrap_or(&family);
         return format!(
-            "This is not in {target}: the board's {}. {NOT_COPPER}",
+            "This is not in {target}: the board's {}. Compare it with the original board.",
             plain(last)
         );
     };
