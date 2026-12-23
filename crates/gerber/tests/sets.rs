@@ -565,30 +565,129 @@ fn kicad_bottom_rotation_is_turned_half_a_turn() {
 }
 
 #[test]
-fn a_set_without_component_layers_places_nothing() {
+fn a_set_without_component_layers_makes_its_parts_from_the_pad_attributes() {
     let files: Vec<SetFile> = folder("kicad-all-features")
         .into_iter()
         .filter(|f| !f.name.ends_with("-pos.gbr"))
         .collect();
     let out = read_files("kicad-all-features", "k10-all-features-job.gbrjob", files);
-    assert!(out.board.components.is_empty());
-    assert!(owned_pads(&out).is_empty());
-    assert!(!out.notes.iter().any(|n| n.message.contains("component")
-        || n.message.contains("-pos.gbr")
-        || n.message.contains(".C")));
-    // The same copper drawn, with the parts' pads as plain copper again.
     let with = read("kicad-all-features", "k10-all-features-job.gbrjob");
-    let regions = |o: &ReadOutcome| {
-        o.board
-            .copper
-            .iter()
-            .filter(|c| matches!(c, CopperItem::Region { .. }))
-            .count()
-    };
-    assert!(regions(&out) >= regions(&with));
+    for name in ["R1", "R2", "R3"] {
+        let made = out.board.components.iter().find(|c| c.designator == name);
+        let given = with.board.components.iter().find(|c| c.designator == name);
+        let (made, given) = (made.expect(name), given.expect(name));
+        assert_eq!(made.side, given.side, "{name}");
+        // Two pads about the part's origin: their middle is its place.
+        assert!((made.at.x - given.at.x).abs() < 1e-3, "{name}");
+        assert!((made.at.y - given.at.y).abs() < 1e-3, "{name}");
+        assert!(made.footprint.is_empty() && made.rotation_deg == 0.0);
+    }
+    assert!(!owned_pads(&out).is_empty());
+    assert!(has_note(&out, Severity::Info, "no component layer:"));
     assert_eq!(out.board.outline, with.board.outline);
     assert_eq!(out.board.mask_openings, with.board.mask_openings);
     assert_eq!(out.board.graphics, with.board.graphics);
+}
+
+/// Original hand-written CC0 geometry, in mm: two SMD flashes at (2, 2) and (8, 2) joined by a
+/// draw, a third at (2, 8) alone, lettering-like copper at (8, 8) with no mask opening, and a
+/// mask that opens over the three pads. No file states an attribute; the names give the roles.
+fn hand_set(drill: Option<&str>) -> Vec<SetFile> {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,1*%\n%ADD11C,0.2*%\n";
+    let pads = "D10*\nX2000000Y2000000D03*\nX8000000Y2000000D03*\nX2000000Y8000000D03*\n";
+    let file = |name: &str, body: String| SetFile {
+        name: name.into(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let mut files = vec![
+        file(
+            "b.gtl",
+            format!(
+                "{pads}D11*\nX2000000Y2000000D02*\nG01*\nX8000000Y2000000D01*\n\
+                 X8000000Y8000000D02*\nX9000000Y8000000D01*\n"
+            ),
+        ),
+        file("b.gts", pads.to_string()),
+    ];
+    if let Some(body) = drill {
+        files.push(SetFile {
+            name: "b-PTH.drl".into(),
+            bytes: format!("M48\nMETRIC\nT1C0.4\n%\nT1\n{body}M30\n").into_bytes(),
+        });
+    }
+    files
+}
+
+/// The net of each pad of no part, by its place.
+fn bare_pads(out: &ReadOutcome) -> Vec<((f64, f64), Option<String>)> {
+    let mut found: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                at,
+                net,
+                shapes,
+                owner: None,
+                ..
+            } if !shapes.is_empty() => Some(((at.x, at.y), net.clone())),
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)));
+    found
+}
+
+#[test]
+fn flashes_under_mask_openings_are_pads_and_touching_copper_is_one_net() {
+    let out = read_files("hand", "b.gtl", hand_set(None));
+    let pads = bare_pads(&out);
+    let places: Vec<_> = pads.iter().map(|p| p.0).collect();
+    assert_eq!(places, [(2.0, 2.0), (2.0, 8.0), (8.0, 2.0)]);
+    assert_eq!(pads[0].1, pads[2].1);
+    assert_ne!(pads[0].1, pads[1].1);
+    assert!(pads.iter().all(|p| p.1.is_some()));
+    // The copper no pad touches has no net.
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "3 flash(es) under a solder mask"
+    ));
+    assert!(has_note(&out, Severity::Info, "2 net(s), named Net-1"));
+    let (result, notes) = board_model::connectivity::check(&out.board);
+    assert!(
+        result.complete && result.shorts.is_empty() && result.isolated.is_empty(),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_drilled_flash_is_no_smd_pad() {
+    let out = read_files("hand", "b.gtl", hand_set(Some("X2.0Y8.0\n")));
+    let places: Vec<_> = bare_pads(&out).iter().map(|p| p.0).collect();
+    assert_eq!(places, [(2.0, 2.0), (8.0, 2.0)]);
+    assert!(has_note(&out, Severity::Info, "2 net(s), named Net-1"));
+}
+
+#[test]
+fn a_set_whose_layers_cannot_be_told_says_what_to_rename() {
+    let mut files = hand_set(None);
+    for (f, name) in files.iter_mut().zip(["one.gbr", "two.gbr"]) {
+        f.name = name.into();
+    }
+    let error = read_set("one.gbr", &files)
+        .expect_err("no roles")
+        .to_string();
+    assert!(
+        error.contains("one.gbr") && error.contains("two.gbr") && error.contains(".gtl"),
+        "{error}"
+    );
 }
 
 /// The kicad-all-features set with each file changed by `edit` (given its name).
@@ -939,6 +1038,15 @@ fn plain_names_and_attribute_precedence() {
     let plain = read_set(entry, &files).expect("plain set");
     let mut x2_files = folder("kicad-all-features");
     x2_files.retain(|f| !f.name.ends_with("-pos.gbr"));
+    // Without its `.P` attributes, the X2 set finds its pads as the plain set does.
+    for f in &mut x2_files {
+        f.bytes = String::from_utf8_lossy(&f.bytes)
+            .lines()
+            .filter(|l| !l.starts_with("%TO.P,"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_bytes();
+    }
     let x2 = read_set(entry, &x2_files).expect("X2 set");
     assert_eq!(plain.board.outline, x2.board.outline);
     let regions = |out: &ReadOutcome| {
@@ -949,7 +1057,7 @@ fn plain_names_and_attribute_precedence() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    // Plain files have no `.N` attribute, so only the X2 set can name a region's net.
+    // Plain files have no `.N` attribute, so their nets are numbered; the X2 set names them.
     let without_nets = |items: Vec<CopperItem>| {
         items
             .into_iter()
@@ -969,13 +1077,14 @@ fn plain_names_and_attribute_precedence() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(regions(&plain)
-        .iter()
-        .all(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(regions(&plain).iter().all(|c| match c {
+        CopperItem::Region { net, .. } => net.as_deref().is_none_or(|n| n.starts_with("Net-")),
+        _ => false,
+    }));
     assert!(regions(&x2)
         .iter()
         .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "GND")));
-    assert_eq!(regions(&plain), without_nets(regions(&x2)));
+    assert_eq!(without_nets(regions(&plain)), without_nets(regions(&x2)));
     assert_eq!(plain.board.graphics, x2.board.graphics);
     assert_eq!(plain.board.mask_openings, x2.board.mask_openings);
     let listings = gerber::set_layers(&files).expect("list");
