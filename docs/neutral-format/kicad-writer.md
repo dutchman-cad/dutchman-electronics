@@ -633,7 +633,10 @@ So where an inner layer has a track, a zone, or a filled area, such as an intern
 the back ring as a pad of its own without a hole: `F&B.Cu`, and also a pad that names `F.Cu` and
 `B.Cu`, came back as `*.Cu` after a save, and the rule check then found the pad shorted to the
 planes. The two pads stayed on their layers through two saves, with no rule check entry, and the
-Gerber export flashed them on the two outer layers only.
+Gerber export flashed them on the two outer layers only. Each of the two pads opens the mask, and
+has the paste, of its own face. KiCad lists an open connection between them; the hole does not join
+them, and a `target.intent_flattened` note at `padstack/layers` says so. Where no ring reaches past
+the hole, the copper is drilled away and the pad stays one pad on `F&B.Cu`.
 
 For an unplated pad that lacks copper on other layers, we asked KiCad 10.0.9 with a board written by
 hand. A pad that named `F.Cu`, `In1.Cu`, and `B.Cu`, two inner layers, one outer layer, or one outer
