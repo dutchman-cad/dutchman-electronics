@@ -91,7 +91,7 @@ impl<'a> Layers<'a> {
     fn inner_copper(&self) -> bool {
         let inner = self.copper(Side::Internal);
         let board = self.board;
-        let on = |id: &String| inner.iter().any(|&own| own == id);
+        let on = |id: &String| inner.contains(&id);
         board.copper_regions.values().any(|area| on(&area.layer))
             || board.zones.values().any(|zone| zone.layers.iter().any(&on))
             || board.routes.values().any(|route| on(&route.layer))
