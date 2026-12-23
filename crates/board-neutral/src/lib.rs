@@ -23,6 +23,7 @@ mod pour_order;
 mod pours;
 mod repair;
 mod stackup;
+mod widths;
 pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
@@ -987,6 +988,7 @@ fn build(
     }
     limits.check(board.strata.len(), &doc)?;
     stackup::write(board, &mut out, &mut doc)?;
+    let mut widened = Vec::new();
     for (i, g) in board.graphics.iter().enumerate() {
         // The document has no line without a length. tscircuit's own glyphs hold some.
         if matches!(g, b::Graphic::Line { from, to, .. } if from == to) {
@@ -1074,6 +1076,21 @@ fn build(
                 owner,
             ),
         };
+        let width = match width {
+            None => None,
+            Some(w) => match widths::drawing(i, board.layers.get(layer), w, widths::start(g)) {
+                widths::Drawn::As(w) => Some(w),
+                widths::Drawn::Widened(w) => {
+                    widened.push(format!("/graphics/{i}"));
+                    Some(w)
+                }
+                widths::Drawn::Out(note) => {
+                    doc.notes.push(*note);
+                    limits.check(1, &doc)?;
+                    continue;
+                }
+            },
+        };
         let mut graphic: n::Graphic = serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?;
         if let Some(name) = owner {
             match lookup.owner(name) {
@@ -1084,6 +1101,7 @@ fn build(
         out.graphics.insert(format!("graphic-{i}"), graphic);
         limits.check(1, &doc)?;
     }
+    doc.notes.extend(widths::widened(widened));
     // What a piece of copper without a net name is on.
     let no_net = if board.nets_stated {
         n::NetRef::Unconnected
@@ -1152,6 +1170,20 @@ fn build(
             _ => None,
         };
         if let Some((layer, segment, width)) = route {
+            if width == 0.0 {
+                let at = match segment {
+                    b::Segment::Line { from, .. } => from,
+                    b::Segment::Arc {
+                        center,
+                        radius,
+                        start_deg,
+                        ..
+                    } => plain::on_circle(center, radius, start_deg),
+                };
+                doc.notes
+                    .push(widths::track(i, board.layers.get(layer), at));
+                continue;
+            }
             out.routes.insert(
                 id,
                 n::Route {

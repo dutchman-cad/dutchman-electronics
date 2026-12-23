@@ -197,7 +197,7 @@ fn refused(findings: &[&Finding]) -> Refusal {
 }
 
 /// ` near (1.0000, 2.0000) mm`, or nothing.
-fn near(place: Option<b::Point>) -> String {
+pub(crate) fn near(place: Option<b::Point>) -> String {
     // Adding zero turns a negative zero into zero.
     let round = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
     place.map_or(String::new(), |p| {

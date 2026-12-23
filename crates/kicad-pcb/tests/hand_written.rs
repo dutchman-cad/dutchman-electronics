@@ -1046,3 +1046,21 @@ fn legacy_via_overrides_remain_covered_in_step() {
             .any(|n| n.message.contains("legacy via tenting")));
     }
 }
+
+#[test]
+fn a_mask_line_of_width_zero_is_omitted_with_a_note() {
+    let text = "(kicad_pcb (version 20241229) (generator \"pcbnew\") (generator_version \"9.0\")\n\
+        (general (thickness 1.6))\n\
+        (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user) (1 \"F.Mask\" user))\n\
+        (gr_line (start 1 1) (end 5 1) (stroke (width 0) (type solid)) (layer \"F.Mask\")))";
+    let o = read(text).unwrap();
+    assert!(o.board.mask_openings.is_empty());
+    let note = "1 drawing item(s) of zero width on the Top solder mask omitted";
+    assert!(
+        o.notes
+            .iter()
+            .any(|n| n.severity == Severity::Dropped && n.message == note),
+        "{:?}",
+        o.notes
+    );
+}

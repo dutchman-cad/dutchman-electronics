@@ -1018,6 +1018,8 @@ struct Skipped {
     keepout_areas: usize,
     /// Keepouts that a design read could not give as an area.
     keepout_no_area: usize,
+    /// Items of width zero on a solder mask layer, by layer name: how many, and where one is.
+    bare_on_mask: std::collections::BTreeMap<String, (usize, Point)>,
 }
 
 impl Skipped {
@@ -1028,6 +1030,12 @@ impl Skipped {
         }
         *self.on_plane.entry(layers.name(number)).or_default() += 1;
         true
+    }
+
+    /// Counts an item of width zero on a solder mask layer, which opens nothing.
+    fn bare_on_mask(&mut self, layer: String, at: Point) {
+        let entry = self.bare_on_mask.entry(layer).or_insert((0, at));
+        entry.0 = entry.0.saturating_add(1);
     }
 
     /// Skips a keepout: an item on the Keep-Out layer, or one on a copper layer whose Keepout
@@ -1072,6 +1080,16 @@ impl Skipped {
 
     fn into_notes(self, what: &str, notes: &mut Vec<Note>) {
         keepout_notes(what, self.keepout_layer, self.keepouts, notes);
+        for (layer, (count, at)) in self.bare_on_mask {
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: format!(
+                    "{count} {what} on {layer} have a width of zero and are omitted: they open \
+                     nothing in the solder mask. One is at ({:.3}, {:.3}) mm.",
+                    at.x, at.y
+                ),
+            });
+        }
         if self.keepout_areas > 0 {
             notes.push(Note {
                 severity: Severity::Info,
@@ -1243,6 +1261,10 @@ pub(crate) fn tracks(
                 net,
             });
         } else if let Some(side) = layers.mask_side(layer_number) {
+            if width == 0.0 {
+                skipped.bare_on_mask(layers.name(layer_number), from);
+                continue;
+            }
             skipped.with_net += usize::from(net.is_some());
             mask_openings.extend(
                 board_model::MaskOpening::stroke(side, Segment::Line { from, to }, width)
@@ -1820,6 +1842,11 @@ pub(crate) fn arcs(
             continue;
         }
         if let Some(side) = layers.mask_side(layer_number) {
+            if width == 0.0 {
+                // The center: an arc's ends need its angles, and either places it.
+                skipped.bare_on_mask(layers.name(layer_number), center);
+                continue;
+            }
             skipped.with_net += usize::from(net.is_some());
             mask_openings.extend(
                 board_model::MaskOpening::stroke(
@@ -2652,6 +2679,45 @@ mod tests {
         let mut notes = Vec::new();
         top_only().note_unnumbered(&mut notes);
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn a_mask_line_of_width_zero_is_omitted_with_a_note_and_the_rest_is_read() {
+        let body = |body: &mut Vec<u8>| {
+            body[0] = 37;
+            body[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+        };
+        let mut layers = top_only();
+        let (mut graphics, mut openings, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+        let items = tracks(
+            &record(TRACK_RECORD, 33, body),
+            &mut layers,
+            &Components::default(),
+            &mut graphics,
+            &mut openings,
+            &mut notes,
+        )
+        .unwrap();
+        assert!(items.is_empty());
+        let items = arcs(
+            &record(ARC_RECORD, 45, body),
+            &mut layers,
+            &Components::default(),
+            &mut graphics,
+            &mut openings,
+            &mut notes,
+        )
+        .unwrap();
+        assert!(items.is_empty() && graphics.is_empty() && openings.is_empty());
+        let [track, arc] = notes.as_slice() else {
+            panic!("{notes:?}")
+        };
+        for (note, what) in [(track, "1 track(s)"), (arc, "1 arc(s)")] {
+            assert_eq!(note.severity, Severity::Dropped);
+            for words in [what, "width of zero", "omitted", "(0.000, 0.000)"] {
+                assert!(note.message.contains(words), "{words}: {}", note.message);
+            }
+        }
     }
 
     #[test]
