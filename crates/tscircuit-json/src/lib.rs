@@ -2469,8 +2469,11 @@ fn traces(
     let mut vias = Vec::new();
     let mut lost = Vec::new();
     let mut previous: Option<(Point, Option<usize>, f64)> = None;
+    let mut still = false;
     let mut run = |from: Point, to: Point, layer: usize, width: f64| {
-        if from != to {
+        if from == to {
+            still = true;
+        } else {
             tracks.push(CopperItem::Track {
                 layer,
                 from,
@@ -2546,6 +2549,10 @@ fn traces(
                 previous = Some((at, layer, width));
             }
         }
+    }
+    // A point that is listed twice in a longer trace changes nothing. Alone it is a dot of copper.
+    if still && tracks.is_empty() && vias.is_empty() {
+        lost.push("trace(s) that stay at one place: their dot of copper is omitted");
     }
     Some(Route { tracks, vias, lost })
 }

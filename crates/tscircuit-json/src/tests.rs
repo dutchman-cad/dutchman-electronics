@@ -1270,6 +1270,22 @@ fn route_only_via_keeps_exported_diameters() {
 }
 
 #[test]
+fn a_trace_that_stays_at_one_place_is_named() {
+    let wire =
+        |x: f64| serde_json::json!({"route_type":"wire", "x":x, "y":0, "width":0.2, "layer":"top"});
+    let read = |points: Vec<Value>| {
+        let e = serde_json::json!({ "route": points });
+        traces(&e, &Value::Null, &|_| Some(0)).unwrap()
+    };
+    let dot = read(vec![wire(1.0), wire(1.0)]);
+    assert!(dot.tracks.is_empty());
+    assert_eq!(dot.lost.len(), 1);
+    // A repeated point of a longer trace loses nothing.
+    let long = read(vec![wire(1.0), wire(1.0), wire(2.0)]);
+    assert_eq!((long.tracks.len(), long.lost.len()), (1, 0));
+}
+
+#[test]
 fn malformed_polygon_plated_holes_are_reported() {
     for outline in [serde_json::json!([]), serde_json::json!([{"x":0,"y":0}])] {
         let bytes = serde_json::to_vec(&serde_json::json!([
