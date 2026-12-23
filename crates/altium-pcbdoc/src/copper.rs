@@ -202,6 +202,10 @@ const VIA_TENTED_BOTTOM: u8 = 0x40;
 /// Where a via's own mask expansion starts, and the byte that says whether it is used.
 const VIA_MASK_EXPANSION_AT: usize = 54;
 const VIA_MASK_MODE_AT: usize = 66;
+/// Where a via's Manual expansion is repeated, when the byte before it is 0. On openly licensed
+/// boards with 1 there, what follows is not a length.
+const VIA_MASK_SECOND_AT: usize = 242;
+const VIA_MASK_SECOND_KIND_AT: usize = 241;
 /// 32 diameters, one a layer; a board of ours repeats the via's diameter in all of them.
 const VIA_LAYER_DIAMETERS: std::ops::Range<usize> = 75..203;
 /// A pad's tenting bits are in the same byte as a via's; the rest of its mask settings are in
@@ -1948,6 +1952,7 @@ pub(crate) fn vias(
     let mut items = Vec::new();
     let mut skipped = Skipped::default();
     let (mut partial, mut spans, mut own_sizes) = (0usize, 0usize, 0usize);
+    let mut second_expansions = 0usize;
     for body in records(data, VIA_RECORD, "/Vias6/Data", notes)? {
         let at = point(body, 13)?;
         let diameter = length(body, 21)?;
@@ -1989,6 +1994,13 @@ pub(crate) fn vias(
             None => [None, None],
         };
         let mask_expansion = if body.get(VIA_MASK_MODE_AT) == Some(&MASK_MANUAL) {
+            let second = body.get(VIA_MASK_SECOND_AT..VIA_MASK_SECOND_AT + 4);
+            second_expansions += usize::from(
+                body.get(VIA_MASK_SECOND_KIND_AT) == Some(&0)
+                    && second.is_some_and(|second| {
+                        body.get(VIA_MASK_EXPANSION_AT..VIA_MASK_EXPANSION_AT + 4) != Some(second)
+                    }),
+            );
             Some(length(body, VIA_MASK_EXPANSION_AT)?)
         } else {
             None
@@ -2030,6 +2042,16 @@ pub(crate) fn vias(
             message: format!(
                 "{own_sizes} via(s) hold diameters that differ from layer to layer; they are \
                  omitted, and every layer has the via's one diameter"
+            ),
+        });
+    }
+    if second_expansions > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{second_expansions} via(s) hold a second solder mask expansion, likely the \
+                 bottom's, that differs from the first; it is omitted and both sides have the \
+                 first"
             ),
         });
     }

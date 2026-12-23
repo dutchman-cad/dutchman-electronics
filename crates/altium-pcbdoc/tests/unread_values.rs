@@ -208,3 +208,16 @@ fn a_via_with_other_diameters_on_some_layers_is_noted() {
     });
     note(&out, "1 via(s) hold diameters that differ");
 }
+
+#[test]
+fn a_via_whose_second_mask_expansion_differs_is_noted() {
+    let out = changed("vias-tenting.PcbDoc", &["/Vias6/Data"], |_, data| {
+        // The first via with a Manual expansion.
+        let manual = via_bodies(data)
+            .into_iter()
+            .find(|&body| data[body + 66] == 2)
+            .unwrap();
+        data[manual + 242..manual + 246].copy_from_slice(&(-39_370_i32).to_le_bytes());
+    });
+    note(&out, "1 via(s) hold a second solder mask expansion");
+}
