@@ -495,3 +495,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/mask.rs:343` | {NOTE} {} solder mask opening(s) are read as drawn ({top} top, {bottom} bottom) |
 | `crates/gerber/src/assemble.rs:908` | Via filling, capping, plugging, and covering are unavailable in the read Gerber layers and drills |
 | `crates/ipc2581/src/lib.rs:822` | Via protection values absent from the export remain unknown |
+| `crates/kicad-pcb/src/reader.rs` | {count} pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept |
+| `crates/kicad-pcb/src/reader.rs` | Edge.Cuts drawings have more than one line width; the whole outline gets the one that most of them have |
