@@ -1516,7 +1516,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     let mut contours: Vec<(Contour, f64, Bounds)> = Vec::new();
     for c in closed {
         let area = shape::contour_area(&c).abs();
-        let Some(b) = shape::contour_bounds(&c) else {
+        let Some(b) = shape::contour_extent(&c) else {
             continue;
         };
         let twin = contours.iter().any(|(_, a, ob)| {

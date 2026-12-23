@@ -2132,3 +2132,43 @@ fn another_boards_drill_file_is_not_drilled_into_this_one() {
     assert_eq!(found, [10.0]);
     assert!(!has_note(&out, Severity::Warning, says));
 }
+
+/// One layer of copper with `body` as the profile's operations, after a 50 by 50 mm board edge.
+/// Original hand-written CC0 geometry.
+fn with_profile(body: &str) -> ReadOutcome {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG01*\nG75*\n";
+    let edge = "X0Y0D02*\nX50000000Y0D01*\nX50000000Y50000000D01*\nX0Y50000000D01*\nX0Y0D01*\n";
+    let file = |name: &str, body: &str| SetFile {
+        name: name.into(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let files = vec![
+        file("a.gtl", "X5000000Y5000000D03*\n"),
+        file("a.gm1", &format!("{edge}{body}")),
+    ];
+    read_files("profile", "a.gtl", files)
+}
+
+// A D-shaped cutout, 20 mm wide, whose curved side has a radius of 100 mm: the whole circle lies
+// far outside the board, the cutout within it.
+#[test]
+fn a_cutout_with_a_flat_arc_stays_in_the_board() {
+    let out = with_profile(
+        "X35000000Y20000000D02*\nX35000000Y15000000D01*\nX15000000Y15000000D01*\n\
+         X15000000Y20000000D01*\nG02*\nX35000000Y20000000I10000000J-99498744D01*\n",
+    );
+    assert_eq!(out.board.outline.cutouts.len(), 1);
+    assert_eq!(out.board.outline.cutouts[0].segments.len(), 4);
+    assert!(!out.notes.iter().any(|n| n.message.contains("outside")));
+    // One that does lie outside is still omitted with its note.
+    let out = with_profile(
+        "X60000000Y20000000D02*\nX65000000Y20000000D01*\nX65000000Y25000000D01*\n\
+         X60000000Y20000000D01*\n",
+    );
+    assert!(out.board.outline.cutouts.is_empty());
+    assert!(has_note(
+        &out,
+        Severity::Dropped,
+        "1 closed path(s) outside"
+    ));
+}

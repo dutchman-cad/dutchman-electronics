@@ -124,6 +124,36 @@ pub(crate) fn contour_bounds(c: &Contour) -> Option<Bounds> {
     b
 }
 
+/// The box of a contour itself: an arc counts only as far as it runs.
+pub(crate) fn contour_extent(c: &Contour) -> Option<Bounds> {
+    let mut points: Vec<Point> = Vec::new();
+    for s in &c.segments {
+        let (from, to) = ends(s);
+        points.extend([from, to]);
+        let Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            ..
+        } = *s
+        else {
+            continue;
+        };
+        let sweep = s.sweep_deg().unwrap_or(360.0);
+        for quarter in [0.0, 90.0, 180.0, 270.0] {
+            let ahead = if sweep >= 0.0 {
+                quarter - start_deg
+            } else {
+                start_deg - quarter
+            };
+            if ahead.rem_euclid(360.0) <= sweep.abs() {
+                points.push(on_circle(center, radius, quarter));
+            }
+        }
+    }
+    points.into_iter().map(Bounds::point).reduce(Bounds::join)
+}
+
 fn contour_is_finite(c: &Contour) -> bool {
     c.segments.iter().all(|s| match *s {
         Segment::Line { from, to } => finite(from) && finite(to),
@@ -698,6 +728,43 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn the_extent_of_an_arc_is_as_far_as_it_runs() {
+        // Radius 10 about the origin. Counter-clockwise from 45 to 135 degrees: up to y = 10.
+        let of = |s| {
+            contour_extent(&Contour { segments: vec![s] })
+                .map(|b| [b.min.x, b.min.y, b.max.x, b.max.y])
+        };
+        let h = 50f64.sqrt();
+        for (s, expected) in [
+            (
+                arc(pt(0.0, 0.0), 10.0, 45.0, 135.0, false),
+                [-h, h, h, 10.0],
+            ),
+            (arc(pt(0.0, 0.0), 10.0, 135.0, 45.0, true), [-h, h, h, 10.0]),
+            // The other way round it passes left, bottom, and right.
+            (
+                arc(pt(0.0, 0.0), 10.0, 45.0, 135.0, true),
+                [-10.0, -10.0, 10.0, h],
+            ),
+            (
+                arc(pt(0.0, 0.0), 10.0, 20.0, 70.0, false),
+                [
+                    10.0 * 70f64.to_radians().cos(),
+                    10.0 * 20f64.to_radians().sin(),
+                    10.0 * 20f64.to_radians().cos(),
+                    10.0 * 70f64.to_radians().sin(),
+                ],
+            ),
+        ] {
+            let got = of(s.clone()).expect("has a box");
+            assert!(
+                got.iter().zip(expected).all(|(a, b)| near(*a, b)),
+                "{s:?}: {got:?}"
+            );
+        }
     }
 
     #[test]
