@@ -28,18 +28,20 @@ lines, arcs, and circles, they replace the profile's straight segments, and a no
 cannot. A job whose stack cannot be read gets a default 1.6 mm stack and a warning.
 
 `read` also reads the copper of each signal layer: tracks (width from the symbol), exact arcs,
-pads (round, rectangle, and oval symbols, turned by multiples of 90 degrees), the saved pour fill
+pads (round, rectangle, rounded rectangle, and oval symbols, at any angle; a mirrored pad,
+orientation 9, only by multiples of 90 degrees), the saved pour fill
 (surfaces, with holes), and the net names of tracks, arcs, pads, vias, and pours from `eda/data`. `layers` gives
 each copper layer's counts. A record we cannot place (an unknown symbol, a negative polarity, an
-arc that is not `Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in
+arc that is not `Y`) is counted in
 a note.
 
-We read round finished drill holes, their plating, and via spans from the drill layers and
+We read round finished drill holes and oval slots, their plating, and via spans from the drill layers and
 their tools, using the export coordinates and finished sizes, as for the IPC-2581 holes. A hole
 at a through pad's center gives that pad its hole and plating; a via takes its ring diameter
-from the via pads at its center; a hole with no copper pad becomes a round pad of the hole's
-size. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
-and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
+from the via pads at its center; a hole with no copper pad becomes a pad of the hole's
+size and shape. A via and a pad drilled with one size are told apart by the hit's `.drill`
+attribute. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
+and a hit with no pad, are counted in notes. Unrecognized drill
 records are counted in notes.
 
 `read` also reads the silkscreen of the top and bottom silkscreen layers: lines, exact arcs,
@@ -107,7 +109,7 @@ The descriptions above give the supported cases and limits.
 | Region | read |
 | Pours | read |
 | Holes | read |
-| Slots | noted |
+| Slots | read |
 | Mask | read |
 | Paste | read |
 | Silkscreen | read |

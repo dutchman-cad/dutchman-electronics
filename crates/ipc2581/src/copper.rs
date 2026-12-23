@@ -8,6 +8,48 @@ fn size(a: &Attrs, key: &str) -> Result<f64, ReadError> {
     }
     Ok(v)
 }
+/// A width: zero or a size. KiCad writes zero-width lines around filled shapes.
+fn width_of(a: &Attrs) -> Result<f64, ReadError> {
+    let v = num(get(a, "lineWidth")?)?;
+    if !(0.0..=10_000.0).contains(&v) {
+        return Err(bad("line width outside limits"));
+    }
+    Ok(v)
+}
+/// One polygon of a dictionary entry. A filled shape is written as its area and, beside it,
+/// its outline marked `HOLLOW` (`k10-fab-cases`).
+struct Part {
+    contour: Contour,
+    width: f64,
+    hollow: bool,
+}
+/// The contours that are copper or an opening: the filled ones, or all of them when none is.
+fn areas(parts: &[Part]) -> impl Iterator<Item = &Contour> {
+    let filled = parts.iter().any(|p| !p.hollow);
+    parts
+        .iter()
+        .filter(move |p| !filled || !p.hollow)
+        .map(|p| &p.contour)
+}
+/// A routed slot (`SlotCavity` on a `ROUT` layer, `k10-fab-cases`): `length` end to end along x
+/// and `width` across, turned `turn` degrees counter-clockwise.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    at: Point,
+    turn: f64,
+    length: f64,
+    width: f64,
+    plated: bool,
+}
+impl Slot {
+    fn key(&self) -> (u64, u64) {
+        (self.at.x.to_bits(), self.at.y.to_bits())
+    }
+    /// The slot as the hole of a pad that is turned by `pad_turn`.
+    fn hole(&self, pad_turn: f64) -> Hole {
+        Hole::slot(self.width, self.length, self.turn - pad_turn).0
+    }
+}
 #[derive(Default)]
 struct Pad {
     number: Option<String>,
@@ -24,6 +66,11 @@ const MAX_COPIED_NAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_ENTRY_NAME_BYTES: usize = 64 * 1024 * 1024;
 /// The most segments of dictionary polygons copied onto the pads and graphics that use them.
 const MAX_COPIED_SEGMENTS: usize = 8_000_000;
+/// The most pad records. A board has one for each copper, mask, and paste layer a pad or via
+/// is on, so a few thousand vias on eight layers are already tens of thousands.
+const MAX_PADS: usize = 1_000_000;
+/// The most drill records, and the most via positions with a protection value.
+const MAX_HOLES: usize = 200_000;
 
 /// A pin name as the board gives it. The exporter writes `NPTH` and a count for a pad without a
 /// number (`k10-one-thru-hole-pads`: `NPTH0` on the pad its board leaves unnumbered), which is
@@ -58,8 +105,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
-    let mut polygons = BTreeMap::<String, Contour>::new();
+    let mut polygons = BTreeMap::<String, Vec<Part>>::new();
     let mut primitive_points = Vec::new();
+    let mut parts = Vec::<Part>::new();
+    let mut part_style = (0.0, false);
+    // The width of the stroke around an `Outline` polygon.
+    let mut outline_width = 0.0;
     let mut losses = BTreeMap::<String, usize>::new();
     let mut ids = std::collections::BTreeSet::new();
     let mut entry = String::new();
@@ -81,6 +132,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut pad: Option<Pad> = None;
     let mut pads = Vec::new();
     let mut holes = BTreeMap::new();
+    let mut slot: Option<Slot> = None;
+    let mut slots = BTreeMap::<(u64, u64), Slot>::new();
     let mut line: Option<(String, Attrs)> = None;
     let mut contours: Vec<Vec<Point>> = Vec::new();
     let mut contour_points = 0usize;
@@ -208,7 +261,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     {
                         let at = point(&a, "x", "y")?;
                         let key = (protection_stack.clone(), at.x.to_bits(), at.y.to_bits());
-                        if protections.len() >= 20_000 && !protections.contains_key(&key) {
+                        if protections.len() >= MAX_HOLES && !protections.contains_key(&key) {
                             return Err(bad("via protection matching limit"));
                         }
                         let value = protections.entry(key).or_default();
@@ -235,27 +288,85 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         line_defs.insert(line_id.clone(), a.clone());
                     }
                     "LineDesc" if path.iter().any(|p| p == "EntryUser") => {
-                        styles.entry(entry.clone()).or_default().0 = size(&a, "lineWidth")?;
+                        let width = width_of(&a)?;
+                        if path.iter().any(|p| p == "Polygon") {
+                            part_style.0 = width;
+                        } else {
+                            styles.entry(entry.clone()).or_default().0 = width;
+                        }
                     }
                     "FillDesc" if path.iter().any(|p| p == "EntryUser") => {
-                        styles.entry(entry.clone()).or_default().1 =
-                            get(&a, "fillProperty")? == "HOLLOW";
+                        let hollow = get(&a, "fillProperty")? == "HOLLOW";
+                        if path.iter().any(|p| p == "Polygon") {
+                            part_style.1 = hollow;
+                        } else {
+                            styles.entry(entry.clone()).or_default().1 = hollow;
+                        }
+                    }
+                    "SlotCavity" if !empty => {
+                        slot = Some(Slot {
+                            plated: get(&a, "platingStatus")? == "PLATED",
+                            ..Slot::default()
+                        });
+                    }
+                    "Location" if slot.is_some() => {
+                        if let Some(s) = slot.as_mut() {
+                            s.at = point(&a, "x", "y")?;
+                        }
+                    }
+                    "Xform" if slot.is_some() => {
+                        if let (Some(s), Some(turn)) = (slot.as_mut(), a.get("rotation")) {
+                            s.turn = num(turn)?;
+                        }
+                    }
+                    "Oval" if slot.is_some() => {
+                        if let Some(s) = slot.as_mut() {
+                            s.length = size(&a, "width")?;
+                            s.width = size(&a, "height")?;
+                        }
                     }
                     "Location" if layer.is_some() && pad.is_none() => {
                         location = point(&a, "x", "y")?
                     }
                     "UserPrimitiveRef" if layer.is_some() && pad.is_none() => {
                         let id = get(&a, "id")?;
-                        let contour = if let Some(c) = polygons.get(id) {
-                            placed(c, location, 0.0, &mut copied)?
-                        } else if let Some((shape, x, y)) = shapes.get(id) {
+                        let l = layer.ok_or_else(|| bad("graphic layer"))?;
+                        if let Some(parts) = polygons.get(id) {
+                            let filled = parts.iter().any(|p| !p.hollow);
+                            for part in parts {
+                                // The outline of a filled shape with no stroke adds nothing.
+                                if filled && part.hollow && part.width <= 0.0 {
+                                    continue;
+                                }
+                                let contour = placed(&part.contour, location, 0.0, &mut copied)?;
+                                out.board.graphics.push(if part.hollow {
+                                    Graphic::Path {
+                                        layer: l,
+                                        contour,
+                                        width: part.width,
+                                        owner: names.copy_some(owner.as_ref())?,
+                                    }
+                                } else {
+                                    Graphic::Area {
+                                        layer: l,
+                                        contour,
+                                        holes: vec![],
+                                        owner: names.copy_some(owner.as_ref())?,
+                                    }
+                                });
+                            }
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        }
+                        let contour = if let Some((shape, x, y)) = shapes.get(id) {
                             let mut contour = pad_outline(*shape, *x, *y, Point::default(), 0.0);
                             move_contour(&mut contour, location, 0.0);
                             contour
                         } else {
                             return Err(bad("unsupported graphic primitive"));
                         };
-                        let l = layer.ok_or_else(|| bad("graphic layer"))?;
                         let (width, hollow) = styles.get(id).copied().unwrap_or_default();
                         out.board.graphics.push(if hollow {
                             Graphic::Path {
@@ -286,8 +397,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let desc = line_defs
                             .get(get(&a, "id")?)
                             .ok_or_else(|| bad("unknown line description"))?;
-                        let width = size(desc, "lineWidth")?;
-                        if let Some((kind, b)) = line.take() {
+                        let width = width_of(desc)?;
+                        if path.last().is_some_and(|p| p == "Outline") {
+                            outline_width = width;
+                        } else if width <= 0.0 && (line.is_some() || !polyline.is_empty()) {
+                            line = None;
+                            polyline.clear();
+                            *losses.entry("features with no width".into()).or_default() += 1;
+                        } else if let Some((kind, b)) = line.take() {
                             emit_line(
                                 &kind,
                                 &b,
@@ -377,7 +494,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "LineDesc" if line.is_some() => {
                         let (kind, b) = line.take().ok_or_else(|| bad("missing line"))?;
-                        let width = size(&a, "lineWidth")?;
+                        let width = width_of(&a)?;
+                        if width <= 0.0 {
+                            *losses.entry("features with no width".into()).or_default() += 1;
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        }
                         if a.get("lineEnd").is_some_and(|s| s != "ROUND") {
                             *losses
                                 .entry(format!("line ends ({})", get(&a, "lineEnd")?))
@@ -431,7 +555,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .or_default() += 1;
                     }
                     "Hole" => {
-                        if holes.len() >= 20_000 {
+                        if holes.len() >= MAX_HOLES {
                             return Err(bad("drill matching limit"));
                         }
                         let at = point(&a, "x", "y")?;
@@ -458,11 +582,55 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             }
             Event::End(e) => {
                 match e.name().as_ref() {
-                    b"EntryUser" | b"EntryStandard" => {
+                    b"Polygon"
+                        if path
+                            .iter()
+                            .any(|p| p == "EntryUser" || p == "EntryStandard") =>
+                    {
                         if !primitive_points.is_empty() {
-                            polygons.insert(entry.clone(), polygon(&primitive_points)?);
+                            parts.push(Part {
+                                contour: polygon(&primitive_points)?,
+                                width: part_style.0,
+                                hollow: part_style.1,
+                            });
                             primitive_points.clear();
                         }
+                        part_style = (0.0, false);
+                    }
+                    b"EntryUser" | b"EntryStandard" => {
+                        if !primitive_points.is_empty() {
+                            parts.push(Part {
+                                contour: polygon(&primitive_points)?,
+                                width: 0.0,
+                                hollow: false,
+                            });
+                            primitive_points.clear();
+                        }
+                        if !parts.is_empty() {
+                            polygons.insert(entry.clone(), std::mem::take(&mut parts));
+                        }
+                    }
+                    // Filled shapes written in place, as the letters of an outline font are.
+                    b"Outline" if layer.is_some() => {
+                        let l = layer.ok_or_else(|| bad("outline layer"))?;
+                        for points in contours.drain(..) {
+                            let contour = polygon(&points)?;
+                            if outline_width > 0.0 {
+                                out.board.graphics.push(Graphic::Path {
+                                    layer: l,
+                                    contour: contour.clone(),
+                                    width: outline_width,
+                                    owner: names.copy_some(owner.as_ref())?,
+                                });
+                            }
+                            out.board.graphics.push(Graphic::Area {
+                                layer: l,
+                                contour,
+                                holes: vec![],
+                                owner: names.copy_some(owner.as_ref())?,
+                            });
+                        }
+                        outline_width = 0.0;
                     }
                     b"Line" | b"Arc" if line.is_some() => {
                         line = None;
@@ -470,7 +638,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     b"Pad" => {
                         if let Some(p) = pad.take() {
-                            if pads.len() >= 20_000 {
+                            if pads.len() >= MAX_PADS {
                                 return Err(bad("pad matching limit"));
                             }
                             pads.push((layer.ok_or_else(|| bad("pad layer"))?, p));
@@ -511,16 +679,43 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     .ok_or_else(|| bad("pour cutout outside copper"))?;
                                 piece.1.push(hole);
                             }
+                            let index = layer.ok_or_else(|| bad("region layer"))?;
+                            // A filled area on a mask or another drawing layer is a drawing.
+                            let copper = out
+                                .board
+                                .layers
+                                .get(index)
+                                .is_some_and(|l| l.kind == LayerKind::Copper);
                             for (contour, holes) in pieces {
-                                out.board.copper.push(CopperItem::Region {
-                                    layer: layer.ok_or_else(|| bad("region layer"))?,
-                                    contour,
-                                    holes,
-                                    net: names.copy_some(net.as_ref())?,
-                                });
+                                if copper {
+                                    out.board.copper.push(CopperItem::Region {
+                                        layer: index,
+                                        contour,
+                                        holes,
+                                        net: names.copy_some(net.as_ref())?,
+                                    });
+                                } else {
+                                    out.board.graphics.push(Graphic::Area {
+                                        layer: index,
+                                        contour,
+                                        holes,
+                                        owner: names.copy_some(owner.as_ref())?,
+                                    });
+                                }
                             }
                         }
                         contours.clear();
+                    }
+                    b"SlotCavity" => {
+                        if let Some(s) = slot.take() {
+                            if s.length <= 0.0 {
+                                *losses.entry("slot cavity shapes".into()).or_default() += 1;
+                            } else if slots.len() >= MAX_HOLES {
+                                return Err(bad("drill matching limit"));
+                            } else {
+                                slots.insert(s.key(), s);
+                            }
+                        }
                     }
                     b"LayerFeature" => {
                         layer = None;
@@ -544,6 +739,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
     }
     let mut emitted = std::collections::BTreeSet::new();
+    let mut slotted = std::collections::BTreeSet::new();
     // Mask openings written as pad shapes: side, center, shape, size and turn, to measure each
     // against the copper under it.
     let mut drawn: Vec<(Side, Point, PadShape, f64, f64, f64)> = Vec::new();
@@ -559,9 +755,18 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .get(layer)
             .is_some_and(|l| l.kind == LayerKind::Paste)
         {
-            let contour = if let Some(contour) = polygons.get(&p.shape) {
-                placed(contour, p.at, p.rotation, &mut copied)?
-            } else if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
+            if let Some(parts) = polygons.get(&p.shape) {
+                for contour in areas(parts) {
+                    out.board.graphics.push(Graphic::Area {
+                        layer,
+                        contour: placed(contour, p.at, p.rotation, &mut copied)?,
+                        holes: vec![],
+                        owner: names.copy_some(p.owner.as_ref())?,
+                    });
+                }
+                continue;
+            }
+            let contour = if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
                 pad_outline(shape, x, y, p.at, p.rotation)
             } else {
                 *losses
@@ -594,27 +799,43 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 ));
             }
         }
-        if p.owner.is_none() && !noncopper {
-            unowned += 1;
-        }
         let stack = stacks
             .get(&p.stack)
             .ok_or_else(|| bad(format!("unresolved padstack {}", p.stack)))?;
+        // A via's pads name no pin: a via belongs to no part (`k10-one-track-arc-via`).
+        let via = stack.as_ref().is_some_and(|(_, s)| s == "VIA");
+        if p.owner.is_none() && !noncopper && !via {
+            unowned = unowned.saturating_add(1);
+        }
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
         let hole = if noncopper { None } else { holes.get(&key) };
-        if let Some(contour) = polygons.get(&p.shape) {
-            let contour = placed(contour, p.at, p.rotation, &mut copied)?;
+        let position = (p.at.x.to_bits(), p.at.y.to_bits());
+        let slot = if noncopper || via || hole.is_some() {
+            None
+        } else {
+            slots.get(&position).copied()
+        };
+        if slot.is_some() {
+            slotted.insert(position);
+        }
+        if let Some(parts) = polygons.get(&p.shape) {
+            let shapes = areas(parts)
+                .map(|c| placed(c, p.at, p.rotation, &mut copied))
+                .collect::<Result<Vec<_>, _>>()?;
             if noncopper {
-                out.board.mask_openings.push(MaskOpening {
-                    side: out
-                        .board
-                        .layers
-                        .get(layer)
-                        .and_then(|l| l.side)
-                        .ok_or_else(|| bad("mask side"))?,
-                    contour,
-                    holes: vec![],
-                });
+                let side = out
+                    .board
+                    .layers
+                    .get(layer)
+                    .and_then(|l| l.side)
+                    .ok_or_else(|| bad("mask side"))?;
+                for contour in shapes {
+                    out.board.mask_openings.push(MaskOpening {
+                        side,
+                        contour,
+                        holes: vec![],
+                    });
+                }
                 continue;
             }
             out.board.copper.push(CopperItem::PolygonPad {
@@ -623,10 +844,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 inner: Vec::new(),
                 layer,
                 at: p.at,
-                shapes: vec![contour],
+                shapes,
                 bottom: None,
-                hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }),
-                plated: hole.is_some_and(|(_, s, _)| s == "PLATED"),
+                hole: slot
+                    .map(|s| s.hole(0.0))
+                    .or_else(|| hole.map(|(d, _, _)| Hole::Round { diameter: *d })),
+                plated: slot
+                    .map_or_else(|| hole.is_some_and(|(_, s, _)| s == "PLATED"), |s| s.plated),
                 owner: p.owner.clone(),
                 tented: [None; 2],
                 mask_expansion: [None; 2],
@@ -658,7 +882,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
             continue;
         }
-        if !noncopper && stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
+        if !noncopper && via {
             if !emitted.insert(key.clone()) {
                 continue;
             }
@@ -705,8 +929,11 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 size_y: y,
                 bottom: None,
                 rotation_deg: p.rotation,
-                hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }),
-                plated: hole.is_some_and(|(_, s, _)| s == "PLATED"),
+                hole: slot
+                    .map(|s| s.hole(p.rotation))
+                    .or_else(|| hole.map(|(d, _, _)| Hole::Round { diameter: *d })),
+                plated: slot
+                    .map_or_else(|| hole.is_some_and(|(_, s, _)| s == "PLATED"), |s| s.plated),
                 owner: p.owner.clone(),
                 tented: [None; 2],
                 mask_expansion: [None; 2],
@@ -743,9 +970,39 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
         }
     }
+    // A slot with no copper pad, as an unplated one is written, is a pad of its own size.
+    for (position, s) in &slots {
+        if slotted.contains(position) {
+            continue;
+        }
+        let layer = first_copper.ok_or_else(|| bad("slot without copper layer"))?;
+        out.board.copper.push(CopperItem::Pad {
+            number: None,
+            net: None,
+            inner: Vec::new(),
+            layer,
+            at: s.at,
+            shape: PadShape::Oval,
+            size_x: s.length,
+            size_y: s.width,
+            bottom: None,
+            rotation_deg: s.turn,
+            hole: Some(s.hole(s.turn)),
+            plated: s.plated,
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        });
+    }
     measure_expansion(out, &drawn);
     if unowned > 0 {
-        losses.insert("pads without a PinRef".into(), unowned);
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unowned} copper pads without a PinRef belong to no part; \
+                 their ownership is omitted"
+            ),
+        });
     }
     if !protections.is_empty() {
         losses.insert("unmatched via protection pads".into(), protections.len());

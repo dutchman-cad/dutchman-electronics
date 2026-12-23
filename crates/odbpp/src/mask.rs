@@ -8,7 +8,7 @@
 //! size of each opening against the copper under it is measured and reported in a note; when
 //! every opening on copper is larger by the same amount, that is the board's expansion rule.
 use super::*;
-use crate::copper::{parse_as, Shape};
+use crate::copper::{contour, parse_as, Shape};
 use board_model::{Contour, CopperItem, MaskOpening, PadShape, Point, Segment};
 
 /// Positions this close, in mm, are the same position.
@@ -20,9 +20,30 @@ const MAX_CANDIDATES: usize = 64;
 /// How every note of this module begins.
 const NOTE: &str = "ODB++:";
 
-const SURFACE_LINE: &str =
-    "a line, an arc, or a surface, which a solder mask layer has in none of \
-                            our exports";
+const AN_ARC: &str = "an arc or a ring, which a solder mask layer has in none of our exports";
+/// The most openings drawn as lines and surfaces on the mask layers of one job.
+const MAX_DRAWN: usize = 1_000_000;
+
+/// The opening a line or a surface draws: a line with its round ends (the outline of an oval of
+/// its length and width), or the surface with its holes. `None` for anything else.
+fn drawing(shape: &Shape) -> Option<(Contour, Vec<Contour>)> {
+    match shape {
+        Shape::Track { from, to, width } => {
+            let (dx, dy) = (to.x - from.x, to.y - from.y);
+            let middle = Point {
+                x: f64::midpoint(from.x, to.x),
+                y: f64::midpoint(from.y, to.y),
+            };
+            let turn = dy.atan2(dx).to_degrees();
+            let outline = pad_outline(PadShape::Oval, dx.hypot(dy) + width, *width, middle, turn);
+            Some((outline, Vec::new()))
+        }
+        Shape::Region { outer, holes } => {
+            Some((contour(outer), holes.iter().map(|h| contour(h)).collect()))
+        }
+        _ => None,
+    }
+}
 
 /// One opening: where it is and the pad shape it was written as.
 struct Opening {
@@ -193,6 +214,7 @@ pub(super) fn read(
     let signals = job.signals();
     let mut present = [false; 2];
     let mut openings: Vec<Opening> = Vec::new();
+    let mut drawn: Vec<MaskOpening> = Vec::new();
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut unplaced = 0usize;
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "SOLDER_MASK") {
@@ -233,9 +255,20 @@ pub(super) fn read(
                         rotation_deg,
                     });
                 }
-                _ => {
-                    let n = lost.entry(SURFACE_LINE).or_default();
-                    *n = n.saturating_add(1);
+                other => {
+                    let Some((outline, holes)) = drawing(&other) else {
+                        let n = lost.entry(AN_ARC).or_default();
+                        *n = n.saturating_add(1);
+                        continue;
+                    };
+                    if drawn.len() >= MAX_DRAWN {
+                        return Err(bad("the solder mask has too many drawings"));
+                    }
+                    drawn.push(MaskOpening {
+                        side,
+                        contour: outline,
+                        holes,
+                    });
                 }
             }
         }
@@ -257,6 +290,8 @@ pub(super) fn read(
             holes: Vec::new(),
         });
     }
+
+    board.mask_openings.append(&mut drawn);
 
     // A via is tented on a side where the mask has no opening at its center.
     let mut unknown = 0usize;

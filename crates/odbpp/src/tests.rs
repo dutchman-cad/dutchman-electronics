@@ -592,10 +592,10 @@ OB 2 2 H\nOS 2 2\nOS 4 2\nOS 4 4\nOS 2 4\nOS 2 2\nOE\nSE\n"
 #[test]
 fn copper_that_is_not_understood_is_counted_never_guessed() {
     let (job, t) = copper_job(&format!(
-        "{SYMBOLS}$4 donut_r3100.0x2900.0\n$5 rect1.0x2.0xr0.5\n\
+        "{SYMBOLS}$4 donut_r3100.0x2900.0\n$5 rect1.0x2.0xc0.5\n\
 L 1 2 3 4 1 P 0\nL 1 2 3 4 4 P 0\nL 1 2 3 4 0 N 0\nL 1 2 x 4 0 P 0\n\
 A 5 0 0 5 0 0 0 P 0 N\nA 5 0 0 6 0 0 0 P 0 Y\n\
-P 1 1 4 P 0 8 0.0\nP 1 1 3 N 0 8 0.0\nP 1 1 1 P 0 8 45.0\nP 1 1 1 P 0 7 0.0\n\
+P 1 1 4 P 0 8 0.0\nP 1 1 3 N 0 8 0.0\nP 1 1 1 P 0 9 45.0\nP 1 1 1 P 0 7 0.0\n\
 P 1 1 3 P 0 8 0.0 ;0=2\nP 1 1 9 P 0 8 0.0\nT 1 1 x\n\
 S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n\
 S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
@@ -608,11 +608,11 @@ S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
         find("negative polarity").is_some_and(|n| n.contains("3 copper record(s)")),
         "{notes:?}"
     );
-    // One of the symbol records names an index the table lacks, one a rect with a corner radius,
+    // One of the symbol records names an index the table lacks, one a rect with a suffix we do not know,
     // one a donut; all are named.
     let symbol = find("symbol that is not understood").expect("symbol note");
     assert!(
-        symbol.contains("donut_r3100.0x2900.0") && symbol.contains("rect1.0x2.0xr0.5"),
+        symbol.contains("donut_r3100.0x2900.0") && symbol.contains("rect1.0x2.0xc0.5"),
         "{symbol}"
     );
     assert!(

@@ -1088,3 +1088,105 @@ fn fabrication_text_attributes_are_counted_but_silkscreen_text_is_read() {
         .message
         .contains("feature attribute .string on F.SILKSCREEN")));
 }
+
+/// An export folder with one file's text changed.
+struct Changed {
+    folder: Folder,
+    path: &'static str,
+    bytes: Vec<u8>,
+}
+
+impl Tree for Changed {
+    fn file(&self, path: &str, most: usize) -> Result<Option<Vec<u8>>, ReadError> {
+        if path == self.path {
+            return Ok(Some(self.bytes.clone()));
+        }
+        self.folder.file(path, most)
+    }
+    fn head(&self, path: &str, most: usize) -> Result<Option<Vec<u8>>, ReadError> {
+        self.folder.head(path, most)
+    }
+}
+
+/// `board` read with `from` replaced by `to` in one of its files.
+fn read_changed(
+    board: &str,
+    path: &'static str,
+    from: &str,
+    to: &str,
+) -> Result<ReadOutcome, Box<dyn std::error::Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards")
+        .join(board);
+    let text = std::fs::read_to_string(root.join(path))?;
+    let changed = text.replace(from, to);
+    assert_ne!(changed, text);
+    let tree = Changed {
+        folder: Folder(root),
+        path,
+        bytes: changed.into_bytes(),
+    };
+    Ok(job(board)?.read(&tree)?)
+}
+
+/// Empty `Datasheet` and `Description` properties, and a side without a components file, lose
+/// nothing. A property with text is a field of its part.
+#[test]
+fn component_properties_are_kept_and_not_reported() -> Result<(), Box<dyn std::error::Error>> {
+    for name in [
+        "k10-one-resistor",
+        "k10-empty-outline",
+        "k10-model-placements",
+    ] {
+        let out = read(name)?;
+        assert!(
+            !out.notes
+                .iter()
+                .any(|n| n.message.contains("component records")
+                    || n.message.contains("component property")),
+            "{name}: {:?}",
+            out.notes
+        );
+    }
+    let out = read_changed(
+        "k10-one-resistor",
+        "steps/pcb/layers/comp_+_top/components",
+        "PRP Datasheet ''",
+        "PRP Datasheet 'see the maker'",
+    )?;
+    assert!(out
+        .board
+        .components
+        .iter()
+        .flat_map(|c| &c.properties)
+        .any(|(name, value)| name == "Datasheet" && value == "see the maker"));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("component property")));
+    Ok(())
+}
+
+/// Both sides of a board may hold one reference. Each part is read, under a name of its own.
+#[test]
+fn a_reference_on_two_sides_names_two_parts() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read_changed(
+        "k10-model-placements",
+        "steps/pcb/layers/comp_+_bot/components",
+        " U1 ",
+        " U3 ",
+    )?;
+    let mut names: Vec<&str> = out
+        .board
+        .components
+        .iter()
+        .map(|c| c.designator.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["U2", "U3", "U3_1", "U4"]);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("written twice")));
+    Ok(())
+}

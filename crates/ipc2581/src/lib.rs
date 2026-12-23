@@ -475,6 +475,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                                 clockwise: get(&a, "clockwise")? == "true",
                             }
                         };
+                        // A line of no length draws nothing, and alone it matches no contour.
+                        if matches!(s, Segment::Line { .. }) && near(from, to) {
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        }
                         // Chaining exact edges compares each with the rest, so their count is
                         // bounded more tightly than profile points.
                         if edges.len() >= MAX_EXACT_EDGES {
@@ -516,6 +523,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         "Line"
                             | "Arc"
                             | "Polyline"
+                            | "Outline"
                             | "Polygon"
                             | "Contour"
                             | "Pad"
@@ -536,6 +544,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         .entry("net assignments outside copper sets and electrical grouping".into())
                         .or_default();
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
+                }
+                // Routed slots and their place, turn and size.
+                if name == "SlotCavity"
+                    || (path.iter().any(|p| p == "SlotCavity")
+                        && matches!(name.as_str(), "Location" | "Xform" | "Oval"))
+                {
+                    used = true;
                 }
                 if matches!(
                     name.as_str(),

@@ -155,6 +155,8 @@ create components. Procurement and unrepresented package outlines remain losses.
 Copper Pad PinRef identifies componentRef and pin; ownership retains designator, and pin
 is the pad number. k10-one-thru-hole-pads writes pin NPTH0 for the pad its board leaves
 unnumbered, so NPTH and a count is read as no number.
+A via's pads (their padstack's hole says VIA) name no PinRef (k10-one-track-arc-via).
+That is no loss; only other copper pads without one are counted.
 
 ## Steps 6–7: silk strokes and explicit mask pads
 
@@ -244,3 +246,21 @@ and `--bom-col-dist-pn`:
 The export does not say which entry is the manufacturer's, so the field names say only that
 they are from this list. Other elements of a vendor list are not established.
 
+## Real-size boards: `k10-fab-cases`
+
+Read from `crates/ipc2581/tests/cases/k10-fab-cases.xml` against its source board; openly licensed
+boards agree for the first three.
+
+- A routed slot is a `SlotCavity` (`platingStatus` `PLATED` or `NONPLATED`) on a `ROUT` layer,
+  with `Location`, `Xform rotation` and `Oval width height`. Width is the length along x, the
+  rotation counter-clockwise, on the board. It has no `Hole`. An unplated slot has no copper pad.
+- A filled dictionary shape is two contours: the plain polygon and a second one marked
+  `fillProperty="HOLLOW"`, with a `LineDesc` when stroked. We take the plain one as the area and
+  the hollow one, when it has a width, as the stroke.
+- Text in an outline font is `UserSpecial`, `Outline`, `Polygon`, with a `LineDescRef` of width 0:
+  each polygon is a filled letter. A zero `lineWidth` also appears inside dictionary entries, and
+  means no stroke.
+- A `Contour` in a `SOLDERMASK` layer (a zone there, on an openly licensed board) is a drawing on
+  that layer, not copper.
+- On openly licensed boards, via pads have no `PinRef` (they belong to no part), and the outline
+  layer can hold a `Line` whose ends are equal.

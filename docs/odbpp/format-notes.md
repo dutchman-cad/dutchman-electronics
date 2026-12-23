@@ -219,11 +219,12 @@ Names seen on copper layers, and what each one measures, always in micrometers:
     and for U1 of `k10-model-placements/`, `270.0` for U2, as IPC-2581 gives (90, 90, 270, 270);
   - with `8`, our rotation is 360 less the angle: U4 (turned 90 in the source) has `270.0`
     where IPC-2581 has 90; U3 and the top resistor have `0.0`.
-  Every angle in our exports is a multiple of 90, and a rectangle or oval turned by 90 or 270 is
-  the same shape, so the two directions cannot be told apart from the pad's shape alone; we have
-  only the numbers, and so we read only multiples of 90 on a rectangle or oval and count any other
-  angle as not read. A round pad has no turn. A mirror (`9`) of a rectangle, oval, or circle is the
-  same shape, so it changes nothing else here.
+  A rectangle or oval turned by 90 or 270 is the same shape in either direction;
+  `tests/cases/k10-fab-cases` settles the direction, as pads turned 30 degrees counter-clockwise are
+  written `8 330.0`, so with `8` any angle is read. With `9` only multiples of 90 are read. A round
+  pad has no turn. A mirror (`9`) of a rectangle, oval, or circle is the same shape, so it changes
+  nothing else here. A rounded rectangle is `rect<w>x<h>xr<radius>`, all in micrometers (same
+  board: ratio 0.25 of 1.6 x 1.0 is `xr250.0`).
 - `S P 0`, then contours, then `SE`: a surface (a filled area). A contour is `OB <x> <y> I` (island) or
   `H` (hole), a repeat of its first point as the first `OS`, one `OS <x> <y>` per vertex, the last
   one the start again, `OE`. This is the profile's layout (above). All the surfaces we have are
@@ -279,8 +280,8 @@ layers (numbered from the top, outer ones given their side, with the counts of t
 feature records per kind of other layer (documentation; solder paste is read, see the last
 section; silkscreen is read from step 6 on, below; the solder
 mask is read from step 7 on, see the last section), the cadnet netlist records, the unused stack attributes, and the
-unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
-degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
+unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, mirrored pad turns that are not a
+multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
 
 ## Drills (step 4)
 
@@ -303,7 +304,14 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
 - In those features, `@0 .drill` and hit suffixes `;0=0`, `;0=1`, `;0=2` correlate with
   plated, nonplated, and via tools respectively. We use tool types for classification.
   Via files also carry `.geometry` strings; we do not infer copper pad dimensions from them.
-  Drill layer `attrlist` files are empty. No slots were observed in these fixtures.
+  Drill layer `attrlist` files are empty. No slots were observed in these fixtures. The number
+  after `.drill` says the kind of each hit (0 plated, 1 not plated, 2 via; openly licensed
+  boards agree), and settles a size that two tools share (`tests/cases/k10-fab-cases`: a pad and
+  a via both drilled 0.6).
+- A slot is a pad record on the drill layer with a symbol `oval<w>x<h>` and no tool
+  (`tests/cases/k10-fab-cases`): width and height in micrometers, the angle clockwise (30 degrees
+  counter-clockwise in KiCad is `330.0`, 90 is `270.0`, 45 is `315.0`). Round hits in turned pads
+  carry angles too.
 - In the neutral model a hit becomes a hole in the copper pads at its position (within 0.001 mm,
   on every copper layer that has such a pad), as our IPC-2581 reader gives it: in
   `k10-one-thru-hole-pads`, the signal layers `f.cu` and `b.cu` each hold the round 1.8 mm pad at
@@ -323,7 +331,8 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   We keep the component footprint spelling; `eda/data` calls package 0 `R_0603`.
 - `PRP Value '10k'` supplies the value; empty quoted values occur in
   `k10-model-placements/steps/pcb/layers/comp_+_top/components`. Every other property is
-  a data field of the part ([part fields](#part-fields)). No population or height field has been established.
+  a data field of the part ([part fields](#part-fields)). A side without
+  parts has no `components` file. No population or height field has been established.
 - `k10-one-bottom-resistor/steps/pcb/layers/comp_+_bot/components` writes R1 at
   (125,-115), angle 270, marker M. Top uses N. Negating the angle and normalizing
   to [-180,180) gives the IPC-2581 placements. In `k10-model-placements`, bottom
@@ -361,7 +370,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   `f.mask`: `r2000.0`, `r1800.0`, `oval2000.0x1400.0`). A pad there is an opening of the mask: it
   is the place where the mask is absent. A line, arc, or surface on a mask layer is in no export,
   so what it means is not established; they are counted, not read, as are the other records
-  copper does not read (negative polarity, unknown symbols, turns that are not a multiple of 90).
+  copper does not read (negative polarity, unknown symbols, mirrored turns that are not a multiple of 90).
 - A via's pad on the mask (`@0 .pad_usage`, `;0=1`, `&0 VIA_ROUNDD800000`) is an opening
   like any other pad (`k10-via-tenting-spans/steps/pcb/layers/f.mask/features`: `r800.0` at
   (115,-115) and (125,-115)). Mask layers have no other attribute we use.
@@ -511,6 +520,9 @@ corresponding property; absence leaves it unknown. Covering remains unknown.
   both). Each is an opening of the stencil. Against the source boards' `.kicad_pcb` pads on
   `F.Paste` and `B.Paste`, each center and size agrees within 0.001 mm. A line, arc, or surface there
   is in no export, so it is counted, not read.
+- A line (`L`) or a surface (`S`) on a mask or paste layer is what KiCad writes for a drawing
+  there (`tests/cases/k10-fab-cases`: a 0.5 line on `b.mask`, a filled triangle on `f.mask` and on
+  `f.paste`). The line is an opening with round ends, the surface an opening with its holes.
 - The reader puts each opening on a paste layer of the board as a filled area. The command leaves
   these out of the package, which draws paste only when a layer mapping asks for it, and a note
   counts them.
@@ -568,14 +580,14 @@ directions, so a new kind or a stale row requires review.
 | `matrix` | `DIELECTRIC` | read in part | `stack::read`; electrical properties are counted |
 | `matrix` | `COMPONENT` | read in part | `parts::read`; no body data is available |
 | `matrix` | `DOCUMENT` | read in part | `outline::parse_edges`, `protection::read`; `Job::not_read` counts other documentation |
-| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
+| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads and lines; `Job::not_read` counts documentation |
 | `record` | `A` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
 | `record` | `P` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
-| `record` | `S` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `OB` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `OS` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `OE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
-| `record` | `SE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `record` | `S` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `OB` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `OS` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `OE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
+| `record` | `SE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste read surfaces as openings |
 | `symbol` | `r` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
 | `symbol` | `rect` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
 | `symbol` | `oval` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
@@ -588,7 +600,7 @@ directions, so a new kind or a stale row requires review.
 | `attribute` | `.pad_usage` | read in part | `copper::parse_as` identifies vias and surface-mount pads; other layer uses are skipped |
 | `attribute` | `.smd` | read in part | `copper::parse_as` identifies vias and surface-mount pads; other layer uses are skipped |
 | `attribute` | `.string` | read in part | `copper::parse_as`, `silk::read` retain strokes and match references; `Job::not_read` counts fab features |
-| `attribute` | `.drill` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
+| `attribute` | `.drill` | read in part | `drills::read` takes each hit's kind from it; `copper::parse_as` ignores the name |
 | `attribute` | `.geometry` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
 
 ## Part fields
@@ -598,3 +610,8 @@ Each `PRP NAME 'VALUE'` of a component is a data field of the part; `Value` is i
 an empty one as `''`, wrote a space in a name as `_` (`Part_Number`), and left quotes in a value
 unescaped (`'A 'B' C'`), so the value is what stands between the first quote and the last.
 
+## Two sides with one reference
+
+KiCad keeps references apart within a side only: on an openly licensed board `comp_+_top` and
+`comp_+_bot` both list `REF**`. Ownership goes by the reference, so the second gets `_1`, with a
+note.

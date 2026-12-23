@@ -37,7 +37,7 @@ format compliance or exact rendered output.
 | Region | read | read | read | read | read | read | read |
 | Pours | read | read | read | read | noted | read | read |
 | Holes | read | read | read | read | read | read | read |
-| Slots | read | read | read | read | noted | noted | noted |
+| Slots | read | read | read | read | noted | read | read |
 | Mask | read | read | read | read | read | read | read |
 | Paste | noted | read | noted | noted | noted | noted | read |
 | Silkscreen | read | read | read | read | read | read | read |

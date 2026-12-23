@@ -3,7 +3,8 @@
 We count the `{count} {kind} not read` notes across all twelve committed
 IPC-2581 exports. Counts include nested XML records, not physical objects.
 The table records the baseline before paste pads were retained. Zero means
-that the kind produces no such note in that board. F1–F12 are defined in
+that the kind produces no such note in that board. A via's pads name no pin
+because a via belongs to no part; we no longer count them. F1–F12 are defined in
 [the fixture inventory](fixtures.md).
 
 | Kind | F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | Total |
@@ -11,7 +12,6 @@ that the kind produces no such note in that board. F1–F12 are defined in
 | material properties | 57 | 57 | 57 | 87 | 57 | 57 | 57 | 57 | 57 | 87 | 57 | 57 | 744 |
 | reusable graphic definitions | 10 | 25 | 17 | 17 | 16 | 16 | 35 | 17 | 27 | 10 | 18 | 18 | 226 |
 | components and packages | 0 | 0 | 0 | 0 | 8 | 8 | 22 | 0 | 0 | 0 | 10 | 10 | 58 |
-| pads without a PinRef | 0 | 0 | 2 | 24 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 28 |
 | silkscreen and documentation features | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 26 |
 | BOM and sourcing references | 0 | 0 | 0 | 0 | 5 | 5 | 5 | 0 | 0 | 0 | 5 | 5 | 25 |
 | design metadata | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 24 |

@@ -48,6 +48,9 @@ pub(super) fn read(
 ) -> Result<(Owners, Vec<Note>), ReadError> {
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
+    // The next number to try for each reference that both sides hold.
+    let mut suffixes = BTreeMap::<String, usize>::new();
+    let mut renamed = 0usize;
     let mut dropped = 0usize;
     let mut field_tally = PartFields::default();
     let mut names = Budget::new(
@@ -65,8 +68,8 @@ pub(super) fn read(
         };
         let path = layer_path(step, &layer.name, "components")
             .ok_or_else(|| bad("invalid component layer"))?;
+        // A side without parts has no components file (`k10-empty-outline`).
         let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
-            dropped = dropped.saturating_add(1);
             continue;
         };
         let mut current = None;
@@ -83,9 +86,25 @@ pub(super) fn read(
                     if word(&w, 5)? != mirror {
                         return Err(bad("unsupported component mirror"));
                     }
-                    let reference = word(&w, 6)?.to_string();
+                    let mut reference = word(&w, 6)?.to_string();
+                    // KiCad keeps references apart within a side only (two sides of a board
+                    // may both write `REF**`), and ownership goes by the reference.
                     if !references.insert(reference.clone()) {
-                        return Err(bad("duplicate component reference"));
+                        let next = suffixes.entry(reference.clone()).or_insert(1);
+                        let mut tries = 0usize;
+                        reference = loop {
+                            let candidate = format!("{reference}_{next}");
+                            *next = next.saturating_add(1);
+                            tries = tries.saturating_add(1);
+                            if tries > LIMIT {
+                                return Err(bad("component reference limit"));
+                            }
+                            if references.insert(candidate.clone()) {
+                                break candidate;
+                            }
+                        };
+                        names.spend(reference.len())?;
+                        renamed = renamed.saturating_add(1);
                     }
                     current = Some((board.components.len(), count));
                     count = count.saturating_add(1);
@@ -216,6 +235,15 @@ pub(super) fn read(
         }
     }
     let mut notes = field_tally.notes();
+    if renamed > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "ODB++: {renamed} component reference(s) written twice are told apart by a \
+                 number; their own spelling is omitted"
+            ),
+        });
+    }
     for (n, what) in [
         (
             dropped,

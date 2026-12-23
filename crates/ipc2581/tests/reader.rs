@@ -1426,3 +1426,107 @@ fn features_of_many_layers_stay_on_their_own_layer() {
         assert_eq!(board.layers[at].counts.unwrap().lines, i % 3, "{name}");
     }
 }
+
+/// A via's pads name no pin, and that is no loss. A part's pad without one is still counted.
+#[test]
+fn via_pads_are_not_pads_without_a_part() {
+    for bytes in [
+        &include_bytes!("boards/k10-one-track-arc-via.xml")[..],
+        &include_bytes!("boards/k10-one-zone.xml")[..],
+        &include_bytes!("boards/k10-via-fill.xml")[..],
+        &include_bytes!("boards/k10-via-tenting-spans.xml")[..],
+    ] {
+        let out = Ipc2581.read(bytes).unwrap();
+        assert!(!out.notes.iter().any(|n| n.message.contains("PinRef")));
+    }
+    let source = include_str!("boards/k10-one-resistor.xml");
+    let out = Ipc2581
+        .read(
+            source
+                .replace("<PinRef componentRef=\"R1\" pin=\"1\"/>", "")
+                .as_bytes(),
+        )
+        .unwrap();
+    assert!(out.notes.iter().any(|n| n.message
+        == "1 copper pads without a PinRef belong to no part; their ownership is omitted"));
+}
+
+/// A board of real size has tens of thousands of pad and drill records. Each is read.
+#[test]
+fn tens_of_thousands_of_pads_and_holes_are_read() {
+    let records = |record: fn(f64, f64) -> String| {
+        (0..25_000i32)
+            .map(|i| {
+                record(
+                    101.0 + f64::from(i % 200) * 0.2,
+                    -101.0 - f64::from(i / 200) * 0.2,
+                )
+            })
+            .collect::<String>()
+    };
+    let pads = records(|x, y| {
+        format!(
+            "<Pad padstackDefRef=\"PADSTACK_1\"><Location x=\"{x:.2}\" y=\"{y:.2}\"/>\
+             <StandardPrimitiveRef id=\"RECT_1\"/></Pad>"
+        )
+    });
+    let holes = records(|x, y| {
+        format!(
+            "<Hole name=\"H\" diameter=\"0.1\" platingStatus=\"NONPLATED\" \
+             x=\"{x:.2}\" y=\"{y:.2}\"/>"
+        )
+    });
+    let source = include_str!("boards/k10-one-resistor.xml");
+    let read = |added: String| {
+        let at = "<LayerFeature layerRef=\"F.Cu\">";
+        assert_eq!(source.matches(at).count(), 1);
+        let xml = source.replace(at, &(added + at));
+        Ipc2581.read(xml.as_bytes()).unwrap().board.copper.len()
+    };
+    let before = read(String::new());
+    let added = read(format!(
+        "<LayerFeature layerRef=\"F.Cu\"><Set>{pads}</Set></LayerFeature>"
+    ));
+    assert_eq!(added, before + 25_000);
+    let added = read(format!(
+        "<LayerFeature layerRef=\"F.Cu\"><Set geometry=\"H\">{holes}</Set></LayerFeature>"
+    ));
+    assert_eq!(added, before + 25_000);
+}
+
+/// A line of no length on the outline layer, as real boards hold, does not refuse the board.
+#[test]
+fn an_outline_line_of_no_length_is_passed_over() {
+    let source = include_str!("boards/k10-outline-shapes.xml");
+    let at = source
+        .find("<LayerFeature layerRef=\"Edge.Cuts\">")
+        .unwrap();
+    let set = at + source[at..].find("<Line ").unwrap();
+    let dot = "<Line startX=\"85.0\" startY=\"-125.0\" endX=\"85.0\" endY=\"-125.0\">\
+               <LineDesc lineWidth=\"0.05\" lineEnd=\"ROUND\"/></Line>";
+    let xml = format!("{}{dot}{}", &source[..set], &source[set..]);
+    let with = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    let without = Ipc2581.read(source.as_bytes()).unwrap().board;
+    assert_eq!(with.outline, without.outline);
+}
+
+/// A filled area on a solder mask layer is a drawing there, not copper on a layer that has none.
+#[test]
+fn a_filled_area_on_a_mask_layer_is_a_drawing() {
+    let source = include_str!("boards/k10-one-zone.xml");
+    let xml = source.replace(
+        "<LayerFeature layerRef=\"F.Cu\">",
+        "<LayerFeature layerRef=\"F.Mask\">",
+    );
+    assert_ne!(xml, source);
+    let board = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    let mask = board
+        .layers
+        .iter()
+        .position(|l| l.name == "F.Mask")
+        .unwrap();
+    assert!(!board.copper.iter().any(|item| matches!(item,
+        CopperItem::Region { layer, .. } if *layer == mask)));
+    assert!(board.graphics.iter().any(|g| matches!(g,
+        board_model::Graphic::Area { layer, .. } if *layer == mask)));
+}

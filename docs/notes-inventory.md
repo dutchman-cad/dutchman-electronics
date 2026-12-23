@@ -237,7 +237,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/copper.rs:145` | a symbol that is not understood |
 | `crates/odbpp/src/copper.rs:150` | a record that is not understood |
 | `crates/odbpp/src/copper.rs:643` | ODB++: net names are not read: {e} |
-| `crates/odbpp/src/drills.rs:300` | ODB++: {dropped} drill record(s) on {} are not understood (including any slots) |
+| `crates/odbpp/src/drills.rs:300` | ODB++: {dropped} drill record(s) on {} are omitted: they are not understood |
 | `crates/odbpp/src/lib.rs:202` | counted, not read |
 | `crates/odbpp/src/lib.rs:241` | its side is unknown, so its openings are counted, not read |
 | `crates/odbpp/src/lib.rs:416` | ODB++: {unknown} key(s) or block(s) of the job information and matrix are not understood |
@@ -495,7 +495,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/copper.rs:349` | platingStatus |
 | `crates/ipc2581/src/copper.rs:374` | features with no width |
 | `crates/ipc2581/src/copper.rs:490` | mask opening |
-| `crates/ipc2581/src/copper.rs:592` | pads without a PinRef |
+| `crates/ipc2581/src/copper.rs:592` | {unowned} copper pads without a PinRef belong to no part; their ownership is omitted |
 | `crates/ipc2581/src/copper.rs:667` | {unknown} via tenting sides unavailable without a solder-mask layer |
 | `crates/ipc2581/src/layers.rs:49` | layerFunction |
 | `crates/ipc2581/src/layers.rs:53` | layerOrGroupRef |
@@ -517,7 +517,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/copper.rs:783` | ODB++: {unmarked} pad(s) are not marked surface-mount; any hole they have comes  with the drill layers |
 | `crates/odbpp/src/copper.rs:796` | ODB++: {unowned} copper pads have no established component ownership |
 | `crates/odbpp/src/drills.rs:355` | ODB++: {bare_vias} via drill hit(s) match no round via pad; their ring diameter is the drill's, and tenting is unknown |
-| `crates/odbpp/src/drills.rs:412` | ODB++: {bare_plated} plated drill hit(s) match no copper pad; each is a round pad of the hole's size |
+| `crates/odbpp/src/drills.rs:412` | ODB++: {bare_plated} plated drill hit(s) match no copper pad; each is a pad of the hole's size and shape |
 | `crates/odbpp/src/lib.rs:341` | ODB++: the job has no {OUTLINE_LAYER} layer; the outline is the profile's  polygon, so any curved edge is made of straight segments |
 | `crates/odbpp/src/lib.rs:350` | ODB++: {} outline contour(s) have no exact edges in {OUTLINE_LAYER};  the profile's polygon is used, so a curve there is made of straight  segments |
 | `crates/odbpp/src/lib.rs:391` | ODB++: the job has {} steps; only the first is read |
