@@ -9,6 +9,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
+| `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: they open  nothing in the solder mask. One is at ({x}, {y}) mm. |
+| `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
+| `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width of zero, so it is omitted from  the new file. Draw it there by hand if the board needs it. |
+| `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width that is not a number, so it is  omitted from the new file. Draw it there by hand if the board needs it. |
+| `crates/board-neutral/src/widths.rs` | A track on the copper layer {name}{near} has a width of zero, so it is omitted  from the new file. If two points should be joined there, draw the track by hand. |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) without one readable outline left out |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone layer(s) that are not copper layers of the board left out |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone placement setting(s) (only what is kept out is read) |
@@ -104,6 +109,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/board-neutral/src/widths.rs` | {count} drawing(s) on silkscreen or documentation layers have a width of zero in  the original. The new file draws them 0.1 mm wide, so you can still see them.  Nothing on copper, solder mask, paste, or the board outline changed. |
 | `crates/altium-pcbdoc/src/copper.rs:1110` | {middle_own} pad(s) have a middle size or shape of their own; inner layers are  drawn with the top size and shape |
 | `crates/altium-pcbdoc/src/copper.rs:1119` | {bottom_unread} pad(s) have a bottom shape of their own that is not read yet;  the bottom is drawn with the top size and shape |
 | `crates/altium-pcbdoc/src/mask.rs:62` | the solder mask expansion is negative ({value:.4} mm); the mask is opened  at the pad's edge instead |

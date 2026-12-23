@@ -1124,6 +1124,12 @@ impl Reader {
                 }
             }
         }
+        if h == 0.0 && pieces.is_empty() {
+            self.tally.add(
+                Severity::Dropped,
+                format!("drawing item(s) of zero width on the {side:?} solder mask omitted"),
+            );
+        }
         for (contour, holes) in pieces {
             self.mask_openings.push(MaskOpening {
                 side,

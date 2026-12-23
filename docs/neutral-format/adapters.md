@@ -294,6 +294,15 @@ board and say in a note what became of the object. A valid document passes this 
   copper either, and gets a `target.feature_dropped` note at `/copper/<index>/size`.
 - **A pad or via on a layer that the board does not have** is left out with a note at
   `/copper/<index>`.
+- **A line or arc with a width of zero** cannot be written: the document has no line without a
+  width. On a silkscreen or mechanical layer (with courtyards and assembly drawings) we give it a
+  width of 0.1 mm, with one `geometry.approximated` note for the whole board that names the width
+  and the count. KiCad 10.0.9, run as a program, gives a zero-width line or arc that same width
+  when it loads a board. Our own CC0 boards have no such line, so no Gerber of ours shows what
+  Altium plots for one; openly licensed boards have them on mechanical layers and on the top
+  overlay. On copper, solder mask, paste, and outline layers a stated width could change the
+  product, so the line or track is left out, with a note that names the layer and the place. A
+  filled area has no border of its own and stays.
 - **A contour that crosses itself** is taken apart where it meets itself, as described below.
 - **Every other object that validation refuses** is left out: a track, via, filled area, drawing,
   text, design rule, variant, pad, or part. Its `target.feature_dropped` note has the object's

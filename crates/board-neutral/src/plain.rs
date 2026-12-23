@@ -67,7 +67,7 @@ fn shape(
     circle(&segments).or_else(|| boxed(&segments))
 }
 
-fn on_circle(center: b::Point, radius: f64, degrees: f64) -> b::Point {
+pub(crate) fn on_circle(center: b::Point, radius: f64, degrees: f64) -> b::Point {
     let (sin, cos) = degrees.to_radians().sin_cos();
     b::Point {
         x: center.x + radius * cos,
