@@ -814,7 +814,8 @@ fn write_board(
                     | "graphics"
                     | "texts"
                     | "variants"
-                    // Noted field by field.
+                    // Noted field by field, and the colors one by one.
+                    | "appearance"
                     | "name"
                     | "frame"
                     | "layers"
