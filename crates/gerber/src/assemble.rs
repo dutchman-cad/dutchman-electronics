@@ -15,6 +15,7 @@ use crate::job::{self, Job};
 use crate::lands;
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
 use crate::net_index;
+use crate::region_net::Corners;
 use crate::shape::{self, Area, Bounds};
 use crate::SetFile;
 
@@ -23,6 +24,9 @@ use crate::SetFile;
 const MAX_OVERLAP_CHECKS: usize = 50_000_000;
 /// Profile segment ends closer than this (mm) are joined.
 const JOIN: f64 = 1e-3;
+/// The most comparisons of corners and edges that naming the nets of a set's copper areas gets. A
+/// board of 100,000 copper objects needs far fewer: an area looks only at what is near it.
+const MAX_REGION_NET_CHECKS: usize = 2_000_000_000;
 /// Copper thickness when the job file gives none, in mm.
 const DEFAULT_COPPER: f64 = 0.035;
 /// Board thickness when the job file gives none, in mm (as board-step assumes).
@@ -32,6 +36,11 @@ const DEFAULT_THICKNESS: f64 = 1.6;
 const UNSTATED_STEP: f64 = 0.001;
 /// The most flash-against-hole comparisons a set gets when looking for square holes.
 const MAX_SQUARE_CHECKS: usize = 10_000_000;
+/// The most comparisons joining the profile's lines and arcs, and finding paths drawn twice, get.
+/// A grid finds the candidates, so only ends that lie on one another are compared.
+const MAX_PROFILE_CHECKS: usize = 20_000_000;
+/// The most comparisons of points with lines that telling two profile paths of one size apart gets.
+const MAX_COURSE_CHECKS: usize = 200_000_000;
 
 /// What a layer file is for, from its `.FileFunction`.
 #[derive(Clone, Debug, PartialEq)]
@@ -161,8 +170,81 @@ pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<Strin
     ])
 }
 
+/// Where a layer file's role comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoleSource {
+    /// The file's own `.FileFunction`, or the job file.
+    Stated,
+    /// Altium's copper position comment.
+    Comment,
+    FileName,
+}
+
+/// The file function of a layer file, from the first source that has one: the file itself, its
+/// entry in the job file, Altium's own copper position (which beats a file-name guess), its name.
+fn function_of(
+    file: &LayerFile,
+    name: &str,
+    job: Option<&job::JobFile>,
+) -> Option<(Vec<String>, RoleSource)> {
+    file.function
+        .clone()
+        .or_else(|| job.map(|f| f.function.clone()))
+        .map(|f| (f, RoleSource::Stated))
+        .or_else(|| comment_function(file, name).map(|f| (f, RoleSource::Comment)))
+        .or_else(|| filename_function(name).map(|f| (f, RoleSource::FileName)))
+}
+
+/// Whether a file of another board, by the `.ProjectId` both state.
+fn another_board(mine: Option<&String>, theirs: Option<&String>) -> bool {
+    mine.zip(theirs).is_some_and(|(m, t)| m.trim() != t.trim())
+}
+
+/// The part of `name` that says which board it belongs to, when it shares one with `other`: the
+/// text both start with, in any case, as far as it ends at a separator in both (`board-` of
+/// `board-PTH.drl` and `board-F_Cu.gtl`, nothing of `plated.drl` and `power.gtl`).
+fn shared_name(name: &str, other: &str) -> usize {
+    let separator = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let same = |(a, b): &(char, char)| a.to_lowercase().eq(b.to_lowercase());
+    let pairs: Vec<(char, char)> = name.chars().zip(other.chars()).take_while(same).collect();
+    let next = |s: &str| s.chars().nth(pairs.len());
+    if separator(next(name)) && separator(next(other)) {
+        return pairs.len();
+    }
+    pairs
+        .iter()
+        .rposition(|(c, _)| !c.is_alphanumeric())
+        .map_or(0, |i| i.saturating_add(1))
+}
+
+/// The name part that all of a board's files share, 0 for a single file: that tells nothing.
+fn common_name<'a>(mut names: impl Iterator<Item = &'a str>) -> usize {
+    let Some(first) = names.next() else {
+        return 0;
+    };
+    names.map(|n| shared_name(first, n)).min().unwrap_or(0)
+}
+
+/// Whose drill file `name` is, by the names of this board's and the other boards' layer files:
+/// `Some(true)` this board's, `Some(false)` another's, `None` when the names do not say.
+fn drill_board_by_name(name: &str, mine: &[&str], others: &[String]) -> Option<bool> {
+    let shared = |n: &str| shared_name(name, n);
+    let own = mine.iter().map(|n| shared(n)).max().unwrap_or(0);
+    let other = others.iter().map(|n| shared(n)).max().unwrap_or(0);
+    if own != other {
+        return Some(own > other);
+    }
+    if own == 0 {
+        return None;
+    }
+    // `board-PTH.drl` beside `board-` and `board-v2-` files: it carries the first one's name
+    // whole, and only a part of the second one's.
+    let own_whole = common_name(mine.iter().copied()) == own;
+    let other_whole = common_name(others.iter().map(String::as_str)) == own;
+    (own_whole != other_whole).then_some(own_whole)
+}
+
 enum Kind {
-    Job(Job),
     Layer(Box<LayerFile>),
     Drill(DrillFile),
 }
@@ -204,6 +286,9 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
             .any(|k| text.contains(k))
     {
         return Looks::Layer;
+    }
+    if drill::looks_like_drill_without_header(head) {
+        return Looks::Drill;
     }
     Looks::Other
 }
@@ -251,44 +336,23 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         )));
     }
 
-    // Read every file that identifies itself by content.
-    let mut read: Vec<Read> = Vec::new();
-    let mut unreadable: Vec<String> = Vec::new();
+    // The job file: the entry when it is one, else the only one in the folder.
+    let mut jobs: Vec<(&str, Job)> = Vec::new();
     for f in files {
-        let head = f.bytes.get(..65536).unwrap_or(&f.bytes);
-        let kind = match looks(head) {
-            Looks::Job => job::read(&f.bytes).map(Kind::Job),
-            Looks::Layer => layer::read(&f.bytes).map(|l| Kind::Layer(Box::new(l))),
-            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
-            Looks::Other => continue,
-        };
-        match kind {
-            Ok(kind) => read.push(Read {
-                name: f.name.clone(),
-                kind,
-            }),
+        if looks(f.bytes.get(..65536).unwrap_or(&f.bytes)) != Looks::Job {
+            continue;
+        }
+        match job::read(&f.bytes) {
+            Ok(j) => jobs.push((f.name.as_str(), j)),
             Err(e) if f.name == entry => {
                 return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
             }
-            Err(e) => {
-                unreadable.push(f.name.clone());
-                notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name));
-            }
+            Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
         }
     }
-    let _ = unreadable;
-
-    // The job file: the entry when it is one, else the only one in the folder.
-    let jobs: Vec<(&str, &Job)> = read
-        .iter()
-        .filter_map(|r| match &r.kind {
-            Kind::Job(j) => Some((r.name.as_str(), j)),
-            _ => None,
-        })
-        .collect();
     let job: Option<(&str, &Job)> = match (entry_looks, jobs.as_slice()) {
-        (Looks::Job, _) => jobs.iter().find(|(n, _)| *n == entry).copied(),
-        (_, [one]) => Some(*one),
+        (Looks::Job, _) => jobs.iter().find(|(n, _)| *n == entry),
+        (_, [one]) => Some(one),
         (_, []) => None,
         (_, many) => {
             let list: Vec<String> = many.iter().map(|(n, _)| n.to_string()).collect();
@@ -302,23 +366,54 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             );
             None
         }
-    };
-    let entry_project: Option<String> = match (entry_looks, job) {
-        (Looks::Job, Some((_, j))) => j.project.clone(),
-        _ => read
-            .iter()
-            .find(|r| r.name == entry)
-            .and_then(|r| match &r.kind {
-                Kind::Layer(l) => l.project.clone(),
-                _ => None,
-            }),
     }
-    .or_else(|| job.and_then(|(_, j)| j.project.clone()));
-
-    // Roles of the layer files, keeping only this board's (by .ProjectId).
+    .map(|(n, j)| (*n, j));
     let job_function = |name: &str| -> Option<&job::JobFile> {
         job.and_then(|(_, j)| j.files.iter().find(|f| f.path.eq_ignore_ascii_case(name)))
     };
+    let entry_project: Option<String> = match (entry_looks, job) {
+        (Looks::Job, Some((_, j))) => j.project.clone(),
+        _ => {
+            layer::attributes(&entry_file.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{entry}: {e}")))?
+                .project
+        }
+    }
+    .or_else(|| job.and_then(|(_, j)| j.project.clone()));
+
+    // Read every layer and drill file, by its content. A layer file's attributes come first: one
+    // the board does not use is not drawn, so it costs neither time nor memory.
+    let mut read: Vec<Read> = Vec::new();
+    let mut set_budget = layer::SetBudget::default();
+    for f in files {
+        let kind = match looks(f.bytes.get(..65536).unwrap_or(&f.bytes)) {
+            Looks::Layer => layer::attributes(&f.bytes)
+                .and_then(|own| {
+                    let unused = function_of(&own, &f.name, job_function(&f.name))
+                        .is_none_or(|(f, _)| matches!(role(&f), Some(Role::Unused(_))));
+                    if unused || another_board(entry_project.as_ref(), own.project.as_ref()) {
+                        Ok(own)
+                    } else {
+                        layer::read_in_set(&f.bytes, &mut set_budget)
+                    }
+                })
+                .map(|l| Kind::Layer(Box::new(l))),
+            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
+            Looks::Job | Looks::Other => continue,
+        };
+        match kind {
+            Ok(kind) => read.push(Read {
+                name: f.name.clone(),
+                kind,
+            }),
+            Err(e) if f.name == entry => {
+                return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
+            }
+            Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
+        }
+    }
+
+    // Roles of the layer files, keeping only this board's (by .ProjectId).
     let mut other_boards: Vec<String> = Vec::new();
     let mut no_role: Vec<String> = Vec::new();
     let mut named = Vec::new();
@@ -343,32 +438,26 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     for r in &read {
         match &r.kind {
             Kind::Layer(l) => {
-                if let (Some(mine), Some(theirs)) = (&entry_project, &l.project) {
-                    if mine.trim() != theirs.trim() {
-                        other_boards.push(r.name.clone());
-                        continue;
-                    }
+                if another_board(entry_project.as_ref(), l.project.as_ref()) {
+                    other_boards.push(r.name.clone());
+                    continue;
                 }
-                let function = l
-                    .function
-                    .clone()
-                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()))
-                    // Altium's own copper position beats a file-name guess.
-                    .or_else(|| {
-                        let f = comment_function(l, &r.name)?;
-                        commented.push(r.name.clone());
-                        Some(f)
-                    })
-                    .or_else(|| {
-                        let mut f = filename_function(&r.name)?;
-                        if f.get(1).is_some_and(|v| v == "Lbottom") {
-                            if let Some(n) = f.get_mut(1) {
-                                *n = format!("L{bottom}");
+                let function =
+                    function_of(l, &r.name, job_function(&r.name)).map(|(mut function, source)| {
+                        match source {
+                            RoleSource::Stated => {}
+                            RoleSource::Comment => commented.push(r.name.clone()),
+                            RoleSource::FileName => {
+                                if let Some(n) =
+                                    function.get_mut(1).filter(|n| n.as_str() == "Lbottom")
+                                {
+                                    *n = format!("L{bottom}");
+                                }
+                                named.push(format!("{} as {}", r.name, function.join(" ")));
+                                named_files.insert(r.name.clone());
                             }
                         }
-                        named.push(format!("{} as {}", r.name, f.join(" ")));
-                        named_files.insert(r.name.clone());
-                        Some(f)
+                        function
                     });
                 let Some(role) = function.as_deref().and_then(role) else {
                     no_role.push(r.name.clone());
@@ -398,8 +487,53 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 by_role.insert(key, (role, r.name.as_str(), l.as_ref()));
             }
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
-            Kind::Job(_) => {}
         }
+    }
+    // A drill file is this board's when it or the job file says so. Beside another board's files,
+    // its name has to tell (`board-PTH.drl` beside `board-F_Cu.gtl`).
+    let mut other_drills: Vec<String> = Vec::new();
+    let mut unsure_drills: Vec<String> = Vec::new();
+    let mine: Vec<&str> = by_role.values().map(|(_, name, _)| *name).collect();
+    drills.retain(|(name, file)| {
+        if another_board(entry_project.as_ref(), file.project.as_ref()) {
+            other_boards.push(name.to_string());
+            return false;
+        }
+        let stated = entry_project.is_some() && file.project.is_some();
+        if stated || job_function(name).is_some() || other_boards.is_empty() {
+            return true;
+        }
+        match drill_board_by_name(name, &mine, &other_boards) {
+            Some(true) => true,
+            Some(false) => {
+                other_drills.push(name.to_string());
+                false
+            }
+            None => {
+                unsure_drills.push(name.to_string());
+                true
+            }
+        }
+    });
+    if !other_drills.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "omitted as drill files of another board (they are named like its layer files, \
+                 which state another .ProjectId): {}",
+                names(&other_drills)
+            ),
+        );
+    }
+    if !unsure_drills.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "the folder also holds another board's files, and nothing says which board these \
+                 drill files are for, so their holes were read into this one: {}",
+                names(&unsure_drills)
+            ),
+        );
     }
     let has_copper = by_role
         .values()
@@ -501,6 +635,16 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 ),
             );
         }
+        if !j.via_protection.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file gives the board's vias protection of IPC-4761 type {}, without \
+                     saying which vias; this is not kept",
+                    names(&j.via_protection)
+                ),
+            );
+        }
         if !j.material_properties.is_empty() {
             notes.add(
                 Severity::Info,
@@ -514,10 +658,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
 
     // The job file's list against the folder.
     if let Some((_, j)) = job {
-        let present = |p: &str| {
-            read.iter().any(|r| r.name.eq_ignore_ascii_case(p))
-                || files.iter().any(|f| f.name.eq_ignore_ascii_case(p))
-        };
+        let present = |p: &str| files.iter().any(|f| f.name.eq_ignore_ascii_case(p));
         let missing: Vec<String> = j
             .files
             .iter()
@@ -732,6 +873,17 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         let Role::Mask(side) = role else {
             continue;
         };
+        let polarity =
+            file.polarity.is_some() || job_function(name).is_some_and(|f| f.polarity.is_some());
+        if !polarity && !named_files.contains(*name) {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{name} states no polarity (.FilePolarity): it was read as positive, so what \
+                     it draws is solder mask and the rest of the board is open"
+                ),
+            );
+        }
         let want_image = is_negative(role, name, file);
         if let Ok(Some(areas)) = areas_of(&file.objects, want_image, board_area.as_ref()) {
             match side {
@@ -813,6 +965,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     }
     .join(&mut drilled_items);
     let none_taken = BTreeSet::new();
+    let mut region_checks_left = MAX_REGION_NET_CHECKS;
+    let mut unnamed_areas = 0usize;
 
     for (key, (role, name, file)) in &by_role {
         let negative = is_negative(role, name, file);
@@ -939,8 +1093,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 let Some(&layer) = copper_index.get(number) else {
                     continue;
                 };
+                let corners = Corners::new(objects);
                 for a in areas {
-                    let net = region_net(&a, objects);
+                    let net = corners
+                        .as_ref()
+                        .and_then(|c| c.net(&a, &mut region_checks_left));
+                    if corners.is_some() && net.is_none() && region_checks_left == 0 {
+                        unnamed_areas = unnamed_areas.saturating_add(1);
+                    }
                     board.copper.push(CopperItem::Region {
                         layer,
                         contour: a.outer,
@@ -992,6 +1152,15 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         }
     }
 
+    if unnamed_areas > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "more than {MAX_REGION_NET_CHECKS} comparisons for the nets of copper areas (.N): \
+                 the nets of {unnamed_areas} area(s) were omitted"
+            ),
+        );
+    }
     component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
     // A through-hole pad keeps its part only when the part keeps all its pads, and, with
     // component layers, when one of them lists the part.
@@ -1202,30 +1371,6 @@ fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
 }
 
-/// The one net named by dark objects contributing a corner to this copper area.
-/// Missing names or contributions from different nets leave it unspecified.
-fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
-    let area = shape::FlattenedArea::new(area);
-    let mut found: Option<&str> = None;
-    for o in objects.iter().filter(|o| o.dark) {
-        let touches = o.areas.iter().any(|a| {
-            a.outer
-                .segments
-                .iter()
-                .any(|s| area.touches(shape::ends(s).0))
-        });
-        if !touches {
-            continue;
-        }
-        let net = o.net.as_deref()?;
-        match found {
-            Some(n) if n != net => return None,
-            _ => found = Some(net),
-        }
-    }
-    found.map(str::to_string)
-}
-
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
 /// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
 /// area and there is none.
@@ -1313,6 +1458,113 @@ pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFaile
     Ok(exact)
 }
 
+/// A grid cell of points, wide enough that two points [`JOIN`] apart lie in neighboring cells.
+#[allow(clippy::cast_possible_truncation)]
+fn join_cell(p: Point) -> (i64, i64) {
+    let cell = |v: f64| (v / (2.0 * JOIN)).floor() as i64;
+    (cell(p.x), cell(p.y))
+}
+
+/// The cell of `p` and those around it.
+fn join_cells(p: Point) -> impl Iterator<Item = (i64, i64)> {
+    let (x, y) = join_cell(p);
+    (-1..=1).flat_map(move |dx| {
+        (-1..=1).map(move |dy: i64| (x.saturating_add(dx), y.saturating_add(dy)))
+    })
+}
+
+/// The paths a profile's lines and arcs make.
+#[derive(Debug, Default)]
+struct Joined {
+    closed: Vec<Contour>,
+    /// Paths that do not close.
+    left_open: usize,
+    /// Lines and arcs not joined, because the comparisons ran out.
+    skipped: usize,
+    checks: usize,
+}
+
+/// Joins `segments` end to end into closed paths, with at most about `limit` comparisons.
+fn join_segments(segments: &[Segment], limit: usize) -> Joined {
+    let ends: Vec<(Point, Point)> = segments.iter().map(shape::ends).collect();
+    let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (id, (a, b)) in ends.iter().enumerate() {
+        let (first, second) = (join_cell(*a), join_cell(*b));
+        cells.entry(first).or_default().push(id);
+        if second != first {
+            cells.entry(second).or_default().push(id);
+        }
+    }
+    // The segments not used yet, and where each one stands among them.
+    let mut free: Vec<usize> = (0..segments.len()).collect();
+    let mut place: Vec<Option<usize>> = free.iter().copied().map(Some).collect();
+    let mut out = Joined::default();
+    while let Some(first) = free.pop() {
+        if let Some(p) = place.get_mut(first) {
+            *p = None;
+        }
+        let Some((segment, start)) = segments.get(first).zip(ends.get(first).map(|e| e.0)) else {
+            continue;
+        };
+        let mut chain = vec![segment.clone()];
+        let mut end = shape::ends(segment).1;
+        loop {
+            if shape::dist(end, start) <= JOIN && chain.len() > 1 {
+                break;
+            }
+            // Of several that go on from here, the one that stands first.
+            let mut next: Option<(usize, usize, bool)> = None;
+            for cell in join_cells(end) {
+                let Some(list) = cells.get_mut(&cell) else {
+                    continue;
+                };
+                out.checks = out.checks.saturating_add(list.len());
+                list.retain(|id| place.get(*id).copied().flatten().is_some());
+                for &id in list.iter() {
+                    let (Some((a, b)), Some(at)) = (ends.get(id), place.get(id).copied().flatten())
+                    else {
+                        continue;
+                    };
+                    let forward = shape::dist(*a, end) <= JOIN;
+                    if (forward || shape::dist(*b, end) <= JOIN)
+                        && next.is_none_or(|(best, _, _)| at < best)
+                    {
+                        next = Some((at, id, forward));
+                    }
+                }
+            }
+            if out.checks > limit {
+                out.skipped = free.len().saturating_add(chain.len());
+                return out;
+            }
+            let Some((at, id, forward)) = next else { break };
+            free.swap_remove(at);
+            if let Some(p) = place.get_mut(id) {
+                *p = None;
+            }
+            if let Some(p) = free.get(at).and_then(|moved| place.get_mut(*moved)) {
+                *p = Some(at);
+            }
+            let Some(segment) = segments.get(id) else {
+                break;
+            };
+            let segment = if forward {
+                segment.clone()
+            } else {
+                shape::reversed(segment)
+            };
+            end = shape::ends(&segment).1;
+            chain.push(segment);
+        }
+        if shape::dist(end, start) <= JOIN {
+            out.closed.push(Contour { segments: chain });
+        } else {
+            out.left_open = out.left_open.saturating_add(1);
+        }
+    }
+    out
+}
+
 /// The board outline from the profile: the closed paths its draws and regions trace, the
 /// largest the outer edge, those inside it cutouts.
 fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
@@ -1334,34 +1586,18 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             None => {}
         }
     }
-    let mut left_open = 0usize;
-    while let Some(first) = open.pop() {
-        let start = shape::ends(&first).0;
-        let mut chain = vec![first];
-        loop {
-            let end = chain.last().map(|s| shape::ends(s).1).unwrap_or(start);
-            if shape::dist(end, start) <= JOIN && chain.len() > 1 {
-                break;
-            }
-            let next = open.iter().position(|s| {
-                let (a, b) = shape::ends(s);
-                shape::dist(a, end) <= JOIN || shape::dist(b, end) <= JOIN
-            });
-            let Some(k) = next else { break };
-            let s = open.swap_remove(k);
-            let (a, _) = shape::ends(&s);
-            chain.push(if shape::dist(a, end) <= JOIN {
-                s
-            } else {
-                shape::reversed(&s)
-            });
-        }
-        let end = chain.last().map(|s| shape::ends(s).1).unwrap_or(start);
-        if shape::dist(end, start) <= JOIN {
-            closed.push(Contour { segments: chain });
-        } else {
-            left_open += 1;
-        }
+    let joined = join_segments(&open, MAX_PROFILE_CHECKS);
+    closed.extend(joined.closed);
+    let left_open = joined.left_open;
+    if joined.skipped > 0 {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: more than {MAX_PROFILE_CHECKS} comparisons to join the profile's lines \
+                 and arcs; the {} left were omitted",
+                joined.skipped
+            ),
+        );
     }
     if left_open > 0 {
         notes.add(
@@ -1369,21 +1605,67 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             format!("{name}: {left_open} path(s) of the profile do not close; they were omitted"),
         );
     }
-    // The same contour drawn twice (as a region and as draws) counts once.
+    // The same contour drawn twice (as a region and as draws) counts once. Two shapes of one size
+    // in one box are both kept.
     let mut contours: Vec<(Contour, f64, Bounds)> = Vec::new();
+    let mut corners: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    let (mut checks, mut work, mut assumed) = (0usize, 0usize, 0usize);
     for c in closed {
         let area = shape::contour_area(&c).abs();
-        let Some(b) = shape::contour_bounds(&c) else {
+        let Some(b) = shape::contour_extent(&c) else {
             continue;
         };
-        let twin = contours.iter().any(|(_, a, ob)| {
-            (a - area).abs() <= 1e-3 * area.max(1e-9)
-                && shape::dist(ob.min, b.min) <= JOIN
-                && shape::dist(ob.max, b.max) <= JOIN
-        });
-        if area > 1e-12 && !twin {
+        if area <= 1e-12 {
+            continue;
+        }
+        let points = shape::flattened_points(&c);
+        let twin = join_cells(b.min)
+            .filter_map(|cell| corners.get(&cell))
+            .flatten()
+            .filter_map(|&i| contours.get(i))
+            .any(|(other, a, ob)| {
+                checks = checks.saturating_add(1);
+                if checks > MAX_PROFILE_CHECKS
+                    || (a - area).abs() > 1e-3 * area.max(1e-9)
+                    || shape::dist(ob.min, b.min) > JOIN
+                    || shape::dist(ob.max, b.max) > JOIN
+                {
+                    return false;
+                }
+                let cost = points.saturating_mul(shape::flattened_points(other));
+                work = work.saturating_add(cost.saturating_mul(2));
+                if work > MAX_COURSE_CHECKS {
+                    assumed = assumed.saturating_add(1);
+                    return true;
+                }
+                shape::same_course(other, &c, 2.0 * JOIN)
+            });
+        if !twin {
+            corners
+                .entry(join_cell(b.min))
+                .or_default()
+                .push(contours.len());
             contours.push((c, area, b));
         }
+    }
+    if checks > MAX_PROFILE_CHECKS {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: more than {MAX_PROFILE_CHECKS} comparisons to find paths of the profile \
+                 drawn twice; the check of the others was omitted, so such a path may count twice"
+            ),
+        );
+    }
+    if assumed > 0 {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: {assumed} path(s) of the size and in the box of another one were omitted \
+                 as the same path drawn twice, without comparing the two (more than \
+                 {MAX_COURSE_CHECKS} comparisons)"
+            ),
+        );
     }
     let biggest = contours
         .iter()
@@ -1418,8 +1700,14 @@ fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
         .filter(|m| m.kind.eq_ignore_ascii_case("copper"))
         .filter_map(|m| m.thickness)
         .collect();
+    // Every copper entry has a thickness, and there is one for each layer.
+    let listed = stackup
+        .iter()
+        .filter(|m| m.kind.eq_ignore_ascii_case("copper"))
+        .count();
     let complete = count >= 1
         && coppers.len() == count as usize
+        && listed == coppers.len()
         && stackup
             .iter()
             .filter(|m| m.kind.eq_ignore_ascii_case("dielectric"))
@@ -1453,7 +1741,7 @@ fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
             total += t;
             let kind = m.kind.to_ascii_lowercase();
             if kind == "copper" {
-                seen_copper -= 1;
+                seen_copper = seen_copper.saturating_sub(1);
                 if let Some(slot) = z_of.get_mut(seen_copper) {
                     *slot = (body, t);
                 }
@@ -1958,6 +2246,10 @@ mod crosscheck_tests {
                 net: Some(net.into()),
             }
         };
+        let region_net = |area: &Area, objects: &[Object]| {
+            let mut left = MAX_REGION_NET_CHECKS;
+            Corners::new(objects).and_then(|c| c.net(area, &mut left))
+        };
         let excluded = [
             region(shape::pt(0.0, 0.0), "HOLE"),
             region(shape::pt(100.0, 0.0), "DISTANT"),
@@ -1975,6 +2267,43 @@ mod crosscheck_tests {
             objects.push(region(shape::pt(3.0, 0.0), "OTHER"));
             assert_eq!(region_net(&area, &objects), None);
         }
+    }
+
+    // Original hand-written CC0 geometry: separate 1 mm lines, 2 mm apart.
+    #[test]
+    fn joining_the_profile_compares_only_ends_that_meet() {
+        let line = |x: f64, y: f64, to: Point| Segment::Line {
+            from: shape::pt(x, y),
+            to,
+        };
+        let apart: Vec<Segment> = (0..5000)
+            .map(|i| {
+                let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
+                line(x, y, shape::pt(x + 1.0, y))
+            })
+            .collect();
+        let joined = join_segments(&apart, MAX_PROFILE_CHECKS);
+        assert_eq!((joined.left_open, joined.skipped), (5000, 0));
+        assert!(joined.checks <= 4 * apart.len(), "{}", joined.checks);
+        // A square whose sides run in any direction and order closes.
+        let c = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)].map(|(x, y)| shape::pt(x, y));
+        let square = [
+            line(0.0, 0.0, c[1]),
+            line(5.0, 5.0, c[1]),
+            line(0.0, 5.0, c[0]),
+            line(0.0, 5.0, c[2]),
+        ];
+        let joined = join_segments(&square, MAX_PROFILE_CHECKS);
+        assert_eq!((joined.closed.len(), joined.left_open), (1, 0));
+        assert_eq!(shape::contour_area(&joined.closed[0]).abs(), 25.0);
+        // Many lines from one point stop at the limit, and the rest is counted.
+        let star: Vec<Segment> = (0..1000)
+            .map(|i| line(1.0, f64::from(i), shape::pt(0.0, 0.0)))
+            .collect();
+        let joined = join_segments(&star, 2000);
+        assert!(joined.skipped > 0 && joined.checks < 4000);
+        let starts = joined.left_open + joined.skipped;
+        assert!(starts <= star.len() && starts > 900, "{joined:?}");
     }
 
     #[test]

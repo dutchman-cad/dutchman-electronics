@@ -161,6 +161,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:505` | vias saved with a ring smaller than their hole, drawn without a ring |
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
+| `crates/gerber/src/assemble.rs` | {name} states no polarity (.FilePolarity): it was read as positive, so what it draws is solder mask and the rest of the board is open |
+| `crates/gerber/src/lib.rs` | {name} states no polarity (.FilePolarity): what it draws was read as the openings of the solder mask |
+| `crates/gerber/src/assemble.rs` | the folder also holds another board's files, and nothing says which board these drill files are for, so their holes were read into this one: {} |
 | `crates/gerber/src/assemble.rs:1561` | the set has no drill file in Gerber form: the holes are as the drill files give them, so a square hole is read as a round one |
 | `crates/tscircuit-json/src/via_span.rs:8` | {count} drill layer pairs of vias that name no span on this board (the vias are read as through) |
 
@@ -241,6 +244,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:475` | the job file's {} design rule entr(ies) (DesignRules: spacing and minimum line width) are not kept |
 | `crates/gerber/src/assemble.rs:485` | the job file marks the board {}; this is not kept |
 | `crates/gerber/src/assemble.rs:494` | the job file's stack-up gives {} for its materials; not kept |
+| `crates/gerber/src/assemble.rs` | the job file gives the board's vias protection of IPC-4761 type {}, without saying which vias; this is not kept |
 | `crates/gerber/src/layer.rs:1495` | attributes with no place in the board model were not used: {} |
 | `crates/gerber/src/assemble.rs` | the copper layers have no .N net attributes: {count} net(s), named Net-1 and on, were made from copper that touches, joined through plated holes |
 | `crates/gerber/src/assemble.rs` | {bare_pads} flash(es) under a solder mask opening, with no .P attribute and no hole, became pads of no part |

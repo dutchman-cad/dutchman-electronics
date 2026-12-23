@@ -51,6 +51,7 @@ mod job;
 mod lands;
 mod layer;
 mod net_index;
+mod region_net;
 mod shape;
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};
@@ -216,6 +217,10 @@ pub fn set_layers_mapped(
     for f in files {
         let looks = assemble::looks(&f.bytes);
         if looks == assemble::Looks::Drill {
+            // A drill file without its header has no holes to list; reading the set says so.
+            if !drill::looks_like_drill(&f.bytes) {
+                continue;
+            }
             let drill = drill::read(&f.bytes)
                 .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
             let known_job = job.as_ref().is_some_and(|j| {
@@ -272,8 +277,8 @@ pub fn set_layers_mapped(
         if looks != assemble::Looks::Layer {
             continue;
         }
-        let l =
-            layer::read(&f.bytes).map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
+        let l = layer::attributes(&f.bytes)
+            .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
         let (function, source) = {
             if let Some(function) = l.function.clone() {
                 (Some(function), "attribute")
@@ -389,6 +394,15 @@ pub fn read_set_mapped(
         })
         .map(|(_, (name, role))| (name, role))
         .collect();
+    // Files whose polarity the job file states: a mapping leaves that as it is.
+    let job_polarity: std::collections::BTreeSet<String> = files
+        .iter()
+        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
+        .filter_map(|f| job::read(&f.bytes).ok())
+        .flat_map(|j| j.files)
+        .filter(|f| f.polarity.is_some())
+        .map(|f| f.path.to_ascii_lowercase())
+        .collect();
     for (name, role) in effective.iter().copied() {
         let f = files
             .iter_mut()
@@ -459,9 +473,28 @@ pub fn read_set_mapped(
                 format!("Copper,L{n},Inr")
             }
         };
+        // Mask artwork draws the openings, unless it says otherwise: the same default as for a
+        // mask known by its file name (docs/gerber-sources.md).
+        let mut polarity = "";
+        if matches!(role.as_str(), "mask-top" | "mask-bottom")
+            && !job_polarity.contains(&name.to_ascii_lowercase())
+            && layer::attributes(&f.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{name}: {e}")))?
+                .polarity
+                .is_none()
+        {
+            polarity = "%TF.FilePolarity,Negative*%\n";
+            notes.push(board_model::Note {
+                severity: board_model::Severity::Info,
+                message: format!(
+                    "{name} states no polarity (.FilePolarity): what it draws was read as the \
+                     openings of the solder mask"
+                ),
+            });
+        }
         // Place the explicit role last so it replaces an existing file attribute.
         let text = String::from_utf8_lossy(&f.bytes).replace("M02*", "");
-        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\nM02*\n").into_bytes();
+        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\n{polarity}M02*\n").into_bytes();
     }
     let mut outcome = read_set(entry, &files)?;
     outcome.notes.extend(notes);

@@ -19,6 +19,12 @@ const MAX_ARC_PIECES: usize = 4096;
 /// Most tessellated points entering or leaving one boolean operation.
 const MAX_BOOLEAN_POINTS: usize = 2_000_000;
 
+/// The most points (each step counted with everything drawn before it) a sequence of dark and
+/// clear objects is worked out for one step after the other; a longer one is halved instead.
+const MAX_SEQUENTIAL_POINTS: usize = 20_000_000;
+/// The most points all steps of a halved sequence may take in.
+const MAX_HALVED_POINTS: usize = 120_000_000;
+
 /// Points closer than this (mm) are the same point.
 pub(crate) const SAME: f64 = 1e-9;
 
@@ -122,6 +128,36 @@ pub(crate) fn contour_bounds(c: &Contour) -> Option<Bounds> {
         }
     }
     b
+}
+
+/// The box of a contour itself: an arc counts only as far as it runs.
+pub(crate) fn contour_extent(c: &Contour) -> Option<Bounds> {
+    let mut points: Vec<Point> = Vec::new();
+    for s in &c.segments {
+        let (from, to) = ends(s);
+        points.extend([from, to]);
+        let Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            ..
+        } = *s
+        else {
+            continue;
+        };
+        let sweep = s.sweep_deg().unwrap_or(360.0);
+        for quarter in [0.0, 90.0, 180.0, 270.0] {
+            let ahead = if sweep >= 0.0 {
+                quarter - start_deg
+            } else {
+                start_deg - quarter
+            };
+            if ahead.rem_euclid(360.0) <= sweep.abs() {
+                points.push(on_circle(center, radius, quarter));
+            }
+        }
+    }
+    points.into_iter().map(Bounds::point).reduce(Bounds::join)
 }
 
 fn contour_is_finite(c: &Contour) -> bool {
@@ -515,26 +551,40 @@ fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
 }
 
 fn inside(ring: &[Point], p: Point) -> bool {
-    edges(ring).fold(false, |odd, (a, b)| {
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            !odd
-        } else {
-            odd
-        }
-    })
+    edges(ring).fold(false, |odd, (a, b)| odd ^ crosses(a, b, p))
+}
+
+/// Whether the line from `p` to the right crosses the edge from `a` to `b`: a point is inside a
+/// ring when an odd number of its edges are crossed.
+pub(crate) fn crosses(a: Point, b: Point, p: Point) -> bool {
+    (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+}
+
+/// Whether two contours run along one another, whatever their directions and starts: every point
+/// of each lies within `tolerance` of the other.
+pub(crate) fn same_course(a: &Contour, b: &Contour, tolerance: f64) -> bool {
+    let (a, b) = (flatten(a), flatten(b));
+    a.iter().all(|p| near_ring(&b, *p, tolerance)) && b.iter().all(|p| near_ring(&a, *p, tolerance))
 }
 
 fn near_edge(ring: &[Point], p: Point) -> bool {
-    edges(ring).any(|(a, b)| {
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let len2 = dx * dx + dy * dy;
-        let t = if len2 > 0.0 {
-            (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        dist(p, pt(a.x + t * dx, a.y + t * dy)) <= 1e-6
-    })
+    near_ring(ring, p, 1e-6)
+}
+
+fn near_ring(ring: &[Point], p: Point, tolerance: f64) -> bool {
+    edges(ring).any(|(a, b)| near_line(a, b, p, tolerance))
+}
+
+/// Whether `p` lies within `tolerance` of the line from `a` to `b`.
+pub(crate) fn near_line(a: Point, b: Point, p: Point, tolerance: f64) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    dist(p, pt(a.x + t * dx, a.y + t * dy)) <= tolerance
 }
 
 /// The signed area of a contour, positive when it runs counter-clockwise.
@@ -611,15 +661,18 @@ fn check_multi(area: &MultiPolygon<f64>) -> Result<(), BooleanFailed> {
 }
 
 fn check_multi_within(area: &MultiPolygon<f64>, limit: usize) -> Result<(), BooleanFailed> {
-    let points = area.0.iter().fold(0usize, |n, p| {
-        std::iter::once(p.exterior())
-            .chain(p.interiors())
-            .fold(n, |n, ring| n.saturating_add(ring.0.len()))
-    });
-    if points > limit {
+    if points_of(area) > limit {
         return Err(BooleanFailed);
     }
     Ok(())
+}
+
+fn points_of(area: &MultiPolygon<f64>) -> usize {
+    area.0.iter().fold(0usize, |n, p| {
+        std::iter::once(p.exterior())
+            .chain(p.interiors())
+            .fold(n, |n, ring| n.saturating_add(ring.0.len()))
+    })
 }
 
 fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
@@ -633,6 +686,11 @@ fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
 /// The image a sequence of dark (`true`) and clear objects makes, as areas: each dark object
 /// adds, each clear one takes away from what came before it.
 pub(crate) fn render(objects: &[(bool, &Area)]) -> Result<Vec<Area>, BooleanFailed> {
+    let groups = groups_of(objects);
+    if sequential_points(&groups) > MAX_SEQUENTIAL_POINTS {
+        let mut points_left = MAX_HALVED_POINTS;
+        return Ok(from_multi(&halved(&groups, true, &mut points_left)?.added));
+    }
     let mut acc = MultiPolygon::<f64>::new(Vec::new());
     let mut i = 0;
     while let Some(&(dark, _)) = objects.get(i) {
@@ -658,6 +716,120 @@ pub(crate) fn render(objects: &[(bool, &Area)]) -> Result<Vec<Area>, BooleanFail
         check_multi(&acc)?;
     }
     Ok(from_multi(&acc))
+}
+
+/// Objects one after the other that are all dark (`true`) or all clear.
+type Group<'a> = (bool, &'a [(bool, &'a Area)]);
+
+/// The points [`render`] takes in when each group meets everything drawn before it.
+fn sequential_points(groups: &[Group<'_>]) -> usize {
+    let mut drawn = 0usize;
+    groups.iter().fold(0usize, |all, (_, group)| {
+        drawn = group
+            .iter()
+            .flat_map(|(_, a)| std::iter::once(&a.outer).chain(&a.holes))
+            .fold(drawn, |n, c| n.saturating_add(flattened_points(c)));
+        all.saturating_add(drawn)
+    })
+}
+
+/// The points [`render`] takes in when it draws `objects` one after the other.
+pub(crate) fn points_to_render(objects: &[(bool, &Area)]) -> usize {
+    sequential_points(&groups_of(objects))
+}
+
+fn groups_of<'a>(objects: &'a [(bool, &'a Area)]) -> Vec<Group<'a>> {
+    objects
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|g| (g.first().is_some_and(|(dark, _)| *dark), g))
+        .collect()
+}
+
+/// What a run of groups does to the image before it: first it takes `removed` away, then it adds
+/// `added`.
+struct Effect {
+    removed: MultiPolygon<f64>,
+    added: MultiPolygon<f64>,
+}
+
+/// The effect of `groups`, from those of its two halves: the second half's removals cut what the
+/// first one added. Each point is so taken in once per halving, not once per group. The `first`
+/// groups of an image have nothing before them, so their removals are left empty.
+fn halved(
+    groups: &[Group<'_>],
+    first: bool,
+    points_left: &mut usize,
+) -> Result<Effect, BooleanFailed> {
+    let none = || MultiPolygon::<f64>::new(Vec::new());
+    if let [(dark, group)] = groups {
+        let areas: Vec<&Area> = group.iter().map(|(_, a)| *a).collect();
+        return Ok(match (*dark, first) {
+            (true, _) => Effect {
+                removed: none(),
+                added: union_of(&areas)?,
+            },
+            (false, false) => Effect {
+                removed: union_of(&areas)?,
+                added: none(),
+            },
+            (false, true) => Effect {
+                removed: none(),
+                added: none(),
+            },
+        });
+    }
+    if groups.is_empty() {
+        return Ok(Effect {
+            removed: none(),
+            added: none(),
+        });
+    }
+    let (before, after) = groups.split_at(groups.len() / 2);
+    let before = halved(before, first, points_left)?;
+    let after = halved(after, false, points_left)?;
+    let kept = if before.added.0.is_empty() || after.removed.0.is_empty() {
+        before.added
+    } else {
+        charge(&before.added, &after.removed, points_left)?;
+        guarded(|| before.added.difference(&after.removed))?
+    };
+    Ok(Effect {
+        removed: if first {
+            none()
+        } else {
+            joined(before.removed, after.removed, points_left)?
+        },
+        added: joined(kept, after.added, points_left)?,
+    })
+}
+
+/// The union of two results.
+fn joined(
+    a: MultiPolygon<f64>,
+    b: MultiPolygon<f64>,
+    points_left: &mut usize,
+) -> Result<MultiPolygon<f64>, BooleanFailed> {
+    if a.0.is_empty() {
+        return Ok(b);
+    }
+    if b.0.is_empty() {
+        return Ok(a);
+    }
+    charge(&a, &b, points_left)?;
+    let result = guarded(|| a.union(&b))?;
+    check_multi(&result)?;
+    Ok(result)
+}
+
+/// Takes the points of one operation from what is left.
+fn charge(
+    a: &MultiPolygon<f64>,
+    b: &MultiPolygon<f64>,
+    points_left: &mut usize,
+) -> Result<(), BooleanFailed> {
+    let points = points_of(a).saturating_add(points_of(b));
+    *points_left = points_left.checked_sub(points).ok_or(BooleanFailed)?;
+    Ok(())
 }
 
 /// `base` less the union of `cuts`.
@@ -698,6 +870,43 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn the_extent_of_an_arc_is_as_far_as_it_runs() {
+        // Radius 10 about the origin. Counter-clockwise from 45 to 135 degrees: up to y = 10.
+        let of = |s| {
+            contour_extent(&Contour { segments: vec![s] })
+                .map(|b| [b.min.x, b.min.y, b.max.x, b.max.y])
+        };
+        let h = 50f64.sqrt();
+        for (s, expected) in [
+            (
+                arc(pt(0.0, 0.0), 10.0, 45.0, 135.0, false),
+                [-h, h, h, 10.0],
+            ),
+            (arc(pt(0.0, 0.0), 10.0, 135.0, 45.0, true), [-h, h, h, 10.0]),
+            // The other way round it passes left, bottom, and right.
+            (
+                arc(pt(0.0, 0.0), 10.0, 45.0, 135.0, true),
+                [-10.0, -10.0, 10.0, h],
+            ),
+            (
+                arc(pt(0.0, 0.0), 10.0, 20.0, 70.0, false),
+                [
+                    10.0 * 70f64.to_radians().cos(),
+                    10.0 * 20f64.to_radians().sin(),
+                    10.0 * 20f64.to_radians().cos(),
+                    10.0 * 70f64.to_radians().sin(),
+                ],
+            ),
+        ] {
+            let got = of(s.clone()).expect("has a box");
+            assert!(
+                got.iter().zip(expected).all(|(a, b)| near(*a, b)),
+                "{s:?}: {got:?}"
+            );
+        }
     }
 
     #[test]
@@ -801,6 +1010,57 @@ mod tests {
         assert!(near(a.x, 0.0) && near(a.y, -2.0), "{a:?}");
         assert!(near(b.x, -1.0) && near(b.y, -1.0), "{b:?}");
         assert_eq!(m.sweep_deg(), Some(-90.0));
+    }
+
+    // Original hand-written CC0 geometry: 150 dark 1 mm squares 3 mm apart, each with half of it
+    // cleared right after, and then all of them on one large dark square that a clear one opened.
+    #[test]
+    fn a_long_dark_and_clear_sequence_is_halved_with_the_same_image() {
+        let pairs: Vec<(bool, Area)> = (0..150)
+            .flat_map(|i| {
+                let at = pt(f64::from(i % 20) * 3.0, f64::from(i / 20) * 3.0);
+                [
+                    (true, Area::solid(rectangle(at, 1.0, 1.0))),
+                    (
+                        false,
+                        Area::solid(rectangle(pt(at.x + 0.5, at.y), 1.0, 2.0)),
+                    ),
+                ]
+            })
+            .collect();
+        let base = [
+            (true, Area::solid(rectangle(pt(30.0, 30.0), 80.0, 80.0))),
+            (false, Area::solid(rectangle(pt(30.0, 30.0), 10.0, 10.0))),
+        ];
+        let size = |areas: &[Area]| -> f64 {
+            areas
+                .iter()
+                .map(|a| {
+                    contour_area(&a.outer).abs()
+                        - a.holes.iter().map(|h| contour_area(h).abs()).sum::<f64>()
+                })
+                .sum()
+        };
+        for on_base in [false, true] {
+            let all: Vec<(bool, &Area)> = base
+                .iter()
+                .filter(|_| on_base)
+                .chain(&pairs)
+                .map(|(dark, a)| (*dark, a))
+                .collect();
+            let groups = groups_of(&all);
+            let limit = 45_000;
+            let mut left = limit;
+            let halved = from_multi(&halved(&groups, true, &mut left).expect("fits").added);
+            assert!(sequential_points(&groups) > 3 * limit);
+            let one_by_one = render(&all).expect("renders");
+            assert!((size(&halved) - size(&one_by_one)).abs() < 1e-3);
+            if !on_base {
+                assert!((size(&halved) - 75.0).abs() < 1e-3, "{}", size(&halved));
+                assert_eq!(halved.len(), 150);
+            }
+            assert!(super::halved(&groups, true, &mut 1000).is_err());
+        }
     }
 
     #[test]
