@@ -8,6 +8,7 @@
 //! board has something smaller, the file states the smallest size or distance we wrote, with a note
 //! that says that it was measured. No minimum is ever larger than what is on the board.
 use crate::distances;
+use crate::net_rules::{self, Planned};
 use crate::sizes::{self, millimeters, steps, Sizes};
 use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth, ModelFile};
 use dutchman_board_core::{
@@ -492,9 +493,33 @@ fn minimums(
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let mut stated: BTreeMap<&str, Vec<Minimum>> = BTreeMap::new();
+    let own: BTreeMap<&str, Planned> = net_rules::plan(board).into_iter().collect();
     for (id, rule) in &board.rules {
         growth.report(notes)?;
         let path = format!("{base}/rules/{}", escaped(id));
+        match own.get(id.as_str()) {
+            Some(Planned::Written(_)) => {
+                derived(
+                    notes,
+                    path.clone(),
+                    "A rule for one net or net class goes into the custom rules file \
+                     (.kicad_dru) beside the board. Keep that file there under the board's name"
+                        .into(),
+                );
+                leftover(
+                    serde_json::to_value(rule),
+                    &["scope", "constraint", "priority", "name"],
+                    &path,
+                    notes,
+                )?;
+                continue;
+            }
+            Some(Planned::Left(why)) => {
+                dropped(notes, path, why);
+                continue;
+            }
+            None => {}
+        }
         let whole_board = rule.scope.iter().all(|s| matches!(s, Selector::All));
         let mut state = |key, field: &'static str, value: Option<f64>| {
             if let Some(value) = value {

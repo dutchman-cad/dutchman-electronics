@@ -1,4 +1,5 @@
-//! The custom rules file (`.kicad_dru`) beside a board, for filling its zones again.
+//! The custom rules file (`.kicad_dru`) beside a board: the rules for one net or net class (see
+//! `net_rules.rs`), and rules for filling its zones again.
 //!
 //! KiCad 10.0.9 fills a zone with the board's smallest distances from the edge and from unplated
 //! holes: a zone has no setting of its own for either. Our project file states the closest copper
@@ -8,9 +9,9 @@
 //! `docs/neutral-format/kicad-writer.md` says what we measured.
 use crate::distances::{measure_zone_room, Room};
 use crate::sizes::{EDGE_CLEARANCE, HOLE_CLEARANCE};
-use crate::{refuse, Encoded};
+use crate::{net_rules, refuse, Encoded};
 use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
-use dutchman_board_model::{Constraint, Document, Selector};
+use dutchman_board_model::{name_net_classes, name_nets, Constraint, Document, Selector};
 use serde_json::Value;
 
 /// A rule must ask for more than the project does by this much, in millimeters, to be written.
@@ -19,8 +20,9 @@ const WORTH: f64 = 0.0005;
 /// What a rule keeps is written in steps of this many to a millimeter, rounded down.
 const STEPS: f64 = 10_000.0;
 
-/// The rules file for the zones of the written `board` with its `project` file, or `None` when
-/// the project's distances already keep what the saved fill keeps.
+/// The custom rules file of the written `board` with its `project` file, or `None` when the
+/// document has no rule for one net or net class and the project's distances already keep what
+/// the saved zone fill keeps.
 pub fn encode_zone_rules(
     document: &Document,
     board: &Encoded,
@@ -53,9 +55,15 @@ pub fn encode_zone_rules(
     let limit = stated.unwrap_or(EDGE_CLEARANCE.default);
     let mut meter = WorkMeter::new(budget);
     let rules = rules(&measure_zone_room(text, limit, &mut meter)?, edge, hole);
-    if rules.is_empty() {
+    // The same names as in the board and its project file.
+    let (nets_named, _) = name_nets(document);
+    let (named, _) = name_net_classes(&nets_named);
+    let own: String = named.boards.values().map(net_rules::text).collect();
+    if rules.is_empty() && own.is_empty() {
         return Ok(None);
     }
+    let zones = !rules.is_empty();
+    let rules = rules + &own;
     let bytes = format!("(version 1)\n{rules}").into_bytes();
     budget.check(
         "max_output_bytes",
@@ -70,10 +78,9 @@ pub fn encode_zone_rules(
          fills them again. The rules are measured on that fill, so keep the file beside the \
          board under the board's name",
     );
-    Ok(Some(Encoded {
-        bytes,
-        notes: vec![note],
-    }))
+    // The project's notes tell of the rules for nets and classes.
+    let notes = if zones { vec![note] } else { Vec::new() };
+    Ok(Some(Encoded { bytes, notes }))
 }
 
 /// The rules of the layers that keep more than the project's `edge` and `hole` distances.

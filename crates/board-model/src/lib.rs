@@ -1178,6 +1178,15 @@ pub enum LeastClearance {
     Unknown,
 }
 
+/// What a rule between one net or net class and every other object is for, by its exact name.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RuleTarget {
+    Net(String),
+    /// A class of [`Board::net_classes`], which may lack it.
+    NetClass(String),
+}
+
 /// A design rule as the file states it. Storing a rule does not check the board against it.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1190,6 +1199,13 @@ pub struct DesignRule {
     /// Whether the reader understands `scopes` as every object. `false` also covers a scope it
     /// does not understand, so such a rule must not be applied to the whole board.
     pub board_wide: bool,
+    /// The one net or net class the rule is for, when the reader understands `scopes` as that and
+    /// every other object. `None` for any other scope, a wider or a narrower one included.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub target: Option<RuleTarget>,
     /// Whether the source says that the rule is switched on.
     pub enabled: bool,
     /// The rank among the rules of one kind: the higher one wins. `None` when not known.

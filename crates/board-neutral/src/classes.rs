@@ -1,5 +1,5 @@
-//! The designer's net classes. A class has its name and its nets. It gets no width or clearance:
-//! no reader says which class a rule is for, and we never guess a value.
+//! The designer's net classes. A class has its name and its nets. It gets a clearance and a track
+//! width only from a design rule for it that became a neutral rule; we never guess a value.
 use crate::{Limits, MAX_NAMED_RULES};
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, Note, Severity, Stage};
@@ -49,7 +49,21 @@ pub(crate) fn net_classes(
             },
         );
     }
-    let quoted = quoted_names(board);
+    // At most one rule of each kind is carried for a class.
+    for rule in out.rules.values() {
+        let [n::Selector::NetClass { id }] = rule.scope.as_slice() else {
+            continue;
+        };
+        let Some(class) = out.netclasses.get_mut(id) else {
+            continue;
+        };
+        match rule.constraint {
+            n::Constraint::Clearance { min } => class.clearance = Some(min),
+            n::Constraint::TrackWidth { preferred, .. } => class.track_width = preferred,
+            _ => {}
+        }
+    }
+    let quoted = quoted_names(board, out);
     let named: Vec<&str> = (board.net_classes.iter())
         .map(|class| class.name.as_str())
         .filter(|name| quoted.contains(name))
@@ -59,8 +73,8 @@ pub(crate) fn net_classes(
             "rule.opaque_retained",
             Stage::Encode,
             "Some design rules pick the parts of the board they cover by these net class names. \
-             We cannot read such a choice yet, so these classes get no track widths or \
-             clearances. Set them again in your design program.",
+             We cannot carry such a rule over, so its values are omitted. Set them again in your \
+             design program.",
         )
         .with_path("/boards/board/netclasses");
         note.severity = Severity::Degraded;
@@ -74,11 +88,11 @@ pub(crate) fn net_classes(
     limits.check(0, doc)
 }
 
-/// Every name in single quotes in the scope of a rule that is on.
-fn quoted_names(board: &b::Board) -> BTreeSet<&str> {
-    (board.design_rules.iter())
-        .filter(|rule| rule.enabled)
-        .flat_map(|rule| &rule.scopes)
+/// Every name in single quotes in the scope of a rule that is on and has no neutral rule.
+fn quoted_names<'a>(board: &'a b::Board, out: &n::Board) -> BTreeSet<&'a str> {
+    (board.design_rules.iter().enumerate())
+        .filter(|(i, rule)| rule.enabled && !out.rules.contains_key(&format!("rule-{i}")))
+        .flat_map(|(_, rule)| &rule.scopes)
         .flat_map(|scope| scope.split('\'').skip(1).step_by(2))
         .collect()
 }

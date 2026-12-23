@@ -46,10 +46,10 @@ not converted; we say when there are some.
   kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
               smallest widths and clearances, or text variables, we also write them to the
               KiCad project file something.kicad_pro beside it. The parts' 3D models that
-              the board holds go as STEP files into the folder 3dmodels beside it. When
-              filling a zone again would take it closer to the board's edge or to an unplated
-              hole than its saved fill is, the custom rules file something.kicad_dru keeps that
-              distance
+              the board holds go as STEP files into the folder 3dmodels beside it. The custom
+              rules file something.kicad_dru holds clearance and track width rules for one net
+              or net class. When filling a zone again would take it closer to the board's edge
+              or to an unplated hole than its saved fill is, it also keeps that distance
   tscircuit   a Circuit JSON file; name it something.circuit.json
   neutral     our own neutral design document (JSON)
 

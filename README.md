@@ -209,6 +209,8 @@ so in the notes, and KiCad checks the new board with other numbers than the desi
 you name with `--project` that we cannot read stops the command instead. Custom rules
 (`board.kicad_dru`) are not converted: the notes say when there are some, and you can copy that
 file next to the new board, under the new board's name.
+An Altium board's width and clearance rules for one net or net class go into the new board's
+`board.kicad_dru`, so keep that file beside the board too.
 The parameters of an Altium project become KiCad text variables. A board with nothing for the
 project file gets the board file only. If something goes wrong, we write neither file. We write
 no schematic.

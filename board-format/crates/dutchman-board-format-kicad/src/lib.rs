@@ -13,6 +13,7 @@ mod fit;
 mod losses;
 mod mask_settings;
 mod models;
+mod net_rules;
 mod pad_shapes;
 mod project;
 mod sizes;

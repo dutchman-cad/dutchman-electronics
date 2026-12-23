@@ -89,6 +89,36 @@ number of its own, such as KiCad's 0.2 mm.
 
 The neutral priority is the negative of Altium's, because the higher one wins there.
 
+## Rules for one net or net class
+
+We read one more scope: a first scope that is exactly `InNet('name')` or `InNetClass('name')`,
+beside a second scope of `All`. A scope with `And`, `Or`, or `Not`, one in brackets, and one with
+another function stays as it is, with its note.
+
+No board of ours has this scope; `rule-scopes`, below, will. Until then the form rests on openly
+licensed boards. Several of them have `Width` rules with `InNetClass('name')` where the name is,
+letter for letter, a class of kind 0 in `Classes6` of the same board. `InNet('name')` with the
+name of a net of the board is on several of them too, mostly in rules of other kinds. No board we
+looked at has a `Clearance` rule of this plain form: we read its scope as the same words say in
+other rules. A name that no class or net of the board has is not guessed.
+
+Such a `Width` or `Clearance` rule becomes a neutral rule for that net or class when its values
+are read as for a rule for every object, and the neutral priorities then give the answer Altium
+gives:
+
+- It ranks above every rule of its kind for every object that is on. One that ranks below never
+  applies in Altium.
+- No rule of its kind that ranks higher, for one of the same nets or a class that holds one, is left
+  behind, for example because its values are not read.
+- It is the highest ranked rule of its kind for that net or class.
+- Two net classes of one name name neither.
+
+A rule with values that are left out this way is named in a `Degraded` note. A higher ranked rule
+with a scope we do not read is not compared: the note about such rules says that the board-wide or
+class values may be wrong there. The class also gets the carried clearance, and the preferred
+width as its track width. The [KiCad writer](neutral-format/kicad-writer.md#rules-for-one-net-or-net-class)
+says what reaches KiCad.
+
 Every rule, read or not, keeps its record in the document extension
 `board_neutral.source_rules`. A `rule.opaque_retained` note counts and names those without a
 neutral rule. It is `Degraded` when the same kind also has a neutral board-wide rule, because
@@ -125,9 +155,9 @@ No board of ours has a net class of the designer's, so our tests build the recor
 `variants`.
 
 A class record holds no width and no clearance. Altium has those in the design rules, with a scope
-such as `InNetClass('POWER')`. We do not read a scope by class, because no board of ours has one. A
-class therefore gets no numbers. When a rule that is on names a class in its scope, a `Degraded`
-note says so, and the rule stays in the source records.
+such as `InNetClass('POWER')`; see [rules for one net or net class](#rules-for-one-net-or-net-class).
+A class gets numbers from those rules only. When a rule that is on names a class in its scope and
+has no neutral rule, a `Degraded` note says so, and the rule stays in the source records.
 
 ## Differential pairs
 
@@ -145,7 +175,7 @@ Each is a copy of `empty-outline` with one change, and its numbers go in `README
 | `rule-diff-pairs` | Differential Pairs Routing: width 0.110, 0.120, and 0.130, gap 0.140, 0.150, and 0.160 (minimum, preferred, and maximum), uncoupled length 5.000 | `DiffPairsRouting` |
 | `one-diff-pair` | Nets `USB_P`, `USB_N`, and `GND`; one pair `USB` with `USB_P` positive and `USB_N` negative | `DifferentialPairs6`: the pair's name and its two nets |
 | `rule-clearance-split` | Clearance 0.200 for all objects, then 0.300 for track to via only | `GAP`, `GENERICCLEARANCE`, and `OBJECTCLEARANCES` |
-| `rule-scopes` | Net `GND`; net class `POWER` holding it; clearance 0.300 for the net, 0.400 for the class, and 0.200 for all | The net and net class scopes, and the members in `Classes6` |
+| `rule-scopes` | Net `GND`; net class `POWER` holding it; clearance 0.300 for the net, 0.400 for the class, and 0.200 for all | The net and net class scopes, `Clearance` with them, and the members in `Classes6` |
 | `net-classes` | Nets `GND`, `VCC`, `SIG`, and `SPARE`; tracks 0.400 wide on `GND`, 0.500 on `VCC`, and 0.250 on `SIG`; net class `POWER` with `GND`, `VCC`, and `SPARE`; net class `FAST` with `SIG` and `GND`; net class `EMPTY` without nets; width 0.300, 0.500, and 0.700 (minimum, preferred, and maximum) for `POWER`, and 0.150, 0.250, and 0.900 for all | A net class of the designer's with its kind and members, a net in two classes, and a net without copper. Also the scope of a width rule by net class |
 | `rule-hole-size` | Hole Size: 0.250 to 3.000 | `HoleSize`: `MINLIMIT` with a number of its own |
 | `rule-hole-to-hole` | Hole To Hole Clearance: 0.300, with two vias 0.350 apart from hole to hole | `HoleToHoleClearance`: `GAP` |

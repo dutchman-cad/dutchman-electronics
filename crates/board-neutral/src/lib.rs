@@ -23,6 +23,7 @@ mod pour_order;
 mod pours;
 mod repair;
 mod stackup;
+mod targeted;
 pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
@@ -656,12 +657,19 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
     // Rules whose neutral rule has only the values that hold on every layer.
     let mut by_layer = Vec::new();
     // The kinds with a neutral rule: another rule of such a kind may be an exception to it.
+    let targeted = targeted::targeted(board, out);
     let typed: BTreeSet<&str> = board
         .design_rules
         .iter()
-        .filter(|r| r.enabled && r.board_wide && r.constraint.is_some())
-        .map(|r| r.kind.as_str())
+        .enumerate()
+        .filter(|(i, r)| {
+            r.enabled
+                && r.constraint.is_some()
+                && (r.board_wide || targeted.carried.contains_key(i))
+        })
+        .map(|(_, r)| r.kind.as_str())
         .collect();
+    let mut outranked = Vec::new();
     for (i, rule) in board.design_rules.iter().enumerate() {
         let mut record = json!({
             "name": rule.name,
@@ -674,7 +682,8 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         let label = format!("{} ({}): {scopes}", rule.name, rule.kind);
         match rule.constraint {
             _ if !rule.enabled => off.push(label),
-            Some(constraint) if rule.board_wide => {
+            Some(constraint) if rule.board_wide || targeted.carried.contains_key(&i) => {
+                let selector = targeted.carried.get(&i).cloned();
                 let id = format!("rule-{i}");
                 if let Some(fields) = record.as_object_mut() {
                     fields.insert("rule".into(), json!(id));
@@ -720,12 +729,13 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                         .collect(),
                         source_ref: None,
                         locked: None,
-                        scope: vec![n::Selector::All],
+                        scope: vec![selector.unwrap_or(n::Selector::All)],
                         priority: rule.priority,
                         constraint,
                     },
                 );
             }
+            _ if targeted.outranked.contains(&i) => outranked.push(label),
             _ if typed.contains(rule.kind.as_str()) => beside.push(label),
             _ if !rule.board_wide => narrower.push(label),
             _ => unread.push(label),
@@ -762,6 +772,17 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
              checks only the board-wide values there, which may be wrong. Set these rules again \
              in your design program.",
             beside,
+        )
+        .map(|mut note| {
+            note.severity = dutchman_board_core::Severity::Degraded;
+            note
+        }),
+    );
+    doc.notes.extend(
+        retained(
+            "Some design rules for one net or net class are omitted: a rule that ranks above \
+             them covers the same objects, or may cover them. Check them in your design program.",
+            outranked,
         )
         .map(|mut note| {
             note.severity = dutchman_board_core::Severity::Degraded;

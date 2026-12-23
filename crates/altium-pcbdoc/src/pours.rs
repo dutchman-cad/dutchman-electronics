@@ -429,6 +429,7 @@ mod tests {
             kind: "PolygonConnect".into(),
             scopes: Vec::new(),
             board_wide,
+            target: None,
             enabled: true,
             priority,
             constraint: None,
