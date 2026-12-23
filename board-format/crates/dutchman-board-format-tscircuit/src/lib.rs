@@ -699,9 +699,18 @@ fn pads<'a>(
 
 /// A via element has one size. A via whose rings differ is written with the smallest of them on
 /// every layer that has one, so that no copper appears where the board has none.
-fn one_ring<'a>(board: &Board, via: &'a Via, path: &str, notes: &mut Vec<Note>) -> Cow<'a, Via> {
-    // An opening in the solder mask is no ring.
-    let copper = |id: &str| board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Copper);
+fn one_ring<'a>(
+    copper: &areas::Copper<'_>,
+    via: &'a Via,
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Cow<'a, Via> {
+    // An opening in the solder mask is no ring, and a ring of a layer that the file lacks must
+    // not decide the via's one ring.
+    let copper = |id: &str| {
+        let kind = copper.board.layers.get(id).map(|l| l.kind);
+        kind == Some(LayerKind::Copper) && !copper.is_beyond(id)
+    };
     let sizes = via
         .padstack
         .layers
@@ -1368,7 +1377,7 @@ fn write(
         for (id, via) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
-            let held = one_ring(b, via, &path, &mut notes);
+            let held = one_ring(&copper, via, &path, &mut notes);
             let v: &Via = &held;
             // The file cannot name the end of this span, so it cannot show the via.
             let ends_beyond =

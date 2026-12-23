@@ -289,3 +289,14 @@ fn each_ring_of_a_pad_is_looked_up_on_a_board_of_many_layers() {
     // The via and the 40 pads.
     assert_eq!(about(&notes, "41 via(s) or plated pad(s) keep").count, 41);
 }
+
+#[test]
+fn a_ring_on_a_layer_the_file_lacks_does_not_shrink_the_via() {
+    let (elements, notes) = written(9, |board| {
+        board["vias"]["v"]["padstack"]["layers"]["in9"] = circle(0.4);
+    });
+    near(&via(&elements, "v").unwrap()["outer_diameter"], 0.6);
+    assert!(!notes
+        .iter()
+        .any(|n| n.message.contains("rings of different sizes")));
+}
