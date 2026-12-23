@@ -521,6 +521,12 @@ every layer turns with the pad. We choose that frame for each pad, so the geomet
 | Plated hole without copper | `thru_hole` with the size of the hole, `(remove_unused_layers yes) (keep_end_layers no) (zone_layer_connections)` | Measured below |
 | Unplated hole without copper | `np_thru_hole` with the size of the hole | `k10-oval-drills` and `k10-all-features` |
 | Standalone unplated hole | The same pad in a footprint of its own | `k10-footprint-zone` shows a footprint with an unplated hole |
+| Unplated hole with copper on the outer layers only | `np_thru_hole` on `F&B.Cu` | `k10-npth-outer-rings` |
+
+KiCad 10.0.9 plots the unplated pad of `k10-npth-outer-rings` on the two outer copper layers and
+on neither inner one. It takes no `remove_unused_layers` on an unplated pad, so `F&B.Cu` is the
+form. When KiCad saves the board again, it writes `*.Cu` for the pad, and the ring then shows on the
+inner layers too.
 
 No board of ours shows a custom or chamfered shape inside a `padstack`, or a plated pad without
 copper, so we asked KiCad 10.0.9 with a board written by hand, on four copper layers. It loaded

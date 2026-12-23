@@ -411,6 +411,33 @@ fn unplated_holes_are_pads_the_size_of_the_hole() {
     );
 }
 
+/// The form KiCad 10.0.9 keeps for an unplated pad with rings on the outer layers only: it loads
+/// `F&B.Cu`, and plots no copper for the pad on the inner layers.
+#[test]
+fn an_unplated_hole_with_rings_on_the_outer_layers_keeps_them() {
+    let none = json!({"state": "no_copper"});
+    let copper = [circle(1.7), none.clone(), none, circle(1.7)];
+    let mut doc = serde_json::to_value(four_layers(copper, hole())).unwrap();
+    let pad = &mut doc["boards"]["b"]["footprints"]["f"]["pads"]["p"];
+    pad["drills"][0]["plating"] = json!("unplated");
+    let form = "np_thru_hole circle (size 1.7 1.7) (layers \"F&B.Cu\"";
+    let (text, result) = write(&serde_json::from_value(doc.clone()).unwrap());
+    assert_has(&text, form);
+    assert!(codes(&result, PAD).is_empty());
+    assert!(codes(&result, &format!("{PAD}/copper")).is_empty());
+    // Inner layers that say nothing get no copper, with a note.
+    let layers = &mut doc["boards"]["b"]["footprints"]["f"]["pads"]["p"]["padstack"]["layers"];
+    let layers = layers.as_object_mut().unwrap();
+    layers.remove("in1");
+    layers.remove("in2");
+    let (text, result) = write(&serde_json::from_value(doc).unwrap());
+    assert_has(&text, form);
+    assert_eq!(
+        codes(&result, &format!("{PAD}/copper")),
+        ["target.feature_dropped"]
+    );
+}
+
 /// KiCad 10.0.9 saved every numbered unplated pad of our Altium board `outline-with-hole` (hole
 /// of 3 mm at (10, 15)) without its number.
 #[test]

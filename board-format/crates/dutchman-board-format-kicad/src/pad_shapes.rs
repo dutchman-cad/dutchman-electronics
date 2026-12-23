@@ -796,7 +796,8 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
             approximated: Vec::new(),
         }]);
     }
-    // Only a plated pad may lack copper, and only on inner layers.
+    // A pad may lack copper only on inner layers: a plated one on any of them, an unplated one on
+    // all of them.
     let ringed = |s: &&Option<&LayerShape>| s.is_some_and(|s| parts(s).is_some());
     let missing = physical().filter(|s| !ringed(s)).count();
     let removed = inner
@@ -804,7 +805,13 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         .flatten()
         .filter(|s| parts(s).is_none())
         .count();
-    if missing != removed || (missing > 0 && drill.plating != Plating::Plated) {
+    let outer_only = drill.plating == Plating::Unplated
+        && !inner.is_empty()
+        && inner.iter().filter(ringed).count() == 0
+        && [&top, &bottom]
+            .iter()
+            .all(|face| !face.is_empty() && face.iter().filter(ringed).count() == face.len());
+    if !outer_only && (missing != removed || (missing > 0 && drill.plating != Plating::Plated)) {
         return Err("A pad with a hole is written with a known shape on every copper layer, or with none on inner layers when it is plated");
     }
     // KiCad's own shape is the one on the front copper of the board, whatever side the part is on.
@@ -859,7 +866,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     Ok(vec![Built {
         kind,
         copper,
-        layers: "\"*.Cu\"",
+        layers: if outer_only { "\"F&B.Cu\"" } else { "\"*.Cu\"" },
         drill: bore.token(turn, moved),
         bored: Some(bore.bored(ring)),
         stack,
@@ -869,7 +876,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         own: None,
         rings: drill.plating == Plating::Plated,
         bare: false,
-        unknown_copper: false,
+        unknown_copper: outer_only && inner.iter().any(Option::is_none),
         approximated,
     }])
 }

@@ -1,0 +1,10 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this board and ran KiCad 10.0.9 on it as a program.
+
+Numbers written by us (mm): thickness 1.6, outline (0,0)-(20,10), four copper layers, and one
+footprint at (10,5) with an unplated pad: a circle 1.7 across with a hole 1 across, on the layers
+F&B.Cu and *.Mask.
+
+KiCad's Gerber export flashes a circle of 1.7 on F.Cu and on B.Cu, and nothing on In1.Cu. After
+kicad-cli pcb upgrade --force, the pad says *.Cu, and In1.Cu has the flash too.
