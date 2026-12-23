@@ -8,11 +8,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use board_model::{Contour, CopperItem, Hole, Point, Segment};
+use board_model::{Contour, CopperItem, Hole, Layer, LayerKind, Point, Segment};
 
 use crate::component::{Exposure, MAX_PAD_CHECKS};
 use crate::layer::{FlashKind, LayerFile, Object};
-use crate::shape::{self, Bounds};
+use crate::shape::{self, Area, Bounds};
 
 /// Two diameters this close (mm) are one.
 const SAME_SIZE: f64 = 1e-6;
@@ -110,18 +110,6 @@ fn centered<'l, 'a>(
     Some(found)
 }
 
-/// Whether the lands together reach around the whole hole.
-fn covers(lands: &[&Land<'_>], hole: &Contour, tolerance: f64) -> bool {
-    let all = lands
-        .iter()
-        .filter_map(|l| bounds(l.object))
-        .reduce(Bounds::join);
-    match (all, shape::contour_bounds(hole)) {
-        (Some(land), Some(hole)) => land.contains(&hole, tolerance),
-        _ => false,
-    }
-}
-
 /// The diameter of a land that is one circle about its flash point.
 fn circle(land: &Land<'_>) -> Option<f64> {
     let [area] = land.object.areas.as_slice() else {
@@ -141,11 +129,27 @@ fn circle(land: &Land<'_>) -> Option<f64> {
     found.map(|r| r * 2.0)
 }
 
-fn contours(lands: &[&Land<'_>]) -> Vec<Contour> {
-    lands
-        .iter()
-        .flat_map(|l| l.object.areas.iter().map(|a| a.outer.clone()))
-        .collect()
+/// The one outline of the lands together, when the whole hole lies in it: the face a pad with
+/// that hole can have. A land of several primitives (a macro aperture) becomes their union, so
+/// that no shape of the pad crosses the hole. `None` when the hole reaches outside the lands.
+fn face(lands: &[&Land<'_>], hole: &Contour) -> Option<Vec<Contour>> {
+    let areas: Vec<&Area> = lands.iter().flat_map(|l| &l.object.areas).collect();
+    let outline = match areas.as_slice() {
+        [] => return None,
+        [only] => only.outer.clone(),
+        several => {
+            let dark: Vec<(bool, &Area)> = several.iter().map(|a| (true, *a)).collect();
+            let mut joined = shape::render(&dark).ok()?;
+            let only = joined.pop()?;
+            if !joined.is_empty() || !only.holes.is_empty() {
+                return None;
+            }
+            only.outer
+        }
+    };
+    let land = Area::solid(outline.clone());
+    let outside = shape::subtract(&[Area::solid(hole.clone())], &[&land]).ok()?;
+    outside.is_empty().then(|| vec![outline])
 }
 
 /// The one value all that give one agree on.
@@ -175,6 +179,7 @@ pub(crate) struct Join<'l, 'a> {
     pub openings: Exposure,
     /// Each copper layer number's index into the board's layers.
     pub copper_index: &'l BTreeMap<u32, usize>,
+    pub layers: &'l [Layer],
     pub count: u32,
     /// The layer of a pad on all copper layers.
     pub drills_layer: usize,
@@ -320,11 +325,12 @@ impl Join<'_, '_> {
         } else {
             Vec::new()
         };
-        if !covers(&top, &outline, self.tolerance)
-            || (self.count > 1 && !covers(&bottom, &outline, self.tolerance))
-        {
-            return None;
-        }
+        let shapes = face(&top, &outline)?;
+        let back = if self.count > 1 {
+            face(&bottom, &outline)?
+        } else {
+            Vec::new()
+        };
         let outer: Vec<&Land<'_>> = top.iter().chain(&bottom).copied().collect();
         if outer.iter().any(|l| l.kind == FlashKind::Smd) {
             return None;
@@ -352,22 +358,26 @@ impl Join<'_, '_> {
         }
         let mut taken: Vec<(u32, &Land<'_>)> = top.iter().map(|l| (1, *l)).collect();
         taken.extend(bottom.iter().map(|l| (self.count, *l)));
-        let shapes = contours(&top);
-        let back = contours(&bottom);
         let mut inner = Vec::new();
         for number in 2..self.count {
             let mut lands = self.at(number, at, joined, checks);
-            if !covers(&lands, &outline, self.tolerance)
-                || lands.iter().any(|l| l.kind == FlashKind::Smd)
-            {
+            let found =
+                face(&lands, &outline).filter(|_| lands.iter().all(|l| l.kind != FlashKind::Smd));
+            if found.is_none() {
                 lands.clear();
             }
-            let own = contours(&lands);
+            let own = found.unwrap_or_default();
             taken.extend(lands.iter().map(|l| (number, *l)));
             // An inner layer without an entry repeats the front shape; one without a land of
-            // its own must say that it has none.
-            if own != shapes {
-                inner.push((*self.copper_index.get(&number)?, own));
+            // its own must say that it has none. A plane without an entry says that already: a
+            // plated hole has no land on it unless the pad states one.
+            let index = *self.copper_index.get(&number)?;
+            let plane = self
+                .layers
+                .get(index)
+                .is_some_and(|l| l.kind == LayerKind::Plane);
+            if own != shapes && !plane {
+                inner.push((index, own));
             }
         }
         // A second hit at the same place would draw the lands twice: it stays a bare hole.

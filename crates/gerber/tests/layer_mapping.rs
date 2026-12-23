@@ -316,10 +316,15 @@ fn mask_openings_move_to_the_other_face() {
 
 #[test]
 fn copper_layers_swap_places_in_the_stack() {
-    let plain = base();
+    // The inner layers of this board hold only the lands of its holes, which its pads and vias
+    // take. Without the drill files they stay copper shapes.
+    let undrilled = ["PTH", "NPTH", "front-in1", "in1-in2"]
+        .map(|d| format!("k10-all-features-{d}.drl=none"))
+        .join("\n");
+    let plain = mapped(&undrilled);
     let (one, two) = (regions_on(&plain, 1), regions_on(&plain, 2));
     assert!(one + two > 0);
-    let out = mapped(&format!("{IN1}=copper-3\n{IN2}=copper-2"));
+    let out = mapped(&format!("{undrilled}\n{IN1}=copper-3\n{IN2}=copper-2"));
     assert_eq!(regions_on(&out, 1), two);
     assert_eq!(regions_on(&out, 2), one);
     assert_eq!(out.board.layers.len(), plain.board.layers.len());
@@ -413,6 +418,14 @@ fn drills_take_their_plating_from_the_mapping() {
     };
     let plated = holes("plated-holes");
     let none = holes("none");
-    assert!(plated.board.copper.len() > none.board.copper.len());
+    let holes = |out: &ReadOutcome| {
+        let drilled = |c: &&CopperItem| match c {
+            CopperItem::Via { .. } => true,
+            CopperItem::PolygonPad { hole, .. } => hole.is_some(),
+            _ => false,
+        };
+        out.board.copper.iter().filter(drilled).count()
+    };
+    assert!(holes(&plated) > holes(&none));
     assert!(has_note(&none, Severity::Info, "drawn as none (mapping)"));
 }
