@@ -482,6 +482,22 @@ fn an_unplated_ring_over_inner_copper_is_one_pad_for_each_face() {
     assert_eq!(layers, ["target.intent_flattened"]);
 }
 
+/// The converter states only the two outer layers of such a pad.
+#[test]
+fn an_unplated_ring_with_no_word_on_the_inner_layers_is_split_too() {
+    let mut doc = serde_json::to_value(unplated_over_inner_copper(1.7)).unwrap();
+    let layers = doc["boards"]["b"]["footprints"]["f"]["pads"]["p"]["padstack"]["layers"]
+        .as_object_mut()
+        .unwrap();
+    layers.retain(|_, layer| layer["state"] != "no_copper");
+    assert_eq!(layers.len(), 2);
+    let (text, _) = write(&serde_json::from_value(doc).unwrap());
+    let lines = pad_lines(&text);
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_has(lines[0], "(layers \"F.Cu\" \"F.Mask\")");
+    assert_has(lines[1], "(layers \"B.Cu\" \"B.Mask\")");
+}
+
 /// Copper no wider than the hole is drilled away: there is no ring to keep off the inner layers.
 #[test]
 fn an_unplated_pad_inside_its_hole_stays_one_pad() {

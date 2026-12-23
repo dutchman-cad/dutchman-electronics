@@ -1024,7 +1024,11 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     }
     // The front-local side of each pad of a split pair, which each write their own mask and paste.
     let halves = apart.map(|_| (front, far));
-    let named = if some_layers || split {
+    // Of a split pair, this pad is the front ring alone. The inner layers have no copper, also
+    // where the pad says nothing about them.
+    let named = if split {
+        Some(vec!["\"F.Cu\"".to_string()])
+    } else if some_layers {
         Some(layers.named(pad, flip, &groups)?)
     } else {
         None

@@ -1,0 +1,10 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-unplated-rings: unplated holes with a copper ring on one or both outer layers.
+
+Written by hand, then saved with KiCad 10.0.9. Positions are relative to the board's top-left corner at page position (100, 100), Y down.
+
+- Outline 40 x 20, four copper layers: F.Cu, In1.Cu, In2.Cu, B.Cu.
+- Footprint H1 at (10, 10): an unplated hole of 2 with a round copper ring of 4 on F.Cu and B.Cu, mask open on both faces.
+- Footprint H2 at (30, 10): an unplated hole of 2 with a round copper ring of 4 on B.Cu, mask open on B.Mask.
+- KiCad's drill file for unplated holes has one tool of 2 and the two holes.
