@@ -85,6 +85,27 @@ fn derived(notes: &mut Vec<Note>, path: String, message: String) {
     notes.push(Note::new("target.setting_derived", Stage::Encode, message).with_path(path));
 }
 
+/// Whether KiCad 10.0.9 takes the two nets as a pair with these sides. It was run as a program on
+/// tracks of nets named in many ways, with a rule for `A.inDiffPair('*')`: `USB_P` and `USB_N`,
+/// `CLK+` and `CLK-`, `DQ_P7` and `DQ_N7`, and `L_P_0` and `L_N_0` are pairs; `u_p` and `u_n`,
+/// `D_P.1` and `D_N.1`, and `MIX+` and `MIX_N` are not.
+fn pairs_by_name(positive: &str, negative: &str) -> bool {
+    // What stands before the sign, the sign, and the digits and underscores after it.
+    fn parts(name: &str) -> Option<(&str, char, &str)> {
+        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
+        let tail = name.get(stem.len()..)?;
+        let mut before = stem.chars();
+        let sign = before.next_back()?;
+        Some((before.as_str(), sign, tail))
+    }
+    match (parts(positive), parts(negative)) {
+        (Some((base, up, tail)), Some((other, down, end))) => {
+            base == other && tail == end && matches!((up, down), ('P', 'N') | ('+', '-'))
+        }
+        _ => false,
+    }
+}
+
 /// A plain file name with a stem, never a path.
 fn is_project_file_name(name: &str) -> bool {
     name.strip_suffix(".kicad_pro")
@@ -686,11 +707,19 @@ fn electrical(
     };
     let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
-    for pair in board.differential_pairs.keys() {
+    for (pair_id, pair) in &board.differential_pairs {
+        let name = |net| board.nets.get(net).map(|n| n.net_name.as_str());
+        let names = name(&pair.positive).zip(name(&pair.negative));
+        if names.is_some_and(|(positive, negative)| pairs_by_name(positive, negative)) {
+            continue;
+        }
         dropped(
             notes,
-            format!("{base}/differential_pairs/{}", escaped(pair)),
-            "A KiCad project file has no place for a differential pair; KiCad pairs nets by name",
+            format!("{base}/differential_pairs/{}", escaped(pair_id)),
+            "KiCad will not recognize this differential pair: it pairs nets by name only, where \
+             the names differ by P for the positive and N for the negative net, or by + and -, \
+             before any digits and underscores at the end; a project file has no other place \
+             for a pair",
         );
         growth.report(notes)?;
     }

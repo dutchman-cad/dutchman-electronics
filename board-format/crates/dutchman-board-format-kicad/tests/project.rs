@@ -301,7 +301,6 @@ fn only_what_is_left_out_or_changed_has_a_note() {
             "/boards/b1/rules/expression",
             "/boards/b1/rules/pair",
             "/boards/b1/rules/via",
-            "/boards/b1/differential_pairs/usb_data",
         ]
     );
     for note in &notes {
@@ -434,7 +433,32 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     }
     // The board still loses the nets that nothing is on, and the project's own losses stay.
     assert!(paths(kept).contains(&"/boards/b1/nets/n4/net_name"));
-    assert!(paths(&all).contains(&"/boards/b1/differential_pairs/usb_data"));
+}
+
+#[test]
+fn a_pair_kicad_does_not_find_by_its_names_has_a_note() {
+    let path = "/boards/b1/differential_pairs/usb_data";
+    for (positive, negative, found) in [
+        ("USB_P", "USB_N", true),
+        ("CLK+", "CLK-", true),
+        ("DQ_P7", "DQ_N7", true),
+        ("L_P_0", "L_N_0", true),
+        ("u_p", "u_n", false),
+        ("D_P.1", "D_N.1", false),
+        ("MIX+", "MIX_N", false),
+        ("USB_N", "USB_P", false),
+        ("USB_DP", "USB_DM", false),
+    ] {
+        let mut value = example();
+        value["boards"]["b1"]["nets"]["n2"]["net_name"] = json!(positive);
+        value["boards"]["b1"]["nets"]["n3"]["net_name"] = json!(negative);
+        let notes = project(&document(value)).notes;
+        let said = messages(&notes, path);
+        assert_eq!(said.len(), usize::from(!found), "{positive} {negative}");
+        assert!(said
+            .iter()
+            .all(|m| m.starts_with("KiCad will not recognize")));
+    }
 }
 
 // ---- the minimums and priorities of a KiCad source ------------------------------------------

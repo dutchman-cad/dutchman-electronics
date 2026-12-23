@@ -4388,6 +4388,7 @@ pub(crate) fn read(
             solder_mask_expansion: mask_expansion,
             design_rules: Vec::new(),
             net_classes,
+            differential_pairs: Vec::new(),
             nets_stated: r.nets_stated,
             strata,
             pad_paste: r.pad_paste,
