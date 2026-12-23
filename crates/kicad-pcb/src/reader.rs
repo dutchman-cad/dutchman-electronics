@@ -4342,12 +4342,27 @@ pub(crate) fn read(
         );
     }
     if joined.outside > 0 {
+        let (x0, y0, x1, y1) = joined.outside_box.unwrap_or_default();
+        // In KiCad's own coordinates, Y down, so that the shape can be found there.
+        let message = format!(
+            "closed Edge.Cuts shape(s) outside the outline were omitted, so this part of the \
+             drawing is missing from the board's outline. We read one board, the one with the \
+             biggest box; other boards of a panel are not separate results, and what is drawn on \
+             them is still read, off the board. The biggest one omitted is {:.3} by {:.3} mm, \
+             with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+            x1 - x0,
+            y1 - y0,
+            0.0 - y1,
+        );
+        r.tally.counts.insert((0, message), joined.outside);
+    }
+    if joined.points > 0 {
         r.tally.counts.insert(
             (
-                0,
-                "closed Edge.Cuts shape(s) outside the outline were omitted".into(),
+                2,
+                "Edge.Cuts line(s) of no length were omitted: they cut nothing".into(),
             ),
-            joined.outside,
+            joined.points,
         );
     }
     if joined.over_limit > 0 {

@@ -17,6 +17,10 @@ pub struct Joined {
     pub open_chains: usize,
     /// Closed contours left out of the outline because they lie outside the biggest one.
     pub outside: usize,
+    /// The box of the biggest of those, as `(x0, y0, x1, y1)`.
+    pub outside_box: Option<(f64, f64, f64, f64)>,
+    /// Pieces that join to nothing longer than a point, and so were left out.
+    pub points: usize,
     /// Pieces left unjoined because there were too many.
     pub over_limit: usize,
 }
@@ -89,7 +93,16 @@ pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>) -> Joined {
             chain.push(seg);
             widths.push(width);
         }
-        if dist(start, tail) <= JOIN_TOLERANCE {
+        let point = |c: &Contour| {
+            contour_bounds(c)
+                .is_some_and(|(x0, y0, x1, y1)| (x1 - x0).max(y1 - y0) <= JOIN_TOLERANCE)
+        };
+        let chain_is_point = point(&Contour {
+            segments: chain.clone(),
+        });
+        if chain_is_point {
+            out.points = out.points.saturating_add(chain.len());
+        } else if dist(start, tail) <= JOIN_TOLERANCE {
             contours.push((Contour { segments: chain }, widths));
         } else {
             out.open_chains += 1;
@@ -121,6 +134,12 @@ pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>) -> Joined {
             out.widths.push(widths);
         } else {
             out.outside += 1;
+            if let Some(b) = contour_bounds(&c) {
+                let size = |b: (f64, f64, f64, f64)| (b.2 - b.0) * (b.3 - b.1);
+                if out.outside_box.is_none_or(|most| size(b) > size(most)) {
+                    out.outside_box = Some(b);
+                }
+            }
         }
     }
     out.outline.outer = outer;
