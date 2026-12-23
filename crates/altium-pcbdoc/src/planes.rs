@@ -929,6 +929,10 @@ fn circle(center: Point, radius: f64) -> Contour {
 /// four spokes `width` wide at [`SPOKES_DEG`], as four closed pieces. Each runs along the outer
 /// edge counter-clockwise from one spoke to the next, then back along the inner edge.
 fn relief(center: Point, inner: f64, outer: f64, width: f64) -> Vec<Contour> {
+    if outer <= inner {
+        // No ring of air, and at size 0 no angle to measure the spokes by.
+        return Vec::new();
+    }
     let half_angle = |r: f64| ((width / 2.0) / r).clamp(-1.0, 1.0).asin().to_degrees();
     let (inner_half, outer_half) = (half_angle(inner), half_angle(outer));
     let mut pieces = Vec::new();
@@ -1339,6 +1343,13 @@ mod tests {
         let many = with(MAX_RULE_FIELDS).repeat(MAX_ALL_RULE_FIELDS / MAX_RULE_FIELDS + 1);
         let error = rule_records(&many).unwrap_err();
         assert!(error.contains("the rules have more than"), "{error}");
+    }
+
+    #[test]
+    fn a_relief_of_no_size_cuts_nothing() {
+        assert!(relief(p(0.0, 0.0), 0.0, 0.0, 0.0).is_empty());
+        assert!(relief(p(0.0, 0.0), 0.5, 0.5, 0.2).is_empty());
+        assert_eq!(relief(p(0.0, 0.0), 0.5, 0.8, 0.2).len(), 4);
     }
 
     #[test]
