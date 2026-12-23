@@ -562,12 +562,12 @@ impl<'a> Copper<'a> {
                 ..
             } => {
                 let node = self.node();
-                let line = Segment::Line {
+                let line = [Segment::Line {
                     from: *from,
                     to: *to,
-                };
+                }];
                 for target in self.targets(*layer) {
-                    let shape = self.stroke(&[line], *width)?;
+                    let shape = self.stroke(&line, *width)?;
                     self.add(target, node, net, shape, (false, true))?;
                 }
             }
@@ -581,15 +581,15 @@ impl<'a> Copper<'a> {
                 ..
             } => {
                 let node = self.node();
-                let arc = Segment::Arc {
+                let arc = [Segment::Arc {
                     center: *center,
                     radius: *radius,
                     start_deg: *start_deg,
                     end_deg: *end_deg,
                     clockwise: false,
-                };
+                }];
                 for target in self.targets(*layer) {
-                    let shape = self.stroke(&[arc], *width)?;
+                    let shape = self.stroke(&arc, *width)?;
                     self.add(target, node, net, shape, (false, true))?;
                 }
             }
