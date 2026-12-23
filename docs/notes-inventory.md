@@ -403,6 +403,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/text_vars.rs:289` | and {more} more text variable name(s) that nothing defines were drawn as written, too |
 | `crates/kicad-pcb/src/text_vars.rs:294` | {n} text(s) use the text variable ${{{name}}}, whose value leads back to itself;  drawn as written |
 | `crates/kicad-pcb/src/text_vars.rs:300` | {} text(s) hold text variables nested more than {MAX_DEPTH} deep; drawn as written |
+| `crates/kicad-pcb/src/text_vars.rs` | {} text(s) hold text variables that take too many steps to fill in; drawn as  written |
 | `crates/kicad-pcb/src/text_vars.rs:306` | {} text(s) would grow past {MAX_LEN} bytes with their text variables filled in;  drawn as written |
 | `crates/gerber/src/component.rs:201` | designator(s) given to more than one part, all placed; their pads cannot be told  apart, so they get no standard body: {} |
 | `crates/gerber/src/component.rs:211` | part(s) without a .CRot, placed at 0 degrees: {} |

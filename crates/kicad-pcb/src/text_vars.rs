@@ -11,7 +11,8 @@
 //! - A name that names nothing stays as typed (`${NOSUCHVAR}`).
 //! - A value can itself hold variables (`BOARD_ID = ${PCB_NUMBER}-${REVISION}`); they are filled
 //!   in too, at most [`MAX_DEPTH`] deep, and a text never grows past [`MAX_LEN`] bytes. A name
-//!   whose value leads back to itself is a cycle. In those three cases the text stays as stored.
+//!   whose value leads back to itself is a cycle. In those three cases the text stays as stored,
+//!   and so does one that takes more than [`TEXT_WORK`] steps to fill in.
 //!
 //! Where a name is looked up, first match wins:
 //! 1. in a footprint's own texts and fields: `REFERENCE`, `VALUE` and the footprint's fields by
@@ -26,7 +27,7 @@
 //!
 //! The order between 4 to 7 when two of them share a name was not seen in KiCad; it is ours.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{Note, Severity};
 
@@ -35,6 +36,13 @@ pub const MAX_DEPTH: usize = 8;
 
 /// The longest a text may grow with its variables filled in, in bytes.
 pub const MAX_LEN: usize = 4096;
+
+/// The most steps one text may take. A value that holds a name many times can be looked up billions
+/// of times without the text growing, so the length alone is no bound.
+const TEXT_WORK: usize = 100_000;
+
+/// The most steps all texts of a board may take.
+const BOARD_WORK: usize = 100_000_000;
 
 /// The most unknown names given a note of their own; the rest are counted in one note.
 const MAX_NAMES: usize = 20;
@@ -85,11 +93,19 @@ enum Trouble {
     Cycle(String),
     Deep,
     Long,
+    Work,
 }
 
 /// Fills in the variables of texts, counting what it could not fill in for the notes.
 pub(crate) struct Resolver<'a> {
     scope: &'a Scope<'a>,
+    /// The first footprint of each reference.
+    references: HashMap<&'a str, usize>,
+    /// The first value of each name in the title block, the project, and the board's properties.
+    tables: [HashMap<&'a str, &'a str>; 3],
+    /// What is left of [`BOARD_WORK`], and of [`TEXT_WORK`] for the text being filled in.
+    left: usize,
+    text_left: usize,
     filled: usize,
     /// Name -> how many texts use it without it naming anything.
     unknown: BTreeMap<String, usize>,
@@ -97,17 +113,66 @@ pub(crate) struct Resolver<'a> {
     cycles: BTreeMap<String, usize>,
     deep: usize,
     long: usize,
+    /// Texts that take too many steps.
+    busy: usize,
 }
 
 impl<'a> Resolver<'a> {
     pub fn new(scope: &'a Scope<'a>) -> Self {
+        let mut references = HashMap::new();
+        for (i, footprint) in scope.footprints.iter().enumerate() {
+            references.entry(footprint.reference.as_str()).or_insert(i);
+        }
+        let table = |list: &'a [(String, String)]| {
+            let mut found = HashMap::new();
+            for (name, value) in list {
+                found.entry(name.as_str()).or_insert(value.as_str());
+            }
+            found
+        };
         Resolver {
             scope,
+            references,
+            tables: [
+                table(&scope.title_block),
+                table(&scope.variables.project),
+                table(&scope.properties),
+            ],
+            left: BOARD_WORK,
+            text_left: 0,
             filled: 0,
             unknown: BTreeMap::new(),
             cycles: BTreeMap::new(),
             deep: 0,
             long: 0,
+            busy: 0,
+        }
+    }
+
+    /// The steps of looking up `name`: its length, and the footprint fields it is compared with.
+    fn steps(&self, name: &str, owner: Option<usize>) -> usize {
+        let named = name
+            .split_once(':')
+            .and_then(|(reference, _)| self.references.get(reference).copied());
+        [owner, named]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| self.scope.footprints.get(i))
+            .fold(name.len().saturating_add(1), |steps, f| {
+                steps.saturating_add(f.fields.len())
+            })
+    }
+
+    fn spend(&mut self, steps: usize) -> Result<(), Trouble> {
+        match (
+            self.left.checked_sub(steps),
+            self.text_left.checked_sub(steps),
+        ) {
+            (Some(left), Some(text_left)) => {
+                (self.left, self.text_left) = (left, text_left);
+                Ok(())
+            }
+            _ => Err(Trouble::Work),
         }
     }
 
@@ -120,6 +185,7 @@ impl<'a> Resolver<'a> {
         let mut out = String::new();
         let mut unknown = BTreeSet::new();
         let mut stack = Vec::new();
+        self.text_left = TEXT_WORK;
         match self.expand(raw, owner, layer, 0, &mut stack, &mut unknown, &mut out) {
             Ok(()) => {
                 for name in unknown {
@@ -142,12 +208,16 @@ impl<'a> Resolver<'a> {
                 self.long += 1;
                 raw.to_string()
             }
+            Err(Trouble::Work) => {
+                self.busy += 1;
+                raw.to_string()
+            }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn expand(
-        &self,
+        &mut self,
         text: &str,
         owner: Option<usize>,
         layer: &str,
@@ -168,8 +238,10 @@ impl<'a> Resolver<'a> {
                 ),
                 None => (after, false, ""),
             };
+            self.spend(self.steps(name, owner))?;
             match self.lookup(name, owner, layer) {
                 Some((value, scope_owner)) => {
+                    self.spend(value.len())?;
                     let key = (name.to_string(), owner);
                     if stack.contains(&key) {
                         return Err(Trouble::Cycle(name.to_string()));
@@ -207,11 +279,14 @@ impl<'a> Resolver<'a> {
     /// The value `name` has for a text in `owner` on `layer`, and the footprint its own variables
     /// are looked up in.
     fn lookup<'s>(
-        &'s self,
+        &self,
         name: &str,
         owner: Option<usize>,
         layer: &'s str,
-    ) -> Option<(&'s str, Option<usize>)> {
+    ) -> Option<(&'s str, Option<usize>)>
+    where
+        'a: 's,
+    {
         let s = self.scope;
         if let Some(v) = owner
             .and_then(|i| s.footprints.get(i))
@@ -223,19 +298,16 @@ impl<'a> Resolver<'a> {
             return Some((layer, owner));
         }
         if let Some((reference, field)) = name.split_once(':') {
-            let i = s.footprints.iter().position(|f| f.reference == reference)?;
+            let &i = self.references.get(reference)?;
             return s
                 .footprints
                 .get(i)
                 .and_then(|f| f.get(field))
                 .map(|v| (v, Some(i)));
         }
-        let find = |list: &'s [(String, String)]| {
-            list.iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, v)| (v.as_str(), owner))
-        };
-        if let Some(found) = find(&s.title_block) {
+        let [title_block, project, properties] = &self.tables;
+        let find = |table: &HashMap<&'a str, &'a str>| table.get(name).map(|&v| (v, owner));
+        if let Some(found) = find(title_block) {
             return Some(found);
         }
         if let Some(file) = &s.variables.file_name {
@@ -250,7 +322,7 @@ impl<'a> Resolver<'a> {
                 _ => {}
             }
         }
-        find(&s.variables.project).or_else(|| find(&s.properties))
+        find(project).or_else(|| find(properties))
     }
 
     /// The notes on what was filled in and what was not.
@@ -306,6 +378,13 @@ impl<'a> Resolver<'a> {
                 "{} text(s) would grow past {MAX_LEN} bytes with their text variables filled in; \
                  drawn as written",
                 self.long
+            )));
+        }
+        if self.busy > 0 {
+            notes.push(warn(format!(
+                "{} text(s) hold text variables that take too many steps to fill in; drawn as \
+                 written",
+                self.busy
             )));
         }
         notes
@@ -391,6 +470,31 @@ mod tests {
             .iter()
             .filter(|n| !n.message.contains("show their values"))
             .all(|n| n.severity == Severity::Warning));
+    }
+
+    /// Forty uses of the next name in each of six values are 40^6 lookups of an empty text, which
+    /// never grows.
+    #[test]
+    fn a_text_that_never_grows_stops_at_the_step_limit() {
+        let mut project = Variables::default();
+        for i in 0..6 {
+            let value = format!("${{V{}}}", i + 1).repeat(40);
+            project.project.push((format!("V{i}"), value));
+        }
+        project.project.push(("V6".into(), String::new()));
+        let fps = [];
+        let scope = scope_with(&project, &fps);
+        let mut r = Resolver::new(&scope);
+        assert_eq!(r.resolve("${V0}", None, "F.Cu"), "${V0}");
+        assert!(r.left >= BOARD_WORK - TEXT_WORK);
+        // The next text has steps of its own, and one that ends is filled in.
+        assert_eq!(r.resolve("[${V4}]", None, "F.Cu"), "[]");
+        r.left = 10;
+        assert_eq!(r.resolve("[${V4}]", None, "F.Cu"), "[${V4}]");
+        let notes = r.notes();
+        assert!(notes.iter().any(|n| n
+            .message
+            .starts_with("2 text(s) hold text variables that take too many")));
     }
 
     #[test]
