@@ -101,3 +101,34 @@ fn a_negative_mask_setting_stays_and_the_smallest_web_is_named() {
     assert_eq!(read.board.solder_mask_expansion, Some(-0.05));
     assert!(noted(&read, "solder_mask_min_width"));
 }
+
+#[test]
+fn smaller_settings_that_are_not_kept_are_named() {
+    let read = read(
+        r#"(title_block (title "T") (rev "B") (date "2026-01-01") (company "C") (comment 1 "c"))
+        (footprint "x:y" (layer "F.Cu") (at 20 20)
+            (pad "1" connect rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask"))
+            (pad "2" smd rect (at 3 0) (size 1 1) (property pad_prop_castellated)
+                (layers "F.Cu" "F.Mask")))
+        (via (at 10 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu")
+            (backdrill (size 0.5) (layers "F.Cu" "B.Cu"))
+            (front_post_machining counterbore (size 1) (depth 0.2)))"#,
+    );
+    for words in [
+        "title block revision",
+        "title block date",
+        "title block company",
+        "title block comment",
+        "type `connect`",
+        "pad mark(s)",
+        "`backdrill`",
+        "`front_post_machining`",
+    ] {
+        assert!(noted(&read, words), "{words}: {:?}", read.notes);
+    }
+    let source = br#"(kicad_pcb (version 20260206)
+        (layers (0 "F.Cu" power) (2 "B.Cu" mixed) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")))"#;
+    let typed = kicad_pcb::KiCad.read(source).unwrap();
+    assert!(noted(&typed, "another type than signal"));
+}

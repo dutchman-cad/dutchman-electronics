@@ -2076,6 +2076,7 @@ impl Reader {
                 .add(Severity::Dropped, "via(s) with unreadable numbers");
             return;
         };
+        self.lost_machining(n);
         // A blind, buried, or micro via joins only the layers it names; any other via runs
         // through the whole board whatever it lists.
         let layers = layer_list::via_span(n, &self.layers);
@@ -2202,6 +2203,20 @@ impl Reader {
             .collect();
         rings.sort_by_key(|(layer, _)| *layer);
         rings
+    }
+
+    /// The second drilling that a via or a drilled pad states, which the board has no place for.
+    fn lost_machining(&mut self, n: &Node) {
+        for name in ["backdrill", "front_post_machining", "back_post_machining"] {
+            if n.child(name).is_some() {
+                self.tally.add(
+                    Severity::Dropped,
+                    format!(
+                        "hole(s) with a `{name}` setting (omitted: the hole is read without it)"
+                    ),
+                );
+            }
+        }
     }
 
     /// A rule area: its outline, its layers, and its five settings, as the file says.
@@ -3197,6 +3212,22 @@ impl Reader {
             );
             return;
         }
+        if kind == "connect" {
+            self.tally.add(
+                Severity::Dropped,
+                "edge connector pad(s) (type `connect`) read as surface pads (their type is omitted)",
+            );
+        }
+        if pad
+            .children("property")
+            .any(|p| p.args().iter().any(|a| a.text().is_some()))
+        {
+            self.tally.add(
+                Severity::Dropped,
+                "pad mark(s) for fabrication, such as castellated or fiducial (omitted)",
+            );
+        }
+        self.lost_machining(pad);
         let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
         let center = f.point(ax, ay);
         let (shape, polygon) = self.pad_outline(pad, shape_name, sx, sy);
@@ -4191,6 +4222,41 @@ pub(crate) fn read(
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
+    if let Some(block) = root.child("title_block") {
+        for (name, what) in [
+            ("rev", "revision"),
+            ("date", "date"),
+            ("company", "company"),
+            ("comment", "comment"),
+        ] {
+            // A comment has its number first.
+            let at = usize::from(name == "comment");
+            for field in block.children(name) {
+                if field.str_at(at).is_some_and(|v| !v.is_empty()) {
+                    tally.add(
+                        Severity::Dropped,
+                        format!("title block {what} field(s) (omitted)"),
+                    );
+                }
+            }
+        }
+    }
+    let table = root.child("layers").map(Node::args).unwrap_or(&[]);
+    for entry in table {
+        let Node::List(items) = entry else { continue };
+        let (Some(name), Some(kind)) = (
+            items.get(1).and_then(Node::text),
+            items.get(2).and_then(Node::text),
+        ) else {
+            continue;
+        };
+        if name.ends_with(".Cu") && matches!(kind, "power" | "mixed" | "jumper") {
+            tally.field(
+                "copper layer(s) of another type than signal (the type is omitted)",
+                format!("{name} {kind}"),
+            );
+        }
+    }
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
     let mut mapping_notes = Vec::new();

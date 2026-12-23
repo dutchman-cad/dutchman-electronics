@@ -152,7 +152,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `generator_version` | Skipped | `read`: writer metadata. |
 | `general` | Read in part | `read_stack`: `thickness`. We do not use `legacy_teardrops`. |
 | `paper` | Skipped | `read`: page size. |
-| `title_block` | Read | `read` (title) and `title_block_variables` (text variables). |
+| `title_block` | Read in part | `read` (title) and `title_block_variables` (text variables). Revision, date, company, and comments are kept only where a text names them, and a note counts them. |
 | `layers` | Read | `read_layers`, `shown_layer_names`, and `layer_list.rs`. |
 | `setup` | Read in part | `read_stack`, `stackup.rs`, `appearance.rs`, `read` (`pad_to_mask_clearance`), and `tenting_sides`. Stack-up fields we do not use are noted. We skip plot settings, `zone_defaults`, via protection settings, and `allow_soldermask_bridges_in_footprints` without a note. |
 | `net` | Read | `read` and `Reader::net_name`: names by number. |
