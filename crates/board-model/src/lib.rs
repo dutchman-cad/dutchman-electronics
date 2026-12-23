@@ -300,6 +300,10 @@ pub struct ColorWords {
     pub bottom_solder_mask: Option<String>,
     pub top_silkscreen: Option<String>,
     pub bottom_silkscreen: Option<String>,
+    /// For the words above, in their order: true when the file gives the word no color, so the
+    /// color beside it is only the reader's own picture of it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub names_only: [bool; 4],
 }
 
 impl ColorWords {
@@ -327,6 +331,10 @@ pub struct Appearance {
     /// The finish plated on the outer copper where the mask leaves it bare.
     pub top_finish: Option<SurfaceFinish>,
     pub bottom_finish: Option<SurfaceFinish>,
+    /// The name the file gives the top and the bottom finish; `None` where it names none and
+    /// the finish above is only the reader's own picture.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub finish_names: [Option<String>; 2],
     /// The solder mask's color where it lies over copper, when the file's own view draws it
     /// apart from the rest of the mask (tscircuit draws masked traces a lighter green).
     /// `None`: the mask's own color.
@@ -349,6 +357,11 @@ pub struct Appearance {
     /// reader's own default and not in the file. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub default_colors: bool,
+    /// True when the solder mask and silkscreen colors are settings of the design program's 3D
+    /// view, so nothing in the file says that a board is ordered in them. It is not written to
+    /// JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub view_colors: bool,
 }
 
 /// A line pattern that is not solid. The lengths of its dashes and gaps are the drawing

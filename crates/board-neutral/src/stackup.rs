@@ -135,106 +135,163 @@ fn silkscreen_materials(board: &b::Board, out: &mut n::Board, doc: &mut n::Docum
 pub(crate) fn colors(board: &b::Board, out: &mut n::Board) -> Vec<String> {
     let look = &board.appearance;
     let words = &look.color_words;
-    let mut lost = Vec::new();
-    for (mask, side, name, word, color) in [
+    let [top_mask_name, bottom_mask_name, top_silk_name, bottom_silk_name] = words.names_only;
+    for (mask, side, word, name_only, color) in [
         (
             true,
             n::Side::Top,
-            "top solder mask",
             &words.top_solder_mask,
+            top_mask_name,
             look.top_solder_mask,
         ),
         (
             true,
             n::Side::Bottom,
-            "bottom solder mask",
             &words.bottom_solder_mask,
+            bottom_mask_name,
             look.bottom_solder_mask,
         ),
         (
             false,
             n::Side::Top,
-            "top silkscreen",
             &words.top_silkscreen,
+            top_silk_name,
             look.top_silkscreen,
         ),
         (
             false,
             n::Side::Bottom,
-            "bottom silkscreen",
             &words.bottom_silkscreen,
+            bottom_silk_name,
             look.bottom_silkscreen,
         ),
     ] {
-        match word {
-            Some(word) => {
-                let colors = if mask {
-                    &mut out.appearance.solder_mask
-                } else {
-                    &mut out.appearance.silkscreen
-                };
-                colors.insert(side, stated(word, color));
-            }
+        let found = match word {
+            Some(word) => Some(stated(word, color.filter(|_| !name_only))),
             // A color without a word may be the reader's own default, which the file lacks.
-            None if color.is_some() && !look.default_colors => {
-                lost.push(format!("the color of the {name}"));
-            }
-            None => {}
-        }
-    }
-    // The finish stands in the stack.
-    for finish in [&look.top_finish, &look.bottom_finish] {
-        let Some(finish) = finish else {
-            continue;
+            None => color.filter(|_| !look.default_colors).map(|c| n::Color {
+                source: None,
+                rgba: Some(channels(c)),
+            }),
         };
-        let kept = finish.color.is_none()
-            && finish.thickness.is_none()
-            && out.stackup.as_ref().is_some_and(|stack| {
-                stack
-                    .strata
-                    .iter()
-                    .any(|s| s.finish.as_ref() == Some(&finish.material))
-            });
-        // "None" is the word for bare copper, which a file without a finish also shows.
-        if kept || finish.material == "None" {
-            continue;
-        }
-        let named = match finish.material.as_str() {
-            "" => "the look of the copper finish".to_string(),
-            material => format!("the copper finish {material:?}"),
+        let colors = if mask {
+            &mut out.appearance.solder_mask
+        } else {
+            &mut out.appearance.silkscreen
         };
-        if !lost.contains(&named) {
-            lost.push(named);
+        if let Some(found) = found {
+            colors.insert(side, found);
         }
     }
-    if [
-        look.top_mask_over_copper,
-        look.bottom_mask_over_copper,
-        look.top_mask_over_pour,
-        look.bottom_mask_over_pour,
-    ]
-    .iter()
-    .any(Option::is_some)
-    {
-        lost.push("the color of the solder mask over copper".to_string());
-    }
-    if look.board_edge.is_some() {
-        lost.push("the color of the board edge".to_string());
+    let mut lost = Vec::new();
+    finishes(look, out, &mut lost);
+    // A reader with its own default colors derives these from its view too.
+    if !look.default_colors {
+        if [
+            look.top_mask_over_copper,
+            look.bottom_mask_over_copper,
+            look.top_mask_over_pour,
+            look.bottom_mask_over_pour,
+        ]
+        .iter()
+        .any(Option::is_some)
+        {
+            lost.push("the color of the solder mask over copper".to_string());
+        }
+        if look.board_edge.is_some() {
+            lost.push("the color of the board edge".to_string());
+        }
     }
     lost
+}
+
+/// Puts the name of each finish on its outer copper sheet, and the color of the two, when they
+/// agree, into the look. Adds to `lost` what has no place.
+fn finishes(look: &b::Appearance, out: &mut n::Board, lost: &mut Vec<String>) {
+    let layers = &out.layers;
+    let copper = |s: &n::Stratum| {
+        s.layer
+            .as_ref()
+            .and_then(|id| layers.get(id))
+            .is_some_and(|l| l.kind == n::LayerKind::Copper)
+    };
+    let ends = out.stackup.as_ref().map_or([None, None], |stack| {
+        [
+            stack.strata.iter().position(copper),
+            stack.strata.iter().rposition(copper),
+        ]
+    });
+    let [top_name, bottom_name] = &look.finish_names;
+    let mut thick = false;
+    for (name, finish, at) in [
+        (top_name, &look.top_finish, ends[0]),
+        (bottom_name, &look.bottom_finish, ends[1]),
+    ] {
+        thick |= finish.as_ref().is_some_and(|f| f.thickness.is_some());
+        let Some(name) = name.as_ref().filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let sheet = match (at, out.stackup.as_mut()) {
+            (Some(i), Some(stack)) => stack.strata.get_mut(i),
+            _ => None,
+        };
+        match sheet {
+            Some(sheet) if sheet.finish.as_ref().is_none_or(|f| f == name) => {
+                sheet.finish = Some(name.clone());
+            }
+            // "None" is the word for bare copper, which a file without a finish also shows.
+            _ if name == "None" => {}
+            _ => {
+                let named = format!("the copper finish {name:?}");
+                if !lost.contains(&named) {
+                    lost.push(named);
+                }
+            }
+        }
+    }
+    let color = |f: &Option<b::SurfaceFinish>| f.as_ref().and_then(|f| f.color);
+    let (top, bottom) = (color(&look.top_finish), color(&look.bottom_finish));
+    if top.is_some() && top == bottom {
+        out.appearance.surface_finish = top.map(|c| n::Color {
+            source: None,
+            rgba: Some(channels(c)),
+        });
+    } else if top.is_some() || bottom.is_some() {
+        lost.push("the two colors of the copper finish".to_string());
+    }
+    if thick {
+        lost.push("the thickness of the copper finish".to_string());
+    }
+}
+
+fn channels(c: b::Color) -> [f64; 4] {
+    [
+        f64::from(c.r) / 255.0,
+        f64::from(c.g) / 255.0,
+        f64::from(c.b) / 255.0,
+        c.opacity.unwrap_or(1.0).clamp(0.0, 1.0),
+    ]
+}
+
+/// The numbers of a `#RRGGBB` or `#RRGGBBAA` word, which are the color it states.
+fn hex(word: &str) -> Option<[f64; 4]> {
+    let digits = word.strip_prefix('#')?;
+    if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [1.0; 4];
+    for (i, channel) in out.iter_mut().enumerate().take(digits.len() / 2) {
+        let start = i.saturating_mul(2);
+        let pair = digits.get(start..start.saturating_add(2))?;
+        *channel = f64::from(u8::from_str_radix(pair, 16).ok()?) / 255.0;
+    }
+    Some(out)
 }
 
 fn stated(word: &str, color: Option<b::Color>) -> n::Color {
     n::Color {
         source: Some(word.to_string()),
-        rgba: color.map(|c| {
-            [
-                f64::from(c.r) / 255.0,
-                f64::from(c.g) / 255.0,
-                f64::from(c.b) / 255.0,
-                c.opacity.unwrap_or(1.0),
-            ]
-        }),
+        rgba: hex(word).or_else(|| color.map(channels)),
     }
 }
 

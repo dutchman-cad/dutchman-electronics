@@ -1653,6 +1653,17 @@ fn build(
             ),
         );
     }
+    if board.appearance.view_colors {
+        let mut note = Note::new(
+            "target.setting_derived",
+            Stage::Encode,
+            "The colors of the solder mask and silkscreen come from the design program's 3D view. \
+             The original does not say that the board is ordered in them, and a board house may \
+             read them from the new file: check them before you order.",
+        );
+        note.severity = dutchman_board_core::Severity::Info;
+        doc.notes.push(note.with_path("/appearance"));
+    }
     if !options.make_bodies && !board.free_models.is_empty() {
         dropped(
             &mut doc,

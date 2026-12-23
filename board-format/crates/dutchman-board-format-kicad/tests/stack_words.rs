@@ -101,16 +101,26 @@ fn a_color_that_no_word_gives_is_noted() {
             "surface_finish":{"source":"ENIG"},
             "board_edge":{"source":"FR4"}});
     });
-    assert!(!text.contains("(color "));
+    // A color that no word gives is written by its numbers.
+    assert!(text.contains("(color \"#006600FF\")"), "{text}");
+    assert!(text.contains("(color \"#FF0000FF\")"), "{text}");
     assert_eq!(
         paths(&notes),
         [
             "/boards/b/appearance/board_edge",
-            "/boards/b/appearance/solder_mask/bottom",
-            "/boards/b/appearance/solder_mask/top",
+            "/boards/b/appearance/solder_mask/top/source",
             "/boards/b/appearance/surface_finish"
         ]
     );
+}
+
+#[test]
+fn a_name_without_numbers_is_written_as_kicad_spells_it() {
+    let (text, notes) = written(|board| {
+        board["appearance"] = json!({"solder_mask":{"top":{"source":"red"}}});
+    });
+    assert!(text.contains("(color \"Red\")"), "{text}");
+    assert!(notes.is_empty(), "{notes:?}");
 }
 
 #[test]

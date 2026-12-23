@@ -158,7 +158,8 @@ board-named mask (`solder_mask_color`) is read as the view reads it: its own nam
 `blue`, `purple`, `black`, `white`, `yellow`, `gray`), `#rgb`, `#rrggbb` or `rgb(...)`. Over copper such a mask is
 mixed 0.32 toward white, or 0.28 toward black on a light mask (luminance 0.6 or more), the board edge 0.24 (light:
 0.14) toward black, and the silkscreen defaults to white, or near-black `#111827` on a light mask. A flex board with
-no mask color is amber `#cc9c33`. Copper pours may be rectangles, polygons, or boundary representations (an outer ring
+no mask color is amber `#cc9c33`. Only a color that the board names goes on to another format as
+the board's own. Copper pours may be rectangles, polygons, or boundary representations (an outer ring
 and inner rings, edges bulging into arcs); a pour not covered with mask is bare copper.
 
 The mask is opened as the view opens it. An uncovered pad, plated hole, or via is opened by itself (no fab margin). A

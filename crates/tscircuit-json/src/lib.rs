@@ -1466,11 +1466,13 @@ properties,
                         thickness: None,
                     };
                     Appearance {
-                        color_words: Default::default(),
+                        // Only what the board names is its own; the rest is the view's.
+                        color_words: color_words(board),
                         top_solder_mask: Some(mask),
                         bottom_solder_mask: Some(mask),
                         top_silkscreen: Some(silk),
                         bottom_silkscreen: Some(silk),
+                        finish_names: Default::default(),
                         top_finish: Some(finish.clone()),
                         bottom_finish: Some(finish),
                         top_mask_over_copper: Some(over_copper),
@@ -1479,7 +1481,8 @@ properties,
                         bottom_mask_over_pour: Some(over_pour),
                         board_edge: look.edge,
                         line_styles: Default::default(),
-                        default_colors: false,
+                        default_colors: true,
+                        view_colors: false,
                     }
                 },
                 // tscircuit's view opens the mask exactly over an uncovered pad or via.
@@ -2661,6 +2664,36 @@ struct ViewLook {
     silkscreen: board_model::Color,
     /// The board's edge; `None` for the view's default green edge.
     edge: Option<board_model::Color>,
+}
+
+/// The words the board itself gives its solder mask and silkscreen, one for both sides. A hex or
+/// `rgb(...)` word states its color; a name is colored by the view.
+fn color_words(board: &Value) -> board_model::ColorWords {
+    let given = |key: &str| {
+        text(board, key)
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("not_specified"))
+    };
+    let mask = given("solder_mask_color").or_else(|| given("soldermask_color"));
+    let silk = given("silkscreen_color");
+    let name_only = |word: Option<&str>| {
+        word.is_some_and(|w| {
+            let w = w.to_ascii_lowercase();
+            !((w.starts_with('#') || w.starts_with("rgb")) && view_color(&w).is_some())
+        })
+    };
+    board_model::ColorWords {
+        top_solder_mask: mask.map(str::to_string),
+        bottom_solder_mask: mask.map(str::to_string),
+        top_silkscreen: silk.map(str::to_string),
+        bottom_silkscreen: silk.map(str::to_string),
+        names_only: [
+            name_only(mask),
+            name_only(mask),
+            name_only(silk),
+            name_only(silk),
+        ],
+    }
 }
 
 /// The view's colors for the board's `solder_mask_color` (or `soldermask_color`),

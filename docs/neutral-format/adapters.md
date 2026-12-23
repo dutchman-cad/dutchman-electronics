@@ -382,6 +382,16 @@ is the `material` attribute of its layer. The stack itself keeps what it asks of
 `dielectric_constraints` as `impedance_controlled`, `edge_connector` as `edge_connector` and
 `bevelled_edge_connector`, and `castellated_pads` and `edge_plating` under their own names.
 
+The neutral document's `appearance` holds only colors that the source file states. A solder mask
+or silkscreen color that a file gives by numbers is `rgba` alone (Altium's are those of its 3D
+view, saved with the board). A color that a file gives by a word keeps the word as `source`; a
+`#RRGGBB` word also gives `rgba` its own numbers, and a Gerber job file's or tscircuit board's
+color name gives no `rgba`, because the file gives the name no value. The default colors of our
+KiCad and tscircuit readers, which the file lacks, are left out. The name of a copper finish
+(Altium, a Gerber job file, KiCad) is the `finish` of the outer copper sheet, and a color that
+both finishes share is `appearance.surface_finish`; a finish thickness is not carried. Circuit
+JSON has one solder mask color and one silkscreen color (the top's) and no copper finish.
+
 A KiCad board without a stack-up states no thickness for any sheet. Its copper layers stand in the
 stack in order with no thickness, and nothing about the stack is noted: the reader's default
 planes serve drawing only.
