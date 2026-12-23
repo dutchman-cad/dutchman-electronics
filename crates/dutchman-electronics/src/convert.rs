@@ -1138,15 +1138,25 @@ impl<'a> Finder<'a> {
         Some(shortened(&name.unwrap_or_default(), MOST_NAME))
     }
 
-    /// Splits `ID/field` where the ID may itself hold slashes, as KiCad's net names do.
-    fn split<'p>(&self, family: &str, tail: &'p str) -> (&'p str, &'p str) {
-        if self.name(family, tail).is_some() {
-            return (tail, "");
+    /// Splits `ID/field` where the ID may itself hold slashes, as KiCad's net names do: as
+    /// they are, or as a JSON pointer spells them (`~1`, and `~0` for `~`).
+    fn split<'p>(&self, family: &str, tail: &'p str) -> (String, &'p str) {
+        let known = |id: &str| {
+            let spelled = id.replace("~1", "/").replace("~0", "~");
+            [id.to_string(), spelled]
+                .into_iter()
+                .find(|id| self.name(family, id).is_some())
+        };
+        if let Some(id) = known(tail) {
+            return (id, "");
         }
         tail.rmatch_indices('/')
             .filter_map(|(at, _)| Some((tail.get(..at)?, tail.get(at.saturating_add(1)..)?)))
-            .find(|(id, _)| self.name(family, id).is_some())
-            .unwrap_or_else(|| tail.split_once('/').unwrap_or((tail, "")))
+            .find_map(|(id, field)| Some((known(id)?, field)))
+            .unwrap_or_else(|| {
+                let (id, field) = tail.split_once('/').unwrap_or((tail, ""));
+                (id.to_string(), field)
+            })
     }
 
     fn pad(&self, id: &str, field: &str) -> Found {
@@ -1216,7 +1226,7 @@ impl<'a> Finder<'a> {
                 let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
                 self.pad(pad, field)
             }
-            None => self.thing(family, id, field),
+            None => self.thing(family, &id, field),
         }
     }
 
@@ -1556,6 +1566,30 @@ mod tests {
             &request(&["a", "--to", "kicad", "--out", "b"]),
         );
         assert!(said.contains("(renamed)"), "{said}");
+    }
+
+    #[test]
+    fn a_net_with_a_slash_in_its_name_is_named() {
+        let board = board_model::Board {
+            thickness: Some(1.6),
+            copper: vec![board_model::CopperItem::Track {
+                layer: 0,
+                from: board_model::Point { x: 0.0, y: 0.0 },
+                to: board_model::Point { x: 1.0, y: 0.0 },
+                width: 0.2,
+                net: Some("/IN".into()),
+            }],
+            ..Default::default()
+        };
+        let document = board_neutral::convert(&board, &[]).unwrap();
+        let note = Note::new("target.intent_flattened", Stage::Encode, "x")
+            .with_path("/boards/board/nets/net-~1IN/net_name");
+        let said = summary(
+            &document,
+            &[note],
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        assert!(said.contains("(renamed): /IN"), "{said}");
     }
 
     #[test]
