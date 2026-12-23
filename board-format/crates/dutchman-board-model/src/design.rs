@@ -305,7 +305,7 @@ pub const COMPONENT_CLASS: &str = "component_class";
 
 impl Group {
     /// The name of the component class this group is. `None` when it says anything else than
-    /// that: it has no name, another attribute, a lock, or a member that is no component. Such
+    /// that: it has no name, another attribute, a lock, no member, or one that is no component. Such
     /// a group is an ordinary one, so that a writer of classes drops nothing of it silently.
     pub fn component_class(&self) -> Option<&str> {
         let name = self.name.as_deref().filter(|name| !name.is_empty())?;
@@ -313,7 +313,7 @@ impl Group {
             && (self.attributes.get(GROUP_KIND_ATTRIBUTE))
                 .is_some_and(|kind| kind == COMPONENT_CLASS);
         let parts = (self.members.iter()).all(|member| member.kind == ObjectKind::Component);
-        (marked && parts && self.locked.is_none()).then_some(name)
+        (marked && parts && !self.members.is_empty() && self.locked.is_none()).then_some(name)
     }
 }
 

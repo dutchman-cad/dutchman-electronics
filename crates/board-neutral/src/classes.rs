@@ -90,7 +90,7 @@ pub(crate) fn part_classes(
                 id: format!("component-{part}"),
             })
             .collect();
-        if class.name.is_empty() || members.is_empty() {
+        if class.name.is_empty() {
             continue;
         }
         let kind = (

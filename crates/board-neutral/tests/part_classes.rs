@@ -116,6 +116,22 @@ fn a_group_that_says_more_is_not_taken_for_a_class() {
 }
 
 #[test]
+fn a_class_without_parts_is_not_lost_in_silence() {
+    let mut read = kicad_pcb::KiCad.read(KICAD).unwrap();
+    read.board.part_classes.push(board_model::PartClass {
+        name: "spare".into(),
+        parts: Default::default(),
+    });
+    let doc = board_neutral::convert_read(&read).unwrap();
+    let groups = &doc.boards["board"].groups;
+    assert!(groups.values().any(|g| g.name.as_deref() == Some("spare")));
+    // The footprints hold a class in KiCad, so one without parts has no place there.
+    let (again, notes) = write_and_read(&doc);
+    assert_eq!(again.part_classes.len(), 2);
+    assert_eq!(about_groups(&notes).len(), 1, "{notes:?}");
+}
+
+#[test]
 fn circuit_json_names_the_classes_it_leaves_out() {
     let doc = kicad_board();
     let circuit = dutchman_board_format_tscircuit::encode(&doc, &Budget::default(), false).unwrap();
