@@ -363,10 +363,7 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     let project = scratch.0.join("dense.kicad_pro");
     let notes = scratch.0.join("dense.kicad_pcb.notes.json");
     let model = the_model(&scratch.0.join("3dmodels"));
-    assert_eq!(
-        text(&done.stdout),
-        wrote(&[&out, &model, &project, &notes])
-    );
+    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project, &notes]));
 
     let written = json(&project);
     assert_eq!(written["meta"]["filename"], "dense.kicad_pro");

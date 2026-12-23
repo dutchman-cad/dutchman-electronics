@@ -216,6 +216,15 @@ fn join_rings(own: &[Ring], meter: &mut WorkMeter) -> Option<(Vec<Ring>, bool)> 
     Some((bridge(&pieces, &contours, false, meter)?, holed))
 }
 
+/// Whether two rings of straight edges share an area, and not only an edge or a point. `None`
+/// when there is too much to join.
+pub(super) fn overlap(a: &Ring, b: &Ring, meter: &mut WorkMeter) -> Option<bool> {
+    let apart = area(&a.corners) + area(&b.corners);
+    let (joined, _) = join_rings(&[a.clone(), b.clone()], meter)?;
+    let together: f64 = joined.iter().map(|r| area(&r.corners)).sum();
+    Some(apart - together > SAME_AREA)
+}
+
 /// The area of a ring of straight edges.
 fn area(ring: &[Corner]) -> f64 {
     signed_area(ring).abs()

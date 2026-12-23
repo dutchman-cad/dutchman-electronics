@@ -387,6 +387,22 @@ zones. We gave KiCad 10.0.9, run as a program, a hand-made board with three such
 one of them in the hole of another: it filled each within its outline, and its design check found
 no zones that intersect.
 
+#### Saved fills and a refill
+
+A refill in KiCad replaces the saved fill of a zone with one that follows the zone's settings. Where
+the document does not state one, KiCad uses its own (clearance 0.5 mm, minimum width 0.25 mm, and a
+thermal gap and spoke width of 0.5 mm), and on converted, openly licensed boards, filling again then
+opened connections that the saved copper made. So a zone with a current saved fill is written as a
+zone only when the document states its clearance, its minimum width, and its pad connection (solid,
+or thermal relief with a gap and a spoke width). Otherwise its saved fill is written as filled
+shapes on its net, which a refill does not change, and a `target.intent_flattened` note at the zone
+says so. What the user loses there is the zone: KiCad has no outline or settings to fill again or
+reshape, and the copper does not move away from a track or via that the user adds later. The design
+rule check reports such a place.
+
+A solid pad connection is written as `(connect_pads yes ...)`, as the CC0 board
+`copper-rule-zone-solid-d0` has it.
+
 A zone priority above 0 is written as `(priority N)`; no token means 0. We gave KiCad 10.0.9,
 run as a program, hand-made boards with saved fills and had it fill the zones again:
 
@@ -398,6 +414,21 @@ run as a program, hand-made boards with saved fills and had it fill the zones ag
 | Two zones side by side | none | each within 0.02 mm2 of its saved fill |
 | A small zone inside a large one of the same net | 0 (large), 1 (small) | the large one meets the small one with no gap, and no connection is missing |
 | The same, both filled whole | 0, 0 | both filled whole; the design check says the zones intersect |
+
+For two zones of one net, or of no net, we filled further hand-made boards again with KiCad 10.0.9:
+
+| Board | Priorities | Filled again |
+|---|---|---|
+| Two zones that overlap in part, or one inside the other | 0, 0 | the design check says the zones intersect |
+| The same | 0 and 1, either way round | the lower zone is cut where the higher one lies, with no gap: the joined area and the number of pieces are those of equal priorities |
+| Two zones that only share an edge or a corner | 0, 0 | the design check says the zones intersect |
+| Two zones 0.01 mm apart | 0, 0 | no finding |
+| Different clearances and minimum widths | 0 and 1, either way round | the joined area of equal priorities |
+| The lower zone sticks out 0.15 mm, less than its minimum width of 0.25 mm | 0 and 1 | the strip stays filled |
+
+A zone with no stated priority is written without a token. That is a loss only where its outline
+shares an area with another zone on its layer: one counted `target.feature_dropped` note for each
+such layer names these zones.
 
 These stay outside the envelope, each with a note:
 

@@ -10,6 +10,10 @@
 //!
 //! The overlap is sampled: copper outlines at steps of the edge margin, and a grid for copper that
 //! covers the overlap whole.
+//!
+//! Two pours of one net whose outlines touch or overlap need no evidence: KiCad refuses equal
+//! priorities there, and fills the same area whichever of the two is higher. The smaller outline
+//! goes above the larger one, and of two equal ones the later pour.
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, WorkMeter};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +30,8 @@ const MAX_EDGE_SAMPLES: u32 = 10_000;
 const MAX_CHORDS: u32 = 72;
 /// The most work we spend on the order of one board's pours. Pairs beyond it get no order.
 const MAX_STEPS: u64 = 20_000_000;
+/// Outlines of one net this close to each other count as touching, millimeters.
+const TOUCH: f64 = 0.001;
 
 type Xy = (f64, f64);
 
@@ -35,6 +41,10 @@ pub(crate) struct Order {
     /// The priority of each pour that is above or below another one, by pour index. Higher is
     /// filled first, and the lowest is 0.
     pub(crate) ranks: BTreeMap<usize, i32>,
+    /// The pours whose priority the saved copper shows.
+    pub(crate) derived: BTreeSet<usize>,
+    /// The other pours with a priority: theirs follows the size of the outlines of one net.
+    pub(crate) sized: BTreeSet<usize>,
     /// Pairs of overlapping pours whose order the saved copper does not show.
     pub(crate) unknown: usize,
     /// Whether the work limit stopped us before every pair was compared.
@@ -64,6 +74,14 @@ impl Bounds {
         let min = (self.min.0.max(other.min.0), self.min.1.max(other.min.1));
         let max = (self.max.0.min(other.max.0), self.max.1.min(other.max.1));
         (min.0 < max.0 && min.1 < max.1).then_some(Bounds { min, max })
+    }
+
+    /// Whether the two boxes overlap or lie within [`TOUCH`] of each other.
+    fn reaches(&self, other: &Bounds) -> bool {
+        self.min.0 <= other.max.0 + TOUCH
+            && other.min.0 <= self.max.0 + TOUCH
+            && self.min.1 <= other.max.1 + TOUCH
+            && other.min.1 <= self.max.1 + TOUCH
     }
 }
 
@@ -123,30 +141,101 @@ pub(crate) fn order(
     };
     let mut found = Order::default();
     let mut above = Vec::new();
-    match compare(board, pours, &mut steps, &mut above, &mut found.unknown) {
+    let mut same = Vec::new();
+    match compare(
+        board,
+        pours,
+        &mut steps,
+        &mut above,
+        &mut same,
+        &mut found.unknown,
+    ) {
         Ok(()) => {}
         Err(Stop::Limit) => found.stopped = true,
         Err(Stop::Budget(e)) => return Err(e),
     }
-    let (ranks, cyclic) = rank(&above);
+    // Pairs on a cycle give no order.
+    let (part, _) = components(&above);
+    let compared = above.len();
+    above.retain(|(higher, lower)| part.get(higher) != part.get(lower));
+    let cyclic = compared.saturating_sub(above.len());
+    found.derived = above.iter().flat_map(|&(h, l)| [h, l]).collect();
+    match add_sizes(&mut above, &same, &mut steps) {
+        Ok(()) => {}
+        Err(Stop::Limit) => found.stopped = true,
+        Err(Stop::Budget(e)) => return Err(e),
+    }
+    let (ranks, _) = rank(&above);
+    found.sized = ranks
+        .keys()
+        .filter(|&k| !found.derived.contains(k))
+        .copied()
+        .collect();
     found.ranks = ranks;
     found.unknown = found.unknown.saturating_add(cyclic);
     Ok(found)
 }
 
+/// Adds each pair of `same` to `above`, unless `above` already puts one of the two higher, so that
+/// no cycle arises.
+fn add_sizes(
+    above: &mut Vec<(usize, usize)>,
+    same: &[(usize, usize)],
+    steps: &mut Steps<'_>,
+) -> Result<(), Stop> {
+    let mut down = BTreeMap::<usize, Vec<usize>>::new();
+    for &(higher, lower) in above.iter() {
+        down.entry(higher).or_default().push(lower);
+    }
+    for &(higher, lower) in same {
+        if !leads(&down, higher, lower, steps)? && !leads(&down, lower, higher, steps)? {
+            down.entry(higher).or_default().push(lower);
+            above.push((higher, lower));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `from` is above `to`, directly or through others.
+fn leads(
+    down: &BTreeMap<usize, Vec<usize>>,
+    from: usize,
+    to: usize,
+    steps: &mut Steps<'_>,
+) -> Result<bool, Stop> {
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![from];
+    while let Some(node) = stack.pop() {
+        let next = down.get(&node).map_or(&[][..], Vec::as_slice);
+        steps.spend(next.len().saturating_add(1))?;
+        for &lower in next {
+            if lower == to {
+                return Ok(true);
+            }
+            if seen.insert(lower) {
+                stack.push(lower);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Compares every pair of pours that can overlap. Each `(a, b)` in `above` says that pour `a` was
-/// filled before pour `b`.
+/// filled before pour `b`. Each `(a, b)` in `same` is a pair of one net that touches or overlaps,
+/// where `a` should be the higher one.
 fn compare(
     board: &b::Board,
     pours: &[usize],
     steps: &mut Steps<'_>,
     above: &mut Vec<(usize, usize)>,
+    same: &mut Vec<(usize, usize)>,
     unknown: &mut usize,
 ) -> Result<(), Stop> {
     if pours.len() < 2 {
         return Ok(());
     }
     let mut boxes = Vec::with_capacity(pours.len());
+    let mut outlines = BTreeMap::new();
     for &k in pours {
         let Some(pour) = board.pours.get(k) else {
             continue;
@@ -155,23 +244,47 @@ fn compare(
         steps.spend(outline.len())?;
         if let Some(bounds) = Bounds::of(&outline) {
             boxes.push((bounds, k));
+            outlines.insert(k, outline);
         }
     }
     boxes.sort_by(|a, b| a.0.min.0.total_cmp(&b.0.min.0).then(a.1.cmp(&b.1)));
 
     // The pairs on a shared layer whose boxes overlap.
     let mut pairs = Vec::new();
+    let mut one_net = Vec::new();
     for (i, &(first, a)) in boxes.iter().enumerate() {
         for &(second, c) in boxes.iter().skip(i.saturating_add(1)) {
-            if second.min.0 >= first.max.0 {
+            if second.min.0 > first.max.0 + TOUCH {
                 break;
             }
             steps.spend(1)?;
-            let layers = board.pours.get(a).zip(board.pours.get(c));
-            let layer = layers.and_then(|(a, c)| a.layers.intersection(&c.layers).next().copied());
-            if let (Some(layer), Some(window)) = (layer, first.common(&second)) {
+            let Some((one, other)) = board.pours.get(a).zip(board.pours.get(c)) else {
+                continue;
+            };
+            let Some(&layer) = one.layers.intersection(&other.layers).next() else {
+                continue;
+            };
+            if one.net == other.net {
+                if first.reaches(&second) {
+                    one_net.push((a.min(c), a.max(c)));
+                }
+            } else if let Some(window) = first.common(&second) {
                 pairs.push((a.min(c), a.max(c), layer, window));
             }
+        }
+    }
+    one_net.sort_unstable();
+    for (a, c) in one_net {
+        let Some((first, second)) = outlines.get(&a).zip(outlines.get(&c)) else {
+            continue;
+        };
+        if meet(first, second, steps)? {
+            // `a` is the earlier pour: it goes above only when its outline is the smaller one.
+            same.push(if size(first) < size(second) {
+                (a, c)
+            } else {
+                (c, a)
+            });
         }
     }
     pairs.sort_by_key(|p| (p.0, p.1));
@@ -222,6 +335,50 @@ fn compare(
         }
     }
     Ok(())
+}
+
+/// The area inside a closed polygon.
+fn size(ring: &[Xy]) -> f64 {
+    let ends = ring.iter().skip(1).chain(ring.first());
+    let twice: f64 = ring
+        .iter()
+        .zip(ends)
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum();
+    twice.abs() / 2.0
+}
+
+/// Whether two closed polygons overlap, touch, or lie one inside the other.
+fn meet(a: &[Xy], b: &[Xy], steps: &mut Steps<'_>) -> Result<bool, Stop> {
+    let Some(bounds) = Bounds::of(b) else {
+        return Ok(false);
+    };
+    let ends = a.iter().skip(1).chain(a.first());
+    for (&from, &to) in a.iter().zip(ends) {
+        steps.spend(1)?;
+        if !Bounds::of(&[from, to]).is_some_and(|edge| edge.reaches(&bounds)) {
+            continue;
+        }
+        steps.spend(b.len())?;
+        let others = b.iter().skip(1).chain(b.first());
+        let met = b.iter().zip(others).any(|(&start, &end)| {
+            crosses(from, to, start, end)
+                || distance(from, start, end) <= TOUCH
+                || distance(start, from, to) <= TOUCH
+        });
+        if met {
+            return Ok(true);
+        }
+    }
+    steps.spend(a.len().saturating_add(b.len()))?;
+    let within = |ring: &[Xy], p: Option<&Xy>| p.is_some_and(|&p| inside(ring, p));
+    Ok(within(a, b.first()) || within(b, a.first()))
+}
+
+/// Whether the segments from `a` to `b` and from `c` to `d` cross at a point inside both.
+fn crosses(a: Xy, b: Xy, c: Xy, d: Xy) -> bool {
+    let side = |p: Xy, q: Xy, r: Xy| (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0);
+    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
 }
 
 /// What one pour has in the overlap.
@@ -679,6 +836,39 @@ fn clip(a: Xy, b: Xy, window: &Bounds) -> Option<(Xy, Xy)> {
 /// The ranks that the pairs `(higher, lower)` give, as low as they can be, and the number of
 /// pairs that lie on a cycle, which give no order.
 fn rank(above: &[(usize, usize)]) -> (BTreeMap<usize, i32>, usize) {
+    let (part, parts) = components(above);
+    let mut down = BTreeMap::<usize, Vec<usize>>::new();
+    for &(higher, lower) in above {
+        down.entry(higher).or_default().push(lower);
+    }
+
+    let cyclic = above
+        .iter()
+        .filter(|(h, l)| part.get(h) == part.get(l))
+        .count();
+    // The parts were found from the top down, so go through them from the bottom up.
+    let mut ranks = BTreeMap::<usize, i32>::new();
+    let mut ordered = BTreeSet::new();
+    for members in parts.iter().rev() {
+        for &node in members {
+            let mut own = 0_i32;
+            for &lower in down.get(&node).into_iter().flatten() {
+                if part.get(&node) != part.get(&lower) {
+                    ordered.extend([node, lower]);
+                    let under = ranks.get(&lower).copied().unwrap_or(0);
+                    own = own.max(under.saturating_add(1));
+                }
+            }
+            ranks.insert(node, own);
+        }
+    }
+    ranks.retain(|node, _| ordered.contains(node));
+    (ranks, cyclic)
+}
+
+/// The strongly connected parts of the graph of the pairs `(higher, lower)`: the part of each
+/// pour, and the members of each part, from the top down.
+fn components(above: &[(usize, usize)]) -> (BTreeMap<usize, usize>, Vec<Vec<usize>>) {
     let mut down = BTreeMap::<usize, Vec<usize>>::new();
     let mut up = BTreeMap::<usize, Vec<usize>>::new();
     let mut nodes = BTreeSet::new();
@@ -718,29 +908,7 @@ fn rank(above: &[(usize, usize)]) -> (BTreeMap<usize, i32>, usize) {
             parts.push(members);
         }
     }
-
-    let cyclic = above
-        .iter()
-        .filter(|(h, l)| part.get(h) == part.get(l))
-        .count();
-    // The parts were found from the top down, so go through them from the bottom up.
-    let mut ranks = BTreeMap::<usize, i32>::new();
-    let mut ordered = BTreeSet::new();
-    for members in parts.iter().rev() {
-        for &node in members {
-            let mut own = 0_i32;
-            for &lower in down.get(&node).into_iter().flatten() {
-                if part.get(&node) != part.get(&lower) {
-                    ordered.extend([node, lower]);
-                    let under = ranks.get(&lower).copied().unwrap_or(0);
-                    own = own.max(under.saturating_add(1));
-                }
-            }
-            ranks.insert(node, own);
-        }
-    }
-    ranks.retain(|node, _| ordered.contains(node));
-    (ranks, cyclic)
+    (part, parts)
 }
 
 #[cfg(test)]
