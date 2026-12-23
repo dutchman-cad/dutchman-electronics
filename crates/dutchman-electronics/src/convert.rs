@@ -1429,11 +1429,22 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             group.unnamed(note, note.count);
             continue;
         }
-        // A note that lists only the first of what it counts says how many more there are.
+        let places: Vec<_> = (note.field_paths.iter())
+            .map(|path| (path, finder.find(path)))
+            .collect();
+        // One path can stand for a whole list of things, each of which is counted below.
+        let listed = (places.iter())
+            .map(|(_, found)| found.things.len().max(1))
+            .fold(0usize, usize::saturating_add);
         let beyond = note
             .count
-            .saturating_sub(note.field_paths.len().try_into().unwrap_or(u64::MAX));
-        let mut unlisted = note.omitted_examples.max(beyond);
+            .saturating_sub(listed.try_into().unwrap_or(u64::MAX));
+        // A note that lists only the first of what it counts says how many more there are.
+        let mut unlisted = if listed > places.len() {
+            beyond
+        } else {
+            note.omitted_examples.max(beyond)
+        };
         // A layer the target's stack lacks is named once, for all the copper on it.
         let on_layer = match note.field_paths.as_slice() {
             [path] if lost && note.count > 1 && !path.contains("/padstack/") => {
@@ -1442,8 +1453,7 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             }
             _ => false,
         };
-        for path in &note.field_paths {
-            let mut found = finder.find(path);
+        for (path, mut found) in places {
             if on_layer {
                 found.kind = "objects on layers the target lacks".into();
                 found.whole = false;
@@ -1796,6 +1806,31 @@ mod tests {
             said.contains("   300  objects on layers the target lacks"),
             "{said}"
         );
+    }
+
+    /// One path to a list stands for all that is in it, and nothing is counted twice.
+    #[test]
+    fn a_note_on_a_whole_list_counts_its_things_once() {
+        let source = board_model::Board {
+            net_classes: ["a", "b", "c"]
+                .map(|name| board_model::NetClass {
+                    name: name.into(),
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let document = board_neutral::convert(&source, &[]).unwrap();
+        let mut note = Note::new("rule.opaque_retained", Stage::Encode, "x")
+            .with_path("/boards/board/netclasses");
+        note.severity = Severity::Degraded;
+        note.count = 3;
+        let said = summary(
+            &document,
+            &[note],
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        assert!(said.starts_with("3 things"), "{said}");
     }
 
     #[test]
