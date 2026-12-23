@@ -298,6 +298,11 @@ form. A drawing of the document on copper must be there as the same line or fill
 shape on copper that is neither such a drawing nor copper of a region or zone is extra. A filled
 shape of a footprint can be such a drawing, and is never counted as extra.
 
+A large area that the writer [wrote in pieces](kicad-writer.md#saved-fills-and-a-refill) is compared
+as the union of its pieces. A filled shape of its layer and net is its piece when it lies in the
+area's box and a point inside the shape lies in the area. The box alone would give the area the
+copper of another area of the same net that lies in one of its holes or notches.
+
 A circle that KiCad saved as `gr_circle` or `fp_circle` has no corners. A document that draws the
 same circle as arcs matches it when its area and bounds agree and every point where its arcs meet
 lies on the circle.

@@ -469,6 +469,51 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare((0, 1.5), (1.6, 4))['result'], 'wrong')
         self.assertEqual(compare((0, 2), (2, 4.1))['result'], 'wrong')
 
+    def test_a_shape_in_the_hole_of_an_area_is_not_its_piece(self):
+        def square(low, high, turn=1):
+            corners = [(low, low), (high, low), (high, high), (low, high)][::turn]
+            return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+
+        data = {**board(), 'copper_regions': {
+            'ring': {'layer': 'top', 'net': {'state': 'unconnected'},
+                     'regions': [{'outer': square(0, 10), 'holes': [square(2, 8, -1)]}]},
+            'island': {'layer': 'top', 'net': {'state': 'unconnected'},
+                       'regions': [{'outer': square(4, 6)}]}}}
+        noted = check.Losses([{
+            'paths': [f'/boards/b/copper_regions/{name}/regions/0' for name in ('ring', 'island')],
+            'message': 'written as pieces that share their edges'}])
+        shapes = ''.join(
+            f'(gr_poly (pts {" ".join(f"(xy {x} {-y})" for x, y in corners)}) (fill yes) '
+            '(layer "F.Cu"))'
+            for corners in ([(0, 0), (10, 0), (10, 2), (0, 2)], [(0, 8), (10, 8), (10, 10), (0, 10)],
+                            [(0, 2), (2, 2), (2, 8), (0, 8)], [(8, 2), (10, 2), (10, 8), (8, 8)],
+                            [(4, 4), (6, 4), (6, 6), (4, 6)]))
+        found = check.filled_copper(check.parse_board(f'(kicad_pcb {shapes})'))
+        result = check.compare_zones('b', data, [], found, noted).result()
+        self.assertEqual(result['result'], 'right', result)
+
+    def test_a_piece_that_runs_across_itself_is_wrong(self):
+        square = {'outer': [line((0, 0), (4, 0)), line((4, 0), (4, 2)),
+                            line((4, 2), (0, 2)), line((0, 2), (0, 0))]}
+        data = {**board(), 'copper_regions': {
+            'r': {'layer': 'top', 'net': {'state': 'unconnected'}, 'regions': [square]}}}
+        noted = check.Losses([{'paths': ['/boards/b/copper_regions/r/regions/0'],
+                               'message': 'written as 2 pieces that share their edges'}])
+
+        def compare(*pieces):
+            text = ' '.join(f'(gr_poly (pts {" ".join(f"(xy {x} {-y})" for x, y in piece)}) '
+                            '(fill yes) (layer "F.Cu"))' for piece in pieces)
+            found = check.filled_copper(check.parse_board(f'(kicad_pcb {text})'))
+            return check.compare_zones('b', data, [], found, noted).result()
+
+        whole = [(0, 0), (4, 0), (4, 2), (0, 2)]
+        # The second piece has a loop that goes the other way round, which covers copper that
+        # the first one holds already.
+        looped = [(0, 0), (1, 0), (1, 1), (2, 1), (3, 0), (3, 1), (2, 0), (1, 0), (1, 1), (0, 1)]
+        self.assertEqual(compare(whole)['result'], 'right')
+        result = compare(whole, looped)
+        self.assertIn('runs across itself', result['text'], result)
+
     def test_zone_fills(self):
         data = {**board(), 'copper_regions': {}, 'zones': {'z': {
             'net': {'state': 'net', 'id': 'n2'},
