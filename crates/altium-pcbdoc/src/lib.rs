@@ -423,6 +423,7 @@ impl Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
+        copper::note_unread_regions(&shape.unread_regions, &layers, &mut notes);
         // Each saved piece of a pour: its polygon record and its place in `copper`.
         let mut poured_pieces = Vec::new();
         let first_region = copper.len();

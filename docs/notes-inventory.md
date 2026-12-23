@@ -23,7 +23,10 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone setting(s) that are neither allowed nor not_allowed; read  as not stated |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) with a name or another setting that is not kept |
 | `crates/altium-pcbdoc/src/board.rs:478` | /Regions6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
-| `crates/altium-pcbdoc/src/board.rs:554` | /Regions6/Data: {unreadable} region(s) could not be read |
+| `crates/altium-pcbdoc/src/copper.rs` | /Regions6/Data: {count} region(s) could not be read and are omitted: region {n} ({layer}, {net}, byte {at}) {why} |
+| `crates/altium-pcbdoc/src/fonts.rs` | /EmbeddedFonts6/Data: {count} embedded font(s) could not be read and are omitted: font {n} at byte {at}: {why} |
+| `crates/altium-pcbdoc/src/fonts.rs` | {n} text(s) use the TrueType font {face}, which is not among the embedded  fonts that could be read, so it is omitted; their position, height, and  rotation are read |
+| `crates/altium-pcbdoc/src/fonts.rs` | and {more} more TrueType font(s) omitted, because not among the embedded fonts that could be read |
 | `crates/altium-pcbdoc/src/components.rs:267` | /Texts6/Data: unknown record type {kind:#04x} at byte {at}; designators after  it were not read |
 | `crates/altium-pcbdoc/src/copper.rs:722` | {count} {what} on plane layer {layer} are not drawn: on a plane they  mark where copper is left out (the pull-back from the board edge, split  lines), which its split-plane regions already show |
 | `crates/altium-pcbdoc/src/copper.rs:893` | /Pads6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
@@ -320,7 +323,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/copper.rs:1647` | {unresolved_nets} region(s) have a net or polygon reference that could not be  resolved; read without a net |
 | `crates/altium-pcbdoc/src/flex.rs:282` | {head}{}; regions: {} |
 | `crates/altium-pcbdoc/src/flex.rs:283` | , with no bend folded |
-| `crates/altium-pcbdoc/src/fonts.rs:141` | /EmbeddedFonts6/Data could not be read ({why}); no embedded font was read |
 | `crates/altium-pcbdoc/src/fonts.rs:217` | and {more} more TrueType font(s) that the board does not embed |
 | `crates/altium-pcbdoc/src/fonts.rs:224` | {unused} embedded font(s) that no text uses were not handed over |
 | `crates/altium-pcbdoc/src/lib.rs:213` | the file's allocation table marked {repaired} sector(s) past its end as in  use; they were treated as free (the file was written by a program other  than Altium?) |
