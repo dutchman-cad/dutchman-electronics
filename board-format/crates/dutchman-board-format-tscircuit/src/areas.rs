@@ -345,8 +345,10 @@ impl<'a> Copper<'a> {
                 }
                 name => {
                     // The padstack's layer that lies on this one.
-                    let shape = padstack.layers.get(self.placed(id, bottom));
-                    if has(shape) || joined.contains(&name) {
+                    let on = self.placed(id, bottom);
+                    // On a negative plane, a drawn shape is a gap.
+                    let drawn = has(padstack.layers.get(on)) && self.name(id).is_some();
+                    if drawn || joined.contains(&name) {
                         inner.push(name);
                     }
                 }
