@@ -314,10 +314,18 @@ def children(node, name):
     return [c for c in node if isinstance(c, list) and c[:1] == [name]]
 
 
-def zone_nets(board):
-    """The net name of each copper zone (empty for none). Rule areas hold no copper."""
-    return [net[0][-1] if (net := children(zone, 'net')) else ''
-            for zone in children(board, 'zone') if not children(zone, 'keepout')]
+def zone_layers(board):
+    """The net name (empty for none) and layer of each layer of each copper zone. A zone on several
+    layers counts once on each. Rule areas hold no copper."""
+    found = []
+    for zone in children(board, 'zone'):
+        if children(zone, 'keepout'):
+            continue
+        net = children(zone, 'net')
+        layers = [word for node in children(zone, 'layer') + children(zone, 'layers')
+                  for word in node[1:]]
+        found += [(net[0][-1] if net else '', layer) for layer in layers or [None]]
+    return found
 
 
 # --- Filled copper ------------------------------------------------------------------------------
@@ -3036,26 +3044,40 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
                    for shape in shapes if shape['net']]
 
 
-def compare_zones(board_id, board, nets, shapes, losses, saved=None):
+def compare_zones(board_id, board, written, shapes, losses, saved=None):
+    """`written` is the net name and layer of each zone layer of the file, as `zone_layers` gives
+    them."""
     zones = board.get('zones', {})
     cell = Cell(len(zones))
-    remaining = list(nets)
+    remaining = list(written)
     # The nets of zones that a note says were written by their boundary regions: each of those
     # may be several zones in the file.
     split = set()
     for zone_id, zone in zones.items():
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
-        if f'/boards/{board_id}/zones/{zone_id}/boundary' in losses.paths:
+        path = f'/boards/{board_id}/zones/{zone_id}'
+        if f'{path}/boundary' in losses.paths:
             split.add(name)
-        if name in remaining:
-            remaining.remove(name)
-        else:
-            cell.differ(losses, f'/boards/{board_id}/zones/{zone_id}',
-                        f'zone {zone_id} on {name or "no net"} is missing')
-    for name in remaining:
+        layers = zone.get('layers', [])
+        wanted = [(f'{path}/layers/{i}', copper_name(board, layer))
+                  for i, layer in enumerate(layers)] or [(path, None)]
+        missing = []
+        for layer_path, layer in wanted:
+            if (name, layer) in remaining:
+                remaining.remove((name, layer))
+            else:
+                missing.append((layer_path, layer))
+        label = f'zone {zone_id} on {name or "no net"}'
+        if len(missing) == len(wanted):
+            cell.differ(losses, path, f'{label} is missing')
+            continue
+        for layer_path, layer in missing:
+            cell.differ(losses, layer_path,
+                        f'{label} is missing on {layer or "a layer outside the stack"}')
+    for name, layer in remaining:
         items = cell.noted if name in split else cell.wrong
-        items.append(f'a zone on {name or "no net"} is extra')
+        items.append(f'a zone on {name or "no net"} is extra' + (f' on {layer}' if layer else ''))
     left = compare_copper(cell, board_id, board, shapes, losses)
     compare_copper_drawings(cell, board_id, board, saved, left, losses)
     if saved:
@@ -4764,7 +4786,7 @@ def check_board(kicad, name, source, work):
     def zones():
         # KiCad filled the zones again in its copy, so the saved fills are those we wrote.
         shapes = filled_copper(kept) + zone_fills(written)
-        return compare_zones(board_id, board, zone_nets(kept), shapes, losses, kept)
+        return compare_zones(board_id, board, zone_layers(kept), shapes, losses, kept)
 
     def outline():
         return compare_outline(board_id, board, kept, losses)

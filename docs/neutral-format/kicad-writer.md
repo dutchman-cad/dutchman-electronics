@@ -446,13 +446,26 @@ Copper on a layer whose side is `none` is never written on another layer. Routes
 drawings, and vias with copper there are left out, and so is a pad with a shape there, each with
 a note at its own path.
 
-A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
-with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
+A zone on several layers stays one zone, with `(layers "F.Cu" "B.Cu")` in place of `(layer "F.Cu")`
+and a `filled_polygon` for each layer that has saved copper, as `k10-zone-settings` and
+`k10-zone-layers` have them. A rule area on several layers is written the same way, so there is one
+for each separate area. The layers are listed from the front to the back. The
+[board format page](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) describes `zone` with
+`layer` and gives each `filled_polygon` its own layer; the `layers` list is what KiCad 10.0.9 saved
+for our boards. The zone of the document has one outline, net, priority, and set of settings for all
+its layers, so no layer needs a zone of its own. Zones stay separate only where the document holds
+them apart, or where the outline has several pieces.
+
+We refilled with KiCad 10.0.9 `k10-zone-layers` (two nets, a zone on two layers under one of a higher
+priority and over one of a lower) written with one zone for each layer and with one zone for both:
+each net had the same filled polygons on each layer, also with a custom rule for zones on one layer
+alone. On larger real boards, the merged zones gave the same polygons as one of two refills
+of the separate ones; where two nets have the same priority, two refills of one file can differ. The hatch
 gap is the neutral pitch less the line width: our hatched board has 0.5 mm lines and
 1 mm gaps, and its saved fill repeats every 1.5 mm.
 
 A zone whose boundary has several regions becomes one KiCad zone for each separate piece of
-them, on each of its layers, with the net, the clearance, the minimum width, and the pad
+them, on all its layers, with the net, the clearance, the minimum width, and the pad
 connections of the zone of the document. Regions that overlap or share an edge are joined first,
 as contours are, so that no two of these zones cover the same area. Regions that are apart, that
 lie in a hole of one another, or that touch in a point stay apart. A `target.intent_flattened`

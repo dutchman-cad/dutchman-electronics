@@ -14,6 +14,7 @@ use dutchman_board_core::Budget;
 use dutchman_board_model::{validate, Document, FillStyle, ThermalMode, Zone};
 
 const BOARD: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-settings.kicad_pcb");
+const LAYERED: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-layers.kicad_pcb");
 const HATCHED: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb");
 
 fn converted(read: &ReadOutcome) -> Document {
@@ -43,8 +44,8 @@ fn zone<'a>(doc: &'a Document, name: &str) -> &'a Zone {
         .unwrap_or_else(|| panic!("no zone {name}"))
 }
 
-/// The pours of a board with their settings, by name and one layer. A zone on two layers is
-/// written once for each, so we compare layer by layer.
+/// The pours of a board with their settings, by name and one layer, so that we compare a zone on
+/// two layers layer by layer.
 fn pours(board: &Board) -> Vec<(String, String, Pour, PourSettings)> {
     let mut out = Vec::new();
     for (i, pour) in board.pours.iter().enumerate() {
@@ -102,10 +103,10 @@ fn the_document_states_the_zones() {
 fn zones_without_copper_are_written_unfilled() {
     let board = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-unfilled.kicad_pcb");
     let (source, text, back) = round_trip(board);
-    // "never" and "noroom" once, "never both" once on each layer. "partly" is saved as filled,
-    // also on the layer where KiCad left nothing.
-    assert_eq!(text.matches("(fill (thermal_gap").count(), 4);
-    assert_eq!(text.matches("(fill yes (thermal_gap").count(), 3);
+    // "never", "noroom", and "never both" without a fill. "partly" is one zone saved as filled,
+    // though KiCad left nothing on one of its layers.
+    assert_eq!(text.matches("(fill (thermal_gap").count(), 3);
+    assert_eq!(text.matches("(fill yes (thermal_gap").count(), 2);
     assert_eq!(pours(&source.board).len(), pours(&back.board).len());
 }
 
@@ -140,6 +141,43 @@ fn a_written_board_states_the_zones_again() {
     // A zone's own settings decide what its pads get, so none is written as joined by no zone
     // beyond the two that the board states.
     assert_eq!(text.matches("(zone_connect 0)").count(), 2);
+}
+
+/// The zones and rule areas of a written board, each as its own text.
+fn zone_forms(text: &str) -> Vec<&str> {
+    text.split("\n(zone ")
+        .skip(1)
+        .map(|part| part.split("\n)\n").next().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_zone_and_a_rule_area_on_two_layers_stay_one_each() {
+    let (source, text, back) = round_trip(LAYERED);
+    assert_eq!(text.matches("(zone ").count(), 4, "{text}");
+    let both = "(net \"GND\") (layers \"F.Cu\" \"B.Cu\") (name \"both\")";
+    let zone = zone_forms(&text)
+        .into_iter()
+        .find(|z| z.starts_with(both))
+        .unwrap_or_else(|| panic!("{text}"));
+    for layer in ["F.Cu", "B.Cu"] {
+        let fill = format!("(filled_polygon (layer \"{layer}\")");
+        assert_eq!(zone.matches(&fill).count(), 1, "{zone}");
+    }
+    assert_eq!(
+        text.matches("(zone (layers \"F.Cu\" \"B.Cu\") (hatch edge 0.5) (keepout ")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(pours(&source.board).len(), pours(&back.board).len());
+    assert_eq!(source.board.keepouts.len(), back.board.keepouts.len());
+
+    // Written and read a second time, the zones are the same.
+    let (_, again, _) = round_trip(text.as_bytes());
+    let (_, third, _) = round_trip(again.as_bytes());
+    assert_eq!(zone_forms(&again).len(), 4);
+    assert_eq!(zone_forms(&again), zone_forms(&third));
 }
 
 #[test]

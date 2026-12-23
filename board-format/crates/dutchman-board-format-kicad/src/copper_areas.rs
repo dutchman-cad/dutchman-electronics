@@ -398,13 +398,9 @@ impl Writer<'_> {
         if layers.is_empty() {
             return Ok(());
         }
-        if layers.len() > 1 {
-            self.flattened(
-                &format!("{path}/layers"),
-                "A zone on several layers becomes one zone on each layer, so a later change \
-                 must be made to each",
-            );
-        }
+        // One KiCad zone holds all the layers: the document gives them one outline, net, priority,
+        // and set of settings, and only the saved fill differs.
+        layers.sort_by_key(|(_, name)| rank(name));
         for (i, region) in zone.boundary.iter().enumerate() {
             self.check()?;
             if !region.holes.is_empty() && holes.is_empty() {
@@ -459,12 +455,14 @@ impl Writer<'_> {
         };
         let fills = self.current_fill(path, zone)?;
         self.fill_as_copper(path, zone, &fills)?;
-        let written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
+        let mut written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
+        written.dedup();
+        let on = layer_token(&written);
+        // The saved rings of each layer, each with the zone of the piece that has most of its
+        // corners.
+        let mut saved_fills = Vec::with_capacity(layers.len());
         for (id, name) in layers {
-            let name = quoted(&name);
-            let empty = Vec::new();
-            let saved = fills.get(id).unwrap_or(&empty);
-            // A saved ring goes into the zone of the piece that has most of its corners.
+            let saved = fills.get(id).map_or(&[][..], Vec::as_slice);
             let mut owners = Vec::with_capacity(saved.len());
             for ring in saved {
                 // One region in one piece has nothing to choose between.
@@ -481,28 +479,28 @@ impl Writer<'_> {
                      missing there. Fill the zones again and check it",
                 );
             }
-            for (piece, outline) in boundary.rings.iter().enumerate() {
-                self.output.push_str(&format!(
-                    "(zone{net}{locked} (layer {name}){named} {display}{settings}\n(polygon {})\n",
-                    points(&outline.corners)
-                ));
-                for hole in &holes {
-                    self.output
-                        .push_str(&format!("(polygon {})\n", points(hole)));
-                }
-                for (ring, _) in saved
-                    .iter()
-                    .zip(&owners)
-                    .filter(|(_, o)| **o == Some(piece))
-                {
+            saved_fills.push((quoted(&name), saved, owners));
+        }
+        for (piece, outline) in boundary.rings.iter().enumerate() {
+            self.output.push_str(&format!(
+                "(zone{net}{locked} {on}{named} {display}{settings}\n(polygon {})\n",
+                points(&outline.corners)
+            ));
+            for hole in &holes {
+                self.output
+                    .push_str(&format!("(polygon {})\n", points(hole)));
+            }
+            for (name, saved, owners) in &saved_fills {
+                for (ring, _) in saved.iter().zip(owners).filter(|(_, o)| **o == Some(piece)) {
                     self.output.push_str(&format!(
                         "(filled_polygon (layer {name}) {})\n",
                         points(ring)
                     ));
                 }
-                self.output.push_str(")\n");
                 self.check()?;
             }
+            self.output.push_str(")\n");
+            self.check()?;
         }
         if kicad {
             let mut attributes = zone.attributes.clone();
@@ -930,7 +928,11 @@ impl Writer<'_> {
             };
             rules.push_str(&format!(" ({token} {value})"));
         }
-        let mut written = false;
+        let mut layers: Vec<String> = layers.into_iter().collect();
+        layers.sort_by_key(|name| rank(name));
+        let on = layer_token(&layers);
+        // The rule areas written so far.
+        let mut areas = 0_usize;
         for (i, region) in keepout.regions.iter().enumerate() {
             self.check()?;
             let region_path = format!("{path}/regions/{i}");
@@ -950,26 +952,23 @@ impl Writer<'_> {
             } else {
                 self.chorded(&region_path, boundary.deviation());
             }
-            for name in &layers {
-                for piece in &boundary.rings {
-                    self.output.push_str(&format!(
-                        "(zone (layer {}) {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
-                        quoted(name),
-                        points(&piece.corners)
-                    ));
-                    self.check()?;
-                }
+            for piece in &boundary.rings {
+                self.output.push_str(&format!(
+                    "(zone {on} {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
+                    points(&piece.corners)
+                ));
+                areas = areas.saturating_add(1);
+                self.check()?;
             }
-            written = true;
         }
-        if !written {
+        if areas == 0 {
             return Ok(());
         }
-        if layers.len() > 1 || keepout.regions.len() > 1 {
+        if areas > 1 {
             self.flattened(
                 path,
-                "A keepout on several layers or areas becomes one KiCad rule area for each, so \
-                 a later change must be made to each",
+                "A keepout with several areas becomes one KiCad rule area for each, so a later \
+                 change must be made to each",
             );
         }
         if !keepout.rule_overrides.is_empty() {
@@ -983,6 +982,34 @@ impl Writer<'_> {
             keepout.locked,
         );
         Ok(())
+    }
+}
+
+/// The place of a written copper layer in KiCad's stack, from the front to the back.
+fn rank(name: &str) -> u32 {
+    let inner = name
+        .strip_prefix("In")
+        .and_then(|rest| rest.strip_suffix(".Cu"))
+        .and_then(|number| number.parse().ok());
+    match name {
+        "F.Cu" => 0,
+        _ => inner.unwrap_or(u32::MAX),
+    }
+}
+
+/// The layer token of a zone or a rule area: `layer` for one layer, `layers` for several.
+fn layer_token(names: &[String]) -> String {
+    match names {
+        [name] => format!("(layer {})", quoted(name)),
+        _ => {
+            let mut token = String::from("(layers");
+            for name in names {
+                token.push(' ');
+                token.push_str(&quoted(name));
+            }
+            token.push(')');
+            token
+        }
     }
 }
 
