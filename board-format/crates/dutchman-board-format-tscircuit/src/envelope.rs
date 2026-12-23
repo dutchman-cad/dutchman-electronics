@@ -256,7 +256,8 @@ impl<'a> Fields<'a> {
                 let Some(rgba) = color.rgba else {
                     continue;
                 };
-                if let Some(word) = color.source.as_deref().filter(|s| !s.trim().is_empty()) {
+                let name = color.source.as_deref().map(str::trim);
+                if let Some(word) = name.filter(|s| !s.is_empty() && !s.starts_with('#')) {
                     let message = format!(
                         "The file holds the {what} color by its red, green, and blue, not by its \
                          name {word:?}"

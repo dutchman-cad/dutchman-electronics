@@ -1568,12 +1568,28 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
             b,
             opacity: None,
         });
-        match (m.kind.to_ascii_lowercase().as_str(), top) {
-            ("soldermask", true) => a.top_solder_mask = c,
-            ("soldermask", false) => a.bottom_solder_mask = c,
-            ("legend", true) => a.top_silkscreen = c,
-            ("legend", false) => a.bottom_silkscreen = c,
-            _ => {}
+        let text = m.color.as_deref().unwrap_or("");
+        if text.contains(',') {
+            notes.add(
+                Severity::Info,
+                format!("the words after the comma in the job file's color {text} are omitted"),
+            );
+        }
+        // A name is what the file states; the Job Format gives it no value.
+        let name = job::color_name(text).map(str::to_string);
+        let only = name.is_some();
+        let words = &mut a.color_words;
+        let (slot, word, color) = match (m.kind.to_ascii_lowercase().as_str(), top) {
+            ("soldermask", true) => (0, &mut words.top_solder_mask, &mut a.top_solder_mask),
+            ("soldermask", false) => (1, &mut words.bottom_solder_mask, &mut a.bottom_solder_mask),
+            ("legend", true) => (2, &mut words.top_silkscreen, &mut a.top_silkscreen),
+            ("legend", false) => (3, &mut words.bottom_silkscreen, &mut a.bottom_silkscreen),
+            _ => continue,
+        };
+        *word = name;
+        *color = c;
+        if let Some(flag) = words.names_only.get_mut(slot) {
+            *flag = only;
         }
     }
     if let Some(f) = &job.finish {
@@ -1589,6 +1605,7 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
             color: None,
             thickness: None,
         });
+        a.finish_names = [Some(f.clone()), Some(f.clone())];
         a.top_finish = finish.clone();
         a.bottom_finish = finish;
     }
@@ -2025,5 +2042,29 @@ mod crosscheck_tests {
         let after: usize = united.iter().map(|a| shape::flatten(&a.outer).len()).sum();
         assert_eq!(united.len(), 1);
         assert!(after < before / 2, "{before} -> {after}");
+    }
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_color_is_a_word_and_a_numbered_color_is_not() {
+        let job = job::read(
+            br#"{"Header":{},"GeneralSpecs":{"Finish":"ENIG"},
+                "MaterialStackup":[{"Type":"SolderMask","Color":"Green"},{"Type":"Copper"},
+                    {"Type":"SolderMask","Color":"R10G20B30"}]}"#,
+        );
+        let mut notes = Notes::default();
+        let look = appearance(job.as_ref().ok(), &mut notes);
+        let words = &look.color_words;
+        assert_eq!(words.top_solder_mask.as_deref(), Some("Green"));
+        assert_eq!(words.bottom_solder_mask, None);
+        assert_eq!(words.names_only, [true, false, false, false]);
+        let bottom = look.bottom_solder_mask.map(|c| (c.r, c.g, c.b));
+        assert_eq!(bottom, Some((10, 20, 30)));
+        assert!(!look.default_colors);
+        assert_eq!(look.finish_names[0].as_deref(), Some("ENIG"));
     }
 }

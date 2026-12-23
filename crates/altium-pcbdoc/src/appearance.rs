@@ -50,6 +50,8 @@ pub(crate) fn read(board: &Properties, notes: &mut Vec<Note>) -> Appearance {
         match stack_xml(data) {
             Some(xml) => {
                 let (top, bottom) = finishes(&xml);
+                appearance.finish_names =
+                    [&top, &bottom].map(|f| f.as_ref().map(|f| f.process.clone()));
                 appearance.top_finish = top;
                 appearance.bottom_finish = bottom;
             }
