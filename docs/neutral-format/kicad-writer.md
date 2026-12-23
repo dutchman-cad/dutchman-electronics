@@ -25,7 +25,10 @@ Copper table entries use canonical names and signal declarations; a plane, a mix
 negative one gets a note. A copper layer's `shown_name` attribute, which our KiCad reader sets
 from the user name of the layer table, follows `signal`, so KiCad names its Gerber file as
 before (`k10-bare-openings`). The outline is written with the line width of the outline layer's
-`outline_width` attribute, which the same reader sets, and 0.1 mm without one. A dielectric says whether it is a core or a prepreg when the document
+`outline_width` attribute, which the same reader sets, and 0.1 mm without one. When the source
+draws its outline with several widths, the `outline_widths` attribute lists one for each piece:
+the outer path's, then each hole's, joined by `;`, with `,` between pieces. A piece that has no
+width in the list, such as one of a cut-out joined to the outline, gets the one width, with a note. A dielectric says whether it is a core or a prepreg when the document
 does (see [the words of the stack](#the-words-of-the-stack)). Independent application
 acceptance of this incomplete fabrication description remains to verify.
 

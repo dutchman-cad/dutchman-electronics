@@ -320,6 +320,109 @@ pub(super) fn graphic(
     sink.growth.check(sink.out, sink.notes)
 }
 
+/// Writes one drawing of a paste layer as `pcb_solder_paste`, from the vendored
+/// `pcb_solder_paste.ts`: a filled circle or rectangle, grown by half its stroke width if it has
+/// one, or a filled polygon, with its holes, when it has no stroke. A stroked line is a pill. No
+/// shape holds any other drawing, so it is counted.
+pub(super) fn paste(
+    g: &Graphic,
+    (layer, side, owner): (&str, &str, Option<&str>),
+    path: &str,
+    sink: &mut Sink,
+    counted: &mut Counted,
+) -> Result<(), Refusal> {
+    let width = g.stroke.as_ref().map_or(0.0, |s| s.width.max(0.0));
+    let start = sink.out.len();
+    let written = match &g.geometry {
+        GraphicGeometry::Area { region } if g.filled == Some(true) => {
+            paste_area(region, width, path, sink)?
+        }
+        GraphicGeometry::Path { path: open } if width > 0.0 => match open.as_slice() {
+            [line] if matches!(line.curve, Curve::Line { .. }) => {
+                line.endpoints().is_some_and(|(a, b)| {
+                    let (dx, dy) = (b.x - a.x, b.y - a.y);
+                    let element = json!({"shape":"rotated_pill","x":(a.x+b.x)/2.0,"y":(a.y+b.y)/2.0,"width":a.distance(b)+width,"height":width,"radius":width/2.0,"ccw_rotation":dy.atan2(dx).to_degrees()});
+                    sink.push("pcb_solder_paste", path, element);
+                    true
+                })
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if !written {
+        counted.add(layer, OPENING, path);
+        return Ok(());
+    }
+    for element in sink.out.iter_mut().skip(start) {
+        let Some(fields) = element.as_object_mut() else {
+            continue;
+        };
+        fields.insert("layer".into(), json!(side));
+        if let Some(owner) = owner {
+            fields.insert("pcb_component_id".into(), json!(owner));
+        }
+    }
+    counted.fields(
+        (layer, "a drawing"),
+        &serialized(g),
+        &["layer", "geometry", "stroke", "filled", "owner"],
+        path,
+    );
+    if g.owner.is_some() && owner.is_none() {
+        loss(sink.notes, &format!("{path}/owner"));
+    }
+    sink.growth.check(sink.out, sink.notes)
+}
+
+/// The paste element of a filled area with a stroke `width` wide round it, or false when no shape
+/// holds it.
+fn paste_area(region: &Region, width: f64, path: &str, sink: &mut Sink) -> Result<bool, Refusal> {
+    let whole = region.holes.is_empty();
+    if let Some((center, radius)) = full_circle(&region.outer).filter(|_| whole) {
+        let element = json!({"shape":"circle","x":center.x,"y":center.y,"radius":radius+width/2.0});
+        sink.push("pcb_solder_paste", path, element);
+        return Ok(true);
+    }
+    let corners = super::polygon(&region.outer).and_then(|points| rectangle(&points));
+    if let Some(r) = corners.filter(|_| whole) {
+        let mut element = json!({"shape":"rect","x":r.center.x,"y":r.center.y,"width":r.width+width,"height":r.height+width});
+        if let Some(fields) = element.as_object_mut() {
+            if let Some(turn) = r.turn {
+                fields.insert("shape".into(), json!("rotated_rect"));
+                fields.insert("ccw_rotation".into(), json!(turn));
+            }
+            // A round stroke rounds the corners it goes round.
+            if width > 0.0 {
+                fields.insert("corner_radius".into(), json!(width / 2.0));
+            }
+        }
+        sink.push("pcb_solder_paste", path, element);
+        return Ok(true);
+    }
+    // A stroke round another shape is not worked out.
+    if width > 0.0 {
+        return Ok(false);
+    }
+    let Some(points) = sink.closed(&region.outer, path)? else {
+        return Ok(false);
+    };
+    let mut holes = Vec::new();
+    for hole in &region.holes {
+        let Some(corners) = sink.closed(hole, path)? else {
+            return Ok(false);
+        };
+        holes.push(corners);
+    }
+    let mut element = json!({"shape":"polygon"});
+    if let Some(fields) = element.as_object_mut().filter(|_| !holes.is_empty()) {
+        fields.insert("holes".into(), json!(holes));
+    }
+    let kind = "pcb_solder_paste";
+    sink.listed((kind, path), element, "points", &points)?;
+    Ok(true)
+}
+
 /// A courtyard area: a rectangle, a filled polygon, or a closed outline. Returns why nothing was
 /// written.
 fn courtyard_area(

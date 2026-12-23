@@ -11,6 +11,8 @@ pub const MAX_PIECES: usize = 5_000;
 #[derive(Debug, Default)]
 pub struct Joined {
     pub outline: Outline,
+    /// The line width of each segment of the outline: the outer contour's, then each cutout's.
+    pub widths: Vec<Vec<f64>>,
     /// Chains of pieces that never came back to their start, and so were left out.
     pub open_chains: usize,
     /// Closed contours left out of the outline because they lie outside the biggest one.
@@ -20,10 +22,17 @@ pub struct Joined {
 }
 
 /// Joins `open` pieces end to end, adds the `closed` contours (circles, rectangles, polygons),
-/// and takes the biggest contour as the outer one and the rest as cutouts.
-pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
+/// and takes the biggest contour as the outer one and the rest as cutouts. Each piece and closed
+/// contour comes with its line width, which follows its segments.
+pub fn join(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>) -> Joined {
     let mut out = Joined::default();
-    let mut contours = closed;
+    let mut contours: Vec<(Contour, Vec<f64>)> = closed
+        .into_iter()
+        .map(|(c, width)| {
+            let widths = vec![width; c.segments.len()];
+            (c, widths)
+        })
+        .collect();
     let mut pieces = open;
     if pieces.len() > MAX_PIECES {
         out.over_limit = pieces.len() - MAX_PIECES;
@@ -37,16 +46,19 @@ pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
         if let Some(flag) = used.get_mut(i) {
             *flag = true;
         }
-        let Some(first) = pieces.get(i) else { continue };
+        let Some((first, first_width)) = pieces.get(i) else {
+            continue;
+        };
         let mut chain = vec![first.clone()];
+        let mut widths = vec![*first_width];
         let start = ends(first).0;
         let mut tail = ends(first).1;
         loop {
             // The nearest free end within the tolerance, so that a piece shorter than the
             // tolerance is neither skipped nor closed into a contour of its own.
-            let mut next: Option<(usize, Segment)> = None;
+            let mut next: Option<(usize, Segment, f64)> = None;
             let mut nearest = f64::INFINITY;
-            for (j, p) in pieces.iter().enumerate() {
+            for (j, (p, width)) in pieces.iter().enumerate() {
                 if used.get(j).copied().unwrap_or(true) {
                     continue;
                 }
@@ -54,11 +66,11 @@ pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
                 let (from_a, from_b) = (dist(a, tail), dist(b, tail));
                 if from_a <= JOIN_TOLERANCE && from_a < nearest {
                     nearest = from_a;
-                    next = Some((j, p.clone()));
+                    next = Some((j, p.clone(), *width));
                 }
                 if from_b <= JOIN_TOLERANCE && from_b < nearest {
                     nearest = from_b;
-                    next = Some((j, reversed(p)));
+                    next = Some((j, reversed(p), *width));
                 }
                 if nearest == 0.0 {
                     break;
@@ -69,15 +81,16 @@ pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
             if gap <= JOIN_TOLERANCE && gap <= nearest {
                 break;
             }
-            let Some((j, seg)) = next else { break };
+            let Some((j, seg, width)) = next else { break };
             if let Some(flag) = used.get_mut(j) {
                 *flag = true;
             }
             tail = ends(&seg).1;
             chain.push(seg);
+            widths.push(width);
         }
         if dist(start, tail) <= JOIN_TOLERANCE {
-            contours.push(Contour { segments: chain });
+            contours.push((Contour { segments: chain }, widths));
         } else {
             out.open_chains += 1;
         }
@@ -87,15 +100,16 @@ pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
     let Some(biggest) = contours
         .iter()
         .enumerate()
-        .max_by(|a, b| area(a.1).total_cmp(&area(b.1)))
+        .max_by(|a, b| area(&a.1 .0).total_cmp(&area(&b.1 .0)))
         .map(|(i, _)| i)
     else {
         return out;
     };
-    let outer = contours.swap_remove(biggest);
+    let (outer, outer_widths) = contours.swap_remove(biggest);
+    out.widths.push(outer_widths);
     let bounds = contour_bounds(&outer);
     let eps = JOIN_TOLERANCE;
-    for c in contours {
+    for (c, widths) in contours {
         let inside = match (contour_bounds(&c), bounds) {
             (Some(b), Some(o)) => {
                 b.0 >= o.0 - eps && b.1 >= o.1 - eps && b.2 <= o.2 + eps && b.3 <= o.3 + eps
@@ -104,6 +118,7 @@ pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
         };
         if inside {
             out.outline.cutouts.push(c);
+            out.widths.push(widths);
         } else {
             out.outside += 1;
         }

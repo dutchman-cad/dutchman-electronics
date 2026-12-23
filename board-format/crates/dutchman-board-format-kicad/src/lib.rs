@@ -110,7 +110,7 @@ fn ends(used: &CurveUse) -> Option<(Point, Point)> {
 /// Leaves out each straight segment of a contour that is shorter than [`WELD`], and moves the end
 /// of a longer straight segment beside it, so that the contour stays closed. A short segment
 /// between two curves stays. Returns the contour and how many segments were left out.
-fn join_short_lines(contour: &[CurveUse]) -> (Vec<CurveUse>, usize) {
+fn join_short_lines(contour: &[CurveUse], widths: &mut Vec<f64>) -> (Vec<CurveUse>, usize) {
     let mut out = contour.to_vec();
     let mut joined: usize = 0;
     let mut i: usize = 0;
@@ -148,6 +148,9 @@ fn join_short_lines(contour: &[CurveUse]) -> (Vec<CurveUse>, usize) {
         });
         if moved {
             out.remove(i);
+            if i < widths.len() {
+                widths.remove(i);
+            }
             joined = joined.saturating_add(1);
         } else {
             i = i.saturating_add(1);
@@ -328,6 +331,31 @@ fn outline_width(board: &dutchman_board_model::Board) -> f64 {
         .filter_map(|width| width.parse::<f64>().ok())
         .find(|width| *width > 0.0 && *width <= 100.0)
         .unwrap_or(0.1)
+}
+
+/// The line widths of the outline's pieces, from the outline layer's `outline_widths` attribute:
+/// one list for each contour of the first region, outer first. A width that is not usable reads as
+/// `fallback`.
+fn outline_widths(board: &dutchman_board_model::Board, fallback: f64) -> Vec<Vec<f64>> {
+    let usable = |width: &str| {
+        width
+            .parse::<f64>()
+            .ok()
+            .filter(|width| *width > 0.0 && *width <= 100.0)
+            .unwrap_or(fallback)
+    };
+    board
+        .layers
+        .values()
+        .filter(|layer| layer.kind == dutchman_board_model::LayerKind::Outline)
+        .find_map(|layer| layer.attributes.get("outline_widths"))
+        .map(|lists| {
+            lists
+                .split(';')
+                .map(|list| list.split(',').map(usable).collect())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The name of a layer for a note, in quotes: its own, or its ID when it has none.
@@ -1125,12 +1153,18 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
+    let common_width = outline_width(board);
+    let own_widths = outline_widths(board, common_width);
     let mut outline_meter = WorkMeter::new(budget);
     for (i, region) in board.boundary.iter().enumerate() {
         let contours: Vec<_> = std::iter::once(&region.outer)
             .chain(region.holes.iter())
             .collect();
-        let mut geometry = Vec::new();
+        // Each piece with its line width.
+        let mut geometry: Vec<(String, f64)> = Vec::new();
+        // The lists are those of the first region, one for each of its contours.
+        let listed = i == 0 && !own_widths.is_empty();
+        let mut unmatched = i > 0 && !own_widths.is_empty();
         let mut supported = region.fill_rule.is_none();
         let cut = copper_areas::cut(region, &mut outline_meter)?;
         // The places of the contours that are written as they are.
@@ -1146,7 +1180,13 @@ fn write_board(
             None => (0..contours.len()).collect(),
         };
         for (place, contour) in kept.iter().filter_map(|k| Some((*k, *contours.get(*k)?))) {
-            let (contour, joined) = join_short_lines(contour);
+            let mut widths = own_widths
+                .get(place)
+                .filter(|widths| listed && widths.len() == contour.len())
+                .cloned()
+                .unwrap_or_default();
+            unmatched |= listed && widths.is_empty() && !contour.is_empty();
+            let (contour, joined) = join_short_lines(contour, &mut widths);
             if joined > 0 {
                 let message = format!(
                     "{joined} outline segment(s) shorter than {WELD} mm are left out and the line \
@@ -1157,7 +1197,8 @@ fn write_board(
                     Note::new("target.intent_flattened", Stage::Encode, message).with_path(path),
                 );
             }
-            for c in &contour {
+            for (at, c) in contour.iter().enumerate() {
+                let width = widths.get(at).copied().unwrap_or(common_width);
                 let mut c = c.clone();
                 // KiCad 10.0.9 reports copper that is near a circle on the edge layer, and inside it,
                 // as touching it. So a round board gets two half circles. A cut-out stays a circle.
@@ -1165,7 +1206,7 @@ fn write_board(
                     c.interval = Some([0.0, 1.0]);
                 }
                 match curve(&c) {
-                    Some(parts) => geometry.extend(parts),
+                    Some(parts) => geometry.extend(parts.into_iter().map(|part| (part, width))),
                     None => supported = false,
                 }
             }
@@ -1176,7 +1217,9 @@ fn write_board(
                     let corners = welded(corners);
                     for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
                         let (a, b) = (point(*a), point(*b));
-                        geometry.push(format!("(gr_line (start {a}) (end {b})"));
+                        unmatched |= !own_widths.is_empty();
+                        let line = format!("(gr_line (start {a}) (end {b})");
+                        geometry.push((line, common_width));
                     }
                 }
             }
@@ -1187,13 +1230,19 @@ fn write_board(
             }
         }
         if supported {
-            let end = format!(
-                " (stroke (width {}) (type default)) (layer \"Edge.Cuts\"))\n",
-                outline_width(board)
-            );
-            for part in geometry {
+            if unmatched {
+                let message = "The own line widths of some outline pieces were omitted; they are \
+                               drawn at the outline's one width";
+                let path = format!("/boards/{id}/boundary/{i}");
+                notes.push(
+                    Note::new("target.feature_dropped", Stage::Encode, message).with_path(path),
+                );
+            }
+            for (part, width) in geometry {
                 output.push_str(&part);
-                output.push_str(&end);
+                output.push_str(&format!(
+                    " (stroke (width {width}) (type default)) (layer \"Edge.Cuts\"))\n"
+                ));
             }
         } else {
             dropped(&mut notes, &format!("/boards/{id}/boundary/{i}"));

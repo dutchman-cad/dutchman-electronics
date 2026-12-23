@@ -98,3 +98,47 @@ fn openings_position_name_and_width_survive_the_neutral_document() {
     assert!((at.x - 20.0).abs() < 0.001 && (at.y + 30.0).abs() < 0.001);
     assert_eq!(shape, [19_175, -30_300, 20_425, -29_700]);
 }
+
+#[test]
+fn outline_widths_far_paste_and_paste_texts_survive_the_neutral_document() {
+    let text = br#"(kicad_pcb (version 20241229)
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (13 "F.Paste" user) (15 "B.Paste" user)
+            (25 "Edge.Cuts" user))
+        (footprint "probe:far" (layer "F.Cu") (at 5 5)
+            (property "Reference" "P1" (at 0 -3) (layer "F.SilkS") (hide yes))
+            (pad "1" smd rect (at 0 0) (size 2 1) (layers "F.Cu" "B.Paste")))
+        (gr_text "A" (at 1 1) (layer "F.Paste") (effects (font (size 1 1) (thickness 0.15))))
+        (gr_line (start 0 0) (end 10 0) (stroke (width 0.2) (type default)) (layer "Edge.Cuts"))
+        (gr_line (start 10 0) (end 10 10) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))
+        (gr_line (start 10 10) (end 0 10) (stroke (width 0.1) (type default)) (layer "Edge.Cuts"))
+        (gr_line (start 0 10) (end 0 0) (stroke (width 0.05) (type default)) (layer "Edge.Cuts")))"#;
+    let source = kicad_pcb::KiCad.read(text).unwrap();
+    let doc = board_neutral::convert_read(&source).unwrap();
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let again = kicad_pcb::KiCad.read(&written.bytes).unwrap().board;
+    // The width of each segment, by its middle: the writer may turn or reorder the outline.
+    let widths = |board: &Board| {
+        let mut all: Vec<_> = board
+            .outline
+            .outer
+            .segments
+            .iter()
+            .zip(&board.outline_segment_widths[0])
+            .map(|(s, width)| match *s {
+                Segment::Line { from, to } => (
+                    ((from.x + to.x) * 500.0).round() as i64,
+                    ((from.y + to.y) * 500.0).round() as i64,
+                    (width * 1000.0).round() as i64,
+                ),
+                Segment::Arc { .. } => panic!("the outline is a rectangle"),
+            })
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    assert_eq!(widths(&source.board).len(), 4);
+    assert_eq!(widths(&again), widths(&source.board));
+    assert_eq!(paste(&source.board).len(), 1);
+    assert_eq!(paste(&again), paste(&source.board));
+    assert!(again.texts.iter().any(|t| t.content == "A"));
+}
