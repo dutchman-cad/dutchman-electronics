@@ -94,7 +94,13 @@ fn fills(board: &Board) -> Vec<([f64; 4], f64, Vec<[f64; 4]>)> {
         .copper
         .iter()
         .filter_map(|item| match item {
-            CopperItem::Region { contour, holes, .. } => Some((
+            // The drawn copper triangle has no net and is no fill.
+            CopperItem::Region {
+                contour,
+                holes,
+                net: Some(_),
+                ..
+            } => Some((
                 bounds(contour),
                 area(contour),
                 holes.iter().map(bounds).collect::<Vec<_>>(),
