@@ -524,7 +524,16 @@ paste layers in this order of precedence from copies of `k10-one-thru-hole-pads`
 added. A nonzero margin ratio, from the same three places, is kept beside the expansion as the
 margin's `ratio`: each axis of the opening grows by the expansion plus that share of the pad's size
 along it, as KiCad plots `k9-paste-ratio`. The KiCad writer writes both; the Circuit JSON writer
-leaves such paste out, with a note. With a layer mapping, a KiCad pad
+leaves such paste out, with a note.
+
+A custom pad is different: KiCad moves its whole outline, with its anchor and shapes, by the
+expansion plus the ratio times the anchor's width, on both axes, as it plots `k9-custom-paste`. The
+neutral shape does not keep the anchor, so the reader writes that distance as the pad's own
+`absolute` margin, without `ratio` or `inherited_from`, and a note counts these pads. The stencil
+opening stays the same, but a later change of the board's or footprint's paste setting does not
+reach such a pad.
+
+With a layer mapping, a KiCad pad
 that the mapping leaves as it is keeps its paste, and a note counts the pads whose paste is omitted.
 A pad that moves to another copper layer also keeps how pours join it.
 

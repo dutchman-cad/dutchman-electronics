@@ -1,0 +1,25 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the KiCad 9 header 20241229 and plotted it with KiCad 10.0.9, run as a
+program.
+
+Numbers written by us (mm): the board's pad_to_paste_clearance is -0.02 and its ratio -0.08. Every
+pad is a custom pad but 12, a surface rectangle 2 by 1. Each is listed with its anchor (width by
+height) and what states its margin. Footprint 1 states none. Pad 1: rect anchor 1 by 0.5, a
+hexagon; the board. Pad 2: circle anchor 0.5, an L; the board. Pad 3: rect anchor 0.6 by 1.2, a bar
+from x 0 to 4, y -0.4 to 0.4, off to one side; the board. Pads 4, 5, and 6 are squares 3 across:
+4, anchor 1 by 0.5, its own ratio of -0.2; 5, anchor 2 by 1, its own margin of -0.1 and ratio of 0;
+6, anchor 1 by 0.5, its own margin of 0 and ratio of 0.2. Pad 13: through hole 0.8, circle anchor
+1.6, a triangle (0,0), (2.4,0), (0,2.4); the board. Footprint 2 has a ratio of -0.15 and no margin:
+pad 7, anchor 1 by 0.5, a square 3 across; pad 8, circle anchor 1, the same L; pad 9, anchor 2 by 2,
+a square 1 across. Footprint 3: pads 10 (turned 90 degrees) and 11 (turned 30), anchor 2 by 0.5,
+squares 3 across; the board.
+
+KiCad's F.Paste plot moves the whole outline of each custom pad, with its anchor and shapes, by one
+distance on both axes: the margin plus the ratio times the anchor's width (its x size in the pad's
+own frame). In order of the pads 1 to 6: -0.1, -0.06, -0.068, -0.22, -0.1, and +0.2 (with rounded
+corners). Pad 13: -0.148. Pads 7 to 9: -0.17, -0.17, and -0.32. Pads 10 and 11: -0.18. So pad 4 is
+2.56 across, pad 6 is 3.4 across, and pad 9 is 1.36 across.
+
+A copy that states these distances as each custom pad's solder_paste_margin, with a ratio of 0,
+plotted the same F.Paste, except pad 13, whose circle we wrote as arcs: at most 0.003 apart.
