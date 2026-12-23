@@ -924,8 +924,8 @@ A component that the document marks as holding only [3D models of no
 part](model.md#components-pads-and-drilling) gets a footprint like the one for pads of no part:
 the same `attr` words without a mounting kind, the hidden fields, and `holds` with the value
 `bodies_of_no_part`. It has no pad, only `model` lines. A hidden model of this footprint is
-written with `(hide yes)`; on any other part a hidden model is left out. KiCad's STEP export
-holds the bodies at their places and leaves out a hidden one.
+written with `(hide yes)`, which our KiCad reader takes as hidden; on any other part a hidden
+model is left out. We have not yet checked such a footprint in KiCad itself.
 
 Our KiCad reader takes such a footprint as no part when it is where we put it (on `F.Cu`, at
 (0, 0), not turned) and has nothing but its models and fields that show nothing. Its models come
