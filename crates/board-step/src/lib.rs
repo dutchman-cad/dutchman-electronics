@@ -1709,6 +1709,8 @@ struct Writer {
     /// The sketch axes are turned into the model's by a cyclic permutation (a proper
     /// rotation): 0 none, 1 gives (z, x, y) from (x, y, z), 2 gives (y, z, x).
     turn: u8,
+    /// The color of every solid of the file; `None` writes no style.
+    color: Option<[u8; 3]>,
 }
 
 impl Writer {
@@ -2029,6 +2031,9 @@ fn finish(mut w: Writer, breps: &[usize], name: &str, description: &str) -> Stri
         "ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{origin},{}),#{context})",
         id_list(breps)
     ));
+    if let Some(color) = w.color {
+        style(&mut w, breps, context, color);
+    }
     let app = w.add("APPLICATION_CONTEXT('automotive design')".into());
     w.add(format!(
         "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})"
@@ -2068,6 +2073,26 @@ fn finish(mut w: Writer, breps: &[usize], name: &str, description: &str) -> Stri
     }
     out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
     out
+}
+
+/// Gives each solid its color, as ISO 10303-214 styles an item.
+fn style(w: &mut Writer, breps: &[usize], context: usize, color: [u8; 3]) {
+    let [r, g, b] = color.map(|c| real(f64::from(c) / 255.0));
+    let color = w.add(format!("COLOUR_RGB('',{r},{g},{b})"));
+    let fill_color = w.add(format!("FILL_AREA_STYLE_COLOUR('',#{color})"));
+    let fill = w.add(format!("FILL_AREA_STYLE('',(#{fill_color}))"));
+    let area = w.add(format!("SURFACE_STYLE_FILL_AREA(#{fill})"));
+    let side = w.add(format!("SURFACE_SIDE_STYLE('',(#{area}))"));
+    let usage = w.add(format!("SURFACE_STYLE_USAGE(.BOTH.,#{side})"));
+    let assignment = w.add(format!("PRESENTATION_STYLE_ASSIGNMENT((#{usage}))"));
+    let styled: Vec<usize> = breps
+        .iter()
+        .map(|brep| w.add(format!("STYLED_ITEM('color',(#{assignment}),#{brep})")))
+        .collect();
+    w.add(format!(
+        "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{context})",
+        id_list(&styled)
+    ));
 }
 
 /// Writes one solid as a whole STEP file: `outer` with `openings` cut through it, from `z0` to
@@ -2172,6 +2197,18 @@ fn write_within(board: &Board, name: &str, item_limit: usize) -> Result<BoardSte
 /// extruded from `z0` up to `z1`. Used for components' extruded 3D bodies. `name` becomes the
 /// product name.
 pub fn prism(outline: &Contour, z0: f64, z1: f64, name: &str) -> Result<BoardStep, StepError> {
+    colored_prism(outline, z0, z1, name, None)
+}
+
+/// [`prism`] with a color (red, green, blue) on the solid; `None` gives the same file as
+/// [`prism`].
+pub fn colored_prism(
+    outline: &Contour,
+    z0: f64,
+    z1: f64,
+    name: &str,
+    color: Option<[u8; 3]>,
+) -> Result<BoardStep, StepError> {
     check_text(name)?;
     if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Outline(format!(
@@ -2199,15 +2236,20 @@ pub fn prism(outline: &Contour, z0: f64, z1: f64, name: &str) -> Result<BoardSte
         reverse(&mut outer);
     }
     let mut stats = Stats::default();
-    let text = solid(
+    let mut w = Writer {
+        color,
+        ..Writer::default()
+    };
+    let brep = body(
+        &mut w,
         outer,
         Vec::new(),
         Vec::new(),
         (z0, z1),
         name,
-        "Extruded body",
         &mut stats,
     );
+    let text = finish(w, &[brep], name, "Extruded body");
     Ok(BoardStep {
         text,
         notes: Vec::new(),
@@ -2493,6 +2535,16 @@ pub const MAX_SPHERE_RADIUS: f64 = 1.0e6;
 /// the shared equator already closes the geometric shell: 2 vertices, 2 edges and 2 faces. `name` becomes the product name. An error when
 /// the radius is not a finite number above [`TOLERANCE`] and at most [`MAX_SPHERE_RADIUS`].
 pub fn sphere(radius: f64, name: &str) -> Result<BoardStep, StepError> {
+    colored_sphere(radius, name, None)
+}
+
+/// [`sphere`] with a color (red, green, blue) on the solid; `None` gives the same file as
+/// [`sphere`].
+pub fn colored_sphere(
+    radius: f64,
+    name: &str,
+    color: Option<[u8; 3]>,
+) -> Result<BoardStep, StepError> {
     check_text(name)?;
     if !(radius.is_finite() && radius > TOLERANCE && radius <= MAX_SPHERE_RADIUS) {
         return Err(StepError::Size(format!(
@@ -2500,7 +2552,10 @@ pub fn sphere(radius: f64, name: &str) -> Result<BoardStep, StepError> {
              (got {radius})"
         )));
     }
-    let mut w = Writer::default();
+    let mut w = Writer {
+        color,
+        ..Writer::default()
+    };
     let mut stats = Stats::default();
     let origin = Point { x: 0.0, y: 0.0 };
     let a = w.point(radius, 0.0, 0.0);

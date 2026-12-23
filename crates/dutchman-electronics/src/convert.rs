@@ -262,14 +262,18 @@ fn convert(
     }
     let (format, outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
-    let mut document = board_neutral::convert_read_within(&outcome, &limits(request.target))
-        .map_err(|e| {
-            format!(
-                "cannot convert {}: {}",
-                request.input.display(),
-                shortened(&e.to_string(), MOST_ERROR)
-            )
-        })?;
+    // Only the KiCad writer takes model files, so only it gets the ones we make for bodies.
+    let read = match request.target {
+        Target::Kicad => board_neutral::convert_read_with_bodies,
+        _ => board_neutral::convert_read_within,
+    };
+    let mut document = read(&outcome, &limits(request.target)).map_err(|e| {
+        format!(
+            "cannot convert {}: {}",
+            request.input.display(),
+            shortened(&e.to_string(), MOST_ERROR)
+        )
+    })?;
     document.project.attributes = input.parameters.iter().cloned().collect();
     #[cfg(feature = "kicad")]
     if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {

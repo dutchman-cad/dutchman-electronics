@@ -7,6 +7,7 @@ use dutchman_board_model as n;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bodies;
 mod classes;
 mod copper;
 mod drawings;
@@ -876,7 +877,7 @@ pub fn convert_within(
     notes: &[b::Note],
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
-    build(board, notes, (&[], &[]), budget)
+    build(board, notes, (&[], &[]), false, budget)
 }
 
 /// [`convert_read`] with the caller's limits, as [`convert_within`] has them.
@@ -885,6 +886,23 @@ pub fn convert_read_within(read: &b::ReadOutcome, budget: &Budget) -> Result<n::
         &read.board,
         &read.notes,
         (&read.fonts, &read.models),
+        false,
+        budget,
+    )
+}
+
+/// [`convert_read_within`] for a target that takes model files: a part body without one (an
+/// outline with a height, or a ball) gets a STEP file that we make, as a resource of the
+/// document.
+pub fn convert_read_with_bodies(
+    read: &b::ReadOutcome,
+    budget: &Budget,
+) -> Result<n::Document, Refusal> {
+    build(
+        &read.board,
+        &read.notes,
+        (&read.fonts, &read.models),
+        true,
         budget,
     )
 }
@@ -893,6 +911,7 @@ fn build(
     board: &b::Board,
     notes: &[b::Note],
     (fonts, files): (&[b::EmbeddedFont], &[b::EmbeddedModel]),
+    make_bodies: bool,
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
     let mut limits = Limits {
@@ -960,7 +979,7 @@ fn build(
         }
     }
     let mut named = BTreeSet::new();
-    let mut models = models::Models::new(files, budget);
+    let mut models = models::Models::new(files, budget, make_bodies);
     for (i, c) in board.components.iter().enumerate() {
         // A designator names one component of the document, and the first part keeps it.
         let repeated = !c.designator.is_empty() && !named.insert(c.designator.as_str());

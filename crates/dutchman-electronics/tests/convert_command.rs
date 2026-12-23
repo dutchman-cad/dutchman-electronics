@@ -211,16 +211,23 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
         "{summary}"
     );
     assert!(!summary.contains("pad number"), "{summary}");
+    // R1's extruded body comes as a model file that we make.
     assert_eq!(
         scratch.files(),
-        ["r.kicad_pcb", "r.kicad_pcb.notes.json", "r.kicad_pro"]
+        [
+            "3dmodels",
+            "r.kicad_pcb",
+            "r.kicad_pcb.notes.json",
+            "r.kicad_pro"
+        ]
     );
     let notes = scratch.0.join("r.kicad_pcb.notes.json");
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     assert_eq!(report.command, "convert");
     assert_eq!(report.status, Status::Ok);
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(report.artifacts.len(), 2);
+    // The board, the model file, and the project.
+    assert_eq!(report.artifacts.len(), 3);
     assert_eq!(report.artifacts[0].bytes, bytes.len() as u64);
     assert_eq!(
         report.artifacts[0].sha256,
@@ -363,8 +370,8 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     assert!(done.status.success(), "{summary}");
     let project = scratch.0.join("dense.kicad_pro");
     let notes = scratch.0.join("dense.kicad_pcb.notes.json");
-    let model = the_model(&scratch.0.join("3dmodels"));
-    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project, &notes]));
+    // Its STEP models, and the files made for its extruded bodies.
+    let models = wrote_with_models(&text(&done.stdout), &out, &[&project, &notes]);
 
     let written = json(&project);
     assert_eq!(written["meta"]["filename"], "dense.kicad_pro");
@@ -381,14 +388,17 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
 
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     let artifacts: Vec<_> = report.artifacts.iter().map(|a| a.path.as_str()).collect();
-    assert_eq!(
-        artifacts,
-        [&out, &model, &project].map(|p| p.to_str().unwrap())
-    );
+    let expected: Vec<&str> = std::iter::once(&out)
+        .chain(&models)
+        .chain([&project])
+        .map(|p| p.to_str().unwrap())
+        .collect();
+    assert_eq!(artifacts, expected);
     let bytes = std::fs::read(&project).unwrap();
-    assert_eq!(report.artifacts[2].bytes, bytes.len() as u64);
+    let listed = report.artifacts.last().unwrap();
+    assert_eq!(listed.bytes, bytes.len() as u64);
     assert_eq!(
-        report.artifacts[2].sha256,
+        listed.sha256,
         dutchman_board_format_neutral::sha256_hex(&bytes)
     );
     // What the project holds is not listed as lost; what it has no place for is, by name.
@@ -562,9 +572,8 @@ fn an_existing_project_file_stays_unless_forced() {
 
     let done = convert(&board, "kicad", &out, &["--force"]);
     assert!(done.status.success(), "{}", text(&done.stderr));
+    wrote_with_models(&text(&done.stdout), &out, &[&project]);
     let models = scratch.0.join("3dmodels");
-    let model = the_model(&models);
-    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project]));
     assert_eq!(json(&project)["meta"]["filename"], "b.kicad_pro");
     std::fs::remove_dir_all(&models).unwrap();
 
@@ -637,6 +646,29 @@ fn an_unread_kicad_version_gives_no_empty_board() {
     assert!(said.starts_with("cannot convert "), "{said}");
     assert!(said.contains("20171129"), "{said}");
     assert_eq!(scratch.files(), ["old.kicad_pcb"]);
+}
+
+/// Checks that the command says it wrote the board, then every file in the folder of the
+/// models beside it, then `after`; gives the model files in the order it names them.
+fn wrote_with_models(said: &str, board: &Path, after: &[&Path]) -> Vec<PathBuf> {
+    let folder = board.parent().unwrap().join("3dmodels");
+    let paths: Vec<PathBuf> = said
+        .lines()
+        .map(|line| PathBuf::from(line.strip_prefix("wrote ").unwrap()))
+        .collect();
+    let models = paths[1..paths.len() - after.len()].to_vec();
+    assert_eq!(paths[0], board);
+    assert_eq!(paths[paths.len() - after.len()..], *after);
+    let mut named = models.clone();
+    named.sort();
+    let mut held: Vec<PathBuf> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    held.sort();
+    assert!(held.len() > 1, "{held:?}");
+    assert_eq!(named, held);
+    models
 }
 
 /// The one file in the folder of the models.

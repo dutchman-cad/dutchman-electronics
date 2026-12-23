@@ -70,6 +70,7 @@ dependencies = [
  "altium-pcbdoc",
  "base64",
  "board-model",
+ "board-step",
  "board-text",
  "cfb",
  "dutchman-board-core",
