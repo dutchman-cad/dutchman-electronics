@@ -460,10 +460,14 @@ impl Writer<'_> {
         let fills = self.current_fill(path, zone)?;
         self.fill_as_copper(path, zone, &fills)?;
         let written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
-        for (id, name) in layers {
+        let id = zone.attributes.get(UUID);
+        let id = id.filter(|value| kicad && written_attribute(UUID, value));
+        let alone = layers.len() == 1 && boundary.rings.len() == 1;
+        let mut copy = 0_u8;
+        for (layer, name) in layers {
             let name = quoted(&name);
             let empty = Vec::new();
-            let saved = fills.get(id).unwrap_or(&empty);
+            let saved = fills.get(layer).unwrap_or(&empty);
             // A saved ring goes into the zone of the piece that has most of its corners.
             let mut owners = Vec::with_capacity(saved.len());
             for ring in saved {
@@ -476,14 +480,17 @@ impl Writer<'_> {
             }
             if owners.contains(&None) {
                 self.dropped(
-                    &format!("{path}/fill/regions/{id}"),
+                    &format!("{path}/fill/regions/{layer}"),
                     "Some saved copper lies outside every zone in the new file, so it is \
                      missing there. Fill the zones again and check it",
                 );
             }
             for (piece, outline) in boundary.rings.iter().enumerate() {
+                let uuid = id.map(|id| copy_uuid(id, (!alone).then_some(copy)));
+                copy = copy.wrapping_add(1);
+                let uuid = uuid.unwrap_or_default();
                 self.output.push_str(&format!(
-                    "(zone{net}{locked} (layer {name}){named} {display}{settings}\n(polygon {})\n",
+                    "(zone{net}{locked} (layer {name}){named}{uuid} {display}{settings}\n(polygon {})\n",
                     points(&outline.corners)
                 ));
                 for hole in &holes {
@@ -634,8 +641,10 @@ impl Writer<'_> {
             let value = zone.attributes.get(key)?;
             (kicad && written_attribute(key, value)).then_some(value.as_str())
         };
-        if let Some(kind) = own("kicad.teardrop") {
-            out.push_str(&format!(" (attr (teardrop (type {kind})))"));
+        // With the teardrop mark, a refill removes the zone unless its pad or via still asks for
+        // a teardrop, and we do not keep those settings.
+        if own("kicad.teardrop").is_some() {
+            self.flattened(path, TEARDROP);
         }
         // A solid connection and no connection are forms of their own; no word means relief.
         let connect = match zone.thermal.as_ref().map(|t| t.mode) {
@@ -991,6 +1000,22 @@ pub(super) fn has_kicad_settings(zone: &Zone) -> bool {
     zone.attributes.contains_key(KICAD_ZONE)
 }
 
+/// The attribute that holds the ID of a KiCad zone.
+const UUID: &str = "kicad.uuid";
+
+const TEARDROP: &str = "A teardrop becomes an ordinary zone, so that KiCad keeps it when you fill \
+     the zones. KiCad's teardrop tool does not change it any more";
+
+/// The ID token of one written zone. Where one zone of the document is written as several, each
+/// gets its own ID: `copy` replaces the last two digits, which keeps the order between the IDs of
+/// different zones.
+fn copy_uuid(id: &str, copy: Option<u8>) -> String {
+    match (copy, id.get(..34)) {
+        (Some(copy), Some(start)) => format!(" (uuid \"{start}{copy:02x}\")"),
+        _ => format!(" (uuid \"{id}\")"),
+    }
+}
+
 /// Whether an attribute of a KiCad zone is one we write back. The values come from the document,
 /// so only the words and numbers KiCad saves pass.
 fn written_attribute(key: &str, value: &str) -> bool {
@@ -998,6 +1023,13 @@ fn written_attribute(key: &str, value: &str) -> bool {
     match key {
         KICAD_ZONE => true,
         "kicad.teardrop" => value == "padvia",
+        UUID => {
+            value.len() == 36
+                && value.bytes().enumerate().all(|(i, b)| match i {
+                    8 | 13 | 18 | 23 => b == b'-',
+                    _ => b.is_ascii_hexdigit(),
+                })
+        }
         "kicad.smoothing" => matches!(value, "fillet" | "chamfer"),
         "kicad.radius" | "kicad.hatch_min_hole_area" => number(value),
         "kicad.hatch_border_algorithm" => value == "hatch_thickness",

@@ -191,6 +191,32 @@ def parse_ipcd356(text):
     return points
 
 
+# KiCad's netlist export keeps only this many characters of a longer net name, its last ones.
+NETLIST_NAME = 58
+
+
+def net_words(node):
+    """The name of every `net` entry of a board file that KiCad saved."""
+    if not isinstance(node, list):
+        return
+    if len(node) > 1 and node[0] == 'net':
+        yield node[-1]
+    for child in node:
+        yield from net_words(child)
+
+
+def whole_names(points, board):
+    """Gives each name that the netlist cut back from the board, when one net alone ends so."""
+    names = {net_key(name) for name in net_words(board)}
+    for point in points:
+        net = point['net']
+        if net and len(net) == NETLIST_NAME and net not in names:
+            ends = [name for name in names if name.endswith(net)]
+            if len(ends) == 1:
+                point['net'] = ends[0]
+    return points
+
+
 COORDINATES = r'(?:X([+-]?[0-9]*\.?[0-9]+))?(?:Y([+-]?[0-9]*\.?[0-9]+))?'
 HIT = re.compile(COORDINATES + '(?:G85' + COORDINATES + ')?')
 TOOL = re.compile(r'T([0-9]+)C([0-9]*\.?[0-9]+)')
@@ -791,12 +817,20 @@ def via_openings(board):
     return found
 
 
-def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask')):
+def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
     """The strokes and the filled shapes that the board and its parts have on a layer of
     `suffixes`. A circle that is not filled is two half circles, as in `neutral_drawings`.
-    `own` says that footprints have drawings of their own, which we do not compare."""
-    # A via's own opening is no drawing: the mask check compares it at its via.
-    openings = via_openings(board)
+    `own` says that footprints have drawings of their own, which we do not compare. `said` has
+    the filled areas of the document's drawings."""
+
+    def drawing(circle):
+        outline = file_outline(circle, lambda x, y: (x, y))
+        return any(area['layer'] == value(circle, 'layer') and area['outline'] is not None
+                   and outline_difference(area['outline'], outline) is None for area in said)
+
+    # A via's own opening is no drawing: the mask check compares it at its via. A circle that the
+    # document draws there is one.
+    openings = [circle for circle in via_openings(board) if not drawing(circle)]
     shapes = [(shape, '', lambda x, y: (x, y)) for shape in board
               if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text'
               and shape not in openings]
@@ -1332,8 +1366,13 @@ def neutral_texts(board_id, board, user=None):
         up, _, across = text['anchor'].rpartition('_')
         words = {'top', 'bottom', 'left', 'right'} & {up, across}
         at = text['position']['x'], text['position']['y']
+        height = kicad_text_size(text)
+        # The width is in the measure of `size`, which KiCad's height may not be.
+        wide = text.get('width')
+        if wide is not None:
+            wide = round(height * wide / text['size'], 6)
         found.append({'path': f'/boards/{board_id}/texts/{text_id}', 'at': at, 'text': text['text'],
-                      'label': f'text {text_id} at {where(*at)}', 'height': kicad_text_size(text),
+                      'label': f'text {text_id} at {where(*at)}', 'height': height, 'wide': wide,
                       'layer': drawing_layer(board, text['layer'], user),
                       'expression': bool(text.get('expression')), 'part': owner_of(board, text),
                       'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),
@@ -2096,7 +2135,9 @@ def compare_texts(expected, actual, losses, source=None, ink=None, source_losses
             cell.differ(losses, f'{path}/anchor', f'{label}: {words[0]}, expected {words[1]}')
         if text['knockout'] != read['knockout']:
             cell.differ(losses, f'{path}/knockout', f'{label}: another knockout')
-        if 'width' in read and not near(read['height'], read['width']):
+        # Without a width of their own the letters are as wide as they are high.
+        wide = text.get('wide')
+        if 'width' in read and not near(read['width'], read['height'] if wide is None else wide):
             cell.differ(losses, f'{path}/size', f'{label}: letters {read["width"]:g} mm wide and '
                                                 f'{read["height"]:g} mm high')
         if text.get('thickness') is not None and read.get('thickness') is not None \
@@ -2423,7 +2464,9 @@ ROUND_FAMILY = ('circle', 'oval', 'rectangle', 'rounded_rectangle')
 def wanted_opening(layer_shape, place, margin, ratio=0.0):
     """The opening a margin around one copper shape makes: every point within the margin of the
     copper, or, for a negative one, every point that far inside it. A ratio adds that share of the
-    shape's size along each axis, and keeps the corners' ratio, as KiCad 10.0.9 plots its paste.
+    shape's size along each axis. Where that makes the two margins differ, the corners keep their
+    ratio; where they are equal, as on a square pad, the corner radius grows or shrinks by the
+    margin, as KiCad 10.0.9 plots its paste.
     None when we cannot say, and an empty dictionary when nothing is left."""
     outlines = shape_outlines(layer_shape, place)
     if not outlines:
@@ -2450,15 +2493,17 @@ def wanted_opening(layer_shape, place, margin, ratio=0.0):
                 radius = shape.get('corner_radius') if share is None else share * short
                 if radius is None:
                     return None
+            # The margin of both axes, which a square shape has: see below for the others.
+            total = margin + ratio * width
             round_by = {}
             for name in CORNERS:
                 own = radius if shape.get('corners') is None or name in shape['corners'] else 0.0
-                round_by[name] = max(own + margin, 0.0) if own > 0 or margin > 0 else 0.0
+                round_by[name] = max(own + total, 0.0) if own > 0 or total > 0 else 0.0
             width = width * (1 + 2 * ratio) + 2 * margin
             height = height * (1 + 2 * ratio) + 2 * margin
             if min(width, height) <= NOTHING:
                 return {}
-            if ratio and short > 0:
+            if ratio and short > 0 and not near(shape['width'], shape['height']):
                 share = min(width, height) / short
                 round_by = {name: radius * share if shape.get('corners') is None
                             or name in shape['corners'] else 0.0 for name in CORNERS}
@@ -2492,7 +2537,8 @@ def around(outlines, margin):
         ranges = (area if len(areas) == 1 else max(areas), area)
     if margin > 0:
         bounds = [bounds[0] - margin, bounds[1] - margin, bounds[2] + margin, bounds[3] + margin]
-    return {'bounds': tuple(bounds), 'area': ranges, 'length': length, 'inside': margin < 0}
+    return {'bounds': tuple(bounds), 'area': ranges, 'length': length, 'inside': margin < 0,
+            'chords': margin > 0}
 
 
 def mid_of(bounds):
@@ -2515,6 +2561,14 @@ def same_opening(want, got):
     else:
         fits = all(near(a, b, tolerance) for a, b in zip(got['bounds'], want['bounds']))
     slack = AREA_TOLERANCE + want['length'] * (CHORD if loose else GRID)
+    if want.get('chords'):
+        # Chords for a rounded corner fall short of the arc, never beyond it.
+        x, y, right, top = got['bounds']
+        low_x, low_y, high_x, high_y = want['bounds']
+        fits = all(-tolerance <= inward <= CHORD + tolerance for inward in
+                   (x - low_x, y - low_y, high_x - right, high_y - top))
+        return (fits and want['area'][0] - slack - want['length'] * CHORD <= got['area']
+                <= want['area'][1] + slack)
     return fits and want['area'][0] - slack <= got['area'] <= want['area'][1] + slack
 
 
@@ -3408,17 +3462,20 @@ def fills_by_net(board):
     return groups
 
 
-def compare_refill(written, refilled, probe=None):
+def compare_refill(written, refilled, probe=None, original=None):
     """The copper of each net on each layer as we saved it, and as KiCad fills it again.
 
     A difference is a note, not a fault, for one reason only: KiCad leaves out copper narrower
     than a zone's minimum width, and cuts round clearances as chords. `probe` gives the board
     filled again with both set to `PROBE`, and is asked only when something differs. The
     difference then needs a fill that adds no copper, and a probe that has the saved area.
-    Connections are a column of their own, which this does not change."""
+    Connections are a column of their own, which this does not change.
+
+    `original` gives the source's own board filled again, or None without one. Where KiCad fills
+    it as it fills ours, the difference is that the source's saved fill is out of date."""
     saved, filled = fills_by_net(written), fills_by_net(refilled)
     cell = Cell(len(saved))
-    probed = None
+    probed, source_fills = None, None
     for (layer, net), outlines in sorted(saved.items()):
         again = filled.get((layer, net), [])
         label = f'{net or "no net"} on {layer}'
@@ -3431,6 +3488,16 @@ def compare_refill(written, refilled, probe=None):
             continue
         text = (f'{label}: {new_area:.3f} mm2 in {new_pieces} piece(s), saved '
                 f'{area:.3f} mm2 in {pieces}')
+        if original is not None and source_fills is None:
+            board = original()
+            source_fills = {} if board is None else fills_by_net(board)
+        theirs = (source_fills or {}).get((layer, net))
+        if theirs and sum(len(o.chords) for o in theirs) <= MOST_FILL_EDGES:
+            their_area, their_pieces = union_of(theirs)
+            if abs(new_area - their_area) <= allowed and new_pieces == their_pieces:
+                cell.noted.append(f'{text}; KiCad fills the source board the same way, so its '
+                                  'saved fill is out of date')
+                continue
         # A fill that adds copper has another cause, and needs no probe to say so.
         if probe is None or new_area > area + allowed:
             cell.wrong.append(text)
@@ -3814,11 +3881,11 @@ def parse_count(text):
     raise ParseError('KiCad printed no count of its connections')
 
 
-def compare_connections(wanted, written, refilled, lone=None, notes=()):
+def compare_connections(wanted, written, refilled, lone=None, notes=(), original=None):
     """The open connections of each net: in the source, in the board as written, and after KiCad
     filled its zones again. No loss note explains a difference. `lone` counts, by net, the open
     connections to filled shapes that touch no pad, via, or track: a note of the writer must say
-    each one."""
+    each one. `original` gives KiCad's count of the source's own board filled again, or None."""
     cell = Cell(len(wanted))
     for counted, when in ((written, ''), (refilled, ' after a refill')):
         total = sum(counted['nets'].values())
@@ -3831,8 +3898,12 @@ def compare_connections(wanted, written, refilled, lone=None, notes=()):
         if got != want:
             cell.wrong.append(f'net {name}: {got} open in KiCad, {want} in the source')
         if after != want and after != got:
-            cell.wrong.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
-                              'source')
+            text = f'net {name}: {after} open in KiCad after a refill, {want} in the source'
+            theirs = original() if original is not None else None
+            if theirs is not None and theirs['nets'].get(name, 0) == after:
+                cell.noted.append(f'{text}, and as many in the source board after a refill')
+            else:
+                cell.wrong.append(text)
     lone, said = lone or {}, lone_notes(notes)
     if said is None:
         cell.noted.append('the writer cannot tell which copper touches no pad, via, or track')
@@ -4629,6 +4700,30 @@ def check_board(kicad, name, source, work):
 
     kept = parse_board(saved.read_text(encoding='utf-8'))
 
+    refilled_originals = []
+
+    def original_refilled():
+        """KiCad's copy of the source's own board with its zones filled again, or None where
+        `NAME.original.kicad_pcb` is not there."""
+        if refilled_originals:
+            return refilled_originals[0]
+        beside = source / f'{name}.original.kicad_pcb'
+        if not beside.exists():
+            return None
+        folder = work / 'original'
+        folder.mkdir()
+        board_file = folder / pcb.name
+        shutil.copyfile(beside, board_file)
+        for ending in ('.kicad_pro', '.kicad_dru'):
+            settings = source / f'{name}.original{ending}'
+            if settings.exists():
+                shutil.copyfile(settings, folder / f'{name}{ending}')
+        output = folder / 'drc.json'
+        kicad.make(output, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
+                   '--save-board', '-o', str(output), str(board_file))
+        refilled_originals.append(board_file)
+        return board_file
+
     def apart():
         """The paths of the pads that the file holds as two."""
         return {pad['path'] for pad, *_ in split_pads(neutral_pads(board_id, board),
@@ -4637,8 +4732,8 @@ def check_board(kicad, name, source, work):
     def nets():
         output = work / 'netlist.d356'
         kicad.make(output, 'pcb', 'export', 'ipcd356', '-o', str(output), str(pcb))
-        cell = compare_nets(neutral_points(board_id, board, apart()),
-                            parse_ipcd356(output.read_text(encoding='utf-8')), losses)
+        points = whole_names(parse_ipcd356(output.read_text(encoding='utf-8')), kept)
+        cell = compare_nets(neutral_points(board_id, board, apart()), points, losses)
         cell.wrong += misnamed
         return cell
 
@@ -4686,8 +4781,8 @@ def check_board(kicad, name, source, work):
         items, holes = neutral_openings(board_id, board)
         layers = [layer for layer in OPENING_LAYERS if layer.endswith(suffix)]
         items = [item for item in items if item['layer'] in layers]
-        filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,))
         wanted = neutral_drawings(board_id, board, (suffix,))
+        filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,), wanted[1])
         drawings = compare_drawings(wanted, filed, losses)
         excused = drawn_openings(wanted[1], filed[1])
         texts = {}
@@ -4735,7 +4830,11 @@ def check_board(kicad, name, source, work):
         return parse_board(finer.read_text(encoding='utf-8'))
 
     def refill():
-        return compare_refill(written, kept, refill_finer)
+        def original():
+            found = original_refilled()
+            return None if found is None else parse_board(found.read_text(encoding='utf-8'))
+
+        return compare_refill(written, kept, refill_finer, original)
 
     def texts():
         wanted = neutral_texts(board_id, board, user_layers(kept, board))
@@ -4746,15 +4845,19 @@ def check_board(kicad, name, source, work):
         return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking)
 
     def drawings():
-        return compare_drawings(
-            neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board)),
-            file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS), losses)
+        wanted = neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board))
+        filed = file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS, wanted[1])
+        return compare_drawings(wanted, filed, losses)
 
     def connections():
         fills = zone_fills(written)
         wanted = source_connections(board_id, board, fills, apart=apart())
+        def original():
+            found = original_refilled()
+            return None if found is None else kicad.count(found)
+
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
-                                   source_lone(board_id, board, fills), notes['kicad'])
+                                   source_lone(board_id, board, fills), notes['kicad'], original)
 
     def shorts():
         output = as_saved.parent / 'drc.json'
@@ -4826,7 +4929,9 @@ def main():
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     names = sorted(path.name.removesuffix('.kicad_pcb')
-                   for path in args.converted.glob('*.kicad_pcb'))
+                   for path in args.converted.glob('*.kicad_pcb')
+                   # A source board beside its conversion: see `original_refilled`.
+                   if not path.name.endswith('.original.kicad_pcb'))
     if not names:
         print(f'no boards in {args.converted}', file=sys.stderr)
         return 2

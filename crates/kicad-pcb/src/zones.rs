@@ -57,6 +57,15 @@ fn only(node: &Node, heads: &[&str], atoms: &[&str]) -> Result<(), &'static str>
     known.then_some(()).ok_or(UNKNOWN_SETTING)
 }
 
+/// Whether the text has the form of a UUID: hex digits in groups of 8, 4, 4, 4, and 12.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 /// The settings of a zone, or why it cannot be kept as a zone.
 pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
     only(
@@ -108,6 +117,13 @@ pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
             }
             more.own.insert("kicad.teardrop".into(), "padvia".into());
         }
+    }
+    // Where two zones of one priority overlap, KiCad's refill gives the area by their IDs.
+    let id = ["uuid", "tstamp"]
+        .iter()
+        .find_map(|key| zone.child(key).and_then(|n| n.str_at(0)));
+    if let Some(id) = id.filter(|id| is_uuid(id)) {
+        more.own.insert("kicad.uuid".into(), id.into());
     }
     // How the outline is drawn on screen. It changes no copper.
     if let Some(hatch) = zone.child("hatch") {

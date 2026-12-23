@@ -15,6 +15,7 @@ use dutchman_board_model::{validate, Document, FillStyle, ThermalMode, Zone};
 
 const BOARD: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-settings.kicad_pcb");
 const HATCHED: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb");
+const IDS: &[u8] = include_bytes!("../../kicad-pcb/tests/boards/k10-zone-ids.kicad_pcb");
 
 fn converted(read: &ReadOutcome) -> Document {
     let doc = convert_read(read).unwrap();
@@ -118,7 +119,23 @@ fn a_written_board_states_the_zones_again() {
             (s.thermal_gap, s.spoke_width),
             (t.thermal_gap, t.spoke_width)
         );
-        assert_eq!(s.own, t.own, "{name}");
+        // A zone written once for each layer has an ID for each, alike but for its end. A
+        // teardrop comes back as an ordinary zone.
+        let start = |own: &std::collections::BTreeMap<String, String>| {
+            own.get("kicad.uuid")
+                .and_then(|id| id.get(..34))
+                .map(str::to_string)
+        };
+        assert_eq!(start(&s.own), start(&t.own), "{name}");
+        let others = |own: &std::collections::BTreeMap<String, String>| {
+            let mut own = own.clone();
+            own.remove("kicad.uuid");
+            own.remove("kicad.teardrop");
+            own
+        };
+        assert_eq!(others(&s.own), others(&t.own), "{name}");
+        assert!(start(&t.own).is_some(), "{name}");
+        assert!(!t.own.contains_key("kicad.teardrop"), "{name}");
         assert_eq!(s.holes.len(), t.holes.len(), "{name}");
         assert_eq!(a.outline.segments.len(), b.outline.segments.len(), "{name}");
         assert_eq!(a.copper.is_empty(), b.copper.is_empty(), "{name}");
@@ -209,4 +226,46 @@ fn an_attribute_that_kicad_does_not_save_is_not_written() {
             .insert("kicad.smoothing".into(), "fillet) (net \"A\"".into());
     }
     assert!(!written(&doc).contains("fillet)"));
+}
+
+#[test]
+fn a_written_zone_keeps_its_id() {
+    // KiCad's refill gives the area that two zones of one priority share by their IDs.
+    let (_, text, back) = round_trip(IDS);
+    for id in [
+        "ffffffff-ffff-4fff-8fff-fffffffffff1",
+        "11111111-1111-4111-8111-111111111111",
+    ] {
+        assert_eq!(text.matches(&format!("(uuid \"{id}\")")).count(), 1, "{id}");
+    }
+    let ids: Vec<_> = pours(&back.board)
+        .into_iter()
+        .map(|(name, _, _, settings)| (name, settings.own.get("kicad.uuid").cloned()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (
+                "A".to_string(),
+                Some("ffffffff-ffff-4fff-8fff-fffffffffff1".to_string())
+            ),
+            (
+                "B".to_string(),
+                Some("11111111-1111-4111-8111-111111111111".to_string())
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_teardrop_is_written_as_an_ordinary_zone() {
+    let (source, text, _) = round_trip(BOARD);
+    let teardrops = source
+        .board
+        .zone_settings
+        .pours
+        .values()
+        .filter(|s| s.own.contains_key("kicad.teardrop"));
+    assert_eq!(teardrops.count(), 1);
+    assert!(!text.contains("(teardrop"));
 }

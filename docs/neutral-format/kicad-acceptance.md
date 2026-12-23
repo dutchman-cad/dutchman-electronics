@@ -38,6 +38,11 @@ lines of each framed text; `NAME.neutral.json`, the neutral document as the KiCa
 That the command's printed report has every note of the document and of the writer is tested in
 `crates/dutchman-electronics/tests/convert_report.rs` and `src/convert.rs`, not in this table.
 
+A source that is a KiCad board can also give the board itself, as `NAME.original.kicad_pcb` with its
+project as `NAME.original.kicad_pro`. A saved fill can be out of date, so where ours changes at a
+refill, KiCad fills the source board too. A net's copper or open connections that come out the same
+there are `noted`, not `wrong`.
+
 ## What each column compares
 
 | Column | What KiCad prints | Compared with the neutral document |
@@ -60,6 +65,8 @@ That the command's printed report has every note of the document and of the writ
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | shorts | `pcb drc --format json`, on the file as written and after KiCad filled its zones, and the files themselves | [No two nets may touch](#shorts) that do not touch in the source |
 | notes | Nothing | Number of notes from reading and from writing |
+
+The netlist export keeps only the last 58 characters of a longer net name, so the check reads the whole name from the saved board where one net alone ends so.
 
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
 that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.

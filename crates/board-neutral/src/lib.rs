@@ -579,6 +579,14 @@ fn pad(
             },
         );
     }
+    // A drilled pad that is not plated has copper only where the source draws it. Say so for
+    // the other copper layers: without that, a writer cannot tell none from unknown.
+    if hole.is_some() && !plated {
+        for &j in stack {
+            let key = format!("layer-{}", placed(j));
+            ps.layers.entry(key).or_insert(n::LayerShape::NoCopper);
+        }
+    }
     if lines > 0 {
         dropped(
             doc,

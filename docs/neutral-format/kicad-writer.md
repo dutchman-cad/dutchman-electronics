@@ -318,6 +318,11 @@ end of a line shares that corner.
 | Saved fill | `filled_polygon` | `k10-one-zone` and `k10-zone-cutout` |
 | Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
 
+Two things of a zone that came from KiCad decide what a refill there gives:
+
+- Its ID (`kicad.uuid`, written as `uuid`). Where two zones of one priority overlap, KiCad gives the shared area by their IDs: on `k10-zone-ids`, exchanging the two IDs exchanged the winner. Where one zone of the document becomes several KiCad zones, the last two digits of the ID number them.
+- A teardrop mark is not written. With it, a refill in KiCad 10.0.9 removed the zone when its pad or via carried no teardrop settings, and we do not keep those. The zone is written as an ordinary zone, with a `target.intent_flattened` note.
+
 A copper region stays a graphic and never becomes a zone. It may hold lines and
 circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a
 `net` token after the layer: KiCad 10.0.9 saves a filled polygon and circle that way when
@@ -645,6 +650,8 @@ its hole in the drill file. It joins copper on the first of its layers from the 
 pad with two or more has a `target.intent_flattened` note at `padstack/layers`. We do not write one
 pad for each layer instead: the drill file then has the hole once for each, and the rule check
 reports holes in one place. A layer that says nothing about its copper still leaves such a pad out.
+A board read from another format states no copper for the other layers of a drilled unplated pad,
+so its ring on one face stays in the file.
 
 No board of ours shows a custom or chamfered shape inside a `padstack`, or a plated pad without
 copper, so we asked KiCad 10.0.9 with a board written by hand, on four copper layers. It loaded
