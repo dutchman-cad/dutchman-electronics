@@ -607,3 +607,34 @@ fn a_stated_empty_pad_number_is_written_empty_without_a_note() {
     assert!(users > 0);
     assert_eq!(text.matches("(pad \"\" smd ").count(), users);
 }
+
+#[test]
+fn a_very_short_outline_segment_is_joined_to_the_line_beside_it() {
+    // A rectangle of 10.0000025 by 5 mm whose bottom edge ends in a step of 2.5 nm.
+    let mut value = copper_board(2);
+    let corners = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0000025, 0.0],
+        [10.0000025, 5.0],
+        [0.0, 5.0],
+    ];
+    let outer: Vec<_> = (corners.iter())
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(a, b)| {
+            serde_json::json!({"curve":{"type":"line",
+                "start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}}})
+        })
+        .collect();
+    value["boards"]["b1"]["boundary"] = serde_json::json!([{"outer": outer}]);
+    let (text, notes) = encoded(value);
+    let edges: Vec<_> = text
+        .lines()
+        .filter(|l| l.contains("(layer \"Edge.Cuts\")"))
+        .collect();
+    assert_eq!(edges.len(), 4, "{edges:?}");
+    assert!(edges[0].starts_with("(gr_line (start 0 0) (end 10.0000025 0)"));
+    assert!(edges[1].starts_with("(gr_line (start 10.0000025 0) (end 10.0000025 -5)"));
+    assert!(notes.iter().any(|n| n.code == "target.intent_flattened"
+        && n.field_paths.iter().any(|p| p == "/boards/b1/boundary/0")));
+}

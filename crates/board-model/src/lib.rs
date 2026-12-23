@@ -1138,6 +1138,16 @@ pub enum RuleConstraint {
     HoleSize { min: f64, max: f64 },
 }
 
+/// What a clearance rule asks of every pair of different nets that it takes, also when
+/// exceptions keep the reader from handing over its [`RuleConstraint`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LeastClearance {
+    /// The general clearance the rule states, in millimeters, above zero.
+    Stated(f64),
+    /// The rule leaves some pairs unchecked, or its number cannot be read.
+    Unknown,
+}
+
 /// A design rule as the file states it. Storing a rule does not check the board against it.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1156,6 +1166,10 @@ pub struct DesignRule {
     pub priority: Option<i32>,
     /// The values, when the reader understands all of them.
     pub constraint: Option<RuleConstraint>,
+    /// For a clearance rule between different nets; `None` for every other rule. It is read
+    /// from `fields`, so it is not serialized.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub least_clearance: Option<LeastClearance>,
     /// Every field of the source's record, by its own name.
     pub fields: std::collections::BTreeMap<String, String>,
 }

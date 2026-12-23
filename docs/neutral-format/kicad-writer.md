@@ -331,6 +331,11 @@ written, corners closer than 0.001 mm become one (KiCad 10.0.9 calls an outline 
 segment malformed), contours that meet no other one keep their arcs, and the notes are
 `target.intent_flattened` and, with arcs, `geometry.approximated`.
 
+A straight outline segment shorter than 0.001 mm with a longer straight segment beside it is left
+out, and that neighbor is moved onto its other end, with a `target.intent_flattened` note. KiCad
+10.0.9 reported an outline segment a few nanometers long as malformed. A short segment with no
+longer straight neighbor stays.
+
 Contours that are apart are written one by one, as above. Contours that touch, overlap, or lie
 in one another are joined first, so that the copper on the layer is that of the document:
 
@@ -785,6 +790,14 @@ mechanical layer, unless the name is empty, is taken, or is one that KiCad uses 
 brings a user layer back as the same kind. An unclassified layer
 would come back as mechanical, so its drawings are omitted with a note, as are drawings on
 outline layers, on layers without a side, and on a 46th mechanical layer.
+
+KiCad 10.0.9 reports a footprint courtyard as malformed when it is not a closed shape, such as
+a square with a cross that marks the middle of the part. So a footprint's courtyard line or arc
+that is no part of a closed figure goes to the fabrication layer of its side, with a
+`target.intent_flattened` note. We take away each line with an end that no
+other one meets within 0.001 mm, and repeat until none is left; a line drawn twice counts once. Board drawings that no part
+owns stay where they are, and so does the courtyard of a footprint with more than 2,000 lines
+and arcs.
 
 | Neutral object | Written form | Board that shows it |
 |---|---|---|

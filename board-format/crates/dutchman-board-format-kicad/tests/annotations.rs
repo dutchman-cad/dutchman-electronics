@@ -558,3 +558,32 @@ fn the_output_budget_covers_drawings() {
     };
     assert!(encode(&doc, &budget, false).is_err());
 }
+
+#[test]
+fn courtyard_lines_that_close_nothing_go_to_the_fabrication_layer() {
+    // A square of 4 by 2 mm, and a cross of 0.5 mm arms in its middle, one arm drawn twice.
+    let square = contour(&[[-2.0, -1.0], [2.0, -1.0], [2.0, 1.0], [-2.0, 1.0]]);
+    let arm = |to: [f64; 2]| path("yard", 0.05, json!([line([0.0, 0.0], to)]));
+    let graphics = json!({
+        "square": path("yard", 0.05, square),
+        "east": arm([0.5, 0.0]),
+        "east_again": arm([0.5, 0.0]),
+        "north": arm([0.0, 0.5]),
+        "west": arm([-0.5, 0.0]),
+        "south": arm([0.0, -0.5]),
+    });
+    for (side, front) in [("top", "F"), ("bottom", "B")] {
+        let (text, encoded) = write(&part(side, graphics.clone(), json!({})));
+        let on = |layer: &str| {
+            let end = format!("(layer \"{front}.{layer}\"))");
+            let lines = text.lines().filter(|l| l.starts_with("(fp_line "));
+            lines.filter(|l| l.ends_with(&end)).count()
+        };
+        assert_eq!((on("CrtYd"), on("Fab")), (4, 5), "{side}\n{text}");
+        assert!(text.contains(&format!("\"{front}.Fab\" user)")));
+        for id in ["east", "east_again", "north", "west", "south"] {
+            assert!(flattened(&encoded, &format!("components/r/graphics/{id}")));
+        }
+        assert!(!any_note(&encoded, "components/r/graphics/square"));
+    }
+}

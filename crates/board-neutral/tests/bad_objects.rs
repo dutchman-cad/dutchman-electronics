@@ -623,6 +623,7 @@ fn a_rule_that_is_not_valid_keeps_only_its_source_record() {
         board_wide: true,
         enabled: true,
         priority: Some(1),
+        least_clearance: None,
         constraint: Some(RuleConstraint::TrackWidth {
             min: Some(0.5),
             preferred: Some(0.3),

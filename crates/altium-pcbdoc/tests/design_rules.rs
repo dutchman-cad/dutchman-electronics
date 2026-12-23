@@ -8,7 +8,7 @@
     clippy::unreachable
 )]
 use altium_pcbdoc::Altium;
-use board_model::{DesignRule, InputFormat, ReadOutcome, RuleConstraint, Severity};
+use board_model::{DesignRule, InputFormat, LeastClearance, ReadOutcome, RuleConstraint, Severity};
 use std::io::{Cursor, Write};
 use std::path::Path;
 
@@ -64,6 +64,10 @@ fn track_width_and_clearance_keep_their_recorded_numbers() {
         };
         near(min, 0.254);
         assert!(rule.board_wide && rule.enabled);
+        let Some(LeastClearance::Stated(least)) = rule.least_clearance else {
+            panic!("{:?}", rule.least_clearance)
+        };
+        near(least, 0.254);
         let rule = named(&rules, "HoleSize");
         let Some(RuleConstraint::HoleSize { min, max }) = rule.constraint else {
             panic!("{:?}", rule.constraint)

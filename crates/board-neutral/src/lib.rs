@@ -677,6 +677,7 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         }
         records.push(record);
     }
+    least_clearance(board, out, doc);
     doc.extensions.insert(
         SOURCE_RULES.into(),
         n::Extension {
@@ -713,6 +714,70 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         "Design rules that are switched off are kept as source records.",
         off,
     ));
+}
+
+/// The ID of the rule that [`least_clearance`] adds.
+const LEAST_CLEARANCE: &str = "clearance-least";
+
+/// A board without a clearance rule for every object that we can read would leave the clearance
+/// unstated, and a program that checks the board would use a number of its own. When every
+/// clearance rule that is on states a general number, no rule asks for less than the smallest of
+/// them, so that one becomes a board-wide rule, with a note.
+fn least_clearance(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
+    let on = || board.design_rules.iter().filter(|r| r.enabled);
+    if on()
+        .any(|r| r.board_wide && matches!(r.constraint, Some(b::RuleConstraint::Clearance { .. })))
+    {
+        return;
+    }
+    let mut least: Option<f64> = None;
+    let mut rules: u64 = 0;
+    for rule in on() {
+        match rule.least_clearance {
+            None => continue,
+            Some(b::LeastClearance::Unknown) => return,
+            Some(b::LeastClearance::Stated(min)) => {
+                least = Some(least.map_or(min, |least| least.min(min)));
+                rules = rules.saturating_add(1);
+            }
+        }
+    }
+    let Some(min) = least else {
+        return;
+    };
+    out.rules.insert(
+        LEAST_CLEARANCE.into(),
+        n::Rule {
+            name: None,
+            attributes: [
+                ("source_kind".to_string(), "Clearance".to_string()),
+                (
+                    "source_scope".to_string(),
+                    "the least of the clearance rules that are on".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            source_ref: None,
+            locked: None,
+            scope: vec![n::Selector::All],
+            priority: None,
+            constraint: n::Constraint::Clearance { min },
+        },
+    );
+    let mut note = Note::new(
+        "target.intent_flattened",
+        Stage::Encode,
+        format!(
+            "The source has no clearance rule for every object that we can read. The board-wide \
+             clearance is {min} mm, the least general clearance that its clearance rules state. A \
+             rule that asks for more is not held, and tables of clearances by object type are not \
+             read"
+        ),
+    )
+    .with_path(format!("/boards/board/rules/{LEAST_CLEARANCE}"));
+    note.count = rules;
+    doc.notes.push(note);
 }
 
 /// Converts a reader board and its decode notes into a valid document.

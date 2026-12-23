@@ -6,7 +6,7 @@
     clippy::panic,
     clippy::unreachable
 )]
-use board_model::{InputFormat, ReadOutcome, RuleConstraint};
+use board_model::{InputFormat, LeastClearance, ReadOutcome, RuleConstraint};
 use dutchman_board_core::{Budget, Note, Severity};
 use dutchman_board_model::{Constraint, Document, Rule, Selector};
 use std::path::Path;
@@ -167,6 +167,55 @@ fn a_narrower_scope_never_becomes_a_board_wide_rule() {
     assert_eq!(doc.boards["board"].rules.len(), 3);
     assert_eq!(note(&doc, "Width_GND").severity, Severity::Degraded);
     assert_eq!(note(&doc, "Width_off").severity, Severity::Info);
+}
+
+#[test]
+fn a_clearance_with_exceptions_keeps_the_least_stated_number() {
+    // README.txt, dense-board: clearance 0.254. We add exceptions to its rule, and then a
+    // second rule of 0.200 for some objects.
+    let mut source = read("dense-board.PcbDoc");
+    let least = |doc: &Document| -> Option<f64> {
+        let rule = doc.boards["board"].rules.get("clearance-least")?;
+        assert_eq!(rule.scope, [Selector::All]);
+        match rule.constraint {
+            Constraint::Clearance { min } => Some(min),
+            _ => panic!("{:?}", rule.constraint),
+        }
+    };
+    let notes = |doc: &Document| {
+        let path = "/boards/board/rules/clearance-least".to_string();
+        let found = doc.notes.iter().filter(|n| n.field_paths.contains(&path));
+        found.map(|n| (n.code.clone(), n.count)).collect::<Vec<_>>()
+    };
+    // The rule is read as it is, so nothing is added.
+    let doc = convert(&source);
+    assert_eq!((least(&doc), notes(&doc).len()), (None, 0));
+
+    let rules = &mut source.board.design_rules;
+    let at = rules.iter().position(|r| r.kind == "Clearance").unwrap();
+    rules[at].constraint = None;
+    let doc = convert(&source);
+    near(least(&doc).unwrap(), 0.254);
+    assert_eq!(notes(&doc), [("target.intent_flattened".to_string(), 1)]);
+    let findings = dutchman_board_model::validate(&doc, &Budget::default()).unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+
+    let mut narrow = source.board.design_rules[at].clone();
+    narrow.name = "Clearance_narrow".into();
+    narrow.board_wide = false;
+    narrow.least_clearance = Some(LeastClearance::Stated(0.2));
+    source.board.design_rules.push(narrow);
+    let doc = convert(&source);
+    near(least(&doc).unwrap(), 0.2);
+    assert_eq!(notes(&doc), [("target.intent_flattened".to_string(), 2)]);
+
+    // A rule that leaves pairs unchecked: no number holds for every pair.
+    let last = source.board.design_rules.last_mut().unwrap();
+    last.least_clearance = Some(LeastClearance::Unknown);
+    assert_eq!(least(&convert(&source)), None);
+    // Switched off, it says nothing.
+    source.board.design_rules.last_mut().unwrap().enabled = false;
+    near(least(&convert(&source)).unwrap(), 0.254);
 }
 
 #[test]

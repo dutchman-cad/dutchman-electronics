@@ -97,6 +97,63 @@ fn welded(corners: &[Point]) -> Vec<Point> {
     kept
 }
 
+/// The ends of a whole straight segment.
+fn ends(used: &CurveUse) -> Option<(Point, Point)> {
+    match used.curve {
+        Curve::Line { start, end } if used.interval.is_none() => Some((start, end)),
+        _ => None,
+    }
+}
+
+/// Leaves out each straight segment of a contour that is shorter than [`WELD`], and moves the end
+/// of a longer straight segment beside it, so that the contour stays closed. A short segment
+/// between two curves stays. Returns the contour and how many segments were left out.
+fn join_short_lines(contour: &[CurveUse]) -> (Vec<CurveUse>, usize) {
+    let mut out = contour.to_vec();
+    let mut joined: usize = 0;
+    let mut i: usize = 0;
+    while out.len() > 3 && i < out.len() {
+        let short = out
+            .get(i)
+            .and_then(ends)
+            .filter(|(a, b)| a.distance(*b) < WELD);
+        let Some((a, b)) = short else {
+            i = i.saturating_add(1);
+            continue;
+        };
+        let before = i.checked_sub(1).unwrap_or(out.len().saturating_sub(1));
+        let after = Some(i.saturating_add(1)).filter(|j| *j < out.len());
+        let beside = [before, after.unwrap_or(0)];
+        let moved = beside.into_iter().any(|j| {
+            let Some(used) = out.get_mut(j) else {
+                return false;
+            };
+            if ends(used).is_none_or(|(start, end)| start.distance(end) < WELD) {
+                return false;
+            }
+            let Curve::Line { start, end } = &mut used.curve else {
+                return false;
+            };
+            for (from, to) in [(a, b), (b, a)] {
+                for point in [&mut *start, &mut *end] {
+                    if point.distance(from) < WELD * 0.001 {
+                        *point = to;
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+        if moved {
+            out.remove(i);
+            joined = joined.saturating_add(1);
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    (out, joined)
+}
+
 /// Reports cut-outs that were cut into the outline, and the chords that took.
 fn cut_notes(notes: &mut Vec<Note>, path: &str, deviation: Option<f64>) {
     let message = "Cut-outs that cross or leave the outline are joined; the board area is that of \
@@ -980,7 +1037,18 @@ fn write_board(
             None => (0..contours.len()).collect(),
         };
         for (place, contour) in kept.iter().filter_map(|k| Some((*k, *contours.get(*k)?))) {
-            for c in contour {
+            let (contour, joined) = join_short_lines(contour);
+            if joined > 0 {
+                let message = format!(
+                    "{joined} outline segment(s) shorter than {WELD} mm are left out and the line \
+                     beside each is moved to close the gap; KiCad calls such an outline malformed"
+                );
+                let path = format!("/boards/{id}/boundary/{i}");
+                notes.push(
+                    Note::new("target.intent_flattened", Stage::Encode, message).with_path(path),
+                );
+            }
+            for c in &contour {
                 let mut c = c.clone();
                 // KiCad 10.0.9 reports copper that is near a circle on the edge layer, and inside it,
                 // as touching it. So a round board gets two half circles. A cut-out stays a circle.

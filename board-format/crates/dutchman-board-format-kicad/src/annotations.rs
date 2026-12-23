@@ -2,7 +2,7 @@
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
 use super::pad_shapes::{num, one_turn};
-use super::{curve, fit, point, quoted};
+use super::{curve, fit, point, quoted, WELD};
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
@@ -40,6 +40,9 @@ const KICAD_FONT: &str = "KiCad Font";
 const OUTSIDE: &str = "Outside the KiCad board writer envelope";
 const NO_LAYER: &str = "The layer has no KiCad layer that keeps its kind and side";
 const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply its own default";
+const LOOSE: &str =
+    "A courtyard drawing that is no part of a closed outline goes to the fabrication \
+     layer, because KiCad calls a courtyard with one malformed";
 const SHAPE: &str =
     "A drawing is written with a known stroke width and with lines, circular arcs, and circles, and a filled area only when there is not too much to join";
 
@@ -292,6 +295,78 @@ fn like_kicad(name: &str) -> bool {
             .any(|(_, entry)| entry.contains(&format!("\"{name}\"")))
 }
 
+/// The most lines and arcs of one footprint's courtyard that we look through; one with more is
+/// written as it is.
+const MAX_COURTYARD_PIECES: usize = 2_000;
+
+/// One line or arc of a courtyard, where it ends up.
+struct Piece {
+    front: bool,
+    start: Point,
+    middle: Point,
+    end: Point,
+}
+
+impl Piece {
+    fn closed(&self) -> bool {
+        self.start.distance(self.end) < WELD
+    }
+
+    /// Whether the two draw the same line or arc, in either direction.
+    fn same(&self, other: &Piece) -> bool {
+        let near = |a: Point, b: Point| a.distance(b) < WELD;
+        self.front == other.front
+            && near(self.middle, other.middle)
+            && (near(self.start, other.start) && near(self.end, other.end)
+                || near(self.start, other.end) && near(self.end, other.start))
+    }
+}
+
+/// Which pieces belong to a closed figure: we take away each piece with an end that no other piece
+/// meets, until none is left. A piece drawn twice counts once.
+fn closed(pieces: &[Piece]) -> Vec<bool> {
+    // The first piece that draws what each one draws.
+    let first: Vec<usize> = (pieces.iter().enumerate())
+        .map(|(i, piece)| pieces.iter().position(|p| p.same(piece)).unwrap_or(i))
+        .collect();
+    let mut alive: Vec<bool> = first.iter().enumerate().map(|(i, f)| i == *f).collect();
+    // For each end of a piece, the other pieces that meet it.
+    let meets: Vec<[Vec<usize>; 2]> = (pieces.iter().enumerate())
+        .map(|(i, piece)| {
+            [piece.start, piece.end].map(|end| {
+                (pieces.iter().enumerate())
+                    .filter(|(j, other)| {
+                        *j != i
+                            && first.get(*j) == Some(j)
+                            && other.front == piece.front
+                            && (other.start.distance(end) < WELD || other.end.distance(end) < WELD)
+                    })
+                    .map(|(j, _)| j)
+                    .collect()
+            })
+        })
+        .collect();
+    let mut check: Vec<usize> = (0..pieces.len()).collect();
+    while let Some(i) = check.pop() {
+        let (Some(piece), Some(ends)) = (pieces.get(i), meets.get(i)) else {
+            continue;
+        };
+        if alive.get(i) != Some(&true) || piece.closed() {
+            continue;
+        }
+        let free = |end: &Vec<usize>| !end.iter().any(|j| alive.get(*j) == Some(&true));
+        if ends.iter().any(free) {
+            if let Some(state) = alive.get_mut(i) {
+                *state = false;
+            }
+            check.extend(ends.iter().flatten());
+        }
+    }
+    (first.iter())
+        .map(|f| alive.get(*f) == Some(&true))
+        .collect()
+}
+
 /// Writes the text and graphics of one board and of its footprints.
 pub(super) struct Writer<'a> {
     board: &'a Board,
@@ -301,6 +376,8 @@ pub(super) struct Writer<'a> {
     users: BTreeMap<&'a Id, UserLayer>,
     /// What the board holds of each part that is written.
     owned: BTreeMap<&'a Id, Owned<'a>>,
+    /// The paths of the courtyard drawings of the current part that close no figure.
+    loose: BTreeSet<String>,
     /// The paths of the texts of the current part that its fields show.
     shown: BTreeSet<String>,
     budget: &'a Budget,
@@ -341,6 +418,7 @@ impl<'a> Writer<'a> {
             copper,
             users: user_layers(board, used),
             owned,
+            loose: BTreeSet::new(),
             shown: BTreeSet::new(),
             budget,
             meter: WorkMeter::new(budget),
@@ -483,6 +561,12 @@ impl<'a> Writer<'a> {
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
         let path = format!("{}/components/{id}", self.path);
+        let owned = self
+            .owned
+            .get(id)
+            .map(|o| o.graphics.clone())
+            .unwrap_or_default();
+        self.find_loose(&path, footprint, &owned, placement)?;
         if let Some(owned) = self.owned.remove(id) {
             let local = Some(Local::owned(placement));
             for (id, graphic) in owned.graphics {
@@ -510,6 +594,66 @@ impl<'a> Writer<'a> {
             let path = format!("{path}/texts/{id}");
             if !self.shown.contains(&path) {
                 self.text(&path, text, local, None, output, notes)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds the courtyard lines and arcs of one footprint that are no part of a closed figure,
+    /// such as a cross that marks its middle. KiCad 10.0.9 calls a courtyard with one malformed.
+    fn find_loose(
+        &mut self,
+        path: &str,
+        footprint: &Footprint,
+        owned: &[(&Id, &Graphic)],
+        placement: &Placement,
+    ) -> Result<(), Refusal> {
+        self.loose.clear();
+        let own = (owned.iter()).map(|(id, graphic)| {
+            let path = format!("{}/graphics/{id}", self.path);
+            (path, *graphic, Local::owned(placement))
+        });
+        let held = (footprint.graphics.iter()).map(|(id, graphic)| {
+            let path = format!("{path}/graphics/{id}");
+            (path, graphic, Local::new(placement))
+        });
+        let mut pieces = Vec::new();
+        let mut paths = Vec::new();
+        for (path, graphic, local) in own.chain(held) {
+            let GraphicGeometry::Path { path: open } = &graphic.geometry else {
+                continue;
+            };
+            let Some(layer) = self.layer(&graphic.layer, Some(local)) else {
+                continue;
+            };
+            if !layer.ends_with(".CrtYd") {
+                continue;
+            }
+            self.meter.spend(curves(&graphic.geometry))?;
+            for used in local.path(open).unwrap_or_default() {
+                let Some((a, b)) = used.effective_interval() else {
+                    continue;
+                };
+                let at = |t| used.curve.point_at(t);
+                if let (Some(start), Some(middle), Some(end)) = (at(a), at((a + b) / 2.0), at(b)) {
+                    pieces.push(Piece {
+                        front: layer.starts_with('F'),
+                        start,
+                        middle,
+                        end,
+                    });
+                    paths.push(path.clone());
+                }
+            }
+        }
+        if pieces.len() > MAX_COURTYARD_PIECES {
+            return Ok(());
+        }
+        let count = pieces.len() as u64;
+        self.meter.spend(count.saturating_mul(count))?;
+        for (path, closed) in paths.into_iter().zip(closed(&pieces)) {
+            if !closed {
+                self.loose.insert(path);
             }
         }
         Ok(())
@@ -571,6 +715,13 @@ impl<'a> Writer<'a> {
         };
         // A footprint's drawings are copied for each placement, so each one is paid for.
         self.meter.spend(curves(&graphic.geometry))?;
+        let mut layer = layer;
+        if self.loose.contains(path) {
+            if let Some(side) = layer.strip_suffix(".CrtYd") {
+                layer = format!("{side}.Fab");
+                flattened(notes, path, LOOSE);
+            }
+        }
         let width = graphic.stroke.as_ref().map(|s| s.width);
         // Each unfinished shape with its stroke width and whether it is filled.
         let mut shapes: Vec<(String, f64, bool)> = Vec::new();
