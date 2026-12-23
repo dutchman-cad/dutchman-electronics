@@ -619,6 +619,13 @@ fn read_within(
         let mut holes = Vec::new();
         for drill in drills {
             work.test(1)?;
+            // A blind or buried via has no hole in a plane its span does not reach.
+            if drill
+                .span
+                .is_some_and(|(first, last)| !(first..=last).contains(&layer))
+            {
+                continue;
+            }
             let reach = drill
                 .hole
                 .inset(-rules.clearance)
@@ -1241,6 +1248,7 @@ mod tests {
             hole,
             net: net.map(String::from),
             of: DrillOf::Pad("Free-S".into()),
+            span: None,
         }
     }
 
@@ -1257,6 +1265,7 @@ mod tests {
             hole: Hole::Round { diameter: 0.3 },
             net: Some("GND".into()),
             of: DrillOf::Via,
+            span: None,
         };
         let read_nets = |nets: &[Option<&str>]| {
             let data: Vec<u8> = nets.iter().flat_map(|&net| region_record(net)).collect();
@@ -1286,6 +1295,21 @@ mod tests {
         for nets in [&[Some("GND")][..], &[Some("GND"), None]] {
             assert!(read_nets(nets).1.is_empty(), "{nets:?}");
         }
+    }
+
+    /// The plane is layer 1: a via from layer 0 to 1 reaches it, one from layer 2 on does not.
+    #[test]
+    fn a_blind_via_cuts_only_the_planes_its_span_reaches() {
+        let via = |span| Drill {
+            at: p(20.0, 15.0),
+            hole: Hole::Round { diameter: 0.3 },
+            net: None,
+            of: DrillOf::Via,
+            span,
+        };
+        assert_eq!(plane_with(None, &[via(Some((0, 1)))]).0.len(), 1);
+        assert_eq!(plane_with(None, &[via(None)]).0.len(), 1);
+        assert!(plane_with(None, &[via(Some((2, 2)))]).0.is_empty());
     }
 
     #[test]
@@ -1593,12 +1617,14 @@ mod tests {
             hole: Hole::Round { diameter: 0.3 },
             net: Some(net.into()),
             of: DrillOf::Via,
+            span: None,
         };
         let pad = Drill {
             at: p(30.0, 15.0),
             hole: Hole::Round { diameter: 0.9 },
             net: Some("GND".into()),
             of: DrillOf::ComponentPad,
+            span: None,
         };
         let (regions, _) = regions_of(
             &split_record((0.0, 0.0, 50.0, 30.0), 0),
@@ -1636,6 +1662,7 @@ mod tests {
             hole: Hole::Round { diameter: 1.0 },
             net: Some("3V3".into()),
             of: DrillOf::ComponentPad,
+            span: None,
         };
         let data = split_record((0.0, 0.0, 50.0, 30.0), 0);
         let (regions, _) = regions_of(&data, &[], &[drill], &rules);

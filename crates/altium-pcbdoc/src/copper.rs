@@ -351,6 +351,9 @@ pub(crate) struct Drill {
     pub net: Option<String>,
     /// What the hole is, for the plane rules' scopes.
     pub of: DrillOf,
+    /// The layers the hole passes through, first and last index in the board's layers; `None`
+    /// for a hole through the whole board.
+    pub span: Option<(usize, usize)>,
 }
 
 /// What a drilled hole belongs to, as a rule's scope sees it.
@@ -1432,6 +1435,7 @@ pub(crate) fn pads(
                     Some(c) if c != NO_COMPONENT_INDEX => DrillOf::ComponentPad,
                     _ => DrillOf::Pad(format!("Free-{}", pad_designator(name_block))),
                 },
+                span: None,
             });
         }
         let shapes = g.get(49..52).ok_or("pad shapes cut short")?;
@@ -1953,6 +1957,7 @@ pub(crate) fn vias(
             hole: Hole::Round { diameter: drill },
             net: layers.net(body).ok().flatten(),
             of: DrillOf::Via,
+            span,
         });
         layers.check_record_net(body);
         items.push(CopperItem::Via {

@@ -33,7 +33,8 @@ net, its outline, and its clearances and thermal reliefs as holes. A part withou
 `four-layer-planes` does. It is not a zone: the source gives us final copper, and we do not make
 up pour settings.
 
-The reader cuts one hole for each via and pad, so holes that lie close together overlap, as
+The reader cuts no hole for a blind or buried via in a plane that its span does not reach. It
+cuts one hole for each other via and pad, so holes that lie close together overlap, as
 around the vias at (10.9, 17) and (10.6, 18) on `all-features`. We join such holes into one
 ([copper.rs](../../crates/board-neutral/src/copper.rs)). The lines and arcs stay exact; we only
 cut them where they meet. A hole across the outline becomes a notch, and copper that the holes
