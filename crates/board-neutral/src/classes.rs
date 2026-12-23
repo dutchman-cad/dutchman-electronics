@@ -58,8 +58,9 @@ pub(crate) fn net_classes(
         let mut note = Note::new(
             "rule.opaque_retained",
             Stage::Encode,
-            "Design rules name these net classes in their scope. We do not read such a scope, so \
-             the classes get no widths or clearances; the source records keep the rules.",
+            "Some design rules pick the parts of the board they cover by these net class names. \
+             We cannot read such a choice yet, so these classes get no track widths or \
+             clearances. Set them again in your design program.",
         )
         .with_path("/boards/board/netclasses");
         note.severity = Severity::Degraded;

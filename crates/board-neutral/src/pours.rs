@@ -58,8 +58,9 @@ impl<'a> Zones<'a> {
                 of.extend(items.into_iter().map(|i| (i, k)));
                 fitting.push(k);
             } else {
-                let message = "This pour does not fit its saved copper, so it is no zone; the \
-                               copper is written as plain areas.";
+                let message = "The outline of this copper zone does not fit its saved copper, so the new file \
+                 holds the copper as plain shapes. You cannot fill it again there. Draw the \
+                 zone again if you need to.";
                 let note = Note::new("target.intent_flattened", Stage::Encode, message);
                 doc.notes.push(note.with_path(format!("/pours/{k}")));
             }

@@ -692,5 +692,10 @@ fn copper_on_layers_the_board_does_not_have_is_left_out() {
     assert!(out.vias.is_empty() && out.components.is_empty());
     assert_eq!(out.routes.len(), 1);
     says(&doc, "/copper/0", DROPPED, &["does not have"]);
-    says(&doc, "/copper/1", DROPPED, &["not in the copper stack"]);
+    says(
+        &doc,
+        "/copper/1",
+        DROPPED,
+        &["not copper layers of the board"],
+    );
 }

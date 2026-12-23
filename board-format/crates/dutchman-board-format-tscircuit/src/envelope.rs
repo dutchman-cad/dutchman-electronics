@@ -438,9 +438,8 @@ fn frame(
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
     if frame.origin.distance(Point::default()) > SAME_POINT {
-        let message = "The file holds board coordinates, not where the board's origin lies in \
-                       the source"
-            .into();
+        let message =
+            "The new file does not keep where the original board had its zero point".into();
         lost(notes, growth, [format!("{path}/frame/origin")], message)?;
     }
     if frame
@@ -449,7 +448,8 @@ fn frame(
     {
         let paths = [format!("{path}/frame/source_transform")];
         let message =
-            "The way from the source's coordinates to the board's is not in the file".into();
+            "The new file does not keep how the original board's positions were moved or turned"
+                .into();
         lost(notes, growth, paths, message)?;
     }
     Ok(())

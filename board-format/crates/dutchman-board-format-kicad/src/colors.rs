@@ -180,8 +180,8 @@ pub(super) fn write(board: &Board, output: &mut String, notes: &mut Vec<Note>, p
             let Some(word) = word(color, suffix == "Mask") else {
                 lost(
                     field,
-                    "KiCad holds this color as a word, and there is none that it reads as this \
-                     color, so it is not written",
+                    "KiCad names this color by a word, and it has no word for this one, so the \
+                     color is left out",
                 );
                 continue;
             };
@@ -189,7 +189,8 @@ pub(super) fn write(board: &Board, output: &mut String, notes: &mut Vec<Note>, p
             if !written {
                 lost(
                     field,
-                    "The written stack has no layer for this color, so it is not written",
+                    "The layer stack in the new file has no layer for this color, so the color \
+                     is left out",
                 );
             }
         }

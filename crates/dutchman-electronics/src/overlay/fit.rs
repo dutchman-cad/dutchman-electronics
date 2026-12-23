@@ -16,6 +16,7 @@ use board_model::{
 use board_text::FrameLine;
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::{Document, KICAD_EM_PER_SIZE};
+use std::collections::BTreeSet;
 
 use super::system_fonts::{LocalFace, SystemFonts};
 use super::text::{draw, frame_stroke_rise, kicad_rise};
@@ -340,10 +341,28 @@ pub(crate) fn fit_texts(
             }
         }
     }
+    // A counted note can name texts that moved and texts that did not. Those that did not keep
+    // the words as they are.
+    let placed: BTreeSet<String> = placed.into_iter().collect();
+    let mut unmoved = Vec::new();
     document.notes.retain_mut(|note| {
-        if !note.field_paths.iter().any(|p| placed.contains(p)) {
+        if !note.message.contains(board_neutral::PLACED_BY_BASELINE) {
             return true;
         }
+        let (moved, kept): (Vec<String>, Vec<String>) =
+            (note.field_paths.drain(..)).partition(|p| placed.contains(p));
+        if moved.is_empty() {
+            note.field_paths = kept;
+            return true;
+        }
+        if !kept.is_empty() {
+            let mut same = note.clone();
+            same.count = kept.len() as u64;
+            same.field_paths = kept;
+            unmoved.push(same);
+        }
+        note.count = moved.len() as u64;
+        note.field_paths = moved;
         note.message = note
             .message
             .replace(board_neutral::PLACED_BY_BASELINE, "")
@@ -351,7 +370,10 @@ pub(crate) fn fit_texts(
             .to_string();
         !note.message.is_empty()
     });
-    document.notes.append(&mut notes);
+    document.notes.append(&mut unmoved);
+    document
+        .notes
+        .append(&mut dutchman_board_core::gather(notes));
 }
 
 #[cfg(test)]

@@ -127,8 +127,8 @@ fn an_altium_truetype_text_keeps_its_font_style_and_ink() {
             "{board}"
         );
         let note = lost(&w, "/texts/0");
-        assert!(note.contains("side bearing"), "{board}: {note}");
-        assert!(!note.contains("baseline"), "{board}: {note}");
+        assert!(note.contains("empty space beside"), "{board}: {note}");
+        assert!(!note.contains("letters stand on"), "{board}: {note}");
         let estimated = w.notes.iter().find(|n| n.code == "geometry.approximated");
         assert_eq!(estimated.is_none(), known, "{board}");
         if let Some(note) = estimated {

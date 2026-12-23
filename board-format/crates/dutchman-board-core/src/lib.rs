@@ -5,6 +5,7 @@
 
 mod budget;
 mod finding;
+mod left_out;
 mod note;
 mod refusal;
 mod registry;
@@ -12,7 +13,8 @@ mod report;
 
 pub use budget::{Budget, BudgetExceeded, WorkMeter};
 pub use finding::{finding_info, Finding, FindingInfo, FINDING_CODES};
-pub use note::{not_written, Disposition, Note, NoteAggregator, NoteMeter, Severity, Stage};
+pub use left_out::not_written;
+pub use note::{gather, Disposition, Note, NoteAggregator, NoteMeter, Severity, Stage};
 pub use refusal::{ExitCode, Refusal, RefusalKind};
 pub use registry::{CodeInfo, Registry, RegistryError, NOTE_CODES};
 pub use report::{Artifact, CommandReport, LossCounts, Status};

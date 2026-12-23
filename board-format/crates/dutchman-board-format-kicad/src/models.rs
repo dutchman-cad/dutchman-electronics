@@ -99,14 +99,20 @@ impl Models {
                 continue;
             }
             if model.unit_scale.is_some_and(|unit| unit != 1.0) {
-                left_out(notes, &field, "A STEP file states its own unit of length");
+                left_out(
+                    notes,
+                    &field,
+                    "A STEP model gives its own unit of length, so the unit given on the board is \
+                 not used",
+                );
                 continue;
             }
             let Some(stands) = stands(model) else {
                 left_out(
                     notes,
                     &field,
-                    "KiCad turns, moves, and scales a model, and this transform does more",
+                    "This 3D model is bent in a way KiCad cannot do, so it is missing from the \
+                     new file",
                 );
                 continue;
             };
@@ -150,14 +156,20 @@ impl Models {
         output: usize,
     ) -> Result<Result<String, String>, Refusal> {
         let Some(resource) = document.resources.get(id) else {
-            return Ok(Err("The model names no resource".into()));
+            return Ok(Err(
+                "This 3D model points to no file, so it is missing from the new file".into(),
+            ));
         };
         if let Some(name) = self.names.get(&resource.sha256) {
             self.used.insert(id.clone());
             return Ok(Ok(name.clone()));
         }
         let ResourceData::Embedded { base64 } = &resource.data else {
-            return Ok(Err("The file of this model is linked, not held".into()));
+            return Ok(Err(
+                "The board only links to the file of this 3D model, so it is missing from the new \
+             file. Add it in KiCad"
+                    .into(),
+            ));
         };
         let size = resource.byte_length;
         if size > MAX_MODEL {
@@ -171,7 +183,9 @@ impl Models {
             )));
         }
         let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(base64) else {
-            return Ok(Err("The bytes of the model file are not readable".into()));
+            return Ok(Err(
+                "The file of this 3D model is damaged, so it is missing from the new file".into(),
+            ));
         };
         if !is_step(&bytes) {
             return Ok(Err("Only a STEP model is written".into()));

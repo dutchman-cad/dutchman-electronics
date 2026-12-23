@@ -216,7 +216,8 @@ Drawings and texts on the mechanical layers of an Altium board come along too.
 **This is an early version, and part of a board can stay behind.** For example, a design rule
 for only some of the nets does not come along yet. After each conversion we print how many
 things did not carry over, by kind and with the first few names. Read that list before you use
-the new file.
+the new file. A very long list of messages is cut short and says how many more there are;
+`--notes` writes them all. Losses that read the same are one note with a count in that file.
 
 | Option | What it does |
 |---|---|

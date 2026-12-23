@@ -367,7 +367,7 @@ fn an_internal_layer_needs_a_written_stack() {
     assert!(!text.contains("(zone (net \"GND\")") && !text.contains("(gr_poly"));
     for path in ["zones/plain/layers/0", "copper_regions/ell"] {
         let reason = reason(&encoded, path);
-        assert!(reason.starts_with("The stack of the board does not have"));
+        assert!(reason.starts_with("The layer stack does not list this inner copper layer"));
     }
     value["boards"]["b1"]
         .as_object_mut()
@@ -376,7 +376,7 @@ fn an_internal_layer_needs_a_written_stack() {
     let (text, encoded) = write(&value);
     assert!(!text.contains("(zone (net \"GND\")"));
     let reason = reason(&encoded, "zones/plain/layers/0");
-    assert!(reason.starts_with("Inner copper is written only for a stack with an even number"));
+    assert!(reason.starts_with("KiCad needs an even number of copper layers"));
 }
 
 #[test]
@@ -1209,7 +1209,7 @@ fn regions_that_share_edges_are_joined_and_those_that_share_a_point_are_not() {
     assert!(note_at(
         &encoded,
         "zones/plain/boundary",
-        "zero-width bridges"
+        "cuts with no width"
     ));
     let (text, _) = of_regions(
         json!([

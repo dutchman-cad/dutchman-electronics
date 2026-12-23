@@ -51,8 +51,12 @@ fn write(value: Value) -> (String, usize) {
     let noted = result
         .notes
         .iter()
-        .filter(|note| note.message.contains("a few nanometers larger"))
-        .count();
+        .filter(|note| {
+            note.message
+                .contains("a few millionths of a millimeter larger")
+        })
+        .map(|note| note.count as usize)
+        .sum();
     (String::from_utf8(result.bytes).unwrap(), noted)
 }
 

@@ -111,7 +111,7 @@ impl<'a> Models<'a> {
                 dropped(
                     doc,
                     path,
-                    "The source hides the 3D models of this part, and they are left out.",
+                    "The original board hides the 3D models of this part, so they are left out.",
                 );
             }
             &[]
@@ -137,7 +137,9 @@ impl<'a> Models<'a> {
                     dropped(
                         doc,
                         path,
-                        "A body of this part is an outline with a height and has no model file.",
+                        "A 3D shape of this part is only an outline with a height, with no \
+                         model file, so it is missing from the new file. Add a 3D model there \
+                         if you need it.",
                     );
                     continue;
                 }
@@ -145,7 +147,8 @@ impl<'a> Models<'a> {
                     dropped(
                         doc,
                         path,
-                        "A body of this part is a ball and has no model file.",
+                        "A 3D shape of this part is a ball with no model file, so it is missing \
+                         from the new file. Add a 3D model there if you need it.",
                     );
                     continue;
                 }
@@ -177,7 +180,8 @@ impl<'a> Models<'a> {
                         Note::new(
                             "resource.unresolved",
                             Stage::Encode,
-                            "The file of this 3D model was not read.",
+                            "We could not read the file of this 3D model, so it is missing from \
+                             the new file. Add it there if you need it.",
                         )
                         .with_path(field),
                     );

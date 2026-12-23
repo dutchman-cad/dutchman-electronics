@@ -51,7 +51,8 @@ impl Written {
         self.notes
             .iter()
             .filter(|n| n.code == "target.feature_dropped")
-            .filter(|n| n.field_paths.iter().any(|p| p.ends_with(end)))
+            .flat_map(|n| &n.field_paths)
+            .filter(|p| p.ends_with(end))
             .count()
     }
 

@@ -138,8 +138,8 @@ impl<'a> Drawer<'a> {
                 use b::StrokeFont as F;
                 return Ok(match font {
                     F::Default | F::SansSerif | F::Serif => left_out(
-                        "it uses a stroke font of the design program, and we do not have its \
-                         exact letters",
+                        "it uses a line font built into the design program, and we do not have \
+                         its exact letters",
                     ),
                     _ if may_wrap(text) => {
                         left_out("we do not know where its text box breaks the lines")
