@@ -59,6 +59,7 @@ fn no_width(board: &board_model::Board, layer: Option<usize>) -> String {
 }
 #[derive(Default)]
 struct Pad {
+    mirrored: bool,
     number: Option<String>,
     net: Option<String>,
     stack: String,
@@ -187,6 +188,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 let radius = num(get(&a, "radius")?)?;
                                 if radius < 0.0 || radius > x.min(y) / 2.0 {
                                     return Err(bad("invalid corner radius"));
+                                }
+                                // Our exports round all four corners or give no radius.
+                                let square = ["upperRight", "upperLeft", "lowerRight", "lowerLeft"]
+                                    .iter()
+                                    .any(|k| a.get(*k).is_some_and(|v| v == "false"));
+                                if radius > 0.0 && square {
+                                    *losses
+                                        .entry(
+                                            "square corner setting(s) of rounded rectangles (every \
+                                             corner is drawn round)"
+                                                .into(),
+                                        )
+                                        .or_default() += 1;
                                 }
                                 PadShape::RoundedRectangle {
                                     radius_ratio: radius / x.min(y),
@@ -488,7 +502,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Xform" if pad.is_some() => {
                         if let Some(p) = pad.as_mut() {
-                            p.rotation = num(get(&a, "rotation")?)?;
+                            if let Some(turn) = a.get("rotation") {
+                                p.rotation = num(turn)?;
+                            }
+                            p.mirrored = a.get("mirror").is_some_and(|m| m == "true");
+                            // Our exports write neither on a pad, so what they mean is not read.
+                            for (key, none) in [("xOffset", 0.0), ("yOffset", 0.0), ("scale", 1.0)]
+                            {
+                                if a.get(key).is_some_and(|v| !num(v).is_ok_and(|v| v == none)) {
+                                    *losses
+                                        .entry("pad offset or scale setting(s)".into())
+                                        .or_default() += 1;
+                                }
+                            }
                         }
                     }
                     "StandardPrimitiveRef" | "UserPrimitiveRef" if pad.is_some() => {
@@ -751,6 +777,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     // against the copper under it.
     let mut drawn: Vec<(Side, Point, PadShape, f64, f64, f64)> = Vec::new();
     for (layer, p) in pads {
+        // Only a mirrored circle is surely the same shape; our exports mirror no pad.
+        if p.mirrored && !matches!(shapes.get(&p.shape), Some((PadShape::Round, ..))) {
+            *losses
+                .entry("pad mirroring(s) (the shape is drawn unmirrored)".into())
+                .or_default() += 1;
+        }
         let noncopper = out
             .board
             .layers

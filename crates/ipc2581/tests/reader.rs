@@ -1545,3 +1545,24 @@ fn lines_of_zero_width_are_named_with_their_layer() {
         "{notes:?}"
     );
 }
+
+/// Settings that no export of ours holds are counted, not passed over in silence.
+#[test]
+fn square_corners_and_mirrored_pads_are_noted() {
+    let source = include_str!("cases/k10-fab-cases.xml");
+    let xml = source
+        .replace("upperRight=\"true\"", "upperRight=\"false\"")
+        .replace(
+            "<Xform rotation=\"30.0\"/>",
+            "<Xform rotation=\"30.0\" mirror=\"true\"/>",
+        );
+    assert_ne!(xml, source);
+    let notes = Ipc2581.read(xml.as_bytes()).unwrap().notes;
+    for what in ["square corner setting(s)", "pad mirroring(s)"] {
+        assert!(notes.iter().any(|n| n.message.contains(what)), "{notes:?}");
+    }
+    let plain = Ipc2581.read(source.as_bytes()).unwrap().notes;
+    assert!(!plain
+        .iter()
+        .any(|n| n.message.contains("square corner") || n.message.contains("pad mirroring")));
+}
