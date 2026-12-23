@@ -166,14 +166,12 @@ impl<'a> Models<'a> {
             match made {
                 Ok((resource, at)) => match transform(model).and_then(|t| moved(t, at)) {
                     Some(transform) => {
-                        if !see_through && opacity.is_some_and(|o| o < 1.0) {
-                            dropped(
-                                doc,
-                                &format!("{field}/opacity"),
-                                "The opacity of this 3D model is left out.",
-                            );
-                        }
-                        out.push(instance(resource, transform, see_through));
+                        let mut made = instance(resource, transform, see_through);
+                        // The KiCad writer takes it from here; a see-through one is hidden.
+                        made.appearance = opacity
+                            .filter(|o| *o > 0.0 && *o < 1.0)
+                            .map(links::opacity_appearance);
+                        out.push(made);
                     }
                     None => dropped(
                         doc,

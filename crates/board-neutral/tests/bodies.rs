@@ -171,6 +171,30 @@ fn every_body_of_a_part_is_written_with_its_color() {
 }
 
 #[test]
+fn a_body_that_is_partly_see_through_keeps_its_opacity() {
+    // README.txt: R1's extruded body is 32, 128, 224 at opacity 0.5, the box of one-resistor,
+    // 1.6 by 0.8 and 0.45 tall.
+    let source = board("one-colored-body-resistor");
+    let text = board_text(&source);
+    assert!(text.contains(".step\" (opacity 0.5) (offset"), "{text}");
+    let (back, files, notes) = written(&source);
+    let r1 = part(&back, "R1");
+    let [model] = r1.models.as_slice() else {
+        panic!("{:?}", r1.models);
+    };
+    near(
+        &placed_box(r1, model, &files),
+        &[-0.8, 0.8, -0.4, 0.4, 0.0, 0.45],
+    );
+    assert!(linked(model, &files).contains("COLOUR_RGB('',0.125490196,0.501960784,0.878431373)"));
+    assert_eq!(model.opacity, Some(0.5));
+    assert!(
+        !notes.iter().any(|n| n.message.contains("opacity")),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn a_cylinder_and_a_ball_are_solids_at_the_center_of_the_part() {
     // Radius 0.5: a cylinder 1 tall on the top face, and a ball centered on it.
     for (name, surface, height) in [
