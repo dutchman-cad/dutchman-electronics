@@ -324,6 +324,7 @@ mod tests {
             at: Point { x: 0.0, y: 0.0 },
             content: content.into(),
             height: 1.5,
+            width: None,
             rotation_deg: 0.0,
             mirrored: false,
             anchor: board_model::TextAnchor::default(),

@@ -1279,7 +1279,7 @@ fn build(
             (b::HorizontalAnchor::Center, _) => "bottom_center",
             (b::HorizontalAnchor::Right, _) => "bottom_right",
         };
-        let mut text: n::Text = serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?;
+        let mut text: n::Text = serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"width":t.width,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?;
         drawings::set_font(&t.font, &mut text);
         if let Some(note) = drawings::set_size(i, t, fonts, &mut text) {
             doc.notes.push(note);

@@ -849,7 +849,9 @@ fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
         return Vec::new();
     }
     let pen = match text.font {
-        board_model::TextFont::Stroke { width, .. } => width.min(text.height / 4.0),
+        board_model::TextFont::Stroke { width, .. } => {
+            width.min(text.height.min(text.cell_width()) / 4.0)
+        }
         _ => text.height * 0.1,
     };
     let margin = text

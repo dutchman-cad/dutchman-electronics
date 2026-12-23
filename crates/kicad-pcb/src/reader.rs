@@ -1128,6 +1128,11 @@ impl Reader {
             .and_then(|s| s.num(0))
             .filter(|h| *h > 0.0)
             .unwrap_or(1.0);
+        // `(size HEIGHT WIDTH)`: our board k10-text-width shows which is which.
+        let width = font
+            .and_then(|f| f.child("size"))
+            .and_then(|s| s.num(1))
+            .filter(|w| *w > 0.0 && (*w - height).abs() > 1e-9);
         let (bold, italic) =
             font.map_or((false, false), |f| (f.is_yes("bold"), f.is_yes("italic")));
         // Preserve the file thickness for placement; the renderer clamps only the pen.
@@ -1206,6 +1211,7 @@ impl Reader {
             at,
             content: content.to_string(),
             height,
+            width,
             rotation_deg,
             mirrored,
             anchor,
@@ -1319,6 +1325,7 @@ impl Reader {
                 at,
                 content,
                 height: barcode.text_height,
+                width: None,
                 rotation_deg: barcode.angle,
                 mirrored,
                 anchor: TextAnchor {

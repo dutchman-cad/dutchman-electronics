@@ -1855,6 +1855,7 @@ impl V<'_> {
         }
         self.point(&j(path, "position"), &t.position);
         self.pos(&j(path, "size"), t.size);
+        self.opt_pos(&j(path, "width"), t.width);
         self.opt_pos(&j(path, "pen_width"), t.pen_width);
         self.opt_pos(&j(path, "line_spacing"), t.line_spacing);
         self.opt_pos(&j(path, "wrap_width"), t.wrap_width);

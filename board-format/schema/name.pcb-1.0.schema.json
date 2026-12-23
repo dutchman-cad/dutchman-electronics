@@ -4651,6 +4651,14 @@
             "null"
           ]
         },
+        "width": {
+          "description": "Millimeters; positive. The width of the letters in the measure of `size`, when the source\nstates one apart from it: the letters are stretched along the line by `width` over\n`size`. Absent, they have their font's own proportion.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "wrap_width": {
           "description": "Wrap width, millimeters.",
           "format": "double",

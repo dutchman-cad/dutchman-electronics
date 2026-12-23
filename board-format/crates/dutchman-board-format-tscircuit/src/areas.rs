@@ -1021,13 +1021,60 @@ pub(super) fn copperless_pad(
     {
         return false;
     }
+    beside_holes(
+        copper,
+        pad,
+        path,
+        out.get_mut(first..).unwrap_or_default(),
+        notes,
+    );
+    true
+}
+
+/// Writes the holes of a pad none of whose copper we can write: it states copper on no layer, or
+/// only shapes off the pad's middle, turned, or on a layer that we cannot name. Each copper shape
+/// gets a note. Returns false, and writes nothing, when the holes cannot be written either.
+pub(super) fn lost_copper_pad(
+    copper: &Copper,
+    pad: &Pad,
+    place: &Placement,
+    (owner, path): (&str, &str),
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+) -> bool {
+    let first = out.len();
+    if !drill_holes(pad, place, (owner, path), out, notes) {
+        return false;
+    }
+    for (id, shape) in &pad.padstack.layers {
+        if copper.is_copper(id) && *shape != LayerShape::NoCopper {
+            loss(notes, &format!("{path}/padstack/layers/{id}"));
+        }
+    }
+    beside_holes(
+        copper,
+        pad,
+        path,
+        out.get_mut(first..).unwrap_or_default(),
+        notes,
+    );
+    true
+}
+
+/// What a pad written as holes keeps of its mask, and notes about the rest of the pad.
+fn beside_holes(
+    copper: &Copper,
+    pad: &Pad,
+    path: &str,
+    holes: &mut [Value],
+    notes: &mut Vec<Note>,
+) {
     // The copper is gone, but a shape on a mask or paste layer is not.
     for (id, shape) in &pad.padstack.layers {
         if !copper.is_copper(id) && *shape != LayerShape::NoCopper {
             loss(notes, &format!("{path}/padstack/layers/{id}"));
         }
     }
-    let holes = out.get_mut(first..).unwrap_or_default();
     mask::bare_hole(copper.board, pad, path, holes, notes);
     extras(
         &serialized(&pad.padstack),
@@ -1041,5 +1088,37 @@ pub(super) fn copperless_pad(
         held.push("number");
     }
     extras(&serialized(pad), &held, path, notes);
-    true
+}
+
+/// Notes every hole that is not stated to be plated and has no `pcb_hole` in the file, whatever
+/// left it out: a board made from the file lacks that hole.
+pub(super) fn missing_holes(board: &Board, bp: &str, out: &[Value], notes: &mut Vec<Note>) {
+    let written: BTreeSet<&str> = out
+        .iter()
+        .filter_map(|e| e.get("pcb_hole_id")?.as_str())
+        .collect();
+    let mut check = |drill: &Drill, path: String| {
+        if drill.plating != Plating::Plated && !written.contains(path.as_str()) {
+            let message = "A hole that is not stated to be plated is not in the file; \
+                           a board made from it lacks this hole";
+            let note = Note::new("target.feature_dropped", Stage::Encode, message);
+            notes.push(note.with_path(&path));
+        }
+    };
+    for (i, drill) in board.drills.iter().enumerate() {
+        check(drill, format!("{bp}/drills/{i}"));
+    }
+    for (id, component) in &board.components {
+        let Some(footprint) = board.footprints.get(&component.footprint) else {
+            continue;
+        };
+        for (pad_id, pad) in &footprint.pads {
+            for (i, drill) in pad.drills.iter().enumerate() {
+                check(
+                    drill,
+                    format!("{bp}/components/{id}/pads/{pad_id}/drills/{i}"),
+                );
+            }
+        }
+    }
 }

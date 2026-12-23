@@ -879,7 +879,11 @@ impl<'a> Writer<'a> {
         if let Some(name) = face {
             output.push_str(&format!(" (face {})", quoted(name)));
         }
-        output.push_str(&format!(" (size {0} {0})", text.kicad_size()));
+        output.push_str(&format!(
+            " (size {} {})",
+            text.kicad_size(),
+            text.kicad_width()
+        ));
         // A line spacing is a multiple of the size, and KiCad's size is not the em. KiCad spaces
         // the lines of an outline font by the file's value, and those of its stroke font not.
         let per_size = match &text.font {
