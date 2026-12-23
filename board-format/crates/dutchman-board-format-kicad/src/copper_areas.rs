@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bridges;
 mod merged;
 
-pub(super) use merged::{rings, Rings};
+pub(super) use merged::{cut, rings, Rings};
 
 /// Points closer than this are one point, millimeters (KiCad's own grid is one nanometer).
 const SAME_POINT: f64 = 1e-6;

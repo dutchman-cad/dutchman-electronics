@@ -1223,3 +1223,118 @@ fn a_zone_priority_is_written() {
         assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
     }
 }
+
+/// The copper regions written for a plate of 10 by 8 with one hole.
+fn holed_plate(hole: Value) -> (String, Encoded) {
+    let mut value = only("copper_regions");
+    let plate = contour(&[[30.0, 20.0], [40.0, 20.0], [40.0, 28.0], [30.0, 28.0]]);
+    value["boards"]["b1"]["copper_regions"]["ell"]["regions"] =
+        json!([{"outer":plate,"holes":[hole]}]);
+    write(&value)
+}
+
+#[test]
+fn a_hole_that_starts_outside_the_copper_is_cut_from_it() {
+    // 2 by 2 of the 4 by 2 hole lie on the plate.
+    let (text, encoded) = holed_plate(hole(38.0, 22.0, 42.0, 24.0));
+    let rings = areas(&text, "gr_poly");
+    assert!(rings.iter().any(|a| (a - 76.0).abs() < 1e-6), "{rings:?}");
+    assert!(flattened(&encoded, "copper_regions/ell/regions/0"));
+}
+
+#[test]
+fn a_hole_that_touches_the_copper_from_outside_takes_nothing() {
+    let diamond = contour(&[[40.0, 24.0], [41.0, 25.0], [42.0, 24.0], [41.0, 23.0]]);
+    let (text, _) = holed_plate(diamond);
+    let rings = areas(&text, "gr_poly");
+    assert!(rings.iter().any(|a| (a - 80.0).abs() < 1e-6), "{rings:?}");
+}
+
+#[test]
+fn a_hole_that_is_the_outline_leaves_no_copper() {
+    let (_, encoded) = holed_plate(hole(30.0, 20.0, 40.0, 28.0));
+    assert!(dropped(&encoded, "copper_regions/ell/regions/0"));
+}
+
+#[test]
+fn a_curved_hole_over_the_edge_is_cut_from_the_copper() {
+    // A circle of radius 1 whose center is on the edge: half of it, pi / 2, lies on the plate.
+    let circle = json!([{"curve":{"type":"arc","center":{"x":40.0,"y":24.0},"radius":1.0,"start_angle":0.0,"sweep":-360.0}}]);
+    let (_, encoded) = holed_plate(circle);
+    assert!(!dropped(&encoded, "copper_regions/ell/regions/0"));
+    assert!(flattened(&encoded, "copper_regions/ell/regions/0"));
+    assert!(noted(
+        &encoded,
+        "geometry.approximated",
+        "copper_regions/ell/regions/0"
+    ));
+}
+
+/// The board with this cut-out in its outline of 50 by 30: the ends of each line written on
+/// `Edge.Cuts`, and the result.
+fn cut_board(cutout: Value) -> (Vec<[f64; 4]>, Encoded) {
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"] = json!({});
+    value["boards"]["b1"]["boundary"][0]["holes"] = json!([cutout]);
+    let (text, encoded) = write(&value);
+    let number = |part: &str, token: &str| -> [f64; 2] {
+        let rest = part.split(token).nth(1).unwrap();
+        let mut numbers = rest.split(')').next().unwrap().split_whitespace();
+        [(); 2].map(|()| numbers.next().unwrap().parse().unwrap())
+    };
+    let lines = text
+        .lines()
+        .filter(|l| l.starts_with("(gr_line") && l.contains("Edge.Cuts"))
+        .map(|l| {
+            let (a, b) = (number(l, "(start "), number(l, "(end "));
+            [a[0], a[1], b[0], b[1]]
+        })
+        .collect();
+    (lines, encoded)
+}
+
+/// The length of the lines together.
+fn length(lines: &[[f64; 4]]) -> f64 {
+    lines.iter().map(|l| (l[2] - l[0]).hypot(l[3] - l[1])).sum()
+}
+
+#[test]
+fn a_cut_out_over_the_board_edge_is_cut_into_the_outline() {
+    // A notch of 2 by 4 in the right edge: the outline gets 2 + 2 longer, from 160 to 164.
+    let (lines, encoded) = cut_board(hole(48.0, 10.0, 52.0, 14.0));
+    assert!((length(&lines) - 164.0).abs() < 1e-3, "{lines:?}");
+    assert!(flattened(&encoded, "boundary/0/holes"));
+
+    // A cut-out inside the board stays a contour of its own: 160 and 12.
+    let (lines, encoded) = cut_board(hole(10.0, 10.0, 12.0, 14.0));
+    assert_eq!(lines.len(), 8);
+    assert!((length(&lines) - 172.0).abs() < 1e-3, "{lines:?}");
+    assert!(!flattened(&encoded, "boundary/0/holes"));
+}
+
+#[test]
+fn a_joined_outline_has_no_segment_shorter_than_a_micrometer() {
+    // A cut-out of 1 by 2 that reaches 0.0003 mm out of another one of 2 by 4.
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"] = json!({});
+    value["boards"]["b1"]["boundary"][0]["holes"] = json!([
+        hole(10.0, 10.0, 12.0, 14.0),
+        hole(11.9997, 11.0, 14.0, 13.0)
+    ]);
+    let (text, encoded) = write(&value);
+    assert!(flattened(&encoded, "boundary/0/holes"));
+    let lines = text
+        .lines()
+        .filter(|l| l.starts_with("(gr_line") && l.contains("Edge.Cuts"));
+    for line in lines {
+        let numbers: Vec<f64> = line
+            .split("(stroke")
+            .next()
+            .unwrap()
+            .split([' ', '(', ')'])
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        let long = (numbers[2] - numbers[0]).hypot(numbers[3] - numbers[1]);
+        assert!(long >= 0.001, "{line}");
+    }
+}

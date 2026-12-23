@@ -1055,17 +1055,18 @@ impl V<'_> {
         }
         let around = Inside::new(&outer);
         for (hp, pts) in &hole_points {
-            if let Some(first) = pts.first() {
-                let Some(inside) = self.answer(|meter| around.holds(*first, meter)) else {
-                    return;
-                };
-                if !inside {
-                    self.err(
-                        "region.hole_outside",
-                        hp,
-                        "hole is not inside the outer contour",
-                    );
-                }
+            if pts.is_empty() {
+                continue;
+            }
+            let Some(reaches) = self.answer(|meter| around.reached_by(pts, meter)) else {
+                return;
+            };
+            if !reaches {
+                self.err(
+                    "region.hole_outside",
+                    hp,
+                    "no part of the hole contour is inside or on the outer contour",
+                );
             }
         }
     }

@@ -258,3 +258,85 @@ fn an_empty_pad_number_is_valid_and_distinct_from_an_unknown_one() {
         ""
     );
 }
+
+/// A closed contour of straight lines through the corners, started at corner `first`.
+fn contour(corners: &[[f64; 2]], first: usize) -> serde_json::Value {
+    let from = corners.iter().cycle().skip(first);
+    let to = corners.iter().cycle().skip(first + 1);
+    from.zip(to)
+        .take(corners.len())
+        .map(|(a, b)| {
+            json!({"curve":{"type":"line","start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}}})
+        })
+        .collect()
+}
+
+fn circle(x: f64, radius: f64, sweep: f64) -> serde_json::Value {
+    json!([{"curve":{"type":"arc","center":{"x":x,"y":0.0},"radius":radius,"start_angle":0.0,"sweep":sweep}}])
+}
+
+/// The findings on one copper region with one hole.
+fn hole_codes(outer: serde_json::Value, hole: serde_json::Value) -> Vec<String> {
+    let region: Region = serde_json::from_value(json!({"outer":outer,"holes":[hole]})).unwrap();
+    let doc = with_board(|board| {
+        board.copper_regions.insert(
+            "r".into(),
+            serde_json::from_value(
+                json!({"net":{"state":"unconnected"},"layer":"top","regions":[]}),
+            )
+            .unwrap(),
+        );
+        board
+            .copper_regions
+            .get_mut("r")
+            .unwrap()
+            .regions
+            .push(region);
+    });
+    codes(&doc)
+}
+
+const PLATE: [[f64; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+
+/// The findings on the 10 by 10 plate with a hole through these corners, which are the same
+/// whichever corner the hole starts at.
+#[track_caller]
+fn plate_codes(corners: &[[f64; 2]]) -> Vec<String> {
+    let all: Vec<Vec<String>> = (0..corners.len())
+        .map(|first| hole_codes(contour(&PLATE, 0), contour(corners, first)))
+        .collect();
+    assert!(all.windows(2).all(|pair| pair[0] == pair[1]), "{all:?}");
+    all[0].clone()
+}
+
+/// A clockwise rectangle, for a hole.
+fn clockwise(x0: f64, y0: f64, x1: f64, y1: f64) -> [[f64; 2]; 4] {
+    [[x0, y0], [x0, y1], [x1, y1], [x1, y0]]
+}
+
+#[test]
+fn a_hole_is_judged_by_its_shape_and_not_by_its_first_point() {
+    // Over the right edge, and a bar across the plate with every corner outside it.
+    assert!(plate_codes(&clockwise(8.0, 4.0, 12.0, 6.0)).is_empty());
+    assert!(plate_codes(&clockwise(-2.0, 4.0, 12.0, 6.0)).is_empty());
+    // The outline itself, and a hole that touches it from outside in one point or along a side.
+    assert!(plate_codes(&clockwise(0.0, 0.0, 10.0, 10.0)).is_empty());
+    let diamond = [[10.0, 5.0], [11.0, 6.0], [12.0, 5.0], [11.0, 4.0]];
+    assert!(plate_codes(&diamond).is_empty());
+    assert!(plate_codes(&clockwise(10.0, 4.0, 12.0, 6.0)).is_empty());
+    // Away from the plate, and around it without a touch.
+    let outside = ["region.hole_outside"];
+    assert_eq!(plate_codes(&clockwise(11.0, 4.0, 13.0, 6.0)), outside);
+    assert_eq!(plate_codes(&clockwise(-1.0, -1.0, 11.0, 11.0)), outside);
+}
+
+#[test]
+fn a_curved_hole_is_judged_by_its_curve() {
+    let disc = || circle(0.0, 5.0, 360.0);
+    assert!(hole_codes(disc(), circle(5.0, 2.0, -360.0)).is_empty());
+    assert!(hole_codes(disc(), circle(0.0, 5.0, -360.0)).is_empty());
+    assert_eq!(
+        hole_codes(disc(), circle(8.0, 2.0, -360.0)),
+        ["region.hole_outside"]
+    );
+}

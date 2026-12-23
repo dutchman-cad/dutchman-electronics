@@ -70,6 +70,15 @@ islands are separate regions. Self-intersections require an explicit fill rule;
 ambiguous board boundaries are invalid, not repaired by guessing. An end that misses the start by
 no more than the tolerance is not a self-intersection.
 
+A hole takes material away. Without a fill rule, the material of a region is what
+lies inside its outer contour and inside none of its holes. So a hole may cross
+the outer contour, touch it, overlap another hole, or be the outer contour itself;
+the part of a hole outside the outer contour takes nothing away, and a region may
+be left with no material. Some of a hole's contour must lie inside the outer
+contour or on it, or the hole is invalid (`region.hole_outside`). The answer does
+not depend on the point a contour starts at. A writer whose target cannot draw
+such contours one by one writes the material that is left, and reports it.
+
 The board boundary is a set of material regions with cutouts, independent of
 artwork on outline layers. Drills are separate operations and must not be counted
 twice as cutouts. We retain edge cutouts, internal cutouts, exact arcs, and
