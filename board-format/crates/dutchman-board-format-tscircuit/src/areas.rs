@@ -38,6 +38,8 @@ pub(super) struct Copper<'a> {
     beyond: Vec<&'a str>,
     /// The inner copper layers that the stack does not have, with the number of objects on each.
     outside: BTreeMap<&'a str, u64>,
+    /// Whether the board element says that vias are plugged, which every via of the board is.
+    pub(super) plugged: bool,
 }
 
 impl<'a> Copper<'a> {
@@ -87,7 +89,14 @@ impl<'a> Copper<'a> {
             order,
             beyond,
             outside,
+            plugged: false,
         }
+    }
+
+    /// The name of a copper layer of the stack. Unlike [`Copper::name`] it also names a plane
+    /// with negative polarity, where a rule about an area still holds.
+    pub(super) fn stack_name(&self, id: &str) -> Option<&'static str> {
+        self.by_id.get(id).copied()
     }
 
     /// Whether this copper layer has a name in the target.
@@ -798,7 +807,7 @@ pub(super) fn odd_quarter(angle: f64) -> Option<bool> {
 }
 
 /// The center, width, and height of a rectangle with sides along the axes.
-fn upright_rectangle(path: &[CurveUse]) -> Option<(Point, f64, f64)> {
+pub(super) fn upright_rectangle(path: &[CurveUse]) -> Option<(Point, f64, f64)> {
     let points = polygon(path)?;
     let [a, b, c, d] = points.as_slice() else {
         return None;

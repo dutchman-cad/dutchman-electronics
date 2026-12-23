@@ -144,6 +144,8 @@ pub(super) struct Fields<'a> {
     silkscreen: Option<String>,
     material: Option<&'static str>,
     track_width: Option<(&'a str, f64)>,
+    /// Every via of the board is plugged, and it has one.
+    pub(super) plugged: bool,
 }
 
 impl<'a> Fields<'a> {
@@ -153,6 +155,11 @@ impl<'a> Fields<'a> {
             silkscreen: one_color(&board.appearance.silkscreen),
             material: material(board),
             track_width: track_width(board),
+            plugged: !board.vias.is_empty()
+                && board
+                    .vias
+                    .values()
+                    .all(|v| v.fill == Some(ViaFill::Plugged)),
         }
     }
 
@@ -172,6 +179,9 @@ impl<'a> Fields<'a> {
         }
         if let Some((_, width)) = self.track_width {
             fields.insert("default_nominal_trace_width".into(), json!(width));
+        }
+        if self.plugged {
+            fields.insert("default_via_plugged".into(), json!(true));
         }
     }
 

@@ -12,6 +12,7 @@ mod envelope;
 mod fit;
 mod growth;
 mod joined;
+mod keepouts;
 mod mask;
 mod parts;
 mod paste;
@@ -1035,7 +1036,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     let mut holders = BTreeSet::new();
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
-        let copper = areas::Copper::new(b);
+        let mut copper = areas::Copper::new(b);
         let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
@@ -1052,6 +1053,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "drills",
                 "copper_regions",
                 "zones",
+                "keepouts",
                 "graphics",
                 "texts",
                 "nets",
@@ -1112,6 +1114,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 loss(&mut notes, &format!("{bp}/boundary"));
             }
         }
+        // Without a board element, each via's filling is noted.
+        copper.plugged = fields.plugged && surface.is_some();
         fields.notes(&copper, &bp, surface.is_some(), &mut notes, &mut growth)?;
         copper.outside_stack(&bp, &mut notes);
         growth.report(&notes)?;
@@ -1340,6 +1344,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let exposed = areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
+        let limits = (&mut work, &mut growth);
+        keepouts::write(&copper, &bp, &mut out, &mut notes, limits)?;
         let parts = Parts::written(b, bid, &out);
         let mut counted = drawings::Counted::default();
         silk::graphics(
