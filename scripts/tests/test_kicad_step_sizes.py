@@ -9,34 +9,26 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def stated(script):
+    """The KiCad patterns of the size cases that state the thickness and do not look it up."""
+    cases = re.findall(r'^ +(kicad-\S+)\) width=(.*)$', script, re.M)
+    return [p for names, size in cases if 'z_from_sizes' not in size for p in names.split('|')]
+
+
 class KicadStepSizes(unittest.TestCase):
     def test_every_board_has_a_size(self):
         sizes = json.loads((ROOT / 'scripts/kicad-step-sizes.json').read_text())
-        script = (ROOT / 'scripts/check-board-step.sh').read_text()
-        # The patterns of the script's size cases, without the last one, which reads the file.
-        patterns = [
-            pattern
-            for line in re.findall(r'^ +(\S+)\) width=', script, re.M)
-            for pattern in line.split('|')
-        ]
+        patterns = stated((ROOT / 'scripts/check-board-step.sh').read_text())
         self.assertIn('kicad-four-layer', patterns)
-        boards = (ROOT / 'crates/kicad-pcb/tests/boards').glob('*.kicad_pcb')
+        boards = sorted((ROOT / 'crates/kicad-pcb/tests/boards').glob('*.kicad_pcb'))
+        self.assertTrue(boards)
         missing = [
             board.stem
-            for board in sorted(boards)
+            for board in boards
             if board.stem not in sizes
-            and not any(fnmatchcase(f'kicad-{board.stem}', p) for p in fixed(script, patterns))
+            and not any(fnmatchcase(f'kicad-{board.stem}', p) for p in patterns)
         ]
         self.assertEqual(missing, [])
-
-
-def fixed(script, patterns):
-    """The patterns whose case states the thickness itself."""
-    from_file = set()
-    for line in script.splitlines():
-        if 'z_from_sizes "$stem"' in line:
-            from_file.update(line.strip().split(')')[0].split('|'))
-    return [p for p in patterns if p not in from_file]
 
 
 if __name__ == '__main__':

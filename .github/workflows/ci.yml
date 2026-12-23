@@ -50,6 +50,7 @@ jobs:
       - run: python3 -m unittest discover -s scripts/tests -p test_fuzz_seeds.py -v
       - run: python3 scripts/check-serial-comma.py
       - run: python3 -m unittest discover -s scripts/tests -p test_serial_comma.py -v
+      - run: python3 -m unittest discover -s scripts/tests -p test_kicad_step_sizes.py -v
       - run: python3 -m unittest discover -s scripts/tests -p test_release.py -v
       - run: python3 -m unittest discover -s tools/altium-diff -p 'test_*.py' -v
       - run: cargo fmt --all --check
