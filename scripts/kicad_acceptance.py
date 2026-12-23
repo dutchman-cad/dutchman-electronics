@@ -191,6 +191,32 @@ def parse_ipcd356(text):
     return points
 
 
+# KiCad's netlist export keeps only this many characters of a longer net name, its last ones.
+NETLIST_NAME = 58
+
+
+def net_words(node):
+    """The name of every `net` entry of a board file that KiCad saved."""
+    if not isinstance(node, list):
+        return
+    if len(node) > 1 and node[0] == 'net':
+        yield node[-1]
+    for child in node:
+        yield from net_words(child)
+
+
+def whole_names(points, board):
+    """Gives each name that the netlist cut back from the board, when one net alone ends so."""
+    names = {net_key(name) for name in net_words(board)}
+    for point in points:
+        net = point['net']
+        if net and len(net) == NETLIST_NAME and net not in names:
+            ends = [name for name in names if name.endswith(net)]
+            if len(ends) == 1:
+                point['net'] = ends[0]
+    return points
+
+
 COORDINATES = r'(?:X([+-]?[0-9]*\.?[0-9]+))?(?:Y([+-]?[0-9]*\.?[0-9]+))?'
 HIT = re.compile(COORDINATES + '(?:G85' + COORDINATES + ')?')
 TOOL = re.compile(r'T([0-9]+)C([0-9]*\.?[0-9]+)')
@@ -4645,8 +4671,8 @@ def check_board(kicad, name, source, work):
     def nets():
         output = work / 'netlist.d356'
         kicad.make(output, 'pcb', 'export', 'ipcd356', '-o', str(output), str(pcb))
-        cell = compare_nets(neutral_points(board_id, board, apart()),
-                            parse_ipcd356(output.read_text(encoding='utf-8')), losses)
+        points = whole_names(parse_ipcd356(output.read_text(encoding='utf-8')), kept)
+        cell = compare_nets(neutral_points(board_id, board, apart()), points, losses)
         cell.wrong += misnamed
         return cell
 

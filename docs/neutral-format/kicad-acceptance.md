@@ -61,6 +61,8 @@ That the command's printed report has every note of the document and of the writ
 | shorts | `pcb drc --format json`, on the file as written and after KiCad filled its zones, and the files themselves | [No two nets may touch](#shorts) that do not touch in the source |
 | notes | Nothing | Number of notes from reading and from writing |
 
+The netlist export keeps only the last 58 characters of a longer net name, so the check reads the whole name from the saved board where one net alone ends so.
+
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
 that use the copy. KiCad fills zones before it checks and saves; none of our Altium boards has one.
 

@@ -2195,6 +2195,19 @@ M30
         self.assertEqual(self.run_script([])[0], 2)
 
 
+class NetlistNameTests(unittest.TestCase):
+    def test_a_cut_name_is_read_whole_from_the_board(self):
+        name = '/' + 'A' * 40 + '{slash}' + 'B' * 30
+        cut = check.net_key(name)[-check.NETLIST_NAME:]
+        board = parsed(f'(via (at 1 1) (net "{name}"))')
+        self.assertEqual(check.whole_names([{'net': cut}], board)[0]['net'], check.net_key(name))
+        # Two nets that end alike cannot be told apart, and another name stays as it is.
+        twin = parsed(f'(via (at 1 1) (net "{name}"))', f'(via (at 2 2) (net "/C{name}"))')
+        self.assertEqual(check.whole_names([{'net': cut}], twin)[0]['net'], cut)
+        self.assertEqual(check.whole_names([{'net': 'GND'}, {'net': None}], board),
+                         [{'net': 'GND'}, {'net': None}])
+
+
 class ViaOpeningTests(unittest.TestCase):
     def test_a_circle_over_a_tented_side_is_no_drawing(self):
         def circle(x, layer, fill='yes'):
