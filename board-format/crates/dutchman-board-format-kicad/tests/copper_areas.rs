@@ -1318,6 +1318,21 @@ fn a_hole_that_is_the_outline_leaves_no_copper() {
     assert!(dropped(&encoded, "copper_regions/ell/regions/0"));
 }
 
+/// The corners of two circles all lie on one line, but the copper between them is there.
+#[test]
+fn a_ring_of_copper_between_two_circles_is_written() {
+    let circle =
+        |radius: f64| json!({"type":"circle","center":{"x":35.0,"y":24.0},"radius":radius});
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"]["ell"]["regions"] = json!([{
+        "outer":[{"curve":circle(3.0)}],
+        "holes":[[{"curve":circle(1.0),"reversed":true}]]
+    }]);
+    let (text, encoded) = write(&value);
+    assert!(!dropped(&encoded, "copper_regions/ell/regions/0"));
+    assert!(text.contains("(gr_poly"));
+}
+
 #[test]
 fn a_curved_hole_over_the_edge_is_cut_from_the_copper() {
     // A circle of radius 1 whose center is on the edge: half of it, pi / 2, lies on the plate.
