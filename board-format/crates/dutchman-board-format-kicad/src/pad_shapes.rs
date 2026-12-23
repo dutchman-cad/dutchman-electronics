@@ -971,12 +971,12 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         };
         layers.copper(side).iter().filter_map(drawn).collect()
     };
-    let (front, back) = if flip.bottom {
+    let (front, far) = if flip.bottom {
         (Side::Bottom, Side::Top)
     } else {
         (Side::Top, Side::Bottom)
     };
-    let mut groups = [members(front), members(Side::Internal), members(back)];
+    let mut groups = [members(front), members(Side::Internal), members(far)];
     // KiCad writes `*.Cu` for an unplated pad on `F&B.Cu` when it saves the board, and then draws
     // the ring on the inner layers too. Where those have copper the ring would short it, so the
     // back gets a pad of its own without a hole.
@@ -1048,7 +1048,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         approximated,
     }];
     if let Some(shape) = apart {
-        built.push(surface_pad(shape, back, flip)?);
+        built.push(surface_pad(shape, far, flip)?);
     }
     Ok(built)
 }
