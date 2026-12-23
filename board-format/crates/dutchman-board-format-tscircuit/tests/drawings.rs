@@ -285,3 +285,26 @@ fn a_lost_fill_rule_has_a_note() {
     assert_eq!(board["outline"].as_array().unwrap().len(), 5);
     assert!(noted(&notes, "/boards/b/boundary/fill_rule"));
 }
+
+#[test]
+fn a_dashed_path_with_an_arc_says_that_the_arc_is_solid() {
+    let style = "/boards/b/graphics/g/stroke/style";
+    let arc = json!({"curve":{"type":"arc","center":{"x":-10,"y":3},"radius":1,
+        "start_angle":-90,"sweep":90}});
+    for (path, lost) in [
+        (vec![line((-12.0, 2.0), (-10.0, 2.0))], false),
+        (vec![line((-12.0, 2.0), (-10.0, 2.0)), arc.clone()], true),
+        (vec![arc.clone(), line((-9.0, 3.0), (-9.0, 5.0))], true),
+    ] {
+        let (elements, notes) = written(|board| {
+            board["graphics"]["g"] = json!({"layer":"mech",
+                "stroke":{"width":0.1,"style":"dashed"},"geometry":{"type":"path","path":path}});
+        });
+        let [dashed] = of(&elements, "pcb_note_line")[..] else {
+            panic!("one line");
+        };
+        assert_eq!(dashed["is_dashed"], true);
+        assert_eq!(of(&elements, "pcb_note_path").len(), usize::from(lost));
+        assert_eq!(noted(&notes, style), lost, "{notes:?}");
+    }
+}

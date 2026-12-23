@@ -662,7 +662,7 @@ A loss note stands at the smallest thing that was lost. When an object is writte
 | Via or pad | It is not written at all: at its own path |
 | Its padstack | A layer is drawn that the element does not list, whose copper differs from what is written, or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
 | Its drill | The source gives a plating thickness, a backdrill, or what the size means. A surface pad has no drill, so it has no such note |
-| Drawing | It is not written at all, for example because it is not on a silkscreen layer: at its own path. When only a part of it is lost, the note is at that part: a piece, `filled`, or `stroke`, as [the table of areas](#filled-silkscreen-areas) says. A dashed or dotted stroke has its note at `stroke/style` |
+| Drawing | It is not written at all, for example because it is not on a silkscreen layer: at its own path. When only a part of it is lost, the note is at that part: a piece, `filled`, or `stroke`, as [the table of areas](#filled-silkscreen-areas) says. A dashed or dotted stroke has its note at `stroke/style`, unless every element of it says that it is dashed |
 | Component | For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |
 
 An outer layer that the padstack of a through via or pad does not mention is still listed, because the

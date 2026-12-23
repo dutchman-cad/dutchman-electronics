@@ -554,6 +554,8 @@ fn pieces(
 ) -> Result<Option<&'static str>, Refusal> {
     let start = sink.out.len();
     let width = ink.width.unwrap_or(0.0);
+    // Whether a piece is an element without a field for dashes.
+    let mut solid = false;
     for (i, s) in segments.iter().enumerate() {
         let Some(points) = sink.piece(s, path)? else {
             lost.fields.push(format!("{field}/{i}"));
@@ -571,6 +573,7 @@ fn pieces(
                 }
             }
         } else if kind == LayerKind::Fabrication {
+            solid = true;
             let element = json!({"stroke_width":width});
             sink.listed(
                 ("pcb_fabrication_note_path", &id),
@@ -581,8 +584,8 @@ fn pieces(
         } else if let (true, [a, b]) = (straight, points.as_slice()) {
             let element = json!({"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y,"stroke_width":width,"is_dashed":ink.dashed});
             sink.push("pcb_note_line", &id, element);
-            lost.dashes_held = ink.dashed;
         } else {
+            solid = true;
             let element = json!({"stroke_width":width});
             sink.listed(("pcb_note_path", &id), element, "route", &points)?;
         }
@@ -592,6 +595,7 @@ fn pieces(
         lost.fields.clear();
         return Ok(Some(NO_CURVE));
     }
+    lost.dashes_held = ink.dashed && !solid;
     if ink.filled {
         lost.fields.push("filled".into());
     }
