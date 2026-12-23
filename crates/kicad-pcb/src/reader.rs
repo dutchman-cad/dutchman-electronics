@@ -2919,7 +2919,14 @@ impl Reader {
                      read one by one",
                 ),
                 // Its points are board coordinates, as a footprint's zones are.
-                "dimension" if !self.step => self.dimension(item),
+                "dimension" if !self.step => {
+                    self.tally.add(
+                        Severity::Info,
+                        "dimension(s) of footprints are now of the board: moving a footprint does \
+                         not move them",
+                    );
+                    self.dimension(item);
+                }
                 "dimension" => self.tally.add(
                     Severity::Dropped,
                     "dimension(s) drawn inside footprints (\"dimension\") omitted: their lines and \
