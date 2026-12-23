@@ -21,8 +21,10 @@ const SOURCE: &[u8] = br#"(kicad_pcb (version 20260206)
         (padstack (mode custom) (layer "In1.Cu" (size 0.3)) (layer "In2.Cu" (size 1.2))
             (layer "B.Cu" (size 0.8)))))"#;
 
-/// Each via's size, and its ring on each other layer, by name, in micrometers.
-fn vias(board: &Board) -> Vec<(i64, i64, Vec<(String, i64)>)> {
+/// A via's X, its size, and its ring on each other layer, by name, in micrometers.
+type Via = (i64, i64, Vec<(String, i64)>);
+
+fn vias(board: &Board) -> Vec<Via> {
     let um = |mm: f64| (mm * 1000.0).round() as i64;
     let mut found: Vec<_> = board
         .copper
