@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use board_model::{Contour, Point, Segment};
 
-use crate::aperture::{self, Aperture, Macro};
+use crate::aperture::{self, Aperture, Macro, MacroWork};
 use crate::shape::{self, pt, Area, Transform};
 
 /// The most objects one file may make, step-and-repeat and blocks counted out.
@@ -344,11 +344,13 @@ struct Reader {
     ended: bool,
 }
 
-/// The objects and contour segments the files of a set may still make.
+/// The objects and contour segments the files of a set may still make, and the work their macros
+/// may still take.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SetBudget {
     objects: usize,
     segments: usize,
+    macros: MacroWork,
 }
 
 impl Default for SetBudget {
@@ -356,6 +358,7 @@ impl Default for SetBudget {
         SetBudget {
             objects: MAX_SET_OBJECTS,
             segments: MAX_SET_SEGMENTS,
+            macros: MacroWork::default(),
         }
     }
 }
@@ -433,6 +436,7 @@ fn read_within(
     let result = r.commands(bytes).and_then(|()| r.finish());
     set.objects = set.objects.saturating_sub(r.total_objects);
     set.segments = set.segments.saturating_sub(r.total_segments);
+    set.macros = r.set.macros;
     result
 }
 
@@ -802,7 +806,7 @@ impl Reader {
         let unit = self.unit()?;
         let ap = if let Some(m) = self.macros.get(name) {
             let areas = m
-                .instantiate(&values)
+                .instantiate(&values, &mut self.set.macros)
                 .map_err(|e| format!("aperture D{number} ({name}): {e}"))?;
             let scale = Transform {
                 scale: unit,
@@ -1752,6 +1756,7 @@ mod tests {
         let mut set = SetBudget {
             objects: 7,
             segments: 100,
+            macros: MacroWork::default(),
         };
         let first = read_in_set(text.as_bytes(), &mut set).expect("fits");
         assert_eq!(first.objects.len(), 4);

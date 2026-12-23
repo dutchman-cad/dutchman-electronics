@@ -686,10 +686,7 @@ fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
 /// The image a sequence of dark (`true`) and clear objects makes, as areas: each dark object
 /// adds, each clear one takes away from what came before it.
 pub(crate) fn render(objects: &[(bool, &Area)]) -> Result<Vec<Area>, BooleanFailed> {
-    let groups: Vec<Group<'_>> = objects
-        .chunk_by(|a, b| a.0 == b.0)
-        .map(|g| (g.first().is_some_and(|(dark, _)| *dark), g))
-        .collect();
+    let groups = groups_of(objects);
     if sequential_points(&groups) > MAX_SEQUENTIAL_POINTS {
         let mut points_left = MAX_HALVED_POINTS;
         return Ok(from_multi(&halved(&groups, true, &mut points_left)?.added));
@@ -734,6 +731,18 @@ fn sequential_points(groups: &[Group<'_>]) -> usize {
             .fold(drawn, |n, c| n.saturating_add(flattened_points(c)));
         all.saturating_add(drawn)
     })
+}
+
+/// The points [`render`] takes in when it draws `objects` one after the other.
+pub(crate) fn points_to_render(objects: &[(bool, &Area)]) -> usize {
+    sequential_points(&groups_of(objects))
+}
+
+fn groups_of<'a>(objects: &'a [(bool, &'a Area)]) -> Vec<Group<'a>> {
+    objects
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|g| (g.first().is_some_and(|(dark, _)| *dark), g))
+        .collect()
 }
 
 /// What a run of groups does to the image before it: first it takes `removed` away, then it adds
@@ -1039,10 +1048,7 @@ mod tests {
                 .chain(&pairs)
                 .map(|(dark, a)| (*dark, a))
                 .collect();
-            let groups: Vec<Group<'_>> = all
-                .chunk_by(|a, b| a.0 == b.0)
-                .map(|g| (g[0].0, g))
-                .collect();
+            let groups = groups_of(&all);
             let limit = 45_000;
             let mut left = limit;
             let halved = from_multi(&halved(&groups, true, &mut left).expect("fits").added);
