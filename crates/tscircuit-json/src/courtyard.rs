@@ -168,6 +168,7 @@ pub(super) fn add(
             });
         }
     }
+    Ok(())
 }
 
 /// After a mapping, counts only the courtyards it did not draw.
