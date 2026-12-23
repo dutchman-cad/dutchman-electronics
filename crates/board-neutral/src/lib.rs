@@ -1263,7 +1263,7 @@ fn build(
     // becomes a filled circle of that size.
     let mut dots = Vec::new();
     for (i, g) in board.graphics.iter().enumerate() {
-        if matches!(g, b::Graphic::Line { from, to, width, .. } if from == to && !(*width > 0.0)) {
+        if matches!(g, b::Graphic::Line { from, to, width, .. } if from == to && *width <= 0.0) {
             dropped(
                 &mut doc,
                 &format!("/graphics/{i}"),
@@ -1411,7 +1411,7 @@ fn build(
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
         if matches!(item, b::CopperItem::Track { from, to, width, .. }
-            if from == to && !(*width > 0.0))
+            if from == to && *width <= 0.0)
         {
             dropped(
                 &mut doc,
