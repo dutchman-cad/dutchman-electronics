@@ -840,7 +840,10 @@ impl Reader {
                 "pcb_port" => {}
                 "pcb_hole" => match hole_contour(e, 0.0) {
                     Some(c) => {
-                        cutouts.push(c);
+                        // A design read drills a round or slotted hole instead.
+                        if !self.design || design::drill(e).is_none() {
+                            cutouts.push(c);
+                        }
                         // tscircuit's view leaves a ring of bare board `soldermask_margin`
                         // wide round a hole that is covered with mask, on both faces.
                         if let Some(ring) = covered_margin(e)
@@ -1196,7 +1199,6 @@ impl Reader {
                     smt_pads: &smt_pads,
                     multi,
                     layers: &mut layers,
-                    cutouts: &mut cutouts,
                     copper: &mut copper,
                     graphics: &mut graphics,
                     pad_paste: &mut pad_paste,

@@ -177,10 +177,9 @@ impl<'a> CopperNets<'a> {
             if ids.is_empty() {
                 let own = [("display_name", 0), ("name", 1), ("source_trace_id", 2)]
                     .into_iter()
-                    .filter(|(key, rank)| {
-                        *rank < 2
-                            || strings(e, "connected_source_port_ids").count() > 1
-                            || *key != "source_trace_id"
+                    // A trace of one port joins nothing, so its ID is no net's name.
+                    .filter(|(_, rank)| {
+                        *rank < 2 || strings(e, "connected_source_port_ids").count() > 1
                     })
                     .find_map(|(key, rank)| {
                         Some((rank, text(e, key).filter(|name| !name.is_empty())?))
@@ -191,13 +190,34 @@ impl<'a> CopperNets<'a> {
                 };
             }
         }
-        let traces = trace_items
-            .iter()
-            .filter_map(|(item, e)| {
-                let name = found.get(&groups.find(*item)).and_then(Group::name);
-                Some((text(e, "source_trace_id")?, name))
-            })
-            .collect::<BTreeMap<_, _>>();
+        // A trace that ties two nets leaves their group without one name. The traces that name one
+        // of them keep it, and so does a port whose traces agree.
+        let mut traces = BTreeMap::new();
+        let mut stated = BTreeMap::<&str, Option<&str>>::new();
+        for (item, e) in &trace_items {
+            let name = found
+                .get(&groups.find(*item))
+                .and_then(Group::name)
+                .or_else(|| {
+                    let mut ids = strings(e, "connected_source_net_ids")
+                        .map(|id| id.as_str().and_then(|id| names.get(id).copied()));
+                    let first = ids.next()??;
+                    ids.all(|name| name == Some(first)).then_some(first)
+                });
+            for id in strings(e, "connected_source_port_ids").filter_map(Value::as_str) {
+                stated
+                    .entry(id)
+                    .and_modify(|old| {
+                        if *old != name {
+                            *old = None;
+                        }
+                    })
+                    .or_insert(name);
+            }
+            if let Some(id) = text(e, "source_trace_id") {
+                traces.insert(id, name);
+            }
+        }
         let mut ports = BTreeMap::new();
         let mut unresolved = BTreeSet::new();
         for e in of("pcb_port") {
@@ -205,11 +225,9 @@ impl<'a> CopperNets<'a> {
             else {
                 continue;
             };
-            let group = port_items
-                .get(source)
-                .and_then(|item| found.get(&groups.find(*item)));
-            let name = group.and_then(Group::name);
-            if group.is_some() && name.is_none() {
+            let link = stated.get(source).copied();
+            let name = link.flatten();
+            if link.is_some() && name.is_none() {
                 unresolved.insert(id);
             }
             ports.insert(id, name);

@@ -28,7 +28,6 @@ pub(super) struct Parts<'a, 'e> {
     /// The layer that stands for all copper.
     pub(super) multi: usize,
     pub(super) layers: &'a mut Vec<Layer>,
-    pub(super) cutouts: &'a mut Vec<Contour>,
     pub(super) copper: &'a mut Vec<CopperItem>,
     pub(super) graphics: &'a mut Vec<Graphic>,
     pub(super) pad_paste: &'a mut BTreeMap<usize, PadPaste>,
@@ -73,17 +72,21 @@ pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, 
     }
     courtyard::add(parts.layers, parts.graphics, &courtyards);
 
-    let mut holes = Vec::new();
+    let pads: BTreeMap<&str, usize> = parts
+        .smt_pads
+        .iter()
+        .filter_map(|(id, index)| Some(((*id)?, *index)))
+        .collect();
     let mut pasted = false;
     for e in elements {
         let Some(kind) = text(e, "type") else {
             continue;
         };
         match kind {
-            "pcb_hole" => hole(e, &mut parts, &mut holes),
+            "pcb_hole" => hole(e, &mut parts),
             "pcb_solder_paste" => {
                 pasted = true;
-                paste(reader, e, &mut parts);
+                paste(reader, e, &pads, &mut parts);
             }
             "pcb_copper_text" => copper_text(reader, e, &mut parts),
             k if k.starts_with("pcb_fabrication_note_") || k.starts_with("pcb_note_") => {
@@ -92,7 +95,6 @@ pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, 
             _ => {}
         }
     }
-    parts.cutouts.retain(|c| !holes.contains(c));
     // A file that lists its paste openings gives an SMT pad no paste but those.
     if pasted {
         for (_, index) in parts.smt_pads {
@@ -101,13 +103,10 @@ pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, 
     }
 }
 
-/// A round or slotted hole without plating: a drilled pad without copper in place of the cutout
-/// the reader made of it. A square or rectangular hole stays a cutout, which a router makes.
-fn hole(e: &Value, parts: &mut Parts<'_, '_>, drilled: &mut Vec<Contour>) {
-    let Some(at) = xy(e) else {
-        return;
-    };
-    let hole = match text(e, "hole_shape").unwrap_or("circle") {
+/// The drill of a round or slotted hole without plating. `None` for a square or rectangular one,
+/// which a router makes, so it stays a cutout.
+pub(super) fn drill(e: &Value) -> Option<Hole> {
+    match text(e, "hole_shape").unwrap_or("circle") {
         "circle" => length(e, "hole_diameter")
             .filter(|d| *d > 0.0)
             .map(|diameter| Hole::Round { diameter }),
@@ -120,11 +119,14 @@ fn hole(e: &Value, parts: &mut Parts<'_, '_>, drilled: &mut Vec<Contour>) {
             }
         }
         _ => None,
-    };
-    let (Some(hole), Some(outline)) = (hole, hole_contour(e, 0.0)) else {
+    }
+}
+
+/// A drilled hole without plating, as a pad without copper.
+fn hole(e: &Value, parts: &mut Parts<'_, '_>) {
+    let (Some(at), Some(hole), Some(_)) = (xy(e), drill(e), hole_contour(e, 0.0)) else {
         return;
     };
-    drilled.push(outline);
     let open = !covered(e);
     parts.copper.push(CopperItem::PolygonPad {
         number: Some(String::new()),
@@ -160,7 +162,7 @@ fn owner(e: &Value, parts: &Parts<'_, '_>) -> Option<String> {
 
 /// One paste opening. An opening on the pad it names, of the pad's shape, becomes that pad's own
 /// paste margin; any other is drawn on the paste layer of its side.
-fn paste(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) {
+fn paste(reader: &mut Reader, e: &Value, pads: &BTreeMap<&str, usize>, parts: &mut Parts<'_, '_>) {
     let Some(side) = side_of(e) else {
         reader.skip("solder paste opening(s) on neither the top nor the bottom, omitted");
         return;
@@ -169,13 +171,7 @@ fn paste(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) {
         reader.bad("pcb_solder_paste");
         return;
     };
-    let pad = text(e, "pcb_smtpad_id").and_then(|id| {
-        parts
-            .smt_pads
-            .iter()
-            .find(|(pad, _)| *pad == Some(id))
-            .map(|(_, index)| *index)
-    });
+    let pad = text(e, "pcb_smtpad_id").and_then(|id| pads.get(id).copied());
     if let Some(index) = pad.filter(|i| !parts.pad_paste.contains_key(i)) {
         if let Some(own) = parts.copper.get(index).and_then(|item| {
             let face = match item {

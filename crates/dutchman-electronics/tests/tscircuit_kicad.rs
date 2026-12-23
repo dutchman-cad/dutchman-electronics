@@ -303,6 +303,33 @@ fn net_names_follow_the_joined_source_traces() {
 }
 
 #[test]
+fn a_trace_between_two_nets_leaves_both_their_names() {
+    let mut elements = vec![
+        json!({"type":"source_net","source_net_id":"g","name":"GND"}),
+        json!({"type":"source_net","source_net_id":"a","name":"AGND"}),
+        json!({"type":"source_trace","source_trace_id":"t1","connected_source_port_ids":["s1"],"connected_source_net_ids":["g"]}),
+        json!({"type":"source_trace","source_trace_id":"t2","connected_source_port_ids":["s2"],"connected_source_net_ids":["a"]}),
+        json!({"type":"source_trace","source_trace_id":"tie","connected_source_port_ids":["s3"],"connected_source_net_ids":["g","a"]}),
+    ];
+    for (n, x) in [(1, -4.0), (2, 0.0), (3, 4.0)] {
+        elements.push(json!({"type":"pcb_port","pcb_port_id":format!("p{n}"),"source_port_id":format!("s{n}"),"x":x,"y":0}));
+        elements.push(json!({"type":"pcb_smtpad","pcb_smtpad_id":format!("pad{n}"),"pcb_port_id":format!("p{n}"),"layer":"top","shape":"rect","x":x,"y":0,"width":1,"height":1}));
+    }
+    let written = write(2, Value::Array(elements));
+    let net = |x: f64| {
+        written.back.copper.iter().find_map(|c| match c {
+            CopperItem::Pad { at, net, .. } if near(at.x, x) => Some(net.as_deref()),
+            _ => None,
+        })
+    };
+    assert_eq!(net(-4.0), Some(Some("GND")));
+    assert_eq!(net(0.0), Some(Some("AGND")));
+    // The tie itself is on neither, and a note says so.
+    assert_eq!(net(4.0), Some(None));
+    assert!(written.noted("net link could not be resolved"));
+}
+
+#[test]
 fn pours_with_bulges_stay_fixed_copper() {
     let written = write(
         2,
