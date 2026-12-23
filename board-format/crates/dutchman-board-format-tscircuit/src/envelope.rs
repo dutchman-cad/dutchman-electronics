@@ -309,7 +309,11 @@ impl<'a> Fields<'a> {
                     Constraint::Via { .. } => "via sizes",
                     Constraint::DifferentialPair { .. } => "a differential pair",
                     Constraint::Length { .. } => "track lengths",
-                    Constraint::Opaque { .. } => "what only its source program reads",
+                    Constraint::Opaque { .. } => match rule.constraint.as_board_minimum() {
+                        Some((BoardMinimum::HoleToHole, _)) => "the distance between holes",
+                        Some((BoardMinimum::AnnularRing, _)) => "the copper ring around holes",
+                        None => "what only its source program reads",
+                    },
                 };
                 let message = format!(
                     "The design rule for {what} is not in the file, so a program that opens it \

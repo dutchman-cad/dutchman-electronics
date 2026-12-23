@@ -1164,7 +1164,14 @@ A via rule states a size, not a smallest size. As a KiCad minimum it would repor
 the source allows, so we leave it out with a note. A hole size rule gives
 `min_through_hole_diameter`; its largest size gets a note. A rule for the distance from copper
 to the board's edge gives `min_copper_edge_clearance`. We measure that distance only up to KiCad's
-own 0.5 mm, so a rule above it is written as stated.
+own 0.5 mm, so a rule above it is written as stated. A [smallest size](adapters.md#design-rules-that-state-a-smallest-size)
+for the distance between holes gives `min_hole_to_hole`, and one for the ring gives
+`min_via_annular_width`. These go in the project file only, never in the custom rules file, where a
+rule would replace the board's minimum.
+
+KiCad's PCB editor documentation says of these board settings: "Any minimum value set here is an
+absolute minimum and cannot be overridden with a more specific design rule"
+([constraints](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#board-setup-constraints)).
 
 Where the project file states no minimum, KiCad 10.0.9 uses its own. A correct board with smaller
 objects then gets an error for each of them. So for seven minimums we compare the objects we wrote

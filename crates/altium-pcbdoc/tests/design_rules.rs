@@ -127,7 +127,7 @@ fn scopes_and_priorities_stay_as_written() {
 fn other_kinds_are_kept_but_not_read() {
     // docs/altium-design-rules.md has the reason for each kind.
     let rules = read("dense-board.PcbDoc").board.design_rules;
-    for name in ["RoutingVias", "DiffPairsRouting", "HoleToHoleClearance"] {
+    for name in ["RoutingVias", "DiffPairsRouting"] {
         let rule = named(&rules, name);
         assert_eq!(rule.constraint, None, "{name}");
         assert_eq!(rule.fields["RULEKIND"], name);

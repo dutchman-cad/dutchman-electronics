@@ -1480,6 +1480,7 @@ impl V<'_> {
                 Constraint::Length { min, max } | Constraint::HoleSize { min, max } => {
                     range(self, "min", *min, *max);
                 }
+                Constraint::Opaque { .. } if r.constraint.as_board_minimum().is_some() => {}
                 Constraint::Opaque { .. } => self.notes.push(
                     Note::new(
                         "rule.opaque_retained",
