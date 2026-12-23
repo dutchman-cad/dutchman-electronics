@@ -419,12 +419,15 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     for path in general {
         assert!(paths(&board).contains(&path), "{path}");
     }
-    let count = board.len();
+    let count = paths(&board).len();
     let extra = project(&doc).notes;
-    let expected = count - general.len() + extra.len();
     let all = combine_notes(&doc, board, extra.clone());
-    assert_eq!(all.len(), expected);
-    let (kept, added) = all.split_at(count - general.len());
+    let (kept, added) = all.split_at(all.len() - extra.len());
+    // One note can tell of several objects, so we count those.
+    assert_eq!(paths(kept).len(), count - general.len());
+    for note in kept.iter().filter(|n| !n.field_paths.is_empty()) {
+        assert!(note.count >= note.field_paths.len() as u64, "{note:?}");
+    }
     assert_eq!(added, extra);
     for path in general {
         assert!(!paths(kept).contains(&path), "{path}");

@@ -83,6 +83,12 @@ fn audit(kind: &str) {
         assert!(provenance.contains("Released under CC0 1.0"));
         let source = fs::read_to_string(&path).unwrap();
         let root = kicad_pcb::sexpr::parse(&source).unwrap();
+        // A KiCad 5 fill is saved as the middle of its edge's pen, and read half that pen wider.
+        // `kicad5.rs` compares those with what KiCad 10 saves.
+        let version = root.child("version").and_then(|v| v.num(0));
+        if version.is_some_and(|v| v < 20_200_000.0) {
+            continue;
+        }
         let full = KiCad.read(source.as_bytes()).unwrap();
         let mut saved = Vec::new();
         zones(&root, &mut saved);

@@ -901,10 +901,16 @@ pub fn combine_notes(document: &Document, board: Vec<Note>, project: Vec<Note>) 
     };
     let mut notes: Vec<Note> = board
         .into_iter()
-        .filter(|n| {
-            n.code != "target.feature_dropped"
-                || n.field_paths.is_empty()
-                || !n.field_paths.iter().all(within)
+        .filter_map(|mut note| {
+            if note.code != "target.feature_dropped" || note.field_paths.is_empty() {
+                return Some(note);
+            }
+            // One note can tell of several objects. It keeps those the project says nothing of.
+            let before = note.field_paths.len();
+            note.field_paths.retain(|path| !within(path));
+            let gone = before.saturating_sub(note.field_paths.len());
+            note.count = note.count.saturating_sub(gone as u64);
+            (!note.field_paths.is_empty()).then_some(note)
         })
         .collect();
     notes.extend(project);

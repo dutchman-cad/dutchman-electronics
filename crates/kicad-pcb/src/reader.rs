@@ -2502,6 +2502,7 @@ impl Reader {
                 | "tags"
                 | "solder_paste_margin"
                 | "solder_paste_margin_ratio"
+                | "solder_paste_ratio"
                 | "clearance"
                 | "zone_connect"
                 | "thermal_width"
@@ -4019,7 +4020,12 @@ pub(crate) fn read(
         edge_open: Vec::new(),
         edge_closed: Vec::new(),
         edge_widths: BTreeMap::new(),
-        default_tenting: root.child("setup").and_then(setup_tenting),
+        // A KiCad 4 or 5 board that does not say `viasonmask` has covered vias: KiCad 10.0.9 saves
+        // `k5-names` with `(tenting (front yes) (back yes))`.
+        default_tenting: root
+            .child("setup")
+            .and_then(setup_tenting)
+            .or(old.is_some().then_some([true, true])),
         fonts_unused: Vec::new(),
         board_models: Vec::new(),
         model_budget: crate::embedded_models::MAX_TOTAL,

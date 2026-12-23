@@ -165,14 +165,14 @@ fn the_paths_of_lost_objects_count_while_they_are_collected() {
 
 #[test]
 fn the_notes_of_a_project_file_have_a_limit() {
-    // Only the first of these net classes keeps the name they share.
+    // Only the first of these net classes keeps the name they share; the others get new ones.
     let mut value = board();
     for i in 0..200 {
         value["netclasses"][format!("c{i:03}")] = json!({"name":"same","clearance":0.2});
     }
     let doc = named(&"b".repeat(2000), value);
     let written = encode_project(&doc, "a.kicad_pro", &Budget::default(), false).unwrap();
-    assert!(written.bytes.len() < 10_000, "{}", written.bytes.len());
+    assert!(written.bytes.len() < 20_000, "{}", written.bytes.len());
     let lost: u64 = written.notes.iter().map(|note| note.count).sum();
     assert!(lost >= 199, "{lost}");
     let refusal = encode_project(&doc, "a.kicad_pro", &limits(1500, 100_000), false).unwrap_err();
