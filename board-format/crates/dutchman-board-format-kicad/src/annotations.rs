@@ -505,7 +505,18 @@ impl<'a> Writer<'a> {
                     self.text(&path, text, Some(local), Some(name), output, notes)?;
                     self.shown.insert(path);
                 }
-                None => output.push_str(&fit::hidden_field(name, word, layer, placement)),
+                None => {
+                    if word.contains("${") {
+                        let field = if name == "Reference" {
+                            "designator"
+                        } else {
+                            "value"
+                        };
+                        let path = format!("{}/components/{id}/{field}", self.path);
+                        dropped(notes, &path, fit::VARIABLE);
+                    }
+                    output.push_str(&fit::hidden_field(name, word, layer, placement));
+                }
             }
         }
         Ok(())

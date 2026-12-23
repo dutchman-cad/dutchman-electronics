@@ -16,6 +16,10 @@ const BASE: &str = "< Default >";
 pub(super) const NOT_A_PART: [&str; 3] =
     ["board_only", "exclude_from_pos_files", "exclude_from_bom"];
 
+/// The note of a designator or a value that names a variable.
+pub(super) const VARIABLE: &str = "KiCad reads part of this text as a variable, so it can show \
+                                   other words. Check it there";
+
 /// The fields that the designator and the value fill.
 const OWN_FIELDS: [&str; 2] = ["Reference", "Value"];
 
@@ -92,6 +96,13 @@ impl<'a> Variants<'a> {
                     if present {
                         outside(notes, &format!("{field}/{key}"));
                     }
+                }
+                // Only a value of its own is written in the entry.
+                let own = change.value.as_ref();
+                if own != placed.and_then(|c| c.value.as_ref())
+                    && own.is_some_and(|value| value.contains("${"))
+                {
+                    dropped(notes, &format!("{field}/value"), VARIABLE);
                 }
                 changes.entry(component).or_default().push((name, change));
             }
