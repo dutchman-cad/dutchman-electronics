@@ -157,3 +157,12 @@ fn a_pads_other_layers_and_stack_offsets_are_named() {
     assert!(noted(&read, "other than copper, mask, and paste"));
     assert!(noted(&read, "offset in one layer"));
 }
+
+#[test]
+fn unused_rings_that_kicad_removes_are_named() {
+    let read = read(
+        r#"(via (at 10 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu")
+            (remove_unused_layers yes) (keep_end_layers yes) (zone_layer_connections))"#,
+    );
+    assert!(noted(&read, "remove unused copper rings"));
+}
