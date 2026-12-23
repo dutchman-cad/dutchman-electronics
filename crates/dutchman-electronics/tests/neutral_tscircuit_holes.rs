@@ -222,7 +222,7 @@ fn copper_that_differs_between_layers_keeps_its_hole() {
 
     let trip = trip("k10-padstack.kicad_pcb");
     // The copper layers are 3 to 6 of the document, from the front to the back.
-    let (front, back) = ("/padstack/layers/layer-3", "/padstack/layers/layer-6");
+    let back = "/padstack/layers/layer-6";
     for (at, shape, size, notes) in [
         (page(20.0, 12.0), PadShape::Rectangle, 2.0, vec![back]),
         (page(30.0, 12.0), PadShape::Round, 1.8, vec![back]),
