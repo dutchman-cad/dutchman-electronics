@@ -648,6 +648,19 @@ fn pads<'a>(
     Ok(())
 }
 
+/// Takes the part off each element that names a component which only holds pads of no part. The
+/// definitions make both part IDs optional.
+fn unname(out: &mut [Value], holders: &BTreeSet<String>) {
+    for element in out.iter_mut().filter_map(Value::as_object_mut) {
+        for key in ["pcb_component_id", "source_component_id"] {
+            let named = element.get(key).and_then(Value::as_str);
+            if named.is_some_and(|id| holders.contains(id)) {
+                element.remove(key);
+            }
+        }
+    }
+}
+
 /// What belongs to one net, each list in ID order.
 #[derive(Default)]
 struct Members<'a> {
@@ -1009,6 +1022,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "the writer accepts at most one board",
         ));
     }
+    // The components that only hold pads of no part.
+    let mut holders = BTreeSet::new();
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
         let copper = areas::Copper::new(b);
@@ -1105,15 +1120,22 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 loss(&mut notes, &source);
                 continue;
             };
+            let footprint = b.footprints.get(&c.footprint);
+            // No part of the design: its pads are written, and it is not. The part ID that the
+            // pads name is taken off them once all elements are there.
+            let holder = c.holds_only_pads_of_no_part(footprint);
             let mut part = json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"});
             let written = parts::describe(c, &mut part);
-            out.push(part);
             let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
             fit::mark(c, &mut element);
-            let footprint = b.footprints.get(&c.footprint);
             let named = parts::footprint_name(footprint, &mut element);
-            out.push(element);
-            out.extend(parts::body(c, footprint, &owner, l, surface));
+            if holder {
+                holders.insert(owner.clone());
+            } else {
+                out.push(part);
+                out.push(element);
+                out.extend(parts::body(c, footprint, &owner, l, surface));
+            }
             if let Some(fp) = footprint {
                 let (lost, copied) = footprints
                     .entry(c.footprint.as_str())
@@ -1174,6 +1196,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             // A body that nothing is known about is not lost.
             if c.body_mode == BodyMode::Unknown {
                 kept.push("body_mode");
+            }
+            if holder {
+                // The mark says what is written: the pads alone.
+                kept.push("attributes");
             }
             extras(&serialized(c), &kept, &source, &mut notes);
             fit::properties(c, &written, &source, &mut notes, &mut growth)?;
@@ -1335,6 +1361,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "strict mode refuses encode or inherited loss",
         ));
     }
+    unname(&mut out, &holders);
     let bytes = growth.finish(out)?;
     Ok(Encoded {
         sha256: sha256_hex(&bytes),

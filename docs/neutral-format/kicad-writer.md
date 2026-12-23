@@ -725,12 +725,20 @@ then saved did not have it. An open via gets the board's margin, `pad_to_mask_cl
 its size on each side.
 
 We choose the margin that is right for the most open via faces. When two are right for as many
-faces, we take the smaller one. One counted `target.feature_dropped` note names every via face
-with another margin, and says the largest difference.
+faces, we take the smaller one.
 
-The margin of the board would reach a pad that states none, so such a pad gets
-`solder_mask_margin 0` and opens as before. A pad with a margin of its own keeps it, also when
-that margin is 0. A margin under a covered side opens nothing, so it needs no note.
+A via face with another margin is tented, and its opening is drawn as a filled circle without a
+stroke on the mask layer of that side, about the via's middle. The radius is half the via's ring
+plus the face's own margin, so the opening is the source's. An opening of nothing is the tented
+side alone. One counted `target.intent_flattened` note names those faces. Our KiCad reader reads
+such a circle over a tented via face as that via's own margin, so the via comes back as it was. A
+circle over a side that is already open, or about another point, stays a mask opening of its own.
+A face without a ring, or with a margin by ratio, keeps the board's margin, and a counted
+`target.feature_dropped` note names it and says the largest difference.
+
+We measured this with `kicad-cli pcb export gerbers` on a hand-written board: over a via of 0.6 mm
+that is tented on both sides, a circle of radius 0.45 mm on `F.Mask` opened a disc of that radius
+and one of radius 0.2 mm on `B.Mask` a disc of that radius, and nothing else opened there.
 
 ### What KiCad 10.0.9 opens
 
@@ -750,6 +758,26 @@ We plotted the mask and paste layers of boards written by hand with `kicad-cli p
 A surface pad has a mask opening on its own side only. If the pad itself says something
 different about the other side, a note names that setting. An equal value, or one that comes from
 the board, is not a loss.
+
+## Pads of no part
+
+KiCad holds a pad only in a footprint. A component that the document marks as
+[holding only pads of no part](model.md#components-pads-and-drilling) gets a footprint with
+`(attr exclude_from_pos_files exclude_from_bom)`, so it is in neither the bill of materials nor
+the position files, and a hidden field named `holds` with the value `pads_of_no_part`. Its
+reference is hidden, so it is not on the silkscreen, and it has an empty, hidden value. Our
+KiCad reader takes a footprint with that field and both marks, and nothing but its pads and
+fields that show nothing, as no part: its pads
+come back without one.
+
+The margin of the board would reach a pad that states none, so such a pad gets
+`solder_mask_margin 0` and opens as before. A pad with a margin of its own keeps it, also when
+that margin is 0. A margin under a covered side opens nothing, so it needs no note.
+
+We wrote such a footprint and a part by hand and ran KiCad 10.0.9 on the board: `pcb export pos`
+listed the part alone, the silkscreen plot held neither reference, the IPC-2581 export marked the
+footprint `populate="false"` with the category `DOCUMENT`, a saved copy kept the field, and the
+design rule check reported nothing.
 
 ## Fitted state, properties, and variants
 

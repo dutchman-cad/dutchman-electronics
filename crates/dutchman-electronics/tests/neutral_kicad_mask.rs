@@ -248,7 +248,8 @@ fn via_tenting_comes_back_on_each_side() {
         ],
     );
     // Open faces: four with the board's 0.1 mm and two with the 0.2 mm of the last via. The
-    // board takes 0.1, and one counted note names the two that differ.
+    // board takes 0.1, and the last via is tented under two circles of its own openings, half
+    // its 0.6 mm ring and 0.2 mm. Our reader reads them back as its margins.
     let margin = written
         .tree
         .child("setup")
@@ -256,14 +257,37 @@ fn via_tenting_comes_back_on_each_side() {
         .and_then(|m| m.num(0))
         .unwrap();
     assert!(near(margin, 0.1), "{margin}");
-    assert_eq!(written.lost("/padstack/margins/mask-Top/absolute"), 1);
-    assert_eq!(written.lost("/padstack/margins/mask-Bottom/absolute"), 1);
+    assert_eq!(written.lost("/padstack/margins/mask-Top/absolute"), 0);
+    assert_eq!(written.lost("/padstack/margins/mask-Bottom/absolute"), 0);
     let counted = written
         .notes
         .iter()
         .find(|n| n.message.contains("saves no mask margin on a via"))
         .unwrap();
     assert_eq!(counted.count, 2);
+    let mut radii = Vec::new();
+    for circle in written.tree.children("gr_circle") {
+        let at = |name: &str| circle.child(name).and_then(|n| n.pair()).unwrap();
+        radii.push(at("end").0 - at("center").0);
+    }
+    assert_eq!(radii.len(), 2, "{radii:?}");
+    assert!(radii.iter().all(|r| near(*r, 0.5)), "{radii:?}");
+    assert!(written.back.mask_openings.is_empty());
+    for via in &written.back.copper {
+        let CopperItem::Via {
+            at, mask_expansion, ..
+        } = via
+        else {
+            continue;
+        };
+        if near(at.x, 40.0) {
+            for own in mask_expansion {
+                assert!(own.is_some_and(|m| near(m, 0.2)), "{mask_expansion:?}");
+            }
+        } else {
+            assert_eq!(*mask_expansion, [None, None], "{at:?}");
+        }
+    }
 
     let (written, found) = vias("vias-tented-rule.PcbDoc");
     let both = [true, true];

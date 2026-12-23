@@ -36,7 +36,7 @@ texts, pours, and mask settings are only drawn.
 | Round plated pads with a round hole | One pad with one hole | The same |
 | Oval plated pads with a round hole | One pad with one hole | The same. The oval is written as a rectangle with corners of half its shorter side |
 | Holes without copper | A pad of the hole's own size, without copper | A `pcb_hole`, which our reader gives back as a cutout |
-| Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
+| Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
 | Pours and planes | Filled shapes on every layer. Our KiCad reader does not read the net back | Kept with their net |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
 | Silkscreen | Kept as strokes | Written as strokes, with arcs as chords. The owner of a drawing gets a note |

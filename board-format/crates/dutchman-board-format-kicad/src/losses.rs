@@ -502,8 +502,16 @@ fn components(
             continue;
         }
         let field = format!("{path}/components/{id}");
+        let footprint = board.footprints.get(&component.footprint);
+        let mut value = serde_json::to_value(component);
+        if component.holds_only_pads_of_no_part(footprint) {
+            // The footprint says it in its own marks.
+            if let Some(fields) = value.as_mut().ok().and_then(Value::as_object_mut) {
+                fields.remove("attributes");
+            }
+        }
         rest(
-            serde_json::to_value(component),
+            value,
             &[
                 "footprint",
                 "designator",

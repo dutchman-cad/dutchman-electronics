@@ -293,11 +293,7 @@ fn component_layers_place_the_recorded_parts() {
     ];
     for target in BOTH {
         let back = trip(ALL_FEATURES, target).back;
-        let mut found: Vec<&Placement> = back
-            .components
-            .iter()
-            .filter(|c| !c.designator.starts_with("loose-pad-"))
-            .collect();
+        let mut found: Vec<&Placement> = back.components.iter().collect();
         found.sort_by(|a, b| a.designator.cmp(&b.designator));
         assert_eq!(found.len(), parts.len(), "{target:?}: {found:?}");
         for (part, (name, footprint, value, place, turn, side)) in found.iter().zip(parts) {

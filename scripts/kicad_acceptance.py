@@ -684,12 +684,35 @@ DRAWING_LAYERS = ('.SilkS', '.Mask', '.Fab', '.CrtYd',
                   *(f'User.{number}' for number in range(1, 46)))
 
 
+def via_openings(board):
+    """The filled circles of the board that are a via's own mask opening. KiCad has no margin on a
+    via, so we tent the side and draw the opening: a circle without a stroke on the mask layer of
+    that side, about the middle of the via."""
+    tented = set()
+    for via in children(board, 'via'):
+        for side in children(via, 'tenting'):
+            for word, layer in (('front', 'F.Mask'), ('back', 'B.Mask')):
+                if value(side, word) == 'yes':
+                    tented.add((layer, *xy(children(via, 'at')[0])))
+    found = []
+    for shape in children(board, 'gr_circle'):
+        layer = value(shape, 'layer', '')
+        if (value(shape, 'fill') in ('yes', 'solid')
+                and float(value(children(shape, 'stroke')[0], 'width')) == 0
+                and (layer, *xy(children(shape, 'center')[0])) in tented):
+            found.append(shape)
+    return found
+
+
 def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask')):
     """The strokes and the filled shapes that the board and its parts have on a layer of
     `suffixes`. A circle that is not filled is two half circles, as in `neutral_drawings`.
     `own` says that footprints have drawings of their own, which we do not compare."""
+    # A via's own opening is no drawing: the mask check compares it at its via.
+    openings = via_openings(board)
     shapes = [(shape, '', lambda x, y: (x, y)) for shape in board
-              if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text']
+              if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text'
+              and shape not in openings]
     for part in children(board, 'footprint'):
         reference, _, on_board = part_frame(part)
         shapes += [(['gr_' + shape[0][3:], *shape[1:]], reference, on_board) for shape in part
@@ -2729,6 +2752,7 @@ def compare_parts(board_id, board, saved, losses):
         footprints.append({
             'ref': reference, 'turn': turn, 'at': on_board(0.0, 0.0), 'name': part[1],
             'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
+            'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
             'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
     cell = Cell()
     for component_id, component in board.get('components', {}).items():
@@ -2744,6 +2768,10 @@ def compare_parts(board_id, board, saved, losses):
             continue
         read = here[0]
         footprints.remove(read)
+        no_part = component.get('attributes', {}).get('holds') == 'pads_of_no_part'
+        if no_part and not read['no part']:
+            cell.differ(losses, f'{path}/attributes',
+                        f'{label}: a pad of no part is in the bill of materials')
         if not all(near(a, b) for a, b in zip(at, read['at'])):
             cell.differ(losses, f'{path}/placement/position',
                         f'{label}: at {where(*read["at"])}, expected {where(*at)}')

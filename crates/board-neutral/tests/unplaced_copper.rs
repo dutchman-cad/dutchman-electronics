@@ -128,7 +128,13 @@ fn converted(board: &Board) -> Document {
 
 /// The layer IDs of the pad of copper item `i`.
 fn pad_layers(doc: &Document, i: usize) -> Vec<String> {
-    let footprint = &doc.boards["board"].footprints[&format!("loose-footprint-{i}")];
+    let board = &doc.boards["board"];
+    let footprint = &board.footprints[&format!("loose-footprint-{i}")];
+    let holder = &board.components[&format!("loose-component-{i}")];
+    assert!(
+        holder.holds_only_pads_of_no_part(Some(footprint)),
+        "{holder:?}"
+    );
     let pad = &footprint.pads[&format!("pad-{i}")];
     pad.padstack.layers.keys().cloned().collect()
 }

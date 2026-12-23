@@ -190,7 +190,7 @@ and our reader do, so this check cannot confirm that meaning.
 - The pen width of a courtyard, the dashes of a line, and the names of notes.
 - The width and height of parts, and the names and layers of ports.
 - Keepouts, design rules, and net classes.
-- Parts that the adapter makes for pads of no part, and two equal areas drawn twice.
+- Two equal areas drawn twice.
 - Whether tscircuit draws the elements as we understand them.
 
 ## Tracks

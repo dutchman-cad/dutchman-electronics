@@ -319,6 +319,9 @@ struct Reader {
     sources: Vec<(String, Option<usize>, String)>,
     /// Openings drawn on F.Mask and B.Mask.
     mask_openings: Vec<MaskOpening>,
+    /// The openings that are filled circles without a stroke: the index in `mask_openings`, the
+    /// side, the middle, and the radius. One of them over a via may be that via's opening.
+    mask_discs: Vec<(usize, Side, Point, f64)>,
     /// Canonical layer name -> the name KiCad shows for it (the layer table's user name).
     shown_layer_names: HashMap<String, String>,
     /// Each footprint's `(variant ...)` entries, in the file's order.
@@ -372,6 +375,42 @@ struct FootprintVariant {
 /// `(tenting (front yes) (back no))`.
 fn tenting_sides(n: &Node) -> [bool; 2] {
     [n.is_yes("front"), n.is_yes("back")]
+}
+
+/// Whether a footprint is no part of the design and only holds pads: it has the field that says
+/// so, it stays out of the bill of materials and the position files, it shows no text, and it has
+/// nothing else of its own. These are the marks that our writer of the neutral format puts there.
+/// A footprint with anything more is read as a part.
+fn holds_pads_of_no_part(fp: &Node) -> bool {
+    let says_so = fp
+        .children("property")
+        .any(|p| p.str_at(0) == Some("holds") && p.str_at(1) == Some("pads_of_no_part"));
+    let marked = |word: &str| {
+        fp.child("attr")
+            .is_some_and(|a| a.args().iter().any(|k| k.text() == Some(word)))
+    };
+    says_so
+        && marked("exclude_from_bom")
+        && marked("exclude_from_pos_files")
+        && fp
+            .children("property")
+            // A field without a word shows nothing, hidden or not.
+            .all(|p| p.str_at(1) == Some("") || p.has_flag("hide") || p.is_yes("hide"))
+        && fp.args().iter().filter_map(Node::head).all(|head| {
+            matches!(
+                head,
+                "pad"
+                    | "property"
+                    | "at"
+                    | "layer"
+                    | "attr"
+                    | "uuid"
+                    | "tstamp"
+                    | "locked"
+                    | "embedded_fonts"
+                    | "duplicate_pad_numbers_are_jumpers"
+            )
+        })
 }
 
 /// What a drawn shape is, in Y-up board coordinates.
@@ -685,6 +724,60 @@ impl Reader {
         }
     }
 
+    /// KiCad has no mask margin on a via. A via that is tented on a side, with a filled circle
+    /// about its middle on the mask layer of that side, is open there, as far as the circle
+    /// reaches. We read the two as one: the via's own opening.
+    fn via_openings(&mut self) {
+        if self.mask_discs.is_empty() {
+            return;
+        }
+        // The vias by their middle, to a nanometer. More of them at one place than this have no
+        // further layers to join.
+        const AT_ONE_PLACE: usize = 16;
+        let key = |p: Point| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+        let mut places: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+        for (i, item) in self.copper.iter().enumerate() {
+            if let CopperItem::Via { at, .. } = item {
+                let vias = places.entry(key(*at)).or_default();
+                if vias.len() < AT_ONE_PLACE {
+                    vias.push(i);
+                }
+            }
+        }
+        let mut taken = std::collections::BTreeSet::new();
+        for (index, side, center, radius) in std::mem::take(&mut self.mask_discs) {
+            let face = usize::from(side == Side::Bottom);
+            for i in places.get(&key(center)).into_iter().flatten() {
+                let Some(CopperItem::Via {
+                    diameter,
+                    tented,
+                    mask_expansion,
+                    layers,
+                    ..
+                }) = self.copper.get_mut(*i)
+                else {
+                    continue;
+                };
+                let on = |l: usize| self.layers.get(l).and_then(|l| l.side) == Some(side);
+                let reaches = layers.is_none_or(|(a, z)| on(a) || on(z));
+                if let (true, Some(covered @ Some(true)), Some(expansion)) =
+                    (reaches, tented.get_mut(face), mask_expansion.get_mut(face))
+                {
+                    *covered = Some(false);
+                    *expansion = Some(((radius - *diameter / 2.0) * 1e6).round() / 1e6);
+                    taken.insert(index);
+                    break;
+                }
+            }
+        }
+        let mut index = 0_usize;
+        self.mask_openings.retain(|_| {
+            let kept = !taken.contains(&index);
+            index = index.saturating_add(1);
+            kept
+        });
+    }
+
     fn silk_shape(&mut self, layer: usize, shape: Shape, width: f64, owner: Option<String>) {
         match shape {
             Shape::Line(from, to) => self.graphics.push(Graphic::Line {
@@ -861,6 +954,10 @@ impl Reader {
             }
             Shape::Circle(center, radius) => {
                 if filled {
+                    if h == 0.0 {
+                        let index = self.mask_openings.len();
+                        self.mask_discs.push((index, side, center, radius));
+                    }
                     pieces.push((circle_contour(center, radius + h), Vec::new()));
                 } else if h > 0.0 {
                     let holes = if radius > h {
@@ -2063,6 +2160,14 @@ impl Reader {
             "solder_paste_margin",
             &["solder_paste_margin_ratio", "solder_paste_ratio"],
         );
+        if holds_pads_of_no_part(fp) {
+            // The footprint is there only to hold its pads, so they have no part.
+            self.fields.pop();
+            for pad in fp.children("pad") {
+                self.pad(pad, &frame, None, (footprint_margin, footprint_paste));
+            }
+            return;
+        }
         let lib_id = fp.str_at(0).unwrap_or("");
         let name = lib_id.rsplit(':').next().unwrap_or(lib_id).to_string();
 
@@ -3454,6 +3559,7 @@ pub fn read(
         fields: Vec::new(),
         sources: Vec::new(),
         mask_openings: Vec::new(),
+        mask_discs: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
         board_paste: PasteSettings::read(
@@ -3507,6 +3613,8 @@ pub fn read(
             ),
         }
     }
+
+    r.via_openings();
 
     let joined = outline::join(
         std::mem::take(&mut r.edge_open),

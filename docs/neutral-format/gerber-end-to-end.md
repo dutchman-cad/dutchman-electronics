@@ -36,7 +36,7 @@ so much of what a design file holds is not there to be kept.
 | Plated holes that no via and no pad takes | **Left out, with a note at each.** The copper around them is kept | Each is a plated hole with a pad of the hole's own size, with a note. The copper around them is kept. **A square one is left out, with a note** |
 | Surface pads of parts | Kept with number, net, and outline | Kept with number, net, and outline. The arcs of a drawn pad become chords, with a note |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
-| Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
+| Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
 | Silkscreen | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 
