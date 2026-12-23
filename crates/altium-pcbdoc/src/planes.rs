@@ -114,6 +114,9 @@ const FLATTEN_STEP_DEG: f64 = 5.0;
 /// The most outline pieces held for the holes of all split-plane regions together: every region
 /// can be cut by every via, pad, and cutout.
 const MAX_HOLE_SEGMENTS: usize = 8_000_000;
+/// The most corners of all region outlines together, their arcs cut into straight pieces. A full
+/// circle takes 72, far more than its bytes in the file.
+const MAX_OUTLINE_CORNERS: usize = 8_000_000;
 /// The most steps spent testing vias, pads, and cutouts against the edges of all split-plane
 /// regions together.
 const MAX_EDGE_TESTS: u64 = 2_000_000_000;
@@ -132,6 +135,8 @@ const STROKE_SEGMENTS: usize = 16;
 struct Work {
     segments: usize,
     tests: u64,
+    /// The corners that the flattened region outlines may still take.
+    corners: usize,
 }
 
 impl Work {
@@ -140,6 +145,15 @@ impl Work {
         self.segments = self.segments.checked_sub(n).ok_or(
             "/Polygons6/Data: the holes in the split-plane regions have too many outline pieces",
         )?;
+        Ok(())
+    }
+
+    /// Takes the `n` corners of a flattened region outline, which is kept.
+    fn keep(&mut self, n: usize) -> Result<(), String> {
+        self.corners = self
+            .corners
+            .checked_sub(n)
+            .ok_or("/Polygons6/Data: the split-plane outlines have too many corners")?;
         Ok(())
     }
 
@@ -450,6 +464,7 @@ pub(crate) fn read(
     let work = Work {
         segments: MAX_HOLE_SEGMENTS,
         tests: MAX_EDGE_TESTS,
+        corners: MAX_OUTLINE_CORNERS,
     };
     read_within(data, layers, lines, drills, cutouts, rules, work, notes)
 }
@@ -623,7 +638,9 @@ fn read_within(
             });
             None
         });
-        splits.push(Split::new(layer, contour, net));
+        let split = Split::new(layer, contour, net);
+        work.keep(split.edge.len())?;
+        splits.push(split);
     }
     let mut inner = Inner::default();
     for split in &splits {
@@ -1353,6 +1370,22 @@ mod tests {
     }
 
     #[test]
+    fn region_outlines_with_too_many_corners_are_refused() {
+        let data = region_record(None).repeat(3);
+        let mut notes = Vec::new();
+        let rules = rules(None, &mut notes).unwrap();
+        for (corners, fits) in [(12, true), (11, false)] {
+            let work = Work {
+                segments: MAX_HOLE_SEGMENTS,
+                tests: MAX_EDGE_TESTS,
+                corners,
+            };
+            let read = read_within(&data, &one_plane(), &[], &[], &[], &rules, work, &mut notes);
+            assert_eq!(read.is_ok(), fits, "{corners}");
+        }
+    }
+
+    #[test]
     fn a_round_hole_is_cleared_by_a_larger_circle() {
         let drill = pad_drill(p(20.0, 15.0), Hole::Round { diameter: 0.9 }, None);
         let (holes, notes) = plane_with(None, &[drill]);
@@ -1969,7 +2002,11 @@ mod tests {
         data.extend_from_slice(text.as_bytes());
         let mut notes = Vec::new();
         let rules = rules(None, &mut notes)?;
-        let work = Work { segments, tests };
+        let work = Work {
+            segments,
+            tests,
+            corners: MAX_OUTLINE_CORNERS,
+        };
         read_within(
             &data.repeat(count),
             &layers,
