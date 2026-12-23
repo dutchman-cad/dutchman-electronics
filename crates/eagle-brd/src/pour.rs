@@ -597,17 +597,19 @@ pub(super) fn draw(
     saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
+    copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     if saved.is_empty() {
         return Ok(());
     }
-    fill(saved, ids, rules, out)
+    fill(saved, ids, rules, copied, out)
 }
 fn fill(
     mut saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
+    copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     let mut clearance: f64 = 0.0;
@@ -929,6 +931,7 @@ fn fill(
     keep_apart(&mut drawn, ids, &out.board, &mut out.notes);
     for d in &mut drawn {
         for p in &d.fill.0 {
+            copied.add(d.net.len())?;
             d.items.push(out.board.copper.len());
             out.board.copper.push(CopperItem::Region {
                 layer: d.layer,
@@ -940,6 +943,14 @@ fn fill(
     }
     zones(drawn, edge.unwrap_or(0.0), out);
     Ok(())
+}
+
+/// A net's name in a note about two nets, of which there can be one for each pair of pours.
+fn short(net: &str) -> &str {
+    net.char_indices()
+        .nth(200)
+        .and_then(|(end, _)| net.get(..end))
+        .unwrap_or(net)
 }
 
 /// The distance of a point from a line segment.
@@ -1129,7 +1140,7 @@ fn meetings(
                 Severity::Warning,
                 format!(
                     "Polygon nets {} and {} on layer {id}: their copper comes closer than the {distance} mm clearance that the source file states. Both polygons have one rank, so neither gives way, {source}; check them",
-                    a.net, b.net
+                    short(&a.net), short(&b.net)
                 ),
             );
         }
@@ -1230,7 +1241,7 @@ fn keep_apart(drawn: &mut [Drawn], ids: &[u8], board: &Board, notes: &mut Vec<No
             Severity::Warning,
             format!(
                 "Polygon nets {} and {} on layer {id}: these two areas overlap in the source file. We left a gap of at least {} mm between them near ({:.3}, {:.3}) mm{more}, which takes {:.3} mm2 of copper out of the two; please check this place before making the board",
-                a.net, b.net, gap.distance, at.x, at.y, gap.lost
+                short(&a.net), short(&b.net), gap.distance, at.x, at.y, gap.lost
             ),
         );
     }

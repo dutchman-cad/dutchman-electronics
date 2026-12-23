@@ -23,6 +23,7 @@ pub(super) struct Saved {
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
+    copied: crate::NameCopies,
 }
 /// Styles of the shapes we draw that the model has no place for, counted by what was lost.
 pub(super) type Unkept = BTreeMap<&'static str, usize>;
@@ -157,6 +158,13 @@ impl Saved {
         }
         if tag == "signal" && parent == Some("signals") {
             self.net = get(a, "name")?.into();
+        }
+        // What is kept below takes the name of the signal or package around it along.
+        if path.iter().any(|p| p == "signal") {
+            self.copied.add(self.net.len())?;
+        } else if tag == "package" || path.iter().any(|p| p == "package") {
+            self.copied
+                .add(self.library.len().saturating_add(self.package.len()))?;
         }
         let used = match (tag, parent) {
             ("package3d", Some("packages3d")) => {
@@ -431,6 +439,7 @@ impl Saved {
             .map(|p| p.as_ref().map(|(index, _)| *index))
             .collect();
         let mut unkept = Unkept::new();
+        let mut copied = crate::NameCopies::default();
         super::silk::draw(
             &self.plain,
             &self.packages,
@@ -439,6 +448,7 @@ impl Saved {
             &self.attributes,
             legend_ids,
             &mut unkept,
+            &mut copied,
             out,
         )?;
         let mut omitted = BTreeMap::<String, usize>::new();
@@ -721,6 +731,12 @@ impl Saved {
                 {
                     continue;
                 }
+                // The part's and the pad's name, on a pad and on its paste or in a note.
+                let named = ["name", "shape"]
+                    .iter()
+                    .filter_map(|key| a.get(*key))
+                    .fold(owner.len(), |n, name| n.saturating_add(name.len()));
+                copied.add(named.saturating_mul(2))?;
                 if matches!(tag.as_str(), "wire" | "rectangle" | "polygon") {
                     expanded = expanded
                         .checked_add(vertices.len())
@@ -768,6 +784,7 @@ impl Saved {
                     .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
                     .filter(|name| !name.is_empty())
                     .cloned();
+                copied.add(net.as_ref().map_or(0, String::len))?;
                 // The package pad's name, by which a `contactref` finds it.
                 let number = a.get("name").filter(|name| !name.is_empty()).cloned();
                 let at = transform(point(a)?, origin, angle, mirror);
@@ -1081,7 +1098,7 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(self.pours, ids, rules, out)?;
+        super::pour::draw(self.pours, ids, rules, &mut copied, out)?;
         Ok(())
     }
 }

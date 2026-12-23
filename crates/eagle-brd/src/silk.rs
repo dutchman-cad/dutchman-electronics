@@ -249,6 +249,7 @@ pub(super) fn draw(
     attributes: &BTreeMap<usize, Vec<Attrs>>,
     ids: &[u8],
     unkept: &mut copper::Unkept,
+    copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     let mut dropped = BTreeMap::<String, usize>::new();
@@ -260,13 +261,21 @@ pub(super) fn draw(
                     origin,
                     angle,
                     mirror,
-                    owner,
+                    owner: Option<usize>,
                     out: &mut ReadOutcome|
      -> Result<(), ReadError> {
         work = work.saturating_add(vertices.len().saturating_add(1));
         if work > 200_000 {
             return Err(invalid("expanded legend limit exceeded"));
         }
+        // What is drawn takes the part's name along, and a text its content.
+        let part = owner
+            .and_then(|i| out.board.components.get(i))
+            .map_or(0, |p| p.designator.len());
+        copied.add(
+            a.values()
+                .fold(part, |n, value| n.saturating_add(value.len())),
+        )?;
         let before = out.board.mask_openings.len();
         if draw_one(tag, a, vertices, ids, origin, angle, mirror, owner, out).is_err() {
             *dropped
