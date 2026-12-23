@@ -854,7 +854,18 @@ fn read_with_map(
     saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
+        let before = out.board.copper.clone();
         mapping::apply(&mut out, &original.board.layers)?;
+        // A pour points at its fill by place, so none stays when the mapping changes copper.
+        if before != out.board.copper && !out.board.pours.is_empty() {
+            let lost = std::mem::take(&mut out.board.pours).len();
+            out.board.pour_notes.clear();
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!("{lost} polygon pour(s) are computed by us and written as fixed copper, not as zones, because a layer mapping changes the copper: a target program cannot fill them again"),
+            );
+        }
     }
     let mut repeats = BTreeMap::<String, usize>::new();
     for n in &out.notes {
