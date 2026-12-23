@@ -25,3 +25,27 @@ The example's test checks the imported counts and the relief-gap count.
 `stress --profile <file>` reports parsing, substrate STEP, and format-specific
 overlay times separately. We also time geometry stages temporarily when locating
 hotspots; those timers are absent from production code.
+
+## Reading time on large boards
+
+`crates/dutchman-electronics/tests/large_boards.rs` holds two kinds of timing test.
+
+- `largest_board_of_each_format_reads_within_ten_seconds` is ignored by default. It reads the
+  largest test board of each format (Altium, KiCad, Eagle, Circuit JSON, IPC-2581, a Gerber set,
+  and an ODB++ archive), prints the read time and the neutral model's item counts, and fails when
+  any read takes more than 10 seconds. We run it on a release build:
+
+  ```sh
+  cargo test --release -p dutchman-electronics --test large_boards -- --ignored --nocapture
+  ```
+
+- The synthetic tests build KiCad, Circuit JSON, and Eagle boards of 20,000 items of each kind
+  (pads, vias, holes, tracks, and a pour or zone over them) in memory and require a read under 2
+  seconds. A build without optimizations gets 20 seconds, since it runs about ten times slower;
+  a loop that is quadratic in the items misses both limits by far.
+
+The Gerber reader gives each drill hit the net of the copper it touches through a grid of the
+copper objects (`crates/gerber/src/net_index.rs`) instead of comparing every drill with every
+object. A unit test matches 20,000 drills against 20,000 copper objects in under 2 seconds. The old
+comparison compared every pair, so a large set reached its limit of 50 million checks and left the
+remaining nets unnamed. The grid keeps that limit, but spends it only on copper near each hole.

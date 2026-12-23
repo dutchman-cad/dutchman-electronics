@@ -183,6 +183,7 @@ impl RTreeObject for Edge {
 struct Shape {
     polygon: Polygon<f64>,
     edges: RTree<Edge>,
+    bounds: AABB<[f64; 2]>,
 }
 impl Shape {
     fn new(polygon: Polygon<f64>) -> Self {
@@ -191,9 +192,16 @@ impl Shape {
             .flat_map(|ring| ring.lines())
             .map(Edge)
             .collect();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for c in &polygon.exterior().0 {
+            lo = [lo[0].min(c.x), lo[1].min(c.y)];
+            hi = [hi[0].max(c.x), hi[1].max(c.y)];
+        }
         Self {
             polygon,
             edges: RTree::bulk_load(edges),
+            bounds: AABB::from_corners(lo, hi),
         }
     }
     /// Whether the two boundaries touch or cross.
@@ -217,9 +225,30 @@ impl Shape {
     /// Whether `other` lies in this area. Only for boundaries that do not meet: then one point
     /// of `other` decides for all of it.
     fn holds(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
-        budget.work(self.edges.size())?;
-        let point = other.polygon.exterior().0.first();
-        Ok(point.is_some_and(|c| self.polygon.intersects(c)))
+        budget.work(1)?;
+        let Some(c) = other.polygon.exterior().0.first() else {
+            return Ok(false);
+        };
+        let [lo_x, lo_y] = self.bounds.lower();
+        let [hi_x, hi_y] = self.bounds.upper();
+        if c.x < lo_x || c.x > hi_x || c.y < lo_y || c.y > hi_y {
+            return Ok(false);
+        }
+        // Crossing count of a ray toward +x over the edges whose boxes it passes: the outer
+        // ring and the holes together give an odd count exactly inside the area.
+        let ray = AABB::from_corners([c.x, c.y], [hi_x, c.y]);
+        let mut inside = false;
+        for edge in self.edges.locate_in_envelope_intersecting(&ray) {
+            budget.work(1)?;
+            let Line { start: a, end: b } = edge.0;
+            if (a.y > c.y) != (b.y > c.y) {
+                let x = a.x + (c.y - a.y) * (b.x - a.x) / (b.y - a.y);
+                if x > c.x {
+                    inside = !inside;
+                }
+            }
+        }
+        Ok(inside)
     }
     fn touches(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
         Ok(self.edges_meet(other, budget)?
@@ -1052,6 +1081,67 @@ mod contact_tests {
 
     fn circle(diameter: f64) -> Contour {
         Hole::Round { diameter }.outline(Point { x: 0.0, y: 0.0 }, 0.0)
+    }
+
+    #[test]
+    fn many_tracks_inside_a_large_outline_check_quickly() {
+        // 100 rows of 40 tracks, joined end to end into one island per row, over one area
+        // on the same layer whose boundary has 200,000 edges: asking whether the area holds a
+        // track must not cost all of them.
+        let mut copper = Vec::new();
+        for row in 0..100 {
+            for column in 0..40 {
+                let (x, y) = (f64::from(column) * 2.0, f64::from(row) * 2.0);
+                copper.push(CopperItem::Track {
+                    layer: 0,
+                    from: Point { x, y },
+                    to: Point { x: x + 2.0, y },
+                    width: 0.3,
+                    net: Some(format!("N{row}")),
+                });
+            }
+        }
+        let corner = |i: u32| {
+            let along = f64::from(i) * 0.001;
+            // A saw edge below the tracks, then one point far above them on each side.
+            Point {
+                x: -50.0 + along,
+                y: if i.is_multiple_of(2) { -5.0 } else { -5.1 },
+            }
+        };
+        let mut points: Vec<Point> = (0..200_000).map(corner).collect();
+        points.push(Point { x: 150.0, y: 300.0 });
+        points.push(Point { x: -50.0, y: 300.0 });
+        let segments = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(from, to)| Segment::Line {
+                from: *from,
+                to: *to,
+            })
+            .collect();
+        copper.push(CopperItem::Region {
+            layer: 0,
+            net: None,
+            contour: Contour { segments },
+            holes: Vec::new(),
+        });
+        let board = Board {
+            layers: layers(),
+            copper,
+            ..Board::default()
+        };
+        let start = std::time::Instant::now();
+        let (result, notes) = check(&board);
+        let elapsed = start.elapsed();
+        assert!(result.complete, "{notes:?}");
+        // The area joins every row, so each net is one island and all are shorted together.
+        assert_eq!(result.nets.len(), 100);
+        assert!(result.nets.values().all(|&n| n == 1));
+        assert_eq!(result.shorts.len(), 1);
+        // A build without optimizations runs about ten times slower.
+        let limit = if cfg!(debug_assertions) { 20.0 } else { 2.0 };
+        assert!(elapsed.as_secs_f64() < limit, "took {elapsed:?}");
     }
 
     #[test]
