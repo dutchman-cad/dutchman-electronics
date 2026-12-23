@@ -13,11 +13,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use board_model::{
-    Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
-    Layer, LayerKind, LineStyle, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste,
-    PadShape, PadZone, PartFields, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome,
-    Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
-    VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
+    Board, Contour, CopperItem, Dimension, EmbeddedFont, EmbeddedModel, Graphic, Hole,
+    HorizontalAnchor, Layer, LayerKind, LineStyle, MaskOpening, ModelRef, ModelSource, NetClass,
+    Note, PadPaste, PadShape, PadZone, PartFields, Placement, Point, Pour, PourFill, PourSettings,
+    ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant,
+    VariantValue, VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
@@ -187,7 +187,7 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
 }
 
 /// Whether KiCad's name of a layer is one of notes for people: assembly drawings, courtyards,
-/// comments, drawings, eco, margin, and the designer's own layers.
+/// glue, comments, drawings, eco, margin, and the designer's own layers.
 fn annotation_layer(name: &str) -> bool {
     matches!(
         name,
@@ -200,6 +200,8 @@ fn annotation_layer(name: &str) -> bool {
             | "Eco1.User"
             | "Eco2.User"
             | "Margin"
+            | "F.Adhes"
+            | "B.Adhes"
     ) || name
         .strip_prefix("User.")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -400,6 +402,8 @@ struct Reader {
     widening: crate::kicad5::Widening,
     /// What is left of [`crate::barcode::MAX_WORK`].
     barcode_work: u64,
+    /// The dimensions that can be written again.
+    dimensions: Vec<Dimension>,
     /// What is left of [`MAX_CURVE_PIECES`].
     curve_budget: usize,
     /// Whether the file says of every piece of copper read so far which net it is on.
@@ -1735,6 +1739,13 @@ impl Reader {
                 .add(Severity::Dropped, "dimension(s) without a layer");
             return;
         };
+        let (first_graphic, first_copper, first_mask, first_text) = (
+            self.graphics.len(),
+            self.copper.len(),
+            self.mask_openings.len(),
+            self.texts.len(),
+        );
+        let strokes = lines.len();
         for (a, b, width) in lines {
             let number = |v: f64| Node::Atom(v.to_string());
             let line = Node::List(vec![
@@ -1746,22 +1757,7 @@ impl Reader {
             ]);
             self.graphic_item("line", &line, &Frame::IDENTITY, None, false);
         }
-        if saved {
-            self.tally.add(
-                Severity::Info,
-                "KiCad 5 dimension(s) drawn from their saved lines and text; KiCad 6 and newer compute a dimension again and may draw or word it otherwise",
-            );
-        } else if node.child("type").and_then(|n| n.str_at(0)) != Some("center") {
-            self.tally.add(Severity::Dropped,
-                "dimension arrowhead wings and arrow directions were left out; the saved board does not specify the default wing angle");
-        }
-        if matches!(
-            node.child("type").and_then(|n| n.str_at(0)),
-            Some("radial" | "leader")
-        ) {
-            self.tally.add(Severity::Dropped,
-                "radial/leader dimension automatic text connections and frames were left out; saved text positions were retained");
-        }
+        let drawn_graphics = self.graphics.len();
         if let Some(text) = node.child("gr_text") {
             if let (Some(content), Some(spot)) = (text.str_at(0), Self::text_spot(text)) {
                 self.text(content, text, spot, &Frame::IDENTITY, None);
@@ -1772,6 +1768,56 @@ impl Reader {
                 );
             }
         }
+        if saved {
+            self.tally.add(
+                Severity::Info,
+                "KiCad 5 dimension(s) drawn from their saved lines and text; KiCad 6 and newer compute a dimension again and may draw or word it otherwise",
+            );
+            return;
+        }
+        if drawn_graphics == first_graphic
+            && self.copper.len() == first_copper
+            && self.mask_openings.len() == first_mask
+        {
+            return;
+        }
+        // A dimension can be written again when all of it is in drawings and texts.
+        let layer_index = layer.str_at(0).and_then(|name| self.layer_index(name));
+        let record = layer_index.and_then(|index| {
+            let drawing = self.layers.get(index).map(|l| l.kind) == Some(LayerKind::Silkscreen)
+                || self.annotates(index);
+            let text = (self.texts.len() > first_text).then_some(first_text);
+            let complete = drawing
+                && drawn_graphics.checked_sub(first_graphic) == Some(strokes)
+                && (text.is_some() || node.child("gr_text").is_none());
+            let mut record = complete
+                .then(|| crate::dimensions::record(node, |x, y| Frame::IDENTITY.point(x, y)))
+                .flatten()?;
+            record.layer = index;
+            record.graphics = (first_graphic..drawn_graphics).collect();
+            record.text = text;
+            Some(record)
+        });
+        let pointing = matches!(
+            node.child("type").and_then(|n| n.str_at(0)),
+            Some("radial" | "leader")
+        );
+        let (follows, connector) = if record.is_some() {
+            (
+                "dimension(s) are drawn as lines, arrows, and text that do not follow the board when it changes",
+                "radial and leader dimension(s) are drawn without the line to their text and without a frame around it (omitted)",
+            )
+        } else {
+            (
+                "dimension(s) on copper, mask, or other layers are now fixed shapes that do not follow the board when it changes",
+                "radial and leader dimension(s) on copper, mask, or other layers lost the line to their text and any frame around it (omitted)",
+            )
+        };
+        self.tally.add(Severity::Warning, follows);
+        if pointing {
+            self.tally.add(Severity::Dropped, connector);
+        }
+        self.dimensions.extend(record);
     }
 
     /// Tables saved by our CC0 KiCad 10 probe: cells give their own bounds.
@@ -2868,6 +2914,15 @@ impl Reader {
                     "editor group(s) in footprints (\"group\") omitted: the items in them are \
                      read one by one",
                 ),
+                // Its points are board coordinates, as a footprint's zones are.
+                "dimension" if !self.step => {
+                    self.tally.add(
+                        Severity::Info,
+                        "dimension(s) of footprints are now of the board: moving a footprint does \
+                         not move them",
+                    );
+                    self.dimension(item);
+                }
                 "dimension" => self.tally.add(
                     Severity::Dropped,
                     "dimension(s) drawn inside footprints (\"dimension\") omitted: their lines and \
@@ -4579,6 +4634,7 @@ pub(crate) fn read(
         .filter(|c| *c >= 0.0)
         .or(Some(0.0));
     let mut r = Reader {
+        dimensions: Vec::new(),
         pours: Vec::new(),
         pour_settings: BTreeMap::new(),
         footprint_zone: PadZone::default(),
@@ -5094,6 +5150,7 @@ pub(crate) fn read(
                 unfilled_kept_notes: unfilled_kept,
             },
             shown_names,
+            dimensions: r.dimensions,
             outline_width,
             outline_segment_widths,
             marks,

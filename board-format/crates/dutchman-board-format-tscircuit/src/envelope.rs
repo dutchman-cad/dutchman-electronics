@@ -56,7 +56,9 @@ pub(super) fn document(
         let message = format!("Circuit JSON has no place for the project attribute {key:?}");
         lost(notes, growth, [path], message)?;
     }
-    for key in doc.extensions.keys() {
+    // The dimensions' lines and texts are in the file, and the reader's note says the rest.
+    let keys = doc.extensions.keys();
+    for key in keys.filter(|k| k.as_str() != "board_neutral.dimensions") {
         let path = format!("/extensions/{}", step(key));
         let message = format!(
             "The extension {key:?} is not in the file: we do not know what it holds, and we have \

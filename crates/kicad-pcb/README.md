@@ -56,7 +56,7 @@ were accepted without a limit.
 | variants | KiCad 10's `(variants (variant (name ...)))` and each footprint's `(variant ...)` entry: `(dnp yes)` leaves the part out of that variant (`not_fitted`), `(dnp no)` on a part the board marks `dnp` fits it (`fitted`), a `Value` field changes its comment; a part is never in both lists (two entries that disagree keep the first, with a warning); other settings and fields of an entry get a note |
 | copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes; shapes drawn on copper (`gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly`, `gr_curve`), with the net their `net` token names (`k10-copper-nets`) |
 | silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts. Texts on copper, mask, and paste layers are kept too (a read for a package or a picture takes paste only when mapped) |
-| notes for people, for a design file only | with `read_for_design`, which `convert` uses: the same drawings, texts, text boxes, tables, dimensions, and targets on `F.Fab`, `B.Fab`, `F.CrtYd`, `B.CrtYd`, `Cmts.User`, `Dwgs.User`, `Eco1.User`, `Eco2.User`, `Margin`, and `User.N`, each on its own layer of kind `Other`, with the name the layer shows ([probe](tests/boards/fab-layers.README.txt)). A plain read and a read for a package leave them out |
+| notes for people, for a design file only | with `read_for_design`, which `convert` uses: the same drawings, texts, text boxes, tables, dimensions, and targets on `F.Fab`, `B.Fab`, `F.CrtYd`, `B.CrtYd`, `Cmts.User`, `Dwgs.User`, `Eco1.User`, `Eco2.User`, `Margin`, `F.Adhes`, `B.Adhes`, and `User.N`, each on its own layer of kind `Other`, with the name the layer shows ([probe](tests/boards/fab-layers.README.txt)). A plain read and a read for a package leave them out |
 | targets | `target` `plus` and `x` on silkscreen, paste, mask, and copper layers, as the circle and two lines KiCad plots ([probe](tests/boards/k10-targets.README.txt)). A read for a package leaves them out, as KiCad's STEP export does |
 
 Rule areas are read as keepouts, except in a package read, which notes them. A filled zone on a mask or silkscreen layer is read as a filled area of that layer (a mask opening on a mask). A copper zone without copper is kept with its settings for a KiCad or neutral output, unfilled, and its note says whether KiCad never filled it (`fill`) or a fill left nothing (`fill yes`, `k10-zone-unfilled`). Everything else is a note: zones without a saved fill on other outputs, unsupported dimension styles, text boxes,
@@ -247,8 +247,10 @@ spans, including blind vias. Caps and plugs are retained as metadata, with a
 note that their geometry is not modeled. We use 0.025 mm plating for open
 barrels; KiCad 10 uses a fixed 0.020 mm thickness that it never saves.
 
-Ordinary display reads dimension reference strokes and saved texts for aligned,
-orthogonal, radial, leader, and center kinds. Arrowhead wings and automatic
-radial/leader text connections and frames remain omitted with Dropped notes.
-STEP display continues to omit dimensions with Info notes, matching the CC0
-export measurements. See [dimension coverage](../../docs/kicad-dimensions-tables.md#dimension-reference-drawings).
+Dimensions of the board and of footprints are read as lines, arrowheads, and
+saved texts, as KiCad plots them; the line from a leader or radius dimension to
+its text, and a leader's frame, are left out with a note. A KiCad output writes
+dimensions on silkscreen and note layers as dimensions again
+([probe](tests/boards/k10-dimension-arrows.README.txt)). STEP display leaves
+dimensions out with Info notes, matching the CC0 export measurements. See
+[dimension coverage](../../docs/kicad-dimensions-tables.md#dimension-reference-drawings).

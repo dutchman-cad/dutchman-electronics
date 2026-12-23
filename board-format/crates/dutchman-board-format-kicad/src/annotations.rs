@@ -1,6 +1,7 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
+use super::dimensions::Dimension;
 use super::marks::Marks;
 use super::pad_shapes::{num, one_turn};
 use super::{curve, fit, point, quoted, WELD};
@@ -269,9 +270,11 @@ struct UserLayer {
 }
 
 /// The number in the layer table of one of KiCad's layers of notes that no side has: its own
-/// comment, drawing, eco, and margin layers, and `User.1` to `User.45`, as KiCad 10 lists them.
+/// adhesive, comment, drawing, eco, and margin layers, and `User.1` to `User.45`, as KiCad 10 lists them.
 fn note_layer_number(name: &str) -> Option<usize> {
     let number = match name {
+        "F.Adhes" => 9,
+        "B.Adhes" => 11,
         "Dwgs.User" => 17,
         "Cmts.User" => 19,
         "Eco1.User" => 21,
@@ -548,13 +551,27 @@ impl<'a> Writer<'a> {
     /// Writes the graphics and texts that no part owns, in ID order.
     pub(super) fn board(
         &mut self,
+        dimensions: &[Dimension],
         marks: &mut Marks,
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
         let board = self.board;
+        // A dimension whose layer KiCad does not get is left to its lines, which say so.
+        let dimensions: Vec<(&Dimension, String)> = dimensions
+            .iter()
+            .filter_map(|d| Some((d, self.layer(&d.layer, None)?)))
+            .collect();
+        let graphics: BTreeSet<&str> = dimensions
+            .iter()
+            .flat_map(|(d, _)| d.graphics.iter().map(String::as_str))
+            .collect();
+        let texts: BTreeSet<&str> = dimensions
+            .iter()
+            .filter_map(|(d, _)| d.text.as_deref())
+            .collect();
         for (id, graphic) in &board.graphics {
-            if owner(board, graphic.owner.as_ref()).is_none() {
+            if owner(board, graphic.owner.as_ref()).is_none() && !graphics.contains(id.as_str()) {
                 let path = format!("{}/graphics/{id}", self.path);
                 let from = output.len();
                 self.graphic(&path, graphic, None, output, notes)?;
@@ -563,13 +580,30 @@ impl<'a> Writer<'a> {
             }
         }
         for (id, text) in &board.texts {
-            if owner(board, text.owner.as_ref()).is_none() {
+            if owner(board, text.owner.as_ref()).is_none() && !texts.contains(id.as_str()) {
                 let path = format!("{}/texts/{id}", self.path);
                 let from = output.len();
                 self.text(&path, text, None, None, output, notes)?;
                 // A board text's lock is among its own words.
                 marks.stamp(output, from, ObjectKind::Text, id, false);
             }
+        }
+        for (dimension, layer) in dimensions {
+            let mut written = String::new();
+            let held = dimension
+                .text
+                .as_ref()
+                .and_then(|id| Some((id, board.texts.get(id)?)));
+            if let Some((id, text)) = held {
+                let path = format!("{}/texts/{id}", self.path);
+                self.text(&path, text, None, None, &mut written, notes)?;
+            }
+            let from = output.len();
+            output.push_str(&dimension.form(&layer, &written));
+            if let Some(id) = dimension.graphics.first() {
+                marks.stamp(output, from, ObjectKind::Graphic, id, false);
+            }
+            self.check(output, notes)?;
         }
         Ok(())
     }

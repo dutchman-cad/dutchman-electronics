@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bodies;
 mod classes;
 mod copper;
+mod dimensions;
 mod drawings;
 pub use drawings::{kicad_keeps_purpose, PLACED_BY_BASELINE};
 mod drawn;
@@ -710,6 +711,8 @@ fn pad(
     }
     Ok(())
 }
+
+pub use dimensions::DIMENSIONS;
 
 /// The document extension that holds every design rule as its source record.
 pub const SOURCE_RULES: &str = "board_neutral.source_rules";
@@ -1683,6 +1686,7 @@ fn build(
         limits.check(1, &doc)?;
     }
     design_rules(board, &mut out, &mut doc);
+    dimensions::extension(board, &out, &mut doc);
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
     classes::differential_pairs(board, &mut out, &doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);

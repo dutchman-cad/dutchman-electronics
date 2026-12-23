@@ -43,30 +43,31 @@ fn close(p: Point, expected: (f64, f64)) {
 
 fn check(kind: &str, strokes: &[Stroke], arrows: &[(f64, f64)], text: Option<(&str, (f64, f64))>) {
     let read = KiCad.read(source(kind).as_bytes()).unwrap();
-    assert_eq!(read.board.graphics.len(), strokes.len());
-    for (graphic, (a, b)) in read.board.graphics.iter().zip(strokes) {
-        let Graphic::Line {
+    // The strokes of the dimension come first, then two wings for each arrow.
+    assert_eq!(read.board.graphics.len(), strokes.len() + 2 * arrows.len());
+    let line = |graphic: &Graphic| match graphic {
+        Graphic::Line {
             from, to, width, ..
-        } = graphic
-        else {
-            panic!("{graphic:?}")
-        };
-        close(*from, *a);
-        close(*to, *b);
+        } => (*from, *to, *width),
+        _ => panic!("{graphic:?}"),
+    };
+    for (graphic, (a, b)) in read.board.graphics.iter().zip(strokes) {
+        let (from, to, width) = line(graphic);
+        close(from, *a);
+        close(to, *b);
         // README: every dimension has a 0.2 mm stroke.
-        assert!((*width - 0.2).abs() <= 0.001);
+        assert!((width - 0.2).abs() <= 0.001);
     }
-    for tip in arrows {
-        // The shaft terminates at the sourced arrow tip. Wing endpoints remain
-        // untested and undrawn because the board does not save their angle.
-        assert!(read.board.graphics.iter().any(|graphic| {
-            let Graphic::Line { from, to, .. } = graphic else {
-                return false;
-            };
-            [from, to]
-                .iter()
-                .any(|p| (p.x - tip.0).abs() <= 0.001 && (p.y + tip.1).abs() <= 0.001)
-        }));
+    let wings: Vec<_> = read.board.graphics[strokes.len()..]
+        .iter()
+        .map(line)
+        .collect();
+    for (pair, tip) in wings.chunks(2).zip(arrows) {
+        for (from, to, _) in pair {
+            close(*from, *tip);
+            // README: arrow length 1 mm.
+            assert!(((to.x - from.x).hypot(to.y - from.y) - 1.0).abs() <= 0.001);
+        }
     }
     if let Some((content, at)) = text {
         assert_eq!(read.board.texts.len(), 1);
@@ -75,12 +76,7 @@ fn check(kind: &str, strokes: &[Stroke], arrows: &[(f64, f64)], text: Option<(&s
     } else {
         assert!(read.board.texts.is_empty());
     }
-    assert_eq!(
-        read.notes
-            .iter()
-            .any(|n| n.message.contains("arrowhead wings")),
-        !arrows.is_empty()
-    );
+    assert_eq!(read.board.dimensions.len(), 1);
 }
 
 #[test]
@@ -124,7 +120,9 @@ fn radial_radius_extension_arrow_tip_and_saved_text() {
     check(
         "radial",
         &[
-            ((105.0, 128.0), (115.0, 131.0)),
+            // A cross of the arrow length at the center, then the leader.
+            ((104.0, 128.0), (106.0, 128.0)),
+            ((105.0, 127.0), (105.0, 129.0)),
             ((115.0, 131.0), (118.649318, 132.094795)),
         ],
         &[(115.0, 131.0)],
@@ -164,20 +162,21 @@ fn dimensions_reach_all_six_layers_but_step_keeps_its_measured_omission() {
     let ordinary = KiCad.read(BOARD).unwrap();
     let step = kicad_pcb::read_for_step(BOARD, &Default::default()).unwrap();
     // Per README there are two columns of each layer kind. Per column:
-    // aligned 3, orthogonal 3, radial 2, leader 1, center 2 strokes = 11.
+    // aligned 7, orthogonal 7, radial 5, leader 3, center 2 strokes = 24.
     assert_eq!(
         ordinary.board.graphics.len(),
-        step.board.graphics.len() + 22
+        step.board.graphics.len() + 48
     );
-    assert_eq!(ordinary.board.copper.len(), step.board.copper.len() + 22);
+    assert_eq!(ordinary.board.copper.len(), step.board.copper.len() + 48);
     assert_eq!(
         ordinary.board.mask_openings.len(),
-        step.board.mask_openings.len() + 22
+        step.board.mask_openings.len() + 48
     );
     assert_eq!(ordinary.board.texts.len(), step.board.texts.len() + 24);
-    assert!(ordinary.notes.iter().any(
-        |n| n.severity == Severity::Dropped && n.message.contains("automatic text connections")
-    ));
+    assert!(ordinary
+        .notes
+        .iter()
+        .any(|n| n.severity == Severity::Dropped && n.message.contains("line to their text")));
     assert!(step.notes.iter().any(|n| n.severity == Severity::Info
         && n.message.contains("\"dimension\"")
         && n.message.starts_with("30 ")));
