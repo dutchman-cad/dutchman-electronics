@@ -115,12 +115,21 @@ pub(super) fn read(elements: &[Value]) -> (Vec<Courtyard<'_>>, usize) {
 
 /// Adds a left-out layer for each side that has courtyards, with their outlines, for a layer
 /// mapping to resolve. The layers follow all others, so no earlier layer index changes.
-pub(super) fn add(layers: &mut Vec<Layer>, graphics: &mut Vec<Graphic>, found: &[Courtyard<'_>]) {
+pub(super) fn add(
+    layers: &mut Vec<Layer>,
+    graphics: &mut Vec<Graphic>,
+    found: &[Courtyard<'_>],
+    copied: &mut NameCopies,
+) -> Result<(), ReadError> {
     for side in [Side::Top, Side::Bottom] {
         let index = layers.len();
         let mut used = false;
         for courtyard in found.iter().filter(|c| c.side == side) {
             used = true;
+            copied.add(
+                courtyard.owner.unwrap_or_default(),
+                courtyard.contour.segments.len().saturating_add(1),
+            )?;
             let owner = courtyard.owner.map(str::to_string);
             graphics.extend(courtyard.contour.segments.iter().map(|s| match *s {
                 Segment::Line { from, to } => Graphic::Line {

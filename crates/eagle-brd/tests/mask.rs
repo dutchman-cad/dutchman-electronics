@@ -189,3 +189,25 @@ fn public_stop_shapes_and_via_tenting() {
         );
     }
 }
+/// The rule covers vias with a drill of up to 0.5 mm; a via saved as always open stays open.
+#[test]
+fn a_via_saved_as_always_open_is_not_covered() {
+    let xml = format!(
+        r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules>{}</designrules><signals><signal name="N"><via x="0" y="0" drill="0.3" diameter="1" extent="1-16"/><via x="2" y="0" drill="0.3" diameter="1" extent="1-16" alwaysstop="yes"/><via x="4" y="0" drill="0.3" diameter="1" extent="1-16" alwaysstop="no"/></signal></signals></board></drawing></eagle>"#,
+        rules("4mil", "4mil")
+    );
+    let out = Eagle.read(xml.as_bytes()).unwrap();
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via { tented, .. } => Some(*tented),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        vias,
+        vec![[Some(true); 2], [Some(false); 2], [Some(true); 2]]
+    );
+}

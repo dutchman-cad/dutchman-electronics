@@ -23,6 +23,32 @@ pub(super) struct Saved {
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
+    copied: crate::NameCopies,
+}
+/// Styles of the shapes we draw that the model has no place for, counted by what was lost.
+pub(super) type Unkept = BTreeMap<&'static str, usize>;
+/// Counts what a drawn shape loses. A hatched polygon on copper has its own notes.
+pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
+    let mut lost = |what| {
+        let count: &mut usize = unkept.entry(what).or_default();
+        *count = count.saturating_add(1);
+    };
+    if tag == "wire" {
+        // No source we may use lists the values of these two, so any that is saved counts.
+        if a.contains_key("cap") {
+            lost("line(s) with a saved end style (cap) drawn with round ends: the end style was omitted");
+        }
+        if a.contains_key("style") {
+            lost("line(s) with a saved line style drawn solid: the line style was omitted");
+        }
+    }
+    let copper = a
+        .get("layer")
+        .and_then(|v| v.parse::<u8>().ok())
+        .is_some_and(|v| (1..=16).contains(&v));
+    if tag == "polygon" && !copper && a.get("pour").is_some_and(|v| v == "hatch") {
+        lost("hatched drawing polygon(s) drawn solid: their hatch was omitted");
+    }
 }
 fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
     a.get(k)
@@ -132,6 +158,13 @@ impl Saved {
         }
         if tag == "signal" && parent == Some("signals") {
             self.net = get(a, "name")?.into();
+        }
+        // What is kept below takes the name of the signal or package around it along.
+        if path.iter().any(|p| p == "signal") {
+            self.copied.add(self.net.len())?;
+        } else if tag == "package" || path.iter().any(|p| p == "package") {
+            self.copied
+                .add(self.library.len().saturating_add(self.package.len()))?;
         }
         let used = match (tag, parent) {
             ("package3d", Some("packages3d")) => {
@@ -322,12 +355,100 @@ impl Saved {
             );
         }
         let mask = super::mask::Rules::new(rules, out);
+        // The parts come before all drawing, so that what a part draws can name it. For each
+        // element: the index of its part, when it can be placed.
+        let mut names = BTreeMap::<String, usize>::new();
+        // Counted per kind and reason, one note each after the pads.
+        let mut dropped = BTreeMap::<String, usize>::new();
+        let mut placed = Vec::new();
+        for el in &self.elements {
+            let parsed = (|| {
+                Ok::<_, ReadError>((
+                    get(el, "name")?.to_string(),
+                    point(el)?,
+                    rot(el)?,
+                    (
+                        {
+                            get(el, "library")?;
+                            crate::library_key(el, "library", "library_urn")
+                        },
+                        get(el, "package")?.to_string(),
+                    ),
+                ))
+            })();
+            let Ok((owner, origin, (mirror, angle), key)) = parsed else {
+                *dropped
+                    .entry("invalid elements omitted".into())
+                    .or_default() += 1;
+                placed.push(None);
+                continue;
+            };
+            *names.entry(owner.clone()).or_default() += 1;
+            for field in el.keys().filter(|k| {
+                if k.as_str() == "smashed"
+                    && el
+                        .get(*k)
+                        .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
+                {
+                    return false;
+                }
+                !matches!(
+                    k.as_str(),
+                    "name"
+                        | "library"
+                        | "library_urn"
+                        | "package"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "rot"
+                        | "package3d_urn"
+                )
+            }) {
+                *dropped
+                    .entry(format!("element {field} attributes not interpreted"))
+                    .or_default() += 1;
+            }
+            out.board.components.push(Placement {
+                designator: owner.clone(),
+                footprint: key.1.clone(),
+                at: origin,
+                // The model turns a bottom part's frame, then flips it about its X axis (y to -y).
+                // Eagle turns by `angle`, then mirrors X: the same as turning by 180 - angle, then
+                // flipping y.
+                rotation_deg: if mirror {
+                    (180.0 - angle).rem_euclid(360.0)
+                } else {
+                    angle
+                },
+                side: if mirror { Side::Bottom } else { Side::Top },
+                models: Vec::new(),
+                models_hidden: false,
+                source_kind: String::new(),
+                comment: el.get("value").cloned().unwrap_or_default(),
+                fitted: true,
+                height: None,
+            });
+            placed.push(Some((
+                out.board.components.len().saturating_sub(1),
+                (owner, origin, (mirror, angle), key),
+            )));
+        }
+        let owners: Vec<Option<usize>> = placed
+            .iter()
+            .map(|p| p.as_ref().map(|(index, _)| *index))
+            .collect();
+        let mut unkept = Unkept::new();
+        let mut copied = crate::NameCopies::default();
         super::silk::draw(
             &self.plain,
             &self.packages,
             &self.elements,
+            &owners,
             &self.attributes,
             legend_ids,
+            &mut unkept,
+            &mut copied,
             out,
         )?;
         let mut omitted = BTreeMap::<String, usize>::new();
@@ -393,6 +514,7 @@ impl Saved {
                     }
                 }
             };
+            count_unkept("wire", &a, &mut unkept);
             out.board.copper.push(item);
         }
         if unreadable > 0 {
@@ -511,7 +633,12 @@ impl Saved {
                     } else {
                         Some((first, last))
                     },
-                    tented: [mask.via(drill); 2],
+                    // A via saved as always open has no cover, whatever its drill.
+                    tented: if a.get("alwaysstop").is_some_and(|v| v == "yes") {
+                        [Some(false); 2]
+                    } else {
+                        [mask.via(drill); 2]
+                    },
                     mask_expansion: [None; 2],
                 })
             })();
@@ -580,79 +707,10 @@ impl Saved {
                 .filter(|v| (0.0..=1000.0).contains(v))
                 .unwrap_or(100.0)
                 / 100.0;
-        let mut names = BTreeMap::<String, usize>::new();
         // Through pads left with their outer shape inside, and the inner rings made.
         let mut unruled = 0usize;
         let mut rings = 0usize;
-        // Counted per kind and reason, one note each after the loop.
-        let mut dropped = BTreeMap::<String, usize>::new();
-        for el in self.elements {
-            let parsed = (|| {
-                Ok::<_, ReadError>((
-                    get(&el, "name")?.to_string(),
-                    point(&el)?,
-                    rot(&el)?,
-                    (
-                        {
-                            get(&el, "library")?;
-                            crate::library_key(&el, "library", "library_urn")
-                        },
-                        get(&el, "package")?.to_string(),
-                    ),
-                ))
-            })();
-            let Ok((owner, origin, (mirror, angle), key)) = parsed else {
-                *dropped
-                    .entry("invalid elements omitted".into())
-                    .or_default() += 1;
-                continue;
-            };
-            *names.entry(owner.clone()).or_default() += 1;
-            for field in el.keys().filter(|k| {
-                if k.as_str() == "smashed"
-                    && el
-                        .get(*k)
-                        .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
-                {
-                    return false;
-                }
-                !matches!(
-                    k.as_str(),
-                    "name"
-                        | "library"
-                        | "library_urn"
-                        | "package"
-                        | "value"
-                        | "x"
-                        | "y"
-                        | "rot"
-                        | "package3d_urn"
-                )
-            }) {
-                *dropped
-                    .entry(format!("element {field} attributes not interpreted"))
-                    .or_default() += 1;
-            }
-            out.board.components.push(Placement {
-                designator: owner.clone(),
-                footprint: key.1.clone(),
-                at: origin,
-                // The model turns a bottom part's frame, then flips it about its X axis (y to -y).
-                // Eagle turns by `angle`, then mirrors X: the same as turning by 180 - angle, then
-                // flipping y.
-                rotation_deg: if mirror {
-                    (180.0 - angle).rem_euclid(360.0)
-                } else {
-                    angle
-                },
-                side: if mirror { Side::Bottom } else { Side::Top },
-                models: Vec::new(),
-                models_hidden: false,
-                source_kind: String::new(),
-                comment: el.get("value").cloned().unwrap_or_default(),
-                fitted: true,
-                height: None,
-            });
+        for (_, (owner, origin, (mirror, angle), key)) in placed.into_iter().flatten() {
             let Some(pads) = self.packages.get(&key) else {
                 note(
                     &mut out.notes,
@@ -673,6 +731,12 @@ impl Saved {
                 {
                     continue;
                 }
+                // The part's and the pad's name, on a pad and on its paste or in a note.
+                let named = ["name", "shape"]
+                    .iter()
+                    .filter_map(|key| a.get(*key))
+                    .fold(owner.len(), |n, name| n.saturating_add(name.len()));
+                copied.add(named.saturating_mul(2))?;
                 if matches!(tag.as_str(), "wire" | "rectangle" | "polygon") {
                     expanded = expanded
                         .checked_add(vertices.len())
@@ -684,7 +748,10 @@ impl Saved {
                     let result =
                         package_graphic(tag, a, vertices, ids, origin, angle, mirror, &owner);
                     match result {
-                        Ok(g) => out.board.graphics.extend(g),
+                        Ok(g) => {
+                            count_unkept(tag, a, &mut unkept);
+                            out.board.graphics.extend(g);
+                        }
                         Err(why) => {
                             *dropped
                                 .entry(format!("package {tag}s omitted {why}"))
@@ -717,6 +784,7 @@ impl Saved {
                     .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
                     .filter(|name| !name.is_empty())
                     .cloned();
+                copied.add(net.as_ref().map_or(0, String::len))?;
                 // The package pad's name, by which a `contactref` finds it.
                 let number = a.get("name").filter(|name| !name.is_empty()).cloned();
                 let at = transform(point(a)?, origin, angle, mirror);
@@ -961,6 +1029,9 @@ impl Saved {
                 }
             }
         }
+        for (what, count) in unkept {
+            note(&mut out.notes, Severity::Warning, format!("{count} {what}"));
+        }
         for (what, count) in dropped {
             note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
         }
@@ -1027,7 +1098,7 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(self.pours, ids, rules, out)?;
+        super::pour::draw(self.pours, ids, rules, &mut copied, out)?;
         Ok(())
     }
 }

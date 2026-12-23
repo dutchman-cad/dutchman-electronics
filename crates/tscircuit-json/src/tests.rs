@@ -1454,3 +1454,199 @@ fn a_display_value_is_the_value_before_a_typed_display_field() {
     assert_eq!(read("simple_resistor", both), "10k 1%");
     assert_eq!(read("simple_chip", r#","display_resistance":"10k""#), "");
 }
+
+/// The outline is drawn as the rectangle of the board's size only when the file says nothing
+/// else, or with a note.
+#[test]
+fn an_outline_that_cannot_be_read_is_named() {
+    let read = |outline: &str| {
+        read_json(&format!(
+            r#"[{{"type":"pcb_board","width":40,"height":40,"num_layers":2{outline}}}]"#
+        ))
+    };
+    for outline in [
+        r#","outline":[{"x":-20,"y":-20},{"x":20,"y":"oops"},{"x":20,"y":20},{"x":-20,"y":20}]"#,
+        r#","outline":[{"x":-20,"y":-20},{"x":20,"y":-20}]"#,
+        r#","outline":"L""#,
+    ] {
+        let o = read(outline);
+        assert_eq!(corners(&o.board.outline.outer).len(), 4);
+        assert!(has_note(&o, "1 board outline(s) omitted"), "{outline}");
+    }
+    for outline in ["", r#","outline":null"#, r#","outline":[]"#] {
+        assert!(!has_note(&read(outline), "board outline(s)"), "{outline}");
+    }
+}
+
+/// Each route loses a track: at a via to a layer that the board does not have, and at a pad
+/// that it passes through on such a layer or on another one than the track.
+#[test]
+fn tracks_lost_at_a_missing_layer_are_named() {
+    let layer_of = |name: Option<&str>| ["top", "bottom"].iter().position(|l| Some(*l) == name);
+    let read = |points: &str| {
+        let e: Value = serde_json::from_str(&format!(r#"{{"route":[{points}]}}"#)).unwrap();
+        traces(&e, &Value::Null, &layer_of).unwrap()
+    };
+    let start = r#"{"route_type":"wire","x":0,"y":0,"width":0.2,"layer":"top"}"#;
+    let via = |to: &str| {
+        format!(r#"{{"route_type":"via","x":5,"y":0,"from_layer":"top","to_layer":"{to}"}}"#)
+    };
+    let end = r#"{"route_type":"wire","x":10,"y":0,"width":0.2,"layer":"bottom"}"#;
+    let pad = |from: &str, to: &str| {
+        format!(
+            r#"{{"route_type":"through_pad","start":{{"x":5,"y":0}},"end":{{"x":6,"y":0}},"width":0.2,"start_layer":"{from}","end_layer":"{to}"}}"#
+        )
+    };
+    let whole = read(&format!("{start},{},{end}", via("bottom")));
+    assert_eq!((whole.tracks.len(), whole.lost.len()), (2, 0));
+    let cut = read(&format!("{start},{},{end}", via("inner9")));
+    assert_eq!(cut.tracks.len(), 1);
+    assert_eq!(cut.lost.len(), 1);
+    assert!(cut.lost[0].contains("go on to no layer of the board"));
+    // At its end a route loses nothing.
+    assert!(read(&format!("{start},{}", via("inner9"))).lost.is_empty());
+
+    assert!(read(&format!("{start},{},{end}", pad("top", "bottom")))
+        .lost
+        .is_empty());
+    assert_eq!(
+        read(&format!("{start},{},{end}", pad("inner9", "bottom"))).lost,
+        [NO_LAYER]
+    );
+    assert_eq!(
+        read(&format!("{start},{},{end}", pad("bottom", "bottom"))).lost,
+        [NO_VIA]
+    );
+}
+
+/// A route names the layers that its via joins, not the depth of the hole.
+#[test]
+fn a_route_via_to_an_inner_layer_is_read_as_through_with_a_note() {
+    let read = |to: &str, more: &str| {
+        read_json(&format!(
+            r#"[{{"type":"pcb_board","width":40,"height":40,"num_layers":4}},
+            {{"type":"pcb_trace","route":[
+                {{"route_type":"wire","x":0,"y":0,"width":0.2,"layer":"top"}},
+                {{"route_type":"via","x":5,"y":0,"from_layer":"top","to_layer":"{to}"}},
+                {{"route_type":"wire","x":9,"y":0,"width":0.2,"layer":"{to}"}}]}}{more}]"#
+        ))
+    };
+    let named = "1 trace route via(s) that join an inner layer";
+    let inner = read("inner1", "");
+    assert!(inner
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { layers: None, .. })));
+    assert!(has_note(&inner, named), "{:?}", inner.notes);
+    assert!(!has_note(&read("bottom", ""), "inner layer"));
+    // A `pcb_via` at the same place says how deep its hole goes.
+    let own = r#",{"type":"pcb_via","x":5,"y":0,"topmost_drill_layer":"top","bottommost_drill_layer":"inner1"}"#;
+    let own = read("inner1", own);
+    assert!(!has_note(&own, named), "{:?}", own.notes);
+}
+
+/// The definitions require a width at every route point, so ours is a guess.
+#[test]
+fn a_trace_without_a_width_is_drawn_with_a_note() {
+    let read = |points: Value| {
+        let e = serde_json::json!({ "route": points });
+        traces(&e, &Value::Null, &|_| Some(0)).unwrap()
+    };
+    let route = read(serde_json::json!([
+        {"route_type":"wire", "x":0, "y":0, "layer":"top"},
+        {"route_type":"wire", "x":1, "y":0, "width":"wide", "layer":"top"},
+        {"route_type":"wire", "x":2, "y":0, "width":0.3, "layer":"top"},
+        // The width of the last point is not used.
+        {"route_type":"wire", "x":3, "y":0, "layer":"top"}
+    ]));
+    let widths: Vec<f64> = route
+        .tracks
+        .iter()
+        .filter_map(|t| match t {
+            CopperItem::Track { width, .. } => Some(*width),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths, [0.15, 0.15, 0.3]);
+    let named = "trace segment(s) without a width that can be read: drawn 0.15 mm wide";
+    assert_eq!(route.lost, [named, named]);
+}
+
+/// A panel may hold thousands of boards: each is found by its ID, not by comparing them all.
+#[test]
+fn the_boards_of_a_panel_are_found_by_their_id() {
+    let same = serde_json::json!({"type":"pcb_board","pcb_board_id":"b","width":10,"height":10,"num_layers":2});
+    let named = |id: &str| serde_json::json!({"type":"pcb_board","pcb_board_id":id,"width":20,"height":20,"num_layers":2});
+    let hole = |id: &str| serde_json::json!({"type":"pcb_hole","pcb_board_id":id,"x":0,"y":0,"hole_shape":"circle","hole_diameter":1});
+    let (last, nameless) = (named("c"), serde_json::json!({"type":"pcb_board"}));
+    assert_eq!(
+        board_ids(&[&same, &nameless, &same, &last]),
+        BTreeMap::from([("b", 0), ("c", 3)])
+    );
+    let bytes = serde_json::to_vec(&[
+        same.clone(),
+        same.clone(),
+        last.clone(),
+        hole("b"),
+        hole("c"),
+        hole("c"),
+    ])
+    .unwrap();
+    for (board, holes) in [("1", 1), ("2", 0), ("3", 2)] {
+        let o = CircuitJson.read_board(&bytes, Some(board)).unwrap();
+        assert_eq!(o.board.outline.cutouts.len(), holes, "{board}");
+        // A twin of the chosen board, equal in every field, is not read with it.
+        assert!(!has_note(&o, "more board(s)"), "{:?}", o.notes);
+    }
+}
+
+/// A name of a million letters is stated once, and each stroke, pad, or track of the part or net
+/// would keep a copy.
+#[test]
+fn one_long_name_is_not_copied_without_end() {
+    let long = "N".repeat(1_000_000);
+    let read = |name: &str, net: &str, extra: &str, design: bool| {
+        let bytes = format!(
+            r#"[{{"type":"pcb_board","width":10,"height":10,"num_layers":2}},
+            {{"type":"source_component","source_component_id":"s","name":"{name}"}},
+            {{"type":"pcb_component","pcb_component_id":"c","source_component_id":"s","center":{{"x":0,"y":0}}}},
+            {{"type":"source_net","source_net_id":"n","name":"{net}"}},{extra}]"#
+        );
+        if design {
+            CircuitJson.read_design(bytes.as_bytes(), None)
+        } else {
+            CircuitJson.read(bytes.as_bytes())
+        }
+    };
+    let letters = "H".repeat(200);
+    let silk = format!(
+        r#"{{"type":"pcb_silkscreen_text","pcb_component_id":"c","layer":"top","anchor_position":{{"x":0,"y":0}},"text":"{letters}"}}"#
+    );
+    let note = silk.replace("silkscreen", "note");
+    let points: Vec<String> = (0..200)
+        .map(|x| format!(r#"{{"route_type":"wire","x":{x},"y":0,"width":0.2,"layer":"top"}}"#))
+        .collect();
+    let points = points.join(",");
+    let trace = format!(r#"{{"type":"pcb_trace","source_net_id":"n","route":[{points}]}}"#);
+    let path = format!(
+        r#"{{"type":"pcb_courtyard_outline","pcb_component_id":"c","layer":"top","outline":[{points}]}}"#
+    );
+    for (what, extra, design) in [
+        ("silkscreen", &silk, false),
+        ("track", &trace, false),
+        ("note", &note, true),
+        ("courtyard", &path, true),
+    ] {
+        match read(&long, &long, extra, design) {
+            Err(ReadError::Invalid(why)) => {
+                assert!(why.contains("names are too long"), "{what}: {why}");
+            }
+            other => panic!("{what}: {:?}", other.map(|o| o.board.graphics.len())),
+        }
+        // An ordinary name is no limit, and neither is a long one of a few items.
+        assert!(read("U1", "GND", extra, design).is_ok(), "{what}");
+    }
+    let dot = silk.replace(&letters, "I");
+    assert!(read(&long, &long, &dot, false).is_ok());
+}

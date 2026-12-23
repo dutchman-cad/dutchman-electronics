@@ -103,6 +103,8 @@ struct Left {
     strokes: usize,
     texts: BTreeSet<String>,
     unsided: usize,
+    /// Layers without a features file.
+    missing: usize,
 }
 
 /// Reads the silkscreen of every silkscreen layer into `board`: a layer each, then its graphics.
@@ -128,10 +130,12 @@ pub(super) fn read(
     );
     for matrix_layer in layers(job) {
         let side = side_of(job, matrix_layer);
-        let Some(path) = layer_path(step, &matrix_layer.name, "features") else {
-            continue;
+        let bytes = match layer_path(step, &matrix_layer.name, "features") {
+            Some(path) => tree.file(&path, MAX_FEATURE_BYTES)?,
+            None => None,
         };
-        let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
+        let Some(bytes) = bytes else {
+            left.missing = left.missing.saturating_add(1);
             continue;
         };
         let parsed = copper::parse_as(&bytes, true, false).map_err(|e| match e {
@@ -293,6 +297,16 @@ fn notes(left: Left) -> Vec<Note> {
         out.push(note(
             Severity::Dropped,
             format!("ODB++: {n} silkscreen record(s) are omitted: {why}{shown}"),
+        ));
+    }
+    if left.missing > 0 {
+        out.push(note(
+            Severity::Dropped,
+            format!(
+                "ODB++: {} silkscreen layer(s) have no features file that we \
+                 read; any printing on them is omitted",
+                left.missing
+            ),
         ));
     }
     if left.unsided > 0 {

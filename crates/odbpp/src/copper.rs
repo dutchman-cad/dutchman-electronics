@@ -724,7 +724,7 @@ pub(super) fn read(
     };
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut symbols: BTreeSet<String> = BTreeSet::new();
-    let (mut unmarked, mut unplaced) = (0usize, 0usize);
+    let (mut unmarked, mut unplaced, mut missing) = (0usize, 0usize, 0usize);
     let mut names = Budget::new(
         MAX_NET_NAME_BYTES,
         "the copper repeats too many bytes of net names",
@@ -732,10 +732,12 @@ pub(super) fn read(
     // Whether `eda/data` says of every piece of copper which net it is on.
     let mut nets_stated = true;
     for signal in job.signals() {
-        let Some(path) = layer_path(step, &signal.name, "features") else {
-            continue;
+        let bytes = match layer_path(step, &signal.name, "features") {
+            Some(path) => tree.file(&path, MAX_FEATURE_BYTES)?,
+            None => None,
         };
-        let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
+        let Some(bytes) = bytes else {
+            missing = missing.saturating_add(1);
             continue;
         };
         let layer = parse(&bytes).map_err(|e| match e {
@@ -833,6 +835,15 @@ pub(super) fn read(
         unmarked = unmarked.saturating_add(layer.unmarked);
     }
     board.nets_stated = nets_stated;
+    if missing > 0 {
+        notes.push(note(
+            Severity::Dropped,
+            format!(
+                "ODB++: {missing} copper layer(s) have no features file that we \
+                 read; any copper on them is omitted"
+            ),
+        ));
+    }
     if unplaced > 0 {
         notes.push(note(
             Severity::Warning,

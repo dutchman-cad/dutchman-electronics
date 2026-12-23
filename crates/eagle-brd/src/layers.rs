@@ -10,9 +10,15 @@ pub(super) struct Inventory {
     elements: Vec<Attrs>,
     library: String,
     package: String,
+    copied: crate::NameCopies,
 }
 impl Inventory {
-    pub(super) fn capture(&mut self, path: &[String], tag: &str, a: &Attrs) {
+    pub(super) fn capture(
+        &mut self,
+        path: &[String],
+        tag: &str,
+        a: &Attrs,
+    ) -> Result<(), ReadError> {
         let parent = path.last().map(String::as_str);
         if tag == "layer" && parent == Some("layers") {
             if let Some(id) = a.get("number").and_then(|s| s.parse().ok()) {
@@ -41,10 +47,15 @@ impl Inventory {
                 | "via"
         ) && matches!(parent, Some("plain" | "signal" | "package" | "element"))
         {
+            if parent == Some("package") {
+                self.copied
+                    .add(self.library.len().saturating_add(self.package.len()))?;
+            }
             let package =
                 (parent == Some("package")).then(|| (self.library.clone(), self.package.clone()));
             self.objects.push((tag.into(), a.clone(), package));
         }
+        Ok(())
     }
     pub(super) fn prepare(
         self,

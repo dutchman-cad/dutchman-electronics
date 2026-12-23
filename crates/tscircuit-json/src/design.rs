@@ -56,7 +56,11 @@ fn layer(
     layers.len().saturating_sub(1)
 }
 
-pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, '_>) {
+pub(super) fn add(
+    reader: &mut Reader,
+    elements: &[Value],
+    mut parts: Parts<'_, '_>,
+) -> Result<(), ReadError> {
     let (courtyards, total) = courtyard::read(elements);
     for _ in courtyards.len()..total {
         reader.skip("courtyard(s) with an unusable shape, layer, or size, omitted");
@@ -70,7 +74,12 @@ pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, 
             ),
         });
     }
-    courtyard::add(parts.layers, parts.graphics, &courtyards);
+    courtyard::add(
+        parts.layers,
+        parts.graphics,
+        &courtyards,
+        &mut reader.copied,
+    )?;
 
     let pads: BTreeMap<&str, usize> = parts
         .smt_pads
@@ -83,14 +92,14 @@ pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, 
             continue;
         };
         match kind {
-            "pcb_hole" => hole(e, &mut parts),
+            "pcb_hole" => hole(reader, e, &mut parts)?,
             "pcb_solder_paste" => {
                 pasted = true;
-                paste(reader, e, &pads, &mut parts);
+                paste(reader, e, &pads, &mut parts)?;
             }
-            "pcb_copper_text" => copper_text(reader, e, &mut parts),
+            "pcb_copper_text" => copper_text(reader, e, &mut parts)?,
             k if k.starts_with("pcb_fabrication_note_") || k.starts_with("pcb_note_") => {
-                drawing(reader, e, k, &mut parts)
+                drawing(reader, e, k, &mut parts)?;
             }
             _ => {}
         }
@@ -101,6 +110,7 @@ pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, 
             parts.pad_paste.entry(*index).or_insert(PadPaste::Off);
         }
     }
+    Ok(())
 }
 
 /// The drill of a round or slotted hole without plating. `None` for a square or rectangular one,
@@ -123,10 +133,11 @@ pub(super) fn drill(e: &Value) -> Option<Hole> {
 }
 
 /// A drilled hole without plating, as a pad without copper.
-fn hole(e: &Value, parts: &mut Parts<'_, '_>) {
+fn hole(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) -> Result<(), ReadError> {
     let (Some(at), Some(hole), Some(_)) = (xy(e), drill(e), hole_contour(e, 0.0)) else {
-        return;
+        return Ok(());
     };
+    let owner = owner(reader, e, parts, 1)?;
     let open = !covered(e);
     parts.copper.push(CopperItem::PolygonPad {
         number: Some(String::new()),
@@ -138,12 +149,11 @@ fn hole(e: &Value, parts: &mut Parts<'_, '_>) {
         bottom: None,
         hole: Some(hole),
         plated: false,
-        owner: text(e, "pcb_component_id")
-            .and_then(|id| parts.owners.get(id))
-            .map(|name| (*name).to_string()),
+        owner,
         tented: [Some(!open); 2],
         mask_expansion: [open.then_some(0.0); 2],
     });
+    Ok(())
 }
 
 fn side_of(e: &Value) -> Option<Side> {
@@ -154,22 +164,33 @@ fn side_of(e: &Value) -> Option<Side> {
     }
 }
 
-fn owner(e: &Value, parts: &Parts<'_, '_>) -> Option<String> {
-    text(e, "pcb_component_id")
-        .and_then(|id| parts.owners.get(id))
-        .map(|name| (*name).to_string())
+/// The part that an element names, for the given number of items that will carry its name.
+fn owner(
+    reader: &mut Reader,
+    e: &Value,
+    parts: &Parts<'_, '_>,
+    items: usize,
+) -> Result<Option<String>, ReadError> {
+    let name = text(e, "pcb_component_id").and_then(|id| parts.owners.get(id).copied());
+    reader.copied.add(name.unwrap_or_default(), items)?;
+    Ok(name.map(str::to_string))
 }
 
 /// One paste opening. An opening on the pad it names, of the pad's shape, becomes that pad's own
 /// paste margin; any other is drawn on the paste layer of its side.
-fn paste(reader: &mut Reader, e: &Value, pads: &BTreeMap<&str, usize>, parts: &mut Parts<'_, '_>) {
+fn paste(
+    reader: &mut Reader,
+    e: &Value,
+    pads: &BTreeMap<&str, usize>,
+    parts: &mut Parts<'_, '_>,
+) -> Result<(), ReadError> {
     let Some(side) = side_of(e) else {
         reader.skip("solder paste opening(s) on neither the top nor the bottom, omitted");
-        return;
+        return Ok(());
     };
     let Some((contour, holes)) = opening(reader, e) else {
         reader.bad("pcb_solder_paste");
-        return;
+        return Ok(());
     };
     let pad = text(e, "pcb_smtpad_id").and_then(|id| pads.get(id).copied());
     if let Some(index) = pad.filter(|i| !parts.pad_paste.contains_key(i)) {
@@ -181,7 +202,7 @@ fn paste(reader: &mut Reader, e: &Value, pads: &BTreeMap<&str, usize>, parts: &m
             (face == Some(side)).then(|| own_paste(e, item))?
         }) {
             parts.pad_paste.insert(index, own);
-            return;
+            return Ok(());
         }
     }
     let (name, side) = match side {
@@ -189,13 +210,14 @@ fn paste(reader: &mut Reader, e: &Value, pads: &BTreeMap<&str, usize>, parts: &m
         Side::Bottom => ("bottom paste", Side::Bottom),
     };
     let index = layer(parts.layers, name, LayerKind::Paste, side, None);
-    let owner = owner(e, parts);
+    let owner = owner(reader, e, parts, 1)?;
     parts.graphics.push(Graphic::Area {
         layer: index,
         contour,
         holes,
         owner,
     });
+    Ok(())
 }
 
 /// The paste opening as the margin of this pad: the same center, turn, and shape, and either one
@@ -308,7 +330,7 @@ fn opening(reader: &mut Reader, e: &Value) -> Option<(Contour, Vec<Contour>)> {
 }
 
 /// Text on copper, drawn with the strokes of the silkscreen alphabet as lines without a net.
-fn copper_text(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) {
+fn copper_text(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) -> Result<(), ReadError> {
     let index = layer_name(e).and_then(|name| {
         parts
             .layers
@@ -317,15 +339,15 @@ fn copper_text(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) {
     });
     let Some(index) = index else {
         reader.skip("copper text(s) on no copper layer of the board, omitted");
-        return;
+        return Ok(());
     };
     if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
         reader.skip("knockout copper text(s) omitted: plain strokes would be their opposite");
-        return;
+        return Ok(());
     }
     let bottom = layer_name(e) == Some("bottom");
     let at = point(e, "anchor_position").unwrap_or_default();
-    text_strokes(reader, e, (at, 0.2), (index, bottom), parts);
+    text_strokes(reader, e, (at, 0.2), (index, bottom), parts)
 }
 
 fn text_strokes(
@@ -334,10 +356,10 @@ fn text_strokes(
     (at, size): (Point, f64),
     (index, bottom): (usize, bool),
     parts: &mut Parts<'_, '_>,
-) {
+) -> Result<(), ReadError> {
     let Some((mut drawn, missing)) = stroke_text(e, at, size, index, bottom) else {
         reader.skip("text(s) on copper or in a note with an unusable field, omitted");
-        return;
+        return Ok(());
     };
     if !drawn.assumed.is_empty() {
         reader
@@ -349,15 +371,21 @@ fn text_strokes(
     // The same stroke budget as the silkscreen texts have, for these together.
     if parts.graphics.len().saturating_add(drawn.graphics.len()) > MAX_TEXT_STROKES {
         reader.skip("texts on copper or in notes past the stroke budget, omitted");
-        return;
+        return Ok(());
     }
-    let owner = owner(e, parts);
-    set_owner(&mut drawn.graphics, owner.as_deref());
+    let owner = owner(reader, e, parts, 1)?;
+    set_owner(&mut reader.copied, &mut drawn.graphics, owner.as_deref())?;
     parts.graphics.extend(drawn.graphics);
+    Ok(())
 }
 
 /// A fabrication note or a note: on the fabrication layer of its side, or on a layer of notes.
-fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>) {
+fn drawing(
+    reader: &mut Reader,
+    e: &Value,
+    kind: &str,
+    parts: &mut Parts<'_, '_>,
+) -> Result<(), ReadError> {
     let fabrication = kind.starts_with("pcb_fabrication_note_");
     // `pcb_note_*` defaults to the top.
     let side = match given(e, "layer") {
@@ -366,7 +394,7 @@ fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>
             Some(side) => side,
             None => {
                 reader.skip("note drawing(s) on neither the top nor the bottom, omitted");
-                return;
+                return Ok(());
             }
         },
     };
@@ -383,7 +411,7 @@ fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>
     }
     if kind.ends_with("_text") {
         if given(e, "text").is_none() {
-            return;
+            return Ok(());
         }
         let mut element = e.clone();
         if let Some(mirrored) = e.get("is_mirrored_from_top_view").cloned() {
@@ -393,8 +421,7 @@ fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>
         }
         let at = point(e, "anchor_position").unwrap_or_default();
         let bottom = side == Side::Bottom;
-        text_strokes(reader, &element, (at, TEXT_SIZE), (index, bottom), parts);
-        return;
+        return text_strokes(reader, &element, (at, TEXT_SIZE), (index, bottom), parts);
     }
     let width = match given(e, "stroke_width") {
         Some(value) => length_of(value).filter(|w| *w > 0.0),
@@ -408,7 +435,9 @@ fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>
     {
         reader.assume("dashed note drawing(s): drawn solid");
     }
-    let owner = owner(e, parts);
+    // Each segment of a path carries the name; a rectangle is a few lines and arcs.
+    let segments = e.get("route").and_then(Value::as_array).map_or(0, Vec::len);
+    let owner = owner(reader, e, parts, segments.saturating_add(10))?;
     let line = |from: Point, to: Point, width: f64| Graphic::Line {
         layer: index,
         from,
@@ -431,7 +460,7 @@ fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>
                     let contour = rect(center, w, h, 0.0, corner);
                     if let Some(width) = width.filter(|_| stroked) {
                         let mut strokes = contour_graphics(&contour, index, width);
-                        set_owner(&mut strokes, owner.as_deref());
+                        set_owner(&mut reader.copied, &mut strokes, owner.as_deref())?;
                         out.extend(strokes);
                     }
                     if filled {
@@ -484,4 +513,5 @@ fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>
         reader.skip("note drawing(s) with neither a usable stroke nor a fill, omitted");
     }
     parts.graphics.extend(out);
+    Ok(())
 }
