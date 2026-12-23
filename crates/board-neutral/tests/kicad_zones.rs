@@ -119,7 +119,8 @@ fn a_written_board_states_the_zones_again() {
             (s.thermal_gap, s.spoke_width),
             (t.thermal_gap, t.spoke_width)
         );
-        // A zone written once for each layer has an ID for each, alike but for its end.
+        // A zone written once for each layer has an ID for each, alike but for its end. A
+        // teardrop comes back as an ordinary zone.
         let start = |own: &std::collections::BTreeMap<String, String>| {
             own.get("kicad.uuid")
                 .and_then(|id| id.get(..34))
@@ -129,10 +130,12 @@ fn a_written_board_states_the_zones_again() {
         let others = |own: &std::collections::BTreeMap<String, String>| {
             let mut own = own.clone();
             own.remove("kicad.uuid");
+            own.remove("kicad.teardrop");
             own
         };
         assert_eq!(others(&s.own), others(&t.own), "{name}");
         assert!(start(&t.own).is_some(), "{name}");
+        assert!(!t.own.contains_key("kicad.teardrop"), "{name}");
         assert_eq!(s.holes.len(), t.holes.len(), "{name}");
         assert_eq!(a.outline.segments.len(), b.outline.segments.len(), "{name}");
         assert_eq!(a.copper.is_empty(), b.copper.is_empty(), "{name}");
@@ -202,4 +205,17 @@ fn a_written_zone_keeps_its_id() {
             ),
         ]
     );
+}
+
+#[test]
+fn a_teardrop_is_written_as_an_ordinary_zone() {
+    let (source, text, _) = round_trip(BOARD);
+    let teardrops = source
+        .board
+        .zone_settings
+        .pours
+        .values()
+        .filter(|s| s.own.contains_key("kicad.teardrop"));
+    assert_eq!(teardrops.count(), 1);
+    assert!(!text.contains("(teardrop"));
 }

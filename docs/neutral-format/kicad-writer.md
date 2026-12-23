@@ -318,9 +318,10 @@ end of a line shares that corner.
 | Saved fill | `filled_polygon` | `k10-one-zone` and `k10-zone-cutout` |
 | Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
 
-One thing of a zone that came from KiCad decides what a refill there gives:
+Two things of a zone that came from KiCad decide what a refill there gives:
 
 - Its ID (`kicad.uuid`, written as `uuid`). Where two zones of one priority overlap, KiCad gives the shared area by their IDs: on `k10-zone-ids`, exchanging the two IDs exchanged the winner. Where one zone of the document becomes several KiCad zones, the last two digits of the ID number them.
+- A teardrop mark is not written. With it, a refill in KiCad 10.0.9 removed the zone when its pad or via carried no teardrop settings, and we do not keep those. The zone is written as an ordinary zone, with a `target.intent_flattened` note.
 
 A copper region stays a graphic and never becomes a zone. It may hold lines and
 circular arcs; an arc of more than 180 degrees becomes two exact arcs. Its net is a

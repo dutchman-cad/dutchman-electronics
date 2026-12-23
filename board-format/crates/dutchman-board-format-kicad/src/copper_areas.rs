@@ -641,8 +641,10 @@ impl Writer<'_> {
             let value = zone.attributes.get(key)?;
             (kicad && written_attribute(key, value)).then_some(value.as_str())
         };
-        if let Some(kind) = own("kicad.teardrop") {
-            out.push_str(&format!(" (attr (teardrop (type {kind})))"));
+        // With the teardrop mark, a refill removes the zone unless its pad or via still asks for
+        // a teardrop, and we do not keep those settings.
+        if own("kicad.teardrop").is_some() {
+            self.flattened(path, TEARDROP);
         }
         // A solid connection and no connection are forms of their own; no word means relief.
         let connect = match zone.thermal.as_ref().map(|t| t.mode) {
@@ -1000,6 +1002,9 @@ pub(super) fn has_kicad_settings(zone: &Zone) -> bool {
 
 /// The attribute that holds the ID of a KiCad zone.
 const UUID: &str = "kicad.uuid";
+
+const TEARDROP: &str = "A teardrop becomes an ordinary zone, so that KiCad keeps it when you fill \
+     the zones. KiCad's teardrop tool does not change it any more";
 
 /// The ID token of one written zone. Where one zone of the document is written as several, each
 /// gets its own ID: `copy` replaces the last two digits, which keeps the order between the IDs of
