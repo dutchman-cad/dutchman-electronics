@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
     Layer, LayerKind, LineStyle, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste,
-    PadShape, PadZone, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment,
-    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
+    PadShape, PadZone, PartFields, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome,
+    Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
     VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
@@ -330,6 +330,8 @@ const STATED_NETS_VERSION: &str = "20260206";
 const MAX_GROWN_CORNERS: usize = 10_000_000;
 
 struct Reader {
+    /// What the footprints' data fields could not keep as it is.
+    part_fields: PartFields,
     step: bool,
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
@@ -2746,6 +2748,7 @@ impl Reader {
             );
         }
         self.footprint_variants(fp, &designator, !fitted);
+        let (properties, source_kind) = self.data_fields(fp);
         let pos = frame.point(0.0, 0.0);
         self.components.push(Placement {
             designator,
@@ -2755,12 +2758,62 @@ impl Reader {
             side: if bottom { Side::Bottom } else { Side::Top },
             models,
             models_hidden,
-            source_kind: String::new(),
+            source_kind,
             comment,
             fitted,
             height: None,
-            properties: Default::default(),
+            properties,
         });
+    }
+
+    /// A footprint's data fields, and the kind of part that our writer put in its hidden
+    /// `source_kind` field. The published format states a field as `(property "KEY" "VALUE")`;
+    /// KiCad 6 and 7 write no more for one that they do not draw, and KiCad 8 and later add its
+    /// place. `Reference` and `Value` are the part's name and value, and `Footprint` is KiCad's
+    /// own name for the footprint: KiCad 10.0.9 drops a field of that name when it saves.
+    ///
+    /// In the form without a place, KiCad's own words about the sheet and the symbol are no
+    /// fields: KiCad 10.0.9 saves the sheet's name and file and the filters as items of their
+    /// own, drops the keywords and the lock, and saves `ki_description` as `Description`. Our
+    /// writer's marks of a footprint that is no part are no fields either.
+    fn data_fields(&mut self, fp: &Node) -> (BTreeMap<String, String>, String) {
+        let mut fields = BTreeMap::new();
+        let mut source_kind = String::new();
+        let described = fp
+            .children("property")
+            .any(|p| p.str_at(0) == Some("Description"));
+        for p in fp.children("property") {
+            let (Some(mut name), Some(value)) = (p.str_at(0), p.str_at(1)) else {
+                continue;
+            };
+            let plain = p.child("at").is_none();
+            let hidden = p.has_flag("hide") || p.is_yes("hide");
+            match name {
+                "Reference" | "Value" | "Footprint" => continue,
+                "Sheetfile" | "Sheetname" | "Sheet file" | "Sheet name" | "ki_keywords"
+                | "ki_fp_filters" | "ki_locked"
+                    if plain =>
+                {
+                    continue
+                }
+                "ki_description" if plain && !described => name = "Description",
+                "holds" if matches!(value, "pads_of_no_part" | "bodies_of_no_part") => continue,
+                "source_kind" if hidden && value.len() <= 256 => {
+                    source_kind = value.to_string();
+                    continue;
+                }
+                _ => {}
+            }
+            // A field that KiCad draws is read as a text, without the field's name.
+            if !hidden && !plain && !value.is_empty() {
+                self.tally.add(
+                    Severity::Dropped,
+                    "shown footprint field(s) besides Reference and Value drawn as plain text: the link between the field and the text is omitted",
+                );
+            }
+            self.part_fields.add(&mut fields, name, value);
+        }
+        (fields, source_kind)
     }
 
     /// Reads the models of a stand-in footprint as bodies of no part. It stands at the board's
@@ -4206,6 +4259,7 @@ pub(crate) fn read(
         pad_zones: BTreeMap::new(),
         zones_left: zones::Left::new(),
         footprint_pours: 0,
+        part_fields: PartFields::default(),
         step,
         old: old.is_some(),
         grow_budget: MAX_GROWN_CORNERS,
@@ -4590,6 +4644,7 @@ pub(crate) fn read(
     crate::stackup::read(root, &mut r.tally);
     let strata = crate::stackup::sheets(root, &r.layers);
     let mut notes = r.tally.into_notes();
+    notes.extend(r.part_fields.notes());
     notes.extend(appearance_notes);
     notes.extend(mapping_notes);
     notes.extend(resolver.notes());

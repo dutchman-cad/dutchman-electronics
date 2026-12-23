@@ -964,11 +964,13 @@ override that repeats the part's own state or value therefore writes nothing and
 A variant without a name takes its neutral ID as its name.
 
 A property cannot take the name of the designator's field (`Reference`), of the value's field
-(`Value`), or `Footprint`, which KiCad keeps for the footprint's name. Such a property, and one
-whose name differs only in case from another of its part, is written with a number after its
-name (`Value_2`) and gets a note. We compare without case to be safe: we have not checked how
-KiCad treats two such names. A property named `Datasheet` or `Description`, in any case, is
-written as KiCad's own field of that name, which every footprint of our boards has.
+(`Value`), or `Footprint`. Such a property is written with a number after its name (`Value_2`)
+and gets a note. KiCad 10.0.9 tells names apart by case: saving a board of ours with such fields
+put in, it kept `MPN` and `mpn`, `VALUE` beside `Value`, and `datasheet` beside `Datasheet`; it
+dropped a field named `Footprint`, and of two fields of one name it kept one. So names that differ
+in case are written as they are. A property whose name is `Datasheet` in another case, such as `DATASHEET`,
+is written as KiCad's own field `Datasheet`, unless its part has that property too. The same holds
+for `Description`.
 
 The place, layer, and text size of a property field are ours, taken from the hidden fields of
 our boards: at the footprint's origin, on the Fab layer of its side, and 1.27 mm high.

@@ -171,7 +171,8 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
         format!(
             "placed {} part(s) from the component layers {}, with no 3D models (a part whose \
              pads make a package the package writer knows gets its standard body); the layers' \
-             outlines, pins, and other objects are not part of the board model and were omitted",
+             outlines, pins, and other objects are not part of the board model and were omitted; \
+             a component layer has no do-not-populate flag, so every part is read as fitted",
             parts.len(),
             listed(&tally.files)
         ),

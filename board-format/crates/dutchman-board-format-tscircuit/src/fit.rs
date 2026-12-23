@@ -34,8 +34,9 @@ pub(super) fn properties(
     notes: &mut Vec<Note>,
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
-    let names = component.properties.keys();
-    for name in names.filter(|name| !written.contains(&name.as_str())) {
+    // An empty field, such as the data sheet that KiCad puts on every part, states nothing.
+    let stated = component.properties.iter().filter(|(_, v)| !v.is_empty());
+    for (name, _) in stated.filter(|(name, _)| !written.contains(&name.as_str())) {
         // A JSON pointer escapes these two characters.
         let key = name.replace('~', "~0").replace('/', "~1");
         loss(notes, &format!("{path}/properties/{key}"));

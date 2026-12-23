@@ -54,7 +54,7 @@ fn a_known_fitted_state_sets_do_not_place() {
 #[test]
 fn properties_and_variants_get_a_note_each() {
     let (_, encoded) = written(
-        json!({"properties": {"PN": "RC0603-10K", "a/b": "c"}}),
+        json!({"properties": {"PN": "RC0603-10K", "a/b": "c", "Datasheet": ""}}),
         json!({"v": {"name": "LITE", "overrides": {"c": {"fitted": false}}}}),
     );
     for path in [
@@ -64,4 +64,9 @@ fn properties_and_variants_get_a_note_each() {
     ] {
         assert!(noted(&encoded, path), "{path}");
     }
+    // An empty field states nothing, so nothing is lost.
+    assert!(!noted(
+        &encoded,
+        "/boards/b/components/c/properties/Datasheet"
+    ));
 }

@@ -96,6 +96,9 @@ fn only_the_known_gaps_are_warned_about() {
     let known = [
         "6 text(s) on layer F.Fab (only silkscreen and copper texts are read)",
         "1 text(s) on layer B.Fab (only silkscreen and copper texts are read)",
+        // The MPN fields of R1 and R2.
+        "2 shown footprint field(s) besides Reference and Value drawn as plain text: the link \
+         between the field and the text is omitted",
     ];
     let unexpected: Vec<&str> = o
         .notes

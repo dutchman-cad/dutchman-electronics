@@ -238,6 +238,9 @@ those of our CC0 board
 R1 at z 0.8 on a 1.6 mm board, C1 turned 90 degrees, and R2 on the bottom at z -0.8, turned 180
 degrees about Y.
 
+Every other property that holds text gets a note at its own path; an empty one states nothing and
+gets none.
+
 We never guess a kind from a designator, and we write a part number only where the document
 states one under a name that says it plainly. `supplier_part_numbers` is keyed by supplier names
 that the vendored definitions import and do not include, so we do not write it. A typed value must be a quantity from end to end: digits with at most

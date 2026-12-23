@@ -463,6 +463,39 @@ fn fusion_part_attributes_reach_kicad_and_circuit_json() {
     assert_eq!(stated, ["TEST-PART-1"]);
 }
 
+/// The fields of a KiCad board's parts are the same after one and after two conversions.
+#[test]
+#[cfg(feature = "kicad")]
+fn kicad_part_fields_are_the_same_after_two_conversions() {
+    let read = |path: &Path| {
+        let out = kicad_pcb::KiCad
+            .read(&std::fs::read(path).unwrap())
+            .unwrap();
+        let mut parts: Vec<_> = out
+            .board
+            .components
+            .into_iter()
+            // A stand-in for holes of no part has no designator.
+            .filter(|p| !p.designator.is_empty())
+            .map(|p| (p.designator, p.properties))
+            .collect();
+        parts.sort();
+        parts
+    };
+    let scratch = Scratch::new("kicad-fields");
+    let source = kicad("k10-all-features.kicad_pcb");
+    let once = scratch.0.join("once.kicad_pcb");
+    let done = convert(&source, "kicad", &once, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let twice = scratch.0.join("twice.kicad_pcb");
+    let done = convert(&once, "kicad", &twice, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let fields = read(&source);
+    assert!(fields.iter().any(|(_, f)| f.contains_key("MPN")));
+    assert_eq!(read(&once), fields);
+    assert_eq!(read(&twice), fields);
+}
+
 /// Names and values.
 type Pairs<'a> = &'a [(&'a str, &'a str)];
 

@@ -16,9 +16,10 @@ const BASE: &str = "< Default >";
 pub(super) const NOT_A_PART: [&str; 3] =
     ["board_only", "exclude_from_pos_files", "exclude_from_bom"];
 
-/// The names a data field cannot take, in lower case: the fields that the designator and the
-/// value fill, and `Footprint`, which KiCad keeps for the footprint's own name.
-const OWN_FIELDS: [&str; 3] = ["reference", "value", "footprint"];
+/// The names a data field cannot take: the fields that the designator and the value fill, and
+/// `Footprint`, which KiCad 10.0.9 keeps for itself and drops from a footprint that it saves.
+/// KiCad tells names apart by case, so `VALUE` is a name of its own.
+const OWN_FIELDS: [&str; 3] = ["Reference", "Value", "Footprint"];
 
 /// KiCad's own fields for a data sheet and a description, in its spelling.
 const KICAD_FIELDS: [&str; 2] = ["Datasheet", "Description"];
@@ -164,10 +165,9 @@ pub(super) fn part(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    // KiCad's names are compared without case here: a number costs little, and a name that
-    // KiCad took for another field would lose one of the two.
-    let mut taken: BTreeSet<String> = OWN_FIELDS.map(String::from).into();
-    let mut numbers = BTreeMap::<String, usize>::new();
+    // Every name that the part has, so that a number never takes one.
+    let mut taken: BTreeSet<String> = component.properties.keys().cloned().collect();
+    taken.extend(OWN_FIELDS.map(String::from));
     for (name, text) in &component.properties {
         growth.check(output, notes)?;
         // A JSON pointer escapes these two characters, which an ID rarely has and a name may.
@@ -177,19 +177,14 @@ pub(super) fn part(
             dropped(notes, &field, "A data field with no name is missing from the new file, because KiCad needs a name");
             continue;
         }
-        let spelled = KICAD_FIELDS
-            .into_iter()
-            .find(|own| own.eq_ignore_ascii_case(name))
-            .unwrap_or(name);
-        let lower = spelled.to_lowercase();
-        let mut written = spelled.to_string();
-        if !taken.insert(lower.clone()) {
-            // Each number of a name is tried once, so this ends.
-            let number = numbers.entry(lower).or_insert(2);
-            written = format!("{spelled}_{number}");
-            while !taken.insert(written.to_lowercase()) {
-                *number = number.saturating_add(1);
-                written = format!("{spelled}_{number}");
+        let mut written = name.clone();
+        if OWN_FIELDS.contains(&name.as_str()) {
+            // At most one more number than the part has names is tried.
+            let mut number = 2usize;
+            written = format!("{name}_{number}");
+            while !taken.insert(written.clone()) {
+                number = number.saturating_add(1);
+                written = format!("{name}_{number}");
             }
             notes.push(
                 Note::new(
@@ -200,6 +195,15 @@ pub(super) fn part(
                 )
                 .with_path(&field),
             );
+        } else if let Some(own) = KICAD_FIELDS
+            .into_iter()
+            .find(|own| own.eq_ignore_ascii_case(name))
+        {
+            // A data sheet that another program names in capitals goes where KiCad looks for
+            // it, unless the part has that field too.
+            if taken.insert(own.to_string()) {
+                written = own.to_string();
+            }
         }
         if text.contains("${") {
             dropped(notes, &field, "KiCad reads part of this text as a variable, so it can show other words. Check it \

@@ -20,12 +20,16 @@ mod layer_list;
 mod layer_mapping;
 mod mask_opening;
 mod pad_mapping;
+mod part_fields;
 pub mod source_shorts;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use pad_mapping::{
     map_pad_roles, map_pad_roles_tracked, map_pad_roles_tracked_with_unplaced,
     map_pad_roles_with_unplaced, MappedItems,
+};
+pub use part_fields::{
+    PartFields, MAX_PART_FIELDS, MAX_PART_FIELD_NAME_BYTES, MAX_PART_FIELD_VALUE_BYTES,
 };
 
 /// Resource checks for untrusted serialized input.

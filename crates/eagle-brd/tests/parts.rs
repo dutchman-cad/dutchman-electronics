@@ -322,7 +322,7 @@ fn part_attributes_become_the_parts_fields() {
     );
     assert!(r.board.texts.is_empty(), "{:?}", r.board.texts);
     assert!(
-        !r.notes.iter().any(|n| n.message.contains("part attribute")),
+        !r.notes.iter().any(|n| n.message.contains("part field")),
         "{:?}",
         r.notes
     );
@@ -347,7 +347,7 @@ fn a_repeated_attribute_name_takes_a_number() {
     assert!(r
         .notes
         .iter()
-        .any(|n| n.message.starts_with("1 part attribute(s) numbered")));
+        .any(|n| n.message.starts_with("1 part field(s) numbered")));
 }
 
 #[test]
@@ -362,7 +362,7 @@ fn attributes_past_the_limits_are_counted() {
     assert!(r
         .notes
         .iter()
-        .any(|n| n.message.starts_with("4 part attribute(s) omitted")));
+        .any(|n| n.message.starts_with("4 part field(s) omitted")));
 }
 
 /// A shown attribute is its silkscreen text, once, and the field holds its value.

@@ -1,6 +1,6 @@
 //! Components and feature ownership measured in our CC0 exports.
 use super::*;
-use board_model::{Placement, Point};
+use board_model::{PartFields, Placement, Point};
 
 const LIMIT: usize = 100_000;
 /// The part a copper feature belongs to, and the name of its pin there.
@@ -49,6 +49,7 @@ pub(super) fn read(
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
     let mut dropped = 0usize;
+    let mut field_tally = PartFields::default();
     let mut names = Budget::new(
         MAX_PART_NAME_BYTES,
         "the pins repeat too many bytes of part names",
@@ -116,6 +117,24 @@ pub(super) fn read(
                         .and_then(|(i, _)| board.components.get_mut(i))
                         .ok_or_else(|| bad("property without component"))?;
                     c.comment = value.into();
+                }
+                // Every other property is a data field of the part: `PRP name 'value'`, the value
+                // from the first quote to the last.
+                Some("PRP") => {
+                    let name = word(&w, 1)?;
+                    let value = line
+                        .trim_start()
+                        .strip_prefix("PRP")
+                        .and_then(|rest| rest.trim_start().strip_prefix(name))
+                        .and_then(|rest| rest.trim().strip_prefix('\''))
+                        .and_then(|rest| rest.strip_suffix('\''));
+                    let c = current
+                        .and_then(|(i, _)| board.components.get_mut(i))
+                        .ok_or_else(|| bad("property without component"))?;
+                    match value {
+                        Some(value) => field_tally.add(&mut c.properties, name, value),
+                        None => dropped = dropped.saturating_add(1),
+                    }
                 }
                 Some("TOP") => {
                     let (i, component) = current.ok_or_else(|| bad("pin without component"))?;
@@ -195,7 +214,7 @@ pub(super) fn read(
             }
         }
     }
-    let mut notes = Vec::new();
+    let mut notes = field_tally.notes();
     for (n, what) in [
         (
             dropped,
@@ -291,5 +310,53 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn properties_become_the_fields_of_their_part() -> Result<(), ReadError> {
+        let job = read_job(
+            include_bytes!("../tests/boards/k10-one-resistor/misc/info"),
+            include_bytes!("../tests/boards/k10-one-resistor/matrix/matrix"),
+        )?;
+        let good = String::from_utf8_lossy(include_bytes!(
+            "../tests/boards/k10-one-resistor/steps/pcb/layers/comp_+_top/components"
+        ));
+        // KiCad 10.0.9 writes a space in a name as `_` and leaves quotes in a value as they are.
+        let edited = good.replace(
+            "PRP Value '10k'\n",
+            "PRP Value '10k'\nPRP MPN 'RC0603-10K'\nPRP Part_Number 'A 'B' C'\nPRP MPN 'x'\n\
+             PRP Unquoted y\n",
+        );
+        assert_ne!(edited, good);
+        let mut board = Board::default();
+        let (_, notes) = read(
+            &job,
+            &Files(edited.into_bytes(), Vec::new()),
+            "pcb",
+            &mut board,
+        )?;
+        let fields: Vec<(&str, &str)> = board
+            .components
+            .iter()
+            .flat_map(|c| &c.properties)
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("Datasheet", ""),
+                ("Description", ""),
+                ("MPN", "RC0603-10K"),
+                ("MPN_2", "x"),
+                ("Part_Number", "A 'B' C"),
+            ]
+        );
+        assert!(notes
+            .iter()
+            .any(|n| n.message.starts_with("1 part field(s) numbered")));
+        assert!(notes.iter().any(|n| n
+            .message
+            .starts_with("ODB++: 1 component records or layers")));
+        Ok(())
     }
 }

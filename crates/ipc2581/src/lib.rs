@@ -617,6 +617,15 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     || (name == "Textual"
                         && a.get("textualCharacteristicName")
                             .is_some_and(|s| s == "Value"))
+                    // Every other characteristic of a BOM item is a field of its parts, and the
+                    // approved vendor list adds to them.
+                    || (name == "Textual"
+                        && a.contains_key("textualCharacteristicName")
+                        && path.iter().any(|p| p == "BomItem"))
+                    || matches!(
+                        name.as_str(),
+                        "Avl" | "AvlHeader" | "AvlItem" | "AvlVmpn" | "AvlMpn" | "AvlVendor"
+                    )
                 {
                     used = true;
                 }
@@ -650,10 +659,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         || name.starts_with("Dictionary")
                     {
                         "reusable graphic definitions"
-                    } else if matches!(
-                        name.as_str(),
-                        "BomRef" | "AvlRef" | "Avl" | "AvlHeader" | "AvlItem"
-                    ) {
+                    } else if matches!(name.as_str(), "BomRef" | "AvlRef") {
                         "BOM and sourcing references"
                     } else if matches!(name.as_str(), "SpecRef") {
                         "material properties"
