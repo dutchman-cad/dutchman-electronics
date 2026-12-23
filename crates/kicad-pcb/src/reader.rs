@@ -2669,6 +2669,19 @@ impl Reader {
                 | "zone_connect"
                 | "thermal_width"
                 | "thermal_gap" => {}
+                // The models in it are read below. A footprint's other files are not.
+                "embedded_files" => {
+                    for file in item.children("file") {
+                        let is_model =
+                            file.child("type").and_then(|t| t.str_at(0)) == Some("model");
+                        if !is_model && file.child("data").is_some() {
+                            self.tally.add(
+                                Severity::Dropped,
+                                "embedded file(s) in footprints that are not 3D models (omitted)",
+                            );
+                        }
+                    }
+                }
                 other => self.tally.add(
                     Severity::Dropped,
                     format!("footprint item(s) of kind \"{other}\" (omitted)"),

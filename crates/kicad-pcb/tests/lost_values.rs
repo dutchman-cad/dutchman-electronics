@@ -132,3 +132,16 @@ fn smaller_settings_that_are_not_kept_are_named() {
     let typed = kicad_pcb::KiCad.read(source).unwrap();
     assert!(noted(&typed, "another type than signal"));
 }
+
+#[test]
+fn a_footprint_that_embeds_its_model_is_not_said_to_lose_it() {
+    let read = read(
+        r#"(footprint "x:y" (layer "F.Cu") (at 20 20)
+            (embedded_files (file (name "box.step") (type model))))"#,
+    );
+    assert!(
+        !noted(&read, "of kind \"embedded_files\""),
+        "{:?}",
+        read.notes
+    );
+}
