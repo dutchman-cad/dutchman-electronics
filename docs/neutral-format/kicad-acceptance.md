@@ -213,8 +213,9 @@ The rules are those of [Altium's frames](../altium-text-frames.md) and
 [KiCad's text metrics](../kicad-text-metrics.md). The height of a stroke text is compared only when
 its lines hold nothing but capitals (without J and Q), digits, and spaces, whose ink stands on the
 baseline and reaches the capital height. A stroke text must agree within 0.002 mm, the residual of
-the measured rules, and a TrueType text within 0.003 mm, because KiCad centers a line on its letters'
-advances and not on its ink.
+the measured rules, and a TrueType text within 0.003 mm. The command centers each line of an
+outline font on its ink as nearly as one position for the whole text allows, so the ink of a
+centered block can lie a little off the middle (0.0012 mm on our boards).
 
 We compare no place, only the letters, for a knockout text, a stroke text without a frame that is not
 on its baseline and left-justified, a TrueType text without a frame, a text in a KiCad font, and a

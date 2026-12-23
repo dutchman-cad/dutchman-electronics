@@ -130,7 +130,16 @@ pub type FrameLayout = (Vec<FrameLine>, f64);
 /// distance between their ink bottoms in a frame, in mm. `None` when the text cannot be drawn
 /// or is longer than [`MAX_CHARS`], so that no caller shortens it.
 pub fn frame_lines(text: &Text, font: &[u8]) -> Result<Option<FrameLayout>, FontError> {
-    let face = Face::parse(font, 0).map_err(|_| FontError)?;
+    frame_lines_face(text, font, 0)
+}
+
+/// [`frame_lines`] with the face at `index` of a font collection.
+pub fn frame_lines_face(
+    text: &Text,
+    font: &[u8],
+    index: u32,
+) -> Result<Option<FrameLayout>, FontError> {
+    let face = Face::parse(font, index).map_err(|_| FontError)?;
     let span = f64::from(face.ascender()) - f64::from(face.descender());
     let units = f64::from(face.units_per_em());
     if !positive(span) || !positive(units) {

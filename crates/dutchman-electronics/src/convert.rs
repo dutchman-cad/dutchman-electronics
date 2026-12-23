@@ -281,7 +281,8 @@ fn convert(
         #[cfg(not(feature = "altium"))]
         let altium = false;
         let kicad = request.target == Target::Kicad;
-        crate::overlay::fit_texts(&outcome, altium, kicad, &mut document);
+        let system = crate::overlay::SystemFonts::native();
+        crate::overlay::fit_texts(&outcome, altium, kicad, &system, &mut document);
     }
     let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
         format!(
