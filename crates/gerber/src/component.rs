@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use board_model::{CopperItem, Placement, Point, Severity, Side};
+use board_model::{CopperItem, PartFields, Placement, Point, Severity, Side};
 
 use crate::assemble::Notes;
 use crate::layer::{FlashKind, LayerFile, Object, PadFlash};
@@ -25,6 +25,19 @@ pub(crate) const MAX_UNREAD_NAMES: usize = 64;
 /// The object attributes read into a [`Placement`]. Every other one is named in a note.
 const READ: [&str; 5] = [".C", ".CRot", ".CFtp", ".CVal", ".CHgt"];
 
+/// The object attributes that a design file keeps as a part's data fields, with the field's name
+/// (Layer Format 5.6.16). `.CSup` is apart: its fields are pairs of a supplier and a part name.
+const FIELDS: [(&str, &str); 7] = [
+    (".CMfr", "Manufacturer"),
+    (".CMPN", "Manufacturer part number"),
+    (".CMnt", "Mount type"),
+    (".CPgN", "Package name"),
+    (".CPgD", "Package description"),
+    (".CLbN", "Library name"),
+    (".CLbD", "Library description"),
+];
+const SUPPLIER: &str = ".CSup";
+
 /// What the component layers of a set said, gathered over all of them for the notes.
 #[derive(Default)]
 pub(crate) struct Tally {
@@ -37,6 +50,7 @@ pub(crate) struct Tally {
     unread: BTreeMap<String, usize>,
     /// Unread attributes past [`MAX_UNREAD_NAMES`] names: how many times one was on a part.
     unread_more: usize,
+    part_fields: PartFields,
 }
 
 fn listed(list: &[String]) -> String {
@@ -73,8 +87,15 @@ fn normalized(deg: f64) -> f64 {
     }
 }
 
-/// Reads the parts of one component layer, `name`, whose parts sit on `side`.
-pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) -> Vec<Placement> {
+/// Reads the parts of one component layer, `name`, whose parts sit on `side`, with their data
+/// fields when `design`.
+pub(crate) fn read(
+    name: &str,
+    side: Side,
+    file: &LayerFile,
+    tally: &mut Tally,
+    design: bool,
+) -> Vec<Placement> {
     tally.files.push(format!(
         "{name} ({})",
         match side {
@@ -92,7 +113,8 @@ pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) 
                 .map(|(_, v)| v.join(","))
         };
         for (key, _) in &flash.attributes {
-            if READ.contains(&&**key) {
+            let kept = design && (**key == *SUPPLIER || FIELDS.iter().any(|(k, _)| *k == &**key));
+            if kept || READ.contains(&&**key) {
                 continue;
             }
             if let Some(n) = tally.unread.get_mut(&**key) {
@@ -142,6 +164,22 @@ pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) 
                 }
             }
         });
+        let mut properties = BTreeMap::new();
+        for (key, values) in flash.attributes.iter().filter(|_| design) {
+            if let Some((_, field)) = FIELDS.iter().find(|(k, _)| *k == &**key) {
+                let value = values.join(",");
+                if !value.is_empty() {
+                    tally.part_fields.add(&mut properties, field, &value);
+                }
+            } else if **key == *SUPPLIER {
+                for pair in values.chunks(2) {
+                    let value = pair.join(": ");
+                    if pair.iter().any(|v| !v.is_empty()) {
+                        tally.part_fields.add(&mut properties, "Supplier", &value);
+                    }
+                }
+            }
+        }
         parts.push(Placement {
             designator,
             footprint: get(".CFtp").unwrap_or_default(),
@@ -156,7 +194,7 @@ pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) 
             // A component layer lists the parts to place.
             fitted: true,
             height,
-            properties: Default::default(),
+            properties,
         });
     }
     parts
@@ -244,6 +282,9 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
                 tally.heights
             ),
         );
+    }
+    for note in tally.part_fields.notes() {
+        notes.add(note.severity, note.message);
     }
     for (name, count) in &tally.unread {
         notes.add(
