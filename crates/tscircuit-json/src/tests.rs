@@ -1518,3 +1518,30 @@ fn tracks_lost_at_a_missing_layer_are_named() {
         [NO_VIA]
     );
 }
+
+/// A route names the layers that its via joins, not the depth of the hole.
+#[test]
+fn a_route_via_to_an_inner_layer_is_read_as_through_with_a_note() {
+    let read = |to: &str, more: &str| {
+        read_json(&format!(
+            r#"[{{"type":"pcb_board","width":40,"height":40,"num_layers":4}},
+            {{"type":"pcb_trace","route":[
+                {{"route_type":"wire","x":0,"y":0,"width":0.2,"layer":"top"}},
+                {{"route_type":"via","x":5,"y":0,"from_layer":"top","to_layer":"{to}"}},
+                {{"route_type":"wire","x":9,"y":0,"width":0.2,"layer":"{to}"}}]}}{more}]"#
+        ))
+    };
+    let named = "1 trace route via(s) that join an inner layer";
+    let inner = read("inner1", "");
+    assert!(inner
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { layers: None, .. })));
+    assert!(has_note(&inner, named), "{:?}", inner.notes);
+    assert!(!has_note(&read("bottom", ""), "inner layer"));
+    // A `pcb_via` at the same place says how deep its hole goes.
+    let own = r#",{"type":"pcb_via","x":5,"y":0,"topmost_drill_layer":"top","bottommost_drill_layer":"inner1"}"#;
+    let own = read("inner1", own);
+    assert!(!has_note(&own, named), "{:?}", own.notes);
+}

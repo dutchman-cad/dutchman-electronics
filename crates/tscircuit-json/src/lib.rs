@@ -936,13 +936,14 @@ impl Reader {
                     Some(Route {
                         tracks,
                         vias,
+                        partial,
                         lost,
                     }) => {
                         for what in lost {
                             self.assume(what);
                         }
                         copper.extend(tracks);
-                        for mut via in vias {
+                        for (i, mut via) in vias.into_iter().enumerate() {
                             match &mut via {
                                 CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)) => {
                                     reused_vias = reused_vias.saturating_add(1);
@@ -955,6 +956,9 @@ impl Reader {
                                 } => {
                                     *stated = protection;
                                     copper.push(via);
+                                    if partial.contains(&i) {
+                                        self.assume("trace route via(s) that join an inner layer: read as through, since a route does not say how deep the hole goes");
+                                    }
                                 }
                                 _ => {}
                             }
@@ -2455,6 +2459,9 @@ fn via_sizes(e: &Value) -> Option<(f64, f64)> {
 struct Route {
     tracks: Vec<CopperItem>,
     vias: Vec<CopperItem>,
+    /// The places in `vias` of those that the route takes to or from an inner layer. Its
+    /// `from_layer` and `to_layer` are where the trace goes, not where the hole ends.
+    partial: std::collections::BTreeSet<usize>,
     /// What the route says that the tracks do not, by description.
     lost: Vec<&'static str>,
 }
@@ -2480,6 +2487,7 @@ fn traces(
     }
     let mut tracks = Vec::new();
     let mut vias = Vec::new();
+    let mut partial = std::collections::BTreeSet::new();
     let mut lost = Vec::new();
     let mut previous: Option<(Point, Option<usize>, f64)> = None;
     let mut still = false;
@@ -2511,6 +2519,14 @@ fn traces(
                     if let Some(l) = layer {
                         run(from, at, l, prev_width);
                     }
+                }
+                let outer = [layer_of(Some("top")), layer_of(Some("bottom"))];
+                if ["from_layer", "to_layer"]
+                    .iter()
+                    .filter_map(|key| named(p, key))
+                    .any(|layer| !outer.contains(&Some(layer)))
+                {
+                    partial.insert(vias.len());
                 }
                 vias.push(CopperItem::Via {
                     protection: Default::default(),
@@ -2580,7 +2596,12 @@ fn traces(
     if still && tracks.is_empty() && vias.is_empty() {
         lost.push("trace(s) that stay at one place: their dot of copper is omitted");
     }
-    Some(Route { tracks, vias, lost })
+    Some(Route {
+        tracks,
+        vias,
+        partial,
+        lost,
+    })
 }
 
 #[cfg(test)]
