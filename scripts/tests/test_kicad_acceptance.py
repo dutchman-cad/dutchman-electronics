@@ -1430,6 +1430,38 @@ class ShortTests(unittest.TestCase):
                                copper=[source_track((0, -1), (0, 1), 'A')])
         self.assertEqual(cell['result'], 'wrong')
 
+    def test_two_pads_with_one_number_that_the_source_holds_apart_are_noted(self):
+        def pad(number, x, net, uuid):
+            net = f' (net "{net}")' if net else ''
+            return (f'(pad "{number}" smd rect (at {x} 0) (size 1 1) (layers "F.Cu"){net} '
+                    f'(uuid "{uuid}"))')
+
+        def part(second):
+            return ['(footprint "x" (layer "F.Cu") (at 0 0) (property "Reference" "J1") '
+                    f'{pad("2", 0, "A", "one")} {second})']
+
+        def held(number, x, net, owner='J1'):
+            return {'Pad': {'layer': 0, 'at': {'x': x, 'y': 0}, 'shape': 'Rectangle',
+                            'size_x': 1, 'size_y': 1, 'rotation_deg': 0, 'net': net,
+                            'number': number, 'owner': owner, 'hole': None, 'plated': False}}
+
+        entry = {'uuid': 'one', 'description': 'Pad 2 [A] of J1 on F.Cu', 'pos': {'x': 0, 'y': 0}}
+        other = {'uuid': 'two', 'description': 'Pad 2 [<no net>] of J1 on F.Cu'}
+        report = {'violations': [{'type': 'shorting_items', 'items': [entry, other],
+                                  'description': 'Items shorting two nets'}]}
+        own = [held('2', 0, 'A'), held('2', 1.05, None)]
+        for items, copper, result in (
+                (part(pad('2', 1.05, '', 'two')), own, 'noted'),
+                # The source numbers the pads apart, or has the other one in another part.
+                (part(pad('2', 1.05, '', 'two')), [own[0], held('3', 1.05, None)], 'wrong'),
+                (part(pad('2', 1.05, '', 'two')), [own[0], held('2', 1.05, None, 'J2')], 'wrong'),
+                # Our pad stands where the source has none.
+                (part(pad('2', 3, '', 'two')), own, 'wrong'),
+                # We wrote two numbers: KiCad's report is not about one number.
+                (part(pad('3', 1.05, '', 'two')), own, 'wrong')):
+            cell = self.shorts(*items, copper=copper, reports={'as saved': report})
+            self.assertEqual(cell['result'], result, (items, copper, cell))
+
     def test_kicad_reports_count_when_the_distance_is_nothing(self):
         def report(kind, actual):
             item = {'description': 'Text [B] on F.Cu', 'uuid': 'x', 'pos': {'x': 1, 'y': -2}}

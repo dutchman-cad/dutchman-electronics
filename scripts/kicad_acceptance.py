@@ -4341,11 +4341,61 @@ def kicad_shorts(report, items):
                frozenset(item.get('uuid') for item in both))
 
 
+def numbered_twins(written, source, stack, names):
+    """Says of two written pads, by their identifiers, whether they are two pads of one part
+    with one number that the source board holds too, with these nets and their copper apart.
+    KiCad reports such pads as shorted although nothing joins them."""
+    pads, held = {}, {}
+    for part, node in enumerate(children(written, 'footprint')):
+        reference, _, on_board = part_frame(node)
+        for pad in children(node, 'pad'):
+            read = file_pad(pad, stack, on_board)
+            shapes = [(layer, outline_shape(outline))
+                      for layer, outlines in read['copper'].items() for outline in outlines
+                      if outline.chords]
+            pads[value(pad, 'uuid')] = part, reference, pad[1], item_net(pad), shapes
+    for item in (source or {}).get('board', {}).get('copper', []):
+        (kind, data), = item.items()
+        if kind in ('Pad', 'PolygonPad') and data.get('owner') and data.get('number'):
+            held.setdefault((data['owner'], data['number']), []).append(item)
+
+    def as_held(uuid):
+        """The source's pads that the written pad stands for: of its part, number, and net,
+        with their center on its copper."""
+        _, reference, number, net, shapes = pads[uuid]
+        net = names.get(net, net) or None
+        return [item for item in held.get((reference, number), [])
+                for data in item.values()
+                if data.get('net') == net
+                and covered((data['at']['x'], data['at']['y']), [shape for _, shape in shapes])]
+
+    def apart(one, two, board):
+        first, second = (source_copper({'board': {'copper': [item]}}, board, stack)
+                         for item in (one, two))
+        return not any(contacts(a, b)
+                       for (layer, _), shapes in first.items()
+                       for (other, _), others in second.items() if layer == other
+                       for a in shapes for b in others)
+
+    def twins(pair, board):
+        if len(pair) != 2 or not all(uuid in pads for uuid in pair):
+            return False
+        one, two = (pads[uuid] for uuid in pair)
+        if one[0] != two[0] or not one[2] or one[2] != two[2] or one[3] == two[3]:
+            return False
+        first, second = (as_held(uuid) for uuid in pair)
+        return bool(first and second) and all(apart(a, b, board)
+                                              for a in first for b in second)
+
+    return twins
+
+
 def compare_shorts(written, refilled, reports, source, document, renamed=None):
     """Copper of two nets that touches, in the board as written and with the zones that KiCad
     filled again, by our own look at the copper and by KiCad's reports of both. A short is noted
-    only where the source's own copper of both nets is, and wrong otherwise. No note of the writer
-    explains one. `renamed` gives the source's name of a net that we wrote under another."""
+    only where the source's own copper of both nets is, and wrong otherwise. One that only KiCad
+    reports is noted for two pads with one number that the source holds apart. No note of the
+    writer explains one. `renamed` gives the source's name of a net that we wrote under another."""
     board_id, board = the_board(document)
     items = board_copper(written)
     stages = {'as saved': items,
@@ -4353,6 +4403,7 @@ def compare_shorts(written, refilled, reports, source, document, renamed=None):
                                 + [item for item in board_copper(refilled) if item['zone']]}
     names = dict(renamed or {})
     evidence = evidence_of(source, board_id, board, copper_layers(written), names)
+    twins = numbered_twins(written, source, copper_layers(written), names)
     cell = Cell(len(items))
     found, reported = {}, set()
     for stage, copper in stages.items():
@@ -4366,9 +4417,12 @@ def compare_shorts(written, refilled, reports, source, document, renamed=None):
                    for key, (_, merged) in shorts.items()):
                 continue
             key = (nets, layer, (round(place[0], 2), round(place[1], 2)))
+            proven = twins(pair, board)
             if key not in shorts:
                 reported.add(key)
-                shorts[key] = False, {pair}
+                shorts[key] = proven, {pair}
+            elif key in reported:
+                shorts[key] = shorts[key][0] and proven, shorts[key][1] | {pair}
         for key, (excused, _) in shorts.items():
             said = found.setdefault(key, {})
             said[stage] = excused

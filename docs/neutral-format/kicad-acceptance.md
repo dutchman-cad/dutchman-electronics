@@ -174,7 +174,14 @@ every place where the two touch. We prove that by geometry from `NAME.source.jso
 vias, pads, plated holes, and copper drawings, and the drawn copper regions of the document that
 have no net and no hole. Fills do not count: neither file says which fills the source saved and
 which we worked out. A document written by hand has no `NAME.source.json`, and is its own source.
-No note of the writer explains a short. Everything else is `wrong`.
+No note of the writer explains a short.
+
+One entry that only KiCad reports is `noted` too: two pads of one part with one number, on
+different nets or one on none. `NAME.source.json` must hold both, with that part, number, and net,
+each with its center on the copper of our pad, and their copper apart. The names alone do not
+count.
+
+Everything else is `wrong`.
 
 This check does not look at copper texts itself; only KiCad's report covers them. A short that our
 reader puts into `NAME.source.json` reads as the source's own.
