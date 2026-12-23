@@ -38,7 +38,7 @@ pub const MAX_INPUT_BYTES: usize = 256 << 20;
 // ---------------------------------------------------------------------------------------------
 
 /// A point on the board, in millimeters.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
     pub x: f64,
@@ -46,7 +46,7 @@ pub struct Point {
 }
 
 /// Which face of the board something is on.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Top,
@@ -54,7 +54,7 @@ pub enum Side {
 }
 
 /// What a layer is for.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerKind {
     Copper,
@@ -72,7 +72,7 @@ pub enum LayerKind {
 /// What a layer that is not drawn is meant for, as the file says (an Altium mechanical layer's
 /// type) or as its name says (KiCad's `F.CrtYd`). It does not change what is drawn: that is
 /// [`LayerKind`]'s job, and a layer mapping's.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayerPurpose {
     /// Outlines of the parts' 3D bodies.
@@ -176,7 +176,7 @@ impl LayerPurpose {
 /// What lies on a layer of kind `Other` is not in the board (a note says so) unless a layer
 /// mapping gives the layer a drawn kind. A reader adds such layers after all the others, so every
 /// index that board items use stays what it was when those layers were left out.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     /// The name the source file uses, e.g. "Top Layer" or "Top Overlay".
@@ -204,7 +204,7 @@ pub struct Layer {
 }
 
 /// Where a copper layer lies in the board's stack.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StackPosition {
     /// How far the layer's upper face lies below the top of the stack (the board's top face,
@@ -216,7 +216,7 @@ pub struct StackPosition {
 }
 
 /// One piece of a contour.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Segment {
     Line {
@@ -261,14 +261,14 @@ impl Segment {
 }
 
 /// A chain of segments. Closed when the last ends where the first starts.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Contour {
     pub segments: Vec<Segment>,
 }
 
 /// The board shape: one outer contour, plus holes and cutouts inside it.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outline {
     pub outer: Contour,
@@ -276,7 +276,7 @@ pub struct Outline {
 }
 
 /// A color as a board file records it: 8-bit sRGB, and how opaque it is (1 = solid, 0 = clear).
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
     pub r: u8,
@@ -288,7 +288,7 @@ pub struct Color {
 }
 
 /// The color words of the solder mask and silkscreen, exactly as the file writes them.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ColorWords {
     pub top_solder_mask: Option<String>,
@@ -305,12 +305,15 @@ impl ColorWords {
 }
 
 /// How the board's faces look, as the file records it. `None` where the file says nothing.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Appearance {
     /// The words behind the colors below, for a file that names them. A color without a word
     /// here may be the reader's own default.
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "ColorWords::is_empty"))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "ColorWords::is_empty")
+    )]
     pub color_words: ColorWords,
     pub top_solder_mask: Option<Color>,
     pub bottom_solder_mask: Option<Color>,
@@ -335,7 +338,7 @@ pub struct Appearance {
 }
 
 /// A surface finish on the outer copper, as the file names it.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurfaceFinish {
     /// The process, such as `ENIG` or `HASL`.
@@ -348,7 +351,7 @@ pub struct SurfaceFinish {
 }
 
 /// A pad's shape.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PadShape {
     Round,
@@ -369,7 +372,7 @@ pub enum PadShape {
 /// [`CopperItem::Pad`] it is added to the pad's `rotation_deg`, on a [`CopperItem::PolygonPad`]
 /// (which has no turn of its own) it is the turn on the board. A reader mirrors it for a pad on a
 /// bottom-side part the way it mirrors the pad's own turn.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hole {
     /// A round hole: what a drill makes.
@@ -550,7 +553,7 @@ impl Hole {
 
 /// Manufacturing protection of a via, independently of its solder mask tenting.
 /// `None` means the file does not state the property. Side arrays use top, then bottom.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViaProtection {
     /// Whether material fills the barrel over its entire span.
@@ -573,7 +576,7 @@ impl ViaProtection {
 /// A piece of copper. `layer` is an index into [`Board::layers`].
 /// Every item keeps its net name when the file says. `None` means the file does not say, or, when
 /// [`Board::nets_stated`] is true, that the copper is on no net.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CopperItem {
     Track {
@@ -597,7 +600,7 @@ pub enum CopperItem {
         /// Protection stated for this via; unknown properties remain `None`.
         #[cfg_attr(
             feature = "serde",
-            serde(skip_serializing_if = "ViaProtection::is_unknown")
+            serde(default, skip_serializing_if = "ViaProtection::is_unknown")
         )]
         protection: ViaProtection,
         net: Option<String>,
@@ -733,7 +736,7 @@ impl CopperItem {
 /// A line, arc or filled area drawn on a layer (copper or silkscreen), in board
 /// coordinates like pads and texts. `layer` is an index into [`Board::layers`], whose `kind` and
 /// `side` say which layer it is. `owner` is the designator of the component it belongs to, if any.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Graphic {
     /// One open stroked path. Keep its pieces together through outline preparation.
@@ -771,7 +774,7 @@ pub enum Graphic {
 }
 
 /// A filled backing shared by text and other ink.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextKnockout {
     pub bounds: Contour,
@@ -780,7 +783,7 @@ pub struct TextKnockout {
 }
 
 /// Text on a layer (silkscreen labels, copper text).
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
@@ -861,7 +864,7 @@ impl Text {
 /// around it: the point is the first glyph's origin, as Altium places a text. Everything is in
 /// the text's own frame, before it is mirrored and turned about `at`, so a mirrored text's
 /// `Left` is the end its letters start from, on whichever side that falls.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextAnchor {
     pub horizontal: HorizontalAnchor,
@@ -875,7 +878,7 @@ pub struct TextAnchor {
 /// A TrueType text is placed differently, because KiCad's placement of those was not measured:
 /// with `Left`, the ink's left edge is the anchor; with `Center` or `Right`, the advance widths
 /// alone are used (no side gap, which is a pen-dependent allowance fitted to stroke texts).
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HorizontalAnchor {
     #[default]
@@ -885,7 +888,7 @@ pub enum HorizontalAnchor {
 }
 
 /// The vertical part of a [`TextAnchor`].
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VerticalAnchor {
     /// The first line's baseline. Only the default anchor (Altium's placement) uses it; KiCad
@@ -917,7 +920,7 @@ pub const TEXT_BASELINE_GAP: f64 = 0.13;
 pub const KICAD_LINE_PITCH: f64 = 1.61;
 
 /// The letter shapes of a [`Text`].
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TextFont {
     /// The CAD program's own single-line font, drawn with a pen `width` mm wide. `font` names
@@ -936,7 +939,7 @@ pub enum TextFont {
 /// Which of a CAD program's single-line fonts a stroke [`Text`] uses. Altium has the first three;
 /// a reader for a program with one stroke font uses [`StrokeFont::Default`], or its own variant
 /// where the font's spacing is known (KiCad).
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StrokeFont {
     /// The program's default stroke font.
@@ -957,7 +960,7 @@ pub enum StrokeFont {
 }
 
 /// Where a 3D model for a component comes from.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModelSource {
     /// Stored inside the board file itself: the `id` of one of [`ReadOutcome::models`], which
@@ -994,7 +997,7 @@ pub enum ModelSource {
 /// `offset`, `rotation_deg` and an [`ModelSource::Extruded`] outline are in the component's own
 /// frame (see [`Placement`]). The model is turned about its own X, then Y, then Z axis, and then
 /// moved by `offset`.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelRef {
     /// Model file scale; defaults to one on each axis. Placements remain rigid.
@@ -1023,7 +1026,7 @@ pub struct ModelRef {
 /// back into a bottom-side part's frame, has its y negated, and a turn about Z in that frame is a
 /// turn the other way seen from the top. (Test boards confirm this for bottom-side parts at 180 and
 /// 90 degrees, with models turned on their part.)
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placement {
     /// "R1", "U3".
@@ -1062,7 +1065,7 @@ pub struct Placement {
 /// `(!placement.fitted || not_fitted contains it) && !fitted contains it`. A reader never puts
 /// one designator in both `not_fitted` and `fitted`; if a board model has it in both anyway,
 /// `not_fitted` wins.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Variant {
     /// The variant's name ("Lite").
@@ -1077,7 +1080,7 @@ pub struct Variant {
 }
 
 /// A part's comment (value) in one variant.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VariantValue {
     /// The part's designator ("R1").
@@ -1088,7 +1091,7 @@ pub struct VariantValue {
 
 /// A hand-drawn mask opening, independent of pads, in board coordinates.
 /// The opening is `contour` minus `holes`, in either winding.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaskOpening {
     pub side: Side,
@@ -1098,7 +1101,7 @@ pub struct MaskOpening {
 
 /// Explicit physical planes, in millimeters with the body bottom at zero.
 /// Readers without explicit planes retain the legacy face placement.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stack {
     pub body_top: f64,
@@ -1111,7 +1114,7 @@ pub struct Stack {
 }
 
 /// What a [`Stratum`] is made of, as far as the board needs to know.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StratumKind {
     Copper,
@@ -1121,7 +1124,7 @@ pub enum StratumKind {
 }
 
 /// One material sheet of the board, as the file states it.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stratum {
     pub kind: StratumKind,
@@ -1146,7 +1149,7 @@ pub struct Stratum {
 }
 
 /// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RuleConstraint {
     /// The least distance between copper of different nets on one layer.
@@ -1175,7 +1178,7 @@ pub enum LeastClearance {
 }
 
 /// A design rule as the file states it. Storing a rule does not check the board against it.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DesignRule {
     pub name: String,
@@ -1324,7 +1327,7 @@ pub enum PourThermal {
 
 /// The solder paste on a pad, by how far its opening extends beyond the pad's edge, in mm.
 /// Negative shrinks the opening; one that shrinks to nothing is no paste.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PadPaste {
     /// The pad follows the board's rule, which gives this expansion.
@@ -1382,7 +1385,7 @@ pub(crate) fn all_copper(layers: &[Layer], unplaced: &[usize], layer: usize) -> 
 }
 
 /// A whole board, read from a file.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Board {
     pub name: String,
@@ -1470,6 +1473,11 @@ pub struct Board {
     /// It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub outline_width: Option<f64>,
+    /// The line width of each outline segment, in mm, when the source draws them with more than
+    /// one: the outer contour's in the order of its segments, then each cutout's. Empty otherwise.
+    /// It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub outline_segment_widths: Vec<Vec<f64>>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real
@@ -1481,7 +1489,7 @@ pub const DEFAULT_SOLDER_MASK_EXPANSION: f64 = 0.1;
 // ---------------------------------------------------------------------------------------------
 
 /// How sure a format is that a file is its kind.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detection {
     /// Not this format.
@@ -1493,7 +1501,7 @@ pub enum Detection {
 }
 
 /// How serious a [`Note`] is.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
     /// Something was left out of the result.
@@ -1505,7 +1513,7 @@ pub enum Severity {
 }
 
 /// One line of the read report. Nothing is dropped silently: a dropped item gets a note.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub severity: Severity,
@@ -1513,7 +1521,7 @@ pub struct Note {
 }
 
 /// A 3D model file stored inside the board file, unpacked, for [`ModelSource::Embedded`].
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmbeddedModel {
     /// What [`ModelSource::Embedded`] points to.
@@ -1526,7 +1534,7 @@ pub struct EmbeddedModel {
 }
 
 /// A TrueType font file stored inside the board file, unpacked, for [`TextFont::TrueType`].
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EmbeddedFont {
     /// The family, as [`TextFont::TrueType`] names it, e.g. "DejaVu Sans Mono".
@@ -1558,7 +1566,7 @@ impl EmbeddedFont {
 }
 
 /// What [`InputFormat::read`] returns.
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadOutcome {
     pub board: Board,
@@ -1922,5 +1930,35 @@ mod stack_tests {
     #[test]
     fn unspecified_stack_keeps_legacy_placement() {
         assert!(super::Board::default().stack.is_none());
+    }
+
+    /// A via whose protection is unknown leaves the field out of its JSON; reading it back must
+    /// put the unknown protection back, and a float must keep every bit.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn via_without_protection_survives_json() -> Result<(), serde_json::Error> {
+        use super::{CopperItem, Point, ViaProtection};
+        let via = CopperItem::Via {
+            protection: ViaProtection::default(),
+            net: None,
+            at: Point {
+                x: 0.1 + 0.2,
+                y: -1.0e-300,
+            },
+            diameter: 0.6,
+            drill: 0.3,
+            tented: [Some(true), None],
+            mask_expansion: [None, Some(-0.05)],
+            layers: Some((0, 3)),
+        };
+        let json = serde_json::to_string(&via)?;
+        assert!(!json.contains("protection"));
+        let back: CopperItem = serde_json::from_str(&json)?;
+        assert_eq!(back, via);
+        let CopperItem::Via { at, .. } = back else {
+            return Ok(());
+        };
+        assert_eq!(at.x.to_bits(), (0.1f64 + 0.2).to_bits());
+        Ok(())
     }
 }

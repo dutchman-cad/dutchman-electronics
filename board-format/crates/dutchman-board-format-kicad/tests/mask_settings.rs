@@ -114,7 +114,7 @@ fn the_board_takes_the_margin_of_most_open_via_faces() {
     assert_eq!(text.matches("(tenting (front yes) (back no))").count(), 1);
     let circle = "(gr_circle (center 130 115) (end 130.6 115) (stroke (width 0) (type solid)) (fill yes) (layer \"F.Mask\"))";
     assert!(text.contains(circle), "{text}");
-    assert_eq!(text.matches("(gr_circle").count(), 1);
+    assert_eq!(mask_circles(&text), 1);
     drawn(
         &result,
         &[&format!("{VIAS}/blind/padstack/margins/top_mask/absolute")],
@@ -150,13 +150,20 @@ fn an_opening_of_nothing_is_a_tented_side_alone() {
     let margins = json!({"top_mask": {"absolute": -0.4}, "bottom_mask": {"absolute": 0.05}});
     let (text, result) = write(&document("through", json!({}), margins));
     assert!(text.contains("(tenting (front yes) (back no))"), "{text}");
-    assert!(!text.contains("(gr_circle"), "{text}");
+    assert_eq!(mask_circles(&text), 0, "{text}");
     drawn(
         &result,
         &[&format!(
             "{VIAS}/through/padstack/margins/top_mask/absolute"
         )],
     );
+}
+
+/// How many circles are drawn on a mask layer. The board has a round cut-out as well.
+fn mask_circles(text: &str) -> usize {
+    text.lines()
+        .filter(|l| l.starts_with("(gr_circle") && l.contains(".Mask\""))
+        .count()
 }
 
 /// The paths of the one note about openings that are written as circles.

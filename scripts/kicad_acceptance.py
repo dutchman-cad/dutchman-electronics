@@ -102,8 +102,9 @@ STROKE_PLACE_TOLERANCE = 0.002
 # by the middle of what its lines need, so the ink of the block can lie 0.0012 mm off on our
 # boards.
 TRUETYPE_PLACE_TOLERANCE = 0.003
-# The letters that stand on the baseline and reach the height of a capital.
-CAPITALS = frozenset('ABCDEFGHIKLMNOPRSTUVWXYZ0123456789 ')
+# The letters that stand on the baseline and reach the height of a capital. KiCad 10.0.9 draws a 4
+# higher than the others, by 1/21 of the text height.
+CAPITALS = frozenset('ABCDEFGHIKLMNOPRSTUVWXYZ012356789 ')
 # A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
 HOLE_TOUCH = 0.0005
 # The mask and paste layers we have KiCad plot, by its names.
@@ -3025,9 +3026,10 @@ def compare_outline(board_id, board, saved, losses):
 
 # --- Parts ----------------------------------------------------------------------------------
 
-def compare_models(cell, path, label, part, lines, folder, notes):
+def compare_models(cell, path, source_path, label, part, lines, folder, notes):
     """A part's `model` lines against the models of the source part: each has its STEP file beside
-    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json."""
+    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json: those
+    of the document name the part as `source_path`, and those of the writer as `path`."""
     def noted(stage):
         return {p for note in notes.get(stage, [])
                 if note['code'] in ('target.feature_dropped', 'resource.unresolved')
@@ -3039,12 +3041,12 @@ def compare_models(cell, path, label, part, lines, folder, notes):
         kind = model['source'] if isinstance(model['source'], str) else next(iter(model['source']))
         what = f'{label}: 3D model {i + 1} ({kind})'
         if part.get('models_hidden'):
-            (cell.noted if path in adapter else cell.wrong).append(f'{what} is hidden')
-        elif f'{path}/models/{i}' in adapter:
+            (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is hidden')
+        elif f'{source_path}/models/{i}' in adapter:
             cell.noted.append(f'{what} is left out')
         elif kind != 'Embedded':
             # A body without a file has its note on the part.
-            (cell.noted if path in adapter else cell.wrong).append(f'{what} is left out')
+            (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is left out')
         else:
             if f'{path}/models/{document_index}' in writer:
                 cell.noted.append(f'{what} is not written')
@@ -3096,8 +3098,8 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
         number = re.fullmatch(r'component-([0-9]+)', component_id)
         parts = source['board'].get('components', []) if source else []
         if number and int(number[1]) < len(parts):
-            compare_models(cell, path, label, parts[int(number[1])], read['models'], folder,
-                           notes or {})
+            compare_models(cell, path, f'/components/{number[1]}', label,
+                           parts[int(number[1])], read['models'], folder, notes or {})
         no_part = component.get('attributes', {}).get('holds') == 'pads_of_no_part'
         if no_part and not read['no part']:
             cell.differ(losses, f'{path}/attributes',

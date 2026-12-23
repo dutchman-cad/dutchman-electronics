@@ -2237,6 +2237,8 @@ impl Trip {
             if self.is_lost(&path)
                 || self.target == Target::Kicad && !self.back.mask_openings.is_empty()
                 || self.target == Target::Circuit && came_back()
+                || self.target == Target::Kicad
+                    && self.opens_a_via(opening.side, &opening.contour, &opening.holes)
             {
                 continue;
             }
@@ -2375,7 +2377,41 @@ impl Trip {
                 })
                 .collect()
         }
-        self.filled("a mask opening", &areas(&self.source), &areas(&self.back));
+        let wanted: Vec<_> = areas(&self.source)
+            .into_iter()
+            .filter(|a| {
+                a.side
+                    .is_none_or(|side| !self.opens_a_via(side, a.contour, a.holes))
+            })
+            .collect();
+        self.filled("a mask opening", &wanted, &areas(&self.back));
+    }
+
+    /// Whether a mask opening came back from KiCad as the opening of a via: a circle about the
+    /// via's middle, as wide as the via's own opening. We read a covered via under such a circle
+    /// as an open via.
+    fn opens_a_via(&self, side: Side, contour: &Contour, holes: &[Contour]) -> bool {
+        let Some(Segment::Arc { center, radius, .. }) = contour.segments.first() else {
+            return false;
+        };
+        let round = contour.segments.iter().all(|s| {
+            matches!(s, Segment::Arc { center: c, radius: r, .. }
+                if close(*c, *center) && (r - radius).abs() <= TOLERANCE)
+        });
+        let sweep: f64 = (contour.segments.iter())
+            .map(|s| s.sweep_deg().unwrap_or(0.0).abs())
+            .sum();
+        let face = usize::from(side == Side::Bottom);
+        holes.is_empty()
+            && round
+            && (sweep - 360.0).abs() <= TOLERANCE
+            && self.back.copper.iter().any(|item| {
+                matches!(item, CopperItem::Via { at, diameter, tented, mask_expansion, .. }
+                    if close(*at, *center)
+                        && tented[face] == Some(false)
+                        && mask_expansion[face]
+                            .is_some_and(|m| (diameter / 2.0 + m - radius).abs() <= TOLERANCE))
+            })
     }
 
     /// The lines and arcs of the stroked silkscreen drawings. A drawing on copper is copper.
