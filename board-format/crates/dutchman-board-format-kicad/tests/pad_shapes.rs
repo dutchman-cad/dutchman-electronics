@@ -964,3 +964,17 @@ fn an_unplated_hole_with_copper_on_some_layers_names_them() {
     let (text, _) = write(&document(pad, "top", 0.0));
     assert!(!text.contains("(pad "));
 }
+
+#[test]
+fn a_zone_connection_of_one_layer_is_noted_for_the_others() {
+    let square = shape(json!({"type": "rectangle", "width": 2, "height": 2}));
+    let mut pad = drilled(square, json!({"profile": {"type": "round", "diameter": 1}}));
+    let path = format!("{PAD}/padstack/thermal");
+    pad["padstack"]["thermal"] = json!({"top": {"mode": "solid"}});
+    let (text, result) = write(&document(pad.clone(), "top", 0.0));
+    assert_has(&text, "(zone_connect 2)");
+    assert_eq!(codes(&result, &path), ["target.intent_flattened"]);
+    pad["padstack"]["thermal"]["bottom"] = json!({"mode": "solid"});
+    let (_, result) = write(&document(pad, "top", 0.0));
+    assert!(codes(&result, &path).is_empty());
+}
