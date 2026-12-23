@@ -23,12 +23,13 @@ import re
 import sys
 
 from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Shape, TOLERANCE,
-                              cell_text, kicad_text_size, near, neutral_holes, neutral_openings,
-                              neutral_pads, open_count, pads, pair, placed, rename_nets,
-                              segment_distance, source_connections, the_board, turned, where, with_spot)
+                              TooMuchCopper, cell_text, evidence_of, find_shorts, kicad_text_size,
+                              near, neutral_holes, neutral_openings, neutral_pads, open_count,
+                              pads, pair, placed, rename_nets, segment_distance, short_text,
+                              source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
-           'paste', 'parts', 'mask', 'connections', 'keepouts')
+           'paste', 'parts', 'mask', 'connections', 'shorts', 'keepouts')
 # The layers whose drawings are not silkscreen, and the elements that hold them.
 SHEETS = ('courtyard', 'fabrication', 'mechanical')
 ELEMENTS = {'courtyard': 'pcb_courtyard_', 'fabrication': 'pcb_fabrication_note_',
@@ -2825,9 +2826,9 @@ def copper_order(elements):
     return ['top', *(f'inner{i}' for i in range(1, count - 1)), 'bottom']
 
 
-def written_nodes(elements):
+def written_nodes(elements, unnamed=False):
     """The copper of the file: (net names, port, node), where a node is (layer, shape) pairs that
-    are one piece."""
+    are one piece. `unnamed` keeps the pads without a net too."""
     nets = {e['source_net_id']: e['name'] for e in elements if e['type'] == 'source_net'}
     traces = {e['source_trace_id']: e for e in elements if e['type'] == 'source_trace'}
     ports = {e['pcb_port_id']: e['source_port_id'] for e in elements if e['type'] == 'pcb_port'}
@@ -2850,7 +2851,7 @@ def written_nodes(elements):
         if kind in ('pcb_smtpad', 'pcb_plated_hole'):
             port = e.get('pcb_port_id')
             names = named(on_port.get(ports[port], ()) if port else ())
-            if not names:
+            if not names and not unnamed:
                 continue
             copper = copper_shape(written_copper(e))
             if kind == 'pcb_smtpad':
@@ -3024,6 +3025,33 @@ def compare_connections(document, elements, notes):
         want = wanted.get(name, 0)
         excused = joined.get(name, 0) == without.get(name, 0)
         cell.differ(excused, f'net {name}: {got.get(name, 0)} open, {want} in the source')
+    return cell
+
+
+# --- Shorts ---------------------------------------------------------------------------------
+
+def compare_shorts(raw, document, elements, renamed):
+    """Copper of two nets that touches in the file: its areas, tracks, pads, and vias. A short is
+    noted only where the source's own copper of both nets is, and wrong otherwise. No note
+    explains one. Copper texts are not looked at."""
+    board_id, board = the_board(document)
+    order = copper_order(elements)
+    kicad = {name: 'F.Cu' if name == 'top' else 'B.Cu' if name == 'bottom'
+             else f'In{name.removeprefix("inner")}.Cu' for name in order}
+    back = {value: name for name, value in kicad.items()}
+    items = [{'uuid': i, 'net': names[0] if names else '', 'zone': False,
+              'shapes': [(kicad.get(layer, layer), shape) for layer, shape in node]}
+             for i, (names, _, node) in enumerate(written_nodes(elements, unnamed=True))]
+    cell = Cell(len(items))
+    evidence = evidence_of(raw, board_id, board, list(kicad.values()), renamed)
+    try:
+        found = find_shorts(items, evidence, renamed)
+    except TooMuchCopper:
+        cell.wrong.append('not measured: too much copper to compare')
+        return cell
+    for (nets, layer, place), (excused, _) in sorted(found.items()):
+        (cell.noted if excused else cell.wrong).append(
+            short_text(nets, back.get(layer, layer), place))
     return cell
 
 
@@ -3223,6 +3251,8 @@ def compare(source, elements, notes, misnamed=()):
     for name, column in (('mask', compare_mask), ('connections', compare_connections),
                          ('keepouts', compare_keepouts)):
         cells[name] = column(document, elements, notes) if document else Cell()
+    cells['shorts'] = (compare_shorts(source.get('raw'), document, elements,
+                                      source.get('renamed', {})) if document else Cell())
     return {name: cell.result() for name, cell in cells.items()}
 
 
@@ -3270,7 +3300,8 @@ def check_board(path):
     try:
         misnamed = []
         if beside('source').exists():
-            source = source_board(load(beside('source')))
+            raw = load(beside('source'))
+            source = {**source_board(raw), 'raw': raw}
             stated = load(beside('notes'))
             notes = adapted_notes(stated)
             if beside('neutral').exists():
@@ -3278,12 +3309,14 @@ def check_board(path):
                 changes, misnamed = rename_nets(*the_board(source['document']),
                                                 stated['circuit_json'])
                 renamed_source(source, changes)
+                source['renamed'] = {new: old for old, new in changes}
                 mark_zones(source['areas'], source['document'])
         else:
             document = load(beside('neutral'))
             report = load(beside('report'))['notes']
-            _, misnamed = rename_nets(*the_board(document), report)
-            source = {**neutral_source(document), 'document': document}
+            changes, misnamed = rename_nets(*the_board(document), report)
+            source = {**neutral_source(document), 'document': document,
+                      'renamed': {new: old for old, new in changes}}
             notes = Notes([(note['code'], path, note.get('error_bound'))
                            for note in report for path in note['field_paths']], False,
                           counted(report, 'field_paths'))

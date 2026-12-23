@@ -1282,6 +1282,178 @@ class ObjectTests(unittest.TestCase):
         self.assertEqual(both(text[:-1] + more, own=True), ('right', 'right'))
 
 
+def track(a, b, net, layer='F.Cu'):
+    return (f'(segment (start {a[0]} {-a[1]}) (end {b[0]} {-b[1]}) (width 0.2) (layer "{layer}") '
+            f'(net "{net}"))')
+
+
+def corners(*points):
+    return '(pts ' + ' '.join(f'(xy {x} {-y})' for x, y in points) + ')'
+
+
+def copper_zone(net, left, right):
+    area = corners((left, -1), (right, -1), (right, 1), (left, 1))
+    return (f'(zone (net "{net}") (layer "F.Cu") (polygon {area}) '
+            f'(filled_polygon (layer "F.Cu") {area}))')
+
+
+def copper_poly(net, left, right):
+    named = f'(net "{net}")' if net else ''
+    return (f'(gr_poly {corners((left, -0.1), (right, -0.1), (right, 0.1), (left, 0.1))} '
+            f'(stroke (width 0) (type solid)) (fill yes) (layer "F.Cu") {named})')
+
+
+def source_track(a, b, net, layer=0):
+    return {'Track': {'from': {'x': a[0], 'y': a[1]}, 'to': {'x': b[0], 'y': b[1]},
+                      'layer': layer, 'net': net, 'width': 0.2}}
+
+
+def source_via(x, y, net):
+    return {'Via': {'at': {'x': x, 'y': y}, 'diameter': 0.6, 'drill': 0.3, 'layers': None,
+                    'net': net}}
+
+
+class ShortTests(unittest.TestCase):
+    BOARD = {'layers': {'layer-0': {'kind': 'copper', 'side': 'top'},
+                        'layer-1': {'kind': 'copper', 'side': 'bottom'}}}
+
+    def shorts(self, *items, copper=(), graphics=(), refilled=None, reports=None):
+        source = {'board': {'copper': list(copper), 'graphics': list(graphics)}}
+        written = parsed(*items)
+        return check.compare_shorts(written, written if refilled is None else parsed(*refilled),
+                                    reports or {}, source,
+                                    {'boards': {'b': self.BOARD}}).result()
+
+    def test_copper_of_two_nets_apart_is_right(self):
+        cell = self.shorts(track((0, 0), (5, 0), 'A'), track((0, 1), (5, 1), 'B'),
+                           track((0, 0), (5, 0), 'B', 'B.Cu'), copper_zone('A', 6, 8))
+        self.assertEqual((cell['result'], cell['compared']), ('right', 4))
+
+    def test_a_track_that_crosses_another_is_wrong_and_named(self):
+        cell = self.shorts(track((0, 0), (4, 0), 'A'), track((2, -2), (2, 2), 'B'),
+                           copper=[source_track((0, 0), (4, 0), 'A')])
+        self.assertEqual(cell['wrong'], ['A and B on F.Cu at (2, 0)'])
+
+    def test_a_zone_fill_or_a_shape_on_a_track_is_wrong(self):
+        for other in (copper_zone('A', 1, 3), copper_poly('A', 1, 3)):
+            cell = self.shorts(track((0, 0), (5, 0), 'B'), other,
+                               copper=[source_track((0, 0), (5, 0), 'B')])
+            self.assertEqual(cell['result'], 'wrong', other)
+            self.assertIn('A and B on F.Cu', cell['wrong'][0])
+
+    def test_fills_that_overlap_are_found_in_the_state_that_has_them(self):
+        apart = [copper_zone('A', 0, 2), copper_zone('B', 3, 5)]
+        overlap = [copper_zone('A', 0, 3), copper_zone('B', 2, 5)]
+        saved = self.shorts(*overlap, refilled=apart)
+        self.assertEqual(saved['result'], 'wrong')
+        self.assertTrue(all(text.endswith('only as saved') for text in saved['wrong']), saved)
+        filled = self.shorts(*apart, refilled=overlap)
+        self.assertTrue(all(text.endswith('only after a refill') for text in filled['wrong']))
+        self.assertEqual(filled['result'], 'wrong')
+
+    def test_the_sources_own_short_is_noted(self):
+        cell = self.shorts(track((0, 0), (2, 0), 'A'), track((2, 0), (4, 0), 'B'),
+                           copper=[source_track((0, 0), (2, 0), 'A'),
+                                   source_track((2, 0), (4, 0), 'B')])
+        self.assertEqual((cell['result'], cell['wrong']), ('noted', []))
+        via = ('(via (at 2 0) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "B"))')
+        cell = self.shorts(track((0, 0), (2, 0), 'A'), via,
+                           copper=[source_track((0, 0), (2, 0), 'A'), source_via(2, 0, 'B')])
+        self.assertEqual(cell['result'], 'noted')
+
+    def test_copper_of_the_same_nets_elsewhere_excuses_nothing(self):
+        cell = self.shorts(track((0, 0), (4, 0), 'A'), track((2, -2), (2, 2), 'B'),
+                           copper=[source_track((0, 0), (4, 0), 'A'),
+                                   source_track((2, -2), (2, 2), 'B', layer=1),
+                                   source_track((9, 0), (9, 1), 'B')])
+        self.assertEqual(cell['result'], 'wrong')
+
+    def test_copper_without_a_net_joins_two_nets(self):
+        items = [track((0, -1), (0, 1), 'A'), track((10, -1), (10, 1), 'B'),
+                 copper_poly('', 0, 6), copper_poly('', 5, 10)]
+        cell = self.shorts(*items)
+        self.assertEqual(cell['result'], 'wrong')
+        self.assertTrue(any(text.startswith('A and B on F.Cu') for text in cell['wrong']), cell)
+        own = [source_track((0, -1), (0, 1), 'A'), source_track((10, -1), (10, 1), 'B')]
+        area = {'Area': {'layer': 0, 'holes': [], 'contour': {'segments': [
+            {'Line': {'from': {'x': a[0], 'y': a[1]}, 'to': {'x': b[0], 'y': b[1]}}}
+            for a, b in [((0, -0.1), (10, -0.1)), ((10, -0.1), (10, 0.1)),
+                         ((10, 0.1), (0, 0.1)), ((0, 0.1), (0, -0.1))]]}}}
+        cell = self.shorts(*items, copper=own, graphics=[area])
+        self.assertEqual((cell['result'], cell['wrong']), ('noted', []))
+
+    def test_copper_without_a_net_on_one_net_is_a_touch_that_the_source_must_have(self):
+        items = [track((0, -1), (0, 1), 'A'), copper_poly('', 0, 4)]
+        cell = self.shorts(*items, copper=[source_track((0, -1), (0, 1), 'A')])
+        self.assertEqual(len(cell['wrong']), 1)
+        self.assertTrue(cell['wrong'][0].startswith('A and copper without a net on F.Cu'))
+
+    def test_a_hole_larger_than_its_pad_touches_like_copper(self):
+        pad = ('(footprint "f" (at 2 0) (property "Reference" "J1") (pad "1" thru_hole circle '
+               '(at 0 0) (size 0.8 0.8) (drill oval 3 0.8) (layers "*.Cu") (net "B")))')
+        cell = self.shorts(track((0.6, -1), (0.6, 1), 'A'), pad,
+                           copper=[source_track((0, -1), (0, 1), 'A')])
+        self.assertEqual(cell['result'], 'wrong')
+        hole = {'Pad': {'at': {'x': 2, 'y': 0}, 'shape': 'Round', 'size_x': 0.8, 'size_y': 0.8,
+                        'rotation_deg': 0.0, 'bottom': None, 'inner': [], 'layer': 9,
+                        'plated': True, 'net': 'B',
+                        'hole': {'Slot': {'width': 0.8, 'length': 3.0, 'rotation_deg': 0.0}}}}
+        cell = self.shorts(track((0.6, -1), (0.6, 1), 'A'), pad,
+                           copper=[source_track((0.6, -1), (0.6, 1), 'A'), hole])
+        self.assertEqual((cell['result'], cell['wrong']), ('noted', []))
+
+    def test_a_drawn_area_of_the_document_is_the_sources_and_a_holed_one_is_not(self):
+        def line(a, b):
+            return {'curve': {'type': 'line', 'start': {'x': a[0], 'y': a[1]},
+                              'end': {'x': b[0], 'y': b[1]}}}
+        outer = [line(a, b) for a, b in [((0, -0.1), (4, -0.1)), ((4, -0.1), (4, 0.1)),
+                                         ((4, 0.1), (0, 0.1)), ((0, 0.1), (0, -0.1))]]
+        items = [track((0, -1), (0, 1), 'A'), copper_poly('', 0, 4)]
+        for holes, word in (([], 'noted'), ([outer], 'wrong')):
+            board = dict(self.BOARD, copper_regions={'r': {
+                'layer': 'layer-0', 'regions': [{'outer': outer, 'holes': holes}]}})
+            with mock.patch.object(ShortTests, 'BOARD', board):
+                cell = self.shorts(*items, copper=[source_track((0, -1), (0, 1), 'A')])
+            self.assertEqual(cell['result'], word, holes)
+
+    def test_a_fill_of_a_net_among_the_drawn_areas_is_no_proof(self):
+        def line(a, b):
+            return {'curve': {'type': 'line', 'start': {'x': a[0], 'y': a[1]},
+                              'end': {'x': b[0], 'y': b[1]}}}
+        outer = [line(a, b) for a, b in [((0, -0.1), (4, -0.1)), ((4, -0.1), (4, 0.1)),
+                                         ((4, 0.1), (0, 0.1)), ((0, 0.1), (0, -0.1))]]
+        board = dict(self.BOARD, nets={'n': {'net_name': 'B'}}, copper_regions={'r': {
+            'layer': 'layer-0', 'net': {'state': 'net', 'id': 'n'},
+            'regions': [{'outer': outer, 'holes': []}]}})
+        with mock.patch.object(ShortTests, 'BOARD', board):
+            cell = self.shorts(track((0, -1), (0, 1), 'A'), copper_poly('B', 0, 4),
+                               copper=[source_track((0, -1), (0, 1), 'A')])
+        self.assertEqual(cell['result'], 'wrong')
+
+    def test_kicad_reports_count_when_the_distance_is_nothing(self):
+        def report(kind, actual):
+            item = {'description': 'Text [B] on F.Cu', 'uuid': 'x', 'pos': {'x': 1, 'y': -2}}
+            own = {'description': 'Track [B] on F.Cu', 'uuid': 'one', 'pos': {'x': 0, 'y': 0}}
+            return {'violations': [{'type': kind, 'items': [own, item],
+                                    'description': f'Violation (actual {actual} mm)'}]}
+        items = ['(segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu") (net "A") '
+                 '(uuid "one"))']
+        cell = self.shorts(*items, reports={'as saved': report('shorting_items', '0.0000')})
+        self.assertEqual(cell['wrong'], ['A and B on F.Cu at (0, 0), only as saved, only KiCad reports it'])
+        for kind, actual in (('clearance', '0.0206'), ('silk_overlap', '0.0000')):
+            cell = self.shorts(*items, reports={'as saved': report(kind, actual)})
+            self.assertEqual(cell['result'], 'right', kind)
+
+    def test_every_item_gets_a_name_of_its_own(self):
+        text = ('(kicad_pcb (gr_line (start 0 0) (end 1 0) (layer "F.Cu")) '
+                '(footprint "a(b" (pad "1" smd rect)) (segment (uuid "kept")) '
+                '(zone (polygon (pts (arc (start 0 0))))))')
+        named = check.with_uuids(text)
+        self.assertEqual(named.count('(uuid "00000000-'), 3)
+        self.assertIn('(segment (uuid "kept"))', named)
+        self.assertIn('(arc (start 0 0))', named)
+
+
 # Stands in for kicad-cli: it refuses the board whose name says so and prints the samples.
 FAKE = '''#!{python}
 import json, pathlib, sys
@@ -1874,7 +2046,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good |' + ' right |' * 16 + ' 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 17 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):

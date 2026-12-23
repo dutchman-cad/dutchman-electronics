@@ -58,6 +58,7 @@ That the command's printed report has every note of the document and of the writ
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
 | parts | The saved copy, and the files beside the board | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files. For each 3D model of the source part, [a `model` line and its STEP file](#3d-models), or a note that says why not |
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
+| shorts | `pcb drc --format json`, on the file as written and after KiCad filled its zones, and the files themselves | [No two nets may touch](#shorts) that do not touch in the source |
 | notes | Nothing | Number of notes from reading and from writing |
 
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
@@ -130,6 +131,53 @@ that it cannot tell, the cell is `noted`.
 A net with more or fewer open connections than in the source is `wrong`, and no loss note explains
 that. A net that is open in the source stays open. KiCad is stricter than 0.001 mm: it joins copper
 only where the pieces [meet or overlap](kicad-writer.md#copper-that-kicad-joins).
+
+## Shorts
+
+Our output must never have a short that the source board does not have. A short is copper of two
+nets that touches, or two nets that copper without a net joins. Copper without a net on the copper
+of one net is listed too, because KiCad reports it as `shorting_items`. Each entry names both
+sides, the layer, and a place. It says `only as saved` or `only after a refill` when the other state
+does not have it.
+
+### What KiCad 10.0.9 reports
+
+We measured this on small boards written by hand:
+
+| What touches | What `pcb drc` says |
+|---|---|
+| A track, via, pad, or filled shape on another net's track, via, pad, or filled shape | `shorting_items`, or `tracks_crossing` for two tracks. Some cases are only `clearance` or `hole_clearance` with `actual 0.0000 mm` |
+| A zone fill on a track, via, pad, or filled shape | `clearance` with `actual 0.0000 mm` |
+| Two zone fills that overlap | Nothing that says so: a `clearance` with an actual distance that is not zero, or no violation at all |
+| Two filled shapes without a net on each other | Nothing |
+| A track or via on a pad or track of another net, with no other copper of its own net | Nothing. KiCad gives the track or via the other net when it loads the board |
+| A via centered in a pad of another net | `clearance` with an actual distance that equals no real gap |
+| Two pads of one footprint with one number, on different nets or one on none, close to each other | `shorting_items`, even where their copper is apart |
+
+Its report is also not the same on each run. Runs on one unchanged board listed quite different
+numbers of `shorting_items`, with and without `--all-track-errors`, and few pairs of items were in
+every run: KiCad names one item against changing partners. Runs held to one processor core
+differed as well. The pairs of nets differed too, though much less. KiCad also stops its list at a
+few hundred violations of one kind.
+
+### How we judge
+
+So the verdict comes from the file we wrote, not from KiCad's list. We take every track, via, pad,
+plated hole wall, filled shape, line, and zone fill of the file, with the net the file gives it, and
+find all pairs that are at most 0.001 mm apart on a layer. We do this with the zone fills as saved
+and with those that KiCad filled again. KiCad's two reports are a second witness: a pair it reports
+(`shorting_items`, `tracks_crossing`, or a `clearance` or `hole_clearance` of nothing) that we did
+not find is added, says `only KiCad reports it`, and is `wrong`.
+
+The cell is `noted` for an entry only where the source board itself has copper of both sides at
+every place where the two touch. We prove that by geometry from `NAME.source.json`: its tracks,
+vias, pads, plated holes, and copper drawings, and the drawn copper regions of the document that
+have no net and no hole. Fills do not count: neither file says which fills the source saved and
+which we worked out. A document written by hand has no `NAME.source.json`, and is its own source.
+No note of the writer explains a short. Everything else is `wrong`.
+
+This check does not look at copper texts itself; only KiCad's report covers them. A short that our
+reader puts into `NAME.source.json` reads as the source's own.
 
 ## Tracks and vias
 
@@ -355,6 +403,7 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 
 ## What this does not check
 
+- [Shorts](#shorts) of copper texts beyond what KiCad reports.
 - The thermal and connection settings of pads, the hatch and island removal of zones, and whether
   anything is locked.
 - The texts, drawings, and rule areas that the document has in a footprint, paste drawings on other
