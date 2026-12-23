@@ -1344,6 +1344,14 @@ fn build(
                         },
                     );
                     doc.notes.push(letters::drawn_note(i, t, tolerance));
+                    if t.component.is_some() {
+                        dropped(
+                            &mut doc,
+                            &path_of(i),
+                            "This copper text was part of a footprint. Its letters are copper of \
+                             the board now, so moving the part does not move them.",
+                        );
+                    }
                     limits.check(1, &doc)?;
                     continue;
                 }

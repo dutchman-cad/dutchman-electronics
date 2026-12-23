@@ -2623,10 +2623,18 @@ impl Reader {
                 },
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
+                    let before = (self.copper.len(), self.mask_openings.len());
                     if kind == "text_box" {
                         self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
                         self.graphic_item(kind, item, &frame, owner, false);
+                    }
+                    // Copper and mask shapes of the board have no part of their own.
+                    if !self.step && (self.copper.len(), self.mask_openings.len()) != before {
+                        self.tally.add(
+                            Severity::Dropped,
+                            "footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them",
+                        );
                     }
                 }
                 // KiCad writes a footprint's zones, outline and fill, in board coordinates, as it
