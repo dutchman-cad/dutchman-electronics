@@ -2328,7 +2328,8 @@ impl Reader {
         }
         let net = self.stated_net(n, true);
         let mut filled = 0usize;
-        // The layers that have a saved fill, whether we read it or not.
+        // The layers of the board that have a saved fill, whether we read it or not. Only those: a
+        // file may name any number of others.
         let mut with_fill: BTreeSet<&str> = BTreeSet::new();
         let first = self.copper.len();
         for fp in n.children("filled_polygon") {
@@ -2341,7 +2342,6 @@ impl Reader {
                     .add(Severity::Dropped, "zone fill(s) without a layer");
                 continue;
             };
-            with_fill.insert(layer_name);
             let Some(layer) = self.layer_index(layer_name) else {
                 self.tally.add(
                     Severity::Dropped,
@@ -2349,6 +2349,7 @@ impl Reader {
                 );
                 continue;
             };
+            with_fill.insert(layer_name);
             // A fill on the mask or the silkscreen is a drawn area of that layer: on the mask it
             // is an opening, which lays copper bare.
             let (kind, side) = match self.layers.get(layer) {
