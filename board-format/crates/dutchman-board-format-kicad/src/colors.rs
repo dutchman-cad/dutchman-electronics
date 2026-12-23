@@ -1,8 +1,9 @@
 //! The colors of the solder mask and silkscreen, as words in the physical stack.
 //!
 //! A word is written when KiCad reads it as the color that the document states, so a word from
-//! another program never changes the board's look without a note. The colors of the words are
-//! those that we observed from KiCad 10, in `docs/kicad-colors.md`.
+//! another program never changes the board's look without a note. A color that no word gives is
+//! written by its numbers, as `#RRGGBBAA`. The colors of the words are those that we observed
+//! from KiCad 10, in `docs/kicad-colors.md`.
 use super::{annotations, quoted};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::{Board, Color, LayerKind, Side};
@@ -94,15 +95,37 @@ fn shown(word: &str, mask: bool) -> [f64; 4] {
     ]
 }
 
-/// The word to write for a color, when it has one that KiCad reads as that color.
-fn word(color: &Color, mask: bool) -> Option<&str> {
-    let word = color.source.as_deref().filter(|w| !w.is_empty())?;
-    let same = color.rgba.is_none_or(|rgba| {
+/// KiCad's own name for a word that differs from it only in case.
+fn name(word: &str) -> &str {
+    ["Green", "Red", "Blue", "Black", "White", "Purple", "Yellow"]
+        .into_iter()
+        .find(|n| n.eq_ignore_ascii_case(word))
+        .unwrap_or(word)
+}
+
+/// What to write for a color: its word when that says the same color (or the document states no
+/// numbers), and else its numbers as `#RRGGBBAA`. The second value is a word that was replaced.
+fn word(color: &Color, mask: bool) -> Option<(String, Option<&str>)> {
+    let stated = color.source.as_deref().filter(|w| !w.is_empty());
+    let Some(rgba) = color.rgba else {
+        return stated.map(|w| (name(w).to_string(), None));
+    };
+    let same = stated.filter(|w| {
         rgba.iter()
-            .zip(shown(word, mask))
+            .zip(shown(w, mask))
             .all(|(a, b)| (a - b).abs() <= SAME_CHANNEL)
     });
-    same.then_some(word)
+    if let Some(word) = same {
+        return Some((word.to_string(), None));
+    }
+    let [r, g, b, a] = rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let custom = format!("#{r:02X}{g:02X}{b:02X}{a:02X}");
+    // A `#` word with these numbers is the same color in another spelling.
+    let lost = stated.filter(|w| {
+        !(w.eq_ignore_ascii_case(&custom)
+            || a == u8::MAX && custom.get(..7).is_some_and(|c| w.eq_ignore_ascii_case(c)))
+    });
+    Some((custom, lost))
 }
 
 /// The material of a silkscreen: the `material` attribute of its layer.
@@ -215,15 +238,19 @@ pub(super) fn write(board: &Board, output: &mut String, notes: &mut Vec<Note>, p
                 Side::None => ("none", None),
             };
             let field = format!("{field}/{place}");
-            let Some(word) = word(color, suffix == "Mask") else {
-                lost(
-                    field,
-                    "KiCad names this color by a word, and it has no word for this one, so the \
-                     color is left out",
-                );
+            let Some((word, replaced)) = word(color, suffix == "Mask") else {
                 continue;
             };
-            let token = format!("(color {})", quoted(word));
+            if let Some(replaced) = replaced {
+                lost(
+                    format!("{field}/source"),
+                    &format!(
+                        "KiCad reads its color names its own way, so the new file has this \
+                         color's numbers and not its name {replaced:?}"
+                    ),
+                );
+            }
+            let token = format!("(color {})", quoted(&word));
             let written = prefix.is_some_and(|p| insert(output, &format!("{p}.{suffix}"), &token));
             if !written {
                 lost(

@@ -281,11 +281,15 @@ A stratum's `dielectric_type` of `core` or `prepreg` is written as the `type` of
 The sublayers of one dielectric share one type, that of the first; any other type has a note.
 
 The solder mask and silkscreen colors of `appearance` are written as `color` on `F.Mask`,
-`B.Mask`, `F.SilkS`, and `B.SilkS`, with each color's `source` as the word. A word is written
-only when KiCad reads it as the color that the document states, or the document states no
-`rgba` (colors as in [KiCad colors](../kicad-colors.md)). Every other color has a note, as do
-the colors of the surface finish and the board edge, and a color whose layer has no line in the
-stack. A silkscreen that has a color and nothing drawn on it is listed in the layer table, so
+`B.Mask`, `F.SilkS`, and `B.SilkS`. The color's `source` is the word when KiCad reads it as the
+color that the document states (colors as in [KiCad colors](../kicad-colors.md)), or when the
+document states no `rgba`; a KiCad color name is then spelled as KiCad spells it. Every other
+color is written by its numbers, as `#RRGGBBAA`, and a `source` that this replaces has a note.
+KiCad's published format page says only that the `color` is a string. KiCad 10.0.9, run as a
+program, loaded and saved `#RRGGBB` and `#RRGGBBAA` words unchanged, and the Gerber job file that
+it exported gave each as its own red, green, and blue numbers. Its STEP export draws such a color
+lighter than its numbers. The colors of the surface finish and the board edge have a note, as
+does a color whose layer has no line in the stack. A silkscreen that has a color and nothing drawn on it is listed in the layer table, so
 that its line can be in the stack.
 
 A silkscreen has no sheet in the document, so its `material`, `epsilon_r`, `loss_tangent`, and
