@@ -317,6 +317,17 @@ fn layers(
                 );
             }
         }
+        // A copper layer's own name is in the layer table, after its kind.
+        let mut value = value;
+        let own_name = layer.kind == LayerKind::Copper
+            && layer.attributes.get("shown_name").is_some_and(|own| {
+                output.contains(&format!("\"{kicad}\" signal {})", quoted(own)))
+            });
+        if own_name {
+            if let Some(stated) = value.get_mut("attributes").and_then(Value::as_object_mut) {
+                stated.remove("shown_name");
+            }
+        }
         rest(
             Ok(value),
             &[

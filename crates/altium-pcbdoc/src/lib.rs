@@ -612,6 +612,8 @@ impl Altium {
                 pad_paste,
                 pours: pours.pours,
                 pour_notes: pours.notes,
+                shown_names: Default::default(),
+                outline_width: None,
                 ..Board::default()
             },
             notes,

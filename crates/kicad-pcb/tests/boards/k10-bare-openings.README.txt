@@ -1,0 +1,25 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the KiCad 9 header 20241229 and plotted it with KiCad 10.0.9, run as a
+program: Gerber files, the IPC-D-356 netlist, and the design rule check, which reports nothing.
+
+Numbers written by us (mm, file coordinates, Y down): the board's pad_to_mask_clearance is 0.07,
+its pad_to_paste_clearance -0.05, and its paste ratio -0.1. F.Cu shows the name "Top side". The
+outline is one rectangle from (0, 0) to (40, 40) with a line 0.4 wide.
+
+Footprint P1 at (10, 10) has five surface pads with no copper layer: a rectangle 2 by 1 on F.Paste
+at (0, 0); a circle 1 across on F.Paste at (4, 0); a rectangle 2 by 1 turned 30 degrees on F.Paste
+at (8, 0), with its own paste margin of 0.1; a rectangle 2 by 1 on F.Mask and F.Paste at (12, 0),
+with its own mask margin of 0.2; and a rectangle 2 by 1 on B.Mask and B.Paste at (16, 0).
+
+Footprint J1 at (20, 30) has pad A: a surface rectangle 0.6 by 1.25 on F.Cu and F.Mask, turned 90
+degrees, at (0, 0), with (drill (offset 0 -0.2)) and no hole.
+
+What KiCad plots:
+
+- Every opening of the five pads with no copper is the pad's own size, on paste and on mask: no
+  margin and no ratio, from the pad or from the board.
+- Pad A's copper is 1.25 by 0.6 with its middle at (19.8, 30).
+- The netlist has pad A at (20, 30), the pad's own position, not the middle of its copper.
+- The copper Gerber file of F.Cu ends in "-Top side.gbr".
+- The Edge.Cuts plot draws the outline with a round aperture 0.4 across.

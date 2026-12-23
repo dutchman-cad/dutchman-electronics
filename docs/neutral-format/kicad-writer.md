@@ -22,7 +22,10 @@ stackup is added only when every stratum has a known thickness and the strata ar
 order [our boards show](#order-of-the-physical-stack). We preserve dielectric and outer solder
 mask thicknesses, and the [material values](#what-each-sheet-says) of those sheets.
 Copper table entries use canonical names and signal declarations; a plane, a mixed layer, or a
-negative one gets a note. A dielectric says whether it is a core or a prepreg when the document
+negative one gets a note. A copper layer's `shown_name` attribute, which our KiCad reader sets
+from the user name of the layer table, follows `signal`, so KiCad names its Gerber file as
+before (`k10-bare-openings`). The outline is written with the line width of the outline layer's
+`outline_width` attribute, which the same reader sets, and 0.1 mm without one. A dielectric says whether it is a core or a prepreg when the document
 does (see [the words of the stack](#the-words-of-the-stack)). Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
@@ -145,8 +148,8 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `material`, `epsilon_r`, `loss_tangent`, and `copper_finish` | The CC0 board `stackup-4layer-0p8-resaved`; see [what each sheet says](#what-each-sheet-says) |
 
 We follow the forms in `k10-outline-shapes.kicad_pcb` and its README, plus the
-reader's published-document-based token handling. Edge stroke width 0.1 is a
-rendering choice, not a substrate dimension. Footprint forms follow the CC0 `k10-one-resistor`, `k10-one-bottom-resistor`,
+reader's published-document-based token handling. The edge line's width is not
+a substrate dimension; it is the width of the source's outline drawings when known, else 0.1. Footprint forms follow the CC0 `k10-one-resistor`, `k10-one-bottom-resistor`,
 `k10-pad-shapes`, and `k10-oval-drills` boards and their recorded dimensions.
 Tests use the CC0 neutral examples, parse the output as S-expressions, compare
 known line coordinates and arc radii, and require identical bytes across runs.
@@ -559,7 +562,9 @@ it is, and the check calls the net `wrong`.
 
 A custom pad needs an anchor, which is copper too. Ours is a round one inside the shape, so it
 adds nothing: at the hole or pad center when the copper is wide enough there, else at a wider
-place. A pad without a hole then sits at that place, or at its offset copper. Whenever the
+place. A custom pad without a hole then sits at that place. A pad without a hole whose shape is
+a plain one off the pad center keeps its position, with `(drill (offset x y))` and no hole, as on
+`k10-bare-openings`: its netlist has the pad at that position. Whenever the
 KiCad pad position is not the neutral pad center, a `target.intent_flattened` note at
 `position` says so. The copper and the hole do not move.
 

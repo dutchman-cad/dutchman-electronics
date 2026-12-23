@@ -1403,6 +1403,14 @@ pub struct Board {
     /// these, so they are not among the notes of the read. They are not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub pour_notes: Vec<Note>,
+    /// The names the source shows for layers, by the layer's own name, when they differ: KiCad's
+    /// user names of copper layers. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub shown_names: std::collections::BTreeMap<String, String>,
+    /// The width of the line the source draws the outline with, in mm, when the reader knows it.
+    /// It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub outline_width: Option<f64>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real
