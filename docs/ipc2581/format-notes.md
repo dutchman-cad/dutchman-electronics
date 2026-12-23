@@ -229,3 +229,22 @@ declaration or per-via protection attributes in this export.
 The fixture README's statement that the XML carries no protection disagrees
 with these layer features. We preserve the README unchanged and base this
 mapping on the actual XML and its known via list. We consulted no standard or XSD.
+
+## Real-size boards: `k10-fab-cases`
+
+Read from `crates/ipc2581/tests/cases/k10-fab-cases.xml` against its source board; openly licensed
+boards agree for the first three.
+
+- A routed slot is a `SlotCavity` (`platingStatus` `PLATED` or `NONPLATED`) on a `ROUT` layer,
+  with `Location`, `Xform rotation` and `Oval width height`. Width is the length along x, the
+  rotation counter-clockwise, on the board. It has no `Hole`. An unplated slot has no copper pad.
+- A filled dictionary shape is two contours: the plain polygon and a second one marked
+  `fillProperty="HOLLOW"`, with a `LineDesc` when stroked. We take the plain one as the area and
+  the hollow one, when it has a width, as the stroke.
+- Text in an outline font is `UserSpecial`, `Outline`, `Polygon`, with a `LineDescRef` of width 0:
+  each polygon is a filled letter. A zero `lineWidth` also appears inside dictionary entries, and
+  means no stroke.
+- A `Contour` in a `SOLDERMASK` layer (a zone there, on an openly licensed board) is a drawing on
+  that layer, not copper.
+- On openly licensed boards, via pads have no `PinRef` (they belong to no part), and the outline
+  layer can hold a `Line` whose ends are equal.
