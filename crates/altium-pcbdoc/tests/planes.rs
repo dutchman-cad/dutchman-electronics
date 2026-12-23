@@ -229,6 +229,25 @@ fn a_four_layer_board_without_planes_has_none() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Both plane layers of each board have a region on a net, so neither is named as netless, even
+/// with the right half of `four-layer-planes`' Layer 2 on no net.
+#[test]
+fn planes_with_a_net_are_not_named_as_netless() -> Result<(), Box<dyn std::error::Error>> {
+    for name in [
+        "four-layer-planes.PcbDoc",
+        "plane-polygon-connect.PcbDoc",
+        "all-features.PcbDoc",
+    ] {
+        let out = read(name)?;
+        assert!(
+            !out.notes.iter().any(|n| n.message.contains("name no net")),
+            "{name}: {:?}",
+            out.notes
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn split_planes_keep_named_and_absent_nets() -> Result<(), Box<dyn std::error::Error>> {
     let out = read("four-layer-planes.PcbDoc")?;

@@ -15,7 +15,8 @@
 //!   `/Board6/Data` also has a `PLANEnNETNAME`, which is not the net of a region: it is VCC for
 //!   Layer 2, whose right part README.txt leaves without a net, and that part has no `NET`. On
 //!   `all-features` before its step 14 it named GND and +3V3, no region had a `NET`, and Altium
-//!   showed both planes on no net and cleared every hole. So we do not read it as a net.
+//!   showed both planes on no net and cleared every hole. So we do not read it as a net. A plane
+//!   none of whose regions has a `NET` key is named in a Warning note, since nothing joins it.
 //! - Altium stores no clearance or relief shapes. It cuts them from two design rules in
 //!   `/Rules6/Data` (records of a `u16` kind, a `u32` length and text, like those of
 //!   `/Nets6/Data` after the kind): `RULEKIND=PlaneClearance` with `CLEARANCE`, and
@@ -570,6 +571,8 @@ fn read_within(
         ));
     };
     let mut splits = Vec::new();
+    // Each plane layer with a region, and whether any region of it has a `NET` key.
+    let mut stated = BTreeMap::<usize, bool>::new();
     for record in text_records(data, "/Polygons6/Data")? {
         if record.get("POLYGONTYPE").map(str::trim) != Some("Split Plane") {
             planes.others += 1;
@@ -587,6 +590,7 @@ fn read_within(
             *no_layer.entry(named).or_default() += 1;
             continue;
         };
+        *stated.entry(layer).or_default() |= record.get("NET").is_some();
         let Ok(contour) = vertex_contour(&record, "a split-plane region", notes) else {
             unreadable += 1;
             continue;
@@ -713,6 +717,24 @@ fn read_within(
                 "{} pad(s) with a slot or square hole join a plane of their own net by a round \
                  thermal relief about the slot's length or the square's diagonal: {named}",
                 rounded.len()
+            ),
+        });
+    }
+    let netless: Vec<String> = stated
+        .iter()
+        .filter(|&(_, &stated)| !stated)
+        .filter_map(|(&layer, _)| layers.layers.get(layer))
+        .map(|layer| layer.name.clone())
+        .collect();
+    if !netless.is_empty() {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{} internal plane(s) name no net in the file: {}. Their split-plane regions are \
+                 read without a net, and vias and pads are cleared from them, not joined; to \
+                 join them, set each plane's net in Altium and save the board",
+                netless.len(),
+                board_model::english_list(&netless, board_model::Conjunction::And)
             ),
         });
     }
@@ -1140,9 +1162,8 @@ fn distance(points: &[Point], p: Point) -> f64 {
 mod tests {
     use super::*;
 
-    /// The holes cut in a plane Layer 1 over (0, 0) to (50, 30) of the net `net` (no net:
-    /// `None`) by `drills`, with Altium's default rules, and the notes on slot or square holes.
-    fn plane_with(net: Option<&str>, drills: &[Drill]) -> (Vec<Contour>, Vec<Note>) {
+    /// A stack with the one plane Layer 1, and the net GND.
+    fn one_plane() -> CopperLayers {
         let board = Properties::parse(
             b"|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
               |V9_STACK_LAYER1_NAME=Layer 1|V9_STACK_LAYER1_COPTHICK=1.4mil\
@@ -1154,6 +1175,12 @@ mod tests {
         );
         let mut layers = CopperLayers::new(&board);
         layers.nets = vec!["GND".into()];
+        layers
+    }
+
+    /// A `/Polygons6/Data` record of a region over (0, 0) to (50, 30) of Layer 1, on GND when
+    /// `net` is given.
+    fn region_record(net: Option<&str>) -> Vec<u8> {
         let mut text = "|POLYGONTYPE=Split Plane|LAYER=PLANE1\
                     |KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1968.5mil|VY1=0mil\
                     |KIND2=0|VX2=1968.5mil|VY2=1181.1mil|KIND3=0|VX3=0mil|VY3=1181.1mil\
@@ -1164,6 +1191,13 @@ mod tests {
         }
         let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
         data.extend_from_slice(text.as_bytes());
+        data
+    }
+
+    /// The holes cut in a plane Layer 1 over (0, 0) to (50, 30) of the net `net` (no net:
+    /// `None`) by `drills`, with Altium's default rules, and the notes on slot or square holes.
+    fn plane_with(net: Option<&str>, drills: &[Drill]) -> (Vec<Contour>, Vec<Note>) {
+        let (layers, data) = (one_plane(), region_record(net));
         let mut notes = Vec::new();
         let rules = rules(None, &mut notes).unwrap();
         let planes = read(&data, &layers, &[], drills, &[], &rules, &mut notes).unwrap();
@@ -1185,6 +1219,46 @@ mod tests {
 
     fn close(a: Point, b: Point) -> bool {
         (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9
+    }
+
+    /// A plane whose regions have no `NET` key is named in one Warning, and a GND via is cleared
+    /// from it, not joined: 0.3 across plus twice 0.508. With one region on a net, no Warning.
+    #[test]
+    fn a_plane_that_names_no_net_is_named_in_a_warning() {
+        let via = Drill {
+            at: p(20.0, 15.0),
+            hole: Hole::Round { diameter: 0.3 },
+            net: Some("GND".into()),
+            of: DrillOf::Via,
+        };
+        let read_nets = |nets: &[Option<&str>]| {
+            let data: Vec<u8> = nets.iter().flat_map(|&net| region_record(net)).collect();
+            let mut notes = Vec::new();
+            let rules = rules(None, &mut notes).unwrap();
+            let drills = std::slice::from_ref(&via);
+            let planes = read(&data, &one_plane(), &[], drills, &[], &rules, &mut notes).unwrap();
+            notes.retain(|n| n.message.contains("name no net"));
+            (planes.copper, notes)
+        };
+        let (copper, notes) = read_nets(&[None]);
+        let [CopperItem::Region { net, holes, .. }] = copper.as_slice() else {
+            panic!("{copper:?}");
+        };
+        assert_eq!(net, &None);
+        assert_eq!(holes, &[circle(p(20.0, 15.0), 0.15 + DEFAULT_CLEARANCE)]);
+        let [note] = notes.as_slice() else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(note.severity, Severity::Warning);
+        assert_eq!(
+            note.message,
+            "1 internal plane(s) name no net in the file: Layer 1. Their split-plane regions are \
+             read without a net, and vias and pads are cleared from them, not joined; to join \
+             them, set each plane's net in Altium and save the board"
+        );
+        for nets in [&[Some("GND")][..], &[Some("GND"), None]] {
+            assert!(read_nets(nets).1.is_empty(), "{nets:?}");
+        }
     }
 
     #[test]
