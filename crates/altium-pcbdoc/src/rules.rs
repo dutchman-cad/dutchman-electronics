@@ -33,7 +33,7 @@
 //! or [`DesignRule::board_wide`] says that it was not read. We add no note here: the rules are
 //! handed over whole, and whoever converts them says what the target cannot hold.
 
-use board_model::{DesignRule, LeastClearance, Note, RuleConstraint, RuleTarget, Severity};
+use board_model::{DesignRule, LeastClearance, RuleConstraint, RuleTarget};
 use std::collections::BTreeSet;
 
 use crate::board::Properties;
