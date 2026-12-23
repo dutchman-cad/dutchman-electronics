@@ -239,7 +239,11 @@ must end in `F`. A value over 32 bytes is not read as a quantity. Every other pa
 The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so a
 library name from another program does not go there. A note at `footprint/name` also covers a name
 over 256 bytes, a board without an outline, and a turned part on the bottom: our board shows only
-an unturned one.
+an unturned one. That note says that the name is not written, and why.
+
+`metadata.kicad_footprint` of `pcb_component.ts` (line 89,
+`kicad_footprint: kicadFootprintMetadata.optional(),`) has a type from a file that we do not hold,
+so we do not know its fields and do not write it.
 
 A part's height has no place: `width` and `height` of `pcb_component.ts` (lines 56 and 57) are
 lengths in the plane of the board, and the neutral component states no height.

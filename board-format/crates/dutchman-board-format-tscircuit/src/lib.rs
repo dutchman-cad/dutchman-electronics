@@ -1114,7 +1114,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter().filter(|f| !named || *f != "/footprint/name") {
-                    loss(&mut notes, &format!("{source}{field}"));
+                    let path = format!("{source}{field}");
+                    if field == "/footprint/name" {
+                        notes.push(parts::name_left_out(&path));
+                    } else {
+                        loss(&mut notes, &path);
+                    }
                 }
             }
             // At height 0 the part sits on the board, where every part of the target does.

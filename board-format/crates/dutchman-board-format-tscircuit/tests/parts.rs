@@ -18,6 +18,8 @@ const NAME: &str = "/boards/b/components/c/footprint/name";
 struct Written {
     elements: Vec<Value>,
     lost: Vec<String>,
+    /// Each lost path with the words of its note.
+    said: Vec<(String, String)>,
 }
 
 impl Written {
@@ -48,13 +50,19 @@ fn written(kind: Option<&str>, value: &str, name: &str, change: impl Fn(&mut Val
     change(part);
     let document = serde_json::from_value(document).unwrap();
     let encoded = encode(&document, &Budget::default(), false).unwrap();
+    let said: Vec<(String, String)> = encoded
+        .notes
+        .into_iter()
+        .flat_map(|note| {
+            let message = note.message;
+            let paths = note.field_paths.into_iter();
+            paths.map(move |path| (path, message.clone()))
+        })
+        .collect();
     Written {
         elements: serde_json::from_slice(&encoded.bytes).unwrap(),
-        lost: encoded
-            .notes
-            .into_iter()
-            .flat_map(|note| note.field_paths)
-            .collect(),
+        lost: said.iter().map(|(path, _)| path.clone()).collect(),
+        said,
     }
 }
 
@@ -128,6 +136,24 @@ fn a_designator_or_a_value_alone_states_no_kind_and_no_tscircuit_name() {
     assert!(out.part().get("manufacturer_part_number").is_none());
     assert!(out.all("cad_component").is_empty());
     assert!(!out.lost(VALUE) && out.lost(NAME));
+}
+
+#[test]
+fn the_note_at_a_library_footprint_name_says_why_it_is_left_out() {
+    let out = written(None, "10k", "RESC1005X40N", |_| {});
+    let at_name: Vec<&str> = out
+        .said
+        .iter()
+        .filter(|(path, _)| path == NAME)
+        .map(|(_, message)| message.as_str())
+        .collect();
+    let [message] = at_name[..] else {
+        panic!("one note: {at_name:?}");
+    };
+    assert!(message.starts_with("The footprint name is not written"));
+    assert!(message.contains("footprinter_string"));
+    // The name itself is nowhere in the file.
+    assert!(!json!(out.elements).to_string().contains("RESC1005X40N"));
 }
 
 #[test]

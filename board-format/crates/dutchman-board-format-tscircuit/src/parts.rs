@@ -1,6 +1,7 @@
 //! What a part is: its kind, its value, its manufacturer part number, and its footprint name,
 //! where a field of the vendored `source_component` or `cad_component` definitions means the
 //! same.
+use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::{Component, Footprint};
 use serde_json::{json, Map, Value};
 
@@ -125,6 +126,14 @@ fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     fields.insert(quantity.field.into(), json!(n));
     fields.insert(quantity.display.into(), json!(text));
     true
+}
+
+/// The note for a footprint name that no `cad_component` holds.
+pub(super) fn name_left_out(path: &str) -> Note {
+    let message = "The footprint name is not written: we write one only in footprinter_string, \
+                   from which tscircuit generates a body, so it takes only the name of a part \
+                   that states its tscircuit kind and that we can place";
+    Note::new("target.feature_dropped", Stage::Encode, message).with_path(path)
 }
 
 /// The `cad_component` that names the part's footprint in `footprinter_string`. tscircuit
