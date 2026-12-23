@@ -73,7 +73,7 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \
-            crates/kicad-pcb crates/eagle-brd \
+            crates/kicad-pcb crates/eagle-brd crates/dutchman-electronics \
             scripts/kicad_acceptance.py scripts/tests/test_kicad_acceptance.py \
             scripts/circuit_json_acceptance.py scripts/circuit-json-known.json \
             scripts/tests/test_circuit_json_acceptance.py \
@@ -88,7 +88,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/tests -p test_kicad_acceptance.py
           python3 -m unittest discover -s scripts/tests -p test_circuit_json_acceptance.py
-          cargo build --locked -p board-neutral --example board_to_targets
+          cargo build --locked -p dutchman-electronics --example board_to_targets
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/written/converted"
           find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' -print0 | sort -z |

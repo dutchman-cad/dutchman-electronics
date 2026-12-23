@@ -63,8 +63,8 @@ options:
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
 
-/// How many kinds of loss, and how many names of each, the summary lists.
-const MOST_KINDS: usize = 12;
+/// How many names of each kind of loss the summary lists. It lists every kind, and every note
+/// that names no object.
 const MOST_NAMES: usize = 3;
 /// The longest name, and the longest error from a check, that is printed, in characters.
 const MOST_NAME: usize = 80;
@@ -198,12 +198,32 @@ pub struct Outcome {
 
 /// Converts a board and writes the files.
 pub fn run(request: &Request) -> Outcome {
+    run_seen(request, &mut |_| {})
+}
+
+/// What a conversion holds once the writer is done, before any file is written.
+pub struct Seen<'a> {
+    /// The board as the reader gave it, with what its project adds.
+    pub source: &'a board_model::ReadOutcome,
+    /// The neutral document as the writer got it.
+    pub document: &'a Document,
+    /// Every note: the document's own first, then the writer's.
+    pub notes: &'a [Note],
+}
+
+/// [`run`], and shows the caller what the writer got and noted. The scripts that check what we
+/// write take their boards from the command through this.
+pub fn run_seen(request: &Request, see: &mut dyn FnMut(Seen<'_>)) -> Outcome {
     let mut losses = String::new();
-    let written = convert(request, &mut losses);
+    let written = convert(request, &mut losses, see);
     Outcome { losses, written }
 }
 
-fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, String> {
+fn convert(
+    request: &Request,
+    losses: &mut String,
+    see: &mut dyn FnMut(Seen<'_>),
+) -> Result<Vec<PathBuf>, String> {
     let beside = notes_path(&request.out);
     let project = (request.target == Target::Kicad).then(|| project_path(&request.out));
     let mut wanted = vec![request.out.as_path()];
@@ -256,6 +276,11 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
         )
     })?;
     let notes = encoded.notes;
+    see(Seen {
+        source: &outcome,
+        document: &document,
+        notes: &notes,
+    });
     *losses = summary(&document, &notes, request);
     if request.strict && notes.iter().any(|n| n.severity != Severity::Info) {
         return Err(
@@ -372,7 +397,7 @@ fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
 /// The limits of the neutral document for one target. A neutral file must be readable again, so
 /// it holds only the 3D models that fit in the default limits. For a KiCad board the document
 /// between is never written, so it takes all the models that the writer can.
-fn limits(target: Target) -> Budget {
+pub fn limits(target: Target) -> Budget {
     let mut budget = Budget::default();
     if target == Target::Kicad {
         budget.max_string_bytes = 48 << 20;
@@ -664,6 +689,8 @@ struct Group {
     ids: BTreeSet<String>,
     /// Things counted by a note that names none of them.
     unnamed: u64,
+    /// What those notes say, each once.
+    said: Vec<String>,
     /// The first names, and every distinct one.
     first: Vec<String>,
     names: BTreeSet<String>,
@@ -682,6 +709,15 @@ impl Group {
         }
     }
 
+    /// A note that names no object: counted, and listed in its own words.
+    fn unnamed(&mut self, note: &Note) {
+        self.unnamed = self.unnamed.saturating_add(note.count);
+        let said = shortened(&note.message, MOST_ERROR);
+        if !self.said.contains(&said) {
+            self.said.push(said);
+        }
+    }
+
     fn count(&self) -> u64 {
         u64::try_from(self.ids.len())
             .unwrap_or(u64::MAX)
@@ -695,8 +731,17 @@ impl Group {
             names.push(format!("{more} more"));
         }
         let names = english_list(&names, Conjunction::And);
-        let colon = if names.is_empty() { "" } else { ": " };
-        format!("{:>6}  {kind}{colon}{names}", self.count())
+        let colon = match (names.is_empty(), self.said.is_empty()) {
+            (false, _) => ": ",
+            (true, false) => ":",
+            (true, true) => "",
+        };
+        let mut line = format!("{:>6}  {kind}{colon}{names}", self.count());
+        for said in &self.said {
+            line.push_str("\n            ");
+            line.push_str(said);
+        }
+        line
     }
 }
 
@@ -991,9 +1036,7 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
                 (Stage::Decode, false) => "read with a warning",
                 _ => "other",
             };
-            let group = groups.entry(kind.to_string()).or_default();
-            group.unnamed = group.unnamed.saturating_add(note.count);
-            group.name(shortened(&note.message, MOST_NAME));
+            groups.entry(kind.to_string()).or_default().unnamed(note);
             continue;
         }
         for path in &note.field_paths {
@@ -1014,6 +1057,10 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
                     .extend(found.things.iter().map(|(id, _)| id.clone()));
             }
             let group = groups.entry(format!("{}{how}", found.kind)).or_default();
+            // A path to a list with nothing in it: the note still says what it says.
+            if found.things.is_empty() {
+                group.unnamed(note);
+            }
             for (id, name) in found.things {
                 group.add(id, name);
             }
@@ -1025,29 +1072,35 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
         None => group.count() > 0,
     });
     let label = request.target.label();
+    let mut lines = Vec::new();
     if groups.is_empty() {
-        return format!("No losses to report for {label}.");
+        lines.push(format!("No losses to report for {label}."));
+    } else {
+        let total = groups
+            .values()
+            .fold(0u64, |sum, group| sum.saturating_add(group.count()));
+        let mut rows: Vec<_> = groups.iter().collect();
+        rows.sort_by(|a, b| b.1.count().cmp(&a.1.count()).then(a.0.cmp(b.0)));
+        let things = if total == 1 { "thing" } else { "things" };
+        lines.push(format!(
+            "{total} {things} did not carry over to {label}, or only in part:"
+        ));
+        lines.extend(rows.iter().map(|(kind, group)| group.line(kind)));
     }
-    let total = groups
-        .values()
-        .fold(0u64, |sum, group| sum.saturating_add(group.count()));
-    let mut rows: Vec<_> = groups.iter().collect();
-    rows.sort_by(|a, b| b.1.count().cmp(&a.1.count()).then(a.0.cmp(b.0)));
-    let things = if total == 1 { "thing" } else { "things" };
-    let mut lines = vec![format!(
-        "{total} {things} did not carry over to {label}, or only in part:"
-    )];
-    lines.extend(
-        rows.iter()
-            .take(MOST_KINDS)
-            .map(|(kind, group)| group.line(kind)),
-    );
-    match rows.len().saturating_sub(MOST_KINDS) {
-        0 => {}
-        1 => lines.push("        and 1 more kind".into()),
-        more => lines.push(format!("        and {more} more kinds")),
+    // What a note only tells is no loss, and is listed apart, each thing said once.
+    let mut told = BTreeSet::new();
+    let also: Vec<String> = notes
+        .iter()
+        .filter(|n| n.severity == Severity::Info)
+        .map(|n| shortened(&n.message, MOST_ERROR))
+        .filter(|said| told.insert(said.clone()))
+        .map(|said| format!("        {said}"))
+        .collect();
+    if !also.is_empty() {
+        lines.push("Also noted:".into());
+        lines.extend(also);
     }
-    if !request.notes {
+    if !request.notes && !groups.is_empty() {
         lines.push("Add --notes to write every note to a file.".into());
     }
     lines.join("\n")
@@ -1229,7 +1282,7 @@ mod tests {
             summary(&document, &notes, &request),
             "11 things did not carry over to KiCad, or only in part:\n     \
              5  zones\n     \
-             4  left out when reading the board: 4 dimensions\n     \
+             4  left out when reading the board:\n            4 dimensions\n     \
              1  layer details: Top [31m\n     \
              1  zone tie\n\
              Add --notes to write every note to a file."
@@ -1237,6 +1290,49 @@ mod tests {
         assert_eq!(
             summary(&document, &[], &request),
             "No losses to report for KiCad."
+        );
+    }
+
+    #[test]
+    fn every_note_is_in_the_report() {
+        let document = board_neutral::convert(&board_model::Board::default(), &[]).unwrap();
+        // More kinds of loss and more notes without an object than any list of names holds.
+        let mut notes: Vec<Note> = (0..20)
+            .map(|i| {
+                Note::new("target.feature_dropped", Stage::Encode, "x")
+                    .with_path(format!("/boards/board/part{i}"))
+            })
+            .collect();
+        for i in 0..5 {
+            let said = format!("left out {i}");
+            notes.push(Note::new("source.unsupported_dropped", Stage::Decode, said));
+        }
+        // A list with nothing in it, and a note that only tells.
+        notes.push(
+            Note::new("target.feature_dropped", Stage::Encode, "no via to tent")
+                .with_path("/boards/board/vias"),
+        );
+        let mut told = Note::new("legacy.unclassified", Stage::Decode, "2 fonts not used");
+        told.severity = Severity::Info;
+        notes.push(told);
+        let said = summary(
+            &document,
+            &notes,
+            &request(&["a", "--to", "kicad", "--out", "b"]),
+        );
+        for i in 0..20 {
+            assert!(said.contains(&format!("  part{i}\n")), "part{i}: {said}");
+        }
+        for i in 0..5 {
+            assert!(
+                said.contains(&format!("\n            left out {i}")),
+                "{said}"
+            );
+        }
+        assert!(said.contains("\n            no via to tent"), "{said}");
+        assert!(
+            said.contains("\nAlso noted:\n        2 fonts not used\n"),
+            "{said}"
         );
     }
 

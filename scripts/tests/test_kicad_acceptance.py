@@ -1652,6 +1652,86 @@ class ViaOpeningTests(unittest.TestCase):
         self.assertEqual([fill['layer'] for fill in fills], ['B.Mask', 'F.Mask'])
 
 
+class SourceTests(unittest.TestCase):
+    """The texts and the 3D models against the source board. The numbers of the texts are those
+    of the first stroke and the first TrueType frame of our CC0 text-frames board, with the ink
+    that KiCad 10.0.9 draws where the command puts them."""
+
+    def text(self, at, font, height, **more):
+        return {'content': 'SAMPLE TEXT', 'at': {'x': at[0], 'y': at[1]}, 'height': height,
+                'rotation_deg': 0.0, 'mirrored': False, 'knockout': False, 'line_pitch': None,
+                'wrap_width': 6.0, 'anchor': {'horizontal': 'Left', 'vertical': 'Bottom'},
+                'font': font, 'frame': {'lines': ['SAMPLE', 'TEXT'], 'extension': 0.0}, **more}
+
+    def found(self, original, spot, box, words='SAMPLE\\nTEXT', pen='(thickness 0.15)',
+              noted=()):
+        size = 1.0 if 'Stroke' in original['font'] else 0.859571
+        text = (f'(gr_text "{words}" (at {spot[0]} {-spot[1]} 0) (layer "F.SilkS") (effects '
+                f'(font (size {size} {size}) {pen if "Stroke" in original["font"] else ""}) '
+                f'(justify left bottom)))')
+        saved = check.file_texts(kicad(text))
+        wanted = [{**saved[0], 'path': '/boards/b/texts/text-0', 'label': 'text 0',
+                   'text': saved[0]['text'], 'expression': False, 'part': ''}]
+        ink = [{'text': saved[0]['text'], 'at': list(spot), **box}]
+        return check.compare_texts(wanted, saved, losses(), {'board': {'texts': [original]}},
+                                   ink, losses(*noted)).result()
+
+    def test_the_lines_of_a_frame_and_where_its_letters_start(self):
+        original = self.text((2.85, 19.85), {'Stroke': {'width': 0.15, 'font': 'Default'}}, 1.0)
+        spot = 2.80608, 19.869822
+        box = {'left': 0.118922, 'right': 5.64988, 'top': 2.815126, 'bottom': 0.05518}
+        self.assertEqual(self.found(original, spot, box)['result'], 'right',
+                         self.found(original, spot, box))
+        # A frame that was not broken, and letters that start elsewhere.
+        self.assertEqual(self.found(original, spot, box, 'SAMPLE TEXT')['result'], 'wrong')
+        for moved in ((2.85, 19.869822), (2.80608, 19.85)):
+            cell = self.found(original, moved, box)
+            self.assertEqual(cell['result'], 'wrong', cell)
+            noted = self.found(original, moved, box,
+                               noted=['/boards/b/texts/text-0/position'])
+            self.assertEqual(noted['result'], 'noted', noted)
+        # Frame lines that lose a letter are no lines of the source.
+        short = {**original, 'frame': {'lines': ['SAMPLE', 'TEX'], 'extension': 0.0}}
+        self.assertEqual(self.found(short, spot, box, 'SAMPLE\\nTEX')['result'], 'wrong')
+
+    def test_an_outline_font_is_placed_by_its_ink(self):
+        original = self.text((2.999999, 7.98798), {'TrueType': {
+            'name': 'DejaVu Sans Mono', 'bold': False, 'italic': False}}, 1.4)
+        spot = 2.972399, 7.841843
+        box = {'left': 0.027607, 'right': 4.266535, 'top': 2.090937, 'bottom': 0.146127}
+        cell = self.found(original, spot, box)
+        self.assertEqual(cell['result'], 'right', cell)
+        low = self.found(original, (2.972399, 7.825), box)
+        self.assertEqual(low['result'], 'wrong', low)
+
+    def test_models(self):
+        embedded = {'source': {'Embedded': {'id': 'a'}}}
+        linked = {'source': {'External': {'file': 'x.step', 'checksum': None}}}
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / '3dmodels').mkdir()
+            (folder / '3dmodels/a.step').write_bytes(b'ISO-10303-21;\n')
+            (folder / '3dmodels/b.step').write_bytes(b'solid\n')
+
+            def found(models, lines, stage=None, path='/c/models/0', hidden=False):
+                cell = check.Cell()
+                notes = {stage: [{'code': 'target.feature_dropped', 'paths': [path]}]} \
+                    if stage else {}
+                check.compare_models(cell, '/c', 'part R1',
+                                     {'models': models, 'models_hidden': hidden},
+                                     [f'${{KIPRJMOD}}/3dmodels/{n}' for n in lines], folder, notes)
+                return cell.result()['result']
+            self.assertEqual(found([embedded], ['a.step']), 'right')
+            self.assertEqual(found([embedded], []), 'wrong')
+            self.assertEqual(found([embedded], ['b.step']), 'wrong')
+            self.assertEqual(found([embedded], ['c.step']), 'wrong')
+            self.assertEqual(found([linked], []), 'wrong')
+            self.assertEqual(found([linked], [], 'kicad_document'), 'noted')
+            self.assertEqual(found([embedded], [], 'kicad'), 'noted')
+            self.assertEqual(found([embedded], [], 'kicad_document', '/c', hidden=True), 'noted')
+            # The second model is the document's first when the first is left out.
+            self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
+
 
 if __name__ == '__main__':
     unittest.main()

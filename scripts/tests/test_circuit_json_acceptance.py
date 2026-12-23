@@ -1770,5 +1770,18 @@ class StackedViaTests(unittest.TestCase):
                                     check.adapted_notes({'document': [], 'circuit_json': []}))
         self.assertEqual(cell.result()['result'], 'right', cell.result())
 
+
+class FrameTests(unittest.TestCase):
+    def test_a_framed_text_is_expected_in_the_lines_of_its_frame(self):
+        board = source()
+        board['board']['layers'].append(layer('Silkscreen', 'Top', None))
+        text = {'layer': len(board['board']['layers']) - 1, 'at': {'x': 2.0, 'y': 3.0},
+                'content': 'SAMPLE TEXT', 'height': 1.0, 'font': None}
+        board['board']['texts'] = [dict(text), {**text, 'frame': {
+            'lines': ['SAMPLE', 'TEXT'], 'extension': 0.0}}]
+        found = check.source_board(board)['silk_texts']
+        self.assertEqual([t['text'] for t in found], ['SAMPLE TEXT', 'SAMPLE\nTEXT'])
+
+
 if __name__ == '__main__':
     unittest.main()

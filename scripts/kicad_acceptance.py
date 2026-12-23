@@ -4,10 +4,12 @@
   kicad_acceptance.py CONVERTED_DIR OUT_DIR [--kicad-cli kicad-cli] [--kicad-python python3]
                       [--jobs N]
 
-CONVERTED_DIR holds NAME.kicad_pcb, NAME.neutral.json, and NAME.notes.json for each board, as
-the example `board_to_targets` of crates/board-neutral writes them. We run kicad-cli on every
-board, ask KiCad's Python module what it joins, and compare what both say with the neutral
-document. OUT_DIR gets kicad-acceptance.json and kicad-acceptance.md.
+CONVERTED_DIR holds NAME.kicad_pcb, NAME.neutral.json, NAME.notes.json, and NAME.source.json
+for each board, with the project file and 3D models beside them, as the example
+`board_to_targets` of crates/dutchman-electronics writes them through the `convert` command. We
+run kicad-cli on every board, ask KiCad's Python module what it joins and where it draws each
+text, and compare what both say with the neutral document. The texts are compared with the
+source board too, and the parts' 3D models with those of the source. OUT_DIR gets kicad-acceptance.json and kicad-acceptance.md.
 docs/neutral-format/kicad-acceptance.md explains each cell.
 
 Exit code: 0 when KiCad loaded every board (wrong cells are results, not failures), 1 when it
@@ -69,6 +71,38 @@ for item in items:
 print('OPEN', json.dumps({'total': data.GetUnconnectedCount(False),
                           'nets': {net: count - 1 for net, count in groups.items()}}))
 '''
+# Asks KiCad's own Python module where it draws the letters of each text: the box of their ink in
+# the text's own frame, unturned and unmirrored, from the text's position, in mm with Y up.
+INK = '''
+import json, sys
+import pcbnew
+board = pcbnew.LoadBoard(sys.argv[1])
+items = list(board.GetDrawings())
+for part in board.GetFootprints():
+    items += list(part.GraphicalItems()) + list(part.GetFields())
+found = []
+for item in items:
+    if item.GetClass() not in ('PCB_TEXT', 'PCB_FIELD') or not item.GetText().strip():
+        continue
+    spot = item.GetPosition()
+    item.SetTextAngle(pcbnew.EDA_ANGLE(0, pcbnew.DEGREES_T))
+    item.SetMirrored(False)
+    box = item.GetEffectiveTextShape().BBox()
+    found.append({'text': item.GetText(), 'at': [spot.x / 1e6, -spot.y / 1e6],
+                  'left': (box.GetLeft() - spot.x) / 1e6,
+                  'right': (box.GetRight() - spot.x) / 1e6,
+                  'top': (spot.y - box.GetTop()) / 1e6,
+                  'bottom': (spot.y - box.GetBottom()) / 1e6})
+print('INK', json.dumps(found))
+'''
+# How far KiCad's stroke letters may lie from the source's start: the residual of the measured
+# rules by which the command places them (docs/kicad-text-metrics.md), 0.0019 mm.
+STROKE_PLACE_TOLERANCE = 0.002
+# The same for the outlines of a TrueType font: a centered line is centered by KiCad on its
+# advances, not on its ink, which differs by 0.0024 mm on our boards.
+TRUETYPE_PLACE_TOLERANCE = 0.003
+# The letters that stand on the baseline and reach the height of a capital.
+CAPITALS = frozenset('ABCDEFGHIKLMNOPRSTUVWXYZ0123456789 ')
 # A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
 HOLE_TOUCH = 0.0005
 # The mask and paste layers we have KiCad plot, by its names.
@@ -1773,13 +1807,111 @@ def compare_drawings(expected, actual, losses):
     return cell
 
 
-def compare_texts(expected, actual, losses):
+def source_text(source, path):
+    """The text of the source board that became the document's text at `path`, or None."""
+    if source is None:
+        return None
+    match = re.fullmatch(r'/boards/[^/]+/texts/text-([0-9]+)', path)
+    texts = source['board'].get('texts', [])
+    return texts[int(match[1])] if match and int(match[1]) < len(texts) else None
+
+
+def in_frame(text, spot):
+    """Where the anchor of a source text lies from `spot`, in the text's own frame."""
+    turn = math.radians(-text['rotation_deg'])
+    x, y = text['at']['x'] - spot[0], text['at']['y'] - spot[1]
+    x, y = (x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn))
+    return -x if text['mirrored'] else x, y
+
+
+def placement_differences(source, lines, read, ink):
+    """How far the letters KiCad draws lie from where the source's letters start, in words. We
+    check only what we have a rule for: a stroke text in one of Altium's fonts that stands in a
+    frame or on its baseline with its left end at the position, and a TrueType text in a frame."""
+    frame, font = source.get('frame'), source['font']
+    across = source['anchor']['horizontal']
+    up = source['anchor']['vertical']
+    if source.get('knockout') or source.get('line_pitch') is not None \
+            or (source['wrap_width'] is not None) != (frame is not None):
+        return []
+    stroke, truetype = font.get('Stroke'), font.get('TrueType')
+    if stroke is not None:
+        if stroke['font'] not in ('Default', 'SansSerif', 'Serif') or stroke['width'] <= 0:
+            return []
+        if not frame and (up, across) != ('Baseline', 'Left'):
+            return []
+    elif truetype is None or not frame:
+        return []
+    # KiCad saves no pen of its own choosing; it then draws an eighth of the height.
+    pen = 0.0
+    if stroke is not None:
+        pen = min(read['thickness'] or read['height'] / 8, read['height'] / 4)
+    found = [item for item in ink if item['text'] == read['text']
+             and math.dist(item['at'], read['at']) <= TOLERANCE]
+    if not found:
+        return ['KiCad draws no such text']
+    box = found[0]
+    left, right = box['left'] + pen / 2, box['right'] - pen / 2
+    bottom, top = box['bottom'] + pen / 2, box['top'] - pen / 2
+    x, y = in_frame(source, read['at'])
+    # A stroke frame holds its pen one width inside its edges, and may reach past its width.
+    inset = stroke['width'] if stroke is not None and frame else 0.0
+    extension = frame['extension'] if frame else 0.0
+    wanted = []
+    if across == 'Left':
+        wanted.append(('left end', left, x + inset))
+    elif across == 'Right':
+        wanted.append(('right end', right, x + extension - inset))
+    else:
+        wanted.append(('middle', (left + right) / 2, x + extension / 2))
+    # Capitals alone show the baseline and the cap height of a stroke text; the ink of an
+    # outline font is what Altium anchors, whatever the letters.
+    if truetype is not None or all(line.strip() and set(line) <= CAPITALS for line in lines):
+        if up == 'Baseline':
+            wanted.append(('first baseline', top - source['height'], y))
+        elif up == 'Bottom':
+            wanted.append(('bottom', bottom, y + inset))
+        elif up == 'Top':
+            wanted.append(('top', top, y - inset))
+        else:
+            wanted.append(('middle height', (top + bottom) / 2, y))
+    tolerance = STROKE_PLACE_TOLERANCE if stroke is not None else TRUETYPE_PLACE_TOLERANCE
+    return [f'{word} {got - want:+.4f} mm from the source\'s' for word, got, want in wanted
+            if not near(got, want, tolerance)]
+
+
+def compare_source_text(cell, text, read, source, ink, losses):
+    """A written text against the board it came from: its letters, the lines of its frame, and,
+    given KiCad's ink, the place where its letters start."""
+    label, path = text['label'], text['path']
+    if text['expression']:
+        return
+    frame = source.get('frame')
+    wanted = '\n'.join(frame['lines']) if frame else source['content']
+    # A break of a frame stands where a space may stand, and drops no letter.
+    if ''.join(wanted.split()) != ''.join(source['content'].split()):
+        cell.differ(losses, f'{path}/text', f'{label}: the frame\'s lines {wanted!r} do not '
+                                            f'hold the source\'s {source["content"]!r}')
+    if read['text'].replace('\r', '') != wanted.replace('\r', ''):
+        cell.differ(losses, f'{path}/text',
+                    f'{label}: {read["text"]!r}, the source shows {wanted!r}')
+    elif ink is not None:
+        for words in placement_differences(source, wanted.split('\n'), read, ink):
+            cell.differ(losses, f'{path}/position', f'{label}: {words}')
+
+
+def compare_texts(expected, actual, losses, source=None, ink=None, source_losses=None):
+    """`source` is the source board's file, `ink` what KiCad draws, and `source_losses` the notes
+    of the document and the writer; without them we compare with the document alone."""
     cell = Cell(len(expected))
     pairs, missing, extra = pair(expected, actual, lambda t: t['at'], TOLERANCE,
                                  lambda t, r: (t['text'] == r['text']) * 4
                                  + (t['layer'] == r['layer']) * 2 + same_part(t, r))
     for text, read in pairs:
         label, path = text['label'], text['path']
+        original = source_text(source, path)
+        if original is not None:
+            compare_source_text(cell, text, read, original, ink, source_losses or losses)
         compare_part(cell, text, read, label, losses)
         if text['text'] != read['text']:
             cell.differ(losses, f'{path}/{"expression" if text["expression"] else "text"}',
@@ -2828,9 +2960,50 @@ def compare_outline(board_id, board, saved, losses):
 
 # --- Parts ----------------------------------------------------------------------------------
 
-def compare_parts(board_id, board, saved, losses):
+def compare_models(cell, path, label, part, lines, folder, notes):
+    """A part's `model` lines against the models of the source part: each has its STEP file beside
+    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json."""
+    def noted(stage):
+        return {p for note in notes.get(stage, [])
+                if note['code'] in ('target.feature_dropped', 'resource.unresolved')
+                for p in note['paths']}
+    adapter, writer = noted('kicad_document'), noted('kicad')
+    expected = document_index = 0
+    for i, model in enumerate(part.get('models', [])):
+        cell.compared += 1
+        kind = model['source'] if isinstance(model['source'], str) else next(iter(model['source']))
+        what = f'{label}: 3D model {i + 1} ({kind})'
+        if part.get('models_hidden'):
+            (cell.noted if path in adapter else cell.wrong).append(f'{what} is hidden')
+        elif f'{path}/models/{i}' in adapter:
+            cell.noted.append(f'{what} is left out')
+        elif kind != 'Embedded':
+            # A body without a file has its note on the part.
+            (cell.noted if path in adapter else cell.wrong).append(f'{what} is left out')
+        else:
+            if f'{path}/models/{document_index}' in writer:
+                cell.noted.append(f'{what} is not written')
+            else:
+                expected += 1
+            document_index += 1
+    if len(lines) != expected:
+        cell.wrong.append(f'{label}: {len(lines)} model lines, expected {expected}')
+    for name in lines:
+        if not name.startswith('${KIPRJMOD}/'):
+            cell.wrong.append(f'{label}: the model {name!r} is not beside the board')
+            continue
+        file = folder / name.removeprefix('${KIPRJMOD}/')
+        if not file.is_file():
+            cell.wrong.append(f'{label}: no file {name.removeprefix("${KIPRJMOD}/")!r}')
+        elif not file.read_bytes().removeprefix(b'\xef\xbb\xbf').lstrip().startswith(
+                b'ISO-10303-21'):
+            cell.wrong.append(f'{label}: {file.name!r} is not a STEP file')
+
+
+def compare_parts(board_id, board, saved, losses, source=None, folder=None, notes=None):
     """Each part by its designator: place, side, turn, value, footprint name, and whether it is
-    fitted."""
+    fitted. Given the source board, the folder of the written board, and the notes, also its 3D
+    models."""
     footprints = []
     for part in children(saved, 'footprint'):
         reference, turn, on_board = part_frame(part)
@@ -2839,6 +3012,7 @@ def compare_parts(board_id, board, saved, losses):
             'ref': reference, 'turn': turn, 'at': on_board(0.0, 0.0), 'name': part[1],
             'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
             'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
+            'models': [model[1] for model in children(part, 'model')],
             'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
     cell = Cell()
     for component_id, component in board.get('components', {}).items():
@@ -2854,6 +3028,11 @@ def compare_parts(board_id, board, saved, losses):
             continue
         read = here[0]
         footprints.remove(read)
+        number = re.fullmatch(r'component-([0-9]+)', component_id)
+        parts = source['board'].get('components', []) if source else []
+        if number and int(number[1]) < len(parts):
+            compare_models(cell, path, label, parts[int(number[1])], read['models'], folder,
+                           notes or {})
         no_part = component.get('attributes', {}).get('holds') == 'pads_of_no_part'
         if no_part and not read['no part']:
             cell.differ(losses, f'{path}/attributes',
@@ -3353,6 +3532,15 @@ class KiCad:
             raise KiCadError(f'{lines[-1]} (exit code {done.returncode})')
         return parse_count(done.stdout)
 
+    def ink(self, board):
+        """Where KiCad draws the letters of each text of a board file."""
+        done = self.run('-c', INK, str(board), program=self.python)
+        lines = done.stdout.strip().splitlines() or ['no message']
+        found = next((line for line in lines if line.startswith('INK ')), None)
+        if done.returncode != 0 or found is None:
+            raise KiCadError(f'{lines[-1]} (exit code {done.returncode})')
+        return json.loads(found.removeprefix('INK '))
+
     def make(self, output, *args):
         """Runs a command that must write `output`."""
         done = self.run(*args)
@@ -3368,6 +3556,10 @@ def check_board(kicad, name, source, work):
     notes = json.loads((source / f'{name}.notes.json').read_text(encoding='utf-8'))
     board_id, board = the_board(document)
     losses = Losses(notes['kicad'])
+    original = source / f'{name}.source.json'
+    original = json.loads(original.read_text(encoding='utf-8')) if original.exists() else None
+    # What the source shows and the document does not is noted by the adapter or the writer.
+    source_losses = Losses(notes.get('kicad_document', []) + notes['kicad'])
     # KiCad writes settings beside a board, so it gets a copy.
     pcb = work / f'{name}.kicad_pcb'
     shutil.copyfile(source / pcb.name, pcb)
@@ -3483,14 +3675,16 @@ def check_board(kicad, name, source, work):
         return compare_outline(board_id, board, kept, losses)
 
     def parts():
-        return compare_parts(board_id, board, kept, losses)
+        return compare_parts(board_id, board, kept, losses, original, source, notes)
 
     def refill():
         return compare_refill(written, kept)
 
     def texts():
-        return compare_texts(neutral_texts(board_id, board, user_layers(kept, board)),
-                             file_texts(kept, own_items(board, 'texts')), losses)
+        wanted = neutral_texts(board_id, board, user_layers(kept, board))
+        ink = kicad.ink(pcb) if original and wanted else None
+        return compare_texts(wanted, file_texts(kept, own_items(board, 'texts')), losses,
+                             original, ink, source_losses)
 
     def drawings():
         return compare_drawings(

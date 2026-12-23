@@ -4,8 +4,8 @@
   circuit_json_acceptance.py OUT_DIR DIR... [--known FILE] [--jobs N]
 
 Each DIR holds NAME.circuit.json for each board, with its source and the notes of writing it:
-NAME.source.json and NAME.notes.json, as the example `board_to_targets` of crates/board-neutral
-writes them, or NAME.neutral.json and NAME.report.json for a document written by hand. We read
+NAME.source.json and NAME.notes.json, as the example `board_to_targets` of
+crates/dutchman-electronics writes them through the `convert` command, or NAME.neutral.json and NAME.report.json for a document written by hand. We read
 the elements straight from the file, by position and never by their IDs, and share no code with
 the writer. OUT_DIR gets circuit-json-acceptance.json and circuit-json-acceptance.md.
 docs/neutral-format/circuit-json-acceptance.md explains each cell.
@@ -645,6 +645,12 @@ def placed_text(text, fonts):
     return {'at': at, 'height': round(size, 6)}
 
 
+def framed_content(text):
+    """The letters of a source text as the file should hold them: those of a framed text in the
+    lines that its frame breaks them into."""
+    return '\n'.join(text['frame']['lines']) if 'frame' in text else text['content']
+
+
 def source_board(source):
     """What the Circuit JSON should hold, from a board of crates/board-model."""
     board, stated = source['board'], source['nets_stated']
@@ -707,13 +713,13 @@ def source_board(source):
                               'span': (names[order[0]], names[order[-1]]) if order else None})
     for i, text in enumerate(board['texts']):
         if layers[text['layer']]['kind'] in ('Copper', 'Plane') and text['content'].strip():
-            texts.append({'key': f'/texts/{i}', 'text': text['content'], 'at': xy(text['at']),
+            texts.append({'key': f'/texts/{i}', 'text': framed_content(text), 'at': xy(text['at']),
                           'layer': names.get(text['layer']), **source_look(text),
                           **placed_text(text, fonts)})
     outline = board['outline']
     drawing_texts = [
         {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
-         'layer': sheet_of(layers[t['layer']]), 'text': t['content'], **placed_text(t, fonts),
+         'layer': sheet_of(layers[t['layer']]), 'text': framed_content(t), **placed_text(t, fonts),
          **source_look(t),
          'part': '' if t.get('component') is None else
          board['components'][t['component']]['designator']}
@@ -724,7 +730,7 @@ def source_board(source):
             'drawing_texts': drawing_texts,
             'silk': source_silk(board.get('graphics', []), layers),
             # A text without letters draws nothing.
-            'silk_texts': [{'key': f'/boards/board/texts/text-{i}', 'text': t['content'],
+            'silk_texts': [{'key': f'/boards/board/texts/text-{i}', 'text': framed_content(t),
                             'group': t['layer'], **placed_text(t, fonts),
                             **source_look(t),
                             'part': '' if t.get('component') is None else

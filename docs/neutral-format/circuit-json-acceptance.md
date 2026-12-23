@@ -14,7 +14,7 @@ The `test` job of `.github/workflows/ci.yml` runs the check after it converts th
 table in the job summary and keeps it in the `written-boards` artifact. By hand:
 
 ```sh
-cargo build -p board-neutral --example board_to_targets
+cargo build -p dutchman-electronics --example board_to_targets
 mkdir -p output/altium
 find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' \
   -exec target/debug/examples/board_to_targets {} output/altium \;
@@ -28,6 +28,14 @@ python3 scripts/circuit_json_acceptance.py output output/altium
 
 The source board is what our reader understood. A mistake in a reader is in both files, so this check
 does not see it. The tests of each reader compare it with the numbers in the board's README.txt.
+
+## The files are the command's
+
+The example `board_to_targets` of `crates/dutchman-electronics` runs the `convert` command itself,
+with `--notes`, so the files we check are those a user gets. The command tells the example what its
+writer got: the neutral document (`NAME.neutral.json`, for an Altium board the one the KiCad writer
+got) and the notes of the document and of the writer (`NAME.notes.json`). A framed text is expected
+in the lines that its frame breaks it into, which `NAME.source.json` states beside the text.
 
 ## What each column compares
 
