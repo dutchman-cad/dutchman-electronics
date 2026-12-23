@@ -328,3 +328,48 @@ fn an_empty_pad_number_is_the_one_port_hint_and_needs_no_note() {
         .unwrap();
     assert_eq!(pad["port_hints"], json!([""]));
 }
+
+/// The second face of pad `p` gets the ID `p/bottom`, which another pad of the part has as its own.
+#[test]
+fn a_pad_named_like_the_other_face_of_a_pad_keeps_its_own_net() {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-connectivity.json"
+    ))
+    .unwrap();
+    let board = &mut value["boards"]["b"];
+    board["nets"]["a"] = json!({"net_name":"A"});
+    let pads = &mut board["footprints"]["fp"]["pads"];
+    let face = pads["p"]["padstack"]["layers"]["top"].clone();
+    pads["p"]["padstack"]["layers"]["bottom"] = face.clone();
+    pads["p/bottom"] = json!({"number":"3","position":{"x":7,"y":0},
+        "padstack":{"layers":{"top":face}}});
+    board["components"]["c"]["pad_nets"]["p/bottom"] = json!({"state":"net","id":"a"});
+    let document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let pads: Vec<&Value> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_smtpad")
+        .collect();
+    assert_eq!(pads.len(), 3);
+    let ids: std::collections::BTreeSet<&str> = pads
+        .iter()
+        .map(|e| e["pcb_smtpad_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    // Part `c` is at x = -12: `p` is at -11 on both sides, and the other pad is at -5.
+    for pad in pads {
+        let own = (pad["x"].as_f64().unwrap() + 5.0).abs() < 0.001;
+        let net = if own {
+            "b/nets/a/trace"
+        } else {
+            "b/nets/signal/trace"
+        };
+        let trace = elements
+            .iter()
+            .find(|e| e["type"] == "source_trace" && e["source_trace_id"] == net)
+            .unwrap();
+        let ports = trace["connected_source_port_ids"].as_array().unwrap();
+        assert!(ports.contains(&pad["pcb_port_id"]), "{pad}");
+    }
+}
