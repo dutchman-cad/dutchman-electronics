@@ -24,6 +24,8 @@ const ANCHOR_ROOM: f64 = 0.002;
 const SAMPLES: usize = 64;
 /// The most contours of one custom shape we search for that point.
 const SEARCHED: usize = 16;
+/// The layers of a pad that has copper on every copper layer.
+const ALL_COPPER: &str = "\"*.Cu\"";
 
 /// The copper, mask, and paste layers of a board by side, in ID order. We find them once,
 /// because every pad asks for them.
@@ -110,6 +112,42 @@ impl<'a> Layers<'a> {
 
     fn mask(&self, side: Side) -> &[&'a String] {
         self.mask.get(&side).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether one KiCad pad without a hole can hold this pad on every copper layer: one shape on
+    /// all of them, the same mask setting on both faces, and nothing about paste.
+    fn one_on_all_copper(&self, pad: &Pad) -> bool {
+        let stack = &pad.padstack;
+        let (top, bottom) = (self.copper(Side::Top), self.copper(Side::Bottom));
+        let mut copper = top
+            .iter()
+            .chain(self.copper(Side::Internal))
+            .chain(bottom)
+            .map(|id| stack.layers.get(*id));
+        let first = copper.next().flatten();
+        let alike = !top.is_empty()
+            && !bottom.is_empty()
+            // Without a stack the file has no inner copper layers to put the shape on.
+            && (self.copper(Side::Internal).is_empty() || !self.stack.is_empty())
+            && matches!(first, Some(LayerShape::Shape { .. }))
+            && copper.all(|shape| shape == first);
+        // The margin a face states, or `None` when its mask has an opening or a cover of its own.
+        let mask = |side: Side| {
+            let ids = self.mask(side);
+            if ids
+                .iter()
+                .any(|id| stack.layers.contains_key(*id) || stack.tenting.get(*id) == Some(&true))
+            {
+                return None;
+            }
+            let margin = ids.iter().find_map(|id| stack.margins.get(*id));
+            Some(margin.map(|m| (m.absolute, m.ratio, m.inherited_from.is_some())))
+        };
+        let pasted = self
+            .paste
+            .iter()
+            .any(|(id, _)| stack.layers.contains_key(*id) || stack.margins.contains_key(*id));
+        alike && !pasted && mask(Side::Top).is_some() && mask(Side::Top) == mask(Side::Bottom)
     }
 }
 
@@ -266,6 +304,9 @@ fn surface_notes(layers: &Layers, pad: &Pad, parts: &[Built], notes: &mut Vec<No
             &format!("{path}/padstack/layers"),
             "The pad has copper on both faces and no hole, so it becomes two KiCad pads with the same number and net",
         );
+    }
+    if parts.iter().any(|built| built.layers == ALL_COPPER) {
+        return;
     }
     for id in layers.copper(Side::Internal) {
         if matches!(pad.padstack.layers.get(*id), Some(LayerShape::Shape { .. })) {
@@ -705,6 +746,12 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         }
         if faces.is_empty() {
             return Err("Copper of a pad without a hole is written on the outer layers only");
+        }
+        if layers.one_on_all_copper(pad) {
+            faces.truncate(1);
+            for whole in &mut faces {
+                whole.layers = ALL_COPPER;
+            }
         }
         return Ok(faces);
     };
@@ -1547,7 +1594,7 @@ fn openings(
 ) -> Openings {
     let mut out = Openings::default();
     let drilled = built.kind != "smd";
-    let sides = if drilled {
+    let sides = if drilled || built.layers == ALL_COPPER {
         vec![Side::Top, Side::Bottom]
     } else {
         vec![built.face]

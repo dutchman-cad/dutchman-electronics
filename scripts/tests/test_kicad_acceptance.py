@@ -289,6 +289,17 @@ class CompareTests(unittest.TestCase):
                          'wrong: R1 p at (30, 21) is missing')
         self.assertIn('R1 2 at (30, 21) is extra', self.nets([pad, pad, via])['text'])
 
+    def test_a_surface_pad_on_both_sides_is_one_netlist_record(self):
+        # KiCad 10.0.9 writes side A00 for a surface pad with copper on all layers.
+        text = '''P  UNITS CUST 0
+327GND              R1    -2          A00X+011811Y+008268X1575Y0787R000 S0
+999
+'''
+        points = check.parse_ipcd356(text)
+        self.assertEqual(len(points), 2)
+        self.assertEqual(points[0], points[1])
+        self.assertEqual(len(check.parse_ipcd356(text.replace('A00X', 'A01X'))), 1)
+
     def test_of_two_pads_at_one_place_the_one_with_copper_is_written(self):
         via, pad = record('SIG', 'VIA', '', 10, 20), record('GND', 'R1', '2', 30, 21)
         data = board()
@@ -842,6 +853,8 @@ class ObjectTests(unittest.TestCase):
                          'wrong: R1 p at (30, 21): one pad became two')
         self.assertIn('noted', self.pads(both, f'{self.PAD}/padstack/layers', change=change))
         self.assertIn('R1 p at (30, 21) is missing', self.pads(front, change=change))
+        # One KiCad pad on all copper layers is one pad, with the copper of both faces.
+        self.assertEqual(self.pads(text, change=change), 'right')
 
     def test_openings(self):
         def tented(pad, data):

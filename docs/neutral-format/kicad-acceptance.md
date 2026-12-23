@@ -126,8 +126,9 @@ hole. We do not compare the angle itself, so a square turned by 90 degrees is th
 - **Layers.** A part on the bottom is described as if it were on top, so its layers change places.
 - **Center.** The position of the KiCad pad must be the pad center of the document. Where it is not,
   the copper can still be right; the writer says so at `position`.
-- **Two pads for one.** A pad with copper on both faces and no hole becomes two KiCad pads. That is
-  `noted`, and each of the two is compared.
+- **Two pads for one.** A pad with copper on both faces and no hole may become two KiCad pads. That
+  is `noted`, and each of the two is compared. One KiCad surface pad on all copper layers is one
+  pad; its copper and openings are compared face by face.
 - **Holes without copper.** An unplated pad as large as its hole is a hole alone, also when it
   belongs to no part.
 - **Mask and paste.** We compare an opening only when the document says something about it, and only on

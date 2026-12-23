@@ -100,7 +100,7 @@ def net_key(name):
 # The columns we read. Each was checked against exports of our own boards (see the doc).
 RECORD = re.compile(
     r'(?P<code>[03][0-9]7)(?P<net>.{14}) {3}(?P<ref>.{6})(?P<dash>[- ])(?P<pin>.{4})'
-    r'.{10}X(?P<x>[+-][0-9]{6})Y(?P<y>[+-][0-9]{6})')
+    r'.{7}(?P<access>.{3})X(?P<x>[+-][0-9]{6})Y(?P<y>[+-][0-9]{6})')
 ALIAS = re.compile(r'P  NNAME(\S+)\s+(.*\S)\s*')
 
 
@@ -138,6 +138,9 @@ def parse_ipcd356(text):
             'x': int(record['x']) * NETLIST_STEP,
             'y': int(record['y']) * NETLIST_STEP,
         })
+        # A surface pad on both sides is one record. It stands for the pad of each face.
+        if record['code'] == '327' and record['access'] == 'A00':
+            points.append(dict(points[-1]))
     if not ended:
         raise ParseError('the netlist has no end record')
     for point in points:
@@ -758,10 +761,24 @@ def file_pads(board):
             if value(shape, 'layer') in drawn and value(shape, 'fill') in ('yes', 'solid'):
                 drawn[value(shape, 'layer')].append(file_outline(shape, on_board))
         for pad in children(part, 'pad'):
-            found.append(file_pad(pad, stack, on_board, joining))
+            read = file_pad(pad, stack, on_board, joining)
             margin = value(pad, 'solder_mask_margin', value(part, 'solder_mask_margin', general))
-            found[-1].update(ref=reference, drawn=drawn, mask_margin=float(margin))
+            read.update(ref=reference, drawn=drawn, mask_margin=float(margin))
+            found.extend(by_face(read) if pad[2] == 'smd' else [read])
     return found
+
+
+def by_face(read):
+    """One surface pad on both faces stands for the pad of each face that the document has: the
+    front one with the inner layers, and the back one. Such a pair is still one pad."""
+    if not {'F.Cu', 'B.Cu'} <= set(read['copper']):
+        return [read]
+    front = {**read, 'whole': True,
+             'copper': {name: c for name, c in read['copper'].items() if name != 'B.Cu'},
+             'open': {name for name in read['open'] if name.startswith('F.')}}
+    back = {**read, 'whole': True, 'copper': {'B.Cu': read['copper']['B.Cu']},
+            'open': {name for name in read['open'] if name.startswith('B.')}}
+    return [front, back]
 
 
 def file_pad(pad, stack, on_board, joining=None):
@@ -1697,7 +1714,7 @@ def compare_pads(expected, actual, losses):
         if pad['number'] != read['number']:
             cell.differ(losses, f'{path}/number', f'{label}: number {read["number"] or "empty"}, '
                                                   f'expected {expected_number(pad["number"])}')
-        if pad['split']:
+        if pad['split'] and not read.get('whole'):
             cell.differ(losses, f'{path}/padstack/layers', f'{label}: one pad became two')
         if not all(near(a, b) for a, b in zip(pad['at'], read['at'])):
             cell.differ(losses, f'{path}/position', f'{label}: its center is at '
