@@ -237,7 +237,7 @@ pub(super) fn drawn_openings(paths: Vec<String>, notes: &mut Vec<Note>) {
     let mut note = Note::new(
         "target.intent_flattened",
         Stage::Encode,
-        format!("KiCad 10.0.9 saves no mask margin on a via, so {count} via opening(s) are written as a tented side with a filled circle of the opening's size on the mask layer"),
+        format!("KiCad 10.0.9 saves no mask margin on a via, so {count} via opening(s) are written as a tented side with a filled circle of the opening's size on the mask layer, or with none where the opening is of nothing"),
     );
     note.count = count as u64;
     note.field_paths = paths;
