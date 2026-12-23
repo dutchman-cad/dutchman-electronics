@@ -1426,3 +1426,33 @@ fn features_of_many_layers_stay_on_their_own_layer() {
         assert_eq!(board.layers[at].counts.unwrap().lines, i % 3, "{name}");
     }
 }
+
+#[test]
+fn sets_after_a_negative_set_are_read() {
+    let read = |features: &str| {
+        let xml = with_top_copper("A", TRACK);
+        let end = "</Set></LayerFeature>";
+        let xml = xml.replacen(end, &format!("</Set>{features}</LayerFeature>"), 1);
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        let tracks = out.board.copper.iter();
+        let tracks = tracks.filter(|c| matches!(c, CopperItem::Track { .. }));
+        let notes = out.notes.iter().filter(|n| n.message.contains("negative"));
+        (
+            tracks.count(),
+            notes.map(|n| n.message.clone()).collect::<Vec<_>>(),
+        )
+    };
+    let set = |polarity: &str, features: &str| {
+        format!("<Set net=\"B\"{polarity}><Features>{features}</Features></Set>")
+    };
+    let negative = " polarity=\"NEGATIVE\"";
+    // The negative set is left out and counted; the one after it is not.
+    let sets = set(negative, &TRACK.repeat(2)) + &set("", TRACK);
+    assert_eq!(
+        read(&sets),
+        (2, vec!["1 negative polarity (Set) omitted".to_string()])
+    );
+    // A negative set that draws nothing loses nothing.
+    let sets = set(negative, "") + &set("", TRACK);
+    assert_eq!(read(&sets), (2, vec![]));
+}

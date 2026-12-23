@@ -66,6 +66,11 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut stacks = BTreeMap::<String, Option<(f64, String)>>::new();
     let mut stack = String::new();
     let mut layer = None;
+    // The layer and the protection role of the open LayerFeature. A Set of negative polarity is
+    // not read, but the Sets after it are.
+    let mut feature_layer = None;
+    let mut feature_role = None;
+    let mut negative_set = false;
     let mut layer_name = String::new();
     let mut negative_layers = std::collections::BTreeSet::new();
     let mut declared_layer = String::new();
@@ -103,6 +108,22 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     .map_err(bad)?
                     .to_string();
                 let a = attrs(e, r.decoder())?;
+                // A Set of negative polarity counts once, and only when it draws something.
+                if negative_set
+                    && matches!(
+                        name.as_str(),
+                        "Pad"
+                            | "Line"
+                            | "Arc"
+                            | "Polyline"
+                            | "Contour"
+                            | "StandardPrimitiveRef"
+                            | "UserPrimitiveRef"
+                    )
+                {
+                    negative_set = false;
+                    *losses.entry("negative polarity (Set)".into()).or_default() += 1;
+                }
                 match name.as_str() {
                     "EntryStandard" | "EntryUser" => {
                         entry = get(&a, "id")?.into();
@@ -188,6 +209,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     "LayerFeature" => {
                         layer_name = get(&a, "layerRef")?.into();
                         protection_role = protection_layers.get(&layer_name).cloned();
+                        feature_role = protection_role.clone();
                         layer = layer_index.get(&layer_name).copied().filter(|i| {
                             out.board.layers.get(*i).is_some_and(|l| {
                                 matches!(
@@ -199,6 +221,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 )
                             })
                         });
+                        feature_layer = layer;
                     }
                     "Pad" if protection_role.is_some() => {
                         protection_stack = get(&a, "padstackDefRef")?.into();
@@ -328,6 +351,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         net = a.get("net").cloned();
                         owner = a.get("componentRef").cloned();
                         location = Point::default();
+                        layer = feature_layer;
+                        protection_role = feature_role.clone();
+                        negative_set = false;
                         if negative_layers.contains(&layer_name) {
                             layer = None;
                             protection_role = None;
@@ -335,7 +361,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
 
                         geometry = a.get("geometry").cloned().unwrap_or_default();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
-                            *losses.entry("negative polarity (Set)".into()).or_default() += 1;
+                            negative_set = true;
                             layer = None;
                             protection_role = None;
                         }
@@ -524,7 +550,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     b"LayerFeature" => {
                         layer = None;
+                        feature_layer = None;
                         protection_role = None;
+                        feature_role = None;
+                        negative_set = false;
                     }
                     _ => (),
                 }
