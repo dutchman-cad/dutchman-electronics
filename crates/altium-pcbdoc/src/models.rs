@@ -230,6 +230,8 @@ pub(crate) fn attach(
     // Why a body was left out, and whose it was: a designator, or "" for a body of no component.
     let mut unread: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut no_color = 0usize;
+    // Bodies whose arcs do not meet their corners.
+    let mut straightened = 0usize;
     for (n, body) in records(bodies6, notes)?.into_iter().enumerate() {
         let arcs = arcs.get(n).and_then(Option::as_ref);
         let Some(component) = read_u16(body, COMPONENT_AT).filter(|&c| c != NO_COMPONENT) else {
@@ -237,7 +239,14 @@ pub(crate) fn attach(
                 free_bottom += 1;
                 continue;
             }
-            match model(body, arcs, &board_frame(), &models, &linked) {
+            match model(
+                body,
+                arcs,
+                &board_frame(),
+                &models,
+                &linked,
+                &mut straightened,
+            ) {
                 Ok((m, color_read)) => {
                     if !color_read {
                         no_color += 1;
@@ -258,7 +267,7 @@ pub(crate) fn attach(
         let Some(placement) = components.placements.get_mut(index) else {
             continue;
         };
-        match model(body, arcs, placement, &models, &linked) {
+        match model(body, arcs, placement, &models, &linked, &mut straightened) {
             Ok((m, color_read)) => {
                 if !color_read {
                     no_color += 1;
@@ -281,6 +290,15 @@ pub(crate) fn attach(
             message: format!(
                 "{free_bottom} 3D bod(ies) that belong to no component and are projected onto the \
                  bottom not read yet"
+            ),
+        });
+    }
+    if straightened > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{straightened} extruded 3D bod(ies) have arcs that do not meet the corners of \
+                 the outline; the arcs are omitted and the edges there are straight"
             ),
         });
     }
@@ -502,6 +520,7 @@ fn model(
     placement: &Placement,
     models: &BTreeMap<String, Stored>,
     linked: &BTreeMap<String, Linked>,
+    straightened: &mut usize,
 ) -> Result<(ModelRef, bool), String> {
     let (props, text_end) = body_props(body)?;
     let to_component = |p: Point| to_component(p, placement);
@@ -527,6 +546,7 @@ fn model(
                     if problems.is_empty() {
                         with_arcs
                     } else {
+                        *straightened = straightened.saturating_add(1);
                         polygon
                     }
                 }
@@ -1030,6 +1050,50 @@ mod tests {
         assert!(attach(&data, &[], None, None, &mut components, &mut notes).is_ok());
         assert!(notes.iter().any(|n| n.severity == Severity::Dropped));
         assert!(attach(&[0x42], &[], None, None, &mut components, &mut notes).is_ok());
+    }
+
+    #[test]
+    fn a_body_whose_arcs_miss_its_corners_is_noted() -> Result<(), String> {
+        let at = |x: f64, y: f64| Point { x, y };
+        let corners = [at(0.0, 0.0), at(2.0, 0.0), at(2.0, 2.0)];
+        let mut body = vec![0u8; BODY_SKIPPED];
+        // Of no component.
+        body.splice(7..9, [0xff, 0xff]);
+        let text = b"|MODEL.MODELTYPE=0|STANDOFFHEIGHT=0mil|OVERALLHEIGHT=40mil";
+        body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        body.extend_from_slice(text);
+        body.extend_from_slice(&(corners.len() as u32).to_le_bytes());
+        for v in corners.iter().flat_map(|c| [c.x, c.y]) {
+            body.extend_from_slice(&(v / MM_PER_UNIT).to_le_bytes());
+        }
+        let mut data = vec![BODY_RECORD];
+        data.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        data.extend_from_slice(&body);
+        // The first edge is a half circle about its middle, or one that is far from both ends.
+        for (center, noted) in [(at(1.0, 0.0), false), (at(1.0, 9.0), true)] {
+            let arc = |start_deg, end_deg| {
+                Some(crate::board::Arc {
+                    center,
+                    radius: 1.0,
+                    start_deg,
+                    end_deg,
+                })
+            };
+            let vertices = corners.iter().enumerate().map(|(i, &at)| Vertex {
+                at,
+                arc: if i == 0 { arc(180.0, 360.0) } else { None },
+            });
+            let mut components = Components::default();
+            let mut notes = Vec::new();
+            let arcs = [Some(vertices.collect::<Vec<_>>())];
+            attach(&data, &arcs, None, None, &mut components, &mut notes)?;
+            assert_eq!(components.free_models.len(), 1, "{notes:?}");
+            let found = notes
+                .iter()
+                .any(|n| n.message.contains("edges there are straight"));
+            assert_eq!(found, noted, "{notes:?}");
+        }
+        Ok(())
     }
 
     #[test]
