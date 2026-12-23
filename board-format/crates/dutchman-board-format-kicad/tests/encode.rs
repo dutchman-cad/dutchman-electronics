@@ -442,25 +442,22 @@ const TOP: (Option<&str>, f64) = (Some("top_cu"), 0.035);
 const BOTTOM: (Option<&str>, f64) = (Some("bot_cu"), 0.035);
 
 #[test]
-fn dielectrics_that_touch_become_one() {
+fn dielectrics_that_touch_are_the_sheets_of_one() {
     let (text, notes) = stacked(&[MASK, TOP, (None, 0.25), (None, 0.5), (None, 0.75), BOTTOM]);
     assert!(text.contains(
         "(setup (stackup\n(layer \"F.SilkS\" (type \"Top Silk Screen\"))\n\
          (layer \"F.Paste\" (type \"Top Solder Paste\"))\n(layer \"F.Mask\" (thickness 0.01))\n\
          (layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n\
-         (layer \"dielectric 1\" (thickness 1.5))\n\
+         (layer \"dielectric 1\" (thickness 0.25) addsublayer (thickness 0.5) addsublayer (thickness 0.75))\n\
          (layer \"B.Cu\" (type \"copper\") (thickness 0.035))\n"
     ));
-    let flattened: std::collections::BTreeSet<_> = notes
+    // Each sheet keeps its own thickness, so nothing is flattened.
+    let flattened = notes
         .iter()
         .filter(|n| n.code == "target.intent_flattened")
         .flat_map(|n| &n.field_paths)
-        .filter_map(|p| p.strip_prefix("/boards/b1/stackup/strata/"))
-        .collect();
-    assert_eq!(
-        flattened.into_iter().collect::<Vec<_>>(),
-        ["2/thickness", "3", "4"]
-    );
+        .filter(|p| p.starts_with("/boards/b1/stackup/strata/"));
+    assert_eq!(flattened.count(), 0);
 }
 
 #[test]

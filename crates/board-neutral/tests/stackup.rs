@@ -42,7 +42,8 @@ fn kicad(doc: &Document) -> Vec<(String, f64)> {
     let Some((head, stack)) = text.split_once("(setup (stackup\n") else {
         return Vec::new();
     };
-    let sheets = stack.split_once("\n))\n").unwrap().0;
+    // A board setting, such as the mask margin, may follow the stack.
+    let sheets = stack.split_once("\n)").unwrap().0;
     for name in ["SilkS", "Paste", "Mask"] {
         for name in [format!("\"F.{name}\""), format!("\"B.{name}\"")] {
             assert_eq!(head.contains(&name), sheets.contains(&name), "{name}");

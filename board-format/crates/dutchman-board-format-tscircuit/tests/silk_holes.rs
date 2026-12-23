@@ -313,12 +313,16 @@ fn an_area_past_a_bound_is_left_out_with_a_note() {
     // 1,400 holes make 4,201 rectangles, and 2,600 holes have 10,404 corners.
     // The model takes coordinates up to 100,000 mm.
     let tall = filled(&contour(&[(0.0, 0.0), (1e5, 0.0), (0.0, 1e5)]), &[]);
-    let round = json!([{"curve":{"type":"circle","center":{"x":0.0,"y":0.0},"radius":1e5}}]);
+    // A whole disk would be a circle element; a half one needs strips.
+    let half = json!([
+        {"curve":{"type":"arc","center":{"x":0.0,"y":0.0},"radius":1e5,"start_angle":0.0,"sweep":180.0}},
+        {"curve":{"type":"line","start":{"x":-1e5,"y":0.0},"end":{"x":1e5,"y":0.0}}}
+    ]);
     for area in [
         diagonal(1400, 0.006),
         diagonal(2600, 0.0035),
         tall,
-        filled(&round, &[]),
+        filled(&half, &[]),
     ] {
         let (elements, lost) = drawn(&area);
         assert_eq!(elements.len(), 0);
