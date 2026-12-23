@@ -575,7 +575,32 @@ pub(super) fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
     opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b))
 }
 
-/// Writes copper regions, and the saved fills of zones that are current, as pours.
+/// The drawn solder mask openings that are filled areas without a stroke, by whether they are on
+/// the top and by their numbers of outer edges and holes, so that each pour is compared with few.
+type Openings<'a> = BTreeMap<(bool, usize, usize), Vec<(&'a str, &'a Graphic)>>;
+
+fn openings(board: &Board) -> Openings<'_> {
+    let mut found = Openings::new();
+    for (id, g) in &board.graphics {
+        let top = match board.layers.get(&g.layer).map(|l| (l.kind, l.side)) {
+            Some((LayerKind::SolderMask, Side::Top)) => true,
+            Some((LayerKind::SolderMask, Side::Bottom)) => false,
+            _ => continue,
+        };
+        let GraphicGeometry::Area { region } = &g.geometry else {
+            continue;
+        };
+        if g.filled == Some(true) && g.stroke.is_none() {
+            let key = (top, region.outer.len(), region.holes.len());
+            found.entry(key).or_default().push((id.as_str(), g));
+        }
+    }
+    found
+}
+
+/// Writes copper regions, and the saved fills of zones that are current, as pours. A pour whose
+/// outline and holes are those of a drawn solder mask opening over it is written as not covered
+/// with mask. Returns the openings that are written this way.
 pub(super) fn pours<'a>(
     copper: &Copper<'a>,
     bid: &str,
@@ -583,7 +608,9 @@ pub(super) fn pours<'a>(
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
     (work, growth): (&mut WorkMeter, &mut Growth),
-) -> Result<(), Refusal> {
+) -> Result<BTreeSet<&'a str>, Refusal> {
+    let openings = openings(copper.board);
+    let mut exposed = BTreeSet::new();
     let mut write = |region: &Region,
                      id: String,
                      layer: &str,
@@ -619,6 +646,27 @@ pub(super) fn pours<'a>(
             };
             set(&mut element, "pcb_copper_pour_id", json!(piece));
             set(&mut element, "layer", json!(name));
+            // Joined pieces do not have the outline of the region.
+            let key = (name == "top", region.outer.len(), region.holes.len());
+            let over = openings
+                .get(&key)
+                .filter(|_| !shapes.joined && matches!(name, "top" | "bottom"));
+            for (graphic, g) in over.into_iter().flatten() {
+                work.spend(1)?;
+                if !matches!(&g.geometry, GraphicGeometry::Area { region: r } if r == region) {
+                    continue;
+                }
+                set(&mut element, "covered_with_solder_mask", json!(false));
+                if exposed.insert(*graphic) {
+                    let path = format!("/boards/{bid}/graphics/{graphic}");
+                    extras(
+                        &serialized(g),
+                        &["layer", "geometry", "filled"],
+                        &path,
+                        notes,
+                    );
+                }
+            }
             if let NetRef::Net { id } = net {
                 set(
                     &mut element,
@@ -719,7 +767,7 @@ pub(super) fn pours<'a>(
             notes,
         );
     }
-    Ok(())
+    Ok(exposed)
 }
 
 /// Whether an angle is an odd number of quarter turns; `None` when it is no quarter turn.

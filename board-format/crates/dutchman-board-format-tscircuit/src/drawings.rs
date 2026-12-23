@@ -30,15 +30,25 @@ const NO_CURVE: &str = "No element of these drawings holds its curves";
 const NO_FILL: &str = "A note path has no fill, and it has no stroke";
 const NO_PEN: &str = "The pen width was omitted; a courtyard in Circuit JSON has none";
 
+/// A layer, what kind of object, and the reason.
+type Key = (String, &'static str, String);
+
 /// Drawings and texts that are left out, and fields that many of them lose: the count and the
-/// first paths, by layer and reason.
+/// first paths.
 #[derive(Default)]
-pub(super) struct Counted(BTreeMap<(String, String), (u64, Vec<String>)>);
+pub(super) struct Counted(BTreeMap<Key, (u64, Vec<String>)>);
 
 impl Counted {
     /// Counts one object, or one field of an object, of a layer.
     pub(super) fn add(&mut self, layer: &str, why: &str, path: &str) {
-        let key = (layer.to_string(), why.to_string());
+        let what = if path.contains("/graphics/") {
+            "drawing(s)"
+        } else if path.contains("/texts/") {
+            "text(s)"
+        } else {
+            "object(s)"
+        };
+        let key = (layer.to_string(), what, why.to_string());
         let (count, paths) = self.0.entry(key).or_default();
         *count = count.saturating_add(1);
         if paths.len() < MOST_PATHS {
@@ -64,9 +74,9 @@ impl Counted {
         }
     }
 
-    /// One note for each layer and reason.
+    /// One note for each layer, kind of object, and reason.
     pub(super) fn notes(self, board: &Board, notes: &mut Vec<Note>) {
-        for ((id, why), (count, paths)) in self.0 {
+        for ((id, what, why), (count, paths)) in self.0 {
             let layer = board.layers.get(&id);
             let called = layer
                 .and_then(|l| l.name.as_deref())
@@ -75,7 +85,7 @@ impl Counted {
             let kind = layer.map_or("unknown", |l| kind_word(l.kind));
             let side = layer.map_or("unknown", |l| side_word(l.side));
             let message =
-                format!("Layer {called:?} ({kind}, side {side}), {count} object(s) in all: {why}");
+                format!("Layer {called:?} ({kind}, side {side}), {count} {what} in all: {why}");
             let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
             note.count = count;
             note.omitted_examples = count.saturating_sub(paths.len() as u64);

@@ -1263,6 +1263,31 @@ class MaskTests(unittest.TestCase):
         cell = check.compare_mask(document, circuit(), notes).result()
         self.assertEqual((cell['result'], cell['compared']), ('noted', 8), cell)
 
+    def test_a_pour_with_no_mask_says_an_opening_with_its_outline(self):
+        def square(size):
+            points = [(20, 20), (20 + size, 20), (20 + size, 20 + size), (20, 20 + size)]
+            return [{'curve': {'type': 'line', 'start': xy(*a), 'end': xy(*b)}}
+                    for a, b in zip(points, points[1:] + points[:1])]
+        document = neutral_board()
+        document['boards']['b']['graphics'] = {'open': {
+            'layer': 'mask_top', 'filled': True,
+            'geometry': {'type': 'area', 'region': {'outer': square(4)}}}}
+
+        def pour(size, **more):
+            points = [xy(20, 20), xy(20 + size, 20), xy(20 + size, 20 + size), xy(20, 20 + size)]
+            return lambda elements: elements.append(
+                {'type': 'pcb_copper_pour', 'shape': 'polygon', 'layer': 'top',
+                 'points': points, **more})
+        cell = self.cell(pour(4, covered_with_solder_mask=False), document=document)
+        self.assertEqual((cell['result'], cell['compared']), ('right', 6), cell)
+        # A covered pour opens nothing, so the opening still needs its note.
+        self.assertEqual(self.cell(pour(4), document=document)['result'], 'wrong')
+        # A bare pour of another size is not the opening, and no opening asks for it.
+        note = ['/boards/b/graphics/open']
+        cell = self.cell(pour(5, covered_with_solder_mask=False), note, document)
+        self.assertEqual((cell['result'], len(cell['wrong'])), ('wrong', 1), cell)
+        self.assertIn('has no opening', cell['wrong'][0])
+
     def test_an_opening_on_a_hole_without_copper(self):
         document = neutral_board()
         pad = document['boards']['b']['footprints']['fp']['pads']['through']

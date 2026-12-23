@@ -175,12 +175,18 @@ fn what_is_left_out_is_counted_once_for_each_layer_and_reason() {
             graphics.insert(id.into(), opening);
         }
         board["graphics"] = Value::Object(graphics);
+        // A text of the same layer and reason has its own count.
+        board["texts"] = json!({"t":{"layer":"loose","text":"A","position":{"x":0,"y":0},"size":1,"anchor":"center"}});
     });
     assert!(of(&elements, "pcb_note_line").is_empty());
+    let text = notes
+        .iter()
+        .find(|n| n.message.contains("Mechanical 1") && n.message.contains("1 text(s)"));
+    assert_eq!(text.unwrap().field_paths, ["/boards/b/texts/t"]);
     for (name, count, listed) in [("Mechanical 1", 12, 10), ("Top Solder", 2, 2)] {
         let ours: Vec<&Note> = notes
             .iter()
-            .filter(|n| n.message.contains(name) && n.message.contains("object(s)"))
+            .filter(|n| n.message.contains(name) && n.message.contains("drawing(s)"))
             .collect();
         let [note] = ours[..] else {
             panic!("one note for {name}: {ours:?}");
