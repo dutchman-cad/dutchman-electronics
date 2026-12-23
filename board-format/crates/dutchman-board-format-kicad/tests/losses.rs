@@ -421,3 +421,20 @@ fn a_stack_without_sheets_is_one_note() {
     assert_eq!(paths(&notes), ["/boards/b/stackup"]);
     assert!(message(&notes, "stackup").ends_with("a sheet has no known thickness"));
 }
+
+#[test]
+fn a_stated_order_of_a_paste_margin_and_its_ratio_is_noted() {
+    let path = "/boards/b/footprints/f/pads/p/padstack/margins/paste/order";
+    for (ratio, noted) in [(-0.1, true), (0.0, false)] {
+        let (_, notes) = changed(|board| {
+            board["layers"]["paste"] = json!({"kind":"paste","side":"top"});
+            board["footprints"]["f"]["pads"]["p"] = json!({"number":"1",
+                "position":{"x":0,"y":0},"padstack":{
+                    "margins":{"paste":{"absolute":-0.05,"ratio":ratio,
+                        "order":"ratio_then_absolute"}},
+                    "layers":{"top":{"state":"shape",
+                        "shape":{"type":"rectangle","width":1,"height":1}}}}});
+        });
+        assert_eq!(paths(&notes).contains(&path), noted, "{notes:?}");
+    }
+}

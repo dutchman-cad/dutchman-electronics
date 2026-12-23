@@ -6,8 +6,8 @@
 use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    copper_outside_stack, used_nets, Board, Document, Footprint, Id, Layer, LayerKind, Pad,
-    Padstack, Side, Stratum, Transform3,
+    copper_outside_stack, used_nets, Board, Document, Footprint, Id, Layer, LayerKind, MarginOrder,
+    Pad, Padstack, Side, Stratum, Transform3,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -495,6 +495,7 @@ fn footprints(
                 "pad",
                 notes,
             )?;
+            paste_order(board, &pad.padstack, &format!("{field}/padstack"), notes);
             // What a pad's clearance and connection cannot say is noted where the pad is written.
             rest(
                 padstack_value(&pad.padstack),
@@ -540,6 +541,32 @@ fn padstack_value(padstack: &Padstack) -> serde_json::Result<Value> {
     let mut said = padstack.clone();
     said.layers.clear();
     serde_json::to_value(said)
+}
+
+/// Notes a stated order of a paste margin and its ratio. Only where both change the opening does
+/// the order matter, and a KiCad pad has no place for it.
+fn paste_order(board: &Board, stack: &Padstack, path: &str, notes: &mut Vec<Note>) {
+    for (id, margin) in &stack.margins {
+        let paste = board
+            .layers
+            .get(id)
+            .is_some_and(|layer| layer.kind == LayerKind::Paste);
+        let both = [margin.absolute, margin.ratio]
+            .iter()
+            .all(|value| value.is_some_and(|v| v != 0.0));
+        let stated = matches!(
+            margin.order,
+            Some(MarginOrder::AbsoluteThenRatio | MarginOrder::RatioThenAbsolute)
+        );
+        if paste && both && stated {
+            lost(
+                notes,
+                format!("{path}/margins/{id}/order"),
+                "The new file does not say whether this paste margin or its ratio applies \
+                 first; KiCad uses its own order. Check the paste opening",
+            );
+        }
+    }
 }
 
 fn components(
