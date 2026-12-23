@@ -50,7 +50,7 @@ fn loss(notes: &mut Vec<Note>, path: &str) {
         Note::new(
             "target.feature_dropped",
             Stage::Encode,
-            "Content outside the Circuit JSON geometry envelope was omitted",
+            dutchman_board_core::not_written("The Circuit JSON file", path),
         )
         .with_path(path),
     );
@@ -520,7 +520,7 @@ fn pads<'a>(
         let past = if walled || joined.is_empty() {
             joined.clone()
         } else {
-            let mut ring = shapes::sampled(&written.shape);
+            let mut ring = shapes::sampled_within(&written.shape, joined::CHORD_ERROR);
             for point in ring.iter_mut().flatten() {
                 *point = on_board(point);
             }

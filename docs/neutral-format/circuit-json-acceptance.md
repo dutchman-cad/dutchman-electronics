@@ -100,7 +100,9 @@ all the others, the file keeps one shape and a note names each layer that differ
 
 A layer without a ring in the source may be listed on a via or plated pad. It is right, without a
 note, where one area of the same net on that layer holds the element's whole outer shape: the ring
-adds no copper there. Where the shape reaches past that copper, a note must explain it.
+adds no copper there. Where the shape reaches past that copper by more than 0.001 mm, a note must
+explain it. Our writer measures this with chords within 0.0001 mm of each arc of the ring and of the
+copper, so that a chord of a small ring does not stay inside copper that the ring reaches past.
 
 ## Solder mask
 

@@ -264,22 +264,36 @@ pub(super) fn paths(shape: &Shape) -> Vec<Path> {
 
 /// Into how many pieces we cut a curve to find out what lies near it.
 pub(super) fn chords(curve: &Curve) -> usize {
+    chords_within(curve, ROUGH, 256)
+}
+
+/// The pieces for chords that lie within `error` of the curve, but never more than `most`.
+pub(super) fn chords_within(curve: &Curve, error: f64, most: usize) -> usize {
     let (radius, turn) = match curve {
         Curve::Line { .. } => return 1,
         Curve::Circle { radius, .. } => (*radius, 360.0),
         Curve::Arc { radius, sweep, .. } => (*radius, sweep.abs()),
         _ => return 32,
     };
-    let step = 2.0 * (1.0 - ROUGH / radius).clamp(-1.0, 1.0).acos();
-    (turn.to_radians() / step).ceil().clamp(4.0, 256.0) as usize
+    let step = 2.0 * (1.0 - error / radius).clamp(-1.0, 1.0).acos();
+    (turn.to_radians() / step).ceil().clamp(4.0, most as f64) as usize
 }
 
 /// The contours of a shape as corners, close enough to find out what lies near them.
 pub(super) fn sampled(shape: &Shape) -> Vec<Vec<Point>> {
+    corners_of(shape, chords)
+}
+
+/// [`sampled`] with chords within `error` of each arc, for a test against a small tolerance.
+pub(super) fn sampled_within(shape: &Shape, error: f64) -> Vec<Vec<Point>> {
+    corners_of(shape, |curve| chords_within(curve, error, 1024))
+}
+
+fn corners_of(shape: &Shape, pieces: impl Fn(&Curve) -> usize) -> Vec<Vec<Point>> {
     let corners = |path: Path| {
         let mut points = Vec::new();
         for piece in &path {
-            let mut part = piece.sample(chords(&piece.curve));
+            let mut part = piece.sample(pieces(&piece.curve));
             // The next piece starts where this one ends.
             part.pop();
             points.extend(part);

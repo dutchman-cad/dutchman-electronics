@@ -423,3 +423,24 @@ fn a_command_report_carries_the_documented_members() {
     assert!(value["refusal"].is_null());
     assert_eq!(value["loss_counts"]["degraded"], 1);
 }
+
+#[test]
+fn a_left_out_value_is_named_with_its_object() {
+    for (path, message) in [
+        (
+            "/boards/b/vias/v/drills",
+            "The file does not get drills of vias/v",
+        ),
+        (
+            "/boards/b/components/c/pads/1/padstack/thermal",
+            "The file does not get padstack/thermal of components/c/pads/1",
+        ),
+        (
+            "/boards/b/vias/v",
+            "The file does not get vias/v; it is left out",
+        ),
+        ("/free_models", "The file does not get free_models"),
+    ] {
+        assert_eq!(dutchman_board_core::not_written("The file", path), message);
+    }
+}

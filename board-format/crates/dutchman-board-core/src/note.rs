@@ -146,6 +146,29 @@ impl Note {
     }
 }
 
+/// The message for a value that a writer leaves out: which value, and of which object of the
+/// document. `path` is the note's path, such as `/boards/ID/vias/ID/drills`, and `target` names
+/// what is written.
+pub fn not_written(target: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.first() == Some(&"boards") && parts.len() > 2 {
+        parts.drain(..2);
+    }
+    // A collection and an ID name an object; a pad is named with its part.
+    let named = match parts.get(2) {
+        _ if parts.len() < 2 => 0,
+        Some(&"pads") if parts.len() > 3 => 4,
+        _ => 2,
+    };
+    let (object, value) = parts.split_at(named.min(parts.len()));
+    let (object, value) = (object.join("/"), value.join("/"));
+    match (object.is_empty(), value.is_empty()) {
+        (false, false) => format!("{target} does not get {value} of {object}"),
+        (false, true) => format!("{target} does not get {object}; it is left out"),
+        _ => format!("{target} does not get {value}"),
+    }
+}
+
 /// Merges notes with the same code, severity, stage, and disposition. Counts stay exact; the
 /// list of example objects is bounded, and the notes say how many examples were left out.
 #[derive(Debug)]
