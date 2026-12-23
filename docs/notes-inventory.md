@@ -440,7 +440,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
 | `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
 | `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
-| `crates/eagle-brd/src/pour.rs:818` | Polygon pours are computed by us and written as fixed copper, not as zones: a target program cannot fill them again |
+| `crates/eagle-brd/src/pour.rs` | {count} polygon pour(s) are computed by us and written as fixed copper, not as zones, because {why}: a target program cannot fill them again |
 | `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
 | `crates/eagle-brd/src/silk.rs:261` | layer |
 | `crates/eagle-brd/src/silk.rs:261` | invalid |

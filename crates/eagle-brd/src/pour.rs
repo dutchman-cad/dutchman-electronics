@@ -5,6 +5,7 @@ use geo::{
     BooleanOps, BoundingRect, Buffer, Coord, Intersects, Line, LineString, MultiPolygon, Polygon,
     Rect,
 };
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -1038,35 +1039,59 @@ impl<'a> Piece<'a> {
     }
 
     /// Whether `shape` touches or overlaps this piece.
-    fn touches(&self, shape: &Area, bounds: Rect<f64>) -> bool {
+    fn touches(&self, shape: &Area, bounds: Rect<f64>, work: &Work) -> Result<bool, ReadError> {
+        work.spend(1)?;
         if !bounds.intersects(&self.bounds) {
-            return false;
+            return Ok(false);
         }
-        let crossed = self.cells(bounds).any(|key| {
-            self.edges
-                .get(&key)
-                .is_some_and(|edges| edges.iter().any(|line| shape.intersects(line)))
-        });
+        let mut crossed = false;
+        for key in self.cells(bounds) {
+            let edges = self.edges.get(&key).map_or(&[][..], Vec::as_slice);
+            work.spend(edges.len().saturating_add(1))?;
+            if edges.iter().any(|line| shape.intersects(line)) {
+                crossed = true;
+                break;
+            }
+        }
         // With no edge in it, the shape lies wholly inside the piece or wholly outside.
-        crossed
+        Ok(crossed
             || shape.0.iter().any(|p| {
                 p.exterior()
                     .0
                     .first()
                     .is_some_and(|c| self.polygon.intersects(c))
-            })
+            }))
+    }
+}
+
+/// The most comparisons of shapes and pieces of fill that the refill check makes for one board.
+const COMPARISONS: usize = 50_000_000;
+
+/// Counts comparisons, and ends a check that needs too many.
+struct Work(Cell<usize>);
+
+impl Work {
+    fn spend(&self, count: usize) -> Result<(), ReadError> {
+        let left = self
+            .0
+            .get()
+            .checked_sub(count)
+            .ok_or_else(|| invalid("pour refill check limit exceeded"))?;
+        self.0.set(left);
+        Ok(())
     }
 }
 
 /// The tracks, vias, and pads of one net, and which of them touch one another.
-struct Contacts {
+struct Contacts<'a> {
     /// Each shape on each layer: the number of its item among these, its layer, and its bounds.
     shapes: Vec<(usize, usize, Area, Rect<f64>)>,
     joined: Vec<usize>,
+    work: &'a Work,
 }
 
-impl Contacts {
-    fn new(board: &Board, net: &str) -> Result<Self, ReadError> {
+impl<'a> Contacts<'a> {
+    fn new(board: &Board, net: &str, work: &'a Work) -> Result<Self, ReadError> {
         let mut shapes = Vec::new();
         let mut count = 0usize;
         for item in board.copper.iter().filter(|c| c.net() == Some(net)) {
@@ -1094,6 +1119,7 @@ impl Contacts {
                 .skip(i.saturating_add(1))
                 .take_while(|b| b.3.min().x <= a.3.max().x)
             {
+                work.spend(1)?;
                 if a.1 == b.1
                     && a.3.intersects(&b.3)
                     && root(&mut joined, a.0) != root(&mut joined, b.0)
@@ -1103,24 +1129,28 @@ impl Contacts {
                 }
             }
         }
-        Ok(Contacts { shapes, joined })
+        Ok(Contacts {
+            shapes,
+            joined,
+            work,
+        })
     }
 
     /// The items that each piece of a fill on `layer` touches.
-    fn under(&self, layer: usize, fill: &Area) -> Vec<Vec<usize>> {
-        fill.0
-            .iter()
-            .map(|polygon| {
-                let Some(piece) = Piece::new(polygon) else {
-                    return Vec::new();
-                };
-                self.shapes
-                    .iter()
-                    .filter(|s| s.1 == layer && piece.touches(&s.2, s.3))
-                    .map(|s| s.0)
-                    .collect()
-            })
-            .collect()
+    fn under(&self, layer: usize, fill: &Area) -> Result<Vec<Vec<usize>>, ReadError> {
+        let mut all = Vec::new();
+        for polygon in &fill.0 {
+            let mut items = Vec::new();
+            if let Some(piece) = Piece::new(polygon) {
+                for s in self.shapes.iter().filter(|s| s.1 == layer) {
+                    if piece.touches(&s.2, s.3, self.work)? {
+                        items.push(s.0);
+                    }
+                }
+            }
+            all.push(items);
+        }
+        Ok(all)
     }
 
     /// The islands of the net when pieces of fill join these items, with `overlaps` naming the
@@ -1156,17 +1186,17 @@ struct Filled<'a> {
 }
 
 impl<'a> Filled<'a> {
-    fn new(contacts: &Contacts, layer: usize, fill: &'a Area) -> Self {
-        Filled {
+    fn new(contacts: &Contacts<'_>, layer: usize, fill: &'a Area) -> Result<Self, ReadError> {
+        Ok(Filled {
             layer,
             fill,
-            under: contacts.under(layer, fill),
-        }
+            under: contacts.under(layer, fill)?,
+        })
     }
 }
 
 /// The islands of a net with these fills.
-fn islands(contacts: &Contacts, fills: &[&Filled<'_>]) -> usize {
+fn islands(contacts: &Contacts<'_>, fills: &[&Filled<'_>]) -> Result<usize, ReadError> {
     let pieces: Vec<&Vec<usize>> = fills.iter().flat_map(|f| &f.under).collect();
     // Fills of two polygons of the net may join where they overlap, with nothing else there.
     let mut overlaps = Vec::new();
@@ -1185,11 +1215,15 @@ fn islands(contacts: &Contacts, fills: &[&Filled<'_>]) -> usize {
                         continue;
                     };
                     for (n, other) in b.fill.0.iter().enumerate() {
+                        contacts.work.spend(1)?;
+                        let Some(bounds) = other.bounding_rect() else {
+                            continue;
+                        };
+                        if !bounds.intersects(&piece.bounds) {
+                            continue;
+                        }
                         let other = MultiPolygon(vec![other.clone()]);
-                        if other
-                            .bounding_rect()
-                            .is_some_and(|r| piece.touches(&other, r))
-                        {
+                        if piece.touches(&other, bounds, contacts.work)? {
                             overlaps.push((before.saturating_add(k), start.saturating_add(n)));
                         }
                     }
@@ -1199,7 +1233,7 @@ fn islands(contacts: &Contacts, fills: &[&Filled<'_>]) -> usize {
         }
         before = before.saturating_add(a.fill.0.len());
     }
-    contacts.islands(&pieces, &overlaps)
+    Ok(contacts.islands(&pieces, &overlaps))
 }
 
 /// Marks each polygon whose refill would split its net into more islands than the saved copper.
@@ -1241,6 +1275,7 @@ fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
         .keys()
         .filter_map(|&i| drawn.get(i).map(|d| d.net.clone()))
         .collect();
+    let work = Work(Cell::new(COMPARISONS));
     let mut failed = BTreeMap::new();
     for net in nets {
         let of_net: Vec<usize> = refills
@@ -1249,20 +1284,21 @@ fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
             .filter(|&i| drawn.get(i).is_some_and(|d| d.net == net))
             .collect();
         let checked = catch_unwind(AssertUnwindSafe(|| -> Result<_, ReadError> {
-            let contacts = Contacts::new(board, &net)?;
+            let contacts = Contacts::new(board, &net, &work)?;
             let saved: Vec<(usize, Filled)> = drawn
                 .iter()
                 .enumerate()
                 .filter(|(_, d)| d.net == net)
-                .map(|(i, d)| (i, Filled::new(&contacts, d.layer, &d.fill)))
-                .collect();
+                .map(|(i, d)| Ok((i, Filled::new(&contacts, d.layer, &d.fill)?)))
+                .collect::<Result<_, ReadError>>()?;
             let again: BTreeMap<usize, Filled> = of_net
                 .iter()
                 .filter_map(|&i| {
                     let fill = refills.get(&i)?.as_ref()?;
-                    Some((i, Filled::new(&contacts, drawn.get(i)?.layer, fill)))
+                    let filled = Filled::new(&contacts, drawn.get(i)?.layer, fill);
+                    Some(filled.map(|filled| (i, filled)))
                 })
-                .collect();
+                .collect::<Result<_, ReadError>>()?;
             // The islands when these polygons are filled again and the others are not.
             let with = |these: &[usize]| {
                 let fills: Vec<&Filled> = saved
@@ -1274,10 +1310,10 @@ fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
                     .collect();
                 islands(&contacts, &fills)
             };
-            let before = with(&[]);
+            let before = with(&[])?;
             let mut lost = BTreeSet::new();
             for &i in again.keys() {
-                if with(&[i]) > before {
+                if with(&[i])? > before {
                     lost.insert(i);
                 }
             }
@@ -1287,7 +1323,7 @@ fn refill_check(drawn: &mut [Drawn], board: &Board, edge: f64) {
                 .copied()
                 .filter(|i| !lost.contains(i))
                 .collect();
-            if with(&others) > before {
+            if with(&others)? > before {
                 lost.extend(others);
             }
             let unchecked: Vec<usize> = of_net
