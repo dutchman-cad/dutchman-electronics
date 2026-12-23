@@ -94,7 +94,7 @@ The descriptions above give the supported cases and limits.
 | Holes | read |
 | Slots | read |
 | Mask | read |
-| Paste | noted |
+| Paste | read |
 | Silkscreen | read |
 | Courtyards | noted |
 | Components | read |
@@ -163,7 +163,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `attr` | Read in part | `Reader::footprint`: `dnp`. We skip the other keywords without a note. |
 | `property` | Read | `Reader::footprint`: reference, value, text variables, and shown texts. |
 | `variant` | Read in part | `Reader::footprint_variants`: `dnp` and the `Value` field. Other settings and fields are noted. |
-| `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, and mask openings. Paste, clearance, and thermal settings, and pads with no copper layer and no hole, are noted. |
+| `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, mask openings, and which paste layers the pad names, with its paste margin ([paste tests](../../crates/kicad-pcb/tests/paste.rs)). Paste margin ratios, clearance, and thermal settings, and pads with no copper layer and no hole, are noted. |
 | `model` | Read | `Reader::model`: up to 64 shown models. Hidden models are noted. |
 | `zone` | Read in part | `Reader::zone`, as at the top level. When reading for STEP, footprint fills are noted and left out to match KiCad. |
 | `fp_line`, `fp_rect`, `fp_circle`, `fp_poly` | Read | `Reader::graphic_item`, as for the `gr_` shapes. |

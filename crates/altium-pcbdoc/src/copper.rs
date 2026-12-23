@@ -807,11 +807,33 @@ impl CopperLayers {
         )
     }
 
-    /// The index in `layers` for a text on layer byte `number`: a copper layer or an overlay layer
-    /// (see [`Self::overlay_layer`]). `None` for a layer whose drawings are not read.
+    /// The index in `layers` for a text on layer byte `number`: a copper layer, an overlay layer
+    /// (see [`Self::overlay_layer`]), or a solder mask layer, where its letters are openings.
+    /// `None` for a layer whose drawings are not read.
     pub(crate) fn text_layer(&mut self, number: u8) -> Option<usize> {
         self.copper_index(number)
             .or_else(|| self.overlay_layer(number))
+            .or_else(|| self.mask_layer(number))
+    }
+
+    /// The index in `layers` for a solder mask layer (byte 37 or 38), which is added the first
+    /// time a text on it is read.
+    fn mask_layer(&mut self, number: u8) -> Option<usize> {
+        let side = self.mask_side(number)?;
+        if let Some(index) = self.others.get(&number) {
+            return Some(*index);
+        }
+        self.names.get(usize::from(number))?.as_ref()?;
+        let layer = Layer {
+            name: self.name(number),
+            kind: LayerKind::SolderMask,
+            side: Some(side),
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        Some(self.add(number, layer))
     }
 
     /// The index in `layers` for an overlay layer (byte 33 or 34), which is

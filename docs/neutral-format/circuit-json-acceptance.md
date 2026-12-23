@@ -97,6 +97,9 @@ note at the pad, or at the mask field, mask layer, or copper layer of its padsta
 comes from. A margin for each side of a rectangle (`soldermask_margin_left` and so on) breaks the
 check; our writer writes none.
 
+A drawing or a text on a mask layer is an opening too, and Circuit JSON has no element that means one.
+The notes must name or count each one, by layer and kind.
+
 | Fields | Vendored evidence |
 |---|---|
 | Pads | Documented: `pcb/pcb_smtpad.ts` lines 20 and 21, `is_covered_with_solder_mask: z.boolean().optional(),` and `soldermask_margin: z.number().optional(),`; `pcb/pcb_plated_hole.ts` line 14, `is_covered_with_solder_mask: z.boolean().optional(),`, and line 22, `soldermask_margin: z.number().optional(),`; `pcb/pcb_hole.ts` lines 16 and 17, the same two |
@@ -230,7 +233,8 @@ silkscreen.
 For each pad whose paste the source knows, we work out the paste from the copper of the pad and its
 margin: side, place, shape, size, and turn. A pad that gets no paste must have none in the file.
 When the source does not say whether a pad gets paste, there is nothing to compare, and paste for
-such a pad is extra.
+such a pad is extra. A pad with a hole (pin in paste) is compared on each side that states paste,
+also from a KiCad board.
 
 A margin moves every edge of the pad: a rounded corner's radius changes by the margin and does not go
 below zero, and a sharp corner stays sharp. A pad drawn as one contour moves the same way when it is

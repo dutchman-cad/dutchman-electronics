@@ -39,7 +39,7 @@ format compliance or exact rendered output.
 | Holes | read | read | read | read | read | read | read |
 | Slots | read | read | read | read | noted | noted | noted |
 | Mask | read | read | read | read | read | read | read |
-| Paste | noted | noted | noted | noted | noted | noted | read |
+| Paste | noted | read | noted | noted | noted | noted | read |
 | Silkscreen | read | read | read | read | read | read | read |
 | Courtyards | noted | noted | not in the format | noted | noted | noted | noted |
 | Components | read | read | read | read | read | read | read |

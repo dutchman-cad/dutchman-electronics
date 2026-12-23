@@ -525,15 +525,21 @@ def grown(shape, margin):
     return True, {**shape, 'w': width, 'h': height, 'r': radius}
 
 
-def source_paste(pasted, lands):
-    """The paste of each pad whose paste the source knows. `shape` is None for a pad without any."""
+def source_paste(pasted, holed, lands):
+    """The paste of each pad whose paste the source knows: `pasted` for pads without a hole, and
+    `holed` for the top and the bottom of pads with one. `shape` is None for a pad without any."""
     pastes = []
-    for i, paste in pasted.items():
+    faces = [(i, None, paste) for i, paste in pasted.items()]
+    faces += [(i, face, paste) for i, both in holed.items()
+              for face, paste in zip(('top', 'bottom'), both) if paste is not None]
+    for i, face, paste in faces:
         kind, margin = variant(paste)
         land = lands.get(f'/copper/{i}')
         if land is None:
             continue
         for layer, shape in land['copper'].items():
+            if face not in (None, layer):
+                continue
             known, shape = (True, None) if kind == 'Off' else grown(shape, margin)
             pastes.append({'key': land['key'], 'label': land['label'], 'layer': layer,
                            'shape': shape, 'known': known, 'id': land['ids'].get(layer)})
@@ -670,7 +676,8 @@ def source_board(source):
                             'side': (layers[t['layer']]['side'] or 'no side').lower()}
                            for i, t in enumerate(board['texts'])
                            if layers[t['layer']]['kind'] == 'Silkscreen' and t['content'].strip()],
-            'paste': source_paste(board.get('pad_paste', {}), {pad['key']: pad for pad in lands}),
+            'paste': source_paste(board.get('pad_paste', {}), board.get('hole_paste', {}),
+                                  {pad['key']: pad for pad in lands}),
             'tracks': tracks, 'lands': lands, 'holes': holes, 'areas': areas, 'texts': texts,
             'outline': contour_of(outline['outer']),
             'cutouts': [{'key': f'/boards/board/boundary/holes/{i}', 'contour': contour_of(c)}
@@ -1320,6 +1327,9 @@ class Notes:
         self.counted = [(count, [self.source_path(p, adapted) for p in paths])
                         for count, paths in counted]
         self.spares = {}
+        # The same counts with the paths as they are, for the columns that compare with the
+        # neutral document.
+        self.counted_document = list(counted)
         for code, path, *bound in notes:
             if code in ('target.feature_dropped', 'target.intent_flattened'):
                 self.document.add(path)
@@ -2187,6 +2197,14 @@ def compare_mask(document, elements, notes):
         return math.floor(point[0] / TOLERANCE), math.floor(point[1] / TOLERANCE)
 
     written = mask_faces(elements)
+    # A drawing or a text on a mask layer is an opening, for which there is no element: the notes
+    # must name or count each one.
+    drawn = {}
+    for kind in ('graphics', 'texts'):
+        for key, item in board.get(kind, {}).items():
+            if board['layers'][item['layer']]['kind'] == 'solder_mask':
+                path = f'/boards/{board_id}/{kind}/{key}'
+                drawn.setdefault((item['layer'], kind), []).append(path)
     grid = {}
     for part in written:
         grid.setdefault((part['face'], part['via'], *cell_of(part['at'])), []).append(part)
@@ -2222,6 +2240,16 @@ def compare_mask(document, elements, notes):
         used.update(id(p) for p in choices[best])
         if differences[best] is not None:
             cell.differ(noted, f'{label}: {differences[best]}')
+    for (layer, kind), paths in drawn.items():
+        said = sum(path in notes.document for path in paths)
+        said += sum(count - len(listed) for count, listed in notes.counted_document
+                    if not set(paths).isdisjoint(listed))
+        cell.compared += len(paths)
+        text = f'{len(paths)} opening(s) of {kind} on {layer}'
+        if said == len(paths):
+            cell.noted.append(f'{text}: no element opens the mask')
+        else:
+            cell.wrong.append(f'{text}: the notes count {said}')
     return cell
 
 

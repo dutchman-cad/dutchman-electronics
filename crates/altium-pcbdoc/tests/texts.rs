@@ -3,6 +3,7 @@
 
 use altium_pcbdoc::Altium;
 use board_model::{InputFormat, LayerKind, ReadOutcome, Severity, Side, Text, TextFont};
+use std::io::{Read as _, Write as _};
 
 const TOLERANCE: f64 = 0.001;
 
@@ -365,5 +366,37 @@ fn empty_texts_are_left_out_and_the_board_still_reads() -> Result<(), Box<dyn st
         "{:?}",
         out.notes
     );
+    Ok(())
+}
+
+/// No board of ours was saved with a text on a solder mask layer, so we move the text of
+/// one-text.PcbDoc to Top Solder (layer byte 37, as `solder-mask-region` has it) and to Bottom
+/// Solder (38) in memory. Byte 5 of `/Texts6/Data` is the layer of the first text.
+#[test]
+fn a_text_on_a_solder_layer_stays_on_the_mask() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards")
+        .join("one-text.PcbDoc");
+    for (number, name, side) in [
+        (37, "Top Solder", Side::Top),
+        (38, "Bottom Solder", Side::Bottom),
+    ] {
+        let mut file = cfb::CompoundFile::open(std::io::Cursor::new(std::fs::read(&path)?))?;
+        let mut data = Vec::new();
+        file.open_stream("/Texts6/Data")?.read_to_end(&mut data)?;
+        *data.get_mut(5).ok_or("no text record")? = number;
+        file.create_stream("/Texts6/Data")?.write_all(&data)?;
+        file.flush()?;
+        let out = Altium.read(&file.into_inner().into_inner())?;
+        let (t, layer, kind, on) = only_text(&out).ok_or("expected exactly one text")?;
+        assert_eq!(t.content, "TEST");
+        assert_eq!(
+            (layer.as_str(), kind, on),
+            (name, LayerKind::SolderMask, Some(side))
+        );
+        assert!(near(t.at.x, 10.0) && near(t.at.y, 10.0), "{:?}", t.at);
+        assert!(near(t.height, 2.0), "{}", t.height);
+        assert!(out.notes.is_empty(), "{:?}", out.notes);
+    }
     Ok(())
 }

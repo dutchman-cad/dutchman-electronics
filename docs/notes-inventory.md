@@ -87,6 +87,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/stack.rs:176` | ODB++: {other} stack attribute(s) (dielectric constant, loss tangent, material,  copper weight) are not read |
 | `crates/kicad-pcb/src/reader.rs:1173` | dimension arrowhead wings and arrow directions were left out; the saved board does not specify the default wing angle |
 | `crates/kicad-pcb/src/reader.rs:1180` | radial/leader dimension automatic text connections and frames were left out; saved text positions were retained |
+| `crates/kicad-pcb/src/reader.rs:2853` | {count} pad(s) with a solder paste margin ratio: their paste size was omitted |
+| `crates/kicad-pcb/src/reader.rs:2885` | {count} pad(s) with solder paste on the side without their copper: that paste was omitted |
+| `crates/altium-pcbdoc/src/mask.rs:120` | {drilled} pad(s) with a hole have a solder paste expansion of their own; their  paste was omitted, as whether they get any (pin in paste) is unknown |
 
 ## Assumed values
 

@@ -14,9 +14,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
-    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point,
-    ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant,
-    VariantValue, VerticalAnchor, KICAD_LINE_PITCH,
+    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadPaste, PadShape, Placement,
+    Point, ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont,
+    Variant, VariantValue, VerticalAnchor, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
@@ -156,7 +156,6 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                 | "pinfunction"
                 | "pintype"
                 | "die_length"
-                | "solder_paste_margin"
                 | "solder_paste_margin_ratio"
                 | "clearance"
                 | "zone_connect"
@@ -322,6 +321,34 @@ struct Reader {
     shown_layer_names: HashMap<String, String>,
     /// Each footprint's `(variant ...)` entries, in the file's order.
     variant_entries: Vec<FootprintVariant>,
+    /// The solder paste margin and ratio that the board's setup states.
+    board_paste: PasteSettings,
+    /// The solder paste of pads, by index into `copper` (see [`Board::pad_paste`] and
+    /// [`Board::hole_paste`]).
+    pad_paste: std::collections::BTreeMap<usize, PadPaste>,
+    hole_paste: std::collections::BTreeMap<usize, [Option<PadPaste>; 2]>,
+}
+
+/// The solder paste margin, in mm, and margin ratio that a pad, a footprint, or the board's setup
+/// states.
+#[derive(Clone, Copy, Default)]
+struct PasteSettings {
+    margin: Option<f64>,
+    ratio: Option<f64>,
+}
+
+impl PasteSettings {
+    fn read(node: Option<&Node>, margin: &str, ratios: &[&str]) -> Self {
+        let value = |name: &str| {
+            node.and_then(|n| n.child(name))
+                .and_then(|c| c.num(0))
+                .filter(|v| v.is_finite())
+        };
+        PasteSettings {
+            margin: value(margin),
+            ratio: ratios.iter().copied().find_map(value),
+        }
+    }
 }
 
 /// What one footprint's `(variant ...)` entry changes in one board variant (`k10-dnp`): KiCad
@@ -1998,13 +2025,18 @@ impl Reader {
             .child("solder_mask_margin")
             .and_then(|m| m.num(0))
             .filter(|m| m.is_finite());
+        let footprint_paste = PasteSettings::read(
+            Some(fp),
+            "solder_paste_margin",
+            &["solder_paste_margin_ratio", "solder_paste_ratio"],
+        );
         let lib_id = fp.str_at(0).unwrap_or("");
         let name = lib_id.rsplit(':').next().unwrap_or(lib_id).to_string();
 
         for item in fp.args() {
             let Some(head) = item.head() else { continue };
             match head {
-                "pad" => self.pad(item, &frame, owner, footprint_margin),
+                "pad" => self.pad(item, &frame, owner, (footprint_margin, footprint_paste)),
                 "property" => {
                     // Every field that is shown is a text, through the same path as any other;
                     // hidden fields retain their values for text resolution, without ink.
@@ -2559,7 +2591,15 @@ impl Reader {
         })
     }
 
-    fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
+    /// `footprint` has the mask margin and the paste settings of the pad's footprint.
+    fn pad(
+        &mut self,
+        pad: &Node,
+        f: &Frame,
+        owner: Option<&str>,
+        footprint: (Option<f64>, PasteSettings),
+    ) {
+        let (footprint_margin, footprint_paste) = footprint;
         // The pad's number, its first string; an empty one states that the pad has no number.
         let number = pad.str_at(0).map(str::to_string);
         let kind = pad.str_at(1).unwrap_or("");
@@ -2721,7 +2761,9 @@ impl Reader {
         let all = self.layer_index(ALL_COPPER);
         let back_copper = self.layer_index("B.Cu");
         let net = self.stated_net(pad, true);
+        let paste = self.paste_faces(pad, footprint_paste);
         for layer in targets {
+            self.record_paste(layer, drill.is_some(), paste);
             // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
             // B.Cu alone is the back shape.
             let (main, bottom) = match &stack {
@@ -2779,6 +2821,72 @@ impl Reader {
         if hole_only_note {
             self.tally
                 .add(Severity::Dropped, "pad(s) with no copper layer and no hole");
+        }
+    }
+
+    /// Whether a pad names the paste layer of the top and of the bottom, and if it does, how much
+    /// paste it gets there; `None` inside when that is not known.
+    fn paste_faces(
+        &mut self,
+        pad: &Node,
+        footprint: PasteSettings,
+    ) -> [(bool, Option<PadPaste>); 2] {
+        let own = PasteSettings::read(
+            Some(pad),
+            "solder_paste_margin",
+            &["solder_paste_margin_ratio"],
+        );
+        let ratio = own.ratio.or(footprint.ratio).or(self.board_paste.ratio);
+        let named = |side: &str| {
+            pad.child("layers")
+                .map(Node::args)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Node::text)
+                .any(|l| l == side || l == "*.Paste" || l == "F&B.Paste")
+        };
+        let faces = [named("F.Paste"), named("B.Paste")];
+        let by_ratio = ratio.is_some_and(|r| r != 0.0);
+        if by_ratio && faces.contains(&true) {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) with a solder paste margin ratio: their paste size was omitted",
+            );
+        }
+        let stated = match own.margin.or(footprint.margin) {
+            _ if by_ratio => None,
+            Some(margin) => Some(PadPaste::Own(margin)),
+            None => Some(PadPaste::Rule(self.board_paste.margin.unwrap_or(0.0))),
+        };
+        faces.map(|named| (named, stated))
+    }
+
+    /// Keeps the paste of the copper item that comes next, on `layer`. A pad with a hole may have
+    /// paste on each side it names; one without has it on the side of its copper, or none.
+    fn record_paste(&mut self, layer: usize, drilled: bool, faces: [(bool, Option<PadPaste>); 2]) {
+        let at = self.copper.len();
+        let [(top, on_top), (bottom, on_bottom)] = faces;
+        if drilled {
+            let paste = [on_top.filter(|_| top), on_bottom.filter(|_| bottom)];
+            if paste.iter().any(Option::is_some) {
+                self.hole_paste.insert(at, paste);
+            }
+            return;
+        }
+        let ((named, stated), other) = match self.layers.get(layer).and_then(|l| l.side) {
+            Some(Side::Top) => ((top, on_top), bottom),
+            Some(Side::Bottom) => ((bottom, on_bottom), top),
+            _ => return,
+        };
+        // A paste layer of the other side without copper there has no place on this item.
+        if other && !named {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) with solder paste on the side without their copper: that paste was omitted",
+            );
+        }
+        if let Some(paste) = if named { stated } else { Some(PadPaste::Off) } {
+            self.pad_paste.insert(at, paste);
         }
     }
 }
@@ -3295,6 +3403,13 @@ pub fn read(
         mask_openings: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
+        board_paste: PasteSettings::read(
+            root.child("setup"),
+            "pad_to_paste_clearance",
+            &["pad_to_paste_clearance_ratio"],
+        ),
+        pad_paste: Default::default(),
+        hole_paste: Default::default(),
     };
     audit_metadata(root, &mut r.tally);
     let mut font_notes = Vec::new();
@@ -3475,6 +3590,9 @@ pub fn read(
         r.copper = retained;
     }
     if !mapping.0.is_empty() {
+        // A mapping moves copper items, and may split a pad, so their paste is not read then.
+        r.pad_paste.clear();
+        r.hole_paste.clear();
         board_model::map_pad_roles(
             &mut r.copper,
             &mut r.graphics,
@@ -3521,7 +3639,8 @@ pub fn read(
             net_classes: Vec::new(),
             nets_stated: r.nets_stated,
             strata,
-            pad_paste: Default::default(),
+            pad_paste: r.pad_paste,
+            hole_paste: r.hole_paste,
             pours: Vec::new(),
             pour_notes: Vec::new(),
         },

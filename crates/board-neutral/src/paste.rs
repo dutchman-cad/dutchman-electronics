@@ -1,5 +1,6 @@
-//! Solder paste of pads without a hole, in the form the solder mask has: a margin on the paste
-//! layer of the pad's side, which says when it comes from the board's rule.
+//! Solder paste of pads, in the form the solder mask has: a margin on the paste layer of a side,
+//! which says when it comes from the board's rule. A pad without a hole has paste on the side of
+//! its copper; a pad with a hole may have it on either side or both.
 use crate::mask;
 use board_model as b;
 use dutchman_board_core::{Note, Refusal, Stage};
@@ -31,7 +32,7 @@ impl<'a> Pastes<'a> {
     /// A part on the bottom is described as if it were on top, so a board with paste gets both.
     pub(crate) fn new(board: &'a b::Board, out: &mut n::Board) -> Result<Pastes<'a>, Refusal> {
         let mut layers = [None, None];
-        if !board.pad_paste.is_empty() {
+        if !board.pad_paste.is_empty() || !board.hole_paste.is_empty() {
             for (id, side) in layers.iter_mut().zip(SIDES) {
                 *id = Some(mask::face_layer(board, b::LayerKind::Paste, side, out)?);
             }
@@ -47,12 +48,33 @@ impl<'a> Pastes<'a> {
     /// Writes the paste of one pad. `flip` is true for a footprint on the bottom, whose layers
     /// are described as if it were placed on the top.
     pub(crate) fn pad(&mut self, pad: usize, flip: bool, stack: &mut n::Padstack) {
-        let Some(paste) = self.board.pad_paste.get(&pad) else {
-            return;
-        };
-        let Some(side) = face(self.board, pad) else {
-            return;
-        };
+        let mut ruled = false;
+        if let Some(paste) = self.board.pad_paste.get(&pad) {
+            if let Some(side) = face(self.board, pad) {
+                ruled |= self.on_side(*paste, side, flip, stack);
+            }
+        }
+        if let Some(faces) = self.board.hole_paste.get(&pad) {
+            for (paste, side) in faces.iter().zip(SIDES) {
+                if let Some(paste) = paste {
+                    ruled |= self.on_side(*paste, side, flip, stack);
+                }
+            }
+        }
+        if ruled {
+            self.pads += 1;
+        }
+    }
+
+    /// Writes what one side of the board says about the paste of a pad. True when it follows the
+    /// board's rule.
+    fn on_side(
+        &mut self,
+        paste: b::PadPaste,
+        side: b::Side,
+        flip: bool,
+        stack: &mut n::Padstack,
+    ) -> bool {
         let [top, bottom] = &self.layers;
         let layer = if (side == b::Side::Top) != flip {
             top
@@ -60,17 +82,16 @@ impl<'a> Pastes<'a> {
             bottom
         };
         let Some(layer) = layer else {
-            return;
+            return false;
         };
-        let (expansion, inherited_from) = match *paste {
+        let (expansion, inherited_from) = match paste {
             b::PadPaste::Off => {
                 stack.layers.insert(layer.clone(), n::LayerShape::NoCopper);
-                return;
+                return false;
             }
             b::PadPaste::Own(expansion) => (expansion, None),
             b::PadPaste::Rule(expansion) => {
                 self.rule = Some(expansion);
-                self.pads += 1;
                 (expansion, Some(n::Inheritance::BoardRule))
             }
         };
@@ -83,6 +104,7 @@ impl<'a> Pastes<'a> {
                 inherited_from,
             },
         );
+        inherited_from.is_some()
     }
 
     /// Says what became of the board's expansion, which the document has no field for.
