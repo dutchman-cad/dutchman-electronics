@@ -530,10 +530,15 @@ impl Repair<'_> {
                     Err(stuck) => return Ok(Err(stuck)),
                 }
             } else if self.outside.contains(path.as_str()) {
-                let place = self
-                    .sampled(hole)?
-                    .first()
-                    .map(|p| b::Point { x: p.x, y: p.y });
+                // A cutout around the whole outline is outside it too, and it does cut. It
+                // stays, so the board is refused.
+                let start = self.sampled(&region.outer)?.first().copied();
+                let cut = self.sampled(hole)?;
+                if start.is_some_and(|p| surrounds(&cut, p)) {
+                    holes.push(hole.clone());
+                    continue;
+                }
+                let place = cut.first().map(|p| b::Point { x: p.x, y: p.y });
                 let message = format!(
                     "A cutout{} lies wholly outside the board outline, so it cuts nothing and \
                      was left out.",
@@ -692,6 +697,15 @@ impl Repair<'_> {
             .spend((contour.len() as u64).saturating_mul(SAMPLES as u64))?;
         Ok(n::sample_path(contour, SAMPLES))
     }
+}
+
+/// Whether the point lies inside the ring.
+fn surrounds(ring: &[n::Point], p: n::Point) -> bool {
+    let next = ring.iter().cycle().skip(1);
+    let crossings = ring.iter().zip(next).filter(|(a, b)| {
+        (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+    });
+    crossings.count() % 2 == 1
 }
 
 /// The same contour, run the other way.

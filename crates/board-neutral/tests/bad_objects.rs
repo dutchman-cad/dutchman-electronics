@@ -529,6 +529,15 @@ fn a_cutout_outside_the_board_is_left_out() {
 }
 
 #[test]
+fn a_cutout_around_the_whole_board_is_not_left_out() {
+    let mut source = board(Vec::new());
+    source.outline.cutouts = vec![rectangle(-1.0, -1.0, 21.0, 11.0)];
+    let refusal = convert_within(&source, &[], &Budget::default()).unwrap_err();
+    assert_eq!(refusal.code, "convert.invalid");
+    assert!(refusal.message.contains("region.hole_outside"), "{refusal}");
+}
+
+#[test]
 fn an_outline_that_is_not_certain_refuses_and_says_where_it_crosses() {
     let mut hourglass = board(Vec::new());
     hourglass.outline.outer = polygon(&[(0.0, 0.0), (20.0, 10.0), (20.0, 0.0), (0.0, 10.0)]);
