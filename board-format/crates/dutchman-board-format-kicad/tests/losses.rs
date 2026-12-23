@@ -91,6 +91,22 @@ fn a_board_with_nothing_to_lose_has_no_note() {
 }
 
 #[test]
+fn a_shown_name_that_is_a_layer_of_kicad_adds_no_stack_line() {
+    let (text, notes) = changed(|board| {
+        board["layers"].as_object_mut().unwrap().remove("silk");
+        board["footprints"] = json!({});
+        board["components"] = json!({});
+        board["layers"]["top"]["attributes"] = json!({"shown_name":"F.SilkS"});
+    });
+    assert!(text.contains("(0 \"F.Cu\" signal) "), "{text}");
+    assert!(!text.contains("F.SilkS"), "{text}");
+    assert!(
+        paths(&notes).contains(&"/boards/b/layers/top/attributes"),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn the_name_of_the_board_is_its_title() {
     let (text, notes) = changed(|board| board["name"] = "Demo \"A\"".into());
     assert!(notes.is_empty(), "{notes:?}");

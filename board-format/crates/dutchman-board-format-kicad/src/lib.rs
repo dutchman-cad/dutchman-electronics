@@ -304,6 +304,9 @@ fn shown_names<'a>(
     copper: &'a [(String, String)],
 ) -> std::collections::BTreeMap<&'a str, String> {
     let mut taken = std::collections::BTreeSet::from(["Edge.Cuts"]);
+    // One of these as a shown name would pass for a layer of the table, and give the stack a
+    // line for a layer that the table does not have.
+    taken.extend(annotations::table_names());
     taken.extend(copper.iter().map(|(_, name)| name.as_str()));
     let mut shown = std::collections::BTreeMap::new();
     for (id, name) in copper {

@@ -31,6 +31,11 @@ const LAYER_TABLE: &[(&str, &str)] = &[
     ("F.Fab", "(35 \"F.Fab\" user)"),
     ("B.Fab", "(33 \"B.Fab\" user)"),
 ];
+/// The names of KiCad's own layers that our table can list beside the copper and the edge.
+pub(super) fn table_names() -> impl Iterator<Item = &'static str> {
+    LAYER_TABLE.iter().map(|(name, _)| *name)
+}
+
 /// The most user layers of a KiCad board, `User.1` (39), `User.2` (41), and so on. KiCad 10.0.9
 /// opened and saved a board of ours with all 45.
 const USER_LAYERS: usize = 45;
