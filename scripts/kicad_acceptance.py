@@ -4266,11 +4266,33 @@ def source_copper(source, board, stack):
     return found
 
 
+def kicad_fills(board, stack):
+    """The saved fills of the zones that came from a KiCad file, as shapes by layer name and net
+    name. Our KiCad reader fills no zone, so such a fill is the source's own copper."""
+    found = {}
+    for zone in board.get('zones', {}).values():
+        fill = zone.get('fill') or {}
+        if (zone.get('attributes', {}).get('kicad.zone') != 'yes'
+                or fill.get('validity') != 'current'):
+            continue
+        net = net_name(board, zone.get('net'))
+        for layer_id, pieces in fill.get('regions', {}).items():
+            layer = copper_name(board, layer_id)
+            for piece in pieces:
+                outline = neutral_outline(piece)
+                if layer in stack and outline is not None and outline.chords:
+                    found.setdefault((layer, net), []).append(Shape(outline.chords, filled=True))
+    return found
+
+
 def evidence_of(source, board_id, board, stack, names):
     """The copper against which a short is judged: that of the source board, or for a document
     written by hand, which has none, that of the document itself."""
     if source:
-        return source_copper(source, board, stack)
+        found = source_copper(source, board, stack)
+        for key, shapes in kicad_fills(board, stack).items():
+            found.setdefault(key, []).extend(shapes)
+        return found
     found = {}
     loose = []
     for net, nodes in [*source_nodes(board_id, board, loose=loose).items(), ('', loose)]:

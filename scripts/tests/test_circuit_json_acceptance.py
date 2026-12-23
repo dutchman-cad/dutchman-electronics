@@ -156,6 +156,25 @@ class ShortTests(unittest.TestCase):
             self.assertEqual(cell['result'], 'wrong')
             self.assertIn('N1 and N2 on top at', cell['wrong'][0])
 
+    def test_a_saved_kicad_fill_is_the_sources_own_copper(self):
+        def area(trace):
+            net = trace(2, (8, 8), (9, 8))[:1]
+            return [*net, {'type': 'pcb_copper_pour', 'shape': 'polygon', 'layer': 'top',
+                           'source_net_id': 'n2', 'points': [
+                               {'x': x, 'y': y} for x, y in ((1, -1), (3, -1), (3, 1), (1, 1))]}]
+        ends = [{'x': x, 'y': y} for x, y in ((1, -1), (3, -1), (3, 1), (1, 1))]
+        outer = [{'curve': {'type': 'line', 'start': a, 'end': b}}
+                 for a, b in zip(ends, ends[1:] + ends[:1])]
+        zone = {'attributes': {'kicad.zone': 'yes'}, 'net': {'state': 'net', 'id': 'net-N2'},
+                'fill': {'validity': 'current', 'regions': {'layer-0': [{'outer': outer}]}}}
+        own = ('N1', (0, 0), (4, 0))
+        for said, expected in ((zone, 'noted'), ({**zone, 'attributes': {}}, 'wrong'),
+                               ({**zone, 'fill': {**zone['fill'], 'validity': 'stale'}}, 'wrong')):
+            board = {**self.BOARD['boards']['b'], 'nets': {'net-N2': {'net_name': 'N2'}},
+                     'zones': {'z': said}}
+            with mock.patch.object(self, 'BOARD', {'boards': {'b': board}}):
+                self.assertEqual(self.shorts(area, own)['result'], expected, said)
+
     def test_none_and_the_sources_own(self):
         self.assertEqual(self.shorts(lambda trace: trace(2, (0, 1), (4, 1)))['result'], 'right')
         cell = self.shorts(lambda trace: trace(2, (2, -2), (2, 2)), ('N1', (0, 0), (4, 0)),
