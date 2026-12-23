@@ -8,7 +8,7 @@
 //! against circuit-json 0.0.560 as written by tscircuit 0.0.3288. Model references and
 //! board colors also follow the public README/type reference cached with circuit-json 0.0.564.
 //!
-//! What is read: the board outline (rectangle or polygon) and thickness, holes and cutouts,
+//! What is read: the board outline (rectangle or polygon) and thickness, holes and cutouts, keepouts,
 //! plated holes, vias, SMT pads, traces, copper pours, silkscreen text, and component
 //! placements. A layer mapping also reads part courtyards. We map the exact names returned by `layers`, after board selection, using
 //! the shared layer roles and validation. Empty mappings preserve the original output.
@@ -26,6 +26,8 @@ use serde_json::Value;
 
 mod alphabet;
 mod courtyard;
+mod design;
+mod keepout;
 mod layer_list;
 mod loss;
 mod mapping;
@@ -155,6 +157,21 @@ impl CircuitJson {
         Ok(result)
     }
 
+    /// [`Self::read_board`] for a design file: it also keeps what a finished board does not show.
+    /// Courtyards, fabrication and other notes, solder paste openings, and copper text go on
+    /// layers of their own, and a round or slotted hole stays a drilled hole.
+    pub fn read_design(&self, bytes: &[u8], board: Option<&str>) -> Result<ReadOutcome, ReadError> {
+        let elements = parse(bytes)?;
+        let (chosen, notes) = board_elements(&elements, board)?;
+        let reader = Reader {
+            design: true,
+            ..Reader::default()
+        };
+        let mut result = reader.read(&chosen)?;
+        result.notes.extend(notes);
+        Ok(result)
+    }
+
     /// Reads the selected board with explicit roles for the names returned by `layers`.
     pub fn read_board_mapped(
         &self,
@@ -168,7 +185,11 @@ impl CircuitJson {
             let all = parse(bytes)?;
             let (elements, _) = board_elements(&all, board)?;
             let (courtyards, total) = courtyard::read(&elements);
-            courtyard::add(&mut result.board, &courtyards);
+            courtyard::add(
+                &mut result.board.layers,
+                &mut result.board.graphics,
+                &courtyards,
+            );
             mapping::apply(&mut result, &listed, mapping)?;
             courtyard::recount(&mut result, &courtyards, total);
         }
@@ -335,6 +356,10 @@ fn length_of(v: &Value) -> Option<f64> {
             let s = s.trim();
             let (num, factor) = if let Some(n) = s.strip_suffix("mm") {
                 (n, 1.0)
+            } else if let Some(n) = s.strip_suffix("cm") {
+                (n, 10.0)
+            } else if let Some(n) = s.strip_suffix("um").or_else(|| s.strip_suffix("\u{b5}m")) {
+                (n, 0.001)
             } else if let Some(n) = s.strip_suffix("mil") {
                 (n, 0.0254)
             } else if let Some(n) = s.strip_suffix("in") {
@@ -353,17 +378,19 @@ fn length(e: &Value, key: &str) -> Option<f64> {
     e.get(key).and_then(length_of)
 }
 
-/// An angle in degrees: a number, or a string like "90deg".
+/// An angle in degrees: a number, or a string like "90deg" or "1.5rad" (`rotation` of the
+/// definitions' units).
 fn angle(e: &Value, key: &str) -> Option<f64> {
     let v = e.get(key)?;
     let n = match v {
         Value::Number(n) => n.as_f64()?,
-        Value::String(s) => s
-            .trim()
-            .trim_end_matches("deg")
-            .trim()
-            .parse::<f64>()
-            .ok()?,
+        Value::String(s) => {
+            let s = s.trim();
+            match s.strip_suffix("rad") {
+                Some(radians) => radians.trim().parse::<f64>().ok()?.to_degrees(),
+                None => s.trim_end_matches("deg").trim().parse::<f64>().ok()?,
+            }
+        }
         _ => return None,
     };
     (n.is_finite() && n.abs() <= 3600.0).then_some(n)
@@ -507,6 +534,8 @@ fn pill(center: Point, width: f64, height: f64, rotation: f64) -> Contour {
 
 #[derive(Default)]
 struct Reader {
+    /// Whether to keep what only a design file shows (see [`CircuitJson::read_design`]).
+    design: bool,
     notes: Vec<Note>,
     /// Counted things not read, by description.
     skipped: BTreeMap<String, usize>,
@@ -573,10 +602,28 @@ impl Reader {
             }
         };
         let thickness = length(board, "thickness").filter(|t| *t > 0.0);
-        let copper_count = board
-            .get("num_layers")
-            .and_then(Value::as_u64)
-            .unwrap_or(2)
+        let stated_count = board.get("num_layers").and_then(Value::as_u64);
+        // The definitions give a board 4 layers when it says nothing. We take that only when an
+        // element names an inner layer.
+        let inner_named = || {
+            elements.iter().any(|e| {
+                let named = |v: &Value| layer_name(v).is_some_and(|n| n.starts_with("inner"));
+                named(e)
+                    || e.get("route")
+                        .and_then(Value::as_array)
+                        .is_some_and(|route| route.iter().any(named))
+            })
+        };
+        let copper_count = stated_count
+            .unwrap_or_else(|| {
+                let count = if inner_named() { 4 } else { 2 };
+                self.assume(if count == 4 {
+                    "board(s) without num_layers that name an inner layer: read with 4 copper layers"
+                } else {
+                    "board(s) without num_layers: read with 2 copper layers, not the definitions' default of 4"
+                });
+                count
+            })
             .clamp(1, MAX_LAYERS);
 
         // Layers: copper top, inner1.., bottom; then the two silkscreens.
@@ -684,6 +731,7 @@ impl Reader {
                 let typed = match text(e, "ftype") {
                     Some("simple_resistor") => text(e, "display_resistance"),
                     Some("simple_capacitor") => text(e, "display_capacitance"),
+                    Some("simple_inductor") => text(e, "display_inductance"),
                     _ => None,
                 };
                 let value = text(e, "display_value").or(typed)?;
@@ -703,11 +751,20 @@ impl Reader {
         };
         let explicit_vias: std::collections::BTreeSet<_> = of("pcb_via")
             .into_iter()
-            .filter(|e| {
-                length(e, "outer_diameter").is_some() && length(e, "hole_diameter").is_some()
-            })
+            .filter(|e| via_sizes(e).is_some())
             .filter_map(|e| xy(e).map(key))
             .collect();
+        // The nets of route vias that stand for an explicit `pcb_via`, by place.
+        let mut route_via_nets = BTreeMap::new();
+        let plugged = board.get("default_via_plugged").and_then(Value::as_bool) == Some(true);
+        let protection = board_model::ViaProtection {
+            plugged: [plugged.then_some(true); 2],
+            ..Default::default()
+        };
+        // The SMT pads by their element's ID, for the solder paste of a design read.
+        let mut smt_pads: Vec<(Option<&str>, usize)> = Vec::new();
+        let mut keepouts = Vec::new();
+        let mut pours = 0usize;
         let copper_nets = nets::CopperNets::new(elements);
         let mut reused_vias = 0usize;
         let pin_names = nets::PinNames::new(elements);
@@ -757,6 +814,27 @@ impl Reader {
                 continue;
             };
             let copper_start = copper.len();
+            if matches!(
+                kind,
+                "pcb_smtpad"
+                    | "pcb_plated_hole"
+                    | "pcb_hole"
+                    | "pcb_cutout"
+                    | "pcb_copper_pour"
+                    | "pcb_component"
+            ) && [
+                "ccw_rotation",
+                "rotation",
+                "rect_ccw_rotation",
+                "hole_ccw_rotation",
+            ]
+            .iter()
+            .any(|k| given(e, k).is_some() && angle(e, k).is_none())
+            {
+                self.assume(
+                    "element(s) with a rotation that is not a usable angle: read as not turned",
+                );
+            }
             match kind {
                 "pcb_board" => {}
                 "pcb_port" => {}
@@ -782,19 +860,34 @@ impl Reader {
                 },
                 "pcb_cutout" => match cutout_contour(e) {
                     Some(c) => cutouts.push(c),
+                    None if text(e, "shape") == Some("path") => self.skip(
+                        "path cutout(s) omitted: the definitions do not say how the ends and joints of a slot along a path look",
+                    ),
                     None => self.bad(kind),
                 },
                 "pcb_plated_hole" => match plated_hole(e, multi) {
-                    Some(pad) => copper.push(pad),
+                    Some(pad) => {
+                        let listed = e.get("layers").and_then(Value::as_array);
+                        let lists = |name: &str| {
+                            listed.is_some_and(|l| {
+                                l.iter().any(|v| {
+                                    v.as_str().or_else(|| text(v, "name")) == Some(name)
+                                })
+                            })
+                        };
+                        if listed.is_some_and(|l| !l.is_empty())
+                            && copper_count > 1
+                            && !(lists("top") && lists("bottom"))
+                        {
+                            self.assume("plated hole(s) whose layers leave out an outer layer: drawn on every copper layer");
+                        }
+                        copper.push(pad);
+                    }
                     None => self.bad(kind),
                 },
-                "pcb_via" => match (
-                    xy(e),
-                    length(e, "outer_diameter"),
-                    length(e, "hole_diameter"),
-                ) {
-                    (Some(at), Some(diameter), Some(drill)) => copper.push(CopperItem::Via {
-                        protection: Default::default(),
+                "pcb_via" => match (xy(e), via_sizes(e)) {
+                    (Some(at), Some((diameter, drill))) => copper.push(CopperItem::Via {
+                        protection,
                         net: None,
                         at,
                         diameter,
@@ -810,10 +903,11 @@ impl Reader {
                     }),
                     _ => self.bad(kind),
                 },
-                "pcb_smtpad" => match smt_pad(e, copper_layer(text(e, "layer"))) {
+                "pcb_smtpad" => match smt_pad(e, copper_layer(layer_name(e))) {
                     Some((pad, opening)) => {
+                        smt_pads.push((text(e, "pcb_smtpad_id"), copper.len()));
                         copper.push(pad);
-                        let side = match text(e, "layer") {
+                        let side = match layer_name(e) {
                             Some("top") => Some(Side::Top),
                             Some("bottom") => Some(Side::Bottom),
                             _ => None,
@@ -828,25 +922,42 @@ impl Reader {
                     }
                     None => self.bad(kind),
                 },
-                "pcb_trace" => match traces(e, &copper_layer) {
-                    Some((tracks, vias)) => {
+                "pcb_trace" => match traces(e, board, &copper_layer) {
+                    Some(Route {
+                        tracks,
+                        vias,
+                        lost,
+                    }) => {
+                        for what in lost {
+                            self.assume(what);
+                        }
                         copper.extend(tracks);
-                        for via in vias {
-                            if matches!(&via, CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)))
-                            {
-                                reused_vias = reused_vias.saturating_add(1);
-                            } else {
-                                copper.push(via);
+                        for mut via in vias {
+                            match &mut via {
+                                CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)) => {
+                                    reused_vias = reused_vias.saturating_add(1);
+                                    if let Some(net) = copper_nets.resolve(e, &mut Vec::new()) {
+                                        route_via_nets.insert(key(*at), net);
+                                    }
+                                }
+                                CopperItem::Via {
+                                    protection: stated, ..
+                                } => {
+                                    *stated = protection;
+                                    copper.push(via);
+                                }
+                                _ => {}
                             }
                         }
                     }
                     None => self.bad(kind),
                 },
                 "pcb_copper_pour" => {
-                    match (pour_contour(e), copper_layer(text(e, "layer"))) {
+                    match (pour_contour(e), copper_layer(layer_name(e))) {
                         (Some((contour, holes)), Some(layer)) => {
+                            pours = pours.saturating_add(1);
                             // A pour not covered with mask is bare copper, as in tscircuit's view.
-                            let side = match text(e, "layer") {
+                            let side = match layer_name(e) {
                                 Some("top") => Some(Side::Top),
                                 Some("bottom") => Some(Side::Bottom),
                                 _ => None,
@@ -971,7 +1082,7 @@ impl Reader {
                                 .to_string(),
                             at,
                             rotation_deg: angle(e, "rotation").unwrap_or(0.0),
-                            side: if text(e, "layer") == Some("bottom") {
+                            side: if layer_name(e) == Some("bottom") {
                                 Side::Bottom
                             } else {
                                 Side::Top
@@ -990,6 +1101,16 @@ impl Reader {
                         None => self.bad(kind),
                     }
                 }
+                "pcb_keepout" => match keepout::read(e, &copper_layer) {
+                    Some(read) => {
+                        for what in read.lost {
+                            self.skip(what);
+                        }
+                        keepouts.push(read.keepout);
+                    }
+                    None => self.skip("pcb_keepout element(s) of a shape or layers we cannot read, omitted"),
+                },
+                k if self.design && design::takes(k) => {}
                 "pcb_solder_paste" => {
                     self.skip("solder paste openings (not part of the board model)")
                 }
@@ -1046,6 +1167,41 @@ impl Reader {
                     }
                 }
             }
+        }
+
+        // A via that a route and an explicit element both give takes the route's net when the
+        // element links none.
+        for item in &mut copper {
+            if let CopperItem::Via { at, net, .. } = item {
+                if net.is_none() {
+                    *net = route_via_nets.get(&key(*at)).cloned();
+                }
+            }
+        }
+        if pours > 0 {
+            self.notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "{pours} copper pour(s) are fixed copper: Circuit JSON gives no fill settings"
+                ),
+            });
+        }
+        let mut pad_paste = BTreeMap::new();
+        if self.design {
+            design::add(
+                &mut self,
+                elements,
+                design::Parts {
+                    owners: &owners,
+                    smt_pads: &smt_pads,
+                    multi,
+                    layers: &mut layers,
+                    cutouts: &mut cutouts,
+                    copper: &mut copper,
+                    graphics: &mut graphics,
+                    pad_paste: &mut pad_paste,
+                },
+            );
         }
 
         let cad_by_name: BTreeMap<_, _> = of("cad_component")
@@ -1270,6 +1426,8 @@ impl Reader {
                 graphics,
                 texts,
                 components,
+                keepouts,
+                pad_paste,
                 appearance: {
                     // tscircuit's own 3D view: a dark green mask (opaque, over the board),
                     // white silkscreen and yellow-gold pads, unless the board names its own.
@@ -1445,8 +1603,19 @@ const ANCHORS: [&str; 9] = [
 /// `pcb_silkscreen_text.ts` of the definitions. Returns the strokes with what the element says
 /// that we do not draw as given, and the number of characters with no glyph (left blank).
 fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Silk, usize)> {
-    let mut silk = Silk::default();
     let at = point(e, "anchor_position")?;
+    stroke_text(e, at, 0.2, layer, bottom)
+}
+
+/// [`silk_text`] anchored at `at`, `default_size` high when the element gives no `font_size`.
+fn stroke_text(
+    e: &Value,
+    at: Point,
+    default_size: f64,
+    layer: usize,
+    bottom: bool,
+) -> Option<(Silk, usize)> {
+    let mut silk = Silk::default();
     // A line break is a bare LF, a CR LF pair (a file written on Windows) or the two characters
     // backslash and n; none of them leaves a carriage return in a line.
     let content = text(e, "text")?.replace("\\n", "\n").replace("\r\n", "\n");
@@ -1464,7 +1633,7 @@ fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Silk, usize)> {
         );
     }
     let stated_size = given(e, "font_size");
-    let size = stated_size.and_then(length_of).unwrap_or(0.2);
+    let size = stated_size.and_then(length_of).unwrap_or(default_size);
     if stated_size.is_some_and(|v| length_of(v).is_none()) {
         silk.assumed
             .push("silkscreen text(s) with a font_size that is not a length: drawn 0.2 mm high");
@@ -2223,12 +2392,19 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
             let d = length(e, "radius")? * 2.0;
             (PadShape::Round, d, d, 0.0)
         }
-        "pill" | "rotated_pill" => (
-            PadShape::Oval,
-            length(e, "width")?,
-            length(e, "height")?,
-            angle(e, "ccw_rotation").unwrap_or(0.0),
-        ),
+        "pill" | "rotated_pill" => {
+            let (w, h) = (length(e, "width")?, length(e, "height")?);
+            let shorter = w.min(h);
+            // A pill is a rounded rectangle; a `radius` below half the short side keeps the
+            // ends from being round.
+            let shape = match length(e, "radius") {
+                Some(r) if r > 0.0 && r < shorter / 2.0 - 1e-6 => PadShape::RoundedRectangle {
+                    radius_ratio: r / shorter,
+                },
+                _ => PadShape::Oval,
+            };
+            (shape, w, h, angle(e, "ccw_rotation").unwrap_or(0.0))
+        }
         _ => return None,
     };
     let corner = length(e, "corner_radius")
@@ -2257,22 +2433,67 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
     ))
 }
 
-type Tracks = (Vec<CopperItem>, Vec<CopperItem>);
+/// A via's ring and drill diameters. `pcb_via` of the definitions gives each a default.
+fn via_sizes(e: &Value) -> Option<(f64, f64)> {
+    let size = |key: &str, default: f64| match given(e, key) {
+        Some(v) => length_of(v),
+        None => Some(default),
+    };
+    Some((size("outer_diameter", 0.6)?, size("hole_diameter", 0.25)?))
+}
+
+/// What one trace's route gives.
+struct Route {
+    tracks: Vec<CopperItem>,
+    vias: Vec<CopperItem>,
+    /// What the route says that the tracks do not, by description.
+    lost: Vec<&'static str>,
+}
 
 /// A trace's route: wire points on one layer become tracks between them; via points become
-/// vias (tscircuit's default via size when the point gives none).
-fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option<Tracks> {
+/// vias (tscircuit's default via size when the point gives none), and the route goes on from a
+/// via on its `to_layer`. A `through_pad` point runs from its `start` to its `end` through a
+/// pad.
+fn traces(
+    e: &Value,
+    board: &Value,
+    layer_of: &dyn Fn(Option<&str>) -> Option<usize>,
+) -> Option<Route> {
     let route = e.get("route")?.as_array()?;
     if route.len() > MAX_POINTS {
         return None;
     }
     let mut tracks = Vec::new();
     let mut vias = Vec::new();
+    let mut lost = Vec::new();
     let mut previous: Option<(Point, Option<usize>, f64)> = None;
+    let mut run = |from: Point, to: Point, layer: usize, width: f64| {
+        if from != to {
+            tracks.push(CopperItem::Track {
+                layer,
+                from,
+                to,
+                width,
+                net: None,
+            });
+        }
+    };
+    let named = |p: &Value, key: &str| {
+        p.get(key)
+            .and_then(|v| v.as_str().or_else(|| text(v, "name")))
+            .and_then(|n| layer_of(Some(n)))
+    };
     for p in route {
-        let at = xy(p)?;
         match text(p, "route_type") {
             Some("via") => {
+                let at = xy(p)?;
+                let mut width = 0.15;
+                if let Some((from, layer, prev_width)) = previous {
+                    width = prev_width;
+                    if let Some(l) = layer {
+                        run(from, at, l, prev_width);
+                    }
+                }
                 vias.push(CopperItem::Via {
                     protection: Default::default(),
                     net: None,
@@ -2283,31 +2504,48 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
                     drill: length(p, "via_hole_diameter")
                         .or_else(|| length(p, "hole_diameter"))
                         .unwrap_or(0.3),
-                    tented: [Some(false), Some(false)],
+                    tented: via_tenting(p, board),
                     mask_expansion: [None, None],
                     layers: None,
                 });
-                previous = None;
+                previous = named(p, "to_layer").map(|l| (at, Some(l), width));
+            }
+            Some("through_pad") => {
+                let (start, end) = (point(p, "start")?, point(p, "end")?);
+                let (first, last) = (named(p, "start_layer"), named(p, "end_layer"));
+                let width = length(p, "width").unwrap_or(0.15);
+                if let Some((from, layer, prev_width)) = previous {
+                    if let (Some(l), true) = (layer, layer == first) {
+                        run(from, start, l, prev_width);
+                    }
+                }
+                if let (Some(l), true) = (first, first == last) {
+                    run(start, end, l, width);
+                }
+                previous = Some((end, last, width));
             }
             _ => {
-                let layer = layer_of(text(p, "layer"));
+                let at = xy(p)?;
+                let layer = named(p, "layer");
+                if layer.is_none() {
+                    lost.push("trace route point(s) on no layer of the board: the tracks to and from them are omitted");
+                }
                 let width = length(p, "width").unwrap_or(0.15);
+                if length(p, "end_width").is_some_and(|end| (end - width).abs() > 1e-9) {
+                    lost.push("tapered trace segment(s): drawn at their start width");
+                }
                 if let Some((from, prev_layer, prev_width)) = previous {
                     if let (Some(l), true) = (layer, prev_layer == layer) {
-                        tracks.push(CopperItem::Track {
-                            layer: l,
-                            from,
-                            to: at,
-                            width: prev_width,
-                            net: None,
-                        });
+                        run(from, at, l, prev_width);
+                    } else if layer.is_some() && prev_layer.is_some() && from != at {
+                        lost.push("trace segment(s) that change layer without a via: omitted");
                     }
                 }
                 previous = Some((at, layer, width));
             }
         }
     }
-    Some((tracks, vias))
+    Some(Route { tracks, vias, lost })
 }
 
 #[cfg(test)]

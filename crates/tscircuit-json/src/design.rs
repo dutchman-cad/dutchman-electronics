@@ -1,0 +1,491 @@
+//! What only a design file shows, read by [`CircuitJson::read_design`]: courtyards, fabrication
+//! and other notes, solder paste, copper text, and drilled holes without plating. The element
+//! and field names are those of `third_party/circuit-json`.
+use super::*;
+use board_model::{LayerPurpose, PadPaste};
+
+/// The pen of a note or fabrication drawing that states none, in mm: the definitions' default.
+const PEN: f64 = 0.1;
+/// The height of a note or fabrication text that states none, in mm: the definitions' default.
+const TEXT_SIZE: f64 = 1.0;
+/// Millimeters and degrees: how close a paste opening must be to its pad to be that pad's own.
+const SAME: f64 = 1e-6;
+
+/// Whether [`add`] reads elements of this type.
+pub(super) fn takes(kind: &str) -> bool {
+    kind.starts_with("pcb_courtyard_")
+        || kind.starts_with("pcb_fabrication_note_")
+        || kind.starts_with("pcb_note_")
+        || matches!(kind, "pcb_solder_paste" | "pcb_copper_text")
+}
+
+/// The parts of the board that [`add`] reads and writes.
+pub(super) struct Parts<'a, 'e> {
+    /// The designator of each part, by `pcb_component_id`.
+    pub(super) owners: &'a BTreeMap<&'e str, &'e str>,
+    /// Each SMT pad's element ID and its place in `copper`.
+    pub(super) smt_pads: &'a [(Option<&'e str>, usize)],
+    /// The layer that stands for all copper.
+    pub(super) multi: usize,
+    pub(super) layers: &'a mut Vec<Layer>,
+    pub(super) cutouts: &'a mut Vec<Contour>,
+    pub(super) copper: &'a mut Vec<CopperItem>,
+    pub(super) graphics: &'a mut Vec<Graphic>,
+    pub(super) pad_paste: &'a mut BTreeMap<usize, PadPaste>,
+}
+
+/// The layer of this name, added after all others when it is new.
+fn layer(
+    layers: &mut Vec<Layer>,
+    name: &str,
+    kind: LayerKind,
+    side: Side,
+    purpose: Option<LayerPurpose>,
+) -> usize {
+    if let Some(index) = layers.iter().position(|l| l.name == name) {
+        return index;
+    }
+    layers.push(Layer {
+        name: name.into(),
+        kind,
+        side: Some(side),
+        position: None,
+        purpose,
+        pair: None,
+        counts: None,
+    });
+    layers.len().saturating_sub(1)
+}
+
+pub(super) fn add(reader: &mut Reader, elements: &[Value], mut parts: Parts<'_, '_>) {
+    let (courtyards, total) = courtyard::read(elements);
+    for _ in courtyards.len()..total {
+        reader.skip("courtyard(s) with an unusable shape, layer, or size, omitted");
+    }
+    if !courtyards.is_empty() {
+        reader.notes.push(Note {
+            severity: Severity::Info,
+            message: format!(
+                "{} courtyard outline(s) read, drawn with a 0.1 mm line",
+                courtyards.len()
+            ),
+        });
+    }
+    courtyard::add(parts.layers, parts.graphics, &courtyards);
+
+    let mut holes = Vec::new();
+    let mut pasted = false;
+    for e in elements {
+        let Some(kind) = text(e, "type") else {
+            continue;
+        };
+        match kind {
+            "pcb_hole" => hole(e, &mut parts, &mut holes),
+            "pcb_solder_paste" => {
+                pasted = true;
+                paste(reader, e, &mut parts);
+            }
+            "pcb_copper_text" => copper_text(reader, e, &mut parts),
+            k if k.starts_with("pcb_fabrication_note_") || k.starts_with("pcb_note_") => {
+                drawing(reader, e, k, &mut parts)
+            }
+            _ => {}
+        }
+    }
+    parts.cutouts.retain(|c| !holes.contains(c));
+    // A file that lists its paste openings gives an SMT pad no paste but those.
+    if pasted {
+        for (_, index) in parts.smt_pads {
+            parts.pad_paste.entry(*index).or_insert(PadPaste::Off);
+        }
+    }
+}
+
+/// A round or slotted hole without plating: a drilled pad without copper in place of the cutout
+/// the reader made of it. A square or rectangular hole stays a cutout, which a router makes.
+fn hole(e: &Value, parts: &mut Parts<'_, '_>, drilled: &mut Vec<Contour>) {
+    let Some(at) = xy(e) else {
+        return;
+    };
+    let hole = match text(e, "hole_shape").unwrap_or("circle") {
+        "circle" => length(e, "hole_diameter")
+            .filter(|d| *d > 0.0)
+            .map(|diameter| Hole::Round { diameter }),
+        "oval" | "pill" | "rotated_pill" => {
+            match (length(e, "hole_width"), length(e, "hole_height")) {
+                (Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
+                    Some(Hole::slot(h, w, angle(e, "ccw_rotation").unwrap_or(0.0)).0)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let (Some(hole), Some(outline)) = (hole, hole_contour(e, 0.0)) else {
+        return;
+    };
+    drilled.push(outline);
+    let open = !covered(e);
+    parts.copper.push(CopperItem::PolygonPad {
+        number: Some(String::new()),
+        net: None,
+        inner: Vec::new(),
+        layer: parts.multi,
+        at,
+        shapes: Vec::new(),
+        bottom: None,
+        hole: Some(hole),
+        plated: false,
+        owner: text(e, "pcb_component_id")
+            .and_then(|id| parts.owners.get(id))
+            .map(|name| (*name).to_string()),
+        tented: [Some(!open); 2],
+        mask_expansion: [open.then_some(0.0); 2],
+    });
+}
+
+fn side_of(e: &Value) -> Option<Side> {
+    match layer_name(e) {
+        Some("top") => Some(Side::Top),
+        Some("bottom") => Some(Side::Bottom),
+        _ => None,
+    }
+}
+
+fn owner(e: &Value, parts: &Parts<'_, '_>) -> Option<String> {
+    text(e, "pcb_component_id")
+        .and_then(|id| parts.owners.get(id))
+        .map(|name| (*name).to_string())
+}
+
+/// One paste opening. An opening on the pad it names, of the pad's shape, becomes that pad's own
+/// paste margin; any other is drawn on the paste layer of its side.
+fn paste(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) {
+    let Some(side) = side_of(e) else {
+        reader.skip("solder paste opening(s) on neither the top nor the bottom, omitted");
+        return;
+    };
+    let Some((contour, holes)) = opening(reader, e) else {
+        reader.bad("pcb_solder_paste");
+        return;
+    };
+    let pad = text(e, "pcb_smtpad_id").and_then(|id| {
+        parts
+            .smt_pads
+            .iter()
+            .find(|(pad, _)| *pad == Some(id))
+            .map(|(_, index)| *index)
+    });
+    if let Some(index) = pad.filter(|i| !parts.pad_paste.contains_key(i)) {
+        if let Some(own) = parts.copper.get(index).and_then(|item| {
+            let face = match item {
+                CopperItem::Pad { layer, .. } => parts.layers.get(*layer)?.side,
+                _ => None,
+            };
+            (face == Some(side)).then(|| own_paste(e, item))?
+        }) {
+            parts.pad_paste.insert(index, own);
+            return;
+        }
+    }
+    let (name, side) = match side {
+        Side::Top => ("top paste", Side::Top),
+        Side::Bottom => ("bottom paste", Side::Bottom),
+    };
+    let index = layer(parts.layers, name, LayerKind::Paste, side, None);
+    let owner = owner(e, parts);
+    parts.graphics.push(Graphic::Area {
+        layer: index,
+        contour,
+        holes,
+        owner,
+    });
+}
+
+/// The paste opening as the margin of this pad: the same center, turn, and shape, and either one
+/// margin on every side or one ratio of the pad's size.
+fn own_paste(e: &Value, pad: &CopperItem) -> Option<PadPaste> {
+    let CopperItem::Pad {
+        at,
+        shape,
+        size_x,
+        size_y,
+        rotation_deg,
+        ..
+    } = pad
+    else {
+        return None;
+    };
+    let center = xy(e)?;
+    if (center.x - at.x).abs() > SAME || (center.y - at.y).abs() > SAME {
+        return None;
+    }
+    let plain = length(e, "corner_radius").is_none_or(|r| r <= 0.0);
+    let (w, h, turn) = match (text(e, "shape")?, shape) {
+        ("circle", PadShape::Round) => {
+            let d = 2.0 * length(e, "radius")?;
+            (d, d, *rotation_deg)
+        }
+        ("rect", PadShape::Rectangle) if plain => (length(e, "width")?, length(e, "height")?, 0.0),
+        ("rotated_rect", PadShape::Rectangle) if plain => (
+            length(e, "width")?,
+            length(e, "height")?,
+            angle(e, "ccw_rotation")?,
+        ),
+        _ => return None,
+    };
+    let off = (turn - rotation_deg).rem_euclid(180.0);
+    if off.min(180.0 - off) > SAME || *size_x <= 0.0 || *size_y <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let (x, y) = ((w - size_x) / 2.0, (h - size_y) / 2.0);
+    if (x - y).abs() <= SAME {
+        return Some(PadPaste::Own(x));
+    }
+    let (x, y) = ((w / size_x - 1.0) / 2.0, (h / size_y - 1.0) / 2.0);
+    ((x - y).abs() <= SAME).then_some(PadPaste::Scaled {
+        expansion: 0.0,
+        ratio: x,
+        ruled: false,
+    })
+}
+
+/// The outline of a paste opening and the holes in it.
+fn opening(reader: &mut Reader, e: &Value) -> Option<(Contour, Vec<Contour>)> {
+    let shape = text(e, "shape")?;
+    if shape == "polygon" {
+        let p = points(e, "points")?;
+        if p.len() < 3 {
+            return None;
+        }
+        let holes = match given(e, "holes") {
+            Some(list) => {
+                let list = list.as_array()?;
+                if list.len() > MAX_POINTS {
+                    return None;
+                }
+                list.iter()
+                    .map(|ring| {
+                        let ring = ring.as_array()?;
+                        if ring.len() < 3 || ring.len() > MAX_POINTS {
+                            return None;
+                        }
+                        let ring = ring.iter().map(point_of).collect::<Option<Vec<_>>>()?;
+                        Some(polygon(&ring))
+                    })
+                    .collect::<Option<Vec<_>>>()?
+            }
+            None => Vec::new(),
+        };
+        return Some((polygon(&p), holes));
+    }
+    let at = xy(e)?;
+    let turn = angle(e, "ccw_rotation").unwrap_or(0.0);
+    let size = || {
+        let (w, h) = (length(e, "width")?, length(e, "height")?);
+        (w > 0.0 && h > 0.0).then_some((w, h))
+    };
+    let contour = match shape {
+        "circle" => circle(at, length(e, "radius").filter(|r| *r > 0.0)?),
+        "rect" | "rotated_rect" => {
+            let (w, h) = size()?;
+            rect(at, w, h, turn, length(e, "corner_radius").unwrap_or(0.0))
+        }
+        "pill" | "rotated_pill" => {
+            let (w, h) = size()?;
+            rect(
+                at,
+                w,
+                h,
+                turn,
+                length(e, "radius").unwrap_or(w.min(h) / 2.0),
+            )
+        }
+        "oval" => {
+            let (w, h) = size()?;
+            reader.assume("oval solder paste opening(s): approximated by pill contours");
+            pill(at, w, h, turn)
+        }
+        _ => return None,
+    };
+    Some((contour, Vec::new()))
+}
+
+/// Text on copper, drawn with the strokes of the silkscreen alphabet as lines without a net.
+fn copper_text(reader: &mut Reader, e: &Value, parts: &mut Parts<'_, '_>) {
+    let index = layer_name(e).and_then(|name| {
+        parts
+            .layers
+            .iter()
+            .position(|l| l.kind == LayerKind::Copper && l.name == name)
+    });
+    let Some(index) = index else {
+        reader.skip("copper text(s) on no copper layer of the board, omitted");
+        return;
+    };
+    if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
+        reader.skip("knockout copper text(s) omitted: plain strokes would be their opposite");
+        return;
+    }
+    let bottom = layer_name(e) == Some("bottom");
+    let at = point(e, "anchor_position").unwrap_or_default();
+    text_strokes(reader, e, (at, 0.2), (index, bottom), parts);
+}
+
+fn text_strokes(
+    reader: &mut Reader,
+    e: &Value,
+    (at, size): (Point, f64),
+    (index, bottom): (usize, bool),
+    parts: &mut Parts<'_, '_>,
+) {
+    let Some((mut drawn, missing)) = stroke_text(e, at, size, index, bottom) else {
+        reader.skip("text(s) on copper or in a note with an unusable field, omitted");
+        return;
+    };
+    if !drawn.assumed.is_empty() {
+        reader
+            .assume("text(s) on copper or in notes with an unusable field: drawn with the default");
+    }
+    for _ in 0..missing {
+        reader.skip("character(s) of copper or note texts without a glyph, omitted (left blank)");
+    }
+    // The same stroke budget as the silkscreen texts have, for these together.
+    if parts.graphics.len().saturating_add(drawn.graphics.len()) > MAX_TEXT_STROKES {
+        reader.skip("texts on copper or in notes past the stroke budget, omitted");
+        return;
+    }
+    let owner = owner(e, parts);
+    set_owner(&mut drawn.graphics, owner.as_deref());
+    parts.graphics.extend(drawn.graphics);
+}
+
+/// A fabrication note or a note: on the fabrication layer of its side, or on a layer of notes.
+fn drawing(reader: &mut Reader, e: &Value, kind: &str, parts: &mut Parts<'_, '_>) {
+    let fabrication = kind.starts_with("pcb_fabrication_note_");
+    // `pcb_note_*` defaults to the top.
+    let side = match given(e, "layer") {
+        None => Side::Top,
+        Some(_) => match side_of(e) {
+            Some(side) => side,
+            None => {
+                reader.skip("note drawing(s) on neither the top nor the bottom, omitted");
+                return;
+            }
+        },
+    };
+    let name = match (fabrication, side) {
+        (true, Side::Top) => "fabrication-top",
+        (true, Side::Bottom) => "fabrication-bottom",
+        (false, Side::Top) => "notes-top",
+        (false, Side::Bottom) => "notes-bottom",
+    };
+    let purpose = fabrication.then_some(LayerPurpose::Assembly);
+    let index = layer(parts.layers, name, LayerKind::Other, side, purpose);
+    if given(e, "color").is_some() {
+        reader.skip("color(s) of note drawings, omitted");
+    }
+    if kind.ends_with("_text") {
+        if given(e, "text").is_none() {
+            return;
+        }
+        let mut element = e.clone();
+        if let Some(mirrored) = e.get("is_mirrored_from_top_view").cloned() {
+            if let Some(fields) = element.as_object_mut() {
+                fields.insert("is_mirrored".into(), mirrored);
+            }
+        }
+        let at = point(e, "anchor_position").unwrap_or_default();
+        let bottom = side == Side::Bottom;
+        text_strokes(reader, &element, (at, TEXT_SIZE), (index, bottom), parts);
+        return;
+    }
+    let width = match given(e, "stroke_width") {
+        Some(value) => length_of(value).filter(|w| *w > 0.0),
+        None => Some(PEN),
+    };
+    let stroked = e.get("has_stroke").and_then(Value::as_bool) != Some(false);
+    let filled = e.get("is_filled").and_then(Value::as_bool) == Some(true);
+    if ["is_dashed", "is_stroke_dashed"]
+        .iter()
+        .any(|k| e.get(*k).and_then(Value::as_bool) == Some(true))
+    {
+        reader.assume("dashed note drawing(s): drawn solid");
+    }
+    let owner = owner(e, parts);
+    let line = |from: Point, to: Point, width: f64| Graphic::Line {
+        layer: index,
+        from,
+        to,
+        width,
+        owner: owner.clone(),
+    };
+    let area = |contour: Contour| Graphic::Area {
+        layer: index,
+        contour,
+        holes: Vec::new(),
+        owner: owner.clone(),
+    };
+    let mut out = Vec::new();
+    let usable = match kind {
+        "pcb_fabrication_note_rect" | "pcb_note_rect" => {
+            match (point(e, "center"), length(e, "width"), length(e, "height")) {
+                (Some(center), Some(w), Some(h)) if w > 0.0 && h > 0.0 => {
+                    let corner = length(e, "corner_radius").unwrap_or(0.0);
+                    let contour = rect(center, w, h, 0.0, corner);
+                    if let Some(width) = width.filter(|_| stroked) {
+                        let mut strokes = contour_graphics(&contour, index, width);
+                        set_owner(&mut strokes, owner.as_deref());
+                        out.extend(strokes);
+                    }
+                    if filled {
+                        out.push(area(contour));
+                    }
+                    true
+                }
+                _ => false,
+            }
+        }
+        "pcb_note_line" => {
+            let at = |x: &str, y: &str| {
+                Some(Point {
+                    x: length(e, x)?,
+                    y: length(e, y)?,
+                })
+            };
+            match (at("x1", "y1"), at("x2", "y2"), width) {
+                (Some(from), Some(to), Some(width)) => {
+                    out.push(line(from, to, width));
+                    true
+                }
+                _ => false,
+            }
+        }
+        "pcb_fabrication_note_path" | "pcb_note_path" => {
+            match points(e, "route").filter(|r| r.len() >= 2) {
+                Some(route) => {
+                    if let Some(width) = width.filter(|_| stroked) {
+                        out.extend(
+                            route
+                                .iter()
+                                .zip(route.iter().skip(1))
+                                .map(|(a, b)| line(*a, *b, width)),
+                        );
+                    }
+                    if filled && route.len() >= 3 {
+                        out.push(area(polygon(&route)));
+                    }
+                    true
+                }
+                None => false,
+            }
+        }
+        _ => false,
+    };
+    if !usable {
+        reader.bad(kind);
+    } else if out.is_empty() {
+        reader.skip("note drawing(s) with neither a usable stroke nor a fill, omitted");
+    }
+    parts.graphics.extend(out);
+}

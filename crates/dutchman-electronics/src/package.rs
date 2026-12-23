@@ -961,11 +961,7 @@ fn read_design_board(
     #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
         return tscircuit_json::CircuitJson
-            .read_board_mapped(
-                &input.bytes,
-                selection.board,
-                &board_model::LayerMap::default(),
-            )
+            .read_design(&input.bytes, selection.board)
             .map_err(|e| e.to_string());
     }
     // A design file keeps what is drawn on the mechanical layers. A package shows a finished board.

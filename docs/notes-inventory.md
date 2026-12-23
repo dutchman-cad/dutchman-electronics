@@ -138,6 +138,16 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with a font_size that is not a length: drawn 0.2 mm high |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with an anchor_alignment that is not one of the nine anchors: drawn centered on the anchor |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen text(s) with an is_mirrored that is not true or false: mirrored on the bottom only |
+| `crates/tscircuit-json/src/lib.rs` | board(s) without num_layers that name an inner layer: read with 4 copper layers |
+| `crates/tscircuit-json/src/lib.rs` | board(s) without num_layers: read with 2 copper layers, not the definitions' default of 4 |
+| `crates/tscircuit-json/src/lib.rs` | element(s) with a rotation that is not a usable angle: read as not turned |
+| `crates/tscircuit-json/src/lib.rs` | plated hole(s) whose layers leave out an outer layer: drawn on every copper layer |
+| `crates/tscircuit-json/src/lib.rs` | tapered trace segment(s): drawn at their start width |
+| `crates/tscircuit-json/src/lib.rs` | {count} copper pour(s) are fixed copper: Circuit JSON gives no fill settings |
+| `crates/tscircuit-json/src/design.rs` | {count} courtyard outline(s) read, drawn with a 0.1 mm line |
+| `crates/tscircuit-json/src/design.rs` | oval solder paste opening(s): approximated by pill contours |
+| `crates/tscircuit-json/src/design.rs` | text(s) on copper or in notes with an unusable field: drawn with the default |
+| `crates/tscircuit-json/src/design.rs` | dashed note drawing(s): drawn solid |
 | `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
 | `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
 | `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
@@ -205,6 +215,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:1145` | {count} {kind} element(s) with a missing or unusable field were not read |
 | `crates/tscircuit-json/src/loss.rs:17` | {kind} element(s) (source or schematic data is not retained in the board model) |
 | `crates/tscircuit-json/src/loss.rs:44` | {kind} field(s) {key} (not retained in the board model) |
+| `crates/tscircuit-json/src/loss.rs` | {kind} field(s) metadata.kicad_footprint (only its name is retained in the board model) |
 | `crates/eagle-brd/src/copper.rs:563` | invalid elements omitted |
 | `crates/eagle-brd/src/copper.rs:640` | package {tag}s omitted {why} |
 | `crates/eagle-brd/src/lib.rs:614` | {panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour |
