@@ -146,7 +146,7 @@ takes from the position of each footprint. A layer of names or of values that ho
 texts keeps its note, since KiCad puts them on a silkscreen layer with everything else there.
 
 Paths without a leading slash are below `/boards/ID/`. The ID of the project, like every other
-ID, is an identity and not a loss of the board file; the [project file](#project-file) notes it.
+ID, is an identity and not a loss.
 How a reader learned the kind of a layer (`mapping_origin`) says nothing of the board and has no
 note. Unsupported boundary regions receive a separate path, and each graphic, text, copper
 region, zone, and keepout that is left out does too. Strict mode refuses these losses and
@@ -1407,8 +1407,10 @@ Each of these gets a `target.feature_dropped` note at its own path:
 
 - Every differential pair. The project file has no place for one: KiCad pairs nets by their names.
 - The attributes, source reference, and lock of a net class, and of a rule we write, and the name
-  of a board-wide rule.
-- The project's ID and name. The note on the ID also covers the IDs of classes and rules.
+  of a board-wide rule. A board-wide rule that is named after the KiCad setting that holds it,
+  as one read from a KiCad project is, loses no name.
+- The project's name. Its ID, and those of classes and rules, are the document's own handles and
+  are no loss.
 
 These notes replace the board's general notes on the project, net classes, rules, and
 differential pairs when both files are written.
