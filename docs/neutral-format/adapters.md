@@ -420,7 +420,7 @@ is limited: a board with too many overlapping pours keeps the order found up to 
 note.
 
 Every other pour stays as copper only, with a note that says why: a hatched or outline-only pour,
-a pour with a curved edge, a pour without saved copper, and a pour with anything we could not read.
+a pour with an arc or another curved edge we could not read, a pour without saved copper, and a pour with anything we could not read.
 A zone that validation refuses becomes plain copper regions again, with a note. These notes are
 made only here; the notes of the read, which package manifests hold, do not change.
 
