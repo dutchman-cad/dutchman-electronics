@@ -1,7 +1,7 @@
 //! Unplated holes with copper rings, from the board `k10-unplated-rings`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use board_model::BoardReader;
+use board_model::InputFormat;
 use board_neutral::convert_read;
 use dutchman_board_core::Budget;
 use dutchman_board_model::{validate, LayerShape};

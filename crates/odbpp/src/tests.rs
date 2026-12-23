@@ -1030,8 +1030,10 @@ fn blind_job(spans: &[(&str, &str)], pads: &[(&str, &str, &str)]) -> (Job, MemTr
     (job, t)
 }
 
+type Ring<'a> = (f64, Option<&'a str>, Option<(usize, usize)>);
+
 /// Each via's ring, net, and layers.
-fn rings(out: &ReadOutcome) -> Vec<(f64, Option<&str>, Option<(usize, usize)>)> {
+fn rings(out: &ReadOutcome) -> Vec<Ring<'_>> {
     out.board
         .copper
         .iter()
