@@ -1635,3 +1635,58 @@ fn a_plated_hole_or_via_hole_without_a_pad_is_kept() {
     assert_eq!((bare.0, bare.1, bare.2), (142.0, 0.4, ringed.2));
     assert!(says(&out, "1 via hole(s) match no via pad"));
 }
+
+#[test]
+fn what_a_via_or_a_shared_line_loses_is_counted() {
+    let base = include_str!("boards/k10-one-track-arc-via.xml");
+    let rings = |out: &board_model::ReadOutcome| -> Vec<f64> {
+        let copper = out.board.copper.iter();
+        copper
+            .filter_map(|c| match c {
+                CopperItem::Via { diameter, .. } => Some(*diameter),
+                _ => None,
+            })
+            .collect()
+    };
+    // The via's pad on the bottom layer becomes 1.2 mm wide; the one on the top stays 0.8 mm.
+    let (head, tail) = base.split_at(base.rfind("id=\"CIRCLE_1\"").unwrap());
+    let wide = format!("{head}{}", tail.replacen("CIRCLE_1", "WIDE", 1)).replacen(
+        "</DictionaryStandard>",
+        "<EntryStandard id=\"WIDE\"><Circle diameter=\"1.20\"/></EntryStandard></DictionaryStandard>",
+        1,
+    );
+    for (xml, noted) in [(base, false), (wide.as_str(), true)] {
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert_eq!(rings(&out), [0.8]);
+        assert_eq!(says(&out, "1 ring sizes of vias that differ"), noted);
+    }
+
+    // The top track takes its width and its end from the dictionary of lines.
+    for (end, noted) in [("ROUND", false), ("FLAT", true)] {
+        let desc = format!(
+            "<DictionaryLineDesc units=\"MILLIMETER\"><EntryLineDesc id=\"L\">\
+            <LineDesc lineWidth=\"0.50\" lineEnd=\"{end}\"/></EntryLineDesc></DictionaryLineDesc>"
+        );
+        let xml = base
+            .replacen("<DictionaryLineDesc units=\"MILLIMETER\"/>", &desc, 1)
+            .replacen(
+                "endY=\"-110.0\">\n                  <LineDesc lineWidth=\"0.50\" lineEnd=\"ROUND\"/>",
+                "endY=\"-110.0\"><LineDescRef id=\"L\"/>",
+                1,
+            );
+        assert!(xml.contains("<LineDescRef id=\"L\"/>"));
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert!(out
+            .board
+            .copper
+            .iter()
+            .any(|c| matches!(c, CopperItem::Track { width, .. } if (width - 0.5).abs() < 0.001)));
+        assert_eq!(
+            says(
+                &out,
+                "1 line ends (FLAT) of lines drawn with round ends omitted"
+            ),
+            noted
+        );
+    }
+}

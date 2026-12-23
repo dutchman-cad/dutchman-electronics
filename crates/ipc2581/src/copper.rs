@@ -398,6 +398,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .get(get(&a, "id")?)
                             .ok_or_else(|| bad("unknown line description"))?;
                         let width = size(desc, "lineWidth")?;
+                        let drawn = line.is_some() || !polyline.is_empty();
+                        if let Some(end) = desc.get("lineEnd").filter(|s| drawn && *s != "ROUND") {
+                            *losses
+                                .entry(format!("line ends ({end}) of lines drawn with round ends"))
+                                .or_default() += 1;
+                        }
                         if let Some((kind, b)) = line.take() {
                             emit_line(
                                 &kind,
@@ -659,6 +665,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
     }
     let mut emitted = std::collections::BTreeSet::new();
+    // The ring that each via has, until a pad of another size is found on it: the model holds one.
+    let mut rings = BTreeMap::new();
     // Mask openings written as pad shapes: side, center, shape, size and turn, to measure each
     // against the copper under it.
     let mut drawn: Vec<(Side, Point, PadShape, f64, f64, f64)> = Vec::new();
@@ -778,8 +786,22 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
         if !noncopper && stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
             if !emitted.insert(key.clone()) {
+                if rings
+                    .get(&key)
+                    .is_some_and(|ring: &f64| (ring - x).abs() > 0.000001)
+                {
+                    rings.remove(&key);
+                    *losses
+                        .entry(
+                            "ring sizes of vias that differ between layers (each via keeps its \
+                             first)"
+                                .into(),
+                        )
+                        .or_default() += 1;
+                }
                 continue;
             }
+            rings.insert(key.clone(), x);
             let (drill, _, span) = hole.ok_or_else(|| bad("via without drill"))?;
             let (a, b) = spans
                 .get(span)
