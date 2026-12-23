@@ -438,6 +438,7 @@ fn holds_pads_of_no_part(fp: &Node) -> bool {
 }
 
 /// What a drawn shape is, in Y-up board coordinates.
+#[derive(Clone)]
 enum Shape {
     Line(Point, Point),
     Arc(crate::geom::Arc3),
@@ -648,7 +649,7 @@ impl Reader {
             );
             return;
         }
-        let Some(layer_name) = n.child("layer").and_then(|l| l.str_at(0)) else {
+        let Some((layer_name, mask)) = Self::item_layers(n) else {
             self.tally
                 .add(Severity::Dropped, "drawing item(s) without a layer");
             return;
@@ -743,6 +744,7 @@ impl Reader {
                     Shape::Open(_) => None,
                     _ => self.stated_net(n, board_drawing),
                 };
+                self.open_over(n, mask, &shape, width, filled);
                 self.copper_shape(layer, shape, width, filled, net)
             }
             Some(LayerKind::SolderMask) => {
@@ -1904,11 +1906,48 @@ impl Reader {
     // Copper
     // -----------------------------------------------------------------------------------------
 
+    /// The layer of a track or drawing, and the sides where it also opens the solder mask.
+    /// KiCad saves such an item with `(layers "F.Cu" "F.Mask")` in place of `(layer ...)`.
+    fn item_layers(n: &Node) -> Option<(&str, [bool; 2])> {
+        if let Some(name) = n.child("layer").and_then(|l| l.str_at(0)) {
+            return Some((name, [false; 2]));
+        }
+        let names = n.child("layers")?.args();
+        let named = |side: &str| {
+            names
+                .iter()
+                .filter_map(Node::text)
+                .any(|l| l == side || l == "*.Mask")
+        };
+        let copper = names
+            .iter()
+            .filter_map(Node::text)
+            .find(|l| l.ends_with(".Cu"))?;
+        Some((copper, ["F.Mask", "B.Mask"].map(named)))
+    }
+
+    /// The mask openings over a track or a filled or stroked copper shape that names a mask
+    /// layer: KiCad 10.0.9 plots its shape wider by the item's `solder_mask_margin` on each
+    /// side, else by the board's (our own lines and arcs, exported to Gerber).
+    fn open_over(&mut self, n: &Node, faces: [bool; 2], shape: &Shape, width: f64, filled: bool) {
+        let margin = n
+            .child("solder_mask_margin")
+            .and_then(|m| m.num(0))
+            .filter(|m| m.is_finite())
+            .unwrap_or(self.board_mask);
+        let width = (width + 2.0 * margin).max(0.0);
+        for (open, side) in faces.into_iter().zip([Side::Top, Side::Bottom]) {
+            if open {
+                self.mask_shape(side, shape.clone(), width, filled);
+            }
+        }
+    }
+
     fn segment(&mut self, n: &Node) {
-        let (Some(a), Some(b), Some(layer_name)) = (
+        let (Some(a), Some(b), Some((layer_name, mask))) = (
             n.child("start").and_then(Node::pair),
             n.child("end").and_then(Node::pair),
-            n.child("layer").and_then(|l| l.str_at(0)),
+            Self::item_layers(n),
         ) else {
             self.tally
                 .add(Severity::Dropped, "track(s) with unreadable numbers");
@@ -1928,10 +1967,12 @@ impl Reader {
         };
         let f = Frame::IDENTITY;
         let net = self.stated_net(n, false);
+        let (from, to) = (f.point(a.0, a.1), f.point(b.0, b.1));
+        self.open_over(n, mask, &Shape::Line(from, to), width, false);
         self.copper.push(CopperItem::Track {
             layer,
-            from: f.point(a.0, a.1),
-            to: f.point(b.0, b.1),
+            from,
+            to,
             width,
             net,
         });
@@ -1943,9 +1984,9 @@ impl Reader {
             n.child("start").and_then(|c| place(&f, c)),
             n.child("mid").and_then(|c| place(&f, c)),
             n.child("end").and_then(|c| place(&f, c)),
-            n.child("layer").and_then(|l| l.str_at(0)),
+            Self::item_layers(n),
         );
-        let (Some(s), Some(m), Some(e), Some(layer_name)) = pts else {
+        let (Some(s), Some(m), Some(e), Some((layer_name, mask))) = pts else {
             self.tally
                 .add(Severity::Dropped, "track arc(s) with unreadable numbers");
             return;
@@ -1963,6 +2004,9 @@ impl Reader {
             return;
         };
         let net = self.stated_net(n, false);
+        let arc = arc_through(s, m, e);
+        let shape = arc.map_or(Shape::Line(s, e), Shape::Arc);
+        self.open_over(n, mask, &shape, width, false);
         match arc_through(s, m, e) {
             Some(a) => {
                 let (start_deg, end_deg) = a.ccw_angles();
