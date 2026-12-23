@@ -24,6 +24,7 @@
   "embedded-font": [50.0, 30.0, 1.51],
   "embedded-font-probe": [120.0, 320.0, 1.51],
   "empty-outline": [50.0, 30.0, 1.51],
+  "fab-layers": [60.0, 40.0, 1.51],
   "four-layer": [50.0, 30.0, 1.11],
   "four-layer-stackup": [50.0, 30.0, 1.51],
   "k10-all-features": [100.0, 70.0, 1.51],

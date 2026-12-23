@@ -993,11 +993,15 @@ They go on the KiCad layer of the same kind and side: copper, silkscreen, fabric
 courtyard, solder mask, or paste. The layer table lists each layer that a written
 object names, with the number and user name that all our KiCad 10 boards give it.
 
-A mechanical layer becomes a user layer, `User.1` to `User.45`, in the order of the layer IDs
-that hold a drawing. `User.1` has the number 39, `User.2` the number 41, and so on. KiCad 10.0.9
-opened and saved a board of ours with all 45. The layer table gives a user layer the name of its
-mechanical layer, unless the name is empty, is taken, or is one that KiCad uses itself. Our reader
-brings a user layer back as the same kind. An unclassified layer
+A mechanical layer with the name of one of KiCad's own layers of notes (`Dwgs.User`,
+`Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, or `User.1` to `User.45`) is that layer, with
+the name in its `shown_name` attribute. Their numbers are 17, 19, 21, 23, 27, and 39, 41, and so
+on, as the layer tables of our KiCad 10 boards give them. A fabrication or courtyard layer also
+keeps its `shown_name`. Any other mechanical layer becomes a free user layer, in the order of the
+layer IDs that hold a drawing. KiCad 10.0.9 opened and saved a board of ours with all 45. The
+layer table gives such a user layer the name of its mechanical layer, unless the name is empty,
+is taken, or is one that KiCad uses itself. Our reader brings these layers back as the same kind
+when it reads for a design file. An unclassified layer
 would come back as mechanical, so its drawings are omitted with a note, as are drawings on
 outline layers, on layers without a side, and on a 46th mechanical layer.
 
@@ -1007,7 +1011,8 @@ that is no part of a closed figure goes to the fabrication layer of its side, wi
 `target.intent_flattened` note on its `layer`. We take away each line with an end that no
 other one meets within 0.001 mm, and repeat until none is left; a line drawn twice counts once. Board drawings that no part
 owns stay where they are, and so does the courtyard of a footprint with more than 2,000 lines
-and arcs.
+and arcs. A drawing on a layer named `F.CrtYd` or `B.CrtYd` comes from a KiCad board and stays on
+the courtyard.
 
 | Neutral object | Written form | Board that shows it |
 |---|---|---|

@@ -177,6 +177,25 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
     }
 }
 
+/// Whether KiCad's name of a layer is one of notes for people: assembly drawings, courtyards,
+/// comments, drawings, eco, margin, and the designer's own layers.
+fn annotation_layer(name: &str) -> bool {
+    matches!(
+        name,
+        "F.Fab"
+            | "B.Fab"
+            | "F.CrtYd"
+            | "B.CrtYd"
+            | "Cmts.User"
+            | "Dwgs.User"
+            | "Eco1.User"
+            | "Eco2.User"
+            | "Margin"
+    ) || name
+        .strip_prefix("User.")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Which face and kind a canonical layer name has.
 fn classify(name: &str) -> (LayerKind, Option<Side>) {
     let side = if name.starts_with("F.") {
@@ -331,6 +350,9 @@ const MAX_GROWN_CORNERS: usize = 10_000_000;
 
 struct Reader {
     step: bool,
+    /// Also read the drawings and texts that people read and the board does not show (see
+    /// [`annotation_layer`]).
+    design: bool,
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
     /// What is left of [`MAX_GROWN_CORNERS`].
@@ -568,6 +590,15 @@ impl Reader {
         self.by_name.get(name).copied()
     }
 
+    /// Whether this read keeps what is drawn on this layer of notes for people.
+    fn annotates(&self, layer: usize) -> bool {
+        self.design
+            && self
+                .layers
+                .get(layer)
+                .is_some_and(|l| l.kind == LayerKind::Other && annotation_layer(&l.name))
+    }
+
     fn all_copper(&mut self) -> usize {
         if let Some(i) = self.layer_index(ALL_COPPER) {
             return i;
@@ -798,9 +829,12 @@ impl Reader {
         };
         // A read for a package or a picture draws paste only when a layer mapping asks for it.
         let paste = !self.step || self.mapped_layers.contains(&layer);
+        let noted = self.annotates(layer);
         match kind_of {
-            Some(LayerKind::Silkscreen | LayerKind::Paste)
-                if kind_of == Some(LayerKind::Silkscreen) || paste => {
+            Some(LayerKind::Silkscreen | LayerKind::Paste | LayerKind::Other)
+                if kind_of == Some(LayerKind::Silkscreen)
+                    || (kind_of == Some(LayerKind::Paste) && paste)
+                    || noted => {
                 let owner = owner.map(str::to_string);
                 // A filled circle or polygon (rectangles are polygons) is an area, with its
                 // stroke drawn round its edge when it has one, as on copper; any other shape is
@@ -955,6 +989,9 @@ impl Reader {
         for shape in shapes {
             match self.layers.get(layer).map(|l| (l.kind, l.side)) {
                 Some((LayerKind::Silkscreen | LayerKind::Paste, _)) => {
+                    self.silk_shape(layer, shape, width, None)
+                }
+                Some((LayerKind::Other, _)) if self.annotates(layer) => {
                     self.silk_shape(layer, shape, width, None)
                 }
                 Some((LayerKind::Copper, _)) => self.copper_shape(layer, shape, width, false, None),
@@ -1348,7 +1385,7 @@ impl Reader {
         let supported = match self.layers.get(layer).map(|l| l.kind) {
             Some(LayerKind::Silkscreen | LayerKind::Copper | LayerKind::SolderMask) => true,
             Some(LayerKind::Paste) => !self.step || self.mapped_layers.contains(&layer),
-            _ => false,
+            _ => self.annotates(layer),
         };
         if !supported {
             self.tally.add(
@@ -1934,8 +1971,9 @@ impl Reader {
         }
         if border {
             let shape = Shape::Poly(contour);
-            match self.layers.get(layer)?.kind {
-                LayerKind::Silkscreen => {
+            let kind = self.layers.get(layer)?.kind;
+            match kind {
+                _ if kind == LayerKind::Silkscreen || self.annotates(layer) => {
                     if border && pen > 0.0 {
                         let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
                         self.graphics.push(Graphic::Area {
@@ -4131,6 +4169,7 @@ pub(crate) fn read(
     old: Option<&crate::kicad5::Old>,
     variables: &Variables,
     step: bool,
+    design: bool,
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, board_model::ReadError> {
     let absurd = crate::sexpr::limit_numbers(&mut root);
@@ -4207,6 +4246,7 @@ pub(crate) fn read(
         zones_left: zones::Left::new(),
         footprint_pours: 0,
         step,
+        design,
         old: old.is_some(),
         grow_budget: MAX_GROWN_CORNERS,
         // Copper mapped from another layer (artwork) has no net of its own.
@@ -4551,12 +4591,30 @@ pub(crate) fn read(
     }
     // Every layer of the table is already in `r.layers`; it gets its counts, purpose and pair.
     layer_list::complete(&mut r.layers, root);
-    // The names KiCad shows for copper layers, which its Gerber file names use.
+    // The layers with a drawing or a text, when this read keeps the notes for people: only those
+    // are written again, so only their names go on.
+    let noted: std::collections::BTreeSet<usize> = if design {
+        let drawn = r.graphics.iter().map(|g| match g {
+            Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. }
+            | Graphic::Path { layer, .. }
+            | Graphic::Area { layer, .. } => *layer,
+        });
+        drawn.chain(r.texts.iter().map(|t| t.layer)).collect()
+    } else {
+        Default::default()
+    };
+    // The names KiCad shows for copper layers, which its Gerber file names use, and for the
+    // layers of notes, which a design file keeps.
     let shown_names = r
         .layers
         .iter()
-        .filter(|l| matches!(l.kind, LayerKind::Copper | LayerKind::Plane))
-        .filter_map(|l| {
+        .enumerate()
+        .filter(|(i, l)| {
+            matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                || (noted.contains(i) && annotation_layer(&l.name))
+        })
+        .filter_map(|(_, l)| {
             let own = shown.get(&l.name).filter(|own| **own != l.name)?;
             Some((l.name.clone(), own.clone()))
         })

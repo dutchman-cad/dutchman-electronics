@@ -153,6 +153,12 @@
     "notes": [],
     "shorts": []
   },
+  "fab-layers.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "four-layer-stackup.kicad_pcb": {
     "complete": true,
     "isolated": {},

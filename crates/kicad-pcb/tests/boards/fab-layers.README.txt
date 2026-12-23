@@ -1,0 +1,20 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+fab-layers: drawings and texts on the fabrication, courtyard, comment, drawing, eco, margin, and user layers, of the board and of footprints on both sides, to check that each stays on its layer. We wrote it by script (file version 20260206). KiCad 10.0.9 opens it and reports each footprint's courtyard as malformed, which the cross in it causes on purpose.
+
+Coordinates are millimeters as KiCad shows them, with Y pointing down; the reader gives model x = X, model y = -Y.
+
+- Outline: rectangle (0,0) to (60,40) on Edge.Cuts; two copper layers, 1.6 mm.
+- F.Fab shows the name "Top assembly" and User.3 the name "Build notes".
+- One row for each of F.Fab, B.Fab, F.CrtYd, B.CrtYd, Cmts.User, Dwgs.User, Eco1.User, Eco2.User, Margin, User.1, and User.3, at y = 3, 5, and so on to 23: a 0.12 wide line from x = 2 to x = 10, and the text "<layer> note" at x = 14, 1.2 high and 1 wide, mirrored on the B. layers.
+- Dwgs.User: filled rectangle (30,3) to (34,5), stroke 0.1. Cmts.User: circle, center (38,4), radius 1.5. Eco1.User: arc from (42,5) through (44,4) to (46,5). Eco2.User: filled triangle (48,3), (52,3), (50,6). User.1: dashed line from (30,8) to (40,8). User.3: the text "turned" at (45,9), turned 90 degrees, 2 high and 1.5 wide, left and bottom.
+- Footprints R1 on F.Cu at (12,32) and R2 on B.Cu at (30,32). Each has the Reference field on its silkscreen, the Value field and the text ${REFERENCE} on its Fab layer, a 6 by 4 rectangle and a filled circle of radius 0.4 on its Fab layer, an 8 by 6 rectangle and a cross of two 1 mm lines on its courtyard layer, a text on Dwgs.User, and a line on Cmts.User.
+
+With the drawings and texts for a design file, each layer has this many drawings and texts:
+
+- F.Fab and B.Fab: 7 and 3.
+- F.CrtYd and B.CrtYd: 7 and 1.
+- Cmts.User: 4 and 1. Dwgs.User: 6 and 3.
+- Eco1.User: 2 and 1. Eco2.User: 5 and 1.
+- Margin: 1 and 1. User.1: 2 and 1. User.3: 1 and 2.
+- F.SilkS and B.SilkS: 0 and 1.

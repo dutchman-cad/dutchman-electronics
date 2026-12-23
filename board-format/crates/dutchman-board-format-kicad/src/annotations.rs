@@ -262,17 +262,77 @@ struct UserLayer {
     entry: String,
 }
 
-/// The user layer of each mechanical layer that holds a drawing, in ID order. Its own name goes
-/// into the table when it cannot be taken for another layer.
+/// The number in the layer table of one of KiCad's layers of notes that no side has: its own
+/// comment, drawing, eco, and margin layers, and `User.1` to `User.45`, as KiCad 10 lists them.
+fn note_layer_number(name: &str) -> Option<usize> {
+    let number = match name {
+        "Dwgs.User" => 17,
+        "Cmts.User" => 19,
+        "Eco1.User" => 21,
+        "Eco2.User" => 23,
+        "Margin" => 27,
+        _ => {
+            let digits = name.strip_prefix("User.")?;
+            let n = (1..=USER_LAYERS).find(|n| n.to_string() == digits)?;
+            n.checked_mul(2)?.checked_add(37)?
+        }
+    };
+    Some(number)
+}
+
+/// The KiCad layer of each mechanical layer that holds a drawing. A layer with the name of one of
+/// KiCad's own layers of notes is that layer, with the name it shows there. The others become
+/// user layers in ID order; a layer's own name goes into the table when it cannot be taken for
+/// another layer.
 fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id, UserLayer> {
-    let mechanical = used.into_iter().filter_map(|id| {
-        let layer = board.layers.get(id)?;
-        (layer.kind == LayerKind::Mechanical).then_some((id, layer))
-    });
+    let mechanical: Vec<_> = used
+        .into_iter()
+        .filter_map(|id| {
+            let layer = board.layers.get(id)?;
+            (layer.kind == LayerKind::Mechanical).then_some((id, layer))
+        })
+        .collect();
+    let mut kicad = BTreeSet::new();
     let mut taken = BTreeSet::new();
     let mut users = BTreeMap::new();
-    for (i, (id, layer)) in mechanical.take(USER_LAYERS).enumerate() {
-        let name = format!("User.{}", i + 1);
+    for (id, layer) in &mechanical {
+        let name = layer.name.as_deref().unwrap_or_default();
+        let Some(number) = note_layer_number(name) else {
+            continue;
+        };
+        if !kicad.insert(name.to_string()) {
+            continue;
+        }
+        let shown = layer.attributes.get("shown_name").map(String::as_str);
+        let own = match shown {
+            Some(own)
+                if !own.is_empty()
+                    && !own.ends_with(".Cu")
+                    && own != "Edge.Cuts"
+                    && note_layer_number(own).is_none()
+                    && taken.insert(own) =>
+            {
+                format!(" {}", quoted(own))
+            }
+            _ => String::new(),
+        };
+        let entry = format!("({number} \"{name}\" user{own})");
+        let name = name.to_string();
+        users.insert(*id, UserLayer { name, entry });
+    }
+    let mut free_names = (1..=USER_LAYERS)
+        .map(|n| format!("User.{n}"))
+        .filter(|name| !kicad.contains(name));
+    for (id, layer) in mechanical {
+        if users.contains_key(id) {
+            continue;
+        }
+        let Some(name) = free_names.next() else {
+            break;
+        };
+        let Some(number) = note_layer_number(&name) else {
+            continue;
+        };
         let given = layer.name.as_deref().map(str::trim).unwrap_or_default();
         let free = !given.is_empty() && !like_kicad(given) && taken.insert(given);
         let own = if free {
@@ -280,10 +340,33 @@ fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id,
         } else {
             String::new()
         };
-        let entry = format!("({} \"{name}\" user{own})", 39 + 2 * i);
+        let entry = format!("({number} \"{name}\" user{own})");
         users.insert(id, UserLayer { name, entry });
     }
     users
+}
+
+/// The lines of the layer table for the fabrication and courtyard layers that show a name of their
+/// own, by KiCad's name of the layer.
+fn renamed_layers(board: &Board) -> BTreeMap<&'static str, String> {
+    let mut renamed = BTreeMap::new();
+    for (name, number, kind, side) in [
+        ("F.Fab", 35, LayerKind::Fabrication, Side::Top),
+        ("B.Fab", 33, LayerKind::Fabrication, Side::Bottom),
+        ("F.CrtYd", 31, LayerKind::Courtyard, Side::Top),
+        ("B.CrtYd", 29, LayerKind::Courtyard, Side::Bottom),
+    ] {
+        let own = board
+            .layers
+            .values()
+            .filter(|l| l.kind == kind && l.side == side && l.name.as_deref() == Some(name))
+            .find_map(|l| l.attributes.get("shown_name"))
+            .filter(|own| !own.is_empty());
+        if let Some(own) = own {
+            renamed.insert(name, format!("({number} \"{name}\" user {})", quoted(own)));
+        }
+    }
+    renamed
 }
 
 /// Whether a name is one that KiCad gives a layer: `Edge.Cuts`, `In1.Cu`, `User.2`.
@@ -440,7 +523,10 @@ impl<'a> Writer<'a> {
         };
         let (table, objects) = output.split_at(at);
         let mut missing = String::new();
-        let known = LAYER_TABLE.iter().copied();
+        let renamed = renamed_layers(self.board);
+        let known = LAYER_TABLE
+            .iter()
+            .map(|(name, entry)| (*name, renamed.get(name).map_or(*entry, String::as_str)));
         let users = self.users.values();
         let users = users.map(|u| (u.name.as_str(), u.entry.as_str()));
         for (name, entry) in known.chain(users) {
@@ -629,6 +715,15 @@ impl<'a> Writer<'a> {
                 continue;
             };
             if !layer.ends_with(".CrtYd") {
+                continue;
+            }
+            // A layer with KiCad's own name comes from a KiCad board, whose drawings stay where
+            // they are.
+            let source = self.board.layers.get(&graphic.layer);
+            if matches!(
+                source.and_then(|l| l.name.as_deref()),
+                Some("F.CrtYd" | "B.CrtYd")
+            ) {
                 continue;
             }
             self.meter.spend(curves(&graphic.geometry))?;
