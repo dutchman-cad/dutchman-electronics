@@ -1,5 +1,5 @@
-//! The designer's net classes. A class has its name and its nets. It gets no width or clearance:
-//! no reader says which class a rule is for, and we never guess a value.
+//! The designer's net and component classes. A net class has its name and its nets. It gets no
+//! width or clearance: no reader says which class a rule is for, and we never guess a value.
 use crate::{Limits, MAX_NAMED_RULES};
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, Note, Severity, Stage};
@@ -70,6 +70,43 @@ pub(crate) fn net_classes(
             .map(|name| name.to_string())
             .collect();
         doc.notes.push(note);
+    }
+    limits.check(0, doc)
+}
+
+/// Writes each component class as a group of its parts, marked as a class.
+pub(crate) fn part_classes(
+    board: &b::Board,
+    out: &mut n::Board,
+    doc: &mut n::Document,
+    limits: &mut Limits,
+) -> Result<(), BudgetExceeded> {
+    for (i, class) in board.part_classes.iter().enumerate() {
+        limits.check(class.parts.len().saturating_add(1), doc)?;
+        let members: BTreeSet<n::ObjectRef> = (class.parts.iter())
+            .filter(|part| **part < board.components.len())
+            .map(|part| n::ObjectRef {
+                kind: n::ObjectKind::Component,
+                id: format!("component-{part}"),
+            })
+            .collect();
+        if class.name.is_empty() || members.is_empty() {
+            continue;
+        }
+        let kind = (
+            n::GROUP_KIND_ATTRIBUTE.to_string(),
+            n::COMPONENT_CLASS.to_string(),
+        );
+        out.groups.insert(
+            format!("componentclass-{i}"),
+            n::Group {
+                name: Some(class.name.clone()),
+                attributes: [kind].into(),
+                source_ref: None,
+                locked: None,
+                members,
+            },
+        );
     }
     limits.check(0, doc)
 }

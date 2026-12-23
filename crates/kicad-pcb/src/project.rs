@@ -106,6 +106,24 @@ pub fn project_rules(bytes: &[u8], nets: &BTreeSet<&str>) -> Result<ProjectRules
         .and_then(|settings| settings.get("drc_exclusions"))
         .and_then(Value::as_array)
         .is_some_and(|excluded| !excluded.is_empty());
+    // KiCad 10.0.9 saves this list and this switch, empty and off, in a project without them.
+    let classes = root.get("component_class_settings");
+    let assigned = classes
+        .and_then(|classes| classes.get("assignments"))
+        .and_then(Value::as_array)
+        .is_some_and(|rules| !rules.is_empty());
+    let by_sheet = classes
+        .and_then(|classes| classes.get("sheet_component_classes"))
+        .and_then(|sheets| sheets.get("enabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if assigned || by_sheet {
+        rules.problems.push(
+            "The project's rules that put parts into component classes are omitted: we do not \
+             read them. Set them again in your design program"
+                .to_string(),
+        );
+    }
     if let Some(settings) = table(Some(&value), "net_settings", &mut rules.problems) {
         net_settings(settings, nets, &mut rules);
     }
@@ -632,5 +650,26 @@ mod tests {
         assert_eq!(rules.classes.len(), 1);
         assert_eq!(rules.classes.first().and_then(|c| c.clearance), None);
         assert_eq!(rules.problems.len(), 7, "{:?}", rules.problems);
+    }
+
+    #[test]
+    fn rules_that_assign_component_classes_get_a_note() {
+        let notes = |settings: &str| {
+            let project = format!("{{\"component_class_settings\":{settings}}}");
+            project_rules(project.as_bytes(), &BTreeSet::new())
+                .map(|rules| rules.problems)
+                .unwrap_or_default()
+        };
+        // As KiCad 10.0.9 saves a project without such rules.
+        let empty = r#"{"assignments":[],"sheet_component_classes":{"enabled":false}}"#;
+        assert!(notes(empty).is_empty());
+        for set in [
+            r#"{"assignments":[{}]}"#,
+            r#"{"sheet_component_classes":{"enabled":true}}"#,
+        ] {
+            let found = notes(set);
+            assert_eq!(found.len(), 1, "{set}");
+            assert!(found[0].contains("omitted"), "{found:?}");
+        }
     }
 }

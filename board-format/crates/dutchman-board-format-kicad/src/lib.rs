@@ -914,6 +914,16 @@ fn footprints(
     use dutchman_board_model::Side;
     let budget = growth.budget;
     let mut meter = WorkMeter::new(budget);
+    // The component classes of each part, by its ID.
+    let mut classes = std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
+    for group in board.groups.values() {
+        if let Some(name) = group.component_class() {
+            meter.spend(group.members.len() as u64)?;
+            for member in &group.members {
+                classes.entry(member.id.as_str()).or_default().insert(name);
+            }
+        }
+    }
     for (id, component) in &board.components {
         growth.report(notes)?;
         let field = format!("{path}/components/{id}");
@@ -937,6 +947,14 @@ fn footprints(
             placement.rotation
         ));
         annotations.fields(id, component, footprint, output, notes)?;
+        // KiCad 10.0.9 saves a part's classes like this, sorted and each once.
+        if let Some(names) = classes.get(id.as_str()) {
+            output.push_str("(component_classes");
+            for name in names {
+                output.push_str(&format!(" (class {})", quoted(name)));
+            }
+            output.push_str(")\n");
+        }
         fit::part(component, footprint, growth, output, notes, &field)?;
         pad_shapes::write_pads(
             layers,
@@ -1052,6 +1070,9 @@ fn write_board(
     said.rules.clear();
     said.footprints.clear();
     said.components.clear();
+    // The footprints hold their classes.
+    said.groups
+        .retain(|_, group| group.component_class().is_none());
     let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {

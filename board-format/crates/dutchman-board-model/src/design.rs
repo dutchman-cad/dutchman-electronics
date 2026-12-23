@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::annotations::{Graphic, Text};
 use crate::common::Color;
-use crate::common::{object, Id, ObjectRef, Placement, Transform3};
+use crate::common::{object, Id, ObjectKind, ObjectRef, Placement, Transform3};
 use crate::geometry::{Point, Region};
 use crate::pads::Pad;
 use crate::routing::Keepout;
@@ -294,6 +294,26 @@ object! {
     pub struct Group {
         /// Members, a sorted unique set.
         pub members: BTreeSet<ObjectRef>,
+    }
+}
+
+/// The attribute that says what kind of group this is, when it is more than a plain group.
+pub const GROUP_KIND_ATTRIBUTE: &str = "kind";
+/// The value of [`GROUP_KIND_ATTRIBUTE`] on a group that is a component class: parts that the
+/// designer grouped under the group's name, which design rules may pick them by.
+pub const COMPONENT_CLASS: &str = "component_class";
+
+impl Group {
+    /// The name of the component class this group is. `None` when it says anything else than
+    /// that: it has no name, another attribute, a lock, or a member that is no component. Such
+    /// a group is an ordinary one, so that a writer of classes drops nothing of it silently.
+    pub fn component_class(&self) -> Option<&str> {
+        let name = self.name.as_deref().filter(|name| !name.is_empty())?;
+        let marked = self.attributes.len() == 1
+            && (self.attributes.get(GROUP_KIND_ATTRIBUTE))
+                .is_some_and(|kind| kind == COMPONENT_CLASS);
+        let parts = (self.members.iter()).all(|member| member.kind == ObjectKind::Component);
+        (marked && parts && self.locked.is_none()).then_some(name)
     }
 }
 

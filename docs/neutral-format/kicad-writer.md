@@ -125,7 +125,7 @@ what is left out.
 | A footprint that no written part places | Not there | `footprints/ID` |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
-| Appearance, groups, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
+| Appearance, groups other than [component classes](#component-classes), net classes, differential pairs, resources, and source fidelity | Not there | The collection |
 
 Paths without a leading slash are below `/boards/ID/`. The ID of the project, like every other
 ID, is an identity and not a loss of the board file; the [project file](#project-file) notes it.
@@ -968,6 +968,30 @@ A property whose text holds `${` is written as it is, with a note: KiCad reads i
 The tests write `variants-project`, an Altium project, and `k10-dnp`, read them back with our KiCad
 reader, and compare designators, places within 0.001 mm, fitted states, values, and variants
 with their README.txt.
+
+## Component classes
+
+A [component class](model.md) is written in each of its parts' footprints, the names sorted and each
+once: `(component_classes (class "power"))`. The project file needs no entry: KiCad 10.0.9's design
+rule check matched `A.hasComponentClass('variants')` in a `.kicad_dru` against classes that only the
+footprints state.
+
+The published [board format](https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/) does not list
+these words. We learned them from KiCad 10.0.9, run as a program on a board of our own:
+
+- A footprint with a made-up word was refused with a list of the words a footprint can have, which
+  ends in `component_classes`. A made-up word inside that was refused with `Expecting 'class'`.
+- KiCad loaded `(component_classes (class "a") (class "b"))`, saved it sorted and without repeats, and
+  kept quotes, backslashes, and line breaks in a name. An empty `(component_classes)` was dropped.
+- The board `component-classes` of our reader's tests is what it saved.
+
+The [user manual](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html) says of the classes a board
+file holds that they come from the schematic, "persist in the board file", and "do not change unless
+the schematic is modified and the PCB is updated from the schematic". So an update from a schematic
+that does not name the classes may take them off again. Classes can also come from rules in the board
+setup: "PCB-defined classes are not stored per-footprint; they are computed on demand." KiCad 10.0.9
+saves a project with `component_class_settings`, which has `assignments` and
+`sheet_component_classes`. We do not read them: a project with such a rule gets a note.
 
 ## Text and graphics
 

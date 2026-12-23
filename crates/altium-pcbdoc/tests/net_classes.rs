@@ -9,7 +9,7 @@
     clippy::unreachable
 )]
 use altium_pcbdoc::Altium;
-use board_model::{CopperItem, InputFormat, NetClass, ReadOutcome, Severity};
+use board_model::{CopperItem, InputFormat, NetClass, PartClass, ReadOutcome, Severity};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -133,7 +133,7 @@ fn what_is_not_read_is_counted() {
         &[
             "NAME=A|KIND=0|SUPERCLASS=FALSE|M0=GND|M1=VCC",
             "NAME=B|KIND=0|M0=GND",
-            "NAME=C|KIND=1|SUPERCLASS=FALSE|M0=R1",
+            "NAME=C|KIND=3|SUPERCLASS=FALSE|M0=R1-1",
         ],
     );
     let out = Altium.read(&bytes).unwrap();
@@ -141,29 +141,42 @@ fn what_is_not_read_is_counted() {
     assert_eq!(
         notes(&out),
         [
-            "1 component class omitted (not supported yet)",
+            "1 pad class omitted (not supported yet)",
             "1 net class omitted: the record has a form that is not supported yet",
             "1 member of a net class omitted: /Nets6/Data does not have the net: \"VCC\" in \"A\"",
         ]
     );
 }
 
-/// README.txt of `variants-project`, step 5: the component class "variants". Every other class on
-/// our boards is one that Altium makes itself, and those get no note.
+/// The part class with these designators, as the board holds it.
+fn part_class(out: &ReadOutcome, name: &str, designators: &[&str]) -> PartClass {
+    let parts = (out.board.components.iter().enumerate())
+        .filter(|(_, part)| designators.contains(&part.designator.as_str()))
+        .map(|(i, _)| i)
+        .collect();
+    PartClass {
+        name: name.into(),
+        parts,
+    }
+}
+
+/// README.txt of `variants-project`, step 5: the component class "variants" with R1 and R2. Every
+/// other class on our boards is one that Altium makes itself, and those are left out.
 #[test]
-fn only_the_designers_classes_get_a_note() {
+fn only_the_designers_classes_are_read() {
     let out = read("variants-project/variants-board.PcbDoc");
     assert!(out.board.net_classes.is_empty());
-    assert_eq!(
-        notes(&out),
-        ["1 component class omitted (not supported yet)"]
-    );
+    let variants = part_class(&out, "variants", &["R1", "R2"]);
+    assert_eq!(variants.parts.len(), 2);
+    assert_eq!(out.board.part_classes, [variants]);
+    assert!(notes(&out).is_empty(), "{:?}", notes(&out));
     let mut boards = 0;
     for entry in std::fs::read_dir(root()).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "PcbDoc") {
             let out = Altium.read(&std::fs::read(&path).unwrap()).unwrap();
             assert!(out.board.net_classes.is_empty(), "{path:?}");
+            assert!(out.board.part_classes.is_empty(), "{path:?}");
             assert!(notes(&out).is_empty(), "{path:?}: {:?}", notes(&out));
             boards += 1;
         }

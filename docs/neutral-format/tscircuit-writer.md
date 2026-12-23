@@ -715,7 +715,7 @@ The document holds these, and we write no element or field for them. Each has a 
 | Keepouts, drawings, and texts that a footprint holds | Not written yet. Our conversions put these on the board |
 | Courtyard texts, areas with holes, splines, and ellipses | No element: see [Other drawings](#other-drawings) |
 | Height of a part, and a part's 3D models | No field takes a height, and we write no model |
-| Variants, free properties, and groups | No vendored element for them |
+| Variants, free properties, and groups | No vendored element for them. One note names the component classes |
 
 ## Drawings on copper
 

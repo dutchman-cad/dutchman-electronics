@@ -451,7 +451,11 @@ impl Altium {
         let design_rules =
             rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
         let classes6 = read_stream(&mut container, "/Classes6/Data")?;
-        let net_classes = classes::read(classes6.as_deref(), &layers.nets, &mut notes);
+        let designators: Vec<&str> = (components.placements.iter())
+            .map(|part| part.designator.as_str())
+            .collect();
+        let (net_classes, part_classes) =
+            classes::read(classes6.as_deref(), &layers.nets, &designators, &mut notes);
         // A layer mapping reorders and splits the copper, so no pour can point at it then.
         let pours = pours::read(
             &pours::Streams {
@@ -609,6 +613,7 @@ impl Altium {
                 solder_mask_expansion,
                 design_rules,
                 net_classes,
+                part_classes,
                 nets_stated,
                 strata,
                 pad_paste,

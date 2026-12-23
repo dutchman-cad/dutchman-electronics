@@ -1422,6 +1422,7 @@ fn build(
     }
     design_rules(board, &mut out, &mut doc);
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
+    classes::part_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
     let look_kept = stackup::colors(board, &mut out);
     for (field, present, message) in [
