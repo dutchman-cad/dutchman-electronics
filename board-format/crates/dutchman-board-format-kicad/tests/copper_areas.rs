@@ -708,6 +708,40 @@ fn a_round_hole_is_two_half_circles() {
 }
 
 #[test]
+fn a_small_clearance_circle_is_written_as_chords() {
+    use std::f64::consts::PI;
+    // 10 by 8 with its right side a half disc, less a disc of radius 0.5, the size of a clearance
+    // circle. The convex half disc keeps its arc.
+    let outer = json!([
+        line([30.0, 20.0], [40.0, 20.0]),
+        arc([40.0, 24.0], 4.0, -90.0, 180.0),
+        line([40.0, 28.0], [30.0, 28.0]),
+        line([30.0, 28.0], [30.0, 20.0]),
+    ]);
+    let holes = json!([round([35.0, 24.0], 0.5, true)]);
+    let area = 80.0 + 8.0 * PI - PI / 4.0;
+    let ring = one_ring(outer.clone(), holes.clone(), area);
+    assert_eq!(arcs(&ring).len(), 1);
+    let center = (35.0, 24.0);
+    let on_circle: Vec<&Edge> = ring
+        .iter()
+        .filter(|e| (apart(e.0, center) - 0.5).abs() < 1e-6)
+        .filter(|e| (apart(e.2, center) - 0.5).abs() < 1e-6)
+        .collect();
+    assert!(on_circle.len() > 50);
+    for (a, _, b) in on_circle {
+        let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        assert!(apart(middle, center) > 0.5 - 0.000_201);
+    }
+    let (_, encoded) = write(&region(outer, holes));
+    assert!(noted(
+        &encoded,
+        "geometry.approximated",
+        "copper_regions/ell/regions/0"
+    ));
+}
+
+#[test]
 fn a_rounded_edge_keeps_round_and_straight_holes() {
     use std::f64::consts::PI;
     // The right side is a half disc of radius 4: 10 by 8, plus 8 pi, less pi, less 2 by 2.
