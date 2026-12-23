@@ -2530,7 +2530,8 @@ def around(outlines, margin):
         ranges = (area if len(areas) == 1 else max(areas), area)
     if margin > 0:
         bounds = [bounds[0] - margin, bounds[1] - margin, bounds[2] + margin, bounds[3] + margin]
-    return {'bounds': tuple(bounds), 'area': ranges, 'length': length, 'inside': margin < 0}
+    return {'bounds': tuple(bounds), 'area': ranges, 'length': length, 'inside': margin < 0,
+            'chords': margin > 0}
 
 
 def mid_of(bounds):
@@ -2553,6 +2554,14 @@ def same_opening(want, got):
     else:
         fits = all(near(a, b, tolerance) for a, b in zip(got['bounds'], want['bounds']))
     slack = AREA_TOLERANCE + want['length'] * (CHORD if loose else GRID)
+    if want.get('chords'):
+        # Chords for a rounded corner fall short of the arc, never beyond it.
+        x, y, right, top = got['bounds']
+        low_x, low_y, high_x, high_y = want['bounds']
+        fits = all(-tolerance <= inward <= CHORD for inward in
+                   (x - low_x, y - low_y, high_x - right, high_y - top))
+        return (fits and want['area'][0] - slack - want['length'] * CHORD <= got['area']
+                <= want['area'][1] + slack)
     return fits and want['area'][0] - slack <= got['area'] <= want['area'][1] + slack
 
 

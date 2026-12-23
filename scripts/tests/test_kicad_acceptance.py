@@ -1559,6 +1559,19 @@ class OpeningTests(unittest.TestCase):
         found = check.wanted_opening({'shape': shape}, lambda x, y: (x, y), 0.0, -0.1)
         self.assertAlmostEqual(found['area'][0], 1.6 * 1.6 - (4 - math.pi) * 0.2 * 0.2, 2)
 
+    def test_a_grown_outline_may_fall_short_by_the_chords_of_its_corners(self):
+        want = {'bounds': (0.0, 0.0, 1.25, 2.6), 'area': (2.5, 2.5), 'length': 6.0,
+                'inside': False, 'chords': True}
+
+        def same(top, area=2.498):
+            got = {'bounds': (0.0, 0.0, 1.25, top), 'area': area, 'chordal': False}
+            return check.same_opening(want, got)
+
+        self.assertTrue(same(2.596))
+        self.assertFalse(same(2.58))
+        self.assertFalse(same(2.604))
+        self.assertFalse(same(2.6, area=2.4))
+
     VIA_PATH = '/boards/b/vias/v'
     PAD = '/boards/b/components/c/pads/p'
 
