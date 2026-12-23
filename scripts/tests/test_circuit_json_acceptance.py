@@ -1069,6 +1069,25 @@ class PasteTests(unittest.TestCase):
         more = {**elements[-1], 'x': 35}
         self.assertEqual(self.paste(board, elements + [more])['result'], 'wrong')
 
+    def test_drawn_paste_is_paste_too(self):
+        board, elements, _ = self.fixture()
+        layers = board['board']['layers']
+        layers.append({**layers[0], 'kind': 'Paste', 'side': 'Top'})
+        layer = len(layers) - 1
+        corners = [{'x': 50, 'y': 0}, {'x': 52, 'y': 0}, {'x': 52, 'y': 1}, {'x': 50, 'y': 1}]
+        edges = [{'Line': {'from': a, 'to': b}} for a, b in zip(corners, corners[1:] + corners[:1])]
+        board['board']['graphics'] = [
+            {'Area': {'contour': {'segments': edges}, 'holes': [], 'layer': layer, 'owner': None}},
+            {'Line': {'from': {'x': 60, 'y': 0}, 'to': {'x': 62, 'y': 0}, 'width': 0.5,
+                      'layer': layer, 'owner': None}}]
+        drawn = [{**elements[-1], 'shape': 'rect', 'x': 51, 'y': 0.5, 'width': 2, 'height': 1,
+                  'layer': 'top'},
+                 {**elements[-1], 'shape': 'rotated_pill', 'x': 61, 'y': 0, 'width': 2.5,
+                  'height': 0.5, 'ccw_rotation': 0, 'layer': 'top'}]
+        found = self.paste(board, elements + drawn)
+        self.assertEqual((found['result'], found['compared']), ('right', 5), found)
+        self.assertEqual(self.paste(board, elements + drawn[:1])['result'], 'wrong')
+
     def test_missing_paste_needs_its_own_note(self):
         board, elements, first = self.fixture()
         path = f'/boards/board/components/loose-pad-{first + 1}/pads/pad-{first + 1}'

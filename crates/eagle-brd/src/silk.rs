@@ -379,7 +379,21 @@ pub(super) fn draw(
                         out,
                     )?;
                 } else {
+                    let before = out.board.graphics.len();
                     emit(tag, a, v, origin, angle, mirror, owner, out)?;
+                    let copper = a
+                        .get("layer")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .is_some_and(|n| (1..=16).contains(&n));
+                    // Copper of a part belongs to it, as its wires and filled shapes do in
+                    // `copper.rs`. The parts are not listed yet here, so the element names it.
+                    if tag == "circle" && copper {
+                        for g in out.board.graphics.iter_mut().skip(before) {
+                            if let Graphic::Area { owner, .. } | Graphic::Path { owner, .. } = g {
+                                *owner = el.get("name").cloned();
+                            }
+                        }
+                    }
                 }
             }
         }

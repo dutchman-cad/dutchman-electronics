@@ -83,7 +83,10 @@ fn circuit_json_notes_the_width_it_cannot_say() {
     let mut counts: Vec<u64> = written
         .notes
         .iter()
-        .filter(|n| n.message.ends_with("No field holds this of a text: width"))
+        .filter(|n| {
+            n.message
+                .ends_with("cannot hold the width of a text, so it is left out")
+        })
         .map(|n| n.count)
         .collect();
     counts.sort_unstable();

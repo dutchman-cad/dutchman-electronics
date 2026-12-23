@@ -293,6 +293,9 @@ When the source does not say whether a pad gets paste, there is nothing to compa
 such a pad is extra. A pad with a hole (pin in paste) is compared on each side that states paste,
 also from a KiCad board.
 
+Paste that is drawn on a paste layer is compared too: each filled shape, and each single straight
+line, which is a pill. Other paste drawings have no shape in Circuit JSON and are not compared.
+
 A margin moves every edge of the pad: a rounded corner's radius changes by the margin and does not go
 below zero, and a sharp corner stays sharp. A pad drawn as one contour moves the same way when it is
 convex, or when all of its edges stay and none cross. For any other drawn pad with a margin, we do not
