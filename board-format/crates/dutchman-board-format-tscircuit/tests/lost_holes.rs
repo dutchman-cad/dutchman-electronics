@@ -124,45 +124,88 @@ fn slot_of(element: &Value) -> (f64, f64, f64) {
     }
 }
 
-#[test]
-fn the_copper_of_the_most_layers_is_written() {
-    // 2.6 by 2 on two layers and 2 across on four, then the other way around.
-    let shape = rectangular(2.6, 2.0);
-    let (elements, notes) = written(|board| draw(board, &["top", "bottom"], &shape));
-    let element = plated(&elements).unwrap();
-    assert_eq!(element["shape"], "circle");
-    near(&element["outer_diameter"], 2.0);
-    near(&element["hole_diameter"], 1.0);
-    assert_eq!(differing(&notes), ["bottom", "top"]);
-    // The circle lies inside the rectangle.
-    for (_, message) in noted(&notes, "target.feature_dropped") {
-        assert!(message.contains("no farther than its own"), "{message}");
-    }
+/// The surface pads over the plated hole of pad `all`, each with its layer.
+fn over(elements: &[Value]) -> Vec<(&str, &Value)> {
+    let mut found: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            e["type"] == "pcb_smtpad"
+                && e["pcb_smtpad_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("b/c/pads/all/"))
+        })
+        .map(|e| (e["layer"].as_str().unwrap(), e))
+        .collect();
+    found.sort_by_key(|(layer, _)| *layer);
+    found
+}
 
-    let (elements, notes) = written(|board| draw(board, &["top", "bottom", "w", "x"], &shape));
-    let element = plated(&elements).unwrap();
-    assert_eq!(element["shape"], "circular_hole_with_rect_pad");
-    near(&element["rect_pad_width"], 2.6);
-    near(&element["hole_diameter"], 1.0);
-    // It is larger than the circle there, and ends 0.2 from the pad on SIG.
-    assert_eq!(differing(&notes), ["y", "z"]);
-    for (_, message) in noted(&notes, "target.feature_dropped") {
-        assert!(
-            message.contains("farther than its own, but not"),
-            "{message}"
-        );
+/// The disk of 2 lies inside the rectangle of 2.6 by 2, so it is the plated hole and each layer
+/// with the rectangle gets that as a surface pad: the copper of the file is that of the source.
+#[test]
+fn a_layer_with_more_copper_gets_a_surface_pad_over_the_hole() {
+    let shape = rectangular(2.6, 2.0);
+    // The stack is top, z, y, x, w, bottom: `w` is inner4 and `x` is inner3.
+    for (drawn, layers) in [
+        (["top", "bottom"].as_slice(), ["bottom", "top"].as_slice()),
+        (
+            ["top", "bottom", "w", "x"].as_slice(),
+            ["bottom", "inner3", "inner4", "top"].as_slice(),
+        ),
+    ] {
+        let (elements, notes) = written(|board| draw(board, drawn, &shape));
+        let element = plated(&elements).unwrap();
+        assert_eq!(element["shape"], "circle");
+        near(&element["outer_diameter"], 2.0);
+        near(&element["hole_diameter"], 1.0);
+        assert!(differing(&notes).is_empty(), "{notes:?}");
+        let pads = over(&elements);
+        let on: Vec<&str> = pads.iter().map(|(layer, _)| *layer).collect();
+        assert_eq!(on, layers);
+        for (_, pad) in &pads {
+            assert_eq!(pad["shape"], "rotated_rect");
+            near(&pad["width"], 2.6);
+            near(&pad["height"], 2.0);
+            near(&pad["x"], -24.0);
+            near(&pad["y"], 16.0);
+            assert_eq!(pad["port_hints"], element["port_hints"]);
+            assert_eq!(pad["pcb_port_id"], element["pcb_port_id"]);
+            assert_eq!(pad["pcb_component_id"], element["pcb_component_id"]);
+        }
+        let flattened = noted(&notes, "target.intent_flattened");
+        assert!(flattened
+            .iter()
+            .any(|(path, _)| *path == "/padstack/layers"));
+        let ports = elements
+            .iter()
+            .filter(|e| e["type"] == "pcb_port" && e["pcb_port_id"] == element["pcb_port_id"]);
+        assert_eq!(ports.count(), 1);
     }
 }
 
 #[test]
-fn of_two_equal_groups_the_smaller_copper_is_written() {
-    // 2 across is 3.142, and 1.5 square is 2.25.
+fn of_two_equal_groups_the_one_inside_the_other_is_the_hole() {
+    // The square of 1.5 has corners past the disk of 2, and neither holds the other.
     let (elements, notes) =
         written(|board| draw(board, &["top", "w", "x"], &rectangular(1.5, 1.5)));
     let element = plated(&elements).unwrap();
     assert_eq!(element["shape"], "circular_hole_with_rect_pad");
     near(&element["rect_pad_width"], 1.5);
     assert_eq!(differing(&notes), ["bottom", "y", "z"]);
+    assert!(over(&elements).is_empty());
+
+    // The square of 1.4 lies inside the disk, so the disk goes over it.
+    let (elements, notes) =
+        written(|board| draw(board, &["top", "w", "x"], &rectangular(1.4, 1.4)));
+    let element = plated(&elements).unwrap();
+    near(&element["rect_pad_width"], 1.4);
+    assert!(differing(&notes).is_empty(), "{notes:?}");
+    let pads = over(&elements);
+    assert_eq!(pads.len(), 3);
+    for (_, pad) in pads {
+        assert_eq!(pad["shape"], "circle");
+        near(&pad["radius"], 1.0);
+    }
 }
 
 /// Copper of another net near the pad, 1.8 from its middle, on the layer `z`.

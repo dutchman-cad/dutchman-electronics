@@ -83,6 +83,18 @@ read a note narrowly:
 
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
 
+A plated pad may have more copper on some layers than on others, and a `pcb_plated_hole` has one shape
+for all of them. Where one of the shapes lies inside all the others, we write it as the plated hole and
+put a `pcb_smtpad` with the larger shape over it on each layer that has more, with the same part,
+number, port, and net. We compare the two as one pad: the surface pad must be the copper of the source
+on its layer, and must hold the shape of the plated hole. Without it, that layer is wrong. Only
+circles, rectangles, rounded rectangles, and ovals can be surface pads here. Where no shape lies inside
+all the others, the file keeps one shape and a note names each layer that differs.
+
+A layer without a ring is not listed on its via or plated pad, also where a plane of the same net
+reaches the hole there: the plane is written as copper of that layer, and the drill, which goes through
+it, meets it. A ring listed for that layer would be copper that the board does not have.
+
 ## Solder mask
 
 The opening of each element comes from its fields. A `pcb_smtpad`, `pcb_plated_hole`, or `pcb_hole`

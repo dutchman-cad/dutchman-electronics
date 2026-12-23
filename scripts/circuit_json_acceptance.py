@@ -1430,9 +1430,50 @@ def join_pieces(source, written):
     return written
 
 
+def holds(outer, inner):
+    """Whether all of the edge of `inner` lies on or inside `outer`, a shape without dents."""
+    outer = drawing(outer)
+    edge = [p for c in drawing(inner) for p in c]
+    return all(any(inside(p, c) for c in outer)
+               for p in off_edge(edge, outer, TOLERANCE + CHORDS))
+
+
+def stack_pads(source, written):
+    """A plated pad with more copper on some layers than on others is a plated hole with the
+    shape that all have, and a surface pad over it on each of those layers. They are one only
+    where the surface pad is the copper of the source, holds the shape of the hole's element, and
+    has its part, number, port, and net. A pad that is missing leaves the layer with that shape."""
+    for land in source:
+        if land['via'] or not land['drilled'] or not land['copper']:
+            continue
+        at = center(next(iter(land['copper'].values())))
+        for i, hole in enumerate(written):
+            if (not hole['drilled'] or hole['via'] or hole['pin'] != land['pin']
+                    or land['ref'] not in (None, hole['ref'])
+                    or math.dist(center(hole['shape']), at) > TOLERANCE):
+                continue
+            over = {}
+            for layer, shape in land['copper'].items():
+                if layer not in hole['layers'] or same_shape(shape, hole['shape']):
+                    continue
+                for e in written:
+                    if (not e['drilled'] and e['layers'] == [layer]
+                            and (e['ref'], e['pin'], e['port'], e['names'])
+                            == (hole['ref'], hole['pin'], hole['port'], hole['names'])
+                            and same_shape(shape, e['shape'])
+                            and holds(e['shape'], hole['shape'])):
+                        over[layer] = e
+                        break
+            if over:
+                written[i] = {**hole, 'over': {layer: e['shape'] for layer, e in over.items()}}
+                written = [e for e in written if not any(e is p for p in over.values())]
+                break
+    return written
+
+
 def pair_lands(source, written):
     """Pairs of ((land, layer or None), element), and what is left on both sides."""
-    written = join_pieces(source, written)
+    written = join_pieces(source, stack_pads(source, list(written)))
 
     def score(a, b):
         land, layer = a
@@ -1513,13 +1554,14 @@ def compare_pads(pairs, missing, extra, notes):
         shapes = copper or ({'': land['hole']} if isinstance(land['hole'], dict) else {})
         noted, wrong = [], []
         for name, shape in shapes.items():
-            if not same_shape(shape, e['shape']):
+            got = e.get('over', {}).get(name, e['shape'])
+            if not same_shape(shape, got):
                 # A plated pad has one shape on all layers, so another one needs a note at each
                 # layer that has it. A note at one layer explains no other layer.
                 own = land['ids'].get(name)
                 said = (land['drilled'] and not land['via'] and own is not None
                         and notes.on(land['key'], f'/padstack/layers/{own}'))
-                text = f'{describe(e["shape"])}, expected {describe(shape)}'
+                text = f'{describe(got)}, expected {describe(shape)}'
                 (noted if said else wrong).append(f'{text} on {name}' if said else text)
         if wrong or noted:
             cell.differ(not wrong, f'{land["label"]}: {(wrong or noted)[0]}')

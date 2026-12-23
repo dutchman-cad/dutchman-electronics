@@ -7,11 +7,11 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 mod areas;
 mod beyond;
+mod contour;
 mod drawings;
 mod envelope;
 mod fit;
 mod growth;
-mod joined;
 mod mask;
 mod parts;
 mod paste;
@@ -274,12 +274,7 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
     )
 }
 fn pads<'a>(
-    (copper, planes, others, tally): (
-        &areas::Copper,
-        &joined::Joined,
-        &mut reach::Others,
-        &mut beyond::Tally<'a>,
-    ),
+    (copper, others, tally): (&areas::Copper, &mut reach::Others, &mut beyond::Tally<'a>),
     fp: &Footprint,
     component: &'a Component,
     (owner, source): (&str, &str),
@@ -490,12 +485,20 @@ fn pads<'a>(
         let clear = |layer: &str, edge: &[Point], work: &mut dutchman_board_core::WorkMeter| {
             others.clear((layer, bottom), edge, ((component, stated), net), work)
         };
+        // A surface pad needs a layer we can name, and for an inner one of a part on the bottom
+        // the model does not say which that is.
+        let stackable = |id: &str| match copper.name(id) {
+            Some("top" | "bottom") => true,
+            Some(_) => !bottom,
+            None => false,
+        };
         let limits = (&mut *growth, &mut *work);
         let Some(written) = plated::pad(
             &ls,
             &d.profile,
             &spot,
             clear,
+            stackable,
             (path.as_str(), &mut *notes),
             limits,
         )?
@@ -504,19 +507,18 @@ fn pads<'a>(
             continue;
         };
         let mut e = written.element;
-        let stack = (&p.padstack, net);
-        let joined = planes.layers(copper, stack, (pos, bottom), work)?;
-        joined::note(&joined, &path, notes);
         let layers = if walled {
-            plated::wall_layers(copper, bottom, &joined, &path, notes)
+            plated::wall_layers(copper, bottom, &path, notes)
         } else {
-            copper.through(&p.padstack, bottom, &joined)
+            copper.through(&p.padstack, bottom)
         };
         let before = notes.len();
         // The mask openings have their own notes, from `mask::openings`.
         let unmasked = mask::without_openings(copper.board, &p.padstack);
-        let held = unmasked.as_ref().unwrap_or(&p.padstack);
-        copper.unheld(held, &written.shape, &layers, bottom, &path, notes);
+        let mut held = unmasked.as_ref().unwrap_or(&p.padstack).clone();
+        // The surface pads hold these.
+        held.layers.retain(|lid, _| !written.over.contains(lid));
+        copper.unheld(&held, &written.shape, &layers, bottom, &path, notes);
         plated::explain(&written.why, &path, notes, before);
         if !walled {
             copper.assumed(&p.padstack, &path, notes);
@@ -535,6 +537,65 @@ fn pads<'a>(
             m.insert("y".into(), json!(pos.y));
         }
         out.push(e);
+        let mut faces: Vec<_> = ls
+            .iter()
+            .filter(|(lid, _)| written.over.contains(*lid))
+            .filter_map(|(lid, shape)| {
+                let (layer, local) = match copper.name(lid)? {
+                    "top" => (if bottom { "bottom" } else { "top" }, Some(Side::Top)),
+                    "bottom" => (if bottom { "top" } else { "bottom" }, Some(Side::Bottom)),
+                    name => (name, None),
+                };
+                Some(surface::Face {
+                    id: lid,
+                    shape,
+                    layer,
+                    local,
+                    angle,
+                })
+            })
+            .collect();
+        surface::sort(&mut faces);
+        // The plated hole has said what is lost of the pad's mask; each loss is noted once.
+        let mut again = Vec::new();
+        let masks = mask::surface(copper.board, &p.padstack, &path, &mut again);
+        for face in &faces {
+            let limits = (&mut *growth, &mut *work);
+            let told = (path.as_str(), &mut *notes);
+            let Some(more) = surface::copper(face, on_board, told, limits)? else {
+                loss(notes, &format!("{path}/padstack/layers/{}", face.id));
+                continue;
+            };
+            notes.extend(more.chords);
+            for (piece, mut e) in more.elements.into_iter().enumerate() {
+                mask::on_face(&masks, face.local, &mut e, &path, &mut again);
+                let side = face.local.as_slice();
+                mask::openings(copper.board, &own.padstack, side, &mut e, &path, &mut again);
+                let drawn = e.get("shape") == Some(&json!("polygon"));
+                if let Some(m) = e.as_object_mut() {
+                    let id = surface::id(&element, face.layer, false, piece);
+                    m.insert("pcb_smtpad_id".into(), json!(id));
+                    m.insert("layer".into(), json!(face.layer));
+                    m.insert("pcb_component_id".into(), json!(owner));
+                    if let Some(number) = &p.number {
+                        m.insert("port_hints".into(), json!([number]));
+                    }
+                    // A polygon has absolute coordinates; the schema has no center fields.
+                    if !drawn {
+                        m.insert("x".into(), json!(pos.x));
+                        m.insert("y".into(), json!(pos.y));
+                    }
+                }
+                out.push(e);
+            }
+            growth.elements(out)?;
+        }
+        for note in again {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        surface::stacked(faces.len(), &path, notes);
         tally.ring(copper, &p.padstack, &path);
         extras(&serialized(p), &kept, &path, notes);
         extras(
@@ -657,8 +718,9 @@ fn connectivity(
             let own = element.get("layer").cloned();
             let surface = element.get("type") == Some(&json!("pcb_smtpad"));
             for layer in ["top", "bottom"].into_iter().chain(areas::INNER) {
+                // A plated pad may have surface pads over it, on layers that it lists itself.
                 let first = own == Some(json!(layer));
-                if !surface || !(first || pad.padstack.layers.len() > 1) {
+                if !(first || pad.padstack.layers.len() > 1) {
                     continue;
                 }
                 for piece in 0usize.. {
@@ -669,7 +731,8 @@ fn connectivity(
                     more["pcb_port_id"] = json!(port_id);
                     if piece > 0 {
                         growth.add(&port_id)?;
-                    } else if let (false, Some(layers)) = (first, layers.as_array_mut()) {
+                    } else if let (true, Some(layers)) = (surface && !first, layers.as_array_mut())
+                    {
                         layers.push(json!(layer));
                     }
                 }
@@ -917,7 +980,6 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
         let copper = areas::Copper::new(b);
-        let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
         extras(
@@ -1028,7 +1090,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
                 work.spend(looked_at.saturating_add(*copied))?;
                 let paths = (owner.as_str(), source.as_str());
-                let stack = (&copper, &planes, &mut others, &mut tally);
+                let stack = (&copper, &mut others, &mut tally);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter().filter(|f| !named || *f != "/footprint/name") {
@@ -1090,9 +1152,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 tally.add(beyond::Lost::Via, path, Some(&v.net));
                 continue;
             }
-            let stack = (&v.padstack, Some(&v.net));
-            let joined = planes.layers(&copper, stack, (v.position, false), &mut work)?;
-            if spans::via(&copper, (v, joined.as_slice()), &path, &mut out, &mut notes) {
+            if spans::via(&copper, v, &path, &mut out, &mut notes) {
                 tally.ring(&copper, &v.padstack, &path);
                 growth.check(&out, &notes)?;
                 continue;
@@ -1129,14 +1189,14 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 if v.via_type == ViaType::Through
                     && shapes.iter().all(|s| Some(*s) == shapes.first().copied())
                 {
-                    let layers = copper.through(&v.padstack, false, &joined);
+                    let layers = copper.through(&v.padstack, false);
                     let mut e = json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":layers,"through_hole":true});
                     let ring = Shape::Circle {
                         diameter: *diameter,
                     };
                     copper.unheld(&v.padstack, &ring, &layers, false, &path, &mut notes);
                     copper.assumed(&v.padstack, &path, &mut notes);
-                    spans::details(&copper, (v, joined.as_slice()), &mut e, &path, &mut notes);
+                    spans::details(&copper, v, &mut e, &path, &mut notes);
                     out.push(e);
                     tally.ring(&copper, &v.padstack, &path);
                     growth.check(&out, &notes)?;

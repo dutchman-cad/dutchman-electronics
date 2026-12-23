@@ -1,7 +1,7 @@
 //! What lies near the copper of a pad. A pad whose layers differ gets one shape on all of them, so
 //! on some layer it may be larger than in the source. There it must stay clear of other nets.
 use super::areas::segments_cross;
-use super::joined::Contour;
+use super::contour::Contour;
 use super::shapes::{chords, sampled, ROUGH};
 use super::transform;
 use dutchman_board_core::{BudgetExceeded, WorkMeter};

@@ -1,12 +1,12 @@
 //! Blind, buried, and micro vias, from the drill layer fields of the vendored `pcb_via.ts`.
-use super::{areas::Copper, extras, joined, layer, loss, mask, serialized};
+use super::{areas::Copper, extras, layer, loss, mask, serialized};
 use dutchman_board_core::Note;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
 /// The element of a via whose span stops short of an outer layer. `None` when the source does
 /// not state such a span, or when two of its statements disagree.
-fn element(copper: &Copper, via: &Via, joined: &[&str], path: &str) -> Option<Value> {
+fn element(copper: &Copper, via: &Via, path: &str) -> Option<Value> {
     let span = via.span.as_ref()?;
     let (layers, whole) = copper.between(&span.start, &span.end)?;
     let (_, from) = *layers.first()?;
@@ -64,10 +64,7 @@ fn element(copper: &Copper, via: &Via, joined: &[&str], path: &str) -> Option<Va
     let size = size.or_else(|| layers.iter().all(bare).then_some(hole))?;
     let on: Vec<&str> = layers
         .iter()
-        .filter(|(id, name)| {
-            matches!(via.padstack.layers.get(*id), Some(LayerShape::Shape { .. }))
-                || joined.contains(name)
-        })
+        .filter(|(id, _)| matches!(via.padstack.layers.get(*id), Some(LayerShape::Shape { .. })))
         .map(|(_, name)| *name)
         .collect();
     // The older pair of layer fields is deprecated, but it is what our tscircuit exports hold.
@@ -91,12 +88,12 @@ fn element(copper: &Copper, via: &Via, joined: &[&str], path: &str) -> Option<Va
 /// writes nothing, for any other via.
 pub(super) fn via(
     copper: &Copper,
-    (via, joined): (&Via, &[&str]),
+    via: &Via,
     path: &str,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
-    let Some(mut element) = element(copper, via, joined, path) else {
+    let Some(mut element) = element(copper, via, path) else {
         return false;
     };
     // `element` takes only one centered circle, on layers inside the span, all of which it lists.
@@ -105,7 +102,7 @@ pub(super) fn via(
             loss(notes, &format!("{path}/padstack/layers/{id}"));
         }
     }
-    details(copper, (via, joined), &mut element, path, notes);
+    details(copper, via, &mut element, path, notes);
     out.push(element);
     true
 }
@@ -113,13 +110,12 @@ pub(super) fn via(
 /// Completes the element of a via, and notes what it cannot hold.
 pub(super) fn details(
     copper: &Copper,
-    (via, joined): (&Via, &[&str]),
+    via: &Via,
     element: &mut Value,
     path: &str,
     notes: &mut Vec<Note>,
 ) {
     mask::via(copper.board, &via.padstack, element, path, notes);
-    joined::note(joined, path, notes);
     if matches!(via.net, NetRef::Unknown) {
         loss(notes, &format!("{path}/net"));
     }

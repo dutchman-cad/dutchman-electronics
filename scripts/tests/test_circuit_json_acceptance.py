@@ -385,6 +385,33 @@ class ComparisonTests(unittest.TestCase):
         larger = corners(6.5, 9, 8.51, 11)
         self.assertEqual(self.results(board, pieces(shapes[0], larger), layers)['pads'], 'wrong')
 
+    def test_a_plated_pad_with_more_copper_on_one_layer(self):
+        # A disk of 2 mm on both faces but 3 mm square on top, around a hole of 1 mm.
+        disk, square = check.circle(8, 10, 2), check.box(8, 10, 3, 3)
+        land = {'copper': {'top': square, 'bottom': disk}, 'drilled': True, 'via': False,
+                'ref': 'R1', 'pin': '2', 'net': 'GND', 'known': True, 'key': 'p', 'label': 'pad',
+                'ids': {}, 'hole': check.circle(8, 10, 1), 'at': (8, 10)}
+        hole = {'drilled': True, 'via': False, 'ref': 'R1', 'pin': '2', 'port': 'p2',
+                'names': ['GND'], 'net': 'n', 'layers': ['top', 'bottom'], 'shape': disk}
+        over = {**hole, 'drilled': False, 'layers': ['top'], 'shape': square}
+        notes = check.adapted_notes({'document': [], 'circuit_json': []})
+
+        def pads(*elements):
+            found = check.pair_lands([land], list(elements))
+            return check.compare_pads(*found, notes).result()['result']
+        self.assertEqual(pads(hole, over), 'right')
+        # The surface pad or the hole is missing, or the pad is on another layer or port.
+        self.assertEqual(pads(hole), 'wrong')
+        self.assertEqual(pads(over), 'wrong')
+        self.assertEqual(pads(hole, {**over, 'layers': ['bottom']}), 'wrong')
+        self.assertEqual(pads(hole, {**over, 'port': None}), 'wrong')
+        # A second surface pad is one pad too many.
+        self.assertEqual(pads(hole, over, dict(over)), 'wrong')
+        # A hole's element with more copper than a layer has is not hidden by the pad over it.
+        small = check.box(8, 10, 1.5, 1.5)
+        land['copper']['top'] = small
+        self.assertEqual(pads(hole, {**over, 'shape': small}), 'wrong')
+
     def test_the_pieces_of_a_pad_of_no_part(self):
         # The file gives such a pad a part of its own, so its two pieces are still one pad.
         shapes = [corners(0, 0, 1, 1), corners(2, 0, 3, 1)]
