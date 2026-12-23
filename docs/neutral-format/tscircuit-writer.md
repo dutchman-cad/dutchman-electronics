@@ -213,8 +213,8 @@ field is fitted. The tests write `k10-dnp`, where only R2 is not fitted, and rea
 ## Values and footprint names
 
 The fields come from the vendored `src/source/base/source_component_base.ts`,
-`src/source/source_simple_resistor.ts`, `src/source/source_simple_capacitor.ts`, and
-`src/cad/cad_component.ts`.
+`src/source/source_simple_resistor.ts`, `src/source/source_simple_capacitor.ts`,
+`src/common/kicadFootprintMetadata.ts`, and `src/cad/cad_component.ts`.
 
 | Neutral content | Circuit JSON output | Definition |
 | --- | --- | --- |
@@ -222,6 +222,7 @@ The fields come from the vendored `src/source/base/source_component_base.ts`,
 | Property `manufacturer_part_number` | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
 | Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value also in `display_resistance` | Resistor lines 11 and 12, `resistance,` and `display_resistance: z.string().optional(),` |
 | Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value also in `display_capacitance` | Capacitor lines 11 and 13, `capacitance,` and `display_capacitance: z.string().optional(),` |
+| Footprint name of any part | `metadata.kicad_footprint.footprintName` of its `pcb_component`, the text unchanged | PCB component line 89, `kicad_footprint: kicadFootprintMetadata.optional(),` and footprint metadata, `footprintName: z.string().optional(),` |
 | Footprint name of a part that has a `source_kind` | A `cad_component` with the name in `footprinter_string` | CAD component line 35, `footprinter_string: z.string().optional(),` |
 
 The `cad_component` stands at the part's place, half the board's thickness from its middle, as
@@ -236,14 +237,14 @@ one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, and
 must end in `F`. A value over 32 bytes is not read as a quantity. Every other part stays a
 `simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.
 
-The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so a
-library name from another program does not go there. A note at `footprint/name` also covers a name
-over 256 bytes, a board without an outline, and a turned part on the bottom: our board shows only
-an unturned one. That note says that the name is not written, and why.
+The footprint name is the source's name, as our KiCad writer also writes it. The field is
+called KiCad footprint metadata, but the name may be another program's library name. We write
+only the name in that object. A part whose document states no name, or an empty one, gets no
+`metadata`. A name over 256 bytes is not written, with a note at `footprint/name`.
 
-`metadata.kicad_footprint` of `pcb_component.ts` (line 89,
-`kicad_footprint: kicadFootprintMetadata.optional(),`) has a type from a file that we do not hold,
-so we do not know its fields and do not write it.
+The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so
+only the name of a part with a `source_kind` goes there too. A board without an outline, and a
+turned part on the bottom, get no `cad_component`: our board shows only an unturned one.
 
 A part's height has no place: `width` and `height` of `pcb_component.ts` (lines 56 and 57) are
 lengths in the plane of the board, and the neutral component states no height.

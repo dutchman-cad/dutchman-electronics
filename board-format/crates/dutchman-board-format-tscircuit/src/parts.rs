@@ -128,11 +128,28 @@ fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     true
 }
 
-/// The note for a footprint name that no `cad_component` holds.
+/// Writes the footprint name the document states, as it is, into
+/// `metadata.kicad_footprint.footprintName` of the part's `pcb_component`, and nothing else
+/// there. Returns false for a stated name that it did not write.
+pub(super) fn footprint_name(footprint: Option<&Footprint>, element: &mut Value) -> bool {
+    let name = footprint.and_then(|f| f.name.as_deref());
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return true;
+    };
+    if name.len() > NAME_BYTES {
+        return false;
+    }
+    let Some(fields) = element.as_object_mut() else {
+        return false;
+    };
+    let metadata = json!({"kicad_footprint": {"footprintName": name}});
+    fields.insert("metadata".into(), metadata);
+    true
+}
+
+/// The note for a footprint name that is not written.
 pub(super) fn name_left_out(path: &str) -> Note {
-    let message = "The footprint name is not written: we write one only in footprinter_string, \
-                   from which tscircuit generates a body, so it takes only the name of a part \
-                   that states its tscircuit kind and that we can place";
+    let message = "The footprint name is not written: we write a name of at most 256 bytes";
     Note::new("target.feature_dropped", Stage::Encode, message).with_path(path)
 }
 

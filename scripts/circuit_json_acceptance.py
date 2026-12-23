@@ -43,6 +43,8 @@ CHORDS = 2 * SAGITTA
 NOTHING = 1e-6
 # Where two edges cross, we cut a strip until the crossing holds less than this, in mm2.
 CROSSING = 1e-6
+# Bytes: the writer leaves out a footprint name longer than this.
+NAME_BYTES = 256
 
 
 # --- Shapes ---------------------------------------------------------------------------------
@@ -1276,8 +1278,8 @@ def written_parts(elements):
     """What the file says of each placed part."""
     sources = {e['source_component_id']: e for e in elements
                if e['type'] == 'source_component'}
-    footprints = {e['pcb_component_id']: e.get('footprinter_string') for e in elements
-                  if e['type'] == 'cad_component'}
+    generated = {e['pcb_component_id']: e.get('footprinter_string') for e in elements
+                 if e['type'] == 'cad_component'}
     parts = []
     for e in elements:
         if e['type'] != 'pcb_component':
@@ -1292,7 +1294,9 @@ def written_parts(elements):
                       'typed': source.get(f'display_{field}') if field else None,
                       'value': source.get('display_value'),
                       'part number': source.get('manufacturer_part_number'),
-                      'footprint': footprints.get(e.get('pcb_component_id'))})
+                      'footprint': ((e.get('metadata') or {}).get('kicad_footprint')
+                                    or {}).get('footprintName'),
+                      'generated': generated.get(e.get('pcb_component_id'))})
     return parts
 
 
@@ -2644,8 +2648,15 @@ def compare_parts(source, written, notes):
                                   ('part number', 'manufacturer part number',
                                    '/properties/manufacturer_part_number')):
             if read[name] != part[name]:
-                cell.differ(read[name] is None and notes.left_out(key, path, ''),
+                excused = read[name] is None and notes.left_out(key, path, '')
+                # A footprint name has a field, so only one too long for it may be noted.
+                if name == 'footprint' and excused:
+                    excused = len(part[name].encode()) > NAME_BYTES
+                cell.differ(excused,
                             f'{label}: {field} {read[name]!r}, expected {part[name]!r}')
+        if read['generated'] is not None and read['generated'] != part['footprint']:
+            cell.differ(False, f'{label}: generates a body from {read["generated"]!r}, '
+                               f'expected {part["footprint"]!r}')
         if read['kind'] is not None:
             number = stated(read['kind'], read['typed'])
             if read['kind'] != part['kind']:

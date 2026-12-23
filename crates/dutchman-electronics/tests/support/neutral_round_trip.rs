@@ -935,7 +935,7 @@ impl Trip {
             if self.target == Target::Circuit {
                 assert!(!self.is_lost(&format!("{path}/value")), "{path}");
                 let lost = self.is_lost(&format!("{path}/footprint/name"));
-                assert_eq!(lost, !named, "{path}");
+                assert_eq!(lost, c.footprint.len() > 256, "{path}");
             }
             // A model file that the source holds goes into the document; any other is noted.
             let part = format!("/components/{j}");
