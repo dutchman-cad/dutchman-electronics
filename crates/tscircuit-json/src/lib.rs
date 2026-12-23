@@ -772,7 +772,7 @@ impl Reader {
         let mut graphics = Vec::new();
         let mut components = Vec::new();
         // The source component and `pcb_component` of each of those, for their CAD components.
-        let mut component_ids = Vec::new();
+        let mut cad_owners = Vec::new();
 
         // Names of components, by source id.
         let names: BTreeMap<&str, &str> = of("source_component")
@@ -1172,7 +1172,7 @@ impl Reader {
                     }
                     let at = point(e, "center");
                     if at.is_some() {
-                        component_ids.push((
+                        cad_owners.push((
                             text(e, "source_component_id").unwrap_or_default(),
                             text(e, "pcb_component_id"),
                         ));
@@ -1314,14 +1314,14 @@ impl Reader {
         // A part may have several CAD components, one for each of its models. Each goes to one
         // part only: the one it names, or else the first of its source component.
         let placed: std::collections::BTreeSet<&str> =
-            component_ids.iter().filter_map(|(_, pcb)| *pcb).collect();
+            cad_owners.iter().filter_map(|(_, pcb)| *pcb).collect();
         let mut cads: BTreeMap<(&str, Option<&str>), Vec<&Value>> = BTreeMap::new();
         for cad in of("cad_component") {
             let source = text(cad, "source_component_id").unwrap_or_default();
             let pcb = text(cad, "pcb_component_id").filter(|id| placed.contains(id));
             cads.entry((source, pcb)).or_default().push(cad);
         }
-        for (part, (source, pcb)) in components.iter_mut().zip(component_ids) {
+        for (part, (source, pcb)) in components.iter_mut().zip(cad_owners) {
             let mut own = cads.remove(&(source, pcb)).unwrap_or_default();
             if pcb.is_some() {
                 own.extend(cads.remove(&(source, None)).unwrap_or_default());
