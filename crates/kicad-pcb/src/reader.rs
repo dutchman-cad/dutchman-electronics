@@ -3178,6 +3178,13 @@ impl Reader {
             ),
             None => (None, false),
         };
+        if hole.is_none() && matches!(kind, "thru_hole" | "np_thru_hole") {
+            // No size is known for the hole, and we make none up.
+            self.tally.add(
+                Severity::Dropped,
+                "drilled pad(s) with a drill size that is 0 or unreadable: their holes are omitted",
+            );
+        }
         if quarter {
             self.tally.add(
                 Severity::Info,
