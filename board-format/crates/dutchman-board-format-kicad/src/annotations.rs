@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const LINE_PITCH: f64 = 1.61;
 
 /// The end of the layer table that this writer always writes.
-const LAST_LAYER: &str = "(25 \"Edge.Cuts\" user)";
+pub(super) const LAST_LAYER: &str = "(25 \"Edge.Cuts\" user)";
 
 /// The layers a drawing may need, as every KiCad 10 board of ours lists them.
 const LAYER_TABLE: &[(&str, &str)] = &[
@@ -44,8 +44,8 @@ const SHAPE: &str =
     "A drawing is written with a known stroke width and with lines, circular arcs, and circles, and a filled area only when there is not too much to join";
 
 /// The first line of the physical stack, and what follows its last sheet.
-const STACK_START: &str = "(setup (stackup\n";
-const STACK_END: &str = "\n))\n";
+pub(super) const STACK_START: &str = "(setup (stackup\n";
+pub(super) const STACK_END: &str = "\n))\n";
 
 /// Gives each mask, paste, and silkscreen layer of the layer table a line in the physical stack.
 /// KiCad 10.0.9 ignores every thickness of a stack that does not list exactly the layers of the

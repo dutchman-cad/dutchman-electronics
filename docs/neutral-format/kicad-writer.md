@@ -22,8 +22,8 @@ stackup is added only when every stratum has a known thickness and the strata ar
 order [our boards show](#order-of-the-physical-stack). We preserve dielectric and outer solder
 mask thicknesses, and the [material values](#what-each-sheet-says) of those sheets.
 Copper table entries use canonical names and signal declarations; a plane, a mixed layer, or a
-negative one gets a note. We leave dielectric type absent because the
-neutral model does not distinguish core from prepreg. Independent application
+negative one gets a note. A dielectric says whether it is a core or a prepreg when the document
+does (see [the words of the stack](#the-words-of-the-stack)). Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
 We write fixed-width copper routes made of lines, arcs, and circles, with their
@@ -226,6 +226,30 @@ top of `F.Cu`, or from the face of the laminate under it, where our KiCad reader
 KiCad gives a sheet that states no value one of its own: for a dielectric `FR4`, 4.5, and 0.02,
 and for a mask 3.3 and 0. A further sublayer that states a material and no constants gets 1 and 0
 (`k10-sublayer-defaults.kicad_pcb`). Those are not values of the board's designer.
+
+### The words of the stack
+
+A stratum's `dielectric_type` of `core` or `prepreg` is written as the `type` of its dielectric.
+The sublayers of one dielectric share one type, that of the first; any other type has a note.
+
+The solder mask and silkscreen colors of `appearance` are written as `color` on `F.Mask`,
+`B.Mask`, `F.SilkS`, and `B.SilkS`, with each color's `source` as the word. A word is written
+only when KiCad reads it as the color that the document states, or the document states no
+`rgba` (colors as in [KiCad colors](../kicad-colors.md)). Every other color has a note, as do
+the colors of the surface finish and the board edge, and a color whose layer has no line in the
+stack. A silkscreen that has a color and nothing drawn on it is listed in the layer table, so
+that its line can be in the stack.
+
+A silkscreen has no sheet in the document, so its `material`, `epsilon_r`, `loss_tangent`, and
+`thickness` are not carried: our KiCad reader notes them when it reads the board. The same holds
+for a mask without a thickness, which has no sheet either.
+
+| Written form | Measured |
+|---|---|
+| `type`, then `color` on a mask, `thickness`, and `material` | `stackup-4layer-0p8-resaved.kicad_pcb` |
+| `color` on a silkscreen, after its `type` | `k10-stack-words.kicad_pcb`, which KiCad 10.0.9 saved |
+| A `#RRGGBBAA` word, and a word KiCad has no color for | `k10-stack-words.kicad_pcb` |
+| `color` on a mask without a `type` | KiCad 10.0.9, run as a program, saved the colors again unchanged |
 
 ## Layer numbers
 

@@ -213,6 +213,27 @@ class JobAndBoardTests(unittest.TestCase):
         self.assertEqual(cell.wrong, [])
         check.compare_materials(cell, '/p', 'sheet', stratum, sheets[1], losses())
         self.assertEqual(len(cell.wrong), 3)
+        # The type of the layer holds for each of its sublayers.
+        self.assertEqual([s['type'] for s in sheets], ['core', 'core'])
+        cell = check.Cell()
+        check.compare_materials(cell, '/p', 'sheet', {'dielectric_type': 'prepreg'}, sheets[1],
+                                losses())
+        self.assertEqual(cell.wrong, ['sheet is a core, expected prepreg'])
+
+    def test_compares_the_color_words(self):
+        saved = check.parse_board('''(kicad_pcb (setup (stackup
+            (layer "F.SilkS" (color "White")) (layer "F.Mask" (color "#33CC99")))))''')
+        board = {'appearance': {
+            'solder_mask': {'top': {'source': '#33CC99'}, 'bottom': {'source': 'Red'}},
+            'silkscreen': {'top': {'source': 'White'}, 'bottom': {'rgba': [1, 1, 1, 1]}}}}
+        cell = check.Cell()
+        check.compare_colors(cell, 'b', board, saved, losses())
+        self.assertEqual(cell.compared, 3)
+        self.assertEqual(cell.wrong, ['B.Mask has the color None, expected Red'])
+        cell = check.Cell()
+        check.compare_colors(cell, 'b', board, saved,
+                             losses('/boards/b/appearance/solder_mask/bottom'))
+        self.assertEqual((cell.wrong, len(cell.noted)), ([], 1))
 
     def test_reads_zones_without_rule_areas(self):
         text = r'''(kicad_pcb (zone (net "A \"(1)\"")) (zone (keepout)) (zone (layer "F.Cu"))

@@ -143,6 +143,7 @@ fn sheets(
             material: text("DIELMATERIAL")
                 .filter(|_| layer.is_none())
                 .map(str::to_string),
+            dielectric_type: None,
             dielectric_constant,
             loss_tangent: None,
             finish: None,
