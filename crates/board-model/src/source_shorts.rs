@@ -814,6 +814,8 @@ struct Short {
 }
 
 type Pairs<'a> = BTreeMap<(&'a str, &'a str), Short>;
+/// Where copper without a net meets a net: the layer, the place, and whether both are of one part.
+type Meets = (usize, Coord<f64>, bool);
 
 fn record<'a>(
     pairs: &mut Pairs<'a>,
@@ -924,7 +926,7 @@ fn compare<'a>(
         }
     }
     // What was found counts, also when the rest was not compared.
-    let mut groups: BTreeMap<usize, BTreeMap<&str, (usize, Coord<f64>, bool)>> = BTreeMap::new();
+    let mut groups: BTreeMap<usize, BTreeMap<&str, Meets>> = BTreeMap::new();
     for (node, net, layer, at, within) in met {
         let meets = groups
             .entry(root(&mut joined, node))
