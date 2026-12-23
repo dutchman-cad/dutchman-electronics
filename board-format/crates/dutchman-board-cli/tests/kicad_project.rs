@@ -102,6 +102,21 @@ fn a_file_in_the_way_leaves_neither_output() {
 }
 
 #[test]
+fn a_failed_overwrite_keeps_the_board_that_was_there() {
+    let scratch = Scratch::new("kept");
+    let board = scratch.0.join("a.kicad_pcb");
+    let project = scratch.0.join("a.kicad_pro");
+    std::fs::write(&board, b"mine").unwrap();
+    // A folder cannot be replaced, as a locked file cannot.
+    std::fs::create_dir(&project).unwrap();
+    let (code, report) = run("write-kicad", &board, &project, &["--overwrite"]);
+    assert_eq!(code, 4);
+    assert_eq!(report["refusal"]["code"], "io.write");
+    assert_eq!(std::fs::read(&board).unwrap(), b"mine");
+    assert_eq!(scratch.entries(), ["a.kicad_pcb", "a.kicad_pro"]);
+}
+
+#[test]
 fn a_project_that_cannot_be_written_leaves_no_board() {
     let scratch = Scratch::new("missing");
     let board = scratch.0.join("a.kicad_pcb");

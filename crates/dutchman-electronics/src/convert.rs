@@ -7,14 +7,14 @@
 //! under a temporary name first, and an existing file is replaced only with `--force`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use board_model::source_shorts::{self, Filled};
 use board_model::{english_list, Conjunction};
 use dutchman_board_core::{
-    Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal, RefusalKind, Severity,
-    Stage,
+    put_in_place, Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal,
+    RefusalKind, Severity, Stage,
 };
 use dutchman_board_format_kicad::{ModelFile, MODEL_FOLDER};
 use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
@@ -717,27 +717,35 @@ fn exists(paths: &[&Path]) -> String {
 /// Writes every file whole under a temporary name, then puts them all in place.
 fn publish(files: &[(PathBuf, Vec<u8>)], force: bool) -> Result<(), String> {
     let mut staged: Vec<(PathBuf, &Path)> = Vec::new();
-    let mut placed: Vec<&Path> = Vec::new();
     let mut put = || -> Result<(), String> {
         for (path, bytes) in files {
             staged.push((stage(path, bytes)?, path.as_path()));
         }
-        for (partial, path) in &staged {
-            place(partial, path, force)?;
-            placed.push(*path);
-        }
-        Ok(())
+        let pairs: Vec<(&Path, &Path)> = staged
+            .iter()
+            .map(|(partial, path)| (partial.as_path(), *path))
+            .collect();
+        // A file that `--force` replaces comes back when a later one fails, and so do the notes:
+        // notes without the board they are about would mislead.
+        put_in_place(&pairs, force, |partial, path| place(partial, path, force)).map_err(|failed| {
+            let at = pairs
+                .get(failed.at)
+                .map_or(Path::new(""), |(_, path)| *path);
+            if !force && failed.error.kind() == ErrorKind::AlreadyExists {
+                return exists(&[at]);
+            }
+            format!(
+                "cannot write {}: {}{}",
+                at.display(),
+                failed.error,
+                failed.stranded_words()
+            )
+        })
     };
     let result = put();
     for (partial, _) in &staged {
         // Already gone when it was renamed into place.
         let _ = std::fs::remove_file(partial);
-    }
-    if result.is_err() {
-        // Notes without the board they are about would mislead.
-        for path in placed {
-            let _ = std::fs::remove_file(path);
-        }
     }
     result
 }
@@ -765,16 +773,18 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
 
 /// Puts a finished file in place. Without `force`, a link takes the name only while it is free;
 /// a rename would replace a file that appeared in the meantime.
-fn place(partial: &Path, path: &Path, force: bool) -> Result<(), String> {
+fn place(partial: &Path, path: &Path, force: bool) -> std::io::Result<()> {
     if !force {
         match std::fs::hard_link(partial, path) {
             Ok(()) => return Ok(()),
-            Err(_) if std::fs::symlink_metadata(path).is_ok() => return Err(exists(&[path])),
+            Err(_) if std::fs::symlink_metadata(path).is_ok() => {
+                return Err(ErrorKind::AlreadyExists.into())
+            }
             // Some file systems have no links.
             Err(_) => {}
         }
     }
-    std::fs::rename(partial, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    std::fs::rename(partial, path)
 }
 
 // ---- losses ----------------------------------------------------------------------------
@@ -1507,6 +1517,32 @@ mod tests {
         assert!(result.unwrap_err().contains("already exists"));
         assert_eq!(left, ["taken"]);
         assert_eq!(kept, b"mine");
+    }
+
+    #[test]
+    fn a_failed_forced_write_keeps_every_old_file() {
+        let dir = std::env::temp_dir().join(format!("de-convert-force-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (notes, new, folder) = (dir.join("notes"), dir.join("new"), dir.join("folder"));
+        std::fs::write(&notes, b"mine").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        // The last file cannot be put in place, as a locked one cannot.
+        let files = [
+            (notes.clone(), b"a".to_vec()),
+            (new, b"b".to_vec()),
+            (folder, b"c".to_vec()),
+        ];
+        let result = publish(&files, true);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        let kept = std::fs::read(&notes);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.unwrap_err().contains("cannot write"));
+        assert_eq!(left, ["folder", "notes"]);
+        assert_eq!(kept.unwrap(), b"mine");
     }
 
     #[test]

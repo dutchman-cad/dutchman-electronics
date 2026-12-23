@@ -10,7 +10,8 @@ use std::path::Path;
 use std::process::ExitCode as Exit;
 
 use dutchman_board_core::{
-    Artifact, Budget, CommandReport, ExitCode, LossCounts, Refusal, RefusalKind, Severity, Status,
+    put_in_place, Artifact, Budget, CommandReport, ExitCode, LossCounts, Refusal, RefusalKind,
+    Severity, Status,
 };
 use dutchman_board_format_neutral as neutral;
 use dutchman_board_model::{check as check_document, FORMAT, FORMAT_VERSION};
@@ -218,15 +219,13 @@ fn write_file(path: &str, bytes: &[u8], overwrite: bool) -> Result<(), Refusal> 
     write_files(&[(path, bytes)], overwrite)
 }
 
-/// Writes every file to a staging file beside its target, then renames them into place, so a
-/// failure never leaves a partial destination, nor a new file without the others. An existing
-/// file needs `overwrite`.
+/// Writes every file to a staging file beside its target, then renames them into place. On a
+/// failure no new file stays, and a file that `overwrite` was replacing is put back.
 fn write_files(files: &[(&str, &[u8])], overwrite: bool) -> Result<(), Refusal> {
     let mut plan = Vec::new();
     for (path, bytes) in files {
         let target = Path::new(path);
-        let existed = target.exists();
-        if existed && !overwrite {
+        if target.exists() && !overwrite {
             return Err(Refusal::new(
                 RefusalKind::Io,
                 "io.exists",
@@ -238,31 +237,39 @@ fn write_files(files: &[(&str, &[u8])], overwrite: bool) -> Result<(), Refusal> 
             .and_then(|n| n.to_str())
             .unwrap_or("output");
         let staging = target.with_file_name(format!(".{name}.staging{}", std::process::id()));
-        plan.push((*path, *bytes, target, staging, existed));
+        plan.push((*path, *bytes, target, staging));
     }
     let clean = || {
-        for (_, _, _, staging, _) in &plan {
+        for (_, _, _, staging) in &plan {
             let _ = fs::remove_file(staging);
         }
     };
-    for (path, bytes, _, staging, _) in &plan {
+    for (path, bytes, _, staging) in &plan {
         if let Err(e) = fs::write(staging, bytes) {
             clean();
             return Err(io_refusal("io.write", "write", path, &e));
         }
     }
-    for (done, (path, _, target, staging, _)) in plan.iter().enumerate() {
-        if let Err(e) = fs::rename(staging, target) {
-            clean();
-            for (_, _, placed, _, existed) in plan.iter().take(done) {
-                if !existed {
-                    let _ = fs::remove_file(placed);
-                }
-            }
-            return Err(io_refusal("io.write", "write", path, &e));
-        }
-    }
-    Ok(())
+    let pairs: Vec<(&Path, &Path)> = plan
+        .iter()
+        .map(|(_, _, target, staging)| (staging.as_path(), *target))
+        .collect();
+    let placed = put_in_place(&pairs, overwrite, |staging, target| {
+        fs::rename(staging, target)
+    });
+    clean();
+    placed.map_err(|failed| {
+        let path = plan.get(failed.at).map_or("", |(path, ..)| path);
+        Refusal::new(
+            RefusalKind::Io,
+            "io.write",
+            format!(
+                "cannot write {path}: {}{}",
+                failed.error,
+                failed.stranded_words()
+            ),
+        )
+    })
 }
 
 fn strict_refusal(report: &CommandReport) -> Option<Refusal> {
