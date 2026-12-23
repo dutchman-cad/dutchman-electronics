@@ -100,6 +100,13 @@ vias, copper regions, and current zone fills. Two pieces on one layer touch when
 layers of its span, and copper that reaches the hole there. An unplated hole joins nothing. A square
 hole counts as the circle inside it. An arc becomes chords at most 0.0002 mm from it.
 
+Two rules follow what KiCad 10.0.9 does with a board written by hand:
+
+- A track, a via, or a filled shape without a net joins the copper it touches, because KiCad gives
+  it that copper's net. A pad or a zone without a net joins nothing.
+- A pad on an unplated hole is one item to KiCad. It joins copper on the front-most copper layer the
+  pad has and asks for no connection to the pad's copper on other layers. We count that layer only.
+
 For KiCad we load the file with its Python module and collect the items that it says are connected.
 We do not read this from the report of `pcb drc`, which stops at 499 open connections. The total
 must be the count that KiCad's connectivity gives itself. We count the file as written, and the copy

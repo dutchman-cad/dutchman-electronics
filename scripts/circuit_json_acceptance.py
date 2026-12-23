@@ -2789,7 +2789,7 @@ def compare_connections(document, elements, notes):
     """The open connections of each net in the source and in the file, by the copper that touches,
     and the nets of the ports."""
     board_id, board = the_board(document)
-    wanted = source_connections(board_id, board)
+    wanted = source_connections(board_id, board, kicad=False)
     cell = Cell(len(wanted))
     at_port = compare_ports(cell, board_id, board, elements, notes.document)
     found = written_nodes(elements)
@@ -2803,7 +2803,7 @@ def compare_connections(document, elements, notes):
     pieces = {port for port, paths in at_port.items()
               if any(f'{path}/padstack/layers' in notes.document for path in paths)}
     held = unheld_copper(board_id, board, notes.document)
-    without = source_connections(board_id, held) if held else wanted
+    without = source_connections(board_id, held, kicad=False) if held else wanted
     joined = opens(found, pieces) if pieces else got
     for name in differ:
         want = wanted.get(name, 0)

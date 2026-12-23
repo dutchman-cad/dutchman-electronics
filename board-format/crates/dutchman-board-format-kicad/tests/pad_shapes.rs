@@ -851,3 +851,62 @@ fn a_drilled_pad_has_paste_on_the_sides_that_state_it() {
         ["target.feature_dropped"]
     );
 }
+
+const LISTED_NOTE: &str =
+    "KiCad joins copper to an unplated pad on its front-most copper layer only";
+
+/// Whether the pad got the note about the layers KiCad does not ask to connect.
+fn has_listed_note(result: &Encoded) -> bool {
+    result
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with(LISTED_NOTE))
+}
+
+/// KiCad 10.0.9 keeps the layers an unplated pad names one by one: it saved them as written,
+/// flashed the pad on those layers only, and drilled the hole.
+#[test]
+fn an_unplated_hole_with_copper_on_some_layers_names_them() {
+    let none = || json!({"state": "no_copper"});
+    let unplated = |copper: [Value; 4], side: &str| {
+        let mut doc = serde_json::to_value(four_layers(copper, hole())).unwrap();
+        let board = &mut doc["boards"]["b"];
+        board["footprints"]["f"]["pads"]["p"]["drills"][0]["plating"] = json!("unplated");
+        board["components"]["c"]["placement"]["side"] = json!(side);
+        write(&serde_json::from_value(doc).unwrap())
+    };
+    let (text, result) = unplated([circle(2.0), circle(2.0), none(), circle(2.0)], "top");
+    assert_has(
+        &text,
+        "np_thru_hole circle (size 2 2) (layers \"F.Cu\" \"In1.Cu\" \"B.Cu\"",
+    );
+    assert!(has_listed_note(&result));
+    // A part on the bottom side has its padstack turned over.
+    let (text, _) = unplated([circle(2.0), circle(2.0), none(), none()], "bottom");
+    assert_has(&text, "(layers \"In2.Cu\" \"B.Cu\"");
+    // One layer alone is joined as the document has it.
+    let (text, result) = unplated([none(), none(), none(), circle(2.0)], "top");
+    assert_has(&text, "(layers \"B.Cu\"");
+    assert!(!has_listed_note(&result));
+    // Without a stack the board has its two outer layers.
+    let mut pad = drilled(
+        circle(2.0),
+        json!({"profile": hole(), "plating": "unplated"}),
+    );
+    pad["padstack"]["layers"]["bottom"] = none();
+    let (text, result) = write(&document(pad.clone(), "top", 0.0));
+    assert_has(&text, "np_thru_hole circle (size 2 2) (layers \"F.Cu\"");
+    assert!(!has_listed_note(&result));
+    // A layer that says nothing still leaves the pad out, and so does a plated hole.
+    pad["padstack"]["layers"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bottom");
+    let (text, result) = write(&document(pad.clone(), "top", 0.0));
+    assert!(!text.contains("(pad "));
+    assert_eq!(codes(&result, PAD), ["target.feature_dropped"]);
+    pad["padstack"]["layers"]["bottom"] = none();
+    pad["drills"][0]["plating"] = json!("plated");
+    let (text, _) = write(&document(pad, "top", 0.0));
+    assert!(!text.contains("(pad "));
+}
