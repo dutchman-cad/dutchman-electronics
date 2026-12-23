@@ -1476,8 +1476,14 @@ pub(crate) fn pads(
             .flatten();
         let drawn_by_regions = regions_of.contains_key(&(count, layer_number));
         let mut inner = Vec::new();
-        if middle != top || middle_code != top_code {
-            let stack = g.get(PAD_STACK_MODE_AT);
+        let stack = g.get(PAD_STACK_MODE_AT);
+        // A full stack's mid layers have their sizes in block 5, whatever block 4 says.
+        let own_table = stack == Some(&FULL_STACK)
+            && layer_number == MULTI_LAYER
+            && !mid_layers.is_empty()
+            && layer_table.get(LAYER_TABLE_SHAPES).is_some()
+            && !all_mid_layers_are_the_middle(layer_table, g);
+        if middle != top || middle_code != top_code || own_table {
             let read = layer_number == MULTI_LAYER
                 && (stack == Some(&TOP_MIDDLE_BOTTOM)
                     || (stack == Some(&FULL_STACK)

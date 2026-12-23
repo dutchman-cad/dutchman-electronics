@@ -127,3 +127,62 @@ fn the_stack_keeps_the_prepregs_and_their_loss_tangent() {
         "{prepregs:?}"
     );
 }
+
+/// The blocks of the first pad record of `/Pads6/Data` that has a layer table: where the
+/// geometry block and the table start.
+fn pad_with_table(data: &[u8], multi_layer: bool) -> (usize, usize) {
+    let mut at = 0;
+    while at < data.len() {
+        at += 1;
+        let mut blocks = [(0, 0); 6];
+        for block in &mut blocks {
+            let len = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+            *block = (at + 4, len);
+            at += 4 + len;
+        }
+        let ((geometry, _), (table, len)) = (blocks[4], blocks[5]);
+        if len >= 651 && (data[geometry] == 74) == multi_layer {
+            return (geometry, table);
+        }
+    }
+    panic!("no pad with a layer table");
+}
+
+/// A Multi-Layer pad of `pad-shapes`, made a plain round full stack whose 29 mid layers are
+/// 1.000 across while blocks 4's three sizes stay as they are.
+#[test]
+fn a_full_stack_with_its_own_inner_sizes_is_noted() {
+    // `pad-shapes` has no mid layers, so the pad goes onto the four-layer board.
+    let mut record = Vec::new();
+    changed("pad-shapes.PcbDoc", &["/Pads6/Data"], |_, data| {
+        let (_, table) = pad_with_table(data, true);
+        let mut at = 0;
+        while record.is_empty() {
+            let start = at;
+            at += 1;
+            for _ in 0..6 {
+                let len = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+                at += 4 + len;
+            }
+            if (start..at).contains(&table) {
+                record = data[start..at].to_vec();
+            }
+        }
+    });
+    let out = changed("four-layer.PcbDoc", &["/Pads6/Data"], |_, data| {
+        *data = record.clone();
+        let (geometry, table) = pad_with_table(data, true);
+        data[geometry + 3..geometry + 5].fill(0xff);
+        data[geometry + 7..geometry + 9].fill(0xff);
+        data[geometry + 49..geometry + 52].fill(1);
+        data[geometry + 62] = 2;
+        for entry in data[table..table + 232].chunks_mut(4) {
+            entry.copy_from_slice(&393_701_i32.to_le_bytes());
+        }
+        data[table + 232..table + 261].fill(1);
+        data[table + 532..table + 564].fill(1);
+        data[table + 564..table + 596].fill(0);
+        data[table + 640] = 1;
+    });
+    note(&out, "have a middle size or shape of their own");
+}
