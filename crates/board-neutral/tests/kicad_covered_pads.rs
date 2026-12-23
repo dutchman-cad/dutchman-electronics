@@ -66,9 +66,11 @@ fn a_pad_is_covered_where_it_names_no_mask_layer() {
 
     let circuit = dutchman_board_format_tscircuit::encode(&doc, &Budget::default(), false).unwrap();
     let elements: Vec<serde_json::Value> = serde_json::from_slice(&circuit.bytes).unwrap();
+    // An open pad with a margin of its own is stated as covered too: see docs/tscircuit.md.
     let covered = elements
         .iter()
         .filter(|e| e["type"] == "pcb_smtpad" && e["is_covered_with_solder_mask"] == true)
+        .filter(|e| e.get("soldermask_margin").is_none())
         .count();
     assert_eq!(covered, 2);
 }

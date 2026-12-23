@@ -653,9 +653,10 @@ fn a_pads_solder_mask_margin_wins_over_its_footprints() {
     assert_eq!(
         got,
         vec![
-            ([Some(-0.05); 2], [None; 2]),
-            ([Some(0.07); 2], [None; 2]),
-            ([None; 2], [None; 2]),
+            // None of them names a mask layer, so the mask covers their front.
+            ([Some(-0.05); 2], [Some(true), None]),
+            ([Some(0.07); 2], [Some(true), None]),
+            ([None; 2], [Some(true), None]),
         ]
     );
 }

@@ -20,6 +20,10 @@ fn read(name: &str) -> Board {
 fn canonical(mut board: Board) -> Board {
     // Only the KiCad 10 format says of all copper which net it is on, or that it is on none.
     board.nets_stated = false;
+    // KiCad 10 gives a zone without an ID a new one when it saves.
+    for pour in board.zone_settings.pours.values_mut() {
+        pour.own.remove("kicad.uuid");
+    }
     // Saving may reorder items; order within each contour and all field values matter.
     board.copper.sort_by_key(|v| format!("{v:?}"));
     board.graphics.sort_by_key(|v| format!("{v:?}"));
