@@ -37,7 +37,7 @@ pub(super) fn keeps_saved_rings(version: &str) -> bool {
     let minor = parts.next().flatten().unwrap_or(0);
     major.is_some_and(|major| major > 9 || (major == 9 && minor >= 7))
 }
-/// A via ring from one ratio, minimum, and maximum annulus rule.
+/// A via or pad ring from one ratio, minimum, and maximum annulus rule.
 fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadError> {
     let [ratio, lo, hi] = keys;
     let ratio = num(get(rules, ratio)?)?;
@@ -47,6 +47,19 @@ fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadErro
         return Err(invalid("invalid annulus rules"));
     }
     Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
+}
+/// A full circle as two arcs. `pour.rs` reads a pad's inner ring back from the first one.
+fn circle(center: Point, radius: f64) -> Contour {
+    let half = |start_deg| Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg: start_deg + 180.0,
+        clockwise: false,
+    };
+    Contour {
+        segments: vec![half(0.0), half(180.0)],
+    }
 }
 fn n(a: &Attrs, k: &str) -> Result<f64, ReadError> {
     num(get(a, k)?)
@@ -568,6 +581,9 @@ impl Saved {
                 .unwrap_or(100.0)
                 / 100.0;
         let mut names = BTreeMap::<String, usize>::new();
+        // Through pads left with their outer shape inside, and the inner rings made.
+        let mut unruled = 0usize;
+        let mut rings = 0usize;
         // Counted per kind and reason, one note each after the loop.
         let mut dropped = BTreeMap::<String, usize>::new();
         for el in self.elements {
@@ -792,6 +808,30 @@ impl Saved {
                         }
                     }
                 };
+                // A through pad's copper on the inner layers is a ring by the inner rule,
+                // whatever its saved size and shape ("Pad rings" in the format notes).
+                let inner: Vec<(usize, Vec<Contour>)> = if through && ids.len() > 2 {
+                    let ring = ring_rule(
+                        positive(a, "drill")?,
+                        rules,
+                        ["rvPadInner", "rlMinPadInner", "rlMaxPadInner"],
+                    );
+                    match ring {
+                        Ok(diameter) => (1..ids.len().saturating_sub(1))
+                            .map(|layer| (layer, vec![circle(at, diameter / 2.0)]))
+                            .collect(),
+                        Err(_) => {
+                            unruled += 1;
+                            Vec::new()
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
+                rings = rings.saturating_add(inner.len());
+                if rings > LIMIT {
+                    return Err(invalid("inner pad ring limit exceeded"));
+                }
                 for layer in layers {
                     expanded += 1;
                     if expanded > LIMIT {
@@ -824,7 +864,7 @@ impl Saved {
                             at,
                             shapes: vec![Contour { segments }],
                             bottom: None,
-                            inner: Vec::new(),
+                            inner: inner.clone(),
                             hole: if through {
                                 Some(Hole::Round {
                                     diameter: positive(a, "drill")?,
@@ -848,7 +888,7 @@ impl Saved {
                             size_y: sy,
                             rotation_deg: rotation,
                             bottom: None,
-                            inner: Vec::new(),
+                            inner: inner.clone(),
                             hole: if through {
                                 Some(Hole::Round {
                                     diameter: positive(a, "drill")?,
@@ -923,6 +963,15 @@ impl Saved {
         }
         for (what, count) in dropped {
             note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
+        }
+        if unruled > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{unruled} through pad inner rings omitted: the inner annulus rules are missing or unreadable, so these pads have their outer shape on inner layers too"
+                ),
+            );
         }
         let repeats = names.values().filter(|n| **n > 1).count();
         if repeats > 0 {

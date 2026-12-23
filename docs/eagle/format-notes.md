@@ -87,6 +87,38 @@ MicroMod ESP32 saves one Dimension arc twice: (16.75,22) to (13.25,22),
 curve -180. We read a wire that repeats another exactly, in either direction,
 once and add an Info note; a closed loop of zero area is never a contour.
 
+## Pad rings
+
+A through pad saves one `diameter` and one shape. On inner layers, its copper is not
+that: it is a circle by the inner rule, drill + 2 x clamp(drill x `rvPadInner`,
+`rlMinPadInner`, `rlMaxPadInner`), whatever is saved.
+
+We measured this on the published Gerbers of SparkFun Edge (CC BY-SA 4.0, saved by
+Eagle 9.2.2; commit and hashes in `fixtures/eagle/boards.tsv` and `gerbers.tsv`). Its
+rules are 0.25, 3mil, and 20mil. All its 180 through pads are round.
+
+| Drill, mm | Saved, mm | Flashed on GTL and GBL, mm | Flashed on GL2 and GL3, mm |
+|---|---|---|---|
+| 0.508 | 1.0 | 1.0 | 0.762 |
+| 1.016 | 1.8796 | 1.8796 | 1.524 |
+
+Each pad is flashed once, at its drill, on each of the two inner layers. This includes
+the 18 pads that no signal names, and the pads that no track or pour of their net
+reaches on that layer. So a pad keeps its ring where nothing connects to it.
+
+We give every through pad of a board with inner layers this circle around its drill on
+each inner layer, and our own fill clears or joins that circle there. When a rule is
+missing or unreadable, the pad keeps its outer shape on the inner layers, and a
+warning counts the pads. Two-layer boards are not affected.
+
+Not measured, so an assumption until a test board shows it:
+
+- Square, octagon, and long pads are also round inside, with the same diameter rule.
+  We requested a test board. An offset pad is not read yet; its ring, too, would lie
+  around the drill, not around the middle of its outer shape.
+- A saved diameter below the inner rule also takes the rule, as vias do.
+- Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
+
 ## Signal copper and placed pads
 
 We observed signal-local wires with width and layer in OpenLog, Qwiic Joystick

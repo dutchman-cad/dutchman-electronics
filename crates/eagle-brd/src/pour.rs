@@ -306,11 +306,27 @@ fn item_bounds(item: &CopperItem) -> Option<Rect<f64>> {
         } => (*center, radius + width / 2.0),
         CopperItem::Via { at, diameter, .. } => (*at, diameter / 2.0),
         CopperItem::Pad {
-            at, size_x, size_y, ..
-        } => (*at, size_x.hypot(*size_y) / 2.0),
-        CopperItem::PolygonPad { shapes, .. } => {
+            at,
+            size_x,
+            size_y,
+            inner,
+            ..
+        } => {
+            // An inner ring can be wider than the saved pad.
+            let reach = inner
+                .iter()
+                .flat_map(|(_, contours)| contours)
+                .flat_map(|contour| &contour.segments)
+                .fold(size_x.hypot(*size_y) / 2.0, |most, s| match s {
+                    Segment::Arc { radius, .. } => most.max(*radius),
+                    Segment::Line { .. } => most,
+                });
+            (*at, reach)
+        }
+        CopperItem::PolygonPad { shapes, inner, .. } => {
             let coords: Vec<_> = shapes
                 .iter()
+                .chain(inner.iter().flat_map(|(_, contours)| contours))
                 .filter_map(contour_bounds)
                 .flat_map(|r| [r.min(), r.max()])
                 .collect();
@@ -441,6 +457,17 @@ fn geometry(
     grow: f64,
     outward: bool,
 ) -> Result<Option<Area>, ReadError> {
+    // A through pad's own copper on an inner layer. This reader makes only circles there.
+    if let CopperItem::Pad { inner, .. } | CopperItem::PolygonPad { inner, .. } = item {
+        let ring = inner
+            .iter()
+            .find(|(l, _)| *l == layer)
+            .and_then(|(_, contours)| contours.first())
+            .and_then(|contour| contour.segments.first());
+        if let Some(Segment::Arc { center, radius, .. }) = ring {
+            return Ok(Some(stadium(*center, *center, *radius + grow, outward)?));
+        }
+    }
     Ok(match item {
         CopperItem::Track {
             layer: l,
