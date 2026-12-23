@@ -42,9 +42,10 @@ at a through pad's center gives that pad its hole and plating; a via takes its r
 from the via pads at its center; a hole with no copper pad becomes a round pad of the hole's
 size. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
 and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
-records are counted in notes. A drill tool with unequal finish and drill
-sizes, an unreadable size, or another second type is not used: its hits are left out and counted,
-as are hits that match no one tool. Tolerances, bit names, and other tool header lines are counted
+records are counted in notes. A drill tool whose drill size is not the
+finished size keeps its holes at the finished size, with a note; a hit may name either size. A tool
+without a readable finished size or a type is not used: its hits are left out and counted, as are
+hits that match no one tool. Second types other than the standard one, tolerances, bit names, and other tool header lines are counted
 and left out. A note about a left-out hit says that it can open a net. A missing drill file or
 span still refuses the job.
 

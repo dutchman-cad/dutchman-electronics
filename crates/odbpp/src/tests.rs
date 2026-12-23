@@ -1183,9 +1183,9 @@ fn one_odd_drill_hit_or_tool_does_not_refuse_the_board() {
             "1 drill hit(s) on DRILLS have no one tool",
         ),
         (
-            format!("{good}TOOLS {{\nTYPE=VIA\nFINISH_SIZE=0.5\nDRILL_SIZE=0.6\n}}\n"),
+            format!("{good}TOOLS {{\nFINISH_SIZE=0.5\nDRILL_SIZE=0.5\n}}\n"),
             "P 6 5 1 P 0 8 0.0",
-            "DRILLS: 1 drill tool(s) with a size or setting that cannot be used",
+            "DRILLS: 1 drill tool(s) without a usable finished size or type",
         ),
         (
             format!("THICKNESS=1\n{good}"),
@@ -1202,6 +1202,42 @@ fn one_odd_drill_hit_or_tool_does_not_refuse_the_board() {
         let (count, notes) = vias(&job, &t);
         assert_eq!(count, 1, "{notes:?}");
         assert!(notes.iter().any(|n| n.contains(note)), "{notes:?}");
+    }
+}
+
+/// A tool that drills 0.6 mm for a hole of 0.5 mm: the hole stays, whichever size its hit names.
+#[test]
+fn a_drill_larger_than_its_finished_hole_keeps_the_hole() {
+    let matrix = format!(
+        "{STACK_MATRIX}{}",
+        with_layer(7, "DRILL", "DRILLS", "START_NAME=F.CU\nEND_NAME=B.CU\n")
+    );
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nTYPE2=OTHER\nFINISH_SIZE=0.5\nDRILL_SIZE=0.6\n}\n".to_vec(),
+    );
+    for size in ["500.0", "600.0"] {
+        let features = format!("UNITS=MM\n$0 r{size}\nP 5 5 0 P 0 8 0.0\n");
+        t.0.insert(
+            "steps/pcb/layers/drills/features".into(),
+            features.into_bytes(),
+        );
+        let out = job.read(&t).expect("reads");
+        let drills: Vec<f64> = (out.board.copper.iter())
+            .filter_map(|c| match c {
+                CopperItem::Via { drill, .. } => Some(*drill),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drills, [0.5], "{size}");
+        for note in [
+            "1 drill tool(s) whose drill size is not the finished size",
+            "1 drill tool setting(s) omitted",
+        ] {
+            let said = out.notes.iter().any(|n| n.message.contains(note));
+            assert!(said, "{note}: {:?}", out.notes);
+        }
     }
 }
 

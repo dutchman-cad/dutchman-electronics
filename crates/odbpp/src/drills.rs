@@ -80,12 +80,32 @@ fn number(s: &str) -> Result<f64, ReadError> {
         .ok_or_else(|| bad("drills: invalid or excessive number"))
 }
 
-/// A drill layer's tools. A tool without a kind has a size but cannot be used.
+struct Tool {
+    /// The finished size, which the hole gets.
+    finish: f64,
+    /// The drill's own size, when the file gives another one: a hit may name either.
+    drill: Option<f64>,
+    /// `None` for a tool without a type, which cannot be used.
+    kind: Option<String>,
+}
+
+impl Tool {
+    fn has_size(&self, size: f64) -> bool {
+        [Some(self.finish), self.drill]
+            .into_iter()
+            .flatten()
+            .any(|own| (own - size).abs() < 0.000001)
+    }
+}
+
+/// A drill layer's tools.
 #[derive(Default)]
 struct Tools {
-    tools: Vec<(f64, Option<String>)>,
-    /// Tools that cannot be used: no size, or a size or setting whose meaning is not known.
+    tools: Vec<Tool>,
+    /// Tools that cannot be used: no finished size or no type.
     unusable: usize,
+    /// Tools whose drill size is another one than the finished size, or is not given.
+    two_sizes: usize,
     /// Settings that are not read (tolerances, bit names, header lines).
     settings: usize,
 }
@@ -107,21 +127,26 @@ fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
                 }
                 let size = |key: &str| b.get(key).and_then(|v| number(v).ok()).filter(|v| *v > 0.0);
                 let d = size("FINISH_SIZE");
-                // A drill size other than the finished one, and a second type other than the
-                // standard one, are in none of our exports.
-                let usable = d
-                    .zip(size("DRILL_SIZE"))
-                    .is_some_and(|(d, drill)| (drill - d).abs() <= 0.000001)
-                    && b.get("TYPE2").is_none_or(|v| *v == "STANDARD");
                 let kind = b
                     .get("TYPE")
-                    .filter(|_| usable)
+                    .filter(|_| d.is_some())
                     .map(|kind| kind.to_string());
                 if kind.is_none() {
                     out.unusable = out.unusable.saturating_add(1);
                 }
-                if let Some(d) = d {
-                    out.tools.push((d, kind));
+                if let Some(finish) = d {
+                    // In our exports the two are equal. The file names the finished one, so that
+                    // is the hole.
+                    let own = size("DRILL_SIZE");
+                    let drill = own.filter(|own| (own - finish).abs() > 0.000001);
+                    if kind.is_some() && (own.is_none() || drill.is_some()) {
+                        out.two_sizes = out.two_sizes.saturating_add(1);
+                    }
+                    out.tools.push(Tool {
+                        finish,
+                        drill,
+                        kind,
+                    });
                 }
             }
             _ => {
@@ -143,6 +168,7 @@ fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
                     ]
                     .contains(&k);
                     if !read
+                        || (k == "TYPE2" && v != "STANDARD")
                         || (["MIN_TOL", "MAX_TOL"].contains(&k) && v != "0")
                         || (k == "BIT" && !v.is_empty())
                     {
@@ -177,7 +203,7 @@ pub(super) fn all_unplated(tree: &dyn Tree, step: &str, name: &str) -> bool {
         && found
             .tools
             .iter()
-            .all(|(_, kind)| kind.as_deref() == Some("NON_PLATED"))
+            .all(|tool| tool.kind.as_deref() == Some("NON_PLATED"))
 }
 
 /// The hits of a drill layer's features file, counted as pads (as the IPC-2581 listing counts
@@ -212,12 +238,18 @@ pub(super) fn read(
         let Tools {
             tools,
             unusable,
+            two_sizes,
             settings,
         } = tools(&bytes)?;
         for (count, what) in [
             (
                 unusable,
-                "drill tool(s) with a size or setting that cannot be used; their hits are omitted",
+                "drill tool(s) without a usable finished size or type; their hits are omitted",
+            ),
+            (
+                two_sizes,
+                "drill tool(s) whose drill size is not the finished size; each hole has the \
+                 finished size, and the drill size is omitted",
             ),
             (settings, "drill tool setting(s) omitted"),
         ] {
@@ -300,15 +332,15 @@ pub(super) fn read(
                     continue;
                 };
                 let d = size / 1000.0;
-                let matches: Vec<_> = tools
-                    .iter()
-                    .filter(|(size, _)| (*size - d).abs() < 0.000001)
-                    .collect();
-                // Tools of one size must agree on the kind, or the hit is not known.
-                let Some((diameter, Some(kind))) = matches
-                    .first()
-                    .copied()
-                    .filter(|first| matches.iter().all(|tool| tool.1 == first.1))
+                let matches: Vec<_> = tools.iter().filter(|tool| tool.has_size(d)).collect();
+                // The tools of one size must agree, or the hit is not known.
+                let known = matches.first().filter(|first| {
+                    matches
+                        .iter()
+                        .all(|tool| tool.kind == first.kind && tool.finish == first.finish)
+                });
+                let Some((diameter, kind)) =
+                    known.and_then(|tool| Some((tool.finish, tool.kind.as_deref()?)))
                 else {
                     no_tool = no_tool.saturating_add(1);
                     continue;
@@ -316,7 +348,7 @@ pub(super) fn read(
                 if kind == "VIA" {
                     via_hits.push(ViaHit {
                         at,
-                        drill: *diameter,
+                        drill: diameter,
                         span: endpoints,
                     });
                 } else if kind == "PLATED" || kind == "NON_PLATED" {
@@ -335,7 +367,7 @@ pub(super) fn read(
                     }
                     hole_hits.push(HoleHit {
                         at,
-                        diameter: *diameter,
+                        diameter,
                         plated: kind == "PLATED",
                         layer: endpoints.0,
                     });
