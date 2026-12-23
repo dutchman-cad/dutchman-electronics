@@ -369,6 +369,7 @@ mod tests {
                 comment: "10k".into(),
                 fitted: true,
                 height: None,
+                properties: Default::default(),
             }],
             texts,
             ..Board::default()

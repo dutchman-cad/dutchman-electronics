@@ -81,6 +81,7 @@ fn board(side: Side, copper: Vec<CopperItem>) -> Board {
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         }],
         copper,
         ..Board::default()

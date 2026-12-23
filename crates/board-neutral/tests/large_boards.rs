@@ -99,6 +99,7 @@ fn crowded(count: usize) -> Board {
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         });
         board.copper.push(CopperItem::Pad {
             number: Some("1".into()),

@@ -425,6 +425,42 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     assert!(!summary.contains("design rule min"), "{summary}");
 }
 
+/// f03's parts have eight empty attributes each. One gets a part number here, and the KiCad file
+/// and the Circuit JSON file state it.
+#[test]
+#[cfg(feature = "eagle")]
+fn fusion_part_attributes_reach_kicad_and_circuit_json() {
+    let saved = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../eagle-brd/tests/boards/fusion/f03-smd/f03-smd.brd");
+    let scratch = Scratch::new("fusion-attributes");
+    let changed = scratch.0.join("parts.brd");
+    let numbered = std::fs::read_to_string(&saved).unwrap().replacen(
+        "name=\"MPN\" value=\"\"",
+        "name=\"MPN\" value=\"TEST-PART-1\"",
+        1,
+    );
+    std::fs::write(&changed, numbered).unwrap();
+
+    let kicad = scratch.0.join("parts.kicad_pcb");
+    let done = convert(&changed, "kicad", &kicad, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let written = std::fs::read_to_string(&kicad).unwrap();
+    assert!(written.contains("(property \"MPN\" \"TEST-PART-1\" "));
+    assert!(written.contains("(property \"VPN\" \"\" "));
+    assert!(written.contains("(property \"Datasheet\" \"\" "));
+
+    let circuit = scratch.0.join("parts.circuit.json");
+    let done = convert(&changed, "tscircuit", &circuit, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let stated: Vec<serde_json::Value> = json(&circuit)
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get("manufacturer_part_number").cloned())
+        .collect();
+    assert_eq!(stated, ["TEST-PART-1"]);
+}
+
 /// Names and values.
 type Pairs<'a> = &'a [(&'a str, &'a str)];
 

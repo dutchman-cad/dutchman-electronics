@@ -1100,7 +1100,8 @@ impl Reader {
                             fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
                             comment: value.to_string(),
-                        }),
+properties: Default::default(),
+}),
                         None => self.bad(kind),
                     }
                 }

@@ -216,6 +216,34 @@ fn only_a_stated_manufacturer_part_number_is_written_as_one() {
 }
 
 #[test]
+fn a_property_named_as_a_part_number_is_written_as_one() {
+    let path = "/boards/b/components/c/properties";
+    for (properties, number, used) in [
+        (json!({ "MPN": "a" }), "a", "MPN"),
+        (
+            json!({ "MPN": "a", "MANUFACTURER_PART_NUMBER": "b" }),
+            "b",
+            "MANUFACTURER_PART_NUMBER",
+        ),
+        (
+            json!({ "MPN": "a", "MANUFACTURER_PART_NUMBER": "" }),
+            "a",
+            "MPN",
+        ),
+    ] {
+        let out = written(None, "10k", "res0603", |part| {
+            part["properties"] = properties.clone();
+        });
+        assert_eq!(out.part()["manufacturer_part_number"], number);
+        assert!(!out.lost(&format!("{path}/{used}")), "{used}");
+    }
+    let empty = written(None, "10k", "res0603", |part| {
+        part["properties"] = json!({ "MPN": "" });
+    });
+    assert!(empty.part().get("manufacturer_part_number").is_none());
+}
+
+#[test]
 fn a_hostile_footprint_name_is_escaped_or_noted() {
     let odd = "a \"b\"\nc";
     let out = written(Some("simple_chip"), "x", odd, |_| {});

@@ -1009,6 +1009,12 @@ def holds_no_part(component):
     return component.get('attributes', {}).get('holds') == 'pads_of_no_part'
 
 
+def stated_part_number(properties):
+    """The part number that the Circuit JSON writer takes from a part's properties."""
+    names = ('manufacturer_part_number', 'MANUFACTURER_PART_NUMBER', 'MPN')
+    return next((properties[name] for name in names if properties.get(name)), None)
+
+
 def neutral_source(document):
     """What the Circuit JSON should hold, from a neutral document that is itself the source."""
     board_id, board = the_board(document)
@@ -1138,7 +1144,7 @@ def neutral_source(document):
               'at': xy(c['placement']['position']), 'side': c['placement']['side'],
               'fitted': c.get('fitted'), 'turn': c['placement'].get('rotation', 0.0),
               'value': c.get('value'),
-              'part number': c.get('properties', {}).get('manufacturer_part_number'),
+              'part number': stated_part_number(c.get('properties', {})),
               'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
               'kind': c.get('properties', {}).get('source_kind')}
              for i, c in board.get('components', {}).items() if not holds_no_part(c)]

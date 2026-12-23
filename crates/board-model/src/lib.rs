@@ -1057,6 +1057,14 @@ pub struct Placement {
     /// Gerber X3 component layer's `.CHgt`); `None` when it does not. A standard body takes it
     /// as its height.
     pub height: Option<f64>,
+    /// The part's further data fields, by name, as the source writes them (Eagle's part
+    /// attributes, such as a manufacturer's part number). The name and the value of the part are
+    /// not among them. A field may be empty. Names differ, though perhaps only in case.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub properties: std::collections::BTreeMap<String, String>,
 }
 
 /// An assembly variant of the board's project: which parts it leaves out, fits and changes the

@@ -963,13 +963,19 @@ A footprint's `variant` entry holds only what differs from the part itself, as o
 override that repeats the part's own state or value therefore writes nothing and needs no note.
 A variant without a name takes its neutral ID as its name.
 
+A property cannot take the name of the designator's field (`Reference`), of the value's field
+(`Value`), or `Footprint`, which KiCad keeps for the footprint's name. Such a property, and one
+whose name differs only in case from another of its part, is written with a number after its
+name (`Value_2`) and gets a note. We compare without case to be safe: we have not checked how
+KiCad treats two such names. A property named `Datasheet` or `Description`, in any case, is
+written as KiCad's own field of that name, which every footprint of our boards has.
+
 The place, layer, and text size of a property field are ours, taken from the hidden fields of
 our boards: at the footprint's origin, on the Fab layer of its side, and 1.27 mm high.
 
 These stay outside the envelope, each with a note at its own path:
 
-- Properties named `Reference` or `Value`, because KiCad keeps the designator and the value
-  there, and properties without a name.
+- Properties without a name.
 - A second variant of the same name, or one named `< Default >`, which is what KiCad calls the
   board without a variant.
 - Replacement footprints and models, and the attributes, source reference, and lock of a variant.

@@ -2616,6 +2616,7 @@ impl Reader {
             comment,
             fitted,
             height: None,
+            properties: Default::default(),
         });
     }
 

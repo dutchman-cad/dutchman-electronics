@@ -155,6 +155,7 @@ fn part(x: f64) -> Placement {
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     }
 }
 

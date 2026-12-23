@@ -441,6 +441,7 @@ fn part(designator: &str, file: &str) -> Placement {
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     }
 }
 
