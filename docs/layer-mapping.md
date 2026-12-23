@@ -48,6 +48,8 @@ We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
 at 1 at the top. `none`, `left-out`, and `mechanical` omit artwork; Gerber drills
 also accept `plated-holes` and `unplated-holes`. Mask artwork becomes openings.
 Mapping artwork to copper adds no net, plating, or automatic mask opening.
+In Altium and KiCad boards, a pad that the mapping leaves as it was keeps its
+solder paste setting. A pad that it changes loses the setting, with a note.
 
 We can instead pass `--layer-map FILE`, a UTF-8 file containing one
 `SOURCE = ROLE` per line. Blank lines and whole-line `#` comments are allowed.

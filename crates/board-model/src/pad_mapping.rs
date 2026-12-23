@@ -94,6 +94,18 @@ pub fn map_pad_roles_tracked(
     mapped(items, graphics, original, layers, &[], notes)
 }
 
+/// [`map_pad_roles_tracked`] for a board with [`crate::Board::unplaced_copper`] layers.
+pub fn map_pad_roles_tracked_with_unplaced(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    unplaced: &[usize],
+    notes: &mut Vec<Note>,
+) -> Result<Vec<(usize, usize)>, ReadError> {
+    mapped(items, graphics, original, layers, unplaced, notes)
+}
+
 fn mapped(
     items: &mut Vec<CopperItem>,
     graphics: &mut Vec<Graphic>,

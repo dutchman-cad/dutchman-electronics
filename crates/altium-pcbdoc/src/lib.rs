@@ -437,14 +437,15 @@ impl Altium {
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
-        // A layer mapping may split a pad into several, so its paste is not read then.
-        let pad_paste = if mapping.0.is_empty() {
-            let rules = rules6.as_deref();
-            mask::pad_paste(pad_paste, rules, &copper, &layers.layers, &mut notes)
-                .map_err(ReadError::Invalid)?
+        // Paste is what the file says of a pad on its own layer, before any mapping.
+        let file_layers = if mapping.0.is_empty() {
+            &layers.layers
         } else {
-            Default::default()
+            &layers.original_layers
         };
+        let rules = rules6.as_deref();
+        let mut pad_paste = mask::pad_paste(pad_paste, rules, &copper, file_layers, &mut notes)
+            .map_err(ReadError::Invalid)?;
         let design_rules =
             rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
         let classes6 = read_stream(&mut container, "/Classes6/Data")?;
@@ -517,7 +518,9 @@ impl Altium {
             None => Vec::new(),
         };
         if !mapping.0.is_empty() {
-            board_model::map_pad_roles_with_unplaced(
+            // A mapping may split a pad or move it off its layer, and then we do not know where
+            // its paste belongs. Pads that stay as they are keep it.
+            let kept = board_model::map_pad_roles_tracked_with_unplaced(
                 &mut copper,
                 &mut graphics,
                 &layers.original_layers,
@@ -525,6 +528,21 @@ impl Altium {
                 &layers.unplaced,
                 &mut notes,
             )?;
+            let had = pad_paste.len();
+            pad_paste = kept
+                .into_iter()
+                .filter_map(|(from, to)| pad_paste.remove(&from).map(|paste| (to, paste)))
+                .collect();
+            let lost = had.saturating_sub(pad_paste.len());
+            if lost > 0 {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!(
+                        "{lost} pad(s) that the layer mapping changes: their solder paste was \
+                         omitted"
+                    ),
+                });
+            }
         }
         let fonts_header = read_stream(&mut container, "/EmbeddedFonts6/Header")?;
         let fonts6 = read_stream(&mut container, "/EmbeddedFonts6/Data")?;
