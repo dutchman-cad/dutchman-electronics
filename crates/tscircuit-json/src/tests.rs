@@ -766,6 +766,18 @@ fn a_part_with_two_cad_models_gets_both_and_another_part_of_the_source_none() {
 }
 
 #[test]
+fn a_cad_model_of_no_placed_part_is_noted() {
+    let o = with(
+        r#"
+        {"type":"cad_component","source_component_id":"gone","model_step_url":"a.step","position":{"x":1,"y":2,"z":0.8}},
+        {"type":"cad_component","source_component_id":"gone","position":{"x":1,"y":2,"z":0.8}}
+    "#,
+    );
+    let note = "1 3D models that belong to no placed part omitted";
+    assert!(o.notes.iter().any(|n| n.message == note), "{:?}", o.notes);
+}
+
+#[test]
 fn a_bottom_cad_model_keeps_its_y_flip_and_elevation() {
     let o = with(
         r#"

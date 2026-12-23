@@ -44,6 +44,15 @@ const MAX_LAYERS: u64 = 64;
 const MAX_LISTED_ERRORS: usize = 20;
 /// The longest value text of a part that we keep.
 const MAX_VALUE_BYTES: usize = 256;
+/// The fields of a `cad_component` that link a model file, best first.
+const MODEL_LINKS: [&str; 6] = [
+    "model_obj_url",
+    "model_step_url",
+    "model_glb_url",
+    "model_gltf_url",
+    "model_stl_url",
+    "model_wrl_url",
+];
 /// The most 3D models of one part.
 const MAX_PART_MODELS: usize = 64;
 /// The field of a `source_component`, and of a part, that holds its manufacturer part number.
@@ -347,6 +356,13 @@ fn board_elements<'a>(
 // ---------------------------------------------------------------------------------------------
 // Small readers for JSON values
 // ---------------------------------------------------------------------------------------------
+
+/// The model file that a `cad_component` links, if any.
+fn model_link(cad: &Value) -> Option<&str> {
+    MODEL_LINKS
+        .iter()
+        .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()))
+}
 
 fn text<'a>(e: &'a Value, key: &str) -> Option<&'a str> {
     e.get(key).and_then(Value::as_str)
@@ -1245,11 +1261,9 @@ properties,
             component_ids.iter().filter_map(|(_, pcb)| *pcb).collect();
         let mut cads: BTreeMap<(&str, Option<&str>), Vec<&Value>> = BTreeMap::new();
         for cad in of("cad_component") {
-            if let Some(source) = text(cad, "source_component_id") {
-                let pcb = text(cad, "pcb_component_id").filter(|id| placed.contains(id));
-                let key = (source, pcb);
-                cads.entry(key).or_default().push(cad);
-            }
+            let source = text(cad, "source_component_id").unwrap_or_default();
+            let pcb = text(cad, "pcb_component_id").filter(|id| placed.contains(id));
+            cads.entry((source, pcb)).or_default().push(cad);
         }
         for (part, (source, pcb)) in components.iter_mut().zip(component_ids) {
             let mut own = cads.remove(&(source, pcb)).unwrap_or_default();
@@ -1263,17 +1277,7 @@ properties,
             for cad in own {
                 // Preserve OBJ then STEP preference; new mesh formats follow.
                 // Empty optional fields must not hide a later usable mesh URL.
-                let file = [
-                    "model_obj_url",
-                    "model_step_url",
-                    "model_glb_url",
-                    "model_gltf_url",
-                    "model_stl_url",
-                    "model_wrl_url",
-                ]
-                .into_iter()
-                .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()));
-                if let Some(file) = file {
+                if let Some(file) = model_link(cad) {
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
@@ -1373,6 +1377,11 @@ properties,
                         opacity: None,
                     });
                 }
+            }
+        }
+        for cad in cads.into_values().flatten() {
+            if model_link(cad).is_some() {
+                self.skip("3D models that belong to no placed part omitted");
             }
         }
         if reused_vias > 0 {
