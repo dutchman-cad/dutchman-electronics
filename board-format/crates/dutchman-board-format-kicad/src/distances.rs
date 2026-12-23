@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 mod held;
+mod lone;
 pub(super) use held::settle;
+pub(super) use lone::note as note_lone_copper;
 
 /// KiCad 10.0.9 reports a distance only when it is more than this below the minimum, in millimeters.
 /// A distance no larger than this is contact for us: as a minimum it would turn the check off.

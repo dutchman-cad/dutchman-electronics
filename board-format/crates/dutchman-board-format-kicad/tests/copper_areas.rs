@@ -1415,3 +1415,88 @@ fn a_joined_outline_has_no_segment_shorter_than_a_micrometer() {
         assert!(long >= 0.001, "{line}");
     }
 }
+
+/// A square copper region of `GND` on the top, with its lower left corner at `(x, y)`.
+fn pour(x: f64, y: f64) -> Value {
+    let corners = [[x, y], [x + 4.0, y], [x + 4.0, y + 4.0], [x, y + 4.0]];
+    json!({
+        "net": {"state": "net", "id": "n_gnd"},
+        "layer": "top_cu",
+        "regions": [{"outer": contour(&corners)}]
+    })
+}
+
+/// The pours, and one `GND` track on the top from `(20, 10)` to `(25, 10)`.
+fn with_a_track(pours: Value) -> Value {
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"] = pours;
+    value["boards"]["b1"]["routes"] = json!({"r1": {
+        "net": {"state": "net", "id": "n_gnd"},
+        "layer": "top_cu",
+        "path": [line([20.0, 10.0], [25.0, 10.0])],
+        "width": {"type": "fixed", "width": 0.25},
+        "cap": "round",
+        "join": "round"
+    }});
+    value
+}
+
+/// The count and the paths of each note about copper that touches no pad, via, or track.
+fn lone(value: &Value) -> Vec<(u64, Vec<String>)> {
+    let (_, encoded) = write(value);
+    encoded
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("touch no pad, via, or track"))
+        .map(|n| (n.count, n.field_paths.clone()))
+        .collect()
+}
+
+fn pour_paths(ids: &[&str]) -> Vec<String> {
+    let path = |id: &&str| format!("/boards/b1/copper_regions/{id}");
+    ids.iter().map(path).collect()
+}
+
+#[test]
+fn a_pour_that_touches_nothing_of_its_net_is_named() {
+    let value = with_a_track(json!({"a": pour(5.0, 15.0)}));
+    assert_eq!(lone(&value), vec![(1, pour_paths(&["a"]))]);
+}
+
+#[test]
+fn pours_that_touch_each_other_alone_are_one_piece() {
+    let value = with_a_track(json!({"a": pour(5.0, 15.0), "b": pour(8.0, 17.0)}));
+    assert_eq!(lone(&value), vec![(1, pour_paths(&["a", "b"]))]);
+}
+
+#[test]
+fn a_pour_that_touches_a_track_is_not_named() {
+    // Across the end of the track, around the whole track, and joined through another pour.
+    for pours in [
+        json!({"a": pour(18.0, 8.0)}),
+        json!({"a": {
+            "net": {"state": "net", "id": "n_gnd"},
+            "layer": "top_cu",
+            "regions": [{"outer": contour(&[[15.0, 5.0], [30.0, 5.0], [30.0, 15.0], [15.0, 15.0]])}]
+        }}),
+        json!({"a": pour(18.0, 8.0), "b": pour(15.0, 8.0)}),
+    ] {
+        assert!(lone(&with_a_track(pours)).is_empty());
+    }
+}
+
+#[test]
+fn a_pour_that_is_all_its_net_has_needs_no_connection() {
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"] = json!({"a": pour(5.0, 15.0)});
+    assert!(lone(&value).is_empty());
+}
+
+#[test]
+fn the_saved_copper_of_a_zone_is_not_named() {
+    let mut value = with_a_track(json!({}));
+    value["boards"]["b1"]["zones"] = example()["boards"]["b1"]["zones"].clone();
+    let (text, _) = write(&value);
+    assert!(text.contains("(filled_polygon "));
+    assert!(lone(&value).is_empty());
+}
