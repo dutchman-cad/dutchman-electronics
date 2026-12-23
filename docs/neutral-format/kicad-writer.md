@@ -494,6 +494,30 @@ rule check reports such a place.
 A solid pad connection is written as `(connect_pads yes ...)`, as the CC0 board
 `copper-rule-zone-solid-d0` has it.
 
+#### What a refill still leaves out
+
+The saved fill of an Eagle board is our own computation; the source file holds no fill. We
+refilled converted real boards with KiCad 10.0.9 and changed one value at a time in copies. Most
+of the copper that the refill left out came back with a minimum width of 0.001 mm: it is in necks,
+tips, and slivers narrower than the zone's width. Of the rest, the largest part came back with
+smaller clearances, much of it within 0.006 mm of them, and with the project's `max_error` at
+0.001 mm; a little came back with smaller distances from the edge and from unplated holes.
+Keeping small islands is not a cause: the zones already say which to keep
+(see [above](#pad-connections-and-island-removal)), and removing them lost far more.
+
+We write neither a smaller minimum width than the source states nor a `max_error`, which no source
+states. [The acceptance check](kicad-acceptance.md) takes a difference as `noted` for this reason
+only: the refill adds no copper, and a second refill with the minimum width and `max_error` at
+0.001 mm has the saved area within the same 0.1 percent. Lost connections are a column of their
+own and stay `wrong`.
+
+Some differences stay `wrong`, because neither setting explains them. Among them:
+
+- Two polygons of one rank and different nets that lie closer than their clearance: our reader
+  fills each without keeping from the other, and KiCad keeps their fills apart.
+- A via that lies on a pad of another net: KiCad gives the via the pad's net when it saves the
+  board, and the zones of the via's old net keep away from it.
+
 ### Zones of a KiCad board
 
 The reader of KiCad boards keeps each copper zone with everything a refill follows, and `--to
