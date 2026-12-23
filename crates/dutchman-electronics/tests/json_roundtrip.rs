@@ -195,6 +195,9 @@ fn written(outcome: &ReadOutcome) -> ReadOutcome {
     board.strata.clear();
     board.pad_paste.clear();
     board.hole_paste.clear();
+    board.footprint_mask.clear();
+    board.footprint_paste.clear();
+    board.further_layers.clear();
     board.pours.clear();
     board.pour_notes.clear();
     board.zone_settings = Default::default();

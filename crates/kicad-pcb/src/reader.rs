@@ -422,6 +422,8 @@ struct Reader {
     /// [`Board::footprint_mask`] and [`Board::footprint_paste`]).
     footprint_mask: BTreeSet<usize>,
     footprint_paste: BTreeSet<usize>,
+    /// See [`Board::further_layers`].
+    further_layers: BTreeSet<usize>,
     /// The zones kept whole, and their settings by index into `pours`.
     pours: Vec<Pour>,
     pour_settings: BTreeMap<usize, PourSettings>,
@@ -657,6 +659,19 @@ impl Reader {
             == Some("");
         if net.is_none() && !empty && (!absent_is_none || node.child("net").is_some()) {
             self.nets_stated = false;
+        }
+        // A number that the board's list of nets does not have loses the net.
+        let unlisted = net.is_none()
+            && node
+                .child("net")
+                .and_then(|n| n.args().first())
+                .and_then(|a| a.number())
+                .is_some_and(|n| n != 0.0 && !self.nets.contains_key(&(n as i64)));
+        if unlisted {
+            self.tally.add(
+                Severity::Dropped,
+                "net number(s) that the board does not list: the nets of that copper were omitted",
+            );
         }
         net
     }
@@ -3588,7 +3603,10 @@ impl Reader {
         let paste_of_footprint = own_paste.margin.is_none()
             && own_paste.ratio.is_none()
             && (footprint_paste.margin.is_some() || footprint_paste.ratio.is_some());
-        for &layer in &targets {
+        for (nth, &layer) in targets.iter().enumerate() {
+            if nth > 0 {
+                self.further_layers.insert(self.copper.len());
+            }
             self.record_paste(layer, drill.is_some(), paste);
             // Where the next copper item gets its settings from.
             if margin_of_footprint {
@@ -4486,6 +4504,7 @@ pub(crate) fn read(
         hole_paste: Default::default(),
         footprint_mask: Default::default(),
         footprint_paste: Default::default(),
+        further_layers: Default::default(),
     };
     audit_metadata(root, &mut r.tally);
     let mut net_classes = Vec::new();
@@ -4712,6 +4731,7 @@ pub(crate) fn read(
         rekey(&mut r.pad_zones, &kept);
         rekey_set(&mut r.footprint_mask, &kept);
         rekey_set(&mut r.footprint_paste, &kept);
+        rekey_set(&mut r.further_layers, &kept);
     }
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
@@ -4736,6 +4756,7 @@ pub(crate) fn read(
         }
         rekey_set(&mut r.footprint_mask, &stayed);
         rekey_set(&mut r.footprint_paste, &kept);
+        rekey_set(&mut r.further_layers, &stayed);
         let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
         for _ in 0..lost {
             r.tally.add(
@@ -4898,6 +4919,7 @@ pub(crate) fn read(
             hole_paste: r.hole_paste,
             footprint_mask: r.footprint_mask,
             footprint_paste: r.footprint_paste,
+            further_layers: r.further_layers,
             pours: r.pours,
             pour_notes,
             zone_settings: ZoneSettings {

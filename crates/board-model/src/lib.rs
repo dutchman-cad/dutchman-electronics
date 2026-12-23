@@ -1534,6 +1534,10 @@ pub struct Board {
     /// [`Self::hole_paste`] is a setting of their footprint. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub footprint_paste: std::collections::BTreeSet<usize>,
+    /// The pads, by index into `copper`, that are one more layer of a pad of the file whose first
+    /// layer an item before them holds. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub further_layers: std::collections::BTreeSet<usize>,
     /// The designed pours whose saved copper is all in `copper`. A reader that does not know a
     /// pour whole leaves it out, so this may hold some pours of a board and not others. It is not
     /// written to JSON.

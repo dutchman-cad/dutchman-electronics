@@ -1348,6 +1348,8 @@ fn build(
     let mut zones = pours::Zones::new(board, &mut doc, &mut limits.work)?;
     let mut masks = mask::Masks::new(board, &mut out)?;
     let mut pastes = paste::Pastes::new(board, &mut out)?;
+    // The drawings that became one more layer of a drilled pad.
+    let mut merged = Vec::new();
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
         if matches!(item, b::CopperItem::Track { from, to, .. } if from == to) {
@@ -1447,13 +1449,11 @@ fn build(
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
                 // A pad may have a shape on each copper layer and settings for each mask.
                 limits.check(stack.len() + lookup.masks.len(), &doc)?;
-                if let Some(first) = lookup.drawings.later.get(&i) {
-                    let message = format!(
-                        "This drawing was one more layer of a drilled pad. The new file holds \
-                         it as part of pad {first}."
-                    );
-                    let note = Note::new("target.intent_flattened", Stage::Encode, message);
-                    doc.notes.push(note.with_path(format!("/copper/{i}")));
+                if lookup.drawings.later.contains_key(&i) {
+                    // The layers of one pad of the file were never separate drawings.
+                    if !board.further_layers.contains(&i) {
+                        merged.push(format!("/copper/{i}"));
+                    }
                     continue;
                 }
                 let settings = (&mut masks, &mut pastes);
@@ -1554,6 +1554,17 @@ fn build(
         }
     }
     zones.finish(&mut out);
+    if !merged.is_empty() {
+        let count = merged.len();
+        let message = format!(
+            "{count} drawing(s) were one more layer of a drilled pad. The new file holds each as \
+             part of its pad."
+        );
+        let mut note = Note::new("target.intent_flattened", Stage::Encode, message);
+        note.count = count as u64;
+        note.field_paths = merged;
+        doc.notes.push(note);
+    }
     for (i, m) in board.mask_openings.iter().enumerate() {
         limits.check(lookup.masks.len(), &doc)?;
         let lid = if let Some((j, _)) = lookup.masks.iter().find(|(_, side)| *side == m.side) {
