@@ -734,6 +734,43 @@ class CompareTests(unittest.TestCase):
             check.compare_copper_drawings(cell, 'b', data, tree, [], losses())
             self.assertEqual(cell.result()['text'], expected)
 
+    def test_copper_in_a_footprint_is_found_as_a_part_s_tracks_and_areas(self):
+        owner = {'kind': 'component', 'id': 'c'}
+        line = {'curve': {'type': 'line', 'start': {'x': 5.0, 'y': 5.0},
+                          'end': {'x': 7.0, 'y': 5.0}}}
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 9.0}, 'radius': 1.0}}
+        data = {**board(), 'components': {'c': {'designator': 'R1'}},
+                'routes': {'r': {'layer': 'top', 'path': [line], 'width': {'width': 0.2},
+                                 'net': {'state': 'unknown'}, 'owner': owner}},
+                'copper_regions': {'a': {'layer': 'top', 'owner': owner,
+                                         'net': {'state': 'unconnected'},
+                                         'regions': [{'outer': [disc]}]}}}
+        saved = parsed('(footprint "f" (layer "F.Cu") (at 5 -5) (property "Reference" "R1") '
+                       '(fp_line (start 0 0) (end 2 0) (stroke (width 0.2)) (layer "F.Cu")) '
+                       '(fp_circle (center 0 -4) (end 1 -4) (stroke (width 0)) (fill yes) '
+                       '(layer "F.Cu")))')
+        tracks = check.file_tracks(saved)
+        self.assertEqual([(t['part'], t['ends']) for t in tracks],
+                         [('R1', ((5.0, 5.0), (7.0, 5.0)))])
+        filled = check.filled_copper(saved)
+        self.assertEqual([shape['part'] for shape in filled], ['R1'])
+        cell = check.Cell()
+        left = check.compare_copper(cell, 'b', data, filled, losses())
+        check.compare_copper_drawings(cell, 'b', data, saved, left, losses())
+        self.assertEqual(cell.result()['text'], 'right')
+
+    def test_copper_in_a_footprint_connects_nothing_in_kicad(self):
+        line = {'curve': {'type': 'line', 'start': {'x': 0.0, 'y': 0.0},
+                          'end': {'x': 2.0, 'y': 0.0}}}
+        route = {'layer': 'top', 'path': [line], 'width': {'width': 0.2},
+                 'net': {'state': 'net', 'id': 'n'}}
+        layers = {key: board()[key] for key in ('layers', 'stackup')}
+        data = {**layers, 'nets': {'n': {'net_name': 'A'}}, 'routes': {'r': route}}
+        self.assertEqual(list(check.source_nodes('b', data)), ['A'])
+        route['owner'] = {'kind': 'component', 'id': 'c'}
+        self.assertEqual(check.source_nodes('b', data), {})
+        self.assertEqual(list(check.source_nodes('b', data, parts_join=True)), ['A'])
+
     def test_an_inner_layer_is_named_by_the_stack(self):
         data = {'layers': {name: {'kind': 'copper', 'side': 'internal'} for name in 'abc'},
                 'stackup': {'strata': [{'layer': 'a'}, {}, {'layer': 'b'}]}}

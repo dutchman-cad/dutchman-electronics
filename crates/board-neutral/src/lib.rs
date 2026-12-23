@@ -1476,6 +1476,7 @@ fn build(
                     width: n::Width::Fixed { width },
                     cap: None,
                     join: None,
+                    owner: None,
                 },
             );
             continue;

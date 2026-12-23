@@ -1748,6 +1748,9 @@ impl V<'_> {
         self.layer_ref(&j(&p, "layer"), b, &r.layer, Some(LayerKind::Copper));
         self.net_ref(&j(&p, "net"), b, &r.net);
         self.path_(&j(&p, "path"), &r.path, Closure::Open);
+        if let Some(o) = &r.owner {
+            self.object_ref(&j(&p, "owner"), b, o);
+        }
         let wp = j(&p, "width");
         match &r.width {
             Width::Fixed { width } => self.pos(&j(&wp, "width"), *width),

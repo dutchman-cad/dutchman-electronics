@@ -3776,6 +3776,17 @@
             "state": "unknown"
           }
         },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The component whose footprint the line or arc is part of, when it is one. It is then\na drawn copper shape of that footprint."
+        },
         "path": {
           "items": {
             "$ref": "#/$defs/CurveUse"

@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use board_model::{
     Board, Contour, CopperItem, Dimension, EmbeddedFont, EmbeddedModel, Graphic, Hole,
-    HorizontalAnchor, Layer, LayerKind, LineStyle, MaskOpening, ModelRef, ModelSource, NetClass,
-    Note, PadPaste, PadShape, PadZone, PartFields, Placement, Point, Pour, PourFill, PourSettings,
-    ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant,
-    VariantValue, VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
+    HorizontalAnchor, Layer, LayerKind, LineStyle, MarkedItem, MaskOpening, ModelRef, ModelSource,
+    NetClass, Note, PadPaste, PadShape, PadZone, PartFields, Placement, Point, Pour, PourFill,
+    PourSettings, ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont,
+    Variant, VariantValue, VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
@@ -452,6 +452,8 @@ struct Reader {
     sources: Vec<(String, Option<usize>, String)>,
     /// Openings drawn on F.Mask and B.Mask.
     mask_openings: Vec<MaskOpening>,
+    /// What the shapes of the footprint being read put on copper and the solder mask.
+    part_shapes: Vec<MarkedItem>,
     /// The openings that are filled circles without a stroke: the index in `mask_openings`, the
     /// side, the middle, and the radius. One of them over a via may be that via's opening.
     mask_discs: Vec<(usize, Side, Point, f64)>,
@@ -866,6 +868,32 @@ impl Reader {
             .is_some_and(|w| (-0.000_01..0.0).contains(&w))
     }
 
+    /// Remembers what one shape of a footprint added, after the lists were this long, so that a
+    /// read that keeps a design can say which part it belongs to.
+    fn keep_part_shapes(&mut self, (copper, openings): (usize, usize), drawings: usize) {
+        let copper = (copper..self.copper.len()).map(MarkedItem::Copper);
+        self.part_shapes.extend(copper);
+        let openings = (openings..self.mask_openings.len()).map(MarkedItem::MaskOpening);
+        self.part_shapes.extend(openings);
+        // A drawing on silkscreen or another drawn layer already names its owner.
+        for index in drawings..self.graphics.len() {
+            let on_copper = self.graphics.get(index).is_some_and(|graphic| {
+                let layer = match graphic {
+                    Graphic::Line { layer, .. }
+                    | Graphic::Arc { layer, .. }
+                    | Graphic::Path { layer, .. }
+                    | Graphic::Area { layer, .. } => *layer,
+                };
+                self.layers
+                    .get(layer)
+                    .is_some_and(|l| l.kind == LayerKind::Copper)
+            });
+            if on_copper {
+                self.part_shapes.push(MarkedItem::Graphic(index));
+            }
+        }
+    }
+
     /// One `gr_*` / `fp_*` shape item.
     fn graphic_item(
         &mut self,
@@ -1132,9 +1160,10 @@ impl Reader {
     /// KiCad has no mask margin on a via. A via that is tented on a side, with a filled circle
     /// about its middle on the mask layer of that side, is open there, as far as the circle
     /// reaches. We read the two as one: the via's own opening.
-    fn via_openings(&mut self) {
+    /// Returns the places, in the list of openings before this, of those that became a via's.
+    fn via_openings(&mut self) -> BTreeSet<usize> {
         if self.mask_discs.is_empty() {
-            return;
+            return BTreeSet::new();
         }
         // The vias by their middle, to a nanometer. More of them at one place than this have no
         // further layers to join.
@@ -1149,7 +1178,7 @@ impl Reader {
                 }
             }
         }
-        let mut taken = std::collections::BTreeSet::new();
+        let mut taken = BTreeSet::new();
         for (index, side, center, radius) in std::mem::take(&mut self.mask_discs) {
             let face = usize::from(side == Side::Bottom);
             for i in places.get(&key(center)).into_iter().flatten() {
@@ -1183,6 +1212,7 @@ impl Reader {
             index = index.saturating_add(1);
             kept
         });
+        taken
     }
 
     fn silk_shape(&mut self, layer: usize, shape: Shape, width: f64, owner: Option<String>) {
@@ -2952,6 +2982,7 @@ impl Reader {
     // -----------------------------------------------------------------------------------------
 
     fn footprint(&mut self, fp: &Node) {
+        self.part_shapes.clear();
         let at = fp.child("at");
         let (Some(x), Some(y)) = (at.and_then(|a| a.num(0)), at.and_then(|a| a.num(1))) else {
             self.tally.add(
@@ -3058,11 +3089,13 @@ impl Reader {
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
                     let before = (self.copper.len(), self.mask_openings.len());
+                    let drawings = self.graphics.len();
                     if kind == "text_box" {
                         self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
                         self.graphic_item(kind, item, &frame, owner, false);
                     }
+                    self.keep_part_shapes(before, drawings);
                     // Copper and mask shapes of the board have no part of their own.
                     if !self.step && (self.copper.len(), self.mask_openings.len()) != before {
                         self.tally.add(
@@ -5058,6 +5091,7 @@ pub(crate) fn read(
         fields: Vec::new(),
         sources: Vec::new(),
         mask_openings: Vec::new(),
+        part_shapes: Vec::new(),
         mask_discs: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
@@ -5144,8 +5178,7 @@ pub(crate) fn read(
             let after = r.lengths();
             marks.item(item, before, after);
             if matches!(head, "footprint" | "module") && after.components > before.components {
-                let copper = r.copper.get(before.copper..).unwrap_or(&[]);
-                marks.footprint(item, before.components, before.copper, copper);
+                marks.footprint(item, before.components, &r.part_shapes);
             }
         }
     }
@@ -5159,7 +5192,10 @@ pub(crate) fn read(
     }
 
     generated_notes(root, &generated, &mut r.tally);
-    r.via_openings();
+    let openings_taken = r.via_openings();
+    if let Some(marks) = marks.as_mut() {
+        marks.openings_removed(&openings_taken);
+    }
 
     let joined = outline::join(
         std::mem::take(&mut r.edge_open),

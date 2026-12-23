@@ -30,16 +30,33 @@ pub(crate) fn write(board: &b::Board, doc: &mut n::Document) {
             footprint.net_tie_pad_groups = said.net_tie_pad_groups.clone();
         }
     }
-    for (copper, part) in &marks.tie_copper {
+    let shapes = (marks.part_copper.iter())
+        .map(|(i, part)| (b::MarkedItem::Copper(*i), part))
+        .chain(
+            (marks.part_mask_openings.iter())
+                .map(|(i, part)| (b::MarkedItem::MaskOpening(*i), part)),
+        )
+        .chain((marks.part_graphics.iter()).map(|(i, part)| (b::MarkedItem::Graphic(*i), part)));
+    for (item, part) in shapes {
         let id = format!("component-{part}");
         if !out.components.contains_key(&id) {
             continue;
         }
-        if let Some(region) = out.copper_regions.get_mut(&format!("copper-{copper}")) {
-            region.owner = Some(n::ObjectRef {
-                kind: n::ObjectKind::Component,
-                id,
-            });
+        let owner = Some(n::ObjectRef {
+            kind: n::ObjectKind::Component,
+            id,
+        });
+        for object in objects(out, item) {
+            let id = &object.id;
+            let slot = match object.kind {
+                n::ObjectKind::Route => out.routes.get_mut(id).map(|o| &mut o.owner),
+                n::ObjectKind::CopperRegion => out.copper_regions.get_mut(id).map(|o| &mut o.owner),
+                n::ObjectKind::Graphic => out.graphics.get_mut(id).map(|o| &mut o.owner),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                *slot = owner.clone();
+            }
         }
     }
     for item in &marks.locked {

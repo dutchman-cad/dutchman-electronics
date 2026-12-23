@@ -55,6 +55,10 @@ object! {
         pub cap: Option<Cap>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub join: Option<Join>,
+        /// The component whose footprint the line or arc is part of, when it is one. It is then
+        /// a drawn copper shape of that footprint.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub owner: Option<ObjectRef>,
     }
 }
 

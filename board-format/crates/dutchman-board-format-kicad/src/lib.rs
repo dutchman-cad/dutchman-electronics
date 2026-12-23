@@ -628,7 +628,7 @@ fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
     (growth, marks): (&mut Growth, &mut marks::Marks),
-    output: &mut String,
+    (output, held): (&mut String, &mut std::collections::BTreeMap<String, String>),
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
@@ -656,6 +656,19 @@ fn routes(
             dropped(notes, &field);
             continue;
         };
+        // A line or arc of a part is a shape of its footprint, not a track.
+        let part = annotations::owner(board, route.owner.as_ref());
+        let turned = match part.and_then(|id| board.components.get(id)) {
+            Some(component) => {
+                let Some(path) = annotations::in_footprint(&component.placement, &route.path)
+                else {
+                    dropped(notes, &field);
+                    continue;
+                };
+                Some(path)
+            }
+            None => None,
+        };
         let mut geometry = Vec::new();
         let mut supported = true;
         // The token also tells which net the track is on; notes about it come below.
@@ -667,13 +680,18 @@ fn routes(
             moved |= c != a || d != b;
             (c, d)
         };
-        for c in &route.path {
+        for c in turned.as_ref().unwrap_or(&route.path) {
             // Full circles use two exact arcs rather than a drawing circle.
             let mut c = c.clone();
             if matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
                 c.interval = Some([0.0, 1.0]);
             }
-            match curve_with_ends(&c, &mut ends) {
+            // A footprint's shape keeps its own ends.
+            let parts = match part {
+                Some(_) => curve(&c),
+                None => curve_with_ends(&c, &mut ends),
+            };
+            match parts {
                 Some(parts) => geometry.extend(parts),
                 None => supported = false,
             }
@@ -695,25 +713,48 @@ fn routes(
             note.error_bound = Some(0.001);
             notes.push(note);
         }
-        growth.sizes.track(*width);
-        let from = output.len();
-        for part in geometry {
-            let part = part
-                .replacen("gr_line", "segment", 1)
-                .replacen("gr_arc", "arc", 1);
-            output.push_str(&format!(
-                "{part} (width {width}) (layer {}){net})\n",
-                quoted(&name)
-            ));
-            growth.check(output, notes)?;
+        if let Some(part) = part {
+            // A shape states its net only when it has one.
+            let net = match route.net {
+                dutchman_board_model::NetRef::Net { .. } => net.as_str(),
+                _ => "",
+            };
+            let text = held.entry(part.clone()).or_default();
+            for shape in geometry {
+                let shape = shape.replacen("(gr_", "(fp_", 1);
+                text.push_str(&format!(
+                    "{shape} (stroke (width {width}) (type default)) (layer {}){net})\n",
+                    quoted(&name)
+                ));
+                growth.check(text, notes)?;
+            }
+        } else {
+            growth.sizes.track(*width);
+            let from = output.len();
+            for piece in geometry {
+                let piece = piece
+                    .replacen("gr_line", "segment", 1)
+                    .replacen("gr_arc", "arc", 1);
+                output.push_str(&format!(
+                    "{piece} (width {width}) (layer {}){net})\n",
+                    quoted(&name)
+                ));
+                growth.check(output, notes)?;
+            }
+            let kind = dutchman_board_model::ObjectKind::Route;
+            marks.stamp(output, from, kind, id, route.locked == Some(true));
         }
-        let kind = dutchman_board_model::ObjectKind::Route;
-        marks.stamp(output, from, kind, id, route.locked == Some(true));
         // Report metadata and stroke semantics separately from preserved geometry.
         let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
         if let Some(fields) = value.as_object_mut() {
-            for key in ["net", "layer", "path", "width", "locked"] {
+            for key in ["net", "layer", "path", "width"] {
                 fields.remove(key);
+            }
+            // A shape of a footprint takes no lock.
+            if part.is_none() {
+                fields.remove("locked");
+            } else {
+                fields.remove("owner");
             }
             for (key, value) in fields {
                 if meaningful(value) {
@@ -935,7 +976,12 @@ fn vias(
 
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
-    (document, board): (&Document, &dutchman_board_model::Board),
+    // `held` has the copper lines and shapes that each part holds in its footprint.
+    (document, board, held): (
+        &Document,
+        &dutchman_board_model::Board,
+        [std::collections::BTreeMap<String, String>; 2],
+    ),
     layers: &pad_shapes::Layers,
     growth: &mut Growth,
     (annotations, variants, models, marks): (
@@ -951,13 +997,6 @@ fn footprints(
     use dutchman_board_model::Side;
     let budget = growth.budget;
     let mut meter = WorkMeter::new(budget);
-    // The copper shapes that each part with a net tie holds in its footprint.
-    let mut ties = std::collections::BTreeMap::<&str, Vec<_>>::new();
-    for (id, region) in &board.copper_regions {
-        if let Some(part) = marks::tie_part(board, region) {
-            ties.entry(part).or_default().push((id, region));
-        }
-    }
     for (id, component) in &board.components {
         growth.report(notes)?;
         let field = format!("{path}/components/{id}");
@@ -999,8 +1038,10 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
-        for (region_id, region) in ties.get(id.as_str()).into_iter().flatten() {
-            annotations.tie_copper(region_id, region, placement, output, notes)?;
+        for shapes in &held {
+            if let Some(text) = shapes.get(id) {
+                output.push_str(text);
+            }
         }
         variants.footprint(id, component, budget, output)?;
         models.part(document, component, growth, output, notes, &field)?;
@@ -1201,18 +1242,26 @@ fn write_board(
     )?;
     let layers = pad_shapes::Layers::new(board, &copper);
     let mut marks = marks::Marks::new(board);
+    let mut lines = std::collections::BTreeMap::new();
     routes(
         board,
         &copper,
         (&mut growth, &mut marks),
-        &mut output,
+        (&mut output, &mut lines),
         &mut notes,
         &format!("/boards/{id}"),
     )?;
     let mut annotations = annotations::Writer::new(board, &copper, budget, format!("/boards/{id}"));
     let mut models = models::Models::new(with_models);
+    let areas = copper_areas::footprint_shapes(
+        board,
+        &copper,
+        budget,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     footprints(
-        (document, board),
+        (document, board, [lines, areas]),
         &layers,
         &mut growth,
         (&mut annotations, &variants, &mut models, &mut marks),
