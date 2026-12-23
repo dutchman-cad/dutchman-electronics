@@ -495,6 +495,9 @@ impl V<'_> {
             self.id(&p, id);
             self.layer_ref(&j(&p, "layer"), b, &c.layer, Some(LayerKind::Copper));
             self.net_ref(&j(&p, "net"), b, &c.net);
+            if let Some(o) = &c.owner {
+                self.object_ref(&j(&p, "owner"), b, o);
+            }
             if c.regions.is_empty() {
                 self.err(
                     "path.empty",

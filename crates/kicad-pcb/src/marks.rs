@@ -1,0 +1,353 @@
+//! Footprint marks, net ties, locks, and editor groups of a board, for a read that keeps a
+//! design. The forms are those of the published format
+//! (https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) and of our CC0 board `k10-marks`,
+//! which KiCad 10.0.9 saved.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use board_model::{CopperItem, ItemGroup, MarkedItem, Marks, Note, PartMarks, Severity};
+
+use crate::sexpr::Node;
+
+/// The most groups, and members of all groups, that are kept.
+const MAX_GROUPS: usize = 10_000;
+const MAX_MEMBERS: usize = 1_000_000;
+/// The most net-tie pad groups of one part, and pads of one of them.
+const MAX_TIES: usize = 256;
+const MAX_TIE_PADS: usize = 1_024;
+
+/// The notes that the reader writes about what an output without marks loses. An output that
+/// keeps marks leaves them out.
+const READ_NOTES: [&str; 4] = [
+    "locked flag(s) (editor state is not retained)",
+    "net-tie pad group(s) (electrical grouping is not retained)",
+    "(the marks are not retained)",
+    "editor group(s) of the board (\"group\") omitted: their items are read one by one",
+];
+/// With a layer mapping only the marks of the parts are kept.
+const PART_NOTES: [&str; 1] = ["(the marks are not retained)"];
+
+/// How long each of the reader's lists is.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Lengths {
+    pub components: usize,
+    pub copper: usize,
+    pub graphics: usize,
+    pub texts: usize,
+    pub mask_openings: usize,
+    pub keepouts: usize,
+    pub pours: usize,
+}
+
+struct Group<'a> {
+    name: &'a str,
+    locked: bool,
+    /// The ids it lists that name no group.
+    listed: usize,
+    found: usize,
+    parent: Option<usize>,
+    members: BTreeSet<MarkedItem>,
+}
+
+/// Collects the marks while the board's items are read one by one.
+pub(crate) struct Collector<'a> {
+    marks: Marks,
+    groups: Vec<Group<'a>>,
+    /// The group that lists each item's id.
+    group_of: BTreeMap<&'a str, usize>,
+    /// How many of the file's lock flags are kept.
+    locks: usize,
+    /// Parts with a net tie that has copper lines, which stay copper of the board.
+    tie_lines: usize,
+    /// Groups and members past the limits, listed twice, or in a cycle.
+    left: usize,
+}
+
+fn id_of(node: &Node) -> Option<&str> {
+    ["uuid", "tstamp", "id"]
+        .iter()
+        .find_map(|name| node.child(name)?.str_at(0))
+}
+
+fn locked(node: &Node) -> bool {
+    node.has_flag("locked")
+        || node
+            .child("locked")
+            .is_some_and(|l| l.str_at(0) != Some("no"))
+}
+
+impl<'a> Collector<'a> {
+    pub(crate) fn new(root: &'a Node) -> Collector<'a> {
+        let mut found = Collector {
+            marks: Marks::default(),
+            groups: Vec::new(),
+            group_of: BTreeMap::new(),
+            locks: 0,
+            tie_lines: 0,
+            left: 0,
+        };
+        let mut ids: BTreeMap<&str, usize> = BTreeMap::new();
+        for node in root.children("group") {
+            if found.groups.len() >= MAX_GROUPS {
+                found.left = found.left.saturating_add(1);
+                continue;
+            }
+            if let Some(id) = id_of(node) {
+                ids.entry(id).or_insert(found.groups.len());
+            }
+            found.groups.push(Group {
+                name: node.str_at(0).unwrap_or(""),
+                locked: locked(node),
+                listed: 0,
+                found: 0,
+                parent: None,
+                members: BTreeSet::new(),
+            });
+        }
+        let mut members = 0usize;
+        for (index, node) in root.children("group").take(MAX_GROUPS).enumerate() {
+            let listed = node.child("members").map_or(&[][..], Node::args);
+            for id in listed.iter().filter_map(Node::text) {
+                if members >= MAX_MEMBERS {
+                    found.left = found.left.saturating_add(1);
+                    continue;
+                }
+                members = members.saturating_add(1);
+                if let Some(&child) = ids.get(id) {
+                    found.nest(child, index);
+                } else if found.group_of.contains_key(id) {
+                    found.left = found.left.saturating_add(1);
+                } else {
+                    found.group_of.insert(id, index);
+                    if let Some(group) = found.groups.get_mut(index) {
+                        group.listed = group.listed.saturating_add(1);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Puts the group `child` in the group `parent`, unless it has one or that makes a cycle.
+    fn nest(&mut self, child: usize, parent: usize) {
+        let mut at = Some(parent);
+        // No chain of parents is longer than the list of groups.
+        for _ in 0..=self.groups.len() {
+            match at {
+                Some(found) if found == child => break,
+                Some(found) => at = self.groups.get(found).and_then(|g| g.parent),
+                None => break,
+            }
+        }
+        match self.groups.get_mut(child) {
+            Some(group) if at.is_none() && group.parent.is_none() => group.parent = Some(parent),
+            _ => self.left = self.left.saturating_add(1),
+        }
+    }
+
+    /// Takes what the reader made of one item of the board: the lists were `before` long, and
+    /// are `after` long now.
+    pub(crate) fn item(&mut self, node: &'a Node, before: Lengths, after: Lengths) {
+        let footprint = matches!(node.head(), Some("footprint" | "module"));
+        let zone = node.head() == Some("zone");
+        let mut items: Vec<MarkedItem> = Vec::new();
+        if footprint && after.components > before.components {
+            items.push(MarkedItem::Part(before.components));
+        } else {
+            items.extend((before.pours..after.pours).map(MarkedItem::Pour));
+            items.extend((before.keepouts..after.keepouts).map(MarkedItem::Keepout));
+            // A zone's saved copper belongs to the zone.
+            if !zone || items.is_empty() {
+                items.extend((before.copper..after.copper).map(MarkedItem::Copper));
+                items.extend((before.graphics..after.graphics).map(MarkedItem::Graphic));
+                items.extend((before.texts..after.texts).map(MarkedItem::Text));
+                items.extend(
+                    (before.mask_openings..after.mask_openings).map(MarkedItem::MaskOpening),
+                );
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        if locked(node) {
+            self.marks.locked.extend(items.iter().copied());
+            self.locks = self.locks.saturating_add(1);
+        }
+        let group = id_of(node).and_then(|id| self.group_of.remove(id));
+        if let Some(group) = group.and_then(|g| self.groups.get_mut(g)) {
+            group.found = group.found.saturating_add(1);
+            group.members.extend(items);
+        }
+    }
+
+    /// Takes the marks of the footprint that became part `part`, whose copper is `copper`, the
+    /// items of the reader's list from `first` on.
+    pub(crate) fn footprint(
+        &mut self,
+        node: &Node,
+        part: usize,
+        first: usize,
+        copper: &[CopperItem],
+    ) {
+        let said = |word: &str| {
+            node.child("attr")
+                .is_some_and(|a| a.args().iter().any(|k| k.text() == Some(word)))
+        };
+        let ties: Vec<Vec<String>> = node
+            .child("net_tie_pad_groups")
+            .map_or(&[][..], Node::args)
+            .iter()
+            .filter_map(Node::text)
+            .take(MAX_TIES)
+            .map(|group| {
+                group
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|number| !number.is_empty())
+                    .take(MAX_TIE_PADS)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|group| !group.is_empty())
+            .collect();
+        if !ties.is_empty() {
+            let mut lines = false;
+            for (index, item) in copper.iter().enumerate() {
+                match item {
+                    CopperItem::Region { .. } => {
+                        self.marks
+                            .tie_copper
+                            .insert(first.saturating_add(index), part);
+                    }
+                    CopperItem::Track { .. } | CopperItem::TrackArc { .. } => lines = true,
+                    _ => {}
+                }
+            }
+            if lines {
+                self.tie_lines = self.tie_lines.saturating_add(1);
+            }
+        }
+        let marks = PartMarks {
+            exclude_from_bom: said("exclude_from_bom"),
+            exclude_from_position_files: said("exclude_from_pos_files"),
+            board_only: said("board_only"),
+            allow_missing_courtyard: said("allow_missing_courtyard"),
+            allow_solder_mask_bridges: said("allow_soldermask_bridges"),
+            net_tie_pad_groups: ties,
+        };
+        if marks != PartMarks::default() {
+            self.marks.parts.insert(part, marks);
+        }
+    }
+
+    /// The marks, with what of `notes` and of `flags` lock flags of the file they answer.
+    /// `mapped` says that a layer mapping moved items, so only the marks of the parts hold.
+    pub(crate) fn finish(mut self, notes: &[Note], flags: usize, mapped: bool) -> Marks {
+        let answered: &[&str] = if mapped { &PART_NOTES } else { &READ_NOTES };
+        self.marks.read_notes = notes
+            .iter()
+            .filter(|n| answered.iter().any(|end| n.message.ends_with(end)))
+            .map(|n| n.message.clone())
+            .collect();
+        if mapped {
+            self.marks.locked.clear();
+            self.marks.tie_copper.clear();
+            return self.marks;
+        }
+        // A group with nothing in the result, and no group that has something, is left out.
+        let mut kept: Vec<bool> = self.groups.iter().map(|g| !g.members.is_empty()).collect();
+        for start in 0..self.groups.len() {
+            if !self
+                .groups
+                .get(start)
+                .is_some_and(|g| !g.members.is_empty())
+            {
+                continue;
+            }
+            let mut at = self.groups.get(start).and_then(|g| g.parent);
+            while let Some(found) = at {
+                match kept.get_mut(found) {
+                    Some(seen) if !*seen => *seen = true,
+                    _ => break,
+                }
+                at = self.groups.get(found).and_then(|g| g.parent);
+            }
+        }
+        let mut place = Vec::with_capacity(kept.len());
+        let mut count = 0usize;
+        for keep in &kept {
+            place.push(keep.then_some(count));
+            count = count.saturating_add(usize::from(*keep));
+        }
+        let new_place = |old: usize| place.get(old).copied().flatten();
+        let mut missing = 0usize;
+        let mut empty = 0usize;
+        let mut groups = Vec::with_capacity(count);
+        let mut nested = Vec::new();
+        for (index, group) in self.groups.into_iter().enumerate() {
+            missing = missing.saturating_add(group.listed.saturating_sub(group.found));
+            let Some(new) = new_place(index) else {
+                empty = empty.saturating_add(1);
+                continue;
+            };
+            if group.locked {
+                self.marks.locked.insert(MarkedItem::Group(new));
+                self.locks = self.locks.saturating_add(1);
+            }
+            if let Some(parent) = group.parent.and_then(new_place) {
+                nested.push((parent, new));
+            }
+            groups.push(ItemGroup {
+                name: group.name.to_string(),
+                locked: group.locked,
+                members: group.members,
+            });
+        }
+        for (parent, child) in nested {
+            if let Some(group) = groups.get_mut(parent) {
+                group.members.insert(MarkedItem::Group(child));
+            }
+        }
+        self.marks.groups = groups;
+        for (count, severity, what) in [
+            (
+                missing,
+                Severity::Info,
+                "member(s) of editor groups that are not items of the result omitted from their \
+                 groups",
+            ),
+            (
+                empty,
+                Severity::Info,
+                "editor group(s) with nothing in the result omitted",
+            ),
+            (
+                self.left,
+                Severity::Info,
+                "editor group(s) or member(s) listed twice, in a cycle, or past the limit \
+                 omitted",
+            ),
+            (
+                flags.saturating_sub(self.locks),
+                Severity::Info,
+                "locked flag(s) of pads, of items inside footprints, or of items that are not \
+                 in the result omitted",
+            ),
+            (
+                self.tie_lines,
+                Severity::Dropped,
+                "net-tie footprint(s) with copper lines: the lines are omitted from the \
+                 footprint and written as copper of the board, where KiCad's design check \
+                 reports a short",
+            ),
+        ] {
+            if count > 0 {
+                self.marks.kept_notes.push(Note {
+                    severity,
+                    message: format!("{count} {what}"),
+                });
+            }
+        }
+        self.marks
+    }
+}

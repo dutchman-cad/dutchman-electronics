@@ -16,6 +16,7 @@ mod drawn;
 mod fit;
 mod keepouts;
 mod letters;
+mod marks;
 mod mask;
 mod models;
 mod paste;
@@ -1472,6 +1473,7 @@ fn build(
                 out.copper_regions.insert(
                     id,
                     n::CopperRegion {
+                        owner: None,
                         name: None,
                         attributes: Default::default(),
                         source_ref: None,
@@ -1601,6 +1603,7 @@ fn build(
                     out.copper_regions.insert(
                         format!("copper-text-{i}"),
                         n::CopperRegion {
+                            owner: None,
                             name: None,
                             attributes: Default::default(),
                             source_ref: None,
@@ -1685,7 +1688,13 @@ fn build(
     }
     masks.finish(&mut doc);
     pastes.finish(&mut doc);
-    for note in notes.iter().chain(&board.pour_notes) {
+    let carried = notes
+        .iter()
+        .filter(|note| !board.marks.read_notes.contains(&note.message));
+    for note in carried
+        .chain(&board.pour_notes)
+        .chain(&board.marks.kept_notes)
+    {
         if options.keep_links && models::kept_link_answers(&note.message) {
             continue;
         }
@@ -1707,6 +1716,7 @@ fn build(
     doc.boards.insert("board".into(), out);
     limits.check(0, &doc)?;
     repair::settle(&mut doc, board, &mut limits)?;
+    marks::write(board, &mut doc);
     doc.notes = dutchman_board_core::gather(std::mem::take(&mut doc.notes));
     Ok(doc)
 }

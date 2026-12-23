@@ -288,6 +288,17 @@
     "notes": [],
     "shorts": []
   },
+  "k10-marks.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": [
+      [
+        "A",
+        "B"
+      ]
+    ]
+  },
   "k10-mask-shapes.kicad_pcb": {
     "complete": true,
     "isolated": {},

@@ -221,6 +221,10 @@ object! {
         pub rule_areas: BTreeMap<Id, Keepout>,
         #[serde(default)]
         pub anchors: Vec<FootprintAnchor>,
+        /// Net ties: each entry is the numbers of pads that the footprint joins on purpose,
+        /// although their nets differ.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub net_tie_pad_groups: Vec<Vec<String>>,
     }
 }
 
@@ -279,6 +283,24 @@ object! {
         /// Whether the part is fitted. Absent means unknown.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fitted: Option<bool>,
+        /// Whether the part is left out of the bill of materials. Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exclude_from_bom: Option<bool>,
+        /// Whether the part is left out of the position (pick-and-place) files. Absent means
+        /// unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exclude_from_position_files: Option<bool>,
+        /// Whether the part is on the board only, with no schematic symbol. Absent means
+        /// unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub board_only: Option<bool>,
+        /// Whether a design check accepts that the part has no courtyard. Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub allow_missing_courtyard: Option<bool>,
+        /// Whether a design check accepts mask openings of this part that bridge two nets.
+        /// Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub allow_solder_mask_bridges: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub schematic: Option<SchematicIdentity>,
         /// Net of each pad, by footprint pad ID. A missing pad is unknown.
@@ -299,6 +321,19 @@ pub const PADS_OF_NO_PART: &str = "pads_of_no_part";
 pub const BODIES_OF_NO_PART: &str = "bodies_of_no_part";
 
 impl Component {
+    /// Whether an assembly or check mark is stated.
+    fn is_marked(&self) -> bool {
+        [
+            self.exclude_from_bom,
+            self.exclude_from_position_files,
+            self.board_only,
+            self.allow_missing_courtyard,
+            self.allow_solder_mask_bridges,
+        ]
+        .iter()
+        .any(Option::is_some)
+    }
+
     /// Whether this is no part of the design and only holds 3D models that belong to none: it
     /// says so, and neither it nor its footprint states anything else about a part.
     pub fn holds_only_bodies_of_no_part(&self, footprint: Option<&Footprint>) -> bool {
@@ -310,6 +345,7 @@ impl Component {
             && self.value.is_none()
             && self.properties.is_empty()
             && self.fitted.is_none()
+            && !self.is_marked()
             && self.schematic.is_none()
             && self.pad_nets.is_empty()
             && footprint.is_some_and(|f| {
@@ -333,6 +369,7 @@ impl Component {
             && self.value.is_none()
             && self.properties.is_empty()
             && self.fitted.is_none()
+            && !self.is_marked()
             && self.schematic.is_none()
             && self.models.is_empty()
             && footprint.is_some_and(|f| {

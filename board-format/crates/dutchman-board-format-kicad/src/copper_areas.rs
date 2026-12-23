@@ -3,12 +3,13 @@
 //! A plain copper region becomes a filled graphic, never a zone. A zone keeps its designed
 //! boundary and known settings; its saved fill is written only when it is current. A keepout
 //! becomes a rule area. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
+use super::marks::{tie_part, Marks};
 use super::{point, quoted};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
-    FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region,
-    Restriction, Side, Thermal, ThermalMode, Zone,
+    FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, ObjectKind, Point,
+    Region, Restriction, Side, Thermal, ThermalMode, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,7 +44,7 @@ pub(super) fn write(
     board: &Board,
     copper: &[(String, String)],
     budget: &Budget,
-    output: &mut String,
+    (output, marks): (&mut String, &mut Marks),
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<Vec<String>, Refusal> {
@@ -61,16 +62,31 @@ pub(super) fn write(
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
+        // A shape of a net tie is in the footprint of its part.
+        if tie_part(board, region).is_some() {
+            continue;
+        }
+        let from = writer.output.len();
         writer.copper_region(&format!("{path}/copper_regions/{id}"), region, false)?;
+        let locked = region.locked == Some(true);
+        marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
     }
     for (id, zone) in &board.zones {
         writer.check()?;
+        let from = writer.output.len();
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
+        // A KiCad zone has its lock among its own words.
+        let own = has_kicad_settings(zone) && !written_as_shapes(zone);
+        let locked = !own && zone.locked == Some(true);
+        marks.stamp(writer.output, from, ObjectKind::Zone, id, locked);
     }
     writer.unordered_zones()?;
     for (id, keepout) in &board.keepouts {
         writer.check()?;
+        let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
+        let locked = keepout.locked == Some(true);
+        marks.stamp(writer.output, from, ObjectKind::Keepout, id, locked);
     }
     Ok(writer.shapes)
 }
@@ -346,12 +362,13 @@ impl Writer<'_> {
         if net.is_empty() && copper.net != NetRef::Unconnected && !of_zone {
             self.dropped(&format!("{path}/net"), UNKNOWN);
         }
+        // The lock is added to the written shapes.
         self.metadata(
             path,
             &copper.name,
             &copper.attributes,
             &copper.source_ref,
-            copper.locked,
+            None,
         );
         Ok(())
     }
@@ -430,13 +447,7 @@ impl Writer<'_> {
                  does not give every fill setting and a new fill could break connections. You \
                  cannot fill or reshape it in KiCad",
             );
-            self.metadata(
-                path,
-                &zone.name,
-                &zone.attributes,
-                &zone.source_ref,
-                zone.locked,
-            );
+            self.metadata(path, &zone.name, &zone.attributes, &zone.source_ref, None);
             return self.fill_as_copper(path, zone, &BTreeMap::new());
         }
         let settings = self.zone_settings(path, zone);
@@ -507,13 +518,7 @@ impl Writer<'_> {
             attributes.retain(|key, value| !written_attribute(key, value));
             self.metadata(path, &None, &attributes, &zone.source_ref, None);
         } else {
-            self.metadata(
-                path,
-                &zone.name,
-                &zone.attributes,
-                &zone.source_ref,
-                zone.locked,
-            );
+            self.metadata(path, &zone.name, &zone.attributes, &zone.source_ref, None);
         }
         self.placed.push(Placed {
             path: path.to_string(),
@@ -581,6 +586,7 @@ impl Writer<'_> {
                 continue;
             }
             let copper = CopperRegion {
+                owner: None,
                 name: None,
                 attributes: BTreeMap::new(),
                 source_ref: None,
@@ -979,7 +985,7 @@ impl Writer<'_> {
             &keepout.name,
             &keepout.attributes,
             &keepout.source_ref,
-            keepout.locked,
+            None,
         );
         Ok(())
     }

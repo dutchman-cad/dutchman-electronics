@@ -21,8 +21,9 @@ board, rather than an archive of the source file. Existing notes keep their word
 We deliberately omit notes for UUIDs, timestamps, generator/version records,
 paper, general, and title records, descriptions, tags, sheet paths, and embedded
 font settings. Layers, setup, and variants create no blanket note when their
-modeled values are read. Footprint attributes `smd`, `board_only`, and
-`exclude_from_*` create no note; the DNP consequence is retained as fitted state.
+modeled values are read. The footprint attribute `smd` creates no note; DNP is retained as
+fitted state. The other marks, net ties, locks, and groups are kept by a conversion and counted
+in notes by any other read.
 Hidden properties keep their values for text resolution and are not drawn, as
 saved; this is not a design loss. No generic partial-record note is emitted.
 

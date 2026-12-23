@@ -614,6 +614,7 @@ impl Altium {
                 fabrication: Default::default(),
                 outline_width: None,
                 outline_segment_widths: Vec::new(),
+                marks: Default::default(),
                 ..Board::default()
             },
             notes,

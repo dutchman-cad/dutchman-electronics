@@ -18,6 +18,16 @@ const SAID: &[Said] = &[
     ),
     ("aliases", "loses its other names", NOT_COPPER),
     (
+        "allow_missing_courtyard",
+        "loses its mark that it may have no courtyard",
+        "The design check there may report it.",
+    ),
+    (
+        "allow_solder_mask_bridges",
+        "loses its mark that its mask openings may bridge",
+        "The design check there may report it.",
+    ),
+    (
         "anchor",
         "loses the point it is placed by",
         "Check its place there.",
@@ -25,6 +35,11 @@ const SAID: &[Said] = &[
     ("appearance", "loses its color", NOT_COPPER),
     ("attributes", "loses its extra data fields", NOT_COPPER),
     ("backdrill", "loses the back-drill of its hole", TELL_MAKER),
+    (
+        "board_only",
+        "loses its mark that it has no schematic symbol",
+        "Check the board against the schematic there.",
+    ),
     ("body_mode", "loses a setting of its 3D body", NOT_COPPER),
     (
         "bold",
@@ -71,6 +86,16 @@ const SAID: &[Said] = &[
         "engine_version",
         "loses the version of the program that filled it",
         NOT_COPPER,
+    ),
+    (
+        "exclude_from_bom",
+        "loses its mark that keeps it out of the bill of materials",
+        "Check your parts list.",
+    ),
+    (
+        "exclude_from_position_files",
+        "loses its mark that keeps it out of the position files",
+        "Check your position file.",
     ),
     (
         "fill",
@@ -175,6 +200,11 @@ const SAID: &[Said] = &[
     ("models", "loses a 3D model, or a detail of one", NOT_COPPER),
     ("name", "loses its name", NOT_COPPER),
     ("net", "has no net", "Set one there if it needs one."),
+    (
+        "net_tie_pad_groups",
+        "loses its net tie",
+        "The design check there may report a short.",
+    ),
     (
         "number",
         "has no number",

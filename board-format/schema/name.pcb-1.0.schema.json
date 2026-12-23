@@ -744,6 +744,20 @@
       "additionalProperties": false,
       "description": "A component occurrence.",
       "properties": {
+        "allow_missing_courtyard": {
+          "description": "Whether a design check accepts that the part has no courtyard. Absent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "allow_solder_mask_bridges": {
+          "description": "Whether a design check accepts mask openings of this part that bridge two nets.\nAbsent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "attributes": {
           "additionalProperties": {
             "type": "string"
@@ -752,12 +766,33 @@
           "description": "Free-form string attributes, ordered by key.",
           "type": "object"
         },
+        "board_only": {
+          "description": "Whether the part is on the board only, with no schematic symbol. Absent means\nunknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "body_mode": {
           "$ref": "#/$defs/BodyMode"
         },
         "designator": {
           "description": "The reference designator: a human label, never identity.",
           "type": "string"
+        },
+        "exclude_from_bom": {
+          "description": "Whether the part is left out of the bill of materials. Absent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "exclude_from_position_files": {
+          "description": "Whether the part is left out of the position (pick-and-place) files. Absent means\nunknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "fitted": {
           "description": "Whether the part is fitted. Absent means unknown.",
@@ -1096,6 +1131,17 @@
           "default": {
             "state": "unknown"
           }
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The component whose footprint the shape is part of, when it is one."
         },
         "regions": {
           "items": {
@@ -2089,6 +2135,16 @@
             "string",
             "null"
           ]
+        },
+        "net_tie_pad_groups": {
+          "description": "Net ties: each entry is the numbers of pads that the footprint joins on purpose,\nalthough their nets differ.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
         },
         "pads": {
           "additionalProperties": {

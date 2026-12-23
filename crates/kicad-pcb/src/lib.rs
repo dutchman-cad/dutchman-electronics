@@ -22,6 +22,7 @@ mod embedded_models;
 mod fonts;
 mod geom;
 mod kicad5;
+mod marks;
 mod outline;
 mod padshape;
 mod project;
