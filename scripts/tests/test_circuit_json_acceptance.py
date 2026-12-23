@@ -688,6 +688,21 @@ class TrackTests(unittest.TestCase):
                 less = elements[:len(elements) + i] + elements[len(elements) + i + 1:]
                 self.assertEqual(cells(board, less)['tracks']['result'], 'wrong', i)
 
+    def test_a_track_that_a_note_leaves_out_takes_no_edge_first(self):
+        board, elements = self.fixture()
+        at = len(board['board']['copper'])
+        for end in (4, 4.000001):
+            board['board']['copper'].append({'Track': {
+                'from': {'x': 4, 'y': 2}, 'to': {'x': end, 'y': 2},
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+        elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+            {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+            for x in (4, 4.000001)]})
+        for left_out in (at, at + 1):
+            found = cells(board, elements, f'/copper/{left_out}')['tracks']
+            self.assertEqual(found['result'], 'noted', found)
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
     def test_two_arcs_that_meet_keep_their_own_chords(self):
         # Quarter circles of 0.4 mm, both down from (4, 2). Their first chords are equally long
         # and end 0.0008 mm apart.

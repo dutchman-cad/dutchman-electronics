@@ -247,7 +247,9 @@ and 0.0001 mm for the chords we compare arcs with. Tracks shorter than 0.001 mm 
 because a longer track that starts at the same place could otherwise take their piece. Of pieces that are
 equally long, such as the chords of two arcs that meet, a track takes the nearest one.
 
-A missing track needs a note at its exact path. No note excuses another layer, width, or position. The
+A missing track needs a note at its exact path. No note excuses another layer, width, or position. Of
+tracks that the same pieces draw, such as two shorter than the tolerance at one place, one that a
+note says is left out takes a piece last. The
 check refuses a route point of an unknown kind, a width that is not fixed, a trimmed curve, and any
 other kind of curve.
 

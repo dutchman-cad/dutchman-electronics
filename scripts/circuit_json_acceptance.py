@@ -2179,7 +2179,9 @@ def compare_tracks(source, elements, notes):
     def same(edge, track):
         return near(edge[3], track['width']) and edge[4] == ([track['net']] if track['net'] else [])
 
-    found, left = match_edges(source, edges, same)
+    # Of lines that the same edges draw, one that a note says is left out takes an edge last.
+    found, left = match_edges(sorted(source, key=lambda t: notes.left_out(t['key'], '')),
+                              edges, same)
     for track, state in found:
         label = f'track on {track["layer"]} at {where(*track["points"][0])}'
         if state == 'whole':
