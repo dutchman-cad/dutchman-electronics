@@ -2217,6 +2217,13 @@ impl Trip {
                 self.label
             );
         }
+        // The notes of a layer name its first drawings and count the rest.
+        let mut unnamed: u64 = self
+            .notes
+            .iter()
+            .filter(|n| n.code == "target.feature_dropped" && n.message.contains("(solder mask,"))
+            .map(|n| n.omitted_examples)
+            .sum();
         for (i, opening) in self.source.mask_openings.iter().enumerate() {
             let path = format!("/boards/board/graphics/mask-opening-{i}");
             // Circuit JSON holds an opening only as copper of the same outline without mask.
@@ -2227,13 +2234,18 @@ impl Trip {
                         && same_contour(&b.contour, &opening.contour)
                 })
             };
+            if self.is_lost(&path)
+                || self.target == Target::Kicad && !self.back.mask_openings.is_empty()
+                || self.target == Target::Circuit && came_back()
+            {
+                continue;
+            }
             assert!(
-                self.is_lost(&path)
-                    || self.target == Target::Kicad && !self.back.mask_openings.is_empty()
-                    || self.target == Target::Circuit && came_back(),
+                self.target == Target::Circuit && unnamed > 0,
                 "{}: {path}",
                 self.label
             );
+            unnamed -= 1;
         }
         for (i, text) in self.source.texts.iter().enumerate() {
             let path = format!("/boards/board/texts/text-{i}");

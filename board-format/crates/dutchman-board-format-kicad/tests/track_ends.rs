@@ -47,7 +47,7 @@ fn an_end_within_a_micrometer_takes_the_place_of_the_other() {
     let noted: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| n.message.contains("join two tracks"))
+        .filter(|n| n.message.contains("joins two tracks"))
         .flat_map(|n| n.field_paths.iter().map(String::as_str))
         .collect();
     assert_eq!(noted, ["/boards/b/routes/b/path"]);

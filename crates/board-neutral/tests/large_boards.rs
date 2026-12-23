@@ -258,12 +258,12 @@ fn many_notes_refuse_when_the_report_is_too_long() {
 
 #[test]
 fn an_invalid_board_names_a_few_findings_and_counts_them_all() {
-    // Cutouts beside the board: the outline itself is not valid.
+    // Cutouts around the whole board: they leave no board, so none can be left out.
     let mut board = crowded(10);
-    board.outline.cutouts = (0..1000)
+    board.outline.cutouts = (1..=1000)
         .map(|i| {
-            let (x, y) = ((i % 100) as f64 * 2.0, (i / 100) as f64 * 2.0);
-            rectangle(400.0 + x, y, 1.0, 1.0)
+            let out = f64::from(i) * 0.1;
+            rectangle(-out, -out, 300.0 + 2.0 * out, 300.0 + 2.0 * out)
         })
         .collect();
     let refusal = convert_within(&board, &[], &Budget::default()).unwrap_err();
