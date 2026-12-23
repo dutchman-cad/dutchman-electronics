@@ -568,17 +568,22 @@ A margin that comes from a rule of the board is written like one of the pad's ow
 gets no note, because the opening is the same.
 
 **Mask openings that are drawn.** A board can also have openings in its solder mask that are drawn as
-areas and belong to no pad. No vendored element holds one, so each gets a note at the drawing. The
-elements there say only how the mask treats copper or a hole:
+areas and belong to no pad. One of them has a field: an opening with the outline of a copper area under
+it. When a filled area without a stroke, on the top or bottom solder mask, has the same outline and holes
+as a copper region or a saved zone fill on that side, curve for curve, and that area is written as one
+pour of the same shape, we write the pour with `covered_with_solder_mask` set to false, and the drawing
+needs no note. Anything else the drawing says, such as its owner, gets a note at that field.
+
+- Documented: `src/pcb/pcb_copper_pour.ts` line 16, `covered_with_solder_mask: z.boolean().optional().default(true),`.
+
+Every other drawn opening gets a note: an opening elsewhere, of another shape, over contours that we join,
+or with a stroke. No vendored element holds one. The elements there say only how the mask treats copper
+or a hole, so a copper area or a pad in place of the opening would add copper that the board does not
+have:
 
 - Documented: `src/pcb/pcb_smtpad.ts` lines 20 and 21, `is_covered_with_solder_mask: z.boolean().optional(),`
   and `soldermask_margin: z.number().optional(),`. `pcb_plated_hole.ts` and `pcb_hole.ts` have the same two.
 - Documented: `src/pcb/pcb_via.ts` line 36, `tented_on_top: z.boolean().optional(),`.
-- Documented: `src/pcb/pcb_copper_pour.ts` line 16, `covered_with_solder_mask: z.boolean().optional().default(true),`.
-  It opens the mask over a whole copper area, and an opening elsewhere, or of another shape, has no copper
-  area of its own.
-
-A copper area or a pad in place of the opening would add copper that the board does not have.
 
 ## What the board says beside its geometry
 
@@ -655,7 +660,8 @@ A `pcb_note_*` element holds the name of its mechanical layer in `name`; the def
 `name` means.
 
 Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
-for each layer and reason. It states the count and lists the first ten paths. Drawn solder mask and paste
+for each layer and reason, with drawings and texts apart. It names the layer, the count, and which of the
+two they are, and lists the first ten paths. Drawn solder mask and paste
 openings, and drawings on copper, outline, and unclassified layers, are counted the same way.
 
 Our own reader reads courtyard elements when a layer mapping asks for them, including an outline of two

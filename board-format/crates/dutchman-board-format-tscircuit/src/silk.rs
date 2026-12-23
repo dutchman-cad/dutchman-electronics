@@ -8,6 +8,7 @@ use super::{arc_points, extras, full_circle, loss, polygon, serialized, side, SA
 use dutchman_board_core::{Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// The most corners of one filled area that we cut into rectangles, with its arcs as chords.
 const MOST_CORNERS: usize = 10_000;
@@ -44,10 +45,15 @@ pub(super) fn graphics(
     notes: &mut Vec<Note>,
     (work, growth): (&mut WorkMeter, &mut Growth),
     counted: &mut Counted,
+    // The mask openings that a pour already says.
+    exposed: &BTreeSet<&str>,
 ) -> Result<(), Refusal> {
     let mut left = MOST_BOARD_PIECES;
     for (id, g) in &b.graphics {
         growth.check(out, notes)?;
+        if exposed.contains(id.as_str()) {
+            continue;
+        }
         let path = format!("{bp}/graphics/{id}");
         let Some(on) = b.layers.get(&g.layer) else {
             counted.add(&g.layer, drawings::NO_KIND, &path);

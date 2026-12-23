@@ -1192,6 +1192,18 @@ def written_drawings(elements):
     return edges, circles, texts
 
 
+def pour_contours(e):
+    """The contours of a written pour, and whether a ring turns against the definitions."""
+    if e['shape'] == 'polygon':
+        return [[xy(p) for p in e['points']]], False
+    if e['shape'] != 'brep':
+        raise ParseError(f'unknown pour shape {e["shape"]}')
+    rings = e['brep_shape']
+    contours = [bulged(rings['outer_ring']), *map(bulged, rings['inner_rings'])]
+    # The definitions ask for a clockwise outer ring and counterclockwise inner rings.
+    return contours, turn_of(contours[0]) > 0 or any(turn_of(c) < 0 for c in contours[1:])
+
+
 def written_board(elements):
     """The same lists as those of the source, from the elements of a Circuit JSON file."""
     by_type = {}
@@ -1246,16 +1258,7 @@ def written_board(elements):
 
     areas = []
     for e in by_id('pcb_copper_pour').values():
-        backward = False
-        if e['shape'] == 'polygon':
-            contours = [[xy(p) for p in e['points']]]
-        elif e['shape'] == 'brep':
-            rings = e['brep_shape']
-            contours = [bulged(rings['outer_ring']), *map(bulged, rings['inner_rings'])]
-            # The definitions ask for a clockwise outer ring and counterclockwise inner rings.
-            backward = turn_of(contours[0]) > 0 or any(turn_of(c) < 0 for c in contours[1:])
-        else:
-            raise ParseError(f'unknown pour shape {e["shape"]}')
+        contours, backward = pour_contours(e)
         areas.append({'layer': e['layer'], 'contours': contours, 'backward': backward,
                       **on({e['source_net_id']} if e.get('source_net_id') else set())})
     boards, cutouts = by_type.get('pcb_board', []), []
@@ -2276,6 +2279,30 @@ def mask_noted(item, path, paths):
     return not named.isdisjoint(paths)
 
 
+def bare_pours(board, elements, root):
+    """The drawn openings that a pour with no mask over it says, by path: a filled area without a
+    stroke, whose outline and holes are those of the pour, on the pour's side. Also the pours with
+    no mask over them that no opening asks for."""
+    bare = [(e['layer'], pour_contours(e)[0]) for e in elements
+            if e['type'] == 'pcb_copper_pour' and e.get('covered_with_solder_mask') is False]
+    said, asked = set(), set()
+    for key, g in board.get('graphics', {}).items():
+        layer = board['layers'][g['layer']]
+        form = g.get('geometry', {})
+        if (layer['kind'] != 'solder_mask' or form.get('type') != 'area'
+                or not g.get('filled') or g.get('stroke')):
+            continue
+        source = [curve_points(form['region']['outer']),
+                  *map(curve_points, form['region'].get('holes', []))]
+        for i, (side, contours) in enumerate(bare):
+            if side != layer['side'] or len(contours) != len(source):
+                continue
+            if all(any(same_shape([a], [b]) for b in contours) for a in source):
+                said.add(f'{root}/graphics/{key}')
+                asked.add(i)
+    return said, [pour for i, pour in enumerate(bare) if i not in asked]
+
+
 def compare_mask(document, elements, notes):
     """The solder mask opening over each pad and via, on each face of which the source says
     something."""
@@ -2338,11 +2365,17 @@ def compare_mask(document, elements, notes):
         used.update(id(p) for p in choices[best])
         if differences[best] is not None:
             cell.differ(noted, f'{label}: {differences[best]}')
+    opened_by_pour, extra = bare_pours(board, elements, f'/boards/{board_id}')
+    cell.wrong += [f'bare pour on {side} at {where(*center(contours))} has no opening'
+                   for side, contours in extra]
     for (layer, kind), paths in drawn.items():
+        cell.compared += len(paths)
+        paths = [path for path in paths if path not in opened_by_pour]
+        if not paths:
+            continue
         said = sum(path in notes.document for path in paths)
         said += sum(count - len(listed) for count, listed in notes.counted_document
                     if not set(paths).isdisjoint(listed))
-        cell.compared += len(paths)
         text = f'{len(paths)} opening(s) of {kind} on {layer}'
         if said == len(paths):
             cell.noted.append(f'{text}: no element opens the mask')

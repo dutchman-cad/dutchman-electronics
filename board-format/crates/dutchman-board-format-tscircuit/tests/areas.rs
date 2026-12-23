@@ -487,3 +487,62 @@ fn copper_on_an_inner_layer_outside_the_stack_is_counted() {
         about[0].message
     );
 }
+
+#[test]
+fn a_mask_opening_with_the_outline_of_a_pour_leaves_the_pour_uncovered() {
+    let (elements, notes) = written(|board| {
+        board["layers"]["mt"] = json!({"kind":"solder_mask","side":"top"});
+        board["layers"]["mb"] = json!({"kind":"solder_mask","side":"bottom"});
+        let of = |id: &str| board["copper_regions"][id]["regions"][0].clone();
+        let (rounded, disk, pie) = (of("rounded"), of("disk"), of("pie"));
+        let filled = json!({"outer":rectangle(-24.0, -11.0, -16.0, -7.0, false)});
+        let short = json!({"outer":rectangle(-24.0, -11.0, -16.0, -7.5, false)});
+        let opening = |layer: &str, region: &Value| json!({"layer":layer,"filled":true,"geometry":{"type":"area","region":region}});
+        let mut owned = opening("mb", &pie);
+        owned["owner"] = json!({"kind":"component","id":"c"});
+        board["graphics"] = json!({
+            // The top pour with its arcs and its hole, a current fill, and a part's opening.
+            "same": opening("mt", &rounded),
+            "fill": opening("mb", &filled),
+            "owned": owned,
+            // An inner pour, the pour of the other side, and an edge 0.5 mm short.
+            "inner": opening("mt", &disk),
+            "other": opening("mb", &rounded),
+            "short": opening("mb", &short),
+        });
+    });
+    let bare = elements
+        .iter()
+        .filter(|e| e["covered_with_solder_mask"] == false)
+        .count();
+    assert_eq!(bare, 3);
+    // 10 by 6 from (-25, 0): its arcs and its hole make it a boundary representation.
+    let rounded = pour(&elements, "copper_regions/rounded/0").unwrap();
+    assert_eq!(rounded["covered_with_solder_mask"], false);
+    assert_eq!(rounded["layer"], "top");
+    assert_eq!(rounded["shape"], "brep");
+    let pie = pour(&elements, "copper_regions/pie/0").unwrap();
+    assert_eq!(pie["covered_with_solder_mask"], false);
+    // 8 by 4 from (-24, -11).
+    let fill = pour(&elements, "zones/filled/fill/regions/bottom/0").unwrap();
+    assert_eq!(fill["covered_with_solder_mask"], false);
+    near(&fill["points"][0]["x"], -24.0);
+    near(&fill["points"][0]["y"], -11.0);
+    near(&fill["points"][2]["x"], -16.0);
+    near(&fill["points"][2]["y"], -7.0);
+    let disk = pour(&elements, "copper_regions/disk/0").unwrap();
+    assert!(disk.get("covered_with_solder_mask").is_none());
+    for id in ["same", "fill"] {
+        let path = format!("graphics/{id}");
+        assert!(
+            !notes
+                .iter()
+                .any(|n| n.field_paths.iter().any(|p| p.contains(&path))),
+            "{id}"
+        );
+    }
+    assert!(lost(&notes, "graphics/owned/owner"));
+    for id in ["inner", "other", "short"] {
+        assert!(lost(&notes, &format!("graphics/{id}")), "{id}");
+    }
+}

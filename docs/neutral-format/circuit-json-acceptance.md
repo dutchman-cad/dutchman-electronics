@@ -110,7 +110,11 @@ comes from. A margin for each side of a rectangle (`soldermask_margin_left` and 
 check; our writer writes none.
 
 A drawing or a text on a mask layer is an opening too, and Circuit JSON has no element that means one.
-The notes must name or count each one, by layer and kind.
+The notes must name or count each one, by layer and kind. The one exception is a filled area without a
+stroke that has the outline and holes of a written pour on the same side, when that pour says
+`covered_with_solder_mask: false` (`pcb/pcb_copper_pour.ts` line 16,
+`covered_with_solder_mask: z.boolean().optional().default(true),`): it needs no note. Such a pour with no
+drawn opening of its shape is wrong.
 
 | Fields | Vendored evidence |
 |---|---|

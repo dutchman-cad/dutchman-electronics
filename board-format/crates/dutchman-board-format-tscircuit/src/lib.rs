@@ -1302,7 +1302,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         }
         areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
         let limits = (&mut work, &mut growth);
-        areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
+        let exposed = areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
         tally.notes(b, bid, &mut notes);
         growth.report(&notes)?;
         let parts = Parts::written(b, bid, &out);
@@ -1314,6 +1314,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             &mut notes,
             (&mut work, &mut growth),
             &mut counted,
+            &exposed,
         )?;
         growth.check(&out, &notes)?;
         let limits = (&mut work, &mut growth);
