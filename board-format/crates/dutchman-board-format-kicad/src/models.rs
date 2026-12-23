@@ -353,13 +353,22 @@ fn stands(model: &ModelInstance) -> Option<Stands> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::unreachable)]
     use super::*;
     use dutchman_board_core::{Budget, NoteMeter};
     use serde_json::json;
 
+    /// A document whose one resource has this data.
+    fn document(base64: &str) -> serde_json::Result<Document> {
+        let mut document = Document::new("p");
+        let resource = serde_json::from_value(json!({"media_type": "model/step",
+            "byte_length": 5, "sha256": "00",
+            "data": {"storage": "embedded", "base64": base64}}))?;
+        document.resources.insert("m".into(), resource);
+        Ok(document)
+    }
+
     #[test]
-    fn a_file_that_is_refused_is_decoded_once() {
+    fn a_file_that_is_refused_is_decoded_once() -> serde_json::Result<()> {
         let budget = Budget::default();
         let growth = Growth {
             budget: &budget,
@@ -367,22 +376,14 @@ mod tests {
             sizes: crate::sizes::Sizes::default(),
             held: Vec::new(),
         };
-        let mut document = Document::new("p");
-        // `solid` in base64, which is no STEP file.
-        let resource = serde_json::from_value(json!({"media_type": "model/step",
-            "byte_length": 5, "sha256": "00", "data": {"storage": "embedded", "base64": "c29saWQ="}}))
-        .unwrap();
-        document.resources.insert("m".into(), resource);
         let id: Id = "m".into();
         let mut models = Models::new(true);
-        let first = models.file(&document, &id, &growth, 0).unwrap();
-        assert_eq!(first, Err("Only a STEP model is written".to_string()));
-        // A STEP file in its place is not looked at: the answer is remembered.
-        let ResourceData::Embedded { base64 } = &mut document.resources.get_mut("m").unwrap().data
-        else {
-            unreachable!()
-        };
-        *base64 = "SVNPLTEwMzAzLTIxOw==".into();
-        assert_eq!(models.file(&document, &id, &growth, 0).unwrap(), first);
+        // `solid` in base64, which is no STEP file, and then one: the answer is remembered.
+        for base64 in ["c29saWQ=", "SVNPLTEwMzAzLTIxOw=="] {
+            let answer = models.file(&document(base64)?, &id, &growth, 0);
+            let wanted = Err("Only a STEP model is written".to_string());
+            assert!(matches!(answer, Ok(found) if found == wanted), "{base64}");
+        }
+        Ok(())
     }
 }

@@ -876,26 +876,26 @@ pub(super) fn no_stack(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn the_shapes_of_a_footprint_are_not_turned_into_values() {
+    fn the_shapes_of_a_footprint_are_not_turned_into_values() -> serde_json::Result<()> {
         let points: Vec<Value> = (0..1000).map(|i| json!({"x": i, "y": i * i})).collect();
-        let footprint: Footprint = serde_json::from_value(json!({"pads": {"p": {
+        let pad = json!({
             "position": {"x": 0, "y": 0},
             "padstack": {"layers": {"top": {"state": "shape",
-                "shape": {"type": "polygon", "points": points}}}}}}}))
-        .unwrap();
-        let pad = footprint.pads.values().next().unwrap();
+                "shape": {"type": "polygon", "points": points}}}}});
+        let footprint: Footprint = serde_json::from_value(json!({"pads": {"p": pad.clone()}}))?;
+        let pad: Pad = serde_json::from_value(pad)?;
         for value in [
-            footprint_value(&footprint),
-            pad_value(pad.clone()),
-            padstack_value(&pad.padstack),
+            footprint_value(&footprint)?,
+            padstack_value(&pad.padstack)?,
+            pad_value(pad)?,
         ] {
-            let text = value.unwrap().to_string();
+            let text = value.to_string();
             assert!(text.len() < 300, "{text}");
         }
+        Ok(())
     }
 }
