@@ -2137,12 +2137,6 @@ impl Reader {
         let net = self.stated_net(n, false);
         let rings = self.rings_of(n, layers, size);
         if !rings.is_empty() {
-            if self.step {
-                self.tally.add(
-                    Severity::Dropped,
-                    "via(s) with ring sizes of their own on some layers: those sizes are omitted, and each is drawn at its top size",
-                );
-            }
             self.via_rings.insert(self.copper.len(), rings);
         }
         self.copper.push(CopperItem::Via {

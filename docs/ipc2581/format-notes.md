@@ -85,6 +85,9 @@ when mapped to the neutral counterclockwise track arc.
 F3 and F4 (`k10-via-tenting-spans.xml`) repeat via pads on copper layers,
 while one drill-layer Hole supplies the drill. Set geometry names the padstack;
 Layer Span names its endpoints. We join by padstack and exact exported center.
+A via's size is that of its round pad on the topmost layer of its span that has
+one, and each other layer whose pad has another size keeps that size. A layer of
+the span without a pad is not listed, so it has the via's size.
 F7 (`k10-one-thru-hole-pads.xml`) distinguishes PLATED and NONPLATED holes.
 Its standard dictionary has Circle and Oval sizes; F5/F6/F11 standard
 RectCenter entries give the rectangular pad sizes. LayerFeature pads carry

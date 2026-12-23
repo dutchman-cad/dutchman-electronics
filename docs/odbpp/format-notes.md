@@ -311,8 +311,9 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   at those centers. The 2.0 mm non-plated hit at (130,-115) has no pad on any signal layer; it
   is a round pad of its own size on the first copper layer. A via hit takes its ring from the
   round `.pad_usage` 1 pad at the same position (`r800.0` in `k10-one-track-arc-via`, at
-  (140,-120), on `f.cu` and `b.cu`), from the topmost layer the drill reaches that has one. Rings
-  of other sizes on its other layers are counted in a note. Tenting remains unknown. Unsupported drill feature records,
+  (140,-120), on `f.cu` and `b.cu`), from the topmost layer the drill reaches that has one. A
+  layer with a pad of another size keeps that size, the widest where it has several. A layer
+  without a pad is not listed, so it has the via's size. Tenting remains unknown. Unsupported drill feature records,
   via pads with no hit and hits with no pad receive counted notes.
 
 ## Parts (step 5)

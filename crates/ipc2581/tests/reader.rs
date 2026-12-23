@@ -1655,10 +1655,19 @@ fn what_a_via_or_a_shared_line_loses_is_counted() {
         "<EntryStandard id=\"WIDE\"><Circle diameter=\"1.20\"/></EntryStandard></DictionaryStandard>",
         1,
     );
-    for (xml, noted) in [(base, false), (wide.as_str(), true)] {
+    for (xml, wider) in [(base, false), (wide.as_str(), true)] {
         let out = Ipc2581.read(xml.as_bytes()).unwrap();
         assert_eq!(rings(&out), [0.8]);
-        assert_eq!(says(&out, "1 ring sizes of vias that differ"), noted);
+        assert!(!says(&out, "via(s) with a pad of another size"));
+        let by_layer: Vec<(&str, f64)> = out
+            .board
+            .via_rings
+            .values()
+            .flatten()
+            .map(|(layer, size)| (out.board.layers[*layer].name.as_str(), *size))
+            .collect();
+        let expected: &[(&str, f64)] = if wider { &[("B.Cu", 1.2)] } else { &[] };
+        assert_eq!(by_layer, expected);
     }
 
     // The top track takes its width and its end from the dictionary of lines.
