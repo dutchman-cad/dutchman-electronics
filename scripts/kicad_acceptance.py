@@ -4776,7 +4776,7 @@ def check_board(kicad, name, source, work):
             cell = compare()
         except KiCadError as error:
             cell = Cell()
-            cell.wrong.append(f'KiCad could not export it: {error}')
+            cell.wrong.append(f'{NO_EXPORT}: {error}')
         cells[column] = cell.result()
     return row
 
@@ -4811,10 +4811,42 @@ def markdown(report):
     return '\n'.join(lines) + '\n'
 
 
-def exit_code(rows):
+# The columns that must not be wrong on our own test boards.
+JOINED = ('nets', 'pads', 'connections', 'shorts')
+KNOWN = Path(__file__).with_name('kicad-known.json')
+NO_EXPORT = 'KiCad could not export it'
+
+
+def failures(rows, known):
+    """The wrong results that fail the check, and the listed differences that did not happen.
+    `known` lists the expected ones: the board, the column, the difference as the check prints
+    it, and why it is expected. An export that failed is never expected."""
+    listed = {(entry['board'], entry['column'], entry['difference']): False for entry in known}
+    new = []
+    for row in rows:
+        for column, cell in row['cells'].items():
+            for text in cell.get('wrong', []):
+                if column != 'loads' and text.startswith(NO_EXPORT):
+                    new.append(f'{row["board"]}: {column}: {text}')
+                elif column in JOINED:
+                    key = row['board'], column, text
+                    if key in listed:
+                        listed[key] = True
+                    else:
+                        new.append(f'{row["board"]}: {column}: {text}')
+    gone = [f'{board}: {column}: no longer happens: {text}'
+            for (board, column, text), seen in listed.items() if not seen]
+    return new + gone
+
+
+def exit_code(rows, known=None):
+    """2 when the check broke, else 1 when KiCad cannot load a board or, unless `known` is None,
+    for what `failures` finds."""
     if not rows or any('error' in row for row in rows):
         return 2
-    return int(any(row['cells']['loads']['result'] != 'right' for row in rows))
+    if any(row['cells']['loads']['result'] != 'right' for row in rows):
+        return 1
+    return int(known is not None and bool(failures(rows, known)))
 
 
 def main():
@@ -4824,7 +4856,13 @@ def main():
     parser.add_argument('--kicad-cli', default='kicad-cli')
     parser.add_argument('--kicad-python', default=sys.executable)
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
+    parser.add_argument('--known', type=Path, default=KNOWN,
+                        help='the expected differences of our test boards')
+    parser.add_argument('--measure', action='store_true',
+                        help='for boards that are only measured: fail only when KiCad cannot '
+                             'load one or the check breaks')
     args = parser.parse_args()
+    known = None if args.measure else json.loads(args.known.read_text(encoding='utf-8'))
     names = sorted(path.name.removesuffix('.kicad_pcb')
                    for path in args.converted.glob('*.kicad_pcb'))
     if not names:
@@ -4862,7 +4900,10 @@ def main():
         elif row['cells']['loads']['result'] != 'right':
             print(f'{row["board"]}: KiCad could not load the file: '
                   f'{row["cells"]["loads"]["text"]}', file=sys.stderr)
-    return exit_code(rows)
+    if known is not None:
+        for line in failures([row for row in rows if 'error' not in row], known):
+            print(line, file=sys.stderr)
+    return exit_code(rows, known)
 
 
 if __name__ == '__main__':

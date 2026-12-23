@@ -8,7 +8,8 @@ We run the published KiCad 10.0.9 container as a program; we never read KiCad's 
 ## Run it
 
 The `test` job of `.github/workflows/ci.yml` runs the check, so a pull request that writes a
-board KiCad cannot open cannot merge. It runs on `main` and on every pull request that touches
+board KiCad cannot open, or one of our test boards with wrong nets, pads, connections, or shorts,
+cannot merge. It runs on `main` and on every pull request that touches
 the board format, the adapter, the board model, the Altium reader, or the check. It converts
 every Altium test board, shows the table in the job summary, and keeps the table, the JSON, and
 the converted boards as the `written-boards` artifact. By hand, with Podman:
@@ -91,8 +92,16 @@ A pad on no net is written without a net, and the cell is `right` when
 KiCad agrees. A pad whose net is unknown in the source is written the same way. That is not the
 same statement, so the cell is `noted`, not `right`.
 
-The check fails only when KiCad cannot load a board (exit code 1) or when the check itself breaks
-(exit code 2), for example on a line it does not know. Wrong cells are results.
+For our test boards the check fails (exit code 1) when KiCad cannot load a board or cannot export
+what a column needs, and when a `nets`, `pads`, `connections`, or `shorts` cell is `wrong`. A
+`wrong` cell of another column is a result: the table shows it. An expected difference of those
+four columns stands in `scripts/kicad-known.json`: a list of objects with `board`, `column`,
+`difference` as the JSON has it, and `reason`. One that no longer happens fails the check too, so
+the list stays true. Exit code 2 means that the check itself broke, for example on a line it does
+not know.
+
+For real boards, which are only measured, add `--measure`: the check then fails only when KiCad
+cannot load a board or when the check breaks.
 
 ## Connections
 

@@ -2131,7 +2131,7 @@ X30.0Y20.0G85X30.0Y22.0
 M30
 '''
 
-    def run_script(self, names, netlist=NETLIST):
+    def run_script(self, names, netlist=NETLIST, options=()):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             program = folder / 'kicad-cli'
@@ -2155,7 +2155,7 @@ M30
                     json.dumps({'document': [], 'kicad': [], 'circuit_json': []}))
             out = folder / 'out'
             argv = [str(SCRIPT), str(boards), str(out), '--kicad-cli', str(program),
-                    '--kicad-python', str(python)]
+                    '--kicad-python', str(python), *options]
             with mock.patch.object(sys, 'argv', argv), \
                     contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -2180,10 +2180,27 @@ M30
         self.assertIn(r'wrong: Failed to load board: a \| reason (exit code 3)', table)
         self.assertIn('wrong: not measured, KiCad could not load the file', table)
 
-    def test_a_wrong_cell_is_a_result(self):
-        code, _, table = self.run_script(['good'], self.NETLIST.replace('317GND', '317SIG'))
-        self.assertEqual(code, 0)
+    def test_a_wrong_net_fails_unless_the_board_is_only_measured(self):
+        netlist = self.NETLIST.replace('317GND', '317SIG')
+        code, report, table = self.run_script(['good'], netlist)
+        self.assertEqual(code, 1)
         self.assertIn('net SIG, expected GND', table)
+        self.assertEqual(self.run_script(['good'], netlist, ['--measure'])[0], 0)
+        # A listed difference is expected, and one that no longer happens fails too.
+        known = [{'board': 'good', 'column': 'nets', 'difference': text, 'reason': 'a test'}
+                 for text in report['boards'][0]['cells']['nets']['wrong']]
+        rows = report['boards']
+        self.assertEqual(check.exit_code(rows, known), 0)
+        stale = [*known, {**known[0], 'board': 'another'}]
+        self.assertEqual(check.exit_code(rows, stale), 1)
+        self.assertIn('no longer happens', check.failures(rows, stale)[0])
+        self.assertEqual(check.exit_code(rows, []), 1)
+
+    def test_an_export_that_fails_is_never_expected(self):
+        cell = {'result': 'wrong', 'wrong': [f'{check.NO_EXPORT}: no plots']}
+        rows = [{'board': 'a', 'cells': {'loads': {'result': 'right'}, 'mask': cell}}]
+        self.assertEqual(check.exit_code(rows, []), 1)
+        self.assertEqual(check.exit_code(rows), 0)
 
     def test_output_we_cannot_read_breaks_the_check(self):
         code, report, table = self.run_script(['good'], 'something else\n')
