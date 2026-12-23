@@ -58,9 +58,11 @@ seen, groups = set(), collections.Counter()
 for item in items:
     net = item.GetNetname()
     if net and item.m_Uuid.AsString() not in seen:
-        seen.add(item.m_Uuid.AsString())
-        seen.update(other.m_Uuid.AsString() for other in data.GetConnectedItems(item))
-        groups[net] += 1
+        joined = [item, *data.GetConnectedItems(item)]
+        seen.update(other.m_Uuid.AsString() for other in joined)
+        # KiCad asks for no connection to zone copper that touches nothing but zones.
+        if not all(isinstance(other, pcbnew.ZONE) for other in joined):
+            groups[net] += 1
 print('OPEN', json.dumps({'total': data.GetUnconnectedCount(False),
                           'nets': {net: count - 1 for net, count in groups.items()}}))
 '''
@@ -535,9 +537,44 @@ def removed_ring(copper, at, hole, reach):
     return joined or covered, ring_only and not joined
 
 
+def under_plane(copper, hole, outlines):
+    """Whether a ring around a hole of radius `hole` lies wholly inside filled copper of its net,
+    so that it adds no copper there. `outlines` are those of the ring."""
+    def covers(ring):
+        left, bottom, right, top = ring.bounds()
+        at = (left + right) / 2, (bottom + top) / 2
+        # The farthest point of the ring from its middle.
+        reach = max(math.dist(at, a) for a, _ in ring.chords)
+        probe = at[0] + (hole + reach) / 2, at[1]
+        near_by = reach - HOLE_TOUCH
+
+        def clear(a, b):
+            # An edge of the copper may run through the drill, which takes that copper away.
+            if (min(a[0], b[0]) - at[0] >= near_by or at[0] - max(a[0], b[0]) >= near_by
+                    or min(a[1], b[1]) - at[1] >= near_by or at[1] - max(a[1], b[1]) >= near_by):
+                return True
+            return (segment_distance(at, a, b) >= near_by
+                    or max(math.dist(at, a), math.dist(at, b)) <= hole + HOLE_TOUCH)
+
+        for kind, outline, _ in copper:
+            if kind == 'track' or not inside(outline, probe):
+                continue
+            crossing = [chord for chord in outline.chords if not clear(*chord)]
+            if crossing:
+                # The two sides of a bridge to a hole cover no edge of the copper.
+                sides = set(outline.chords)
+                crossing = [(a, b) for a, b in crossing if (b, a) not in sides]
+            if not crossing:
+                return True
+        return False
+
+    return bool(outlines) and all(covers(ring) for ring in outlines)
+
+
 def file_vias(board):
-    """Every via: place, type, first and last layer, its ring on each layer that has one, and the
-    layers where copper of its net touches only a ring that KiCad removes."""
+    """Every via: place, type, first and last layer, its ring on each layer that has one, the
+    layers where that ring lies inside plane copper of its net, and the layers where copper of its
+    net touches only a ring that KiCad removes."""
     stack, found = copper_layers(board), []
     copper = joining_copper(board)
     for via in children(board, 'via'):
@@ -567,9 +604,12 @@ def file_vias(board):
         for width in set(drawn.values()):
             discs[width] = Outline()
             discs[width].disc(at, width / 2)
+        net = value(via, 'net', '')
+        covered = {layer for layer, width in drawn.items()
+                   if under_plane(copper.get((layer, net), []), hole / 2, [discs[width]])}
         found.append({'at': at, 'type': words[0] if words else 'through', 'layers': (first, last),
                       'copper': {layer: [discs[width]] for layer, width in drawn.items()},
-                      'unjoined': unjoined})
+                      'covered': covered, 'unjoined': unjoined})
     return found
 
 
@@ -817,8 +857,13 @@ def file_pad(pad, stack, on_board, joining=None):
             if id(node) not in drawn:
                 drawn[id(node)] = pad_outlines(word, node, place)
             copper[layer] = drawn[id(node)]
+    covered = set()
+    if hole and joining:
+        covered = {layer for layer, outlines in copper.items()
+                   if under_plane(joining.get((layer, value(pad, 'net', '')), []),
+                                  min(hole) / 2, outlines)}
     return {'number': number, 'at': at, 'copper': copper, 'open': layers - set(stack),
-            'unjoined': unjoined,
+            'covered': covered, 'unjoined': unjoined,
             # An unplated pad as large as its hole is how KiCad says a hole without copper.
             'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
             'paste_margin': float(value(pad, 'solder_paste_margin', 0))}
@@ -1603,6 +1648,14 @@ def unjoined_layers(wanted, read):
                   if wanted.get(layer, {}).get('state') == 'shape')
 
 
+def without_plane_rings(wanted, read):
+    """The copper of a via or pad in the file, less the rings where the document has none and that
+    lie inside plane copper of the same net. Such a ring adds no copper."""
+    return {layer: outlines for layer, outlines in read['copper'].items()
+            if not (layer in read.get('covered', ())
+                    and wanted.get(layer, {}).get('state') == 'none')}
+
+
 def compare_vias(expected, actual, losses):
     cell = Cell(len(expected))
     pairs, missing, extra = pair(expected, actual, lambda v: v['at'], TOLERANCE,
@@ -1616,7 +1669,8 @@ def compare_vias(expected, actual, losses):
             cell.differ(losses, f'{via["path"]}/span',
                         f'{via["label"]}: from {to(read["layers"])}, expected '
                         + (to(via['layers']) if via['layers'] else 'an unknown span'))
-        for field, text in copper_differences(via['copper'], read['copper']):
+        drawn = without_plane_rings(via['copper'], read)
+        for field, text in copper_differences(via['copper'], drawn):
             cell.differ(losses, f'{via["path"]}/padstack/{field}', f'{via["label"]}: {text}')
         for layer in unjoined_layers(via['copper'], read):
             cell.wrong.append(f'{via["label"]}: not joined to copper on {layer}')
@@ -1680,9 +1734,10 @@ def compare_pads(expected, actual, losses):
 
     def score(pad, read):
         layers = {name for name, said in pad['copper'].items() if said['outlines']}
+        drawn = without_plane_rings(pad['copper'], read)
         return ((pad['ref'] == read['ref']) * 4 + ((pad['number'] or '') == read['number']) * 2
-                + (layers == set(read['copper'])) * 8
-                + (not copper_differences(pad['copper'], read['copper'])))
+                + (layers == set(drawn)) * 8
+                + (not copper_differences(pad['copper'], drawn)))
 
     pairs, missing, extra = pair(expected, actual, lambda p: p['spot'], TOLERANCE, score)
     for pad, read in pairs:
@@ -1699,7 +1754,8 @@ def compare_pads(expected, actual, losses):
         if not all(near(a, b) for a, b in zip(pad['at'], read['at'])):
             cell.differ(losses, f'{path}/position', f'{label}: its center is at '
                                                     f'{where(*read["at"])}')
-        for field, text in copper_differences(pad['copper'], read['copper']):
+        drawn = without_plane_rings(pad['copper'], read)
+        for field, text in copper_differences(pad['copper'], drawn):
             cell.differ(losses, f'{path}/padstack/{field}', f'{label}: {text}')
         for layer in unjoined_layers(pad['copper'], read):
             cell.wrong.append(f'{label}: not joined to copper on {layer}')
@@ -2312,6 +2368,8 @@ class Shape:
     the area that closed chords enclose."""
 
     CELL = 1.0
+    # Copper of a zone fill.
+    zone_fill = False
 
     def __init__(self, chords, radius=0.0, filled=False):
         self.chords, self.radius, self.filled = chords, radius, filled
@@ -2503,17 +2561,20 @@ def source_nodes(board_id, board):
         barrels = [hole_shapes(board, drill, place) for drill in via.get('drills', [])]
         for node in holed_nodes(rings, barrels):
             add(via.get('net'), node)
-    for _, layer_id, net, _, _, pieces in saved_copper(board_id, board):
+    for name, layer_id, net, _, _, pieces in saved_copper(board_id, board):
         layer = copper_name(board, layer_id)
         for piece in pieces:
             outline = neutral_outline(piece)
             if outline is not None and outline.chords and layer is not None:
-                add(net, [(layer, Shape(outline.chords, filled=True))])
+                shape = Shape(outline.chords, filled=True)
+                shape.zone_fill = name.startswith('fill of ')
+                add(net, [(layer, shape)])
     return found
 
 
 def open_count(nodes):
-    """How many connections a net still needs: its groups of touching copper, less one."""
+    """How many connections a net still needs: its groups of touching copper, less one. As in
+    KiCad, a group of zone fill alone needs none."""
     parent = list(range(len(nodes)))
 
     def root(i):
@@ -2526,7 +2587,6 @@ def open_count(nodes):
     for i, node in enumerate(nodes):
         for layer, shape in node:
             layers.setdefault(layer, []).append((i, shape))
-    groups = len(nodes)
     for shapes in layers.values():
         shapes.sort(key=lambda item: item[1].box[0])
         active = []
@@ -2539,9 +2599,10 @@ def open_count(nodes):
                     continue
                 if touching(shape, other):
                     parent[root(i)] = root(j)
-                    groups -= 1
             active.append((i, shape))
-    return max(groups - 1, 0)
+    groups = {root(i) for i, node in enumerate(nodes)
+              if not all(shape.zone_fill for _, shape in node)}
+    return max(len(groups) - 1, 0)
 
 
 def source_connections(board_id, board):

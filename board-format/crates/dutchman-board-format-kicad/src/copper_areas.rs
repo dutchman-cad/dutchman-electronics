@@ -1173,6 +1173,19 @@ pub(super) fn ring(
     }))
 }
 
+/// The corners of a contour, with its arcs as chords. `None` when it has a curve other than a
+/// line or a circular arc.
+pub(super) fn chords(
+    path: &[CurveUse],
+    meter: &mut WorkMeter,
+) -> Result<Option<Vec<Point>>, Refusal> {
+    let Some(mut corners) = contour(path, meter)? else {
+        return Ok(None);
+    };
+    flatten(&mut corners, MAX_SAGITTA, meter)?;
+    Ok(Some(corners.iter().map(|c| c.at).collect()))
+}
+
 /// Millimeters: a corner of a saved fill this close to the outline of a piece belongs to it.
 const ON_OUTLINE: f64 = 0.001;
 

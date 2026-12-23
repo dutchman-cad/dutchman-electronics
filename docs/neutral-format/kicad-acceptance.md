@@ -91,6 +91,10 @@ We do not read this from the report of `pcb drc`, which stops at 499 open connec
 must be the count that KiCad's connectivity gives itself. We count the file as written, and the copy
 that KiCad saved after it filled its zones again.
 
+A group of zone fill alone, with no pad, via, track, or copper region, needs no connection: KiCad
+asks for none, in the source count and in ours of KiCad. It does ask for one to a filled shape that
+touches nothing. We measured both with KiCad 10.0.9 on boards written by hand.
+
 A net with more or fewer open connections than in the source is `wrong`, and no loss note explains
 that. A net that is open in the source stays open. KiCad is stricter than 0.001 mm: it joins copper
 only where the pieces [meet or overlap](kicad-writer.md#copper-that-kicad-joins).
@@ -108,6 +112,11 @@ KiCad saves a filled board without the names of the rings it kept, so for a remo
 its rule, which we [measured](kicad-writer.md#rings-on-some-layers-only): the ring is there where a
 track or zone of the net reaches the hole, and its copper is there where a filled shape covers the
 whole ring.
+
+Where the document has no ring on a layer, a ring in the file is no difference when it lies wholly
+inside filled copper of its net on that layer, such as an internal plane: it adds no copper there.
+What the drill removes does not count, and neither do the two sides of a bridge to a hole. The ring
+is `wrong` where the copper is cleared around the hole, ends under the ring, or is of another net.
 
 Where the document has a ring, KiCad's copy has none, and copper of the net touches only that ring,
 the via or plated pad is `wrong` with `not joined to copper on` and the layer. No loss note

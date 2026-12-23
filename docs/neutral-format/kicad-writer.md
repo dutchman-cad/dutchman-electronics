@@ -136,6 +136,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `via`, `blind`, `micro`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `buried` | The CC0 board `k10-buried-via` |
 | `remove_unused_layers`, `keep_end_layers`, and `zone_layer_connections` | The CC0 board `k10-unused-layers` |
+| `zone_connect 0` on a pad | [Measured below](#pads-that-a-zone-fill-stays-away-from) |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `unlocked` | The openly licensed board `savitar-v2` in `crates/kicad-pcb/tests/open-hardware`, on fields and footprint texts |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
@@ -456,6 +457,20 @@ no note.
 A standalone hole is never a cut-out of the board. KiCad drills only pads and vias, so the hole
 gets a footprint. Its name `neutral:board_drill` is ours, its reference stays empty, and a
 `target.intent_flattened` note calls both synthetic.
+
+### Pads that a zone fill stays away from
+
+A source can keep a pour away from a pad by a rule that the document does not hold, as the pad `N`
+of our Altium board `plane-polygon-connect` has. The saved fill shows it, but KiCad fills the zone
+again and joins the pad. We write `(zone_connect 0)` on a pad when all of this holds: it lies
+inside the boundary of a zone of its net that has a current fill, no saved fill or copper region of
+that net comes within the pad's reach on any layer, and no track or via of that net does. A
+`target.intent_flattened` note at `zone_connection` of the pad says so. When we cannot tell, such as
+for a polygon or custom shape, we write nothing.
+
+On the written `plane-polygon-connect`, KiCad 10.0.9 counted one open connection in GND both as
+written and after filling the zones again, as in the source. Without the token it counted none
+after filling them again.
 
 ### Rings on some layers only
 

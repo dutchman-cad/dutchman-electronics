@@ -225,3 +225,20 @@ fn a_board_without_planes_keeps_every_ring() {
         assert!(!text.contains("unused_layers"), "{name}");
     }
 }
+
+/// `plane-polygon-connect` pours GND around pads R, D, and N, and its rules join the pour to R and
+/// D only. KiCad joined N too when it filled the written zone again.
+#[test]
+fn a_pad_that_the_saved_pour_stays_away_from_is_joined_by_no_zone() {
+    let doc = document("plane-polygon-connect.PcbDoc");
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let text = String::from_utf8(written.bytes).unwrap();
+    let alone: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("(zone_connect 0)"))
+        .collect();
+    assert!(
+        matches!(alone[..], [pad] if pad.starts_with(r#"(pad "N" "#)),
+        "{alone:?}"
+    );
+}

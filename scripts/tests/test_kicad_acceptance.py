@@ -528,6 +528,43 @@ class SavedBoardTests(unittest.TestCase):
                 self.assertEqual('In1.Cu' in read_via['copper'], ring)
                 self.assertEqual(read_via['unjoined'], {'In1.Cu'} if unjoined else set())
 
+    def test_a_ring_inside_plane_copper_of_its_net_adds_none(self):
+        """The document has no ring on In1.Cu. A written ring is no difference where plane copper
+        of the net covers all of it, and is one where the plane is cleared around the hole, ends
+        under the ring, or belongs to another net."""
+        stack = '(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))'
+        via = ('(via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") '
+               '(padstack (mode custom) (layer "In1.Cu" (size 0.8)) (layer "B.Cu" (size 0.8))) '
+               '(net "sig"))')
+
+        def plane(points, net='sig'):
+            listed = ' '.join(f'(xy {x} {y})' for x, y in points)
+            return (f'(gr_poly (pts {listed}) (stroke (width 0)) (fill yes) (layer "In1.Cu") '
+                    f'(net "{net}"))')
+
+        whole = [(8, 8), (12, 8), (12, 12), (8, 12)]
+
+        def holed(half):
+            """The plane with a square hole around the via, reached by a bridge from the left."""
+            low, high = 10 - half, 10 + half
+            return [(8, 8), (12, 8), (12, 12), (8, 12), (8, 10), (low, 10), (low, high),
+                    (high, high), (high, low), (low, low), (low, 10), (8, 10)]
+
+        none = {'id': 'i', 'state': 'none', 'outlines': []}
+        for name, copper, covered in [
+                ('the whole plane', plane(whole), True),
+                ('a hole inside the drill', plane(holed(0.1)), True),
+                ('a cleared gap', plane(holed(0.3)), False),
+                ('an edge under the ring', plane([(8, 8), (10.3, 8), (10.3, 12), (8, 12)]), False),
+                ('another net', plane(whole, 'other'), False),
+                ('no plane', '', False)]:
+            with self.subTest(name):
+                text = f'(kicad_pcb {stack} {via} {copper})'
+                [read_via] = check.file_vias(check.parse_board(text))
+                self.assertEqual('In1.Cu' in read_via['covered'], covered)
+                left = check.without_plane_rings({'In1.Cu': none}, read_via)
+                self.assertEqual('In1.Cu' not in left, covered)
+
     def test_rings_of_a_padstack(self):
         stack = '(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))'
         via = ('(via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") '
@@ -1143,6 +1180,19 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.open(pads, copper_regions={'z': self.region(0, -1, 10, 1)}), 0)
         # A pad wholly inside a region touches it, though no edges meet.
         self.assertEqual(self.open(pads, copper_regions={'z': self.region(-5, -5, 15, 5)}), 0)
+
+    def test_zone_fill_alone_needs_no_connection(self):
+        """KiCad asks for no connection to a piece of zone fill that touches no pad, via, or
+        track. It asks for one to such a copper region."""
+        pads = [self.pad('1', 0, 0), self.pad('2', 10, 0)]
+        island = self.region(20, -1, 22, 1)
+        zone = {'net': {'state': 'net', 'id': 'n'},
+                'fill': {'validity': 'current', 'regions': {'top': island['regions']}}}
+        self.assertEqual(self.open(pads, zones={'z': zone}), 1)
+        self.assertEqual(self.open(pads, copper_regions={'z': island}), 2)
+        # Fill that joins the two pads still joins them.
+        zone['fill']['regions']['top'] = self.region(0, -1, 10, 1)['regions']
+        self.assertEqual(self.open(pads, zones={'z': zone}), 0)
 
     def test_only_a_hole_joins_two_layers(self):
         pads = [self.pad('1', 0, 0), self.pad('2', 10, 0, 'bottom')]
