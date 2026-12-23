@@ -132,6 +132,7 @@ mod tests {
             side: b::Side::Top,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment: String::new(),
             fitted: true,

@@ -1,0 +1,126 @@
+//! A KiCad board's links to model files that it does not hold reach the new KiCad board as the
+//! source has them. The board is our own `k10-model-links`; the numbers are those of its README.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
+
+use board_model as b;
+use board_model::InputFormat;
+use dutchman_board_core::{Budget, Note};
+
+const BOARD: &str = include_str!("../../kicad-pcb/tests/boards/k10-model-links.kicad_pcb");
+
+/// The `model` lines that the source board comes to: the shown ones in its order, then the hidden.
+const LINES: [&str; 5] = [
+    "(model \"${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step\" \
+     (offset (xyz 0.5 0.25 0.1)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 30)))",
+    "(model \"${KISYS3DMOD}/Resistor_SMD.3dshapes/R_0603.wrl\" (opacity 0.5) \
+     (offset (xyz 0 0 0)) (scale (xyz 2 1 1)) (rotate (xyz 0 0 0)))",
+    "(model \"${KIPRJMOD}/shapes/box.step\" \
+     (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 90 0 0)))",
+    "(model \"shapes/other box.step\" \
+     (offset (xyz 0 2 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))",
+    "(model \"${MY_SHAPES}/box.step\" (hide yes) \
+     (offset (xyz 1 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))",
+];
+
+fn source(text: &str) -> b::ReadOutcome {
+    kicad_pcb::KiCad.read(text.as_bytes()).unwrap()
+}
+
+/// The written board and every note, of the document and of the writer.
+fn written(read: &b::ReadOutcome) -> (String, Vec<Note>) {
+    let budget = Budget::default();
+    let document = board_neutral::convert_read_keeping_links(read, &budget, true).unwrap();
+    let (board, files) =
+        dutchman_board_format_kicad::encode_with_models(&document, &budget, false).unwrap();
+    assert!(files.is_empty());
+    let mut notes = document.notes;
+    notes.extend(board.notes);
+    (String::from_utf8(board.bytes).unwrap(), notes)
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| line.starts_with("(model "))
+        .collect()
+}
+
+fn said<'a>(notes: &'a [Note], part: &str) -> Vec<&'a Note> {
+    notes.iter().filter(|n| n.message.contains(part)).collect()
+}
+
+#[test]
+fn every_kind_of_link_stays_also_the_second_time() {
+    let (text, notes) = written(&source(BOARD));
+    assert_eq!(lines(&text), LINES);
+    let copy = said(&notes, "Copy them");
+    assert_eq!(copy.len(), 1, "{notes:?}");
+    for part in [
+        "\"${KIPRJMOD}/shapes/box.step\", \"shapes/other box.step\"",
+        "\"MY_SHAPES\"",
+    ] {
+        assert!(copy[0].message.contains(part), "{}", copy[0].message);
+    }
+    assert!(!copy[0].message.contains("KICAD10"));
+    for untrue in ["linked, not stored in the board, and", "hidden 3D model"] {
+        assert!(said(&notes, untrue).is_empty(), "{untrue}: {notes:?}");
+    }
+    let (again, _) = written(&source(&text));
+    assert_eq!(lines(&again), LINES);
+}
+
+#[test]
+fn a_conversion_for_another_target_leaves_the_links_out_with_a_note() {
+    let document = board_neutral::convert_read_within(&source(BOARD), &Budget::default()).unwrap();
+    assert!(document.resources.is_empty());
+    assert_eq!(
+        said(&document.notes, "linked, not stored in the board, and").len(),
+        4
+    );
+    assert_eq!(said(&document.notes, "hidden 3D model").len(), 1);
+}
+
+#[test]
+fn hostile_links_and_personal_folders_do_not_reach_the_new_board() {
+    let mut read = source(BOARD);
+    let part = &mut read.board.components[0];
+    let links = [
+        "/home/somebody/shapes/one.step".to_string(),
+        "C:\\Users\\somebody\\two.step".to_string(),
+        "${KIPRJMOD}/../../three.step".to_string(),
+        format!("{}.step", "x".repeat(5000)),
+    ];
+    for (model, link) in part.models.iter_mut().zip(links) {
+        model.source = b::ModelSource::External {
+            file: link,
+            checksum: None,
+        };
+    }
+    part.hidden_models[0].source = b::ModelSource::External {
+        file: "a\n(b).step".into(),
+        checksum: None,
+    };
+    let (text, notes) = written(&read);
+    let kept: Vec<&str> = lines(&text)
+        .iter()
+        .filter_map(|line| line.split('"').nth(1))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "${KIPRJMOD}/one.step",
+            "${KIPRJMOD}/two.step",
+            "${KIPRJMOD}/../../three.step",
+        ]
+    );
+    assert!(!text.contains("somebody"));
+    assert!(!said(&notes, "Copy them")
+        .iter()
+        .any(|n| n.message.contains("somebody")));
+    assert_eq!(said(&notes, "The folders of 2 of these links").len(), 1);
+    assert!(!said(&notes, "holds control characters").is_empty());
+}

@@ -1092,6 +1092,7 @@ impl Reader {
                             },
                             models: Vec::new(),
                             models_hidden: false,
+                            hidden_models: Vec::new(),
                             source_kind: text(e, "source_component_id")
                                 .and_then(|s| kinds.get(s).copied())
                                 .unwrap_or_default()

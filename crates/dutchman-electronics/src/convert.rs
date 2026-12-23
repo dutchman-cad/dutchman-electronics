@@ -260,14 +260,30 @@ fn convert(
     if request.notes {
         check_source(&beside, opened())?;
     }
-    let (format, outcome) =
+    let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
+    // hold them for it.
+    #[cfg(feature = "kicad")]
+    let keep_links = format == board_model::InputFormat::name(&kicad_pcb::KiCad)
+        && request.target != Target::Tscircuit;
+    #[cfg(not(feature = "kicad"))]
+    let keep_links = false;
+    let kicad_target = request.target == Target::Kicad;
+    if keep_links && kicad_target && !crate::is_archive(&input.bytes) {
+        let notes = crate::linked::embed_beside(&mut outcome, &input.path);
+        outcome.notes.extend(notes);
+    }
+    let budget = limits(request.target);
     // Only the KiCad writer takes model files, so only it gets the ones we make for bodies.
-    let read = match request.target {
-        Target::Kicad => board_neutral::convert_read_with_bodies,
-        _ => board_neutral::convert_read_within,
+    let read = if keep_links {
+        board_neutral::convert_read_keeping_links(&outcome, &budget, kicad_target)
+    } else if kicad_target {
+        board_neutral::convert_read_with_bodies(&outcome, &budget)
+    } else {
+        board_neutral::convert_read_within(&outcome, &budget)
     };
-    let mut document = read(&outcome, &limits(request.target)).map_err(|e| {
+    let mut document = read.map_err(|e| {
         format!(
             "cannot convert {}: {}",
             request.input.display(),

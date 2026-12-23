@@ -1059,6 +1059,13 @@ pub struct Placement {
     /// All model references were explicitly hidden. When the model list is empty, leave the
     /// part out without a substitute body or a missing-model warning.
     pub models_hidden: bool,
+    /// Links to model files that the source hides, as it has them: they show nothing, and only a
+    /// target that keeps links writes them, hidden.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub hidden_models: Vec<ModelRef>,
     /// The kind of component the source file names (tscircuit's `simple_led`, `simple_diode`,
     /// `simple_resistor`, ...); empty when the format has no such field.
     pub source_kind: String,

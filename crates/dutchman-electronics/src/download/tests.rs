@@ -437,6 +437,7 @@ fn part(designator: &str, file: &str) -> Placement {
             opacity: None,
         }],
         models_hidden: false,
+        hidden_models: Vec::new(),
         source_kind: String::new(),
         comment: String::new(),
         fitted: true,

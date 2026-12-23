@@ -298,7 +298,9 @@ with the document alone. A difference is `noted` when a note stands at the text'
 ## 3D models
 
 For each 3D model of a source part, the part in KiCad's copy has a `model` line, its path starts with
-`${KIPRJMOD}/`, and the file it names lies beside the board and starts as a STEP file does. A model
+`${KIPRJMOD}/`, and the file it names lies beside the board and starts as a STEP file does. A link
+of a KiCad source may also stay: the line is the link as the source has it, or its file name after
+`${KIPRJMOD}/`, and hidden models have their lines too. A model
 without a line is `noted` when a note says why: at the model, or at the part for a body that has no
 file or is hidden. Otherwise the cell is `wrong`. We do not compare where the model stands.
 

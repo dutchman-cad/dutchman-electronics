@@ -3230,9 +3230,24 @@ def compare_outline(board_id, board, saved, losses):
 
 # --- Parts ----------------------------------------------------------------------------------
 
+def take_link(model, lines):
+    """Takes the `model` line that keeps this source model's link out of `lines`: the link as the
+    source has it, or its file name in the project's folder. False when there is none."""
+    source = model['source']
+    if not isinstance(source, dict) or 'External' not in source:
+        return False
+    file = source['External']['file']
+    name = re.split(r'[/\\]', file)[-1]
+    for link in (file, '${KIPRJMOD}/' + name):
+        if link in lines:
+            lines.remove(link)
+            return True
+    return False
+
+
 def compare_models(cell, path, source_path, label, part, lines, folder, notes):
     """A part's `model` lines against the models of the source part: each has its STEP file beside
-    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json: those
+    the board, or the source's link stays, or a note says why it has neither. `notes` are the notes of NAME.notes.json: those
     of the document name the part as `source_path`, and those of the writer as `path`."""
     def noted(stage):
         return {p for note in notes.get(stage, [])
@@ -3240,6 +3255,7 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
                 for p in note['paths']}
     adapter, writer = noted('kicad_document'), noted('kicad')
     expected = document_index = 0
+    lines = list(lines)
     for i, model in enumerate(part.get('models', [])):
         cell.compared += 1
         kind = model['source'] if isinstance(model['source'], str) else next(iter(model['source']))
@@ -3248,6 +3264,8 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
             (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is hidden')
         elif f'{source_path}/models/{i}' in adapter:
             cell.noted.append(f'{what} is left out')
+        elif take_link(model, lines):
+            document_index += 1
         elif kind != 'Embedded':
             # A body without a file has its note on the part.
             (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is left out')
@@ -3257,6 +3275,12 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes):
             else:
                 expected += 1
             document_index += 1
+    for i, model in enumerate(part.get('hidden_models', [])):
+        cell.compared += 1
+        if not take_link(model, lines):
+            noted_here = f'{path}/models/{document_index}' in writer
+            (cell.noted if noted_here else cell.wrong).append(f'{label}: hidden 3D model {i + 1}')
+        document_index += 1
     if len(lines) != expected:
         cell.wrong.append(f'{label}: {len(lines)} model lines, expected {expected}')
     for name in lines:

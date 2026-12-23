@@ -13,6 +13,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{bodies, dropped};
 
+mod links;
+pub(crate) use links::kept_link_answers;
+
 /// The largest offset, in millimeters, and scale that a model instance may have.
 const LARGEST_OFFSET: f64 = 1e5;
 const LARGEST_SCALE: f64 = 1e6;
@@ -20,6 +23,8 @@ const LARGEST_SCALE: f64 = 1e6;
 /// Whose a body is, in the notes.
 const OF_PART: &str = "of this part";
 const OF_NO_PART: &str = "that belongs to no part";
+
+const UNUSABLE: &str = "This 3D model has an offset, turn, or scale that is not usable.";
 
 /// The media type of a STEP file.
 const STEP_TYPE: &str = "model/step";
@@ -45,6 +50,8 @@ pub(crate) struct Models<'a> {
     held: u64,
     /// The files made for bodies without one; `None` leaves those bodies out.
     shapes: Option<bodies::Shapes<String>>,
+    /// The links that stay in the result; `None` leaves them out.
+    links: Option<links::Links>,
 }
 
 impl<'a> Models<'a> {
@@ -52,6 +59,7 @@ impl<'a> Models<'a> {
         files: &'a [b::EmbeddedModel],
         budget: &Budget,
         make_bodies: bool,
+        keep_links: bool,
     ) -> Models<'a> {
         let mut by_name = BTreeMap::new();
         for file in files {
@@ -67,6 +75,7 @@ impl<'a> Models<'a> {
             most: budget.max_input_bytes / 2,
             held: 0,
             shapes: make_bodies.then(bodies::Shapes::new),
+            links: keep_links.then(links::Links::default),
         }
     }
 
@@ -188,11 +197,20 @@ impl<'a> Models<'a> {
         doc: &mut n::Document,
         path: &str,
         field: &str,
-        free: bool,
+        (free, hidden_link): (bool, bool),
     ) {
         let id = match &model.source {
             b::ModelSource::Embedded { id } => id.as_str(),
             b::ModelSource::External { file, .. } => {
+                if let Some(links) = self.links.as_mut() {
+                    if links::is_path(file) {
+                        match transform(model) {
+                            Some(at) => links.keep(model, file, at, hidden_link, out, doc, field),
+                            None => dropped(doc, field, UNUSABLE),
+                        }
+                        return;
+                    }
+                }
                 dropped(
                     doc,
                     field,
@@ -211,11 +229,7 @@ impl<'a> Models<'a> {
             }
         };
         let Some(transform) = transform(model) else {
-            dropped(
-                doc,
-                field,
-                "This 3D model has an offset, turn, or scale that is not usable.",
-            );
+            dropped(doc, field, UNUSABLE);
             return;
         };
         let resource = match self.keep(id, doc) {
@@ -247,14 +261,24 @@ impl<'a> Models<'a> {
         };
         // A body of no part that the source shows fully see-through stays, hidden.
         let hidden = free && opacity(model).is_some_and(|o| o <= 0.0);
-        if !hidden && model.opacity.is_some_and(|o| o < 1.0) {
+        let mut made = instance(resource, transform, hidden);
+        if self.links.is_some() {
+            made.appearance = model.opacity.map(links::opacity_appearance);
+        } else if !hidden && model.opacity.is_some_and(|o| o < 1.0) {
             dropped(
                 doc,
                 &format!("{field}/opacity"),
                 "The opacity of this 3D model is left out.",
             );
         }
-        out.push(instance(resource, transform, hidden));
+        out.push(made);
+    }
+
+    /// Says which linked files the user must bring along.
+    pub(crate) fn finish(&mut self, doc: &mut n::Document) {
+        if let Some(links) = self.links.take() {
+            links.note(doc);
+        }
     }
 
     /// The instances of the bodies that belong to no part, in the board's frame, for the
@@ -267,7 +291,7 @@ impl<'a> Models<'a> {
         let mut out = Vec::new();
         for (i, model) in models.iter().enumerate() {
             let field = format!("/free_models/{i}");
-            self.one(model, &mut out, doc, &field, &field, true);
+            self.one(model, &mut out, doc, &field, &field, (true, false));
         }
         out
     }
@@ -281,7 +305,7 @@ impl<'a> Models<'a> {
         doc: &mut n::Document,
         path: &str,
     ) {
-        // A part that shows no body lists no instance, so its hidden models only get a note.
+        // A part that shows no body lists no shown instance, so its hidden models only get a note.
         let shown: &'a [b::ModelRef] = if source.models_hidden {
             if !source.models.is_empty() {
                 dropped(
@@ -296,7 +320,14 @@ impl<'a> Models<'a> {
         };
         for (i, model) in shown.iter().enumerate() {
             let field = format!("{path}/models/{i}");
-            self.one(model, &mut out.models, doc, path, &field, false);
+            self.one(model, &mut out.models, doc, path, &field, (false, false));
+        }
+        if self.links.is_some() {
+            for (i, model) in source.hidden_models.iter().enumerate() {
+                let i = source.models.len().saturating_add(i);
+                let field = format!("{path}/models/{i}");
+                self.one(model, &mut out.models, doc, path, &field, (false, true));
+            }
         }
         if !out.models.is_empty() {
             out.body_mode = n::BodyMode::Shown;

@@ -2351,6 +2351,7 @@ pub(crate) mod tests {
         let board = Board {
             components: vec![Placement {
                 models_hidden: false,
+                hidden_models: Vec::new(),
                 source_kind: String::new(),
                 designator: "U1".into(),
                 footprint: String::new(),

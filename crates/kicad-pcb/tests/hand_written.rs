@@ -904,6 +904,9 @@ fn hidden_models_are_counted_once_and_the_first_shown_model_survives() {
             let o = read(&text).unwrap();
             let p = &o.board.components[0];
             assert_eq!(p.models_hidden, shown.is_empty());
+            // The hidden links are kept apart, for a target that keeps links.
+            let links: Vec<&str> = p.hidden_models.iter().map(|m| m.name.as_str()).collect();
+            assert_eq!(links, ["hidden.step", "also-hidden.step"]);
             assert_eq!(p.models.len(), usize::from(!shown.is_empty()));
             if !shown.is_empty() {
                 assert_eq!(p.models[0].name, "shown.step");

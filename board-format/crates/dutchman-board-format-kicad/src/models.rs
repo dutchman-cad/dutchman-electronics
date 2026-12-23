@@ -1,12 +1,13 @@
 //! The parts' 3D models as STEP files beside the board: a `model` in each footprint that links
-//! one with a path from the project's folder, and each different file once.
+//! one with a path from the project's folder, and each different file once. A model that the
+//! document only links to keeps its link, as the document has it.
 //! `docs/neutral-format/kicad-writer.md` has the form and what we checked.
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
 use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model::{
-    Component, Document, Id, ModelInstance, ResourceData, BODIES_OF_NO_PART, HOLDS_ATTRIBUTE,
+    Color, Component, Document, Id, ModelInstance, ResourceData, BODIES_OF_NO_PART, HOLDS_ATTRIBUTE,
 };
 
 use super::{dropped, Growth};
@@ -29,6 +30,8 @@ const MAX_TOTAL: u64 = 128 << 20;
 /// The most different files, and the most models on one part.
 const MAX_FILES: usize = 4096;
 const MAX_PER_PART: usize = 64;
+/// The longest link that is written, in bytes.
+const MAX_LINK: usize = 1024;
 /// The longest part of a file name that comes from the source, in bytes.
 const MAX_STEM: usize = 100;
 /// How much of a file's digest its name carries, so that two different files do not take the
@@ -81,13 +84,6 @@ impl Models {
         notes: &mut Vec<Note>,
         path: &str,
     ) -> Result<(), Refusal> {
-        if !self.take {
-            for model in &component.models {
-                self.withheld = self.withheld.saturating_add(1);
-                self.used.insert(model.resource.clone());
-            }
-            return Ok(());
-        }
         // The stand-in for the bodies of no part keeps a hidden one, hidden, so that all the
         // source board holds is there.
         let keeps_hidden = component
@@ -98,12 +94,18 @@ impl Models {
         for (i, model) in component.models.iter().enumerate() {
             growth.report(notes)?;
             let field = format!("{path}/models/{i}");
+            let link = link(document, &model.resource);
+            if !self.take && link.is_none() {
+                self.withheld = self.withheld.saturating_add(1);
+                self.used.insert(model.resource.clone());
+                continue;
+            }
             if component.placement.mirror == Some(true) {
                 left_out(notes, &field, "A model of a mirrored part is not written");
                 continue;
             }
             let hidden = model.visible == Some(false);
-            if hidden && !keeps_hidden {
+            if hidden && !keeps_hidden && link.is_none() {
                 left_out(notes, &field, "A hidden model is not written");
                 continue;
             }
@@ -133,20 +135,42 @@ impl Models {
                 );
                 continue;
             }
-            let name = match self.file(document, &model.resource, growth, output.len())? {
-                Ok(name) => name,
-                Err(why) => {
-                    left_out(notes, &field, &why);
-                    continue;
+            let (target, opacity) = match link {
+                Some(uri) => {
+                    if uri.len() > MAX_LINK
+                        || uri.contains("://")
+                        || uri.chars().any(char::is_control)
+                    {
+                        left_out(
+                            notes,
+                            &field,
+                            "The link to the file of this 3D model is not a path that KiCad \
+                             reads, so it is missing from the new file",
+                        );
+                        continue;
+                    }
+                    self.used.insert(model.resource.clone());
+                    (uri.to_string(), model.appearance.as_ref().and_then(opacity))
                 }
+                None => match self.file(document, &model.resource, growth, output.len())? {
+                    Ok(name) => (
+                        format!("${{KIPRJMOD}}/{MODEL_FOLDER}/{name}"),
+                        model.appearance.as_ref().and_then(opacity),
+                    ),
+                    Err(why) => {
+                        left_out(notes, &field, &why);
+                        continue;
+                    }
+                },
             };
-            if model.appearance.is_some() {
+            if model.appearance.is_some() && opacity.is_none() {
                 dropped(notes, &format!("{field}/appearance"));
             }
             output.push_str(&format!(
-                "(model {}{} (offset (xyz {})) (scale (xyz {})) (rotate (xyz {})))\n",
-                super::quoted(&format!("${{KIPRJMOD}}/{MODEL_FOLDER}/{name}")),
+                "(model {}{}{} (offset (xyz {})) (scale (xyz {})) (rotate (xyz {})))\n",
+                super::quoted(&target),
                 if hidden { " (hide yes)" } else { "" },
+                opacity.map_or_else(String::new, |o| format!(" (opacity {o})")),
                 triple(stands.offset),
                 triple(stands.scale),
                 triple(stands.rotate),
@@ -245,6 +269,12 @@ impl Models {
             safe.push_str("model");
         }
         let short: String = digest.chars().take(DIGEST).collect();
+        // A file that we wrote before keeps its name, so that a board converted again links the
+        // same file.
+        let before = safe.strip_suffix(&format!("-{short}")).map(str::len);
+        if let Some(length) = before.filter(|length| *length > 0) {
+            safe.truncate(length);
+        }
         let mut name = format!("{safe}-{short}{ending}");
         let mut number = 1_usize;
         while !self.taken.insert(name.to_lowercase()) {
@@ -286,6 +316,30 @@ impl Models {
         growth.check(output, notes)?;
         Ok(self.files)
     }
+}
+
+/// The link of a resource that the document only links to.
+fn link<'a>(document: &'a Document, id: &Id) -> Option<&'a str> {
+    match &document.resources.get(id)?.data {
+        ResourceData::Linked { uri } if !uri.is_empty() => Some(uri),
+        _ => None,
+    }
+}
+
+/// The opacity that the source's description of an appearance states in KiCad's words,
+/// `(opacity 0.5)`, and nothing else.
+fn opacity(color: &Color) -> Option<f64> {
+    if color.rgba.is_some() {
+        return None;
+    }
+    let value: f64 = color
+        .source
+        .as_deref()?
+        .strip_prefix("(opacity ")?
+        .strip_suffix(')')?
+        .parse()
+        .ok()?;
+    (0.0..=1.0).contains(&value).then_some(value)
 }
 
 fn left_out(notes: &mut Vec<Note>, path: &str, why: &str) {

@@ -687,6 +687,7 @@ impl Saved {
                 side: if mirror { Side::Bottom } else { Side::Top },
                 models: Vec::new(),
                 models_hidden: false,
+                hidden_models: Vec::new(),
                 source_kind: String::new(),
                 comment: el.get("value").cloned().unwrap_or_default(),
                 fitted: true,
