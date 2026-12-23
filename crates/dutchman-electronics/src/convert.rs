@@ -942,6 +942,8 @@ struct Group {
     ids: BTreeSet<String>,
     /// Things counted by a note that names none of them.
     unnamed: u64,
+    /// Things past the end of a note's list of paths, which it only counts.
+    unlisted: u64,
     /// What those notes say, each once: the first of them, and every distinct one.
     said: Vec<String>,
     all_said: BTreeSet<String>,
@@ -976,6 +978,7 @@ impl Group {
         u64::try_from(self.ids.len())
             .unwrap_or(u64::MAX)
             .saturating_add(self.unnamed)
+            .saturating_add(self.unlisted)
     }
 
     fn line(&self, kind: &str) -> String {
@@ -1300,8 +1303,23 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             group.unnamed(note, note.count);
             continue;
         }
+        // A note that lists only the first of what it counts says how many more there are.
+        let mut unlisted = note.omitted_examples;
+        // A layer the target's stack lacks is named once, for all the copper on it.
+        let on_layer = match note.field_paths.as_slice() {
+            [path] if lost && note.count > 1 && !path.contains("/padstack/") => {
+                let mut parts = path.rsplit('/');
+                parts.next().is_some() && parts.next() == Some("layers")
+            }
+            _ => false,
+        };
         for path in &note.field_paths {
-            let found = finder.find(path);
+            let mut found = finder.find(path);
+            if on_layer {
+                found.kind = "objects on layers the target lacks".into();
+                found.whole = false;
+                unlisted = note.count.saturating_sub(1);
+            }
             // A writer's new name for a net or a net class, not a simpler one.
             let renamed = (path.contains("/nets/") && path.ends_with("/net_name"))
                 || (path.contains("/netclasses/") && path.ends_with("/name"));
@@ -1331,11 +1349,13 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
             for (id, name) in found.things {
                 group.add(id, name);
             }
+            // Once for each note.
+            group.unlisted = group.unlisted.saturating_add(std::mem::take(&mut unlisted));
         }
     }
     // A thing that is left out has no details worth listing too.
     groups.retain(|kind, group| match gone.get(kind) {
-        Some(gone) => group.unnamed > 0 || !group.ids.is_subset(gone),
+        Some(gone) => group.unnamed > 0 || group.unlisted > 0 || !group.ids.is_subset(gone),
         None => group.count() > 0,
     });
     let label = request.target.label();
@@ -1579,6 +1599,31 @@ mod tests {
         assert_eq!(
             summary(&document, &[], &request),
             "No losses to report for KiCad."
+        );
+    }
+
+    #[test]
+    fn a_note_that_lists_a_few_of_many_counts_them_all() {
+        let document = board_neutral::convert(&board_model::Board::default(), &[]).unwrap();
+        let mut drawings = Note::new("target.feature_dropped", Stage::Encode, "x");
+        drawings.field_paths = (0..10)
+            .map(|i| format!("/boards/board/graphics/g{i}"))
+            .collect();
+        drawings.count = 500;
+        drawings.omitted_examples = 490;
+        let mut inner = Note::new("target.feature_dropped", Stage::Encode, "x")
+            .with_path("/boards/board/layers/In9");
+        inner.count = 300;
+        let said = summary(
+            &document,
+            &[drawings, inner],
+            &request(&["a", "--to", "tscircuit", "--out", "b"]),
+        );
+        assert!(said.starts_with("800 things"), "{said}");
+        assert!(said.contains("   500  drawings"), "{said}");
+        assert!(
+            said.contains("   300  objects on layers the target lacks"),
+            "{said}"
         );
     }
 
