@@ -621,12 +621,19 @@ every layer turns with the pad. We choose that frame for each pad, so the geomet
 | Unplated hole without copper | `np_thru_hole` with the size of the hole | `k10-oval-drills` and `k10-all-features` |
 | Standalone unplated hole | The same pad in a footprint of its own | `k10-footprint-zone` shows a footprint with an unplated hole |
 | Unplated hole with copper on the outer layers only | `np_thru_hole` on `F&B.Cu` | `k10-npth-outer-rings` |
+| The same, on a board whose inner layers have copper | `np_thru_hole` on `F.Cu` and an `smd` pad on `B.Cu` | Measured below |
 | Unplated hole with copper on any other set of layers | `np_thru_hole` that names each copper layer | Measured below |
 
 KiCad 10.0.9 plots the unplated pad of `k10-npth-outer-rings` on the two outer copper layers and
 on neither inner one. It takes no `remove_unused_layers` on an unplated pad, so `F&B.Cu` is the
 form. When KiCad saves the board again, it writes `*.Cu` for the pad, and the ring then shows on the
 inner layers too.
+
+So where an inner layer has a track, a zone, or a filled area, such as an internal plane, we write
+the back ring as a pad of its own without a hole: `F&B.Cu`, and also a pad that names `F.Cu` and
+`B.Cu`, came back as `*.Cu` after a save, and the rule check then found the pad shorted to the
+planes. The two pads stayed on their layers through two saves, with no rule check entry, and the
+Gerber export flashed them on the two outer layers only.
 
 For an unplated pad that lacks copper on other layers, we asked KiCad 10.0.9 with a board written by
 hand. A pad that named `F.Cu`, `In1.Cu`, and `B.Cu`, two inner layers, one outer layer, or one outer

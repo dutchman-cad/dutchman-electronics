@@ -29,7 +29,8 @@ import tempfile
 import threading
 
 COLUMNS = ('loads', 'nets', 'stackup', 'outline', 'drills', 'tracks', 'vias', 'pads', 'mask',
-           'paste', 'zones', 'refill', 'texts', 'drawings', 'parts', 'connections', 'notes')
+           'paste', 'zones', 'refill', 'texts', 'drawings', 'parts', 'connections', 'shorts',
+           'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
@@ -3787,6 +3788,653 @@ def compare_connections(wanted, written, refilled, lone=None, notes=()):
     return cell
 
 
+# --- Shorts -------------------------------------------------------------------------------------
+
+# What the items of a board file are called that `with_uuids` names.
+UUID_ITEMS = frozenset(('segment', 'arc', 'via', 'pad', 'zone', 'gr_line', 'gr_arc', 'gr_circle',
+                        'gr_rect', 'gr_poly', 'gr_curve', 'gr_text', 'fp_line', 'fp_arc',
+                        'fp_circle', 'fp_rect', 'fp_poly', 'fp_curve', 'fp_text'))
+NODE = re.compile(r'"(?:[^"\\]|\\.)*"|\(\s*([A-Za-z0-9_]*)|\)', re.S)
+# The most points of one contact that we look up in the source.
+MOST_CONTACTS = 5000
+# The most pairs of shapes we look at for one board, so that the check ends.
+MOST_PAIR_TESTS = 200_000_000
+
+
+class TooMuchCopper(Exception):
+    """A board with more copper than we compare pair by pair."""
+
+
+def with_uuids(text):
+    """The text of a board file in which every copper item and drawing has an identifier, so that
+    KiCad's report names the same item on every run. Our writer writes none."""
+    stack, inserts, count = [], [], 0
+    for token in NODE.finditer(text):
+        word = token.group()
+        if word[0] == '(':
+            if token[1] in ('uuid', 'tstamp') and stack:
+                stack[-1][1] = True
+            stack.append([token[1], False])
+        elif word == ')' and stack:
+            head, named = stack.pop()
+            if head in UUID_ITEMS and not named and stack \
+                    and stack[-1][0] in ('kicad_pcb', 'footprint'):
+                count += 1
+                inserts.append((token.start(),
+                                f' (uuid "00000000-0000-4000-8000-{count:012d}")'))
+    parts, end = [], 0
+    for at, added in inserts:
+        parts += [text[end:at], added]
+        end = at
+    return ''.join([*parts, text[end:]])
+
+
+def item_net(node):
+    found = children(node, 'net')
+    return found[0][-1] if found else ''
+
+
+def graphic_shape(node, place):
+    """The copper of a line, arc, circle, rectangle, or polygon, or None for another drawing."""
+    kind = node[0][3:]
+    stroke = children(node, 'stroke')
+    half = float(value(stroke[0], 'width', 0) if stroke else value(node, 'width', 0)) / 2
+    filled = value(node, 'fill') in ('yes', 'solid')
+
+    def point(name):
+        return xy(children(node, name)[0])
+
+    outline = Outline()
+    if kind == 'line':
+        outline.line(place(*point('start')), place(*point('end')))
+    elif kind == 'arc':
+        arc_through(outline, *(place(*point(name)) for name in ('start', 'mid', 'end')))
+    elif kind == 'circle':
+        center = place(*point('center'))
+        outline.disc(center, math.dist(point('center'), point('end')))
+        if filled:
+            return Shape([(center, center)], math.dist(point('center'), point('end')) + half)
+    elif kind == 'rect':
+        (ax, ay), (bx, by) = point('start'), point('end')
+        outline = closed([((ax, ay),), ((bx, ay),), ((bx, by),), ((ax, by),)], place)
+    elif kind == 'poly':
+        outline = file_outline(['gr_poly', *node[1:]], place)
+    else:
+        return None
+    if not outline.chords:
+        return None
+    return Shape(outline.chords, half, filled=filled and kind in ('rect', 'poly'))
+
+
+def slot_shape(at, width, height, turn):
+    """A round hole or a slot `width` by `height`, turned by `turn` degrees about its center."""
+    half = min(width, height) / 2
+    reach = max(width, height) / 2 - half
+    dx, dy = turned(*((reach, 0.0) if width >= height else (0.0, reach)), turn)
+    return Shape([((at[0] - dx, at[1] - dy), (at[0] + dx, at[1] + dy))], half)
+
+
+def pad_barrel(pad, stack, on_board):
+    """The wall of a plated hole on each copper layer of its pad. A hole can be larger than the
+    pad's copper, as a slot in a round pad is, and KiCad still finds what touches it."""
+    if pad[2] != 'thru_hole':
+        return []
+    named = children(pad, 'layers')[0][1:]
+    layers = [name for name in stack if name in named or '*.Cu' in named]
+    spot = children(pad, 'at')[0]
+    for drill in children(pad, 'drill'):
+        sizes = [float(word) for word in drill[1:] if isinstance(word, str) and word != 'oval']
+        if sizes and min(sizes) > 0:
+            wall = slot_shape(on_board(*xy(spot)), sizes[0], sizes[-1],
+                              float(spot[3]) if len(spot) > 3 else 0.0)
+            return [(layer, wall) for layer in layers]
+    return []
+
+
+def board_copper(board):
+    """The copper of a board file, item by item: its identifier, net name (empty for none),
+    shapes as (layer, shape), and whether it is a fill of a zone. Copper texts are not here."""
+    stack, found = copper_layers(board), []
+
+    def add(node, net, shapes, zone=False):
+        if shapes:
+            found.append({'uuid': value(node, 'uuid'), 'net': net, 'shapes': shapes,
+                          'zone': zone})
+
+    def add_drawing(node, place):
+        layers = [word for token in children(node, 'layer') + children(node, 'layers')
+                  for word in token[1:]]
+        layers = [name for name in stack if name in layers or '*.Cu' in layers]
+        shape = graphic_shape(node, place) if layers else None
+        if shape:
+            add(node, item_net(node), [(layer, shape) for layer in layers])
+
+    def add_zone(zone):
+        if children(zone, 'keepout'):
+            return
+        for fill in children(zone, 'filled_polygon'):
+            layer = children(fill, 'layer') or children(zone, 'layer')
+            outline = file_outline(fill)
+            if outline.chords and layer[0][1] in stack:
+                add(zone, item_net(zone), [(layer[0][1], Shape(outline.chords, filled=True))],
+                    zone=True)
+
+    for node in board:
+        if not isinstance(node, list):
+            continue
+        if node[0] in ('segment', 'arc'):
+            line = Outline()
+            start, end = xy(children(node, 'start')[0]), xy(children(node, 'end')[0])
+            if node[0] == 'arc':
+                arc_through(line, start, xy(children(node, 'mid')[0]), end)
+            else:
+                line.line(start, end)
+            add(node, item_net(node), [(value(node, 'layer'),
+                                        Shape(line.chords, float(value(node, 'width')) / 2))])
+        elif node[0] == 'via':
+            first, last = children(node, 'layers')[0][1:]
+            span = stack[stack.index(first):stack.index(last) + 1]
+            own = {entry[1]: float(value(entry, 'size'))
+                   for padstack in children(node, 'padstack')
+                   for entry in children(padstack, 'layer')}
+            at, kept = xy(children(node, 'at')[0]), rings(node, span)
+            add(node, item_net(node),
+                [(layer, Shape([(at, at)], own.get(layer, float(value(node, 'size'))) / 2))
+                 for layer in span if layer in kept])
+        elif node[0] == 'zone':
+            add_zone(node)
+        elif node[0].startswith('gr_'):
+            add_drawing(node, lambda x, y: (x, y))
+        elif node[0] == 'footprint':
+            _, _, on_board = part_frame(node)
+            for pad in children(node, 'pad'):
+                read = file_pad(pad, stack, on_board)
+                # An unplated pad as large as its hole is drilled away.
+                if not read['hole_alone']:
+                    add(pad, item_net(pad),
+                        [(layer, outline_shape(outline))
+                         for layer, outlines in read['copper'].items() for outline in outlines
+                         if outline.chords] + pad_barrel(pad, stack, on_board))
+            for child in node:
+                if not isinstance(child, list):
+                    continue
+                if child[0] == 'zone':
+                    add_zone(child)
+                elif child[0].startswith('fp_'):
+                    add_drawing(['gr_' + child[0][3:], *child[1:]], on_board)
+    return found
+
+
+def touching_items(items):
+    """The pairs of items of different nets, and of two items without a net, whose copper touches:
+    (place of the first, place of the second, layer, shape, shape)."""
+    layers = {}
+    for i, item in enumerate(items):
+        for layer, shape in item['shapes']:
+            layers.setdefault(layer, []).append((i, shape))
+    tests = 0
+    for layer, shapes in sorted(layers.items()):
+        shapes.sort(key=lambda entry: entry[1].box[0])
+        active = []
+        for i, shape in shapes:
+            left, bottom, _, top = shape.box
+            active = [(j, other) for j, other in active if other.box[2] >= left - 2 * TOLERANCE]
+            net = items[i]['net']
+            tests += len(active)
+            if tests > MOST_PAIR_TESTS:
+                raise TooMuchCopper
+            for j, other in active:
+                if (i != j and not (net and items[j]['net'] == net)
+                        and other.box[1] <= top + 2 * TOLERANCE
+                        and other.box[3] >= bottom - 2 * TOLERANCE and touching(shape, other)):
+                    yield j, i, layer, other, shape
+            active.append((i, shape))
+
+
+def nearest_points(a, b, c, d):
+    """A point of each of the chords a-b and c-d, at their distance from each other."""
+    dx, dy, ex, ey = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]
+    cross = dx * ey - dy * ex
+    if cross:
+        t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / cross
+        u = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / cross
+        if 0 <= t <= 1 and 0 <= u <= 1:
+            point = a[0] + t * dx, a[1] + t * dy
+            return point, point
+
+    def foot(point, start, end):
+        x, y = end[0] - start[0], end[1] - start[1]
+        square = x * x + y * y
+        t = ((point[0] - start[0]) * x + (point[1] - start[1]) * y) / square if square else 0.0
+        t = max(0.0, min(1.0, t))
+        return start[0] + t * x, start[1] + t * y
+
+    return min([(a, foot(a, c, d)), (b, foot(b, c, d)), (foot(c, a, b), c),
+                (foot(d, a, b), d)], key=lambda pair: math.dist(*pair))
+
+
+def contacts(one, two):
+    """Points where two touching shapes have copper in common: between their nearest chords, and
+    the ends of the chords of one that lie in the area of the other."""
+    if len(one.chords) > len(two.chords):
+        one, two = two, one
+    reach = one.radius + two.radius + TOLERANCE + ROUNDING
+    found = {}
+
+    def add(point):
+        found.setdefault((round(point[0], 3), round(point[1], 3)), point)
+
+    for a, b in one.chords:
+        left, right = sorted((a[0], b[0]))
+        bottom, top = sorted((a[1], b[1]))
+        for c, d in two.near_chords(left - reach, bottom - reach, right + reach, top + reach):
+            p, q = nearest_points(a, b, c, d)
+            apart = math.dist(p, q)
+            if apart <= reach:
+                low = max(0.0, 1 - two.radius / apart) if apart else 0.0
+                high = min(1.0, one.radius / apart) if apart else 0.0
+                t = max(0.0, min(1.0, (low + high) / 2))
+                add((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    for inner, area in ((one, two), (two, one)):
+        if area.filled:
+            left, bottom, right, top = area.box
+            for chord in inner.near_chords(left, bottom, right, top):
+                for point in chord:
+                    if area.contains(point):
+                        add(point)
+        if len(found) > MOST_CONTACTS:
+            break
+    return list(found.values())
+
+
+def covered(point, shapes):
+    """Whether a point lies on one of the shapes."""
+    x, y = point
+    for shape in shapes:
+        reach = shape.radius + TOLERANCE + ROUNDING
+        left, bottom, right, top = shape.box
+        if not (left - TOLERANCE <= x <= right + TOLERANCE
+                and bottom - TOLERANCE <= y <= top + TOLERANCE):
+            continue
+        if shape.contains(point) or any(
+                segment_distance(point, a, b) <= reach
+                for a, b in shape.near_chords(x - reach, y - reach, x + reach, y + reach)):
+            return True
+    return False
+
+
+def contour_chords(outline, contour):
+    """Adds the pieces of a contour of the source board to an outline."""
+    for segment in contour['segments']:
+        (kind, data), = segment.items()
+        if kind == 'Line':
+            outline.line((data['from']['x'], data['from']['y']), (data['to']['x'], data['to']['y']))
+        else:
+            start, end = data['start_deg'], data['end_deg']
+            sweep = (start - end if data['clockwise'] else end - start) % 360
+            sweep = 360.0 if sweep < 1e-9 else sweep
+            outline.arc((data['center']['x'], data['center']['y']), data['radius'],
+                        math.radians(start), math.radians(-sweep if data['clockwise'] else sweep))
+
+
+def filled_shape(contours, radius=0.0):
+    outline = Outline()
+    for contour in contours:
+        contour_chords(outline, contour)
+    return Shape(outline.chords, radius, filled=True) if outline.chords else None
+
+
+def source_pad_shape(kind, width, height, at, turn):
+    def place(x, y):
+        x, y = turned(x, y, turn)
+        return x + at['x'], y + at['y']
+
+    short = min(width, height)
+    if short <= 0:
+        return None
+    if kind == 'Round' and width == height:
+        return Shape([(place(0.0, 0.0), place(0.0, 0.0))], width / 2)
+    if kind in ('Round', 'Oval'):
+        radius = short / 2
+    elif kind == 'Rectangle':
+        radius = 0.0
+    else:
+        radius = kind['RoundedRectangle']['radius_ratio'] * short
+    round_by = dict.fromkeys(CORNERS, radius) if radius else None
+    return outline_shape(closed(rectangle(width, height, round_by), place))
+
+
+def source_hole_shape(hole, at, turn):
+    """The wall of a hole of the source board's pad, turned with its pad by `turn` degrees."""
+    (kind, data), = hole.items()
+    spot, turn = (at['x'], at['y']), turn + data.get('rotation_deg', 0.0)
+    if kind == 'Round':
+        return slot_shape(spot, data['diameter'], data['diameter'], turn)
+    if kind == 'Slot':
+        return slot_shape(spot, data['length'], data['width'], turn)
+    return source_pad_shape('Rectangle', data['side'], data['side'], at, turn)
+
+
+def source_copper(source, board, stack):
+    """The copper that the source board itself holds, as shapes by layer name and net name (None
+    for none): its tracks, vias, pads, and copper drawings. A fill that we worked out is no
+    proof, and neither `source.json` nor the document tells it from a drawn area of a net. So of
+    the document's copper regions we take only those without a net and without a hole: a pour
+    has a net, and the planes that we work out have holes."""
+    found = {}
+    if not source:
+        return found
+    source = source['board']
+
+    def name_of(index):
+        layer = board['layers'].get(f'layer-{index}')
+        if not layer or layer['kind'] != 'copper':
+            return None
+        name = copper_name(board, f'layer-{index}')
+        return name if name in stack else None
+
+    def add(layers, net, shape):
+        for layer in layers:
+            if layer and shape:
+                found.setdefault((layer, net), []).append(shape)
+
+    for item in source.get('copper', []):
+        (kind, data), = item.items()
+        net = data.get('net')
+        if kind == 'Track':
+            ends = [(data[end]['x'], data[end]['y']) for end in ('from', 'to')]
+            add([name_of(data['layer'])], net, Shape([tuple(ends)], data['width'] / 2))
+        elif kind == 'TrackArc':
+            line = Outline()
+            sweep = (data['end_deg'] - data['start_deg']) % 360
+            line.arc((data['center']['x'], data['center']['y']), data['radius'],
+                     math.radians(data['start_deg']), math.radians(sweep or 360.0))
+            add([name_of(data['layer'])], net, Shape(line.chords, data['width'] / 2))
+        elif kind == 'Via':
+            span = stack
+            if data.get('layers'):
+                ends = [name_of(index) for index in data['layers']]
+                if None in ends:
+                    continue
+                first, last = sorted(stack.index(end) for end in ends)
+                span = stack[first:last + 1]
+            at = data['at']['x'], data['at']['y']
+            add(span, net, Shape([(at, at)], data['diameter'] / 2))
+        elif kind in ('Pad', 'PolygonPad'):
+            own = name_of(data['layer'])
+            hole = data.get('hole')
+            layers = stack if hole and (data.get('plated') or not own) else [own]
+            inner = {name_of(index): contours for index, contours in data.get('inner') or []}
+            if hole and data.get('plated'):
+                add(stack, net, source_hole_shape(hole, data['at'],
+                                                  data.get('rotation_deg', 0.0)))
+            for layer in layers:
+                below = layer == 'B.Cu' and data.get('bottom')
+                if layer in inner:
+                    for contour in inner[layer]:
+                        add([layer], net, filled_shape([contour]))
+                elif kind == 'PolygonPad':
+                    for contour in below or data['shapes']:
+                        add([layer], net, filled_shape([contour]))
+                else:
+                    form, width, height = below or (data['shape'], data['size_x'], data['size_y'])
+                    add([layer], net, source_pad_shape(form, width, height, data['at'],
+                                                       data['rotation_deg']))
+    for item in source.get('graphics', []):
+        (kind, data), = item.items()
+        layer = name_of(data['layer'])
+        if not layer:
+            continue
+        if kind == 'Area':
+            add([layer], None, filled_shape([data['contour'], *data.get('holes', [])]))
+            continue
+        line = Outline()
+        if kind == 'Path':
+            contour_chords(line, data['contour'])
+        elif kind == 'Line':
+            line.line(*((data[end]['x'], data[end]['y']) for end in ('from', 'to')))
+        else:
+            sweep = (data['end_deg'] - data['start_deg']) % 360
+            line.arc((data['center']['x'], data['center']['y']), data['radius'],
+                     math.radians(data['start_deg']), math.radians(sweep or 360.0))
+        if line.chords:
+            add([layer], None, Shape(line.chords, data['width'] / 2))
+    for region in board.get('copper_regions', {}).values():
+        layer = copper_name(board, region['layer'])
+        if net_name(board, region.get('net')) is not None:
+            continue
+        for piece in region['regions']:
+            outline = None if piece.get('holes') else neutral_outline(piece)
+            if outline is not None and outline.chords and layer in stack:
+                add([layer], None, Shape(outline.chords, filled=True))
+    return found
+
+
+def evidence_of(source, board_id, board, stack, names):
+    """The copper against which a short is judged: that of the source board, or for a document
+    written by hand, which has none, that of the document itself."""
+    if source:
+        return source_copper(source, board, stack)
+    found = {}
+    loose = []
+    for net, nodes in [*source_nodes(board_id, board, loose=loose).items(), ('', loose)]:
+        for node in nodes:
+            for layer, shape in node:
+                found.setdefault((layer, (names.get(net, net)) or None), []).append(shape)
+    return found
+
+
+def short_text(nets, layer, place):
+    first, second = sorted((net or 'copper without a net' for net in nets),
+                           key=lambda net: net == 'copper without a net')
+    return f'{first} and {second} on {layer} at {where(*place)}'
+
+
+def find_shorts(items, source, names):
+    """The shorts of the copper `items`, by (nets, layer, place): (whether the source has it, the
+    pairs of identifiers). Two nets short where their copper touches, or where copper without a
+    net joins them. Copper without a net on copper of a net is listed too, with the net '', as
+    KiCad reports it. `names` gives the source's name of a net that we wrote under another one."""
+    parent = list(range(len(items)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    direct, bridged, internal = [], [], []
+    for i, j, layer, one, two in touching_items(items):
+        nets = items[i]['net'], items[j]['net']
+        entry = (i, j, layer, one, two)
+        if all(nets):
+            direct.append(entry)
+        elif any(nets):
+            bridged.append(entry if not nets[0] else (j, i, layer, two, one))
+        else:
+            parent[root(i)] = root(j)
+            internal.append(entry)
+
+    def judge(layer, one, two, first, second):
+        """Where two shapes touch, and the first of those places where the source lacks copper of
+        one of the two nets (None for none)."""
+        points = contacts(one, two)
+        own = [source.get((layer, names.get(net, net) or None), []) for net in (first, second)]
+        for point in points[:MOST_CONTACTS]:
+            if not all(covered(point, shapes) for shapes in own):
+                return points[0], point
+        if not points:
+            # No point to prove it at: never the source's.
+            return one.chords[0][0], one.chords[0][0]
+        return points[0], points[MOST_CONTACTS] if len(points) > MOST_CONTACTS else None
+
+    found = {}
+
+    def add(nets, layer, place, lacking, pair):
+        at = lacking or place
+        key = (tuple(sorted(nets)), layer, (round(at[0], 2), round(at[1], 2)))
+        excused, pairs = found.get(key, (True, set()))
+        found[key] = excused and lacking is None, pairs | {pair}
+
+    for i, j, layer, one, two in direct:
+        nets = items[i]['net'], items[j]['net']
+        add(nets, layer, *judge(layer, one, two, *nets),
+            frozenset((items[i]['uuid'], items[j]['uuid'])))
+    # The nets that each piece of copper without a net touches.
+    joined, broken = {}, {}
+    for i, j, layer, one, two in internal:
+        lacking = judge(layer, one, two, '', '')[1]
+        if lacking:
+            broken[root(i)] = lacking
+    for i, j, layer, one, two in bridged:
+        net = items[j]['net']
+        place, lacking = judge(layer, one, two, '', net)
+        add(('', net), layer, place, lacking, frozenset((items[i]['uuid'], items[j]['uuid'])))
+        said = joined.setdefault(root(i), {}).setdefault(net, [layer, place, None, set()])
+        if lacking and not said[2]:
+            said[0], said[2] = layer, lacking
+        said[3].add(frozenset((items[i]['uuid'], items[j]['uuid'])))
+    for group, nets in joined.items():
+        ordered = sorted(nets)
+        for n, first in enumerate(ordered):
+            for second in ordered[n + 1:]:
+                one, two = nets[first], nets[second]
+                worse = two if two[2] and not one[2] else one
+                add((first, second), worse[0], worse[1], worse[2] or broken.get(group),
+                    frozenset().union(*one[3], *two[3]))
+    return found
+
+
+# What KiCad 10.0.9 calls copper of two nets that touches. A clearance violation is one only when
+# the distance is nothing; zones against zones are not reported this way, and we look ourselves.
+KICAD_SHORTS = ('shorting_items', 'tracks_crossing')
+KICAD_TOUCHES = ('clearance', 'hole_clearance')
+NO_DISTANCE = re.compile(r'actual 0\.0+ mm')
+KICAD_NET = re.compile(r'\[(.*)\]')
+
+
+def kicad_shorts(report, items):
+    """The pairs of items of two nets, or of a net and none, that KiCad's report says touch:
+    (nets, layer, place, identifiers). The nets are those of the file as we wrote it: KiCad gives
+    a track or via the net of a pad under it when it loads a board. An item that is not among
+    ours counts only in a short that KiCad names one: a hole without copper is near copper in
+    other reports."""
+    nets = {item['uuid']: item['net'] for item in items}
+    for violation in report.get('violations', []):
+        kind, both = violation['type'], violation.get('items', [])
+        if len(both) != 2 or not (kind in KICAD_SHORTS or (
+                kind in KICAD_TOUCHES and NO_DISTANCE.search(violation['description']))):
+            continue
+        pair = []
+        for item in both:
+            said = KICAD_NET.search(item['description'])
+            said = said[1] if said and said[1] != '<no net>' else ''
+            pair.append(nets.get(item.get('uuid'), said))
+        unknown = any(item.get('uuid') not in nets for item in both)
+        if pair[0] == pair[1] or (unknown and (kind not in KICAD_SHORTS or any(
+                item['description'].startswith('NPTH') for item in both))):
+            continue
+        layer = next((word for item in both for word in item['description'].split()
+                      if word.endswith(('.Cu', '.Cu,'))), 'a copper layer').rstrip(',')
+        position = both[0].get('pos', {})
+        yield (tuple(sorted(pair)), layer, (position.get('x', 0.0), -position.get('y', 0.0)),
+               frozenset(item.get('uuid') for item in both))
+
+
+def numbered_twins(written, source, stack, names):
+    """Says of two written pads, by their identifiers, whether they are two pads of one part
+    with one number that the source board holds too, with these nets and their copper apart.
+    KiCad reports such pads as shorted although nothing joins them."""
+    pads, held = {}, {}
+    for part, node in enumerate(children(written, 'footprint')):
+        reference, _, on_board = part_frame(node)
+        for pad in children(node, 'pad'):
+            read = file_pad(pad, stack, on_board)
+            shapes = [(layer, outline_shape(outline))
+                      for layer, outlines in read['copper'].items() for outline in outlines
+                      if outline.chords]
+            pads[value(pad, 'uuid')] = part, reference, pad[1], item_net(pad), shapes
+    for item in (source or {}).get('board', {}).get('copper', []):
+        (kind, data), = item.items()
+        if kind in ('Pad', 'PolygonPad') and data.get('owner') and data.get('number'):
+            held.setdefault((data['owner'], data['number']), []).append(item)
+
+    def as_held(uuid):
+        """The source's pads that the written pad stands for: of its part, number, and net,
+        with their center on its copper."""
+        _, reference, number, net, shapes = pads[uuid]
+        net = names.get(net, net) or None
+        return [item for item in held.get((reference, number), [])
+                for data in item.values()
+                if data.get('net') == net
+                and covered((data['at']['x'], data['at']['y']), [shape for _, shape in shapes])]
+
+    def apart(one, two, board):
+        first, second = (source_copper({'board': {'copper': [item]}}, board, stack)
+                         for item in (one, two))
+        return not any(contacts(a, b)
+                       for (layer, _), shapes in first.items()
+                       for (other, _), others in second.items() if layer == other
+                       for a in shapes for b in others)
+
+    def twins(pair, board):
+        if len(pair) != 2 or not all(uuid in pads for uuid in pair):
+            return False
+        one, two = (pads[uuid] for uuid in pair)
+        if one[0] != two[0] or not one[2] or one[2] != two[2] or one[3] == two[3]:
+            return False
+        first, second = (as_held(uuid) for uuid in pair)
+        return bool(first and second) and all(apart(a, b, board)
+                                              for a in first for b in second)
+
+    return twins
+
+
+def compare_shorts(written, refilled, reports, source, document, renamed=None):
+    """Copper of two nets that touches, in the board as written and with the zones that KiCad
+    filled again, by our own look at the copper and by KiCad's reports of both. A short is noted
+    only where the source's own copper of both nets is, and wrong otherwise. One that only KiCad
+    reports is noted for two pads with one number that the source holds apart. No note of the
+    writer explains one. `renamed` gives the source's name of a net that we wrote under another."""
+    board_id, board = the_board(document)
+    items = board_copper(written)
+    stages = {'as saved': items,
+              'after a refill': [item for item in items if not item['zone']]
+                                + [item for item in board_copper(refilled) if item['zone']]}
+    names = dict(renamed or {})
+    evidence = evidence_of(source, board_id, board, copper_layers(written), names)
+    twins = numbered_twins(written, source, copper_layers(written), names)
+    cell = Cell(len(items))
+    found, reported = {}, set()
+    for stage, copper in stages.items():
+        try:
+            shorts = find_shorts(copper, evidence, names)
+        except TooMuchCopper:
+            cell.wrong.append(f'not measured {stage}: too much copper to compare')
+            continue
+        for nets, layer, place, pair in kicad_shorts(reports.get(stage, {}), items):
+            if any(key[0] == nets and pair <= frozenset().union(*merged)
+                   for key, (_, merged) in shorts.items()):
+                continue
+            key = (nets, layer, (round(place[0], 2), round(place[1], 2)))
+            proven = twins(pair, board)
+            if key not in shorts:
+                reported.add(key)
+                shorts[key] = proven, {pair}
+            elif key in reported:
+                shorts[key] = shorts[key][0] and proven, shorts[key][1] | {pair}
+        for key, (excused, _) in shorts.items():
+            said = found.setdefault(key, {})
+            said[stage] = excused
+    for (nets, layer, place), said in sorted(found.items()):
+        only = f', only {next(iter(said))}' if len(said) == 1 else ''
+        if (nets, layer, place) in reported:
+            only += ', only KiCad reports it'
+        text = short_text(nets, layer, place) + only
+        (cell.noted if all(said.values()) else cell.wrong).append(text)
+    return cell
+
+
 # --- Running KiCad --------------------------------------------------------------------------
 
 class KiCad:
@@ -3853,7 +4501,7 @@ def check_board(kicad, name, source, work):
     document = json.loads((source / f'{name}.neutral.json').read_text(encoding='utf-8'))
     notes = json.loads((source / f'{name}.notes.json').read_text(encoding='utf-8'))
     board_id, board = the_board(document)
-    _, misnamed = rename_nets(board_id, board, notes['kicad'])
+    changes, misnamed = rename_nets(board_id, board, notes['kicad'])
     losses = Losses(notes['kicad'])
     original = source / f'{name}.source.json'
     original = json.loads(original.read_text(encoding='utf-8')) if original.exists() else None
@@ -3870,12 +4518,18 @@ def check_board(kicad, name, source, work):
     # The design check also writes KiCad's own saved copy, which holds what it read.
     report, saved = work / 'drc.json', work / 'saved' / pcb.name
     saved.parent.mkdir()
-    shutil.copyfile(pcb, saved)
+    # Named items, so that both design checks report the same ones. The first check, on a copy
+    # that it leaves alone, judges the zones as we saved them.
+    named = with_uuids(pcb.read_text(encoding='utf-8'))
+    saved.write_text(named, encoding='utf-8')
+    as_saved = work / 'as-saved' / pcb.name
+    as_saved.parent.mkdir()
+    as_saved.write_text(named, encoding='utf-8')
     # The project file holds settings that a refill follows.
     for ending in ('.kicad_pro', '.kicad_dru'):
         beside = source / f'{name}{ending}'
         if beside.exists():
-            for folder in (work, saved.parent):
+            for folder in (work, saved.parent, as_saved.parent):
                 shutil.copyfile(beside, folder / beside.name)
     try:
         kicad.make(report, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
@@ -4019,12 +4673,22 @@ def check_board(kicad, name, source, work):
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
                                    source_lone(board_id, board, fills), notes['kicad'])
 
+    def shorts():
+        output = as_saved.parent / 'drc.json'
+        kicad.make(output, 'pcb', 'drc', '--format', 'json', '--severity-all',
+                   '--all-track-errors', '-o', str(output), str(as_saved))
+        reports = {'as saved': json.loads(output.read_text(encoding='utf-8')),
+                   'after a refill': drc}
+        # The source names a net as it did before the writer gave it another name.
+        renamed = {new: old for old, new in changes}
+        return compare_shorts(parse_board(named), kept, reports, original, document, renamed)
+
     for column, compare in (('nets', nets), ('stackup', stackup), ('outline', outline),
                             ('parts', parts), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
                             ('mask', mask), ('paste', paste), ('zones', zones),
                             ('refill', refill), ('texts', texts), ('drawings', drawings),
-                            ('connections', connections)):
+                            ('connections', connections), ('shorts', shorts)):
         try:
             cell = compare()
         except KiCadError as error:

@@ -86,8 +86,10 @@ size would have. KiCad's copy then shows no difference between such a ring and t
 [the check](kicad-acceptance.md#tracks-and-vias) counts none.
 
 Three cases are on no board of ours: a via that a plane joins directly, a partial-span via that
-ends on a plane, and an unplated hole with copper through a plane. A directly joined via and one that ends on
-a plane follow the rule above; an unplated pad keeps the copper our reader gives it.
+ends on a plane, and an unplated hole with copper through a plane. All three follow the rule
+above. For the unplated pad this rests on the plated ones alone: our reader has no pad size for
+a plane layer and gave the plane the size of the top, which shorted an unplated pad with a ring to a
+plane without its net.
 
 ## In Circuit JSON
 

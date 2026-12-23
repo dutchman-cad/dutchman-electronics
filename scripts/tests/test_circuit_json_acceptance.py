@@ -125,6 +125,44 @@ def by_type(elements, kind):
     return next(e for e in elements if e['type'] == kind)
 
 
+class ShortTests(unittest.TestCase):
+    BOARD = {'boards': {'b': {'layers': {'layer-0': {'kind': 'copper', 'side': 'top'}}}}}
+
+    def shorts(self, other, *own):
+        def trace(number, a, b):
+            return [{'type': 'source_net', 'source_net_id': f'n{number}', 'name': f'N{number}'},
+                    {'type': 'source_trace', 'source_trace_id': f't{number}',
+                     'connected_source_net_ids': [f'n{number}'],
+                     'connected_source_port_ids': []},
+                    {'type': 'pcb_trace', 'source_trace_id': f't{number}', 'route': [
+                        {'route_type': 'wire', 'x': x, 'y': y, 'width': 0.2, 'layer': 'top'}
+                        for x, y in (a, b)]}]
+        elements = [*trace(1, (0, 0), (4, 0)), *other(trace)]
+        raw = {'board': {'copper': [
+            {'Track': {'from': {'x': a[0], 'y': a[1]}, 'to': {'x': b[0], 'y': b[1]},
+                       'layer': 0, 'net': net, 'width': 0.2}} for net, a, b in own],
+            'graphics': []}}
+        return check.compare_shorts(raw, self.BOARD, elements, {}).result()
+
+    def test_a_track_or_an_area_on_a_track_of_another_net_is_wrong(self):
+        def area(trace):
+            net = trace(2, (8, 8), (9, 8))[:1]
+            return [*net, {'type': 'pcb_copper_pour', 'shape': 'polygon', 'layer': 'top',
+                           'source_net_id': 'n2', 'points': [
+                               {'x': x, 'y': y} for x, y in ((1, -1), (3, -1), (3, 1), (1, 1))]}]
+
+        for other in (lambda trace: trace(2, (2, -2), (2, 2)), area):
+            cell = self.shorts(other)
+            self.assertEqual(cell['result'], 'wrong')
+            self.assertIn('N1 and N2 on top at', cell['wrong'][0])
+
+    def test_none_and_the_sources_own(self):
+        self.assertEqual(self.shorts(lambda trace: trace(2, (0, 1), (4, 1)))['result'], 'right')
+        cell = self.shorts(lambda trace: trace(2, (2, -2), (2, 2)), ('N1', (0, 0), (4, 0)),
+                           ('N2', (2, -2), (2, 2)))
+        self.assertEqual((cell['result'], cell['wrong']), ('noted', []))
+
+
 class ComparisonTests(unittest.TestCase):
     def results(self, *args):
         return {name: cell['result'] for name, cell in cells(*args).items()}
@@ -134,13 +172,13 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual({name: c['result'] for name, c in found.items()},
                          {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
                              ('tracks', 'silkscreen', 'drawings', 'paste', 'parts', 'mask',
-                              'connections', 'keepouts'),
+                              'connections', 'shorts', 'keepouts'),
                              'nothing to compare')},
                          found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
                           'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0, 'mask': 0,
-                          'connections': 0, 'keepouts': 0})
+                          'connections': 0, 'shorts': 0, 'keepouts': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -152,7 +190,7 @@ class ComparisonTests(unittest.TestCase):
             'drawings': 'nothing to compare', 'paste': 'nothing to compare',
             'parts': 'nothing to compare',
             'mask': 'nothing to compare', 'connections': 'nothing to compare',
-            'keepouts': 'nothing to compare'})
+            'shorts': 'nothing to compare', 'keepouts': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):

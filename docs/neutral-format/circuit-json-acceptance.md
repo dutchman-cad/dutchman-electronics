@@ -57,9 +57,10 @@ one net without a name takes the new name.
 | parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its turn, whether it is fitted, its kind, and the number of a resistor, capacitor, or inductor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
 | mask | For each pad and via, on each face of which the source says something: the solder mask opening. See [Solder mask](#solder-mask) |
 | connections | For each net: how many connections its copper still needs, and the net of each port. See [Connections](#connections) |
+| shorts | Copper of two nets that touches in the written file. See [Shorts](#shorts) |
 | keepouts | For each keepout of the neutral document: the edge of each area, its layers, `allow_traces`, and `allow_placements`. A `pcb_keepout` that the document does not have, one with `warning_only` or excluded parts, and one with other rules are wrong. A keepout whose rules the fields cannot hold must be missing |
 
-The last three columns compare with `NAME.neutral.json`, the neutral document, also for the test
+The last four columns compare with `NAME.neutral.json`, the neutral document, also for the test
 boards, and reuse what [the KiCad check](kicad-acceptance.md) works out from it. Without that file
 they have nothing to compare.
 
@@ -181,6 +182,17 @@ Each `pcb_port` must stand at a pad and have a `source_port` on exactly one net,
 that pad. A pad element of a pad on a net must have a port.
 
 Copper text has no net and joins nothing here. An unknown net of the source is not counted.
+
+## Shorts
+
+[Connections](#connections) looks at each net by itself, so it cannot see the copper of two nets
+touch. This column does. It takes the wires of `pcb_trace`, `pcb_via`, `pcb_smtpad`,
+`pcb_plated_hole` with its hole, and `pcb_copper_pour`. It takes pads and pours without a net
+too. It finds all pairs of different nets that are at most 0.001 mm apart on a layer, and nets that copper
+without a net joins. It judges them as [the KiCad check does](kicad-acceptance.md#shorts): `noted`
+only where the source's own copper of both sides is, else `wrong`, and no note explains one.
+It compares at most 200 million pairs of boxes on one board, and says so when a board has more.
+`pcb_copper_text` is not looked at.
 
 ## Known differences
 
