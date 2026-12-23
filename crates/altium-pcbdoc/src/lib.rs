@@ -39,7 +39,8 @@ mod texts;
 pub use models::checksum as model_checksum;
 
 use board_model::{
-    Board, Detection, InputFormat, Note, ReadError, ReadOutcome, Severity, MAX_INPUT_BYTES,
+    Board, CopperItem, Detection, InputFormat, Layer, Note, PadPaste, ReadError, ReadOutcome,
+    Severity, MAX_INPUT_BYTES,
 };
 
 /// Streams holding board objects that this version does not read yet. Each one that has data
@@ -519,9 +520,7 @@ impl Altium {
             None => Vec::new(),
         };
         if !mapping.0.is_empty() {
-            // A mapping may split a pad or move it off its layer, and then we do not know where
-            // its paste belongs. Pads that stay as they are keep it.
-            let kept = board_model::map_pad_roles_tracked_with_unplaced(
+            let after = board_model::map_pad_roles_tracked_with_unplaced(
                 &mut copper,
                 &mut graphics,
                 &layers.original_layers,
@@ -529,12 +528,7 @@ impl Altium {
                 &layers.unplaced,
                 &mut notes,
             )?;
-            let had = pad_paste.len();
-            pad_paste = kept
-                .into_iter()
-                .filter_map(|(from, to)| pad_paste.remove(&from).map(|paste| (to, paste)))
-                .collect();
-            let lost = had.saturating_sub(pad_paste.len());
+            let lost = follow_paste(&mut pad_paste, &after, &copper, &layers.layers);
             if lost > 0 {
                 notes.push(Note {
                     severity: Severity::Dropped,
@@ -622,6 +616,45 @@ impl Altium {
             fonts,
         })
     }
+}
+
+/// Moves the paste of the pads, kept by copper index, to where a layer mapping put them. A pad
+/// that is now on an outer face takes its paste there, and one on an inner layer of the stack has
+/// none. Returns how many pads lost paste that may belong somewhere: those that are no longer a
+/// pad, and those on a copper layer with no known place.
+fn follow_paste(
+    paste: &mut std::collections::BTreeMap<usize, PadPaste>,
+    after: &board_model::MappedItems,
+    copper: &[CopperItem],
+    layers: &[Layer],
+) -> usize {
+    let mut old = std::mem::take(paste);
+    for (from, to) in &after.kept {
+        if let Some(value) = old.remove(from) {
+            paste.insert(*to, value);
+        }
+    }
+    for (from, to) in &after.moved {
+        let Some(CopperItem::Pad { layer, .. } | CopperItem::PolygonPad { layer, .. }) =
+            copper.get(*to)
+        else {
+            continue;
+        };
+        match layers.get(*layer) {
+            Some(Layer { side: Some(_), .. }) => {
+                if let Some(value) = old.remove(from) {
+                    paste.insert(*to, value);
+                }
+            }
+            Some(Layer {
+                position: Some(_), ..
+            }) => {
+                old.remove(from);
+            }
+            _ => {}
+        }
+    }
+    old.len()
 }
 
 /// The streams whose objects are counted per layer, for `layers` and for each layer in
