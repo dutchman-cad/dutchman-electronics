@@ -469,6 +469,13 @@ estimate, not KiCad's own fill: it can keep copper fixed that KiCad would fill w
 
 A layer mapping that changes the copper also leaves every polygon as fixed copper.
 
+A refill in KiCad keeps the edge distance and the distance from unplated holes of our fill by the
+custom rules file written beside the board (see
+[Zones that are filled again](../neutral-format/kicad-writer.md#zones-that-are-filled-again)).
+It still leaves out copper narrower than the minimum width, which our fill keeps: our fill is the
+polygon less its obstacles, with no least width. None of our test boards shows what Fusion does with
+such a neck, so we keep both and the zones' note says so.
+
 ### Thermal and hatch evidence audit
 
 We audited the saved XML in all eleven CC0 Fusion boards (f01–f06 and

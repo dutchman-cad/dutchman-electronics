@@ -3675,10 +3675,11 @@ def check_board(kicad, name, source, work):
     saved.parent.mkdir()
     shutil.copyfile(pcb, saved)
     # The project file holds settings that a refill follows.
-    project = source / f'{name}.kicad_pro'
-    if project.exists():
-        for folder in (work, saved.parent):
-            shutil.copyfile(project, folder / project.name)
+    for ending in ('.kicad_pro', '.kicad_dru'):
+        beside = source / f'{name}{ending}'
+        if beside.exists():
+            for folder in (work, saved.parent):
+                shutil.copyfile(beside, folder / beside.name)
     try:
         kicad.make(report, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
                    '--save-board', '-o', str(report), str(saved))

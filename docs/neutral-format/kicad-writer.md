@@ -1177,6 +1177,38 @@ arcs in the outline of a custom pad where they are. Our minimum is then a little
 Text on a copper layer is not measured, because only KiCad has the shapes of its letters. Text that
 is closer to a hole or to the edge than everything else is still reported.
 
+### Zones that are filled again
+
+A zone has settings of its own for the clearance to copper, but none for the distance from the
+board's edge or from an unplated hole. KiCad 10.0.9 fills it again with the board's minimums for
+those two, which our project file may have lowered to the closest copper on the board, and with
+0.25 mm from a hole when no file states another number. So a refill can put copper where the saved
+fill keeps away: we saw a saved fill stay its zone's clearance from an unplated hole, and KiCad's
+refill of that zone come to 0.25 mm of it.
+
+When that would happen, we also write `<board>.kicad_dru`, with rules for zones alone, per copper
+layer:
+
+```
+(rule "zones keep from unplated holes on F.Cu"
+ (layer "F.Cu")
+ (condition "A.Type == 'Zone' && B.Pad_Type == 'NPTH, mechanical'")
+ (constraint hole_clearance (min 0.6mm)))
+```
+
+The edge has the same form with `edge_clearance` and the condition `A.Type == 'Zone'`. Both held in
+`kicad-cli pcb drc --refill-zones` of KiCad 10.0.9.
+
+- Each distance is measured on the saved fill, rounded down to 0.0001 mm, so a refill by the rule
+  takes no saved copper away.
+- It is never more than the board's own rule for the distance to the edge (0.5 mm without one), or
+  than the largest clearance of the zones of the layer for a hole.
+- A layer with a zone that has no saved fill gets no rule.
+- A KiCad board that we convert gets no file: its own project and custom rules say how to fill it.
+
+A zone's minimum width is another matter: a refill leaves out copper narrower than it, and pieces
+that are narrower throughout. A fill that another program saved may hold such copper.
+
 ### Ring width and solder mask
 
 - Some boards have plated pads or vias whose copper is exactly as large as the hole. They have no

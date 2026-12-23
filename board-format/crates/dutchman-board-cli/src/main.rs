@@ -343,6 +343,17 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
             &budget,
             o.strict,
         )?;
+        let rules = dutchman_board_format_kicad::encode_zone_rules(
+            &decoded.document,
+            &encoded,
+            &project,
+            &budget,
+        )?;
+        // KiCad reads the rules of the file with the project's name and this ending.
+        let rules_path = Path::new(project_path)
+            .with_extension("kicad_dru")
+            .to_string_lossy()
+            .into_owned();
         report.target = target;
         report
             .notes
@@ -351,14 +362,16 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
                 encoded.notes,
                 project.notes,
             ));
-        write_files(
-            &[
-                (out, encoded.bytes.as_slice()),
-                (project_path, project.bytes.as_slice()),
-            ],
-            o.overwrite,
-        )?;
-        for (path, bytes) in [(out, &encoded.bytes), (project_path, &project.bytes)] {
+        let mut files = vec![
+            (out, encoded.bytes.as_slice()),
+            (project_path, project.bytes.as_slice()),
+        ];
+        if let Some(rules) = &rules {
+            report.notes.extend(rules.notes.iter().cloned());
+            files.push((rules_path.as_str(), rules.bytes.as_slice()));
+        }
+        write_files(&files, o.overwrite)?;
+        for (path, bytes) in files {
             report.artifacts.push(Artifact {
                 path: path.to_string(),
                 sha256: neutral::sha256_hex(bytes),

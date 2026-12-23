@@ -12,8 +12,10 @@ use std::f64::consts::{PI, TAU};
 
 mod held;
 mod lone;
+mod room;
 pub(super) use held::settle;
 pub(super) use lone::note as note_lone_copper;
+pub(super) use room::{measure as measure_zone_room, Room};
 
 /// KiCad 10.0.9 reports a distance only when it is more than this below the minimum, in millimeters.
 /// A distance no larger than this is contact for us: as a minimum it would turn the check off.
