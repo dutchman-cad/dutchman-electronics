@@ -1399,7 +1399,7 @@ fn zones(mut drawn: Vec<Drawn>, edge: f64, out: &mut ReadOutcome) {
     note(
         &mut out.board.pour_notes,
         Severity::Info,
-        format!("{count} pour zone(s) take the polygon's edge width as their minimum width; a program that fills them again computes its own copper"),
+        format!("{count} pour zone(s) take the polygon's edge width as their minimum width; a program that fills them again computes its own copper, and KiCad leaves out copper narrower than that width, which the saved fill keeps"),
     );
     // Highest first: the smaller rank, then the smaller outline, so that no two are equal.
     zones.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));

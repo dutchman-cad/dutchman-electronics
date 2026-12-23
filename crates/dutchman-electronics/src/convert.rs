@@ -44,7 +44,10 @@ not converted; we say when there are some.
   kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
               smallest widths and clearances, or text variables, we also write them to the
               KiCad project file something.kicad_pro beside it. The parts' 3D models that
-              the board holds go as STEP files into the folder 3dmodels beside it
+              the board holds go as STEP files into the folder 3dmodels beside it. When
+              filling a zone again would take it closer to the board's edge or to an unplated
+              hole than its saved fill is, the custom rules file something.kicad_dru keeps that
+              distance
   tscircuit   a Circuit JSON file; name it something.circuit.json
   neutral     our own neutral design document (JSON)
 
@@ -56,8 +59,8 @@ over, by kind, with the first few names. Check that list before you rely on the 
 options:
   --notes          also write every note to FILE.notes.json
   --strict         write nothing if anything would be lost
-  --force          replace FILE, its KiCad project file, its 3D model files, and with
-                   --notes FILE.notes.json, if they already exist
+  --force          replace FILE, its KiCad project and custom rules files, its 3D model
+                   files, and with --notes FILE.notes.json, if they already exist
   --board NAME     which board of an Altium project or tscircuit panel to convert
   --project FILE   the project whose parameters the board's texts use; for a KiCad board,
                    a .kicad_pro to take the net classes and minimums from as well.
@@ -284,14 +287,20 @@ fn convert(
         let system = crate::overlay::SystemFonts::native();
         crate::overlay::fit_texts(&outcome, altium, kicad, &system, &mut document);
     }
-    let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
-        format!(
-            "cannot convert {} to {}: {}",
-            request.input.display(),
-            request.target.label(),
-            shortened(&e.message, MOST_ERROR)
-        )
-    })?;
+    // A KiCad board brings rules of its own, and the note about them says to copy those over.
+    #[cfg(feature = "kicad")]
+    let own_rules = format == board_model::InputFormat::name(&kicad_pcb::KiCad);
+    #[cfg(not(feature = "kicad"))]
+    let own_rules = false;
+    let encoded =
+        encode(&document, request.target, project.as_deref(), !own_rules).map_err(|e| {
+            format!(
+                "cannot convert {} to {}: {}",
+                request.input.display(),
+                request.target.label(),
+                shortened(&e.message, MOST_ERROR)
+            )
+        })?;
     let notes = encoded.notes;
     see(Seen {
         source: &outcome,
@@ -306,6 +315,20 @@ fn convert(
     }
 
     let mut files = Vec::new();
+    // KiCad reads the rules of the file with the project's name and this ending.
+    let rules_path = project.as_ref().map(|p| p.with_extension("kicad_dru"));
+    match (rules_path, encoded.rules) {
+        (Some(path), Some(bytes)) => {
+            check_free(request, &[path.as_path()], None)?;
+            check_source(&path, opened())?;
+            files.push((path, bytes));
+        }
+        (Some(path), None) if path.exists() => losses.push_str(&format!(
+            "\n{} was there before and stays as it is; KiCad will apply it to the new board.",
+            path.display()
+        )),
+        _ => {}
+    }
     match (project, encoded.project) {
         (Some(path), Some(bytes)) => {
             check_own_project(&path, &[&request.input, &input.path])?;
@@ -428,23 +451,31 @@ struct Encoded {
     bytes: Vec<u8>,
     /// The KiCad project file, when it holds something of the board.
     project: Option<Vec<u8>>,
+    /// The custom rules file beside a KiCad board, when its zones need one to be filled again.
+    rules: Option<Vec<u8>>,
     /// The model files that a KiCad board links.
     models: Vec<ModelFile>,
     /// Every note, those the document already carries included.
     notes: Vec<Note>,
 }
 
-/// Encodes the document. `project` is where a KiCad project file would go.
-fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result<Encoded, Refusal> {
+/// Encodes the document. `project` is where a KiCad project file would go; `rules` asks for the
+/// custom rules file beside it too, when the zones need one.
+fn encode(
+    document: &Document,
+    target: Target,
+    project: Option<&Path>,
+    rules: bool,
+) -> Result<Encoded, Refusal> {
     let budget = Budget::default();
     match target {
         Target::Kicad => {
-            let (board, beside, models) = match project {
-                Some(path) => encode_with_project(document, path, &budget)?,
+            let (board, beside, rules, models) = match project {
+                Some(path) => encode_with_project(document, path, &budget, rules)?,
                 None => {
                     let (board, models) =
                         dutchman_board_format_kicad::encode_with_models(document, &budget, false)?;
-                    (board, None, models)
+                    (board, None, None, models)
                 }
             };
             let mut notes = document.notes.clone();
@@ -462,9 +493,14 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
                     None
                 }
             };
+            let rules = rules.map(|rules| {
+                notes.extend(rules.notes);
+                rules.bytes
+            });
             Ok(Encoded {
                 bytes: board.bytes,
                 project,
+                rules,
                 models,
                 notes,
             })
@@ -475,6 +511,7 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
             Ok(Encoded {
                 bytes: written.bytes,
                 project: None,
+                rules: None,
                 models: Vec::new(),
                 notes: written.notes,
             })
@@ -484,6 +521,7 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
             Ok(Encoded {
                 bytes: written.bytes,
                 project: None,
+                rules: None,
                 models: Vec::new(),
                 notes: document.notes.clone(),
             })
@@ -491,15 +529,17 @@ fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result
     }
 }
 
-/// The board, the project file for `path` unless it would say no more than its own name, and the
-/// model files.
+/// The board, the project file for `path` unless it would say no more than its own name, the
+/// custom rules file when `rules` asks for one and the zones need it, and the model files.
 fn encode_with_project(
     document: &Document,
     path: &Path,
     budget: &Budget,
+    rules: bool,
 ) -> Result<
     (
         dutchman_board_format_kicad::Encoded,
+        Option<dutchman_board_format_kicad::Encoded>,
         Option<dutchman_board_format_kicad::Encoded>,
         Vec<ModelFile>,
     ),
@@ -518,7 +558,12 @@ fn encode_with_project(
         )
     })?;
     let says_more = keys.keys().any(|key| key != "meta");
-    Ok((board, says_more.then_some(project), models))
+    let rules = if rules {
+        dutchman_board_format_kicad::encode_zone_rules(document, &board, &project, budget)?
+    } else {
+        None
+    };
+    Ok((board, says_more.then_some(project), rules, models))
 }
 
 // ---- files -----------------------------------------------------------------------------

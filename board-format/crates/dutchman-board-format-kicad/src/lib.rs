@@ -18,11 +18,13 @@ mod project;
 mod sizes;
 mod track_ends;
 mod unused_layers;
+mod zone_rules;
 pub use models::{ModelFile, MODEL_FOLDER};
 pub use project::{
     combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
     CLASS_PRIORITY, DESIGN_RULES,
 };
+pub use zone_rules::encode_zone_rules;
 
 /// A staged artifact and the additional encode losses.
 #[derive(Debug)]
