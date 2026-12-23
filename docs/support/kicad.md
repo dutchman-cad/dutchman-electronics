@@ -27,7 +27,8 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Layer purposes and pairs in the board model | Approximated | Every layer of the table is in `Board.layers` with the counts `layers` gives. The `purpose` comes from the standard layer name, not from the file: `F.CrtYd`/`B.CrtYd` courtyard, `F.Fab`/`B.Fab` assembly, `F.Adhes`/`B.Adhes` glue points; `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User` and `Margin` are `Other` in words; `User.N` layers have none, whatever their user name. These three front layers are paired with their back layers. The [layer list tests][layerlist] check them on `k10-one-resistor`. |
 | Layer mapping by purpose (`--layer "purpose:AssemblyTop=..."`) | Approximated | A `purpose:` entry maps every layer with that purpose (and side) as above, so only the courtyard, fabrication, and adhesive layers; a name entry wins over it. A `User.N` layer used as an assembly drawing is mapped by name. The [layer list tests][layerlist] check on `k10-one-resistor` that `purpose:AssemblyTop` draws exactly what `F.Fab` does. |
 | Keepouts | Read exactly | A conversion reads each rule area: its outline, copper layers, and settings. A package leaves it out with a note. |
-| Fabrication/courtyard graphics, paste-only pads | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
+| Fabrication/courtyard graphics | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
+| Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size; a number it has is not kept. Paste drawings are kept. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
 | Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
 
 ## Component bodies
@@ -138,7 +139,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `embedded_fonts` | Skipped | `read`: a yes/no setting; the fonts themselves are under `embedded_files`. |
 | `embedded_files` | Read | `fonts.rs` and `embedded_models.rs`: fonts and 3D models. Other file types are noted. |
 | `footprint` | Read | `Reader::footprint`; see [Inside a footprint](#inside-a-footprint). |
-| `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper, and solder mask (paste when mapped). Drawings on other layers are noted unless mapped. |
+| `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Drawings on other layers are noted unless mapped. |
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
 | `gr_text` | Read | `Reader::text`: silkscreen, copper, and solder mask. Texts on other layers are noted. |
 | `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
@@ -163,7 +164,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `attr` | Read in part | `Reader::footprint`: `dnp`. We skip the other keywords without a note. |
 | `property` | Read | `Reader::footprint`: reference, value, text variables, and shown texts. |
 | `variant` | Read in part | `Reader::footprint_variants`: `dnp` and the `Value` field. Other settings and fields are noted. |
-| `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, mask openings, and which paste layers the pad names, with its paste margin ([paste tests](../../crates/kicad-pcb/tests/paste.rs)). Paste margin ratios, clearance, and thermal settings, and pads with no copper layer and no hole, are noted. |
+| `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, mask openings, and which paste layers the pad names, with its paste margin ([paste tests](../../crates/kicad-pcb/tests/paste.rs)). Paste margin ratios, clearance, and thermal settings are noted. A pad with no copper layer and no hole is read as paste and mask openings, with a note (`Reader::bare_openings`). |
 | `model` | Read | `Reader::model`: up to 64 shown models. Hidden models are noted. |
 | `zone` | Read in part | `Reader::zone`, as at the top level. When reading for STEP, footprint fills are noted and left out to match KiCad. |
 | `fp_line`, `fp_rect`, `fp_circle`, `fp_poly` | Read | `Reader::graphic_item`, as for the `gr_` shapes. |

@@ -873,7 +873,16 @@ fn build(
             None if lookup.places.contains_key(&i) => "internal",
             None => "none",
         };
-        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"roles":drawings::roles(l),"paired_layer":drawings::partner(board, i).map(|p| format!("layer-{p}")),"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(invalid)?);
+        let mut attributes = std::collections::BTreeMap::new();
+        if let Some(shown) = board.shown_names.get(&l.name) {
+            attributes.insert("shown_name", shown.clone());
+        }
+        if l.kind == b::LayerKind::Outline {
+            if let Some(width) = board.outline_width {
+                attributes.insert("outline_width", width.to_string());
+            }
+        }
+        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"roles":drawings::roles(l),"paired_layer":drawings::partner(board, i).map(|p| format!("layer-{p}")),"mapping_origin":{"origin":"source"},"attributes":attributes})).map_err(invalid)?);
         if let Some(message) = drawings::layer_losses(board, i, l) {
             dropped(&mut doc, &format!("/layers/{i}"), message);
         }

@@ -300,6 +300,8 @@ struct Reader {
     components: Vec<Placement>,
     edge_open: Vec<Segment>,
     edge_closed: Vec<Contour>,
+    /// How many outline drawings have each stroke width, in nanometers.
+    edge_widths: BTreeMap<i64, usize>,
     /// Which sides' vias the board covers with solder mask unless a via says otherwise
     /// (`(setup (tenting ...))`): top, bottom. `None` when the setup does not say.
     default_tenting: Option<[bool; 2]>,
@@ -660,6 +662,14 @@ impl Reader {
             );
         }
         if layer_name == "Edge.Cuts" {
+            if let Some(width) = Self::stroke_width(n).filter(|w| *w > 0.0) {
+                // In whole nanometers, KiCad's own unit, so that equal widths are one.
+                let count = self
+                    .edge_widths
+                    .entry((width * 1e6).round() as i64)
+                    .or_default();
+                *count = count.saturating_add(1);
+            }
             match shape {
                 Shape::Line(a, b) => self.edge_open.push(Segment::Line { from: a, to: b }),
                 Shape::Arc(a) => self.edge_open.push(a.segment()),
@@ -688,9 +698,11 @@ impl Reader {
             .child("fill")
             .is_some_and(|x| matches!(x.str_at(0), Some("yes") | Some("solid")))
             || n.is_yes("fill");
+        // A read for a package or a picture draws paste only when a layer mapping asks for it.
+        let paste = !self.step || self.mapped_layers.contains(&layer);
         match kind_of {
             Some(LayerKind::Silkscreen | LayerKind::Paste)
-                if kind_of == Some(LayerKind::Silkscreen) || self.mapped_layers.contains(&layer) => {
+                if kind_of == Some(LayerKind::Silkscreen) || paste => {
                 let owner = owner.map(str::to_string);
                 // A filled circle or polygon (rectangles are polygons) is an area, with its
                 // stroke drawn round its edge when it has one, as on copper; any other shape is
@@ -2982,10 +2994,83 @@ impl Reader {
                 mask_expansion: [margin, margin],
             });
         }
-        if hole_only_note {
+        if hole_only_note && !self.bare_openings(pad, &front, copper_center, rotation_deg, owner) {
             self.tally
                 .add(Severity::Dropped, "pad(s) with no copper layer and no hole");
         }
+    }
+
+    /// A pad with no copper and no hole is an opening in the paste and mask layers it names, and
+    /// nothing else. KiCad 10.0.9 plots it at the pad's own size, without the margin or the ratio
+    /// of the pad, its footprint, or the board (`k10-bare-openings`). We keep its openings as
+    /// drawn areas. True when the pad names no copper and each of its paste and mask layers got
+    /// its opening.
+    fn bare_openings(
+        &mut self,
+        pad: &Node,
+        outline: &PadBack,
+        at: Point,
+        rotation_deg: f64,
+        owner: Option<&str>,
+    ) -> bool {
+        let named: Vec<&str> = pad
+            .child("layers")
+            .map(Node::args)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Node::text)
+            .collect();
+        if named.iter().any(|l| l.ends_with(".Cu")) {
+            return false;
+        }
+        let contours: Vec<Contour> = outline
+            .contours()
+            .iter()
+            .map(|c| padshape::placed(c, at, rotation_deg))
+            .collect();
+        let (mut kept, mut lost) = (false, false);
+        for (side, paste_name, mask_name) in [
+            (Side::Top, "F.Paste", "F.Mask"),
+            (Side::Bottom, "B.Paste", "B.Mask"),
+        ] {
+            if named.iter().any(|l| *l == paste_name || *l == "*.Paste") {
+                let layer = self
+                    .layer_index(paste_name)
+                    .filter(|i| !self.step || self.mapped_layers.contains(i));
+                match layer {
+                    Some(layer) => {
+                        for contour in &contours {
+                            self.graphics.push(Graphic::Area {
+                                layer,
+                                contour: contour.clone(),
+                                holes: Vec::new(),
+                                owner: owner.map(str::to_string),
+                            });
+                        }
+                        kept = true;
+                    }
+                    None => lost = true,
+                }
+            }
+            if named.iter().any(|l| *l == mask_name || *l == "*.Mask") {
+                for contour in &contours {
+                    self.mask_openings.push(MaskOpening {
+                        side,
+                        contour: contour.clone(),
+                        holes: Vec::new(),
+                    });
+                }
+                kept = true;
+            }
+        }
+        let whole = kept && !lost;
+        if whole {
+            self.tally.add(
+                Severity::Info,
+                "pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept",
+            );
+        }
+        whole
     }
 
     /// Whether a pad names the paste layer of the top and of the bottom, and if it does, how much
@@ -3574,6 +3659,7 @@ pub fn read(
         components: Vec::new(),
         edge_open: Vec::new(),
         edge_closed: Vec::new(),
+        edge_widths: BTreeMap::new(),
         default_tenting: root.child("setup").and_then(setup_tenting),
         fonts_unused: Vec::new(),
         board_models: Vec::new(),
@@ -3800,6 +3886,28 @@ pub fn read(
     }
     // Every layer of the table is already in `r.layers`; it gets its counts, purpose and pair.
     layer_list::complete(&mut r.layers, root);
+    // The names KiCad shows for copper layers, which its Gerber file names use.
+    let shown_names = r
+        .layers
+        .iter()
+        .filter(|l| matches!(l.kind, LayerKind::Copper | LayerKind::Plane))
+        .filter_map(|l| {
+            let own = shown.get(&l.name).filter(|own| **own != l.name)?;
+            Some((l.name.clone(), own.clone()))
+        })
+        .collect();
+    // The outline is one shape to us, so it gets one width: the one most drawings have.
+    let outline_width = r
+        .edge_widths
+        .iter()
+        .max_by_key(|(width, count)| (**count, std::cmp::Reverse(**width)))
+        .map(|(width, _)| *width as f64 / 1e6);
+    if r.edge_widths.len() > 1 {
+        r.tally.add(
+            Severity::Info,
+            "Edge.Cuts drawings have more than one line width; the whole outline gets the one that most of them have",
+        );
+    }
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
@@ -3840,6 +3948,8 @@ pub fn read(
             hole_paste: r.hole_paste,
             pours: Vec::new(),
             pour_notes: Vec::new(),
+            shown_names,
+            outline_width,
         },
         notes,
         models: r.models_used,

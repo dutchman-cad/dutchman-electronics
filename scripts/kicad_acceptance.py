@@ -874,8 +874,9 @@ def file_pad(pad, stack, on_board, joining=None):
     angle = float(spot[3]) if len(spot) > 3 else 0.0
     hole, dx, dy = None, 0.0, 0.0
     for drill in children(pad, 'drill'):
-        hole = [float(word) for word in drill[1:] if isinstance(word, str) and word != 'oval']
-        hole = (hole[0], hole[-1])
+        sizes = [float(word) for word in drill[1:] if isinstance(word, str) and word != 'oval']
+        # A pad without a hole has a drill token too, when its copper is set off from it.
+        hole = (sizes[0], sizes[-1]) if sizes else None
         for offset in children(drill, 'offset'):
             dx, dy = xy(offset)
 
@@ -2456,6 +2457,9 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
         if kind == 'copper':
             n = next(k for k, s in enumerate(copper) if s is stratum)
             name = 'F.Cu' if n == 0 else 'B.Cu' if n + 1 == len(copper) else f'In{n}.Cu'
+            # KiCad's job file has the name the layer shows, when it has one of its own.
+            attributes = board['layers'][stratum['layer']].get('attributes') or {}
+            name = attributes.get('shown_name') or name
         expected.append((i, path, kinds[kind], name, stratum.get('thickness')))
     cell.compared += len(expected)
     if saved:

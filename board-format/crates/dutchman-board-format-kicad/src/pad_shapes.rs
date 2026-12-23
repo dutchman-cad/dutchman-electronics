@@ -1125,15 +1125,23 @@ impl Around {
     }
 }
 
-/// A pad without a hole on one footprint-local face. KiCad's drill offset needs a drill, so the
-/// pad sits at its copper. A KiCad part may hold a pad on the face it is not on: the pad's place,
+/// A pad without a hole on one footprint-local face. A custom shape sits at its copper. A KiCad part may hold a pad on the face it is not on: the pad's place,
 /// turn, and shape are written the same way, and only its layers change.
 fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &'static str> {
     let Some((shape, offset, turn)) = parts(only) else {
         return Err("The pad has no copper");
     };
+    let mut drill = String::new();
     let (copper, origin) = match plain(shape, 0.0, flip) {
-        Some(copper) => (copper, offset),
+        // A shape off the pad's position is KiCad's drill offset, which a pad without a hole has
+        // too: the pad keeps its position, which the netlist states, and the copper is set off.
+        Some(copper) => {
+            if length(offset) > SAME {
+                let moved = flip.apply(turned(offset, -turn));
+                drill = format!(" (drill (offset {}))", place(moved));
+            }
+            (copper, Point::default())
+        }
         None => {
             let center = turned(sub(Point::default(), offset), -turn);
             let (copper, anchor) = custom(shape, 0.0, flip, center)?;
@@ -1154,7 +1162,7 @@ fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &
         } else {
             "\"B.Cu\""
         },
-        drill: String::new(),
+        drill,
         bored: None,
         stack: String::new(),
         origin,

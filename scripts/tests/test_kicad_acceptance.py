@@ -397,6 +397,13 @@ class CompareTests(unittest.TestCase):
         fewer = {**JOB, 'MaterialStackup': JOB['MaterialStackup'][:3]}
         self.assertIn('2 layers (Copper, Dielectric), expected 3',
                       self.stackup(board(), job=fewer)['text'])
+        # A copper layer with a name of its own has it in the job file, as on
+        # k10-bare-openings.
+        named = board()
+        named['layers']['top']['attributes'] = {'shown_name': 'Top side'}
+        renamed = json.loads(json.dumps(JOB).replace('"Name": "F.Cu"}', '"Name": "Top side"}'))
+        self.assertEqual(self.stackup(named, job=renamed)['text'], 'right')
+        self.assertIn('F.Cu in place of Top side', self.stackup(named)['text'])
 
     def test_zones(self):
         data = board()
@@ -732,6 +739,17 @@ class SavedBoardTests(unittest.TestCase):
                       (100 + x, -100 - v, 100 + u, -100 - y))
         # The unplated slot is as large as its pad: a hole alone.
         self.assertEqual([name for name, pad in pads.items() if pad['hole_alone']], ['U1'])
+
+    def test_a_pad_without_a_hole_with_its_copper_set_off(self):
+        """The numbers of k10-bare-openings.README.txt: KiCad plots pad A at (19.8, 30) and its
+        netlist has it at (20, 30)."""
+        [pad] = check.file_pads(parsed(
+            '(footprint "f" (layer "F.Cu") (at 20 30) (property "Reference" "J1")'
+            ' (pad "A" smd rect (at 0 0 90) (size 0.6 1.25) (drill (offset 0 -0.2))'
+            ' (layers "F.Cu" "F.Mask")))'))
+        self.near(pad['at'], (20, -30))
+        self.near(pad['copper']['F.Cu'][0].bounds(), (19.175, -30.3, 20.425, -29.7))
+        self.assertFalse(pad['hole_alone'])
 
     def test_a_pad_with_a_shape_for_each_layer(self):
         pads = {p['ref'] + p['number']: p for p in check.file_pads(read('k10-padstack'))}

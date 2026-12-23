@@ -290,6 +290,45 @@ fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The name each copper layer shows in KiCad, which its Gerber file names use, as the layer
+/// table writes it after the layer's kind: by KiCad name, from the layer's `shown_name`
+/// attribute. A name that is a layer name of KiCad's own, or that another layer shows already, is
+/// left out.
+fn shown_names<'a>(
+    board: &dutchman_board_model::Board,
+    copper: &'a [(String, String)],
+) -> std::collections::BTreeMap<&'a str, String> {
+    let mut taken = std::collections::BTreeSet::from(["Edge.Cuts"]);
+    taken.extend(copper.iter().map(|(_, name)| name.as_str()));
+    let mut shown = std::collections::BTreeMap::new();
+    for (id, name) in copper {
+        let own = board
+            .layers
+            .get(id)
+            .and_then(|layer| layer.attributes.get("shown_name"));
+        if let Some(own) = own.map(String::as_str) {
+            if !own.is_empty() && !taken.contains(own) {
+                shown.insert(name.as_str(), format!(" {}", quoted(own)));
+                taken.insert(own);
+            }
+        }
+    }
+    shown
+}
+
+/// The line width of the board's edge: the outline layer's `outline_width` attribute, in mm, or
+/// 0.1 when no layer states a usable one.
+fn outline_width(board: &dutchman_board_model::Board) -> f64 {
+    board
+        .layers
+        .values()
+        .filter(|layer| layer.kind == dutchman_board_model::LayerKind::Outline)
+        .filter_map(|layer| layer.attributes.get("outline_width"))
+        .filter_map(|width| width.parse::<f64>().ok())
+        .find(|width| *width > 0.0 && *width <= 100.0)
+        .unwrap_or(0.1)
+}
+
 /// The name of a layer for a note, in quotes: its own, or its ID when it has none.
 fn layer_label(board: &dutchman_board_model::Board, id: &str) -> String {
     let own = board.layers.get(id).and_then(|l| l.name.as_deref());
@@ -345,6 +384,7 @@ fn stack(
         return Ok(out);
     }
     let mut names = std::collections::BTreeMap::new();
+    let shown = shown_names(board, copper);
     out.push_str("(layers ");
     for (i, (id, name)) in copper.iter().enumerate() {
         // Copper has the even numbers: F.Cu 0, B.Cu 2, In1.Cu 4, In2.Cu 6, up to In30.Cu 62.
@@ -354,7 +394,8 @@ fn stack(
             i => 2 * i + 2,
         };
         names.insert(id.clone(), name.clone());
-        out.push_str(&format!("({number} \"{name}\" signal) "));
+        let own = shown.get(name.as_str()).map_or("", String::as_str);
+        out.push_str(&format!("({number} \"{name}\" signal{own}) "));
     }
     for (id, layer) in &board.layers {
         if layer.kind == LayerKind::SolderMask {
@@ -988,8 +1029,11 @@ fn write_board(
     growth.report(&notes)?;
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
     if !stack_output.contains("(layers") {
+        let shown = shown_names(board, &copper);
+        let front = shown.get("F.Cu").map_or("", String::as_str);
+        let back = shown.get("B.Cu").map_or("", String::as_str);
         output.push_str(&format!(
-            "(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) {}(25 \"Edge.Cuts\" user))\n",
+            "(layers (0 \"F.Cu\" signal{front}) (2 \"B.Cu\" signal{back}) {}(25 \"Edge.Cuts\" user))\n",
             pad_shapes::mask_table(board)
         ));
     }
@@ -1142,9 +1186,13 @@ fn write_board(
             }
         }
         if supported {
+            let end = format!(
+                " (stroke (width {}) (type default)) (layer \"Edge.Cuts\"))\n",
+                outline_width(board)
+            );
             for part in geometry {
                 output.push_str(&part);
-                output.push_str(" (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\"))\n");
+                output.push_str(&end);
             }
         } else {
             dropped(&mut notes, &format!("/boards/{id}/boundary/{i}"));
