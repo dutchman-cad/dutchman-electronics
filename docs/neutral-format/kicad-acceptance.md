@@ -174,8 +174,10 @@ not find is added, says `only KiCad reports it`, and is `wrong`.
 The cell is `noted` for an entry only where the source board itself has copper of both sides at
 every place where the two touch. We prove that by geometry from `NAME.source.json`: its tracks,
 vias, pads, plated holes, and copper drawings, and the drawn copper regions of the document that
-have no net and no hole. Fills do not count: neither file says which fills the source saved and
-which we worked out. A document written by hand has no `NAME.source.json`, and is its own source.
+have no net and no hole. The fill of a zone that came from a KiCad file counts too: the document
+marks such a zone with `kicad.zone`, and our KiCad reader fills no zone, so the fill is the one the
+file saved. No other fill counts: neither file says which fills the source saved and which we worked
+out. A document written by hand has no `NAME.source.json`, and is its own source.
 No note of the writer explains a short.
 
 One entry that only KiCad reports is `noted` too: two pads of one part with one number, on
