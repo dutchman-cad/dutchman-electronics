@@ -1481,6 +1481,8 @@ def written_parts(elements):
 
 # The IDs our adapter gives the pieces of copper and the texts of a source board.
 ADAPTED = (
+    # The adapter's own notes have the number of a part in the source.
+    (re.compile(r'/components/(\d+)(/.*)?'), '/boards/board/components/component-{}{}'),
     (re.compile(r'/boards/board/components/[^/]+/pads/pad-(\d+)(/.*)?'), '/copper/{}{}'),
     (re.compile(r'/boards/board/(?:routes|vias|copper_regions)/copper-(\d+)(/.*)?'), '/copper/{}{}'),
     (re.compile(r'/boards/board/copper_regions/copper-text-(\d+)(/.*)?'), '/texts/{}{}'),
@@ -3276,6 +3278,31 @@ def renamed_source(source, changes):
                 item['net'] = nameless[0]
 
 
+def with_dropped_names(source, elements, notes):
+    """The elements, with the source's name on each part that has none because a note says that its
+    name is left out, as for the second of two parts of one name. A drawing of such a part belongs
+    to a part, not to none. The part is the one of the source at the same place."""
+    names = {}
+    placed = {}
+    for e in elements:
+        if e['type'] == 'pcb_component':
+            placed.setdefault(e.get('source_component_id'), []).append(e)
+    for e in elements:
+        if e['type'] != 'source_component' or e.get('name'):
+            continue
+        own = placed.get(e['source_component_id'], [])
+        if len(own) != 1 or not own[0].get('center'):
+            continue
+        at, side = xy(own[0]['center']), own[0].get('layer')
+        here = [p for p in source or () if p['side'] == side and p['at']
+                and math.dist(p['at'], at) <= TOLERANCE]
+        if len(here) == 1 and notes.left_out(here[0]['key'], '/designator'):
+            names[e['source_component_id']] = here[0]['ref']
+    return [{**e, 'name': names[e['source_component_id']]}
+            if e['type'] == 'source_component' and e['source_component_id'] in names else e
+            for e in elements]
+
+
 def compare(source, elements, notes, misnamed=()):
     """The cells of one board: its source, the elements of its file, and the notes."""
     written = written_board(elements)
@@ -3283,6 +3310,7 @@ def compare(source, elements, notes, misnamed=()):
     notes.budget({item['key']: item['group']
                   for name in ('silk', 'silk_texts', 'drawings', 'drawing_texts')
                   for item in source[name]})
+    named = with_dropped_names(source.get('parts'), elements, notes)
     cells = {
         'nets': compare_nets(*lands, notes),
         'drills': compare_drills(source['holes'], written['holes'], notes),
@@ -3291,8 +3319,8 @@ def compare(source, elements, notes, misnamed=()):
                                written['texts'], notes),
         'outline': compare_outline(source, written, notes),
         'tracks': compare_tracks(source.get('tracks', []), elements, notes),
-        'silkscreen': compare_silk(source['silk'], source['silk_texts'], elements, notes),
-        'drawings': compare_drawings(source['drawings'], source['drawing_texts'], elements,
+        'silkscreen': compare_silk(source['silk'], source['silk_texts'], named, notes),
+        'drawings': compare_drawings(source['drawings'], source['drawing_texts'], named,
                                      notes),
         'paste': compare_paste(source['paste'], elements, notes),
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
