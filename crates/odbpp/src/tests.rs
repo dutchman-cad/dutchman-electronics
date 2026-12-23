@@ -1075,3 +1075,21 @@ fn a_blind_via_takes_the_ring_and_net_of_a_pad_on_its_own_layers() {
         .message
         .contains("2 via pad(s) on copper layers match no via drill hit")));
 }
+
+#[test]
+fn vias_with_rings_of_different_sizes_are_counted() {
+    let ring = |bottom| {
+        let pads = [("f.cu", "r600.0", "SIG"), ("b.cu", bottom, "SIG")];
+        let (job, t) = blind_job(&[("F.CU", "B.CU")], &pads);
+        let out = job.read(&t).expect("reads");
+        assert_eq!(rings(&out), [(0.6, Some("SIG"), Some((0, 3)))]);
+        let said = |n: &&board_model::Note| n.message.contains("rings of different sizes");
+        out.notes.iter().find(said).map(|n| n.message.clone())
+    };
+    assert_eq!(ring("r600.0"), None);
+    let note = ring("r800.0").expect("a note");
+    assert!(
+        note.contains("1 via(s)") && note.contains("omitted"),
+        "{note}"
+    );
+}

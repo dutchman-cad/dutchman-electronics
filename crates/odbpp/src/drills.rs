@@ -317,6 +317,8 @@ pub(super) fn read(
     }
     let mut used = vec![false; vias.round.len()];
     let mut bare_vias = 0usize;
+    // Vias whose layers have rings of different sizes: the model holds one size.
+    let mut uneven = 0usize;
     for hit in via_hits {
         let found: Vec<usize> = pads
             .near(hit.at, &mut tests)?
@@ -336,6 +338,15 @@ pub(super) fn read(
             .map(|(_, _, d, net)| (*d, net.clone()));
         let net = ring.as_ref().and_then(|(_, net)| net.as_ref());
         names.spend(net.map_or(0, String::len))?;
+        let differs = ring.as_ref().is_some_and(|(d, _)| {
+            found
+                .iter()
+                .filter_map(|i| vias.round.get(*i))
+                .any(|(_, _, other, _)| (other - d).abs() > 0.000001)
+        });
+        if differs {
+            uneven = uneven.saturating_add(1);
+        }
         for i in found {
             if let Some(u) = used.get_mut(i) {
                 *u = true;
@@ -355,6 +366,12 @@ pub(super) fn read(
             layers: Some(hit.span),
             tented: [None; 2],
             mask_expansion: [None; 2],
+        });
+    }
+    if uneven > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("ODB++: {uneven} via(s) have rings of different sizes on their layers; each keeps the size on its topmost layer, and the other sizes are omitted"),
         });
     }
     let matched = used.iter().filter(|u| **u).count();
