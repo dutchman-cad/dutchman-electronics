@@ -1345,7 +1345,10 @@ impl Reader {
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
             knockout_margin: None,
-            component: None,
+            // A footprint's text stays with its part in a conversion. A package keeps it loose:
+            // there a part that is not fitted takes its texts with it, and KiCad still prints
+            // the silkscreen of such a part.
+            component: owner.filter(|_| !self.step),
         });
         let shown = self
             .shown_layer_names
