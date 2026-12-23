@@ -229,6 +229,35 @@ object! {
     }
 }
 
+/// The attribute that says what a component holds, when it is not a part of the design.
+pub const HOLDS_ATTRIBUTE: &str = "holds";
+/// The value of [`HOLDS_ATTRIBUTE`] on a component that is there only to hold pads of no part.
+pub const PADS_OF_NO_PART: &str = "pads_of_no_part";
+
+impl Component {
+    /// Whether this is no part of the design and only holds pads that belong to none: it says so,
+    /// and neither it nor its footprint states anything else about a part. A component that says
+    /// so and states more is read as a part, so that nothing of it is lost.
+    pub fn holds_only_pads_of_no_part(&self, footprint: Option<&Footprint>) -> bool {
+        self.attributes.len() == 1
+            && self
+                .attributes
+                .get(HOLDS_ATTRIBUTE)
+                .is_some_and(|holds| holds == PADS_OF_NO_PART)
+            && self.value.is_none()
+            && self.properties.is_empty()
+            && self.fitted.is_none()
+            && self.schematic.is_none()
+            && self.models.is_empty()
+            && footprint.is_some_and(|f| {
+                f.graphics.is_empty()
+                    && f.texts.is_empty()
+                    && f.rule_areas.is_empty()
+                    && f.anchors.is_empty()
+            })
+    }
+}
+
 /// What a variant changes about one component.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

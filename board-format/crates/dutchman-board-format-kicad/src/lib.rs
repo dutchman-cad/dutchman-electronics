@@ -630,6 +630,7 @@ fn vias(
         DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side, ViaType,
     };
     let mut unlike = Vec::new();
+    let mut drawn = Vec::new();
     for (id, via) in &board.vias {
         growth.report(notes)?;
         let field = format!("{path}/vias/{id}");
@@ -739,19 +740,50 @@ fn vias(
             to: last,
             micro: via.via_type == ViaType::Micro,
         });
-        // Whether the span ends on the faces of the board.
-        let faces = (first == 0, last + 1 == copper.len());
-        let tenting =
-            mask_settings::via_tenting(board, via, faces, mask_margin, &mut unlike, notes, &field);
+        // Whether the span ends on the faces of the board, and with a ring there.
+        let face = |reached: bool, place: Option<&unused_layers::Place>| mask_settings::Face {
+            reached,
+            ring: place.is_some_and(|p| p.ring),
+        };
+        let faces = [
+            face(first == 0, places.first()),
+            face(last + 1 == copper.len(), places.last()),
+        ];
+        let written = (faces, size);
+        let (tenting, own) = mask_settings::via_tenting(
+            board,
+            via,
+            written,
+            mask_margin,
+            &mut unlike,
+            notes,
+            &field,
+        );
         output.push_str(&format!(
             "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
             point(via.position)
         ));
+        for (layer, radius) in ["F.Mask", "B.Mask"].into_iter().zip(own.radius) {
+            let Some(radius) = radius.filter(|r| *r > 0.0) else {
+                continue;
+            };
+            let edge = Point {
+                x: pad_shapes::num(via.position.x + radius),
+                ..via.position
+            };
+            output.push_str(&format!(
+                "(gr_circle (center {}) (end {}) (stroke (width 0) (type solid)) (fill yes) (layer \"{layer}\"))\n",
+                point(via.position),
+                point(edge)
+            ));
+        }
+        drawn.extend(own.paths);
         growth.check(output, notes)?;
         // What else the via says, field by field.
         losses::via(via, &field, notes)?;
     }
     mask_settings::unlike_margins(unlike, mask_margin, notes);
+    mask_settings::drawn_openings(drawn, notes);
     growth.report(notes)?;
     Ok(())
 }

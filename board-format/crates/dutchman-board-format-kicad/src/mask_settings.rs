@@ -110,22 +110,46 @@ pub(super) fn write_board_margin(output: &mut String, margin: f64) {
     }
 }
 
-/// The `tenting` token of a via, with a space before it, or nothing. `faces` says whether the via
-/// reaches the top and the bottom, and `board_margin` is the margin that KiCad gives each of its
-/// openings. A side whose margin differs from that one goes to `unlike`, with the difference; each
+/// What a written via needs for its faces whose opening is not the one KiCad would give them.
+#[derive(Default)]
+pub(super) struct Own {
+    /// For the top and the bottom, the radius of an opening that is drawn as a filled circle over
+    /// a tented face. A radius of zero or less is an opening of nothing, so nothing is drawn.
+    pub radius: [Option<f64>; 2],
+    /// The paths of those margins.
+    pub paths: Vec<String>,
+}
+
+/// What the written via has on each face: whether it reaches it, and whether it has a ring there.
+#[derive(Clone, Copy)]
+pub(super) struct Face {
+    pub reached: bool,
+    pub ring: bool,
+}
+
+/// The `tenting` token of a via, with a space before it, or nothing, and the openings to draw.
+/// `faces` are the top and the bottom, `size` is the via's ring diameter, and `board_margin` is
+/// the margin that KiCad gives each of its openings. A side whose margin differs from that one is
+/// tented, and its opening goes to the returned [`Own`]. Without a ring there, or with a margin by
+/// ratio, we do not know the opening, and the side goes to `unlike`, with the difference. Each
 /// other setting that is not written gets a note at its own path.
 pub(super) fn via_tenting(
     board: &Board,
     via: &Via,
-    faces: (bool, bool),
+    (faces, size): ([Face; 2], f64),
     board_margin: f64,
     unlike: &mut Vec<(String, f64)>,
     notes: &mut Vec<Note>,
     path: &str,
-) -> String {
+) -> (String, Own) {
     let stack = &via.padstack;
-    for (side, reached) in [(Side::Top, faces.0), (Side::Bottom, faces.1)] {
-        if !reached || opens(board, stack, side) != Some(true) {
+    let mut drawn = Own::default();
+    for ((side, face), radius) in [Side::Top, Side::Bottom]
+        .into_iter()
+        .zip(faces)
+        .zip(&mut drawn.radius)
+    {
+        if !face.reached || opens(board, stack, side) != Some(true) {
             continue;
         }
         let unknown = format!("The margin of this open side is unknown; KiCad applies the board's mask margin of {board_margin} mm");
@@ -154,6 +178,11 @@ pub(super) fn via_tenting(
         match margin.absolute {
             None => lost(notes, format!("{field}/absolute"), unknown),
             Some(own) if (own - board_margin).abs() > SAME_MARGIN => {
+                if face.ring && margin.ratio.is_none() {
+                    *radius = Some(num(size / 2.0 + own));
+                    drawn.paths.push(format!("{field}/absolute"));
+                    continue;
+                }
                 unlike.push((format!("{field}/absolute"), (own - board_margin).abs()));
             }
             Some(_) => {}
@@ -172,7 +201,8 @@ pub(super) fn via_tenting(
             );
         }
     }
-    let word = |side| match opens(board, stack, side) {
+    let word = |side, radius: Option<f64>| match opens(board, stack, side) {
+        _ if radius.is_some() => "yes",
         Some(true) => "no",
         Some(false) => "yes",
         None => "none",
@@ -190,10 +220,28 @@ pub(super) fn via_tenting(
             );
         }
     }
-    match (word(Side::Top), word(Side::Bottom)) {
+    let [top, bottom] = drawn.radius;
+    let token = match (word(Side::Top, top), word(Side::Bottom, bottom)) {
         ("none", "none") => String::new(),
         (front, back) => format!(" (tenting (front {front}) (back {back}))"),
+    };
+    (token, drawn)
+}
+
+/// One counted note for all the via openings that are drawn as circles of their own.
+pub(super) fn drawn_openings(paths: Vec<String>, notes: &mut Vec<Note>) {
+    if paths.is_empty() {
+        return;
     }
+    let count = paths.len();
+    let mut note = Note::new(
+        "target.intent_flattened",
+        Stage::Encode,
+        format!("KiCad 10.0.9 saves no mask margin on a via, so {count} via opening(s) are written as a tented side with a filled circle of the opening's size on the mask layer"),
+    );
+    note.count = count as u64;
+    note.field_paths = paths;
+    notes.push(note);
 }
 
 /// One counted note for all the via openings that take the board's margin instead of their own.

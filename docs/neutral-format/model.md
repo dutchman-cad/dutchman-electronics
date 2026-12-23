@@ -126,6 +126,14 @@ model assignment without deleting the base design. We do not flatten all variant
 into the selected 3D assembly. Groups reference IDs, allow nesting without cycles,
 and preserve names and locks independently of footprint ownership.
 
+A board can have pads that belong to no part, such as a mounting hole drawn on its own, while
+a pad is always held by a footprint. A component that is there only to hold such pads has the
+attribute `holds` with the value `pads_of_no_part`. It is no part of the design: it states no
+value, property, fitted state, schematic identity, or model, and its footprint has only pads.
+A writer whose format can hold a pad without a part writes the pads and not the component; see
+[Circuit JSON](tscircuit-writer.md#pads-of-no-part) and [KiCad](kicad-writer.md#pads-of-no-part).
+A component with this attribute and anything more is written as a part.
+
 Pads have a pad number or pin name (empty when the source states that the pad has none,
 absent when the source does not supply it, never guessed), optional component owner, net ID, local placement,
 and a padstack. A padstack explicitly associates each physical layer with copper

@@ -534,6 +534,15 @@ Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/lost_holes.r
 another net near a pad. `crates/dutchman-electronics/tests/neutral_tscircuit_holes.rs` writes our own
 Altium and KiCad boards, and reads each kind of pad back within 0.001 mm.
 
+## Pads of no part
+
+A component that the document marks as
+[holding only pads of no part](model.md#components-pads-and-drilling) is not written: there is no
+`source_component` and no `pcb_component` for it. Each pad is written with its `source_port`,
+`pcb_port`, paste, and net, and none of these elements has a `pcb_component_id` or a
+`source_component_id`. The vendored definitions make both optional (`pcb_smtpad.ts`,
+`pcb_port.ts`, and `source_port.ts`, `z.string().optional()`). Our reader gives such a pad no part.
+
 ## Solder mask of pads and vias
 
 The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_smtpad.ts`, and

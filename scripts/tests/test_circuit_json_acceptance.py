@@ -446,11 +446,11 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(pads(plane, net='VCC'), 'wrong')
 
     def test_the_pieces_of_a_pad_of_no_part(self):
-        # The file gives such a pad a part of its own, so its two pieces are still one pad.
+        # Neither side gives such a pad a part, and its two pieces are still one pad.
         shapes = [corners(0, 0, 1, 1), corners(2, 0, 3, 1)]
         land = {'copper': {'top': shapes}, 'drilled': False, 'via': False, 'ref': None,
                 'pin': '1', 'net': 'GND'}
-        pieces = [{'drilled': False, 'layers': ['top'], 'shape': [shape], 'ref': 'loose-pad-0',
+        pieces = [{'drilled': False, 'layers': ['top'], 'shape': [shape], 'ref': None,
                    'pin': '1', 'names': ['GND'], 'port': 'p'} for shape in shapes]
         [joined] = check.join_pieces([land], pieces)
         self.assertEqual((joined['pieces'], joined['shape']), (2, shapes))

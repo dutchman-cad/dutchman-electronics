@@ -38,6 +38,8 @@ were accepted without a limit.
 | thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness`. Each sheet of a complete stack-up also keeps its thickness, material, `epsilon_r`, `loss_tangent`, and copper finish, and each dielectric whether it is a core or a prepreg |
 | appearance | per-side mask and silk colors from `setup` > `stackup` > `layer`; `copper_finish` uses the existing package finish handling (observations and choices in [kicad-colors.md](../../docs/kicad-colors.md)); the color words themselves are kept too |
 | solder mask opening | `setup` > `pad_to_mask_clearance` |
+| a via's own mask margin | KiCad saves none. A filled `gr_circle` without a stroke on `F.Mask` or `B.Mask`, about the middle of a via that is tented on that side, is that via's opening there, not a drawing |
+| pads of no part | a footprint with a hidden `holds` field of `pads_of_no_part`, both `exclude_from_bom` and `exclude_from_pos_files`, and nothing but pads and hidden fields: no placement, and its pads have no owner |
 | solder paste | the `F.Paste` and `B.Paste` a pad names (also with a hole, pin in paste), with the pad's or the footprint's `solder_paste_margin`, else `setup` > `pad_to_paste_clearance`; a nonzero margin ratio leaves the pad's paste unknown, with a note |
 | layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side |
 | placements | `footprint`: reference, library name, comment (the Value field), `at`, side from `layer`, first `model` (file, offset, rotate), not fitted when `attr` holds `dnp` (`k10-dnp`) |

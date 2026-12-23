@@ -38,7 +38,7 @@ so this page says nothing about jobs that other programs write.
 | Pads without a hole | Kept with number, size, and turn | The same |
 | Drilled pads | One pad through all copper, with number, copper, hole, and plating | The same. The oval is written as a rectangle with corners of half its shorter side |
 | Unplated holes without copper | Each is a pad of the hole's own size, without copper | Each is a `pcb_hole`, which our reader gives back as a cutout |
-| Holes without a part | Each is carried by a generated part named `loose-pad-` and its index, with a note | The same |
+| Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
 | Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
 | Silkscreen | Kept as lines, arcs, and filled shapes | Lines and whole circles are written, and arcs as chords. Filled rectangles are kept too, and other filled shapes are left out, each with a note. The owner of a drawing gets a note |
 | Solder mask openings | Kept as filled shapes | A note for each |

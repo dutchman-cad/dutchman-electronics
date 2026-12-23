@@ -406,11 +406,12 @@ fn pad(
             fid.clone(),
             serde_json::from_value(json!({"attributes":{},"pads":{}})).map_err(invalid)?,
         );
-        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(invalid)?);
+        let holds = json!({(n::HOLDS_ATTRIBUTE): n::PADS_OF_NO_PART});
+        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":holds,"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(invalid)?);
         dropped(
             doc,
             &format!("/copper/{i}/owner"),
-            "A pad without a resolved component owner uses a generated carrier component.",
+            "A pad without a resolved component owner is held by a generated component, which is marked as holding only pads of no part.",
         );
         let position = local(at, b::Point::default(), 0.0, flip);
         (fid, cid, position, 0.0, flip)

@@ -108,16 +108,20 @@ fn the_board_takes_the_margin_of_most_open_via_faces() {
     let (text, result) = write(&serde_json::from_value(value).unwrap());
     assert!(text.contains("(pad_to_mask_clearance 0.1)"), "{text}");
     assert_eq!(text.matches("(setup").count(), 1);
-    assert_eq!(text.matches("(tenting (front no) (back no))").count(), 2);
-    let found = lost(
+    // The through via is open with the board's margin. The blind via is tented on top, under a
+    // circle of its own opening: half its 0.8 mm ring, and 0.2 mm.
+    assert_eq!(text.matches("(tenting (front no) (back no))").count(), 1);
+    assert_eq!(text.matches("(tenting (front yes) (back no))").count(), 1);
+    let circle = "(gr_circle (center 130 115) (end 130.6 115) (stroke (width 0) (type solid)) (fill yes) (layer \"F.Mask\"))";
+    assert!(text.contains(circle), "{text}");
+    assert_eq!(text.matches("(gr_circle").count(), 1);
+    drawn(
         &result,
-        &format!("{VIAS}/blind/padstack/margins/top_mask/absolute"),
+        &[&format!("{VIAS}/blind/padstack/margins/top_mask/absolute")],
     );
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("1 via opening(s)"), "{found:?}");
-    assert!(found[0].contains("0.1000 mm"), "{found:?}");
     // The blind via does not reach the bottom, so nothing opens there.
     for field in [
+        "blind/padstack/margins/top_mask",
         "blind/padstack/margins/bottom_mask",
         "through/padstack/margins/top_mask",
     ] {
@@ -131,12 +135,40 @@ fn of_two_margins_on_as_many_faces_the_smaller_one_wins() {
     let (text, result) = write(&document("through", json!({}), margins));
     assert!(!text.contains("solder_mask_margin"));
     assert!(text.contains("(pad_to_mask_clearance 0.05)"), "{text}");
-    let found = lost(
+    assert!(text.contains("(tenting (front yes) (back no))"), "{text}");
+    assert!(text.contains("(end 120.6 115)"), "{text}");
+    drawn(
         &result,
-        &format!("{VIAS}/through/padstack/margins/top_mask/absolute"),
+        &[&format!(
+            "{VIAS}/through/padstack/margins/top_mask/absolute"
+        )],
     );
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("0.1500 mm"), "{found:?}");
+}
+
+#[test]
+fn an_opening_of_nothing_is_a_tented_side_alone() {
+    let margins = json!({"top_mask": {"absolute": -0.4}, "bottom_mask": {"absolute": 0.05}});
+    let (text, result) = write(&document("through", json!({}), margins));
+    assert!(text.contains("(tenting (front yes) (back no))"), "{text}");
+    assert!(!text.contains("(gr_circle"), "{text}");
+    drawn(
+        &result,
+        &[&format!(
+            "{VIAS}/through/padstack/margins/top_mask/absolute"
+        )],
+    );
+}
+
+/// The paths of the one note about openings that are written as circles.
+fn drawn(result: &Encoded, paths: &[&str]) {
+    let notes: Vec<_> = result
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("saves no mask margin on a via"))
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].code, "target.intent_flattened");
+    assert_eq!(notes[0].field_paths, paths);
 }
 
 #[test]

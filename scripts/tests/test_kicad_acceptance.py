@@ -1597,5 +1597,21 @@ M30
         self.assertEqual(self.run_script([])[0], 2)
 
 
+class ViaOpeningTests(unittest.TestCase):
+    def test_a_circle_over_a_tented_side_is_no_drawing(self):
+        def circle(x, layer, fill='yes'):
+            return (f'(gr_circle (center {x} 30) (end {x + 0.45} 30) '
+                    f'(stroke (width 0) (type solid)) (fill {fill}) (layer "{layer}"))')
+
+        via = ('(via (at 10 30) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") '
+               '(tenting (front yes) (back no)))')
+        # Over the tented top: the via's opening. Over the open bottom, and elsewhere: drawings.
+        board = parsed(via, circle(10, 'F.Mask'), circle(10, 'B.Mask'), circle(20, 'F.Mask'))
+        self.assertEqual(len(check.via_openings(board)), 1)
+        _, fills = check.file_drawings(board)
+        self.assertEqual([fill['layer'] for fill in fills], ['B.Mask', 'F.Mask'])
+
+
+
 if __name__ == '__main__':
     unittest.main()

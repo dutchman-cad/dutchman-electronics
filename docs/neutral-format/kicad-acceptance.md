@@ -45,8 +45,8 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | zones | The saved copy | Number of copper zones and the net of each, [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
 | refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces |
 | texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
-| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name |
-| parts | The saved copy | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted |
+| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
+| parts | The saved copy | Each part by its designator: place, side, turn, value, footprint name, and whether it is fitted. A component that only holds pads of no part is out of the bill of materials and the position files |
 | connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | notes | Nothing | Number of notes from reading and from writing |
 

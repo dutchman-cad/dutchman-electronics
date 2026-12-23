@@ -533,8 +533,11 @@ our test files do not show that it states anything.
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
 name and keeps its net. Such a Circuit JSON pad on a net gets a port with a generated name, such
 as `unnumbered-pad-3`, that keeps the net. The conversion notes it at the pad's `number`. Every
-pad on our Altium test boards has one. A pad without a component is carried by a generated
-component named `loose-pad-` and its index, with a note at the pad's `owner`.
+pad on our Altium test boards has one. A pad without a component is held by a generated
+component named `loose-pad-` and its index, which the document marks as
+[holding only pads of no part](model.md#components-pads-and-drilling), with a note at the pad's
+`owner`. Circuit JSON gets the pad without a part, and KiCad a footprint that is out of the bill
+of materials and the position files.
 
 ## KiCad end to end
 
@@ -585,7 +588,7 @@ Altium boards, with one more: every silkscreen stroke and filled area must come 
 | Pad numbers | Kept. A pad with an unknown one gets an empty name, with a note | Kept. A pad with an unknown one stays without one, with a note |
 | Net names | Kept. A connection without a named net uses the name the file shows for it, such as `.R1 > .pin2 to .R2 > .pin1` | The same |
 | Components | Designator, place, turn, side, footprint name, and fitted state. The kind of part, such as `simple_resistor`, becomes a hidden field | Designator, place, turn, side, and fitted state. Every part is written as `simple_chip`, with a note for its own kind |
-| Pads without a component | Each is carried by a generated component named `loose-pad-` and its index, with a note | The same |
+| Pads without a component | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
 | Copper pours | Filled shapes with their net, inner layers included. Our KiCad reader does not read that net back | Kept with their net |
 | Silkscreen lines, rectangles, and circles | Kept | Kept. Rounded corners become chords within 0.0001 mm, with a note |
 | Silkscreen text | Kept as the pen strokes we draw for it, no longer editable | The same |

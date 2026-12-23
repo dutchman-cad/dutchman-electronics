@@ -945,15 +945,11 @@ impl Trip {
                 assert!(held || noted, "{label}: model {k} of component {j}");
             }
         }
-        // A pad without a component is carried by a generated one, and a note says so.
+        // A pad without a component is held by a generated one in the document, and a note says
+        // so. No target has it as a part: the pad comes back without one.
         for (i, item) in self.source.copper.iter().enumerate() {
             let pad = matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. });
             if pad && self.owner(item).is_none() && !self.joined.contains(&i) {
-                let carrier = format!("loose-pad-{i}");
-                assert!(
-                    take(&mut left, |b| b.designator == carrier),
-                    "{label}: {carrier}"
-                );
                 assert!(self.is_lost(&format!("/copper/{i}/owner")), "{label}: {i}");
             }
         }
@@ -1276,12 +1272,10 @@ impl Trip {
         format!("/boards/board/components/{owner}/pads/pad-{i}")
     }
 
-    /// The name the written file gives the component of a pad.
-    fn owner_name(&self, i: usize, item: &CopperItem) -> String {
-        match self.owner(item) {
-            Some(j) => self.source.components[j].designator.clone(),
-            None => format!("loose-pad-{i}"),
-        }
+    /// The name the written file gives the component of a pad, if it has one.
+    fn owner_name(&self, item: &CopperItem) -> Option<String> {
+        let part = self.owner(item)?;
+        Some(self.source.components[part].designator.clone())
     }
 
     /// The length, width, and turn of a hole that is round or a slot.
@@ -1362,7 +1356,7 @@ impl Trip {
             return;
         };
         assert!(inner.is_empty(), "{}: inner shapes of {item:?}", self.label);
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         for on in layers {
             let below = self.source.layers[*on].side == Some(Side::Bottom);
             let own = bottom.filter(|_| below && layers.len() > 1);
@@ -1381,7 +1375,7 @@ impl Trip {
                     && near(*y, wanted.2)
                     && near(outline_of(*s, *x, *y).3, wanted.3)
                     && (wanted.0 == "round" || same_angle(*r, *rotation_deg, 180.0))
-                    && o.as_deref() == Some(owner.as_str()))
+                    && o.as_deref() == owner.as_deref())
             });
             assert!(found, "{}: layer {on} of {item:?}: {left:?}", self.label);
         }
@@ -1393,7 +1387,6 @@ impl Trip {
     /// layer without a surface pad has the copper of the hole's pad.
     fn stacked_hole(
         &self,
-        i: usize,
         item: &CopperItem,
         wanted: &[&[Contour]],
         left: &mut Vec<CopperItem>,
@@ -1401,7 +1394,7 @@ impl Trip {
         let CopperItem::Pad { at, .. } = item else {
             return false;
         };
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         // The layer, whether there is a hole, and the drawing of a plain pad at this place.
         let here = |b: &CopperItem| match b {
             CopperItem::Pad {
@@ -1415,7 +1408,7 @@ impl Trip {
                 owner: o,
                 ..
             } if close(*p, *at)
-                && o.as_deref() == Some(owner.as_str())
+                && o.as_deref() == owner.as_deref()
                 && b.net() == item.net()
                 && b.pad_number() == item.pad_number() =>
             {
@@ -1485,13 +1478,13 @@ impl Trip {
         else {
             return false;
         };
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         let place = left.iter().position(|b| {
             drill(b).is_some_and(|(p, h, r, layer, o)| {
                 close(p, at)
                     && same_hole(Some(hole), turn, Some(h), r)
                     && self.on_all_copper(layer)
-                    && o == Some(owner.as_str())
+                    && o == owner.as_deref()
             }) && b.net() == item.net()
                 && (b.pad_number() == item.pad_number()
                     || (item.pad_number().is_none() && item.net().is_some()))
@@ -1595,7 +1588,7 @@ impl Trip {
             panic!("{}: a pad without copper or a hole: {item:?}", self.label);
         };
         let unplated = self.unplated_opening(item).is_some();
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         let size = Self::hole_size(*hole);
         let circuit = self.target == Target::Circuit;
         let walled = circuit && *plated && size.is_some();
@@ -1614,7 +1607,7 @@ impl Trip {
                     && close(*p, *at)
                     && size.is_some_and(|(x, y, _)| near(*size_x, x) && near(*size_y, y))
                     && same_hole(Some(*hole), 0.0, *h, *rotation_deg)
-                    && o.as_deref() == Some(owner.as_str()))
+                    && o.as_deref() == owner.as_deref())
             })
         };
         let found = written || (circuit && unplated);
@@ -1652,7 +1645,7 @@ impl Trip {
         else {
             return false;
         };
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         let corners = |c: &Contour| -> Option<Vec<Point>> {
             let start = |s: &Segment| match s {
                 Segment::Line { from, .. } => Some(*from),
@@ -1677,7 +1670,7 @@ impl Trip {
             let own = (self.same_number(name, number) || (number.is_none() && net.is_some()))
                 && n == net
                 && self.on_layer(*layer, *l)
-                && o.as_deref() == Some(owner.as_str());
+                && o.as_deref() == owner.as_deref();
             let points = match drawn.as_slice() {
                 [only] if own => corners(only),
                 _ => None,
@@ -1762,7 +1755,7 @@ impl Trip {
         if shapes.is_empty() {
             return self.bare_hole(i, item, left);
         }
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         let circuit = self.target == Target::Circuit;
         let found = inner.is_empty()
             && bottom.is_none()
@@ -1779,7 +1772,7 @@ impl Trip {
                     && (hole.is_none() || close(*p, *at))
                     && same_hole(*hole, 0.0, *h, 0.0)
                     && metal == plated
-                    && o.as_deref() == Some(owner.as_str())
+                    && o.as_deref() == owner.as_deref()
                     && drawn_as(shapes, s))
             });
         let on: &Layer = &self.source.layers[*layer];
@@ -1808,7 +1801,7 @@ impl Trip {
                     && self.on_pad_layer(*layer, *l)
                     && same_hole(*hole, 0.0, *h, *rotation_deg)
                     && metal == plated
-                    && o.as_deref() == Some(owner.as_str())
+                    && o.as_deref() == owner.as_deref()
                     && matches!(shapes.as_slice(), [only] if same_contour(
                         only,
                         &plain_contour(*shape, *size_x, *size_y, *p, *rotation_deg),
@@ -1842,7 +1835,7 @@ impl Trip {
                     && (hole.is_none() || close(*p, *at))
                     && same_hole(*hole, 0.0, *h, 0.0)
                     && metal == plated
-                    && o.as_deref() == Some(owner.as_str())
+                    && o.as_deref() == owner.as_deref()
                     && drawn_as(shapes, s)
                     && drawn_as(back, other.as_deref().unwrap_or(s))
                     && inner.iter().all(|(k, wanted)| {
@@ -1947,7 +1940,7 @@ impl Trip {
                     drawn_as(wanted, got)
                 })
         };
-        let owner = self.owner_name(i, item);
+        let owner = self.owner_name(item);
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
@@ -1977,7 +1970,7 @@ impl Trip {
                         && drawn_as(std::slice::from_ref(&front), shapes)
                         && same_hole(*hole, *rotation_deg, *h, 0.0)
                         && metal == plated
-                        && o.as_deref() == Some(owner.as_str());
+                        && o.as_deref() == owner.as_deref();
                 }
                 let CopperItem::Pad {
                     number: name,
@@ -2019,7 +2012,7 @@ impl Trip {
                     && (got.0 == "round" || same_angle(*r, *rotation_deg, 180.0))
                     && same_hole(*hole, *rotation_deg, *h, *r)
                     && metal == plated
-                    && o.as_deref() == Some(owner.as_str())
+                    && o.as_deref() == owner.as_deref()
                     && inside(more)
             });
         let path = self.pad_path(i, item);
@@ -2040,7 +2033,7 @@ impl Trip {
                 let mut wanted = vec![front_only];
                 wanted.extend(within.iter().copied());
                 wanted.push(std::slice::from_ref(&back));
-                self.stacked_hole(i, item, &wanted, left)
+                self.stacked_hole(item, &wanted, left)
             })
             || (!in_envelope && self.kept_hole(i, item, left));
         // KiCad names one shape for all inner layers. Where they differ, the writer keeps the

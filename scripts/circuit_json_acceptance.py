@@ -935,6 +935,11 @@ def neutral_shape(shape, at, to_board):
     raise ParseError(f'unknown shape {kind}')
 
 
+def holds_no_part(component):
+    """Whether a component of a neutral document is no part: it only holds pads of no part."""
+    return component.get('attributes', {}).get('holds') == 'pads_of_no_part'
+
+
 def neutral_source(document):
     """What the Circuit JSON should hold, from a neutral document that is itself the source."""
     board_id, board = the_board(document)
@@ -990,7 +995,8 @@ def neutral_source(document):
         shapes = stack(pad['padstack'], (*at, turn), to_board)
         plated = any(d['plating'] == 'plated' for d in pad.get('drills', []))
         lands.append({'key': key, 'label': f'pad {component["designator"]} {pad_id}', 'via': False,
-                      'ref': component['designator'], 'pin': pad.get('number'), 'copper': shapes,
+                      'ref': None if holds_no_part(component) else component['designator'],
+                      'pin': pad.get('number'), 'copper': shapes,
                       'hole': bool(pad.get('drills')), 'drilled': plated, 'at': at, 'ids': ids,
                       'unsayable': no_element_for(pad.get('drills', [])),
                       'planes': {names[i] for i in copper if i in names
@@ -1052,7 +1058,7 @@ def neutral_source(document):
               'part number': c.get('properties', {}).get('manufacturer_part_number'),
               'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
               'kind': c.get('properties', {}).get('source_kind')}
-             for i, c in board.get('components', {}).items()]
+             for i, c in board.get('components', {}).items() if not holds_no_part(c)]
     drawings, drawing_texts = neutral_drawings(board, root)
     return {'parts': parts, 'silk': neutral_silk(board, root, silk), 'silk_texts': silk_texts,
             'drawings': drawings, 'drawing_texts': drawing_texts, 'paste': [],
@@ -1497,8 +1503,8 @@ def join_pieces(source, written):
         pieces = []
         for e in written:
             if (not e['drilled'] and e['layers'] == [layer] and isinstance(e['shape'], list)
-                    # A pad of no part gets a name of its own, which `compare_nets` judges.
-                    and land['ref'] in (None, e['ref']) and e['pin'] == land['pin']
+                    # A pad of no part has no part in the file either.
+                    and land['ref'] == e['ref'] and e['pin'] == land['pin']
                     and [land['net']] == (e['names'] or [None])):
                 a0, b0, a1, b1 = bounds(e['shape'])
                 if (min(a0 - x0, b0 - y0, x1 - a1, y1 - b1) >= -TOLERANCE - CHORDS
@@ -2855,9 +2861,7 @@ def compare_parts(source, written, notes):
             if read['typed'] != read['value']:
                 cell.differ(False, f'{label}: displays {read["typed"]!r} and {read["value"]!r}')
     for read in left:
-        # The adapter gives a pad that belongs to no part a part of its own.
-        if not re.fullmatch(r'loose-pad-[0-9]+', read['ref']):
-            cell.differ(False, f'part {read["ref"]}: not in the source')
+        cell.differ(False, f'part {read["ref"]}: not in the source')
     return cell
 
 

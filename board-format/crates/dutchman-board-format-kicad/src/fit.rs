@@ -2,7 +2,10 @@
 //! evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
-use dutchman_board_model::{Board, Component, Footprint, Id, Placement, Side, VariantOverride};
+use dutchman_board_model::{
+    Board, Component, Footprint, Id, Placement, Side, VariantOverride, HOLDS_ATTRIBUTE,
+    PADS_OF_NO_PART,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What KiCad calls the board without a variant, so no variant may have that name.
@@ -168,6 +171,19 @@ pub(super) fn part(
             dropped(notes, &field, "KiCad reads this literal text as a variable");
         }
         output.push_str(&hidden_field(name, text, "Fab", &component.placement));
+    }
+    if component.holds_only_pads_of_no_part(Some(footprint)) {
+        // KiCad needs a footprint to hold a pad. This one is no part, so it stays out of the bill
+        // of materials and the position files, and the hidden field says what it is to a reader.
+        // The footprint has no value, and KiCad 10.0.9 shows a field that it has to add.
+        output.push_str(&hidden_field("Value", "", "Fab", &component.placement));
+        output.push_str(&hidden_field(
+            HOLDS_ATTRIBUTE,
+            PADS_OF_NO_PART,
+            "Fab",
+            &component.placement,
+        ));
+        output.push_str("(attr exclude_from_pos_files exclude_from_bom)\n");
     }
     if component.fitted == Some(false) {
         // The words KiCad 10.0.9 itself saves for a part of each kind.
