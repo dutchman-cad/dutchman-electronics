@@ -923,18 +923,33 @@ class TrueTypeTextTests(unittest.TestCase):
 
 
 class CornerTests(unittest.TestCase):
-    def test_a_sharp_corner_may_move_as_far_as_its_edges_let_it(self):
-        def wedge(tip):
-            return [{'contours': [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (5.0, tip),
-                                   (0.0, 10.0)]]}]
-        # Edges at 45 degrees that move by 0.001 mm move this corner by 0.0014 mm.
-        self.assertIsNone(check.lost_corner(wedge(5.0), wedge(5.0013), 0.001))
-        self.assertEqual(check.lost_corner(wedge(5.0), wedge(5.003), 0.001), (5.0, 5.0))
-        # A spike never excuses more than five times the tolerance.
-        spike = check.corner_reach((1.0, 0.001), (0.0, 0.0), (1.0, -0.001), 0.001)
-        self.assertAlmostEqual(spike, 0.005)
-        straight = check.corner_reach((-1.0, 0.0), (0.0, 0.0), (1.0, 0.0), 0.001)
-        self.assertAlmostEqual(straight, 0.001)
+    """Two holes of one area that cross: round 2 x 2 squares in a plane of 10 x 10."""
+
+    OUTLINE = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    FIRST = [(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)]
+    # Its corner (3.999, 3.0) lies 0.001 inside the first hole.
+    SECOND = [(3.999, 3.0), (3.999, 5.0), (6.0, 5.0), (6.0, 3.0)]
+    # The two as one hole: the corners are those where they cross.
+    JOINED = [(2.0, 2.0), (2.0, 4.0), (3.999, 4.0), (3.999, 5.0), (6.0, 5.0), (6.0, 3.0),
+              (4.0, 3.0), (4.0, 2.0)]
+
+    def test_a_corner_inside_another_hole_is_no_corner_of_the_copper(self):
+        crossing = [{'contours': [self.OUTLINE, self.FIRST, self.SECOND]}]
+        joined = [{'contours': [self.OUTLINE, self.JOINED]}]
+        self.assertIsNone(check.lost_corner(crossing, joined, 0.0005))
+        self.assertTrue(check.buried((3.999, 3.0), crossing[0]['contours'], 2))
+        self.assertFalse(check.buried((6.0, 3.0), crossing[0]['contours'], 2))
+
+    def test_a_missing_corner_is_still_found(self):
+        crossing = [{'contours': [self.OUTLINE, self.FIRST, self.SECOND]}]
+        first_only = [{'contours': [self.OUTLINE, self.FIRST]}]
+        self.assertEqual(check.lost_corner(crossing, first_only, 0.0005), (3.999, 5.0))
+
+    def test_a_hole_past_the_outline(self):
+        past = [(9.0, 4.0), (9.0, 6.0), (11.0, 6.0), (11.0, 4.0)]
+        contours = [self.OUTLINE, past]
+        self.assertTrue(check.buried((11.0, 4.0), contours, 1))
+        self.assertFalse(check.buried((9.0, 4.0), contours, 1))
 
 
 class PasteTests(unittest.TestCase):
