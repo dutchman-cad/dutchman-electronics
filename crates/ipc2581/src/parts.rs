@@ -37,6 +37,9 @@ fn vendor_fields(
 ) -> Result<(), ReadError> {
     let stated: BTreeSet<&str> = fields.values().map(String::as_str).collect();
     let mut added = Vec::new();
+    // A part keeps no more fields than this, so the entries past it are counted as omitted.
+    let past = vendors.len().saturating_sub(MAX_PART_FIELDS);
+    tally.omitted = tally.omitted.saturating_add(past);
     for (i, vendor) in vendors.iter().enumerate().take(MAX_PART_FIELDS) {
         let number = vendor.number.as_deref();
         let company = vendor
@@ -211,6 +214,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         if let (Some(id), Some(name)) = (a.get("id"), a.get("name")) {
                             if companies.len() < MAX_VENDOR_ENTRIES {
                                 companies.insert(id.clone(), name.clone());
+                            } else {
+                                unplaced_vendor_entries = unplaced_vendor_entries.saturating_add(1);
                             }
                         }
                     }
@@ -382,4 +387,30 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vendor_entries_past_the_fields_of_a_part_are_counted() -> Result<(), ReadError> {
+        let vendors: Vec<Vendor> = (0..MAX_PART_FIELDS + 3)
+            .map(|i| Vendor {
+                number: Some(format!("P{i}")),
+                company: None,
+            })
+            .collect();
+        let (mut fields, mut tally) = (BTreeMap::new(), PartFields::default());
+        let mut budget = Budget::new(MAX_COPIED_VALUE_BYTES, "limit");
+        vendor_fields(
+            &vendors,
+            &BTreeMap::new(),
+            &mut fields,
+            &mut tally,
+            &mut budget,
+        )?;
+        assert_eq!((fields.len(), tally.omitted), (MAX_PART_FIELDS, 3));
+        Ok(())
+    }
 }
