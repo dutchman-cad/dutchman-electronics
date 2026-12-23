@@ -124,6 +124,8 @@ pub(crate) fn set_size(
     }
     if source.line_pitch.is_some() {
         text.size = source.height * n::KICAD_EM_PER_SIZE;
+        // The width is in the measure of the size.
+        text.width = source.width.map(|w| w * n::KICAD_EM_PER_SIZE);
         text.line_spacing = text.line_spacing.map(|s| s / n::KICAD_EM_PER_SIZE);
         return None;
     }

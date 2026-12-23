@@ -271,6 +271,7 @@ mod drawing_tests {
             at: Point { x: 0.0, y: 0.0 },
             content: "A".into(),
             height: 1.05,
+            width: None,
             rotation_deg: 0.0,
             mirrored: false,
             anchor: TextAnchor::default(),
@@ -320,6 +321,7 @@ mod measured_tests {
             at: Point::default(),
             content: content.into(),
             height: size,
+            width: None,
             rotation_deg: 0.0,
             mirrored: false,
             anchor: TextAnchor {
@@ -612,6 +614,7 @@ mod nanometer_tests {
                 },
                 content: r["text"].as_str().unwrap().into(),
                 height: n("size") / 1e6,
+                width: None,
                 rotation_deg: n("angle"),
                 mirrored: r["mirror"].as_bool().unwrap_or(false),
                 anchor: TextAnchor {

@@ -205,6 +205,12 @@ on that. A writer for KiCad divides the em by 1.4 x 358 / 358.25, which gives th
 states. Line spacing stays a multiple of the size. The bottom anchor of a one-line TrueType text
 lies 0.17 KiCad sizes below its baseline.
 
+The `width` of a text is optional: the width of its letters in the same measure as `size`, when the
+source states one apart from it, as KiCad does. The letters are stretched along the line by `width`
+over `size`; the pen is not. Absent, the letters have their font's own proportion. The KiCad reader
+states it where it differs from the height, and the KiCad writer writes it. Circuit JSON has no
+field for it, so its writer notes it.
+
 Text retains literal text, variable expressions with their scope, optional resolved
 snapshot, layer, owner, visibility, mirror, anchor, size, pen width, rotation,
 line spacing, wrapping, bold/italic, and knockout. Fonts reference a named stroke

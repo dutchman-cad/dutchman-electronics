@@ -147,6 +147,7 @@ fn board(vias: usize) -> Board {
             },
             content: format!("R{i}"),
             height: 1.0,
+            width: None,
             rotation_deg: 0.0,
             mirrored: false,
             anchor: TextAnchor::default(),

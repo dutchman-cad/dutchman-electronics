@@ -133,6 +133,7 @@ fn draw_one(
             at: transform(point(a)?, origin, angle, mirror),
             content: a.get("content").cloned().unwrap_or_default(),
             height,
+            width: None,
             rotation_deg: text_turn(angle, mirror, r, m),
             mirrored: mirror ^ m,
             anchor: TextAnchor {

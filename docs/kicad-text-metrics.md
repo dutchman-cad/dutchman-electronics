@@ -448,3 +448,22 @@ Y [-122.147118,-103.852882] mm. Its 0.3 mm border's nominal offset is
 0.15 mm; the STEP polygon reaches 0.147118 mm, a 0.002882 mm faceting
 difference per side, consistent with our existing stroke measurements. We
 retain the nominal stroke geometry instead of changing every graphic's pen.
+
+## Width apart from height
+
+KiCad writes a text's size as `(size HEIGHT WIDTH)`. We measured what each number does on our board
+`k10-text-width` (crates/kicad-pcb/tests/gerber), in KiCad 10.0.9's Gerber export:
+
+| What | What we see |
+|---|---|
+| Letters and advances | Follow the width: `HIH` 2 x 1 mm is half as wide as 2 x 2, and as high |
+| Left and right offset from the pen | Unchanged: the file's thickness / 1.52 |
+| Italic slant | Follows the height: 2 x 1 and 2 x 2 lean the same, and 1 x 2 leans half as far |
+| Widest pen | A quarter of the smaller number: 0.4 on 2 x 0.8 is drawn 0.2 |
+| Pen when the file states none | An eighth of the width, a fifth for bold, under the same limit |
+| Knockout margin | Follows the height, as for a square text |
+
+For a TrueType text we ran the same export on a copy of `embedded-font` with the sizes changed: the
+letters' outlines, their advances, and their bearings scale along the line by the width over the
+height, and are otherwise those of the square text.
+

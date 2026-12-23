@@ -238,8 +238,12 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             | StrokeFont::KiCadBoldItalic
     );
     let thickness = pen;
+    // A KiCad text's default pen follows its width, and no pen is wider than a quarter of the
+    // smaller of width and height (our board k10-text-width).
+    let width = text.cell_width();
+    let smaller = text.height.min(width);
     let pen = if kicad && pen == 0.0 {
-        text.height
+        width
             / if matches!(which, StrokeFont::KiCadBold | StrokeFont::KiCadBoldItalic) {
                 5.0
             } else {
@@ -251,11 +255,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     if !usable(text) || !positive(pen) {
         return None;
     }
-    let pen = if kicad {
-        pen.min(text.height / 4.0)
-    } else {
-        pen
-    };
+    let pen = if kicad { pen.min(smaller / 4.0) } else { pen };
     let glyphs = font(which);
     let newstroke = super::newstroke::font();
     let question = if kicad {
@@ -274,6 +274,9 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         BASELINE
     };
     let scale = text.height / cap;
+    // Glyphs and advances follow the width; the pen, the gaps, the slant, and everything up and
+    // down do not.
+    let stretch = text.stretch();
     // Default: every character takes a cell on Altium's grid ([`DEFAULT_GRID`], here in font
     // units); its ink starts at the cell's left end and is squeezed sideways when wider than
     // [`DEFAULT_INK_STEPS`]. The others run on the glyphs' widths times a fitted factor per kind
@@ -307,7 +310,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     };
     let glyph_advance = |c: char, glyph: &Glyph, width: f64| {
         if kicad {
-            (width * (text.height * 1_000_000.0 / cap)).round()
+            (width * (text.cell_width() * 1_000_000.0 / cap)).round()
         } else if let Some(grid) = grid {
             grid * if default_narrow(c, glyph) {
                 DEFAULT_NARROW_STEPS
@@ -363,7 +366,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             if kicad {
                 advance / 1_000_000.0
             } else {
-                advance * scale
+                advance * scale * stretch
             }
         },
     );
@@ -547,12 +550,14 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
                                     + (baseline - y - line as f64 * line_units) * unit
                             };
                             return place(
-                                x0 - shift + ((x - glyph.left) * squeeze + slant) * unit,
+                                x0 - shift
+                                    + (x - glyph.left) * squeeze * unit * stretch
+                                    + slant * unit,
                                 local_y,
                             );
                         }
                         place(
-                            (x0 - shift + (x - glyph.left) * squeeze) * scale,
+                            (x0 - shift + (x - glyph.left) * squeeze) * scale * stretch,
                             rise + (baseline - y - line as f64 * line_units) * scale,
                         )
                     })
@@ -626,6 +631,7 @@ mod tests {
             at: Point { x: 10.0, y: 10.0 },
             content: content.into(),
             height: 2.1,
+            width: None,
             rotation_deg,
             mirrored,
             anchor: board_model::TextAnchor::default(),
@@ -1170,6 +1176,54 @@ mod kicad_gerber {
             }
         }
         assert!(checked >= 2 * (top.len() + bottom.len()), "{checked}");
+    }
+
+    /// `k10-text-width`: KiCad's `(size HEIGHT WIDTH)` with a width apart from the height, at
+    /// each justification, turned, mirrored, italic, and in two lines. The letters follow the
+    /// width; the pen's limit is a quarter of the smaller number, and a pen that the file does
+    /// not state is an eighth of the width, or a fifth for bold. All four edges are compared.
+    #[test]
+    fn a_text_narrower_or_wider_than_high_lands_where_kicads_gerber_has_it() {
+        let bytes = std::fs::read(dir().join("gerber/k10-text-width.kicad_pcb")).unwrap();
+        let o = kicad_pcb::KiCad.read(&bytes).unwrap();
+        let (top, bottom) = (gerber("k10-text-width", "F"), gerber("k10-text-width", "B"));
+        assert_eq!(o.board.texts.len(), 20);
+        assert_eq!(top.len() + bottom.len(), 20);
+        let mut checked = 0;
+        // The boxes of the knockout texts are their filled boxes, not their letters.
+        for t in o.board.texts.iter().filter(|t| !t.knockout) {
+            let side = if o.board.layers[t.layer].name == "B.SilkS" {
+                &bottom
+            } else {
+                &top
+            };
+            let (theirs, pen) = side
+                .iter()
+                .min_by(|a, b| gap(t.at, &a.0).total_cmp(&gap(t.at, &b.0)))
+                .unwrap();
+            let mine = ours(t);
+            let drawn = draw(t).unwrap().pen;
+            assert!(
+                (drawn - pen).abs() <= 0.001,
+                "{} x {:?}: pen {drawn} against KiCad's {pen}",
+                t.height,
+                t.width
+            );
+            for i in 0..4 {
+                assert!(
+                    (mine[i] - theirs[i]).abs() <= TOLERANCE,
+                    "{:?} {} x {:?} at {:?}: edge {i} {:.4} against KiCad's {:.4}",
+                    t.anchor,
+                    t.height,
+                    t.width,
+                    t.at,
+                    mine[i],
+                    theirs[i]
+                );
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 17);
     }
 
     /// Ordinary strings ("R1", "GND", "0.1uF", "J3" at 1, 1.5 and 2.5 mm, centered and right-

@@ -45,6 +45,7 @@ pub fn usable(text: &Text) -> bool {
     let in_range = |v: f64| v.abs() <= MAX_COORDINATE;
     positive(text.height)
         && text.height <= MAX_HEIGHT
+        && text.cell_width() <= MAX_HEIGHT
         && in_range(text.at.x)
         && in_range(text.at.y)
         && text.rotation_deg.is_finite()
@@ -155,7 +156,9 @@ pub fn frame_lines(text: &Text, font: &[u8]) -> Result<Option<FrameLayout>, Font
             advance
         }
     };
-    let rows: String = wrapped_chars(text, text.wrap_width, |c| advance(glyph(c)) * scale)
+    let stretch = text.stretch();
+    let across = scale * stretch;
+    let rows: String = wrapped_chars(text, text.wrap_width, |c| advance(glyph(c)) * across)
         .into_iter()
         .filter(|&c| c != '\r')
         .collect();
@@ -187,8 +190,8 @@ pub fn frame_lines(text: &Text, font: &[u8]) -> Result<Option<FrameLayout>, Font
         let ink = left.is_finite() && right.is_finite() && low.is_finite() && high.is_finite();
         lines.push(FrameLine {
             text: row.to_string(),
-            left: if ink { left * scale } else { 0.0 },
-            right: if ink { (pen - right) * scale } else { 0.0 },
+            left: if ink { left * across } else { 0.0 },
+            right: if ink { (pen - right) * across } else { 0.0 },
             low: if ink { low * scale } else { 0.0 },
             high: if ink { high * scale } else { 0.0 },
         });
@@ -672,8 +675,10 @@ pub fn outline_within(
             advance
         }
     };
+    // A width apart from the height stretches the letters along the line, about the anchor.
+    let stretch = text.stretch();
     let chars = wrapped_chars(text, text.wrap_width, |c| {
-        glyph_advance(face.glyph_index(c).unwrap_or(GlyphId(0))) * scale
+        glyph_advance(face.glyph_index(c).unwrap_or(GlyphId(0))) * scale * stretch
     });
     let mut out = Outlined {
         cut: text.content.chars().count().saturating_sub(MAX_CHARS),
@@ -778,7 +783,7 @@ pub fn outline_within(
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let place = |c: Coord| {
-        let x = c.x * mirror;
+        let x = c.x * stretch * mirror;
         Coord {
             x: text.at.x + x * cos - c.y * sin,
             y: text.at.y + x * sin + c.y * cos,
@@ -824,7 +829,8 @@ pub fn outline_within(
         }
         let mut flat = Flatten {
             adaptive: kicad,
-            tolerance: if kicad { KICAD_CHORD } else { tolerance },
+            // Stretched letters stray as far as they are stretched.
+            tolerance: if kicad { KICAD_CHORD } else { tolerance } / stretch.max(1.0),
             scale,
             shift_x: if frame {
                 let (left, right) = line_ink
@@ -961,6 +967,7 @@ mod tests {
             at: Point { x: 10.0, y: 10.0 },
             content: content.into(),
             height: 2.1,
+            width: None,
             rotation_deg,
             mirrored,
             anchor: board_model::TextAnchor::default(),
@@ -1290,6 +1297,26 @@ mod tests {
             .map(|c| c.x)
             .fold(0.0, f64::max);
         assert!(close(w - 10.0, 0.21), "{w}");
+    }
+
+    #[test]
+    fn a_width_apart_from_the_height_stretches_the_letters_along_the_line() {
+        let font = font_of(&[square_glyph()]);
+        let size = |width: Option<f64>| {
+            let mut t = text_in_font();
+            t.width = width;
+            let o = outline(&t, &font, 1_000).ok().unwrap().unwrap();
+            let points = &o.areas[0].exterior().0;
+            let max = |v: fn(&Coord) -> f64| points.iter().map(v).fold(f64::MIN, f64::max);
+            (max(|c| c.x) - 10.0, max(|c| c.y) - 10.0)
+        };
+        // The square is 0.21 mm each way in a text 2.1 mm high.
+        let (square, narrow, wide) = (size(None), size(Some(1.05)), size(Some(4.2)));
+        assert!(close(narrow.0, 0.105) && close(wide.0, 0.42), "{narrow:?}");
+        assert!(close(narrow.1, square.1) && close(wide.1, square.1));
+        // A width that is no size leaves the letters as they are.
+        assert_eq!(size(Some(0.0)), square);
+        assert_eq!(size(Some(f64::NAN)), square);
     }
 
     #[test]

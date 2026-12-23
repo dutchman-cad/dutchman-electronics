@@ -227,6 +227,7 @@ pub(crate) fn read(
                     at: at_point,
                     content,
                     height,
+                    width: None,
                     rotation_deg,
                     mirrored,
                     anchor,

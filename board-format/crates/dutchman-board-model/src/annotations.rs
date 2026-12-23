@@ -42,9 +42,19 @@ impl Text {
     /// The size KiCad gives this text: the size itself, but for a TrueType font, whose size in the
     /// document is its em. It is rounded to the nanometer, so a KiCad board gets its own numbers.
     pub fn kicad_size(&self) -> f64 {
+        self.in_kicad_measure(self.size)
+    }
+
+    /// The width KiCad gives this text: [`Text::width`] in the measure of [`Text::kicad_size`],
+    /// and that size when the text states no width.
+    pub fn kicad_width(&self) -> f64 {
+        self.in_kicad_measure(self.width.unwrap_or(self.size))
+    }
+
+    fn in_kicad_measure(&self, length: f64) -> f64 {
         match self.font {
-            Some(FontRef::TrueType { .. }) => (self.size / KICAD_EM_PER_SIZE * 1e6).round() / 1e6,
-            _ => self.size,
+            Some(FontRef::TrueType { .. }) => (length / KICAD_EM_PER_SIZE * 1e6).round() / 1e6,
+            _ => length,
         }
     }
 }
@@ -96,6 +106,11 @@ object! {
         /// Millimeters; positive. The character height, but for a TrueType font the em size of
         /// the font, which does not depend on how a program measures a text's height.
         pub size: f64,
+        /// Millimeters; positive. The width of the letters in the measure of `size`, when the source
+        /// states one apart from it: the letters are stretched along the line by `width` over
+        /// `size`. Absent, they have their font's own proportion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub width: Option<f64>,
         /// Pen width, millimeters.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub pen_width: Option<f64>,

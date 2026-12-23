@@ -798,6 +798,10 @@ pub struct Text {
     pub at: Point,
     pub content: String,
     pub height: f64,
+    /// The width of the letters' cell, in mm, when the file states one apart from the height, as
+    /// KiCad does; `None` draws the letters in their font's own proportion. The letters are
+    /// stretched along the line by [`Text::stretch`]; the pen is not.
+    pub width: Option<f64>,
     pub rotation_deg: f64,
     /// Reads mirrored (text on the bottom side).
     pub mirrored: bool,
@@ -818,6 +822,26 @@ pub struct Text {
     /// The component it belongs to, as an index into [`Board::components`], for a text that is
     /// part of a component (such as one drawn in its footprint); `None` for a free text.
     pub component: Option<usize>,
+}
+
+impl Text {
+    /// [`Text::width`], or the height when the text states no usable width.
+    pub fn cell_width(&self) -> f64 {
+        self.width
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(self.height)
+    }
+
+    /// How far the letters are stretched along the line: the width over the height, and 1 when
+    /// either is not usable.
+    pub fn stretch(&self) -> f64 {
+        let stretch = self.cell_width() / self.height;
+        if stretch.is_finite() && stretch > 0.0 {
+            stretch
+        } else {
+            1.0
+        }
+    }
 }
 
 /// Which point of a [`Text`] its position names: a horizontal part (resolved per line, from the
