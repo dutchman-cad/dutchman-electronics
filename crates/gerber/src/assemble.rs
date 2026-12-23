@@ -32,6 +32,9 @@ const DEFAULT_THICKNESS: f64 = 1.6;
 const UNSTATED_STEP: f64 = 0.001;
 /// The most flash-against-hole comparisons a set gets when looking for square holes.
 const MAX_SQUARE_CHECKS: usize = 10_000_000;
+/// The most comparisons joining the profile's lines and arcs, and finding paths drawn twice, get.
+/// A grid finds the candidates, so only ends that lie on one another are compared.
+const MAX_PROFILE_CHECKS: usize = 20_000_000;
 
 /// What a layer file is for, from its `.FileFunction`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1456,6 +1459,113 @@ pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFaile
     Ok(exact)
 }
 
+/// A grid cell of points, wide enough that two points [`JOIN`] apart lie in neighboring cells.
+#[allow(clippy::cast_possible_truncation)]
+fn join_cell(p: Point) -> (i64, i64) {
+    let cell = |v: f64| (v / (2.0 * JOIN)).floor() as i64;
+    (cell(p.x), cell(p.y))
+}
+
+/// The cell of `p` and those around it.
+fn join_cells(p: Point) -> impl Iterator<Item = (i64, i64)> {
+    let (x, y) = join_cell(p);
+    (-1..=1).flat_map(move |dx| {
+        (-1..=1).map(move |dy: i64| (x.saturating_add(dx), y.saturating_add(dy)))
+    })
+}
+
+/// The paths a profile's lines and arcs make.
+#[derive(Debug, Default)]
+struct Joined {
+    closed: Vec<Contour>,
+    /// Paths that do not close.
+    left_open: usize,
+    /// Lines and arcs not joined, because the comparisons ran out.
+    skipped: usize,
+    checks: usize,
+}
+
+/// Joins `segments` end to end into closed paths, with at most about `limit` comparisons.
+fn join_segments(segments: &[Segment], limit: usize) -> Joined {
+    let ends: Vec<(Point, Point)> = segments.iter().map(shape::ends).collect();
+    let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (id, (a, b)) in ends.iter().enumerate() {
+        let (first, second) = (join_cell(*a), join_cell(*b));
+        cells.entry(first).or_default().push(id);
+        if second != first {
+            cells.entry(second).or_default().push(id);
+        }
+    }
+    // The segments not used yet, and where each one stands among them.
+    let mut free: Vec<usize> = (0..segments.len()).collect();
+    let mut place: Vec<Option<usize>> = free.iter().copied().map(Some).collect();
+    let mut out = Joined::default();
+    while let Some(first) = free.pop() {
+        if let Some(p) = place.get_mut(first) {
+            *p = None;
+        }
+        let Some((segment, start)) = segments.get(first).zip(ends.get(first).map(|e| e.0)) else {
+            continue;
+        };
+        let mut chain = vec![segment.clone()];
+        let mut end = shape::ends(segment).1;
+        loop {
+            if shape::dist(end, start) <= JOIN && chain.len() > 1 {
+                break;
+            }
+            // Of several that go on from here, the one that stands first.
+            let mut next: Option<(usize, usize, bool)> = None;
+            for cell in join_cells(end) {
+                let Some(list) = cells.get_mut(&cell) else {
+                    continue;
+                };
+                out.checks = out.checks.saturating_add(list.len());
+                list.retain(|id| place.get(*id).copied().flatten().is_some());
+                for &id in list.iter() {
+                    let (Some((a, b)), Some(at)) = (ends.get(id), place.get(id).copied().flatten())
+                    else {
+                        continue;
+                    };
+                    let forward = shape::dist(*a, end) <= JOIN;
+                    if (forward || shape::dist(*b, end) <= JOIN)
+                        && next.is_none_or(|(best, _, _)| at < best)
+                    {
+                        next = Some((at, id, forward));
+                    }
+                }
+            }
+            if out.checks > limit {
+                out.skipped = free.len().saturating_add(chain.len());
+                return out;
+            }
+            let Some((at, id, forward)) = next else { break };
+            free.swap_remove(at);
+            if let Some(p) = place.get_mut(id) {
+                *p = None;
+            }
+            if let Some(p) = free.get(at).and_then(|moved| place.get_mut(*moved)) {
+                *p = Some(at);
+            }
+            let Some(segment) = segments.get(id) else {
+                break;
+            };
+            let segment = if forward {
+                segment.clone()
+            } else {
+                shape::reversed(segment)
+            };
+            end = shape::ends(&segment).1;
+            chain.push(segment);
+        }
+        if shape::dist(end, start) <= JOIN {
+            out.closed.push(Contour { segments: chain });
+        } else {
+            out.left_open = out.left_open.saturating_add(1);
+        }
+    }
+    out
+}
+
 /// The board outline from the profile: the closed paths its draws and regions trace, the
 /// largest the outer edge, those inside it cutouts.
 fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
@@ -1477,34 +1587,18 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
             None => {}
         }
     }
-    let mut left_open = 0usize;
-    while let Some(first) = open.pop() {
-        let start = shape::ends(&first).0;
-        let mut chain = vec![first];
-        loop {
-            let end = chain.last().map(|s| shape::ends(s).1).unwrap_or(start);
-            if shape::dist(end, start) <= JOIN && chain.len() > 1 {
-                break;
-            }
-            let next = open.iter().position(|s| {
-                let (a, b) = shape::ends(s);
-                shape::dist(a, end) <= JOIN || shape::dist(b, end) <= JOIN
-            });
-            let Some(k) = next else { break };
-            let s = open.swap_remove(k);
-            let (a, _) = shape::ends(&s);
-            chain.push(if shape::dist(a, end) <= JOIN {
-                s
-            } else {
-                shape::reversed(&s)
-            });
-        }
-        let end = chain.last().map(|s| shape::ends(s).1).unwrap_or(start);
-        if shape::dist(end, start) <= JOIN {
-            closed.push(Contour { segments: chain });
-        } else {
-            left_open += 1;
-        }
+    let joined = join_segments(&open, MAX_PROFILE_CHECKS);
+    closed.extend(joined.closed);
+    let left_open = joined.left_open;
+    if joined.skipped > 0 {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{name}: more than {MAX_PROFILE_CHECKS} comparisons to join the profile's lines \
+                 and arcs; the {} left were omitted",
+                joined.skipped
+            ),
+        );
     }
     if left_open > 0 {
         notes.add(
@@ -2124,6 +2218,43 @@ mod crosscheck_tests {
             objects.push(region(shape::pt(3.0, 0.0), "OTHER"));
             assert_eq!(region_net(&area, &objects), None);
         }
+    }
+
+    // Original hand-written CC0 geometry: separate 1 mm lines, 2 mm apart.
+    #[test]
+    fn joining_the_profile_compares_only_ends_that_meet() {
+        let line = |x: f64, y: f64, to: Point| Segment::Line {
+            from: shape::pt(x, y),
+            to,
+        };
+        let apart: Vec<Segment> = (0..5000)
+            .map(|i| {
+                let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
+                line(x, y, shape::pt(x + 1.0, y))
+            })
+            .collect();
+        let joined = join_segments(&apart, MAX_PROFILE_CHECKS);
+        assert_eq!((joined.left_open, joined.skipped), (5000, 0));
+        assert!(joined.checks <= 4 * apart.len(), "{}", joined.checks);
+        // A square whose sides run in any direction and order closes.
+        let c = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)].map(|(x, y)| shape::pt(x, y));
+        let square = [
+            line(0.0, 0.0, c[1]),
+            line(5.0, 5.0, c[1]),
+            line(0.0, 5.0, c[0]),
+            line(0.0, 5.0, c[2]),
+        ];
+        let joined = join_segments(&square, MAX_PROFILE_CHECKS);
+        assert_eq!((joined.closed.len(), joined.left_open), (1, 0));
+        assert_eq!(shape::contour_area(&joined.closed[0]).abs(), 25.0);
+        // Many lines from one point stop at the limit, and the rest is counted.
+        let star: Vec<Segment> = (0..1000)
+            .map(|i| line(1.0, f64::from(i), shape::pt(0.0, 0.0)))
+            .collect();
+        let joined = join_segments(&star, 2000);
+        assert!(joined.skipped > 0 && joined.checks < 4000);
+        let starts = joined.left_open + joined.skipped;
+        assert!(starts <= star.len() && starts > 900, "{joined:?}");
     }
 
     #[test]
