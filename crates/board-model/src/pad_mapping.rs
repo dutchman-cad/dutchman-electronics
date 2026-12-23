@@ -82,6 +82,16 @@ pub fn map_pad_roles_with_unplaced(
     mapped(items, graphics, original, layers, unplaced, notes).map(|_| ())
 }
 
+/// Where the items are after a mapping, as pairs of the index each had and the index it has now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MappedItems {
+    /// The items the mapping left as they were.
+    pub kept: Vec<(usize, usize)>,
+    /// The pads without a hole that the mapping changed and that are still one pad, on their own
+    /// index in the layer table: that layer now says which face the pad is on, if any.
+    pub moved: Vec<(usize, usize)>,
+}
+
 /// [`map_pad_roles`] that also says which items it left as they were: the index each had, and the
 /// index it has now, so that what a reader keeps by index can follow.
 pub fn map_pad_roles_tracked(
@@ -91,10 +101,11 @@ pub fn map_pad_roles_tracked(
     layers: &[Layer],
     notes: &mut Vec<Note>,
 ) -> Result<Vec<(usize, usize)>, ReadError> {
-    mapped(items, graphics, original, layers, &[], notes)
+    mapped(items, graphics, original, layers, &[], notes).map(|m| m.kept)
 }
 
-/// [`map_pad_roles_tracked`] for a board with [`crate::Board::unplaced_copper`] layers.
+/// [`map_pad_roles_tracked`] for a board with [`crate::Board::unplaced_copper`] layers, which also
+/// says where the pads went that changed and stayed one pad.
 pub fn map_pad_roles_tracked_with_unplaced(
     items: &mut Vec<CopperItem>,
     graphics: &mut Vec<Graphic>,
@@ -102,7 +113,7 @@ pub fn map_pad_roles_tracked_with_unplaced(
     layers: &[Layer],
     unplaced: &[usize],
     notes: &mut Vec<Note>,
-) -> Result<Vec<(usize, usize)>, ReadError> {
+) -> Result<MappedItems, ReadError> {
     mapped(items, graphics, original, layers, unplaced, notes)
 }
 
@@ -113,7 +124,7 @@ fn mapped(
     layers: &[Layer],
     unplaced: &[usize],
     notes: &mut Vec<Note>,
-) -> Result<Vec<(usize, usize)>, ReadError> {
+) -> Result<MappedItems, ReadError> {
     if items
         .len()
         .checked_mul(original.len().max(1))
@@ -125,6 +136,7 @@ fn mapped(
     }
     let mut result = Vec::new();
     let mut kept = Vec::new();
+    let mut moved = Vec::new();
     let mut changed = 0usize;
     for (from, item) in std::mem::take(items).into_iter().enumerate() {
         let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net, number) =
@@ -216,6 +228,8 @@ fn mapped(
             continue;
         }
         changed = changed.saturating_add(1);
+        // A pad on one face becomes at most one pad, so what is kept of it can follow.
+        let follows = !all && hole.is_none();
         for index in targets {
             let Some(target) = layers.get(index) else {
                 continue;
@@ -233,6 +247,9 @@ fn mapped(
                 &front
             };
             if copper(source) && copper(target) {
+                if follows {
+                    moved.push((from, result.len()));
+                }
                 let source_side = if source.side == Some(Side::Bottom) {
                     1
                 } else {
@@ -325,7 +342,7 @@ fn mapped(
         notes.push(Note { severity: Severity::Info, message: format!("{changed} pad(s) follow layer roles; physical drills and their plating retained independently (mapping)") });
     }
     *items = result;
-    Ok(kept)
+    Ok(MappedItems { kept, moved })
 }
 
 #[cfg(test)]

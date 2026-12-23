@@ -191,6 +191,40 @@ fn a_pad_that_the_mapping_changes_says_that_its_paste_is_omitted() {
     );
 }
 
+/// The pads of `k10-one-resistor` state the angle of their thermal spokes. A pad that moves to the
+/// other side keeps it, and one that becomes a drawing says that it is omitted.
+#[test]
+fn zone_settings_follow_a_moved_pad_and_are_noted_when_the_pad_is_gone() {
+    let text = include_str!("boards/k10-one-resistor.kicad_pcb");
+    let read = |mapping: &str| {
+        let mapping = LayerMap::parse(mapping).unwrap();
+        KiCad.read_mapped(text.as_bytes(), &mapping).unwrap()
+    };
+    let note =
+        "2 pad(s) that the layer mapping changes: their zone connection settings were omitted";
+    let moved = read("F.Cu=copper-B.Cu");
+    assert_eq!(moved.board.zone_settings.pads.len(), 2);
+    for (i, zone) in &moved.board.zone_settings.pads {
+        assert!(matches!(
+            moved.board.copper[*i],
+            CopperItem::Pad { .. } | CopperItem::PolygonPad { .. }
+        ));
+        assert_eq!(zone.spoke_angle, Some(45.0));
+    }
+    assert!(
+        moved.notes.iter().all(|n| n.message != note),
+        "{:?}",
+        moved.notes
+    );
+    let drawn = read("F.Cu=silkscreen-top");
+    assert!(drawn.board.zone_settings.pads.is_empty());
+    assert!(
+        drawn.notes.iter().any(|n| n.message == note),
+        "{:?}",
+        drawn.notes
+    );
+}
+
 /// KiCad 10.0.9 plotted 1.8 mm paste for pad "1" on both sides when it names `*.Paste`, and
 /// saves a pad with paste on both sides that way.
 #[test]

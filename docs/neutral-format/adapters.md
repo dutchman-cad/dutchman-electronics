@@ -351,8 +351,21 @@ paste layers in this order of precedence from copies of `k10-one-thru-hole-pads`
 added. A nonzero margin ratio, from the same three places, is kept beside the expansion as the
 margin's `ratio`: each axis of the opening grows by the expansion plus that share of the pad's size
 along it, as KiCad plots `k9-paste-ratio`. The KiCad writer writes both; the Circuit JSON writer
-leaves such paste out, with a note. With a layer mapping, a pad
+leaves such paste out, with a note. With a layer mapping, a KiCad pad
 that the mapping leaves as it is keeps its paste, and a note counts the pads whose paste is omitted.
+A pad that moves to another copper layer also keeps how pours join it.
+
+With a layer mapping, the paste of an Altium pad goes where its copper goes:
+
+| The mapping puts the pad's layer on | Paste of the pad |
+|---|---|
+| Nothing new (the pad's layer stays) | Kept |
+| The top or the bottom of the copper | Kept, with the same margin, on the paste layer of that face |
+| An inner layer of the stack | None, and no note: an inner pad gets no stencil opening |
+| Every copper layer (`copper-Multi-Layer`), or a layer with no known place | Omitted, with a note |
+| A drawing, paste, or mask layer, or nothing | Omitted, with a note: the pad is no longer a pad |
+
+A pad through the board has no paste setting in the Altium reader, so a mapping takes none from it.
 
 | Source | Neutral padstack |
 |---|---|

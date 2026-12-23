@@ -4251,14 +4251,24 @@ pub(crate) fn read(
     if !mapping.0.is_empty() {
         // A mapping may split a pad or move it off its layer, and then we do not know where its
         // paste belongs. Pads that stay as they are keep it.
-        let kept = board_model::map_pad_roles_tracked(
-            &mut r.copper,
-            &mut r.graphics,
-            &original_layers,
-            &r.layers,
-            &mut mapping_notes,
-        )?;
-        rekey(&mut r.pad_zones, &kept);
+        let board_model::MappedItems { kept, moved } =
+            board_model::map_pad_roles_tracked_with_unplaced(
+                &mut r.copper,
+                &mut r.graphics,
+                &original_layers,
+                &r.layers,
+                &[],
+                &mut mapping_notes,
+            )?;
+        // How a pour joins a pad holds on any copper layer, so it follows a pad that stays one.
+        let stayed: Vec<(usize, usize)> = kept.iter().chain(&moved).copied().collect();
+        for _ in 0..rekey(&mut r.pad_zones, &stayed) {
+            r.tally.add(
+                Severity::Dropped,
+                "pad(s) that the layer mapping changes: their zone connection settings were \
+                 omitted",
+            );
+        }
         let lost = rekey(&mut r.pad_paste, &kept) + rekey(&mut r.hole_paste, &kept);
         for _ in 0..lost {
             r.tally.add(
