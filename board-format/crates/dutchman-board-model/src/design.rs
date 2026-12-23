@@ -133,6 +133,60 @@ pub enum Constraint {
     },
 }
 
+/// The `language` of a [`Constraint::Opaque`] rule that states a smallest size for which the
+/// model has no constraint of its own. Its `expression` is the name of the size, a space, and the
+/// millimeters, as in `hole_to_hole 0.254` or `annular_ring 0.15`.
+pub const BOARD_MINIMUM_LANGUAGE: &str = "board-minimum";
+
+/// What a rule in [`BOARD_MINIMUM_LANGUAGE`] bounds from below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardMinimum {
+    /// The distance between the edges of two holes.
+    HoleToHole,
+    /// The copper ring around a plated hole, from the hole's edge to the copper's edge.
+    AnnularRing,
+}
+
+impl BoardMinimum {
+    fn word(self) -> &'static str {
+        match self {
+            Self::HoleToHole => "hole_to_hole",
+            Self::AnnularRing => "annular_ring",
+        }
+    }
+}
+
+impl Constraint {
+    /// A smallest size, in millimeters.
+    pub fn board_minimum(minimum: BoardMinimum, min: f64) -> Self {
+        Self::Opaque {
+            language: BOARD_MINIMUM_LANGUAGE.into(),
+            expression: format!("{} {min}", minimum.word()),
+        }
+    }
+
+    /// What a rule in [`BOARD_MINIMUM_LANGUAGE`] states, when its size is a finite number of
+    /// zero or more.
+    pub fn as_board_minimum(&self) -> Option<(BoardMinimum, f64)> {
+        let Self::Opaque {
+            language,
+            expression,
+        } = self
+        else {
+            return None;
+        };
+        if language != BOARD_MINIMUM_LANGUAGE {
+            return None;
+        }
+        let (word, min) = expression.split_once(' ')?;
+        let minimum = [BoardMinimum::HoleToHole, BoardMinimum::AnnularRing]
+            .into_iter()
+            .find(|m| m.word() == word)?;
+        let min = min.parse::<f64>().ok()?;
+        (min.is_finite() && min >= 0.0).then_some((minimum, min))
+    }
+}
+
 object! {
     /// A design rule. Storing a rule does not run a design-rule checker.
     pub struct Rule {

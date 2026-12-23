@@ -47,14 +47,17 @@ board keeps it.
 | `HoleSize` | `MINLIMIT` | No board has a smaller hole. Our own boards all have Altium's 1 mil there. On the openly licensed boards that have a larger value, the smallest hole is as large as that value or slightly larger | Yes, as the other end of `MAXLIMIT` |
 | `Width` | `TOPLAYER_...`, `BOTTOMLAYER_...`, and `MIDLAYERn_...` with `MINWIDTH`, `PREFWIDTH`, and `MAXWIDTH` | Only layers that differ from the main fields have them, and also layers the board does not have. On an openly licensed board with inner layers, whose own layers have no `MINWIDTH`, the narrowest track is as wide as `MINLIMIT` | Not the values; they tell which main value holds on every layer |
 | `RoutingVias` | `MINWIDTH`, `MINHOLEWIDTH` | `vias-sizes` has 1.270 and 0.7112 there, beside vias from 0.400 with a hole of 0.200. Two openly licensed boards also have smaller vias than the rule | No |
-| `HoleToHoleClearance` | `GAP` | Our own boards all have 0.254. Two openly licensed boards have holes closer together than the rule | No |
-| `MinimumAnnularRing` | `MINIMUMRING` | None of our boards has the rule, and one openly licensed board does | No |
+| `HoleToHoleClearance` | `GAP` | Our own boards all have 0.254, and none has holes closer. On nearly all openly licensed boards we measured, the smallest distance from hole edge to hole edge is `GAP` or more, often only a little more. A few boards break it. A distance from middle to middle would never bind | Yes, from hole edge to hole edge |
+| `MinimumAnnularRing` | `MINIMUMRING` | None of our boards has the rule. On the openly licensed boards that have it switched on, the narrowest ring, from hole edge to copper edge, is that or more, and on one it is exactly that | Yes |
+| `BoardOutlineClearance` | `GAP`, `GENERICCLEARANCE` | None of our boards has the rule. On the openly licensed boards that have it, no copper is closer to the edge than `GAP`, and on one the closest is exactly that far | Yes, when both fields agree |
+| `BoardOutlineClearance` | `OBJECTCLEARANCES` | Pairs of object kinds with a whole number each, in a ten thousandth of a mil like other lengths in the file. Pairs that the list does not name appear to take `GAP` | A rule with a smaller number for a pair with an edge is not read |
 | `Clearance` | `OBJECTCLEARANCES` | A list of pairs such as `ClearanceObj_Track-ClearanceObj_Via` with a whole number each. No README gives the unit, and to compare them we would have to measure the distance between objects | No, and a rule that has the list is not read at all |
 
 ## What we read
 
 The reader hands over every rule in `Board::design_rules`, with its name, kind, scopes, and all
-fields as written. It reads the values of `Width`, `Clearance`, and `HoleSize`. The
+fields as written. It reads the values of `Width`, `Clearance`, `HoleSize`,
+`HoleToHoleClearance`, `MinimumAnnularRing`, and `BoardOutlineClearance`. The
 [adapter](neutral-format/adapters.md) makes a neutral rule only when all of this holds:
 
 - `ENABLED` is `TRUE`.
@@ -71,6 +74,30 @@ nothing. A field for a layer we cannot place counts as one the board has. `dense
 A `HoleSize` rule is read only with `NETSCOPE=AnyNet`, `LAYERKIND=SameLayer`, and
 `ABSOLUTEVALUES=TRUE`, which our boards all have. It also holds `MINPERCENT` and `MAXPERCENT`,
 which no README explains.
+
+A `HoleToHoleClearance` rule is read only with `NETSCOPE=AnyNet` and `LAYERKIND=SameLayer`. A
+`BoardOutlineClearance` rule is read only with `LAYERKIND=SameLayer`, different or any nets,
+`IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE`, `GAP` equal to `GENERICCLEARANCE`, and no pair with
+an edge in `OBJECTCLEARANCES` that asks for less. Of the rules for every object of one of these
+three kinds, only the highest ranked one becomes a neutral rule, and a note names the others.
+
+The neutral format has a constraint for the distance from the edge. It has none for the distance
+between holes or for the ring, so those are rules in the language
+[`board-minimum`](neutral-format/adapters.md#design-rules-that-state-a-smallest-size). The KiCad
+writer puts them in the project file.
+
+The kinds we do not read, and why:
+
+| Kind | Why it stays unread | What would settle it |
+|---|---|---|
+| `RoutingVias` | Several boards, one of ours among them, have vias smaller than the rule, many of them with Altium's default. A minimum read from it would call a finished board wrong | `rule-routing-vias`, with a via outside the rule and Altium's own check report |
+| `SilkToSilkClearance` | KiCad draws other letters, so the same number could report text that Altium passes | `rule-silk`: two texts and two lines at known distances, with Altium's check report |
+| `SilkToSolderMaskClearance` | We saw no rule for every object, and KiCad has no distance for it | `rule-silk` |
+| `ComponentClearance` | It is between part bodies, and KiCad compares courtyards | `rule-component-clearance`: two parts with bodies at known distances, with and without courtyards |
+| `MinimumSolderMaskSliver` | KiCad's setting of this name changes the mask it plots, and checks nothing | None: a note is the right answer |
+| Every other kind | No board shows a check of KiCad that means the same | A board for that kind, with numbers in `README.txt` |
+
+The note about unread rules names the kinds in plain words.
 
 A `Clearance` rule is not read when `GAP` and `GENERICCLEARANCE` differ, when
 `OBJECTCLEARANCES` is not empty, or when it is for anything but different nets on the same layer
@@ -195,7 +222,10 @@ Each is a copy of `empty-outline` with one change, and its numbers go in `README
 | `net-classes` | Nets `GND`, `VCC`, `SIG`, and `SPARE`; tracks 0.400 wide on `GND`, 0.500 on `VCC`, and 0.250 on `SIG`; net class `POWER` with `GND`, `VCC`, and `SPARE`; net class `FAST` with `SIG` and `GND`; net class `EMPTY` without nets; width 0.300, 0.500, and 0.700 (minimum, preferred, and maximum) for `POWER`, and 0.150, 0.250, and 0.900 for all | A net class of the designer's with its kind and members, a net in two classes, and a net without copper. Also the scope of a width rule by net class |
 | `rule-hole-size` | Hole Size: 0.250 to 3.000 | `HoleSize`: `MINLIMIT` with a number of its own |
 | `rule-hole-to-hole` | Hole To Hole Clearance: 0.300, with two vias 0.350 apart from hole to hole | `HoleToHoleClearance`: `GAP` |
-| `rule-annular-ring` | Minimum Annular Ring: 0.120 | `MinimumAnnularRing`: `MINIMUMRING` |
+| `rule-annular-ring` | Minimum Annular Ring: 0.120 | `MinimumAnnularRing`: `MINIMUMRING` on a board of our own |
+| `rule-board-outline` | Board Outline Clearance: 0.300, with a track 0.350 from the edge, and 0.100 for fills | `BoardOutlineClearance`: `GAP` and `OBJECTCLEARANCES` |
+| `rule-silk` | Silk To Silk Clearance 0.150 and Silk To Solder Mask 0.120, with texts and lines just inside and outside | The silkscreen distances |
+| `rule-component-clearance` | Component Clearance 0.250, with two parts with bodies 0.200 apart | `ComponentClearance`: `GAP` |
 | `rule-width-layers` (from `four-layer`) | Width 0.150 on Top Layer, 0.200 on the first inner layer, 0.250 on the second, and 0.300 on Bottom Layer | The per-layer width fields |
 | `rule-disabled` | A second width rule, 0.400 for all objects, switched off | `ENABLED=FALSE` |
 | `paste-rule-scope` | Two surface pads; paste mask expansion -0.050 for all, with a second rule of 0.100 for one pad only; export the Top Paste Gerber | What a pad stores when a narrower paste rule holds for it |
@@ -203,4 +233,4 @@ Each is a copy of `empty-outline` with one change, and its numbers go in `README
 | `paste-through-hole` | Two plated round 2.000 pads with a 1.000 hole, one of them with a manual paste expansion of 0.100; export both paste Gerbers | Whether a pad with a hole can get paste |
 
 The files already hold `RoutingVias`, `HoleToHoleClearance`, and `DiffPairsRouting` records with
-Altium's defaults, but no README records those defaults, so we do not read them.
+Altium's defaults. No README records those defaults.

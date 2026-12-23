@@ -1166,6 +1166,10 @@ pub enum RuleConstraint {
     },
     /// The size a hole may have: the diameter of a round one, or the width of a slot.
     HoleSize { min: f64, max: f64 },
+    /// The least distance between the edges of two holes.
+    HoleToHole { min: f64 },
+    /// The narrowest copper ring around a plated hole, from the hole's edge to the copper's edge.
+    AnnularRing { min: f64 },
 }
 
 /// What a clearance rule asks of every pair of different nets that it takes, also when

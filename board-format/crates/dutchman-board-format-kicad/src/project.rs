@@ -15,7 +15,8 @@ use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
 use dutchman_board_model::{
-    check, name_net_classes, name_nets, Board, Constraint, Document, NetClass, Selector,
+    check, name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass,
+    Selector,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -551,8 +552,9 @@ fn minimums(
                 });
             }
         };
+        let smallest_size = rule.constraint.as_board_minimum();
         match &rule.constraint {
-            Constraint::Opaque { .. } => {
+            Constraint::Opaque { .. } if smallest_size.is_none() => {
                 dropped(
                     notes,
                     path,
@@ -568,6 +570,16 @@ fn minimums(
                     "KiCad's board minimums hold for the whole board, and this rule has a scope",
                 );
                 continue;
+            }
+            // The guard above left only the smallest sizes that KiCad has a key for.
+            Constraint::Opaque { .. } => {
+                if let Some((minimum, min)) = smallest_size {
+                    let key = match minimum {
+                        BoardMinimum::HoleToHole => sizes::HOLE_TO_HOLE.key,
+                        BoardMinimum::AnnularRing => sizes::RING.key,
+                    };
+                    state(key, "expression", Some(min));
+                }
             }
             Constraint::Clearance { min } => state("min_clearance", "min", Some(*min)),
             Constraint::EdgeClearance { min } => {

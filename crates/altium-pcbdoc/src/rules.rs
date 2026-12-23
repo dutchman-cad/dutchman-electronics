@@ -21,6 +21,13 @@
 //!   in `OBJECTCLEARANCES`, or for anything but different nets on the same layer. The smaller of
 //!   the two numbers is still handed over as the rule's least clearance, unless the rule exempts
 //!   the pads of one footprint.
+//! - `RULEKIND=HoleToHoleClearance` with `GAP`, from hole edge to hole edge: 10mil on our boards,
+//!   and the smallest gap of nearly every openly licensed board we measured is that or more.
+//! - `RULEKIND=MinimumAnnularRing` with `MINIMUMRING`, from hole edge to copper edge. No board of
+//!   ours has it; on openly licensed boards the smallest ring is that or more.
+//! - `RULEKIND=BoardOutlineClearance` with `GAP` and `GENERICCLEARANCE`, from copper to the board's
+//!   edge. No board of ours has it; openly licensed boards keep it. It is not read when the two
+//!   differ, or when `OBJECTCLEARANCES` asks for less at an edge for some kind of object.
 //!
 //! Every other kind, scope, and value keeps its record as written, and [`DesignRule::constraint`]
 //! or [`DesignRule::board_wide`] says that it was not read. We add no note here: the rules are
@@ -34,6 +41,9 @@ use crate::planes::rule_records;
 
 /// Lengths closer than this, in mm, are the same: the file keeps four decimals of a mil.
 const SAME_LENGTH: f64 = 1e-6;
+
+/// A ten thousandth of a mil in mm.
+const MM_PER_UNIT: f64 = 0.00000254;
 
 /// The numbers of Altium's mid layers.
 const MID_LAYERS: std::ops::RangeInclusive<u8> = 1..=30;
@@ -67,6 +77,11 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         "Width" => width(&record, mid_layers),
         "Clearance" => clearance(&record),
         "HoleSize" => hole_size(&record),
+        "HoleToHoleClearance" => hole_to_hole(&record),
+        "MinimumAnnularRing" => {
+            length(&record, "MINIMUMRING").map(|min| RuleConstraint::AnnularRing { min })
+        }
+        "BoardOutlineClearance" => edge_clearance(&record),
         _ => None,
     };
     let least_clearance = (kind == "Clearance")
@@ -173,6 +188,45 @@ fn hole_size(record: &Properties) -> Option<RuleConstraint> {
     (min <= max).then_some(RuleConstraint::HoleSize { min, max })
 }
 
+fn hole_to_hole(record: &Properties) -> Option<RuleConstraint> {
+    if !says(record, "NETSCOPE", "AnyNet") || !says(record, "LAYERKIND", "SameLayer") {
+        return None;
+    }
+    let min = length(record, "GAP")?;
+    Some(RuleConstraint::HoleToHole { min })
+}
+
+/// The distance from copper to the board's edge. `OBJECTCLEARANCES` lists pairs of object kinds
+/// with a distance of their own, as whole numbers of a ten thousandth of a mil. A pair with an
+/// edge that asks for less than `GAP` is an exception that one number cannot hold.
+fn edge_clearance(record: &Properties) -> Option<RuleConstraint> {
+    let as_seen = (says(record, "NETSCOPE", "DifferentNets") || says(record, "NETSCOPE", "AnyNet"))
+        && says(record, "LAYERKIND", "SameLayer")
+        && says(record, "IGNOREPADTOPADCLEARANCEINFOOTPRINT", "FALSE");
+    if !as_seen {
+        return None;
+    }
+    let min = length(record, "GAP")?;
+    let generic = length(record, "GENERICCLEARANCE")?;
+    if (min - generic).abs() > SAME_LENGTH {
+        return None;
+    }
+    let table = record.get("OBJECTCLEARANCES")?.trim();
+    let held = table
+        .split(';')
+        .filter(|entry| !entry.is_empty())
+        .all(|entry| {
+            let Some((pair, value)) = entry.rsplit_once(':') else {
+                return false;
+            };
+            !pair.ends_with("Edge")
+                || value
+                    .parse::<u32>()
+                    .is_ok_and(|value| f64::from(value) * MM_PER_UNIT >= min - SAME_LENGTH)
+        });
+    held.then_some(RuleConstraint::EdgeClearance { min })
+}
+
 fn clearance(record: &Properties) -> Option<RuleConstraint> {
     let as_seen = says(record, "NETSCOPE", "DifferentNets")
         && says(record, "LAYERKIND", "SameLayer")
@@ -220,6 +274,69 @@ mod tests {
         |SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=HoleSize|ENABLED=TRUE|PRIORITY=1\
         |ABSOLUTEVALUES=TRUE|MAXLIMIT=137.7953mil|MINLIMIT=1mil\
         |MAXPERCENT=80.000|MINPERCENT=20.000";
+
+    const HOLE_TO_HOLE: &str = "|RULEKIND=HoleToHoleClearance|NETSCOPE=AnyNet\
+        |LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=HoleToHole\
+        |ENABLED=TRUE|PRIORITY=1|GAP=10mil|ALLOWSTACKEDMICROVIAS=TRUE";
+    const RING: &str = "|RULEKIND=MinimumAnnularRing|NETSCOPE=AnyNet|LAYERKIND=SameLayer\
+        |SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=Ring|ENABLED=TRUE|PRIORITY=1\
+        |MINIMUMRING=7mil";
+    const EDGE: &str = "|RULEKIND=BoardOutlineClearance|NETSCOPE=DifferentNets\
+        |LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=Edge|ENABLED=TRUE\
+        |PRIORITY=1|GAP=10mil|GENERICCLEARANCE=10mil|IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE\
+        |OBJECTCLEARANCES=ClearanceObj_Poly-ClearanceObj_OutlineEdge:300000;\
+        ClearanceObj_Via-ClearanceObj_SplitContinuation:0";
+
+    #[test]
+    fn distances_between_holes_ring_widths_and_edge_distances_are_read() {
+        let value = |text: &str| match parsed(text).constraint {
+            Some(RuleConstraint::HoleToHole { min }) => ("holes", min),
+            Some(RuleConstraint::AnnularRing { min }) => ("ring", min),
+            Some(RuleConstraint::EdgeClearance { min }) => ("edge", min),
+            other => panic!("{other:?}"),
+        };
+        for (text, kind, want) in [
+            (HOLE_TO_HOLE, "holes", 0.254),
+            (RING, "ring", 0.1778),
+            (EDGE, "edge", 0.254),
+        ] {
+            let (found, min) = value(text);
+            assert_eq!(found, kind);
+            assert!((min - want).abs() <= 0.001, "{kind} {min}");
+            let off = parsed(&text.replace("ENABLED=TRUE", "ENABLED=FALSE"));
+            assert!(!off.enabled);
+            let second = parsed(&text.replace("PRIORITY=1", "PRIORITY=2"));
+            assert!(second.priority < parsed(text).priority);
+        }
+        for (text, from, to) in [
+            (HOLE_TO_HOLE, "|GAP=10mil", ""),
+            (HOLE_TO_HOLE, "GAP=10mil", "GAP=-1mil"),
+            (HOLE_TO_HOLE, "NETSCOPE=AnyNet", "NETSCOPE=DifferentNets"),
+            (
+                HOLE_TO_HOLE,
+                "LAYERKIND=SameLayer",
+                "LAYERKIND=AdjacentLayer",
+            ),
+            (RING, "MINIMUMRING=7mil", "MINIMUMRING=NaNmil"),
+            (RING, "|MINIMUMRING=7mil", ""),
+            (EDGE, "GAP=10mil", "GAP=8mil"),
+            (EDGE, "OutlineEdge:300000", "OutlineEdge:0"),
+            (EDGE, "OutlineEdge:300000", "CutoutEdge:99999"),
+            (
+                EDGE,
+                "OutlineEdge:300000",
+                "OutlineEdge:99999999999999999999",
+            ),
+            (EDGE, "OutlineEdge:300000", "OutlineEdge"),
+            (EDGE, "FOOTPRINT=FALSE", "FOOTPRINT=TRUE"),
+        ] {
+            let changed = text.replace(from, to);
+            assert_ne!(changed, text, "{from}");
+            assert_eq!(parsed(&changed).constraint, None, "{to}");
+        }
+        let long = EDGE.replace(":300000;", &":300000;x".repeat(100_000));
+        assert_eq!(parsed(&long).constraint, None);
+    }
 
     /// The rule on a board with these mid layers.
     fn parsed_with(text: &str, mid_layers: &[u8]) -> DesignRule {

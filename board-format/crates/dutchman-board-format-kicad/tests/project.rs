@@ -276,6 +276,49 @@ fn only_a_rule_for_the_whole_board_is_a_minimum() {
     );
 }
 
+/// The neutral format has no constraint for the distance between holes or for the ring around
+/// one: a rule in the `board-minimum` language states each.
+#[test]
+fn stated_hole_distances_and_ring_widths_are_minimums() {
+    let all = json!([{ "type": "all" }]);
+    let opaque = |scope: &Value, expression: &str| {
+        json!({ "scope": scope, "constraint": {
+            "type": "opaque", "language": "board-minimum", "expression": expression
+        } })
+    };
+    let mut value = example();
+    value["boards"]["b1"]["rules"] = json!({
+        "holes": opaque(&all, "hole_to_hole 0.3"),
+        "ring": opaque(&all, "annular_ring 0.12")
+    });
+    let doc = document(value);
+    assert_eq!(
+        written(&doc)["board"]["design_settings"]["rules"],
+        json!({ "min_hole_to_hole": 0.3, "min_via_annular_width": 0.12 })
+    );
+
+    for (scope, expression) in [
+        (json!([{ "type": "net", "id": "n1" }]), "hole_to_hole 0.3"),
+        (all.clone(), "hole_to_hole 26"),
+        (all.clone(), "hole_to_hole -1"),
+        (all.clone(), "hole_to_hole NaN"),
+        (all.clone(), "hole_to_hole"),
+        (all.clone(), "courtyard 0.3"),
+    ] {
+        let mut value = example();
+        value["boards"]["b1"]["rules"] = json!({ "r": opaque(&scope, expression) });
+        let doc = document(value);
+        assert_eq!(written(&doc).get("board"), None, "{expression}");
+        let notes = project(&doc).notes;
+        assert!(
+            paths(&notes)
+                .iter()
+                .any(|p| p.starts_with("/boards/b1/rules/r")),
+            "{expression}"
+        );
+    }
+}
+
 #[test]
 fn a_minimum_kicad_would_replace_is_left_out() {
     for (min, kept) in [(25.0, true), (25.1, false)] {

@@ -378,7 +378,9 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     let rules = written["board"]["design_settings"]["rules"]
         .as_object()
         .unwrap();
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 4);
+    // Altium's 10 mil between two holes.
+    assert!(near(rules["min_hole_to_hole"].as_f64().unwrap(), 0.254));
     assert!(near(rules["min_clearance"].as_f64().unwrap(), 0.254));
     assert!(near(
         rules["min_through_hole_diameter"].as_f64().unwrap(),

@@ -653,6 +653,49 @@ fn retained(message: &str, names: Vec<String>) -> Option<Note> {
     Some(note)
 }
 
+/// The most kinds of rule that a note names.
+const MAX_NAMED_KINDS: usize = 40;
+
+/// A source's name for a kind of rule in plain words: `HoleToHoleClearance` is
+/// "hole to hole clearance". A name that is not plain ASCII, or is too long, is "another kind".
+fn plain_words(kind: &str) -> String {
+    if kind.is_empty() || kind.len() > 48 || !kind.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return "another kind".into();
+    }
+    let mut out = String::new();
+    let mut before = None;
+    let mut rest = kind.chars().peekable();
+    while let Some(c) = rest.next() {
+        // A new word starts at a capital after a small letter, and at the last of several
+        // capitals when a small letter follows.
+        let starts = c.is_ascii_uppercase()
+            && before.is_some_and(|b: char| {
+                b.is_ascii_lowercase() || rest.peek().is_some_and(char::is_ascii_lowercase)
+            });
+        if starts {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+        before = Some(c);
+    }
+    out
+}
+
+/// The names as a list in a sentence.
+fn listed(names: BTreeSet<String>) -> String {
+    let more = names.len() > MAX_NAMED_KINDS;
+    let mut names: Vec<String> = names.into_iter().take(MAX_NAMED_KINDS).collect();
+    if more {
+        names.push("others".into());
+    }
+    match names.as_mut_slice() {
+        [] => String::new(),
+        [one] => std::mem::take(one),
+        [one, two] => format!("{one} and {two}"),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+    }
+}
+
 /// Writes the design rules. A rule that is on, applies to every object, and has values we
 /// understand becomes a neutral rule. Every rule also keeps its source record, and notes name
 /// those that have nothing else: a narrower scope never becomes a board-wide rule.
@@ -663,6 +706,8 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
     let mut records = Vec::new();
     let (mut off, mut beside, mut narrower, mut unread) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut unread_kinds = BTreeSet::new();
+    let mut shadowed = Vec::new();
     // Rules whose neutral rule has only the values that hold on every layer.
     let mut by_layer = Vec::new();
     // The kinds with a neutral rule: another rule of such a kind may be an exception to it.
@@ -679,6 +724,17 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         .map(|(_, r)| r.kind.as_str())
         .collect();
     let mut outranked = Vec::new();
+    // Of the rules for every object of a kind with one smallest size, only the highest ranked
+    // applies.
+    let mut first: BTreeMap<&str, Option<i32>> = BTreeMap::new();
+    for rule in board
+        .design_rules
+        .iter()
+        .filter(|r| r.enabled && r.board_wide)
+    {
+        let rank = first.entry(rule.kind.as_str()).or_insert(rule.priority);
+        *rank = (*rank).max(rule.priority);
+    }
     for (i, rule) in board.design_rules.iter().enumerate() {
         let mut record = json!({
             "name": rule.name,
@@ -689,8 +745,21 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         });
         let scopes = rule.scopes.join("; ");
         let label = format!("{} ({}): {scopes}", rule.name, rule.kind);
+        let below = rule.board_wide
+            && matches!(
+                rule.constraint,
+                Some(
+                    b::RuleConstraint::EdgeClearance { .. }
+                        | b::RuleConstraint::HoleToHole { .. }
+                        | b::RuleConstraint::AnnularRing { .. }
+                )
+            )
+            && first
+                .get(rule.kind.as_str())
+                .is_some_and(|&rank| rank != rule.priority);
         match rule.constraint {
             _ if !rule.enabled => off.push(label),
+            _ if below => shadowed.push(label),
             Some(constraint) if rule.board_wide || targeted.carried.contains_key(&i) => {
                 let selector = targeted.carried.get(&i).cloned();
                 let id = format!("rule-{i}");
@@ -725,6 +794,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                         min: Some(min),
                         max: Some(max),
                     },
+                    b::RuleConstraint::HoleToHole { min } => {
+                        n::Constraint::board_minimum(n::BoardMinimum::HoleToHole, min)
+                    }
+                    b::RuleConstraint::AnnularRing { min } => {
+                        n::Constraint::board_minimum(n::BoardMinimum::AnnularRing, min)
+                    }
                 };
                 out.rules.insert(
                     id,
@@ -747,7 +822,10 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
             _ if targeted.outranked.contains(&i) => outranked.push(label),
             _ if typed.contains(rule.kind.as_str()) => beside.push(label),
             _ if !rule.board_wide => narrower.push(label),
-            _ => unread.push(label),
+            _ => {
+                unread.push(label);
+                unread_kinds.insert(plain_words(&rule.kind));
+            }
         }
         records.push(record);
     }
@@ -761,8 +839,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         },
     );
     doc.notes.extend(retained(
-        "Some design rules are of a kind, or have values, that we cannot read yet, so the new \
-         file does not check them. Set them again in your design program.",
+        &format!(
+            "Some design rules are of a kind, or have values, that we cannot read yet, so the \
+             new file does not check them. Set them again in your design program. The kinds are: \
+             {}.",
+            listed(unread_kinds)
+        ),
         unread,
     ));
     doc.notes.extend(retained(
@@ -798,6 +880,11 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
             note
         }),
     );
+    doc.notes.extend(retained(
+        "Some design rules are omitted: a rule of the same kind, for every object, ranks above \
+         them. You need to do nothing unless that rule is wrong.",
+        shadowed,
+    ));
     doc.notes.extend(retained(
         "Design rules that are switched off are not set in the new file. You need to do nothing \
          unless you want to switch one on again.",

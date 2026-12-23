@@ -55,7 +55,7 @@ fn board_wide_rules_keep_their_recorded_numbers() {
     // README.txt, dense-board: width 0.150 to 0.500 (0.200 preferred), clearance 0.254,
     // hole size up to 3.500.
     let doc = convert(&read("dense-board.PcbDoc"));
-    assert_eq!(doc.boards["board"].rules.len(), 3);
+    assert_eq!(doc.boards["board"].rules.len(), 4);
     let width = rule(&doc, "Width").unwrap();
     assert_eq!(width.scope, [Selector::All]);
     assert_eq!(width.priority, Some(-1));
@@ -128,7 +128,7 @@ fn unread_rules_keep_their_record_and_get_a_note() {
     let doc = convert(&source);
     let records = records(&doc);
     assert_eq!(records.len(), source.board.design_rules.len());
-    for name in ["RoutingVias", "DiffPairsRouting", "HoleToHoleClearance"] {
+    for name in ["RoutingVias", "DiffPairsRouting"] {
         assert!(rule(&doc, name).is_none(), "{name}");
         assert_eq!(note(&doc, name).severity, Severity::Info);
         let record = records.iter().find(|r| r["name"] == name).unwrap();
@@ -143,7 +143,7 @@ fn unread_rules_keep_their_record_and_get_a_note() {
         .map(|n| n.count)
         .sum();
     let typed = records.iter().filter(|r| r.get("rule").is_some()).count();
-    assert_eq!(typed, 3);
+    assert_eq!(typed, 4);
     assert_eq!(usize::try_from(retained).unwrap() + typed, records.len());
 }
 
@@ -169,7 +169,7 @@ fn a_narrower_scope_never_becomes_a_board_wide_rule() {
     off.enabled = false;
     rules.extend([narrow, off]);
     let doc = convert(&source);
-    assert_eq!(doc.boards["board"].rules.len(), 3);
+    assert_eq!(doc.boards["board"].rules.len(), 4);
     assert_eq!(note(&doc, "Width_GND").severity, Severity::Degraded);
     assert_eq!(note(&doc, "Width_off").severity, Severity::Info);
 }
