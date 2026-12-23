@@ -77,6 +77,9 @@ const MAX_COPIED_SEGMENTS: usize = 8_000_000;
 /// The most pad records. A board has one for each copper, mask, and paste layer a pad or via
 /// is on, so a few thousand vias on eight layers are already tens of thousands.
 const MAX_PADS: usize = 1_000_000;
+/// The most polygons of one dictionary shape: each use of the shape walks them all. Our exports
+/// and openly licensed boards write two at most.
+const MAX_PARTS: usize = 256;
 /// The most drill records, and the most via positions with a protection value.
 const MAX_HOLES: usize = 200_000;
 
@@ -353,12 +356,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let id = get(&a, "id")?;
                         let l = layer.ok_or_else(|| bad("graphic layer"))?;
                         if let Some(parts) = polygons.get(id) {
-                            let filled = parts.iter().any(|p| !p.hollow);
                             for part in parts {
-                                // The outline of a filled shape with no stroke adds nothing.
-                                if filled && part.hollow && part.width <= 0.0 {
-                                    continue;
-                                }
                                 let contour = placed(&part.contour, location, 0.0, &mut copied)?;
                                 out.board.graphics.push(if part.hollow {
                                     Graphic::Path {
@@ -621,6 +619,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .any(|p| p == "EntryUser" || p == "EntryStandard") =>
                     {
                         if !primitive_points.is_empty() {
+                            if parts.len() >= MAX_PARTS {
+                                return Err(bad("a dictionary shape has too many polygons"));
+                            }
                             parts.push(Part {
                                 contour: polygon(&primitive_points)?,
                                 width: part_style.0,
@@ -639,6 +640,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             });
                             primitive_points.clear();
                         }
+                        // The outline of a filled shape with no stroke adds nothing. Dropping it
+                        // here leaves each use only polygons that it copies.
+                        let filled = parts.iter().any(|p| !p.hollow);
+                        parts.retain(|p| !filled || !p.hollow || p.width > 0.0);
                         if !parts.is_empty() {
                             polygons.insert(entry.clone(), std::mem::take(&mut parts));
                         }
