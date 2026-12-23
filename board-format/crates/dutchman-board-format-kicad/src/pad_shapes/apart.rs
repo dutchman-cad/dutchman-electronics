@@ -2,7 +2,8 @@
 //!
 //! The document keeps the fill and not why it has that form, such as a rule that joins no zone to
 //! a pad. KiCad fills zones again and would join such a pad, so we write it as joined by no zone,
-//! unless a track, a via, or a copper region of its net reaches it, which joins it all the same.
+//! unless a track, a via, or filled copper of its net reaches it, which joins it all the same. A
+//! zone that is written as filled shapes is never filled again, so it asks for nothing here.
 //! The measurement is in `docs/neutral-format/kicad-writer.md`.
 use super::super::copper_areas;
 use super::{add, length, turned, Flip};
@@ -97,10 +98,11 @@ struct Poured {
 /// A net ID and a layer ID.
 type Key<'a> = (&'a str, &'a str);
 
-/// The zones with a current fill, by net ID and layer ID.
+/// The zones with a current fill that are written as KiCad zones, by net ID and layer ID.
 pub(super) struct Fills<'a> {
     zones: BTreeMap<Key<'a>, Vec<Poured>>,
-    /// The copper regions of the nets of those zones, by net ID and layer ID.
+    /// The copper regions of the nets of those zones, and the fills of their zones that are
+    /// written as filled shapes, by net ID and layer ID.
     regions: BTreeMap<Key<'a>, Vec<Area>>,
     /// The tracks of those nets, by net ID.
     routes: BTreeMap<&'a str, Vec<&'a Route>>,
@@ -123,7 +125,7 @@ impl<'a> Fills<'a> {
             let Some(fill) = &zone.fill else {
                 continue;
             };
-            if fill.validity != FillValidity::Current {
+            if fill.validity != FillValidity::Current || copper_areas::written_as_shapes(zone) {
                 continue;
             }
             for layer in &zone.layers {
@@ -150,15 +152,28 @@ impl<'a> Fills<'a> {
         }
         let nets: BTreeSet<&str> = zones.keys().map(|(net, _)| *net).collect();
         let mut regions: BTreeMap<_, Vec<Area>> = BTreeMap::new();
-        for region in board.copper_regions.values() {
-            let NetRef::Net { id: net } = &region.net else {
+        let shaped = board
+            .zones
+            .values()
+            .filter(|zone| copper_areas::written_as_shapes(zone))
+            .flat_map(|zone| {
+                let fill = zone.fill.iter().flat_map(|fill| &fill.regions);
+                fill.map(move |(layer, pieces)| (&zone.net, layer, pieces))
+            });
+        let filled = board
+            .copper_regions
+            .values()
+            .map(|region| (&region.net, &region.layer, &region.regions))
+            .chain(shaped);
+        for (net, layer, pieces) in filled {
+            let NetRef::Net { id: net } = net else {
                 continue;
             };
             if !nets.contains(net.as_str()) {
                 continue;
             }
-            let key = (net.as_str(), region.layer.as_str());
-            for piece in &region.regions {
+            let key = (net.as_str(), layer.as_str());
+            for piece in pieces {
                 match Area::new(piece, &mut meter) {
                     Some(area) => regions.entry(key).or_default().push(area),
                     None => {

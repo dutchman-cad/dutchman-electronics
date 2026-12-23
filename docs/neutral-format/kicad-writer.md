@@ -524,16 +524,19 @@ gets a footprint. Its name `neutral:board_drill` is ours, its reference stays em
 ### Pads that a zone fill stays away from
 
 A source can keep a pour away from a pad by a rule that the document does not hold, as the pad `N`
-of our Altium board `plane-polygon-connect` has. The saved fill shows it, but KiCad fills the zone
-again and joins the pad. We write `(zone_connect 0)` on a pad when all of this holds: it lies
-inside the boundary of a zone of its net that has a current fill, no saved fill or copper region of
-that net comes within the pad's reach on any layer, and no track or via of that net does. A
+of our Altium board `plane-polygon-connect` has. The saved fill shows it, but where the pour is
+written as a zone, KiCad fills it again and joins the pad. We write `(zone_connect 0)` on a pad when
+all of this holds: it lies inside the boundary of a zone of its net that has a current fill and is
+[written as a zone](#saved-fills-and-a-refill), no saved fill or copper region of that net comes
+within the pad's reach on any layer, and no track or via of that net does. A
 `target.intent_flattened` note at `zone_connection` of the pad says so. When we cannot tell, such as
 for a polygon or custom shape, we write nothing.
 
-On the written `plane-polygon-connect`, KiCad 10.0.9 counted one open connection in GND both as
-written and after filling the zones again, as in the source. Without the token it counted none
-after filling them again.
+We measured the token on `plane-polygon-connect` with its pour written as a zone: KiCad 10.0.9
+counted one open connection in GND both as written and after filling the zones again, as in the
+source. Without the token it counted none after filling them again. Our reader states no minimum
+width or pad connection for an Altium pour, so that board is now written without a zone and without
+the token; a test states both settings.
 
 ### Rings on some layers only
 

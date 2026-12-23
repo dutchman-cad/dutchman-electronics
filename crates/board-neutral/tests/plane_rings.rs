@@ -226,19 +226,40 @@ fn a_board_without_planes_keeps_every_ring() {
     }
 }
 
-/// `plane-polygon-connect` pours GND around pads R, D, and N, and its rules join the pour to R and
-/// D only. KiCad joined N too when it filled the written zone again.
-#[test]
-fn a_pad_that_the_saved_pour_stays_away_from_is_joined_by_no_zone() {
-    let doc = document("plane-polygon-connect.PcbDoc");
-    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
-    let text = String::from_utf8(written.bytes).unwrap();
-    let alone: Vec<&str> = text
+/// The lines of a written KiCad board that join a pad to no zone.
+fn joined_by_no_zone(doc: &Document) -> Vec<String> {
+    let written = dutchman_board_format_kicad::encode(doc, &Budget::default(), false).unwrap();
+    String::from_utf8(written.bytes)
+        .unwrap()
         .lines()
         .filter(|line| line.contains("(zone_connect 0)"))
-        .collect();
+        .map(str::to_string)
+        .collect()
+}
+
+/// `plane-polygon-connect` pours GND around pads R, D, and N, and its rules join the pour to R and
+/// D only. KiCad joined N too when it filled a written zone again. The reader states no minimum
+/// width or pad connection for the pour, so it is written as filled shapes, which KiCad never
+/// fills again. With every setting stated it is a zone, and N is kept off it.
+#[test]
+fn a_pad_that_the_saved_pour_stays_away_from_is_joined_by_no_zone() {
+    let mut doc = document("plane-polygon-connect.PcbDoc");
+    assert_eq!(joined_by_no_zone(&doc), Vec::<String>::new());
+    let board = doc.boards.get_mut("board").unwrap();
+    assert_eq!(board.zones.len(), 1);
+    for zone in board.zones.values_mut() {
+        let mut stated = serde_json::to_value(&*zone).unwrap();
+        let fields = stated.as_object_mut().unwrap();
+        fields.insert("min_width".into(), json!(0.254));
+        fields.insert(
+            "thermal".into(),
+            json!({"mode": "relief", "gap": 0.254, "spoke_width": 0.254}),
+        );
+        *zone = serde_json::from_value(stated).unwrap();
+    }
+    let alone = joined_by_no_zone(&doc);
     assert!(
-        matches!(alone[..], [pad] if pad.starts_with(r#"(pad "N" "#)),
+        matches!(alone.as_slice(), [pad] if pad.starts_with(r#"(pad "N" "#)),
         "{alone:?}"
     );
 }

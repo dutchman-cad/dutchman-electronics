@@ -2630,8 +2630,31 @@ def holed_nodes(rings, barrels):
     return list(layers.values())
 
 
-def source_nodes(board_id, board):
-    """The pieces of copper of each net of the document, by net name."""
+def written_as_zones(board_id, board, fills):
+    """The saved fills of zones, by name and layer ID, that the file holds as zones. `fills` are
+    the zone fills of the written file. A zone whose saved copper is written as filled shapes has
+    none there."""
+    found = set()
+    for name, layer_id, net, _, _, pieces in saved_copper(board_id, board):
+        if not name.startswith('fill of '):
+            continue
+        layer = copper_name(board, layer_id)
+        net_name = (board['nets'][net['id']]['net_name']
+                    if (net or {}).get('state') == 'net' else '')
+        boxes = [fill['outline'].bounds() for fill in fills
+                 if fill['layer'] == layer and fill['net'] == net_name]
+        for piece in pieces:
+            outline = neutral_outline(piece)
+            if outline is not None and outline.chords and any(
+                    all(near(a, b) for a, b in zip(outline.bounds(), box)) for box in boxes):
+                found.add((name, layer_id))
+                break
+    return found
+
+
+def source_nodes(board_id, board, fills=()):
+    """The pieces of copper of each net of the document, by net name. `fills` are the zone fills
+    of the written file."""
     found = {}
 
     def add(reference, node):
@@ -2675,13 +2698,14 @@ def source_nodes(board_id, board):
         barrels = [hole_shapes(board, drill, place) for drill in via.get('drills', [])]
         for node in holed_nodes(rings, barrels):
             add(via.get('net'), node)
+    zoned = written_as_zones(board_id, board, fills)
     for name, layer_id, net, _, _, pieces in saved_copper(board_id, board):
         layer = copper_name(board, layer_id)
         for piece in pieces:
             outline = neutral_outline(piece)
             if outline is not None and outline.chords and layer is not None:
                 shape = Shape(outline.chords, filled=True)
-                shape.zone_fill = name.startswith('fill of ')
+                shape.zone_fill = (name, layer_id) in zoned
                 add(net, [(layer, shape)])
     return found
 
@@ -2719,9 +2743,12 @@ def open_count(nodes):
     return max(len(groups) - 1, 0)
 
 
-def source_connections(board_id, board):
-    """The connections that each net of the document still needs, by net name."""
-    return {name: open_count(nodes) for name, nodes in source_nodes(board_id, board).items()}
+def source_connections(board_id, board, fills=()):
+    """The connections that each net of the document still needs, by net name. `fills` are the
+    zone fills of the written file: a lone piece of copper needs a connection when it is written
+    as a filled shape, and none when it is part of a zone."""
+    return {name: open_count(nodes)
+            for name, nodes in source_nodes(board_id, board, fills).items()}
 
 
 def parse_count(text):
@@ -2919,8 +2946,8 @@ def check_board(kicad, name, source, work):
                                 file_drawings(kept, own_items(board, 'graphics')), losses)
 
     def connections():
-        return compare_connections(source_connections(board_id, board), kicad.count(pcb),
-                                   kicad.count(saved))
+        wanted = source_connections(board_id, board, zone_fills(written))
+        return compare_connections(wanted, kicad.count(pcb), kicad.count(saved))
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),

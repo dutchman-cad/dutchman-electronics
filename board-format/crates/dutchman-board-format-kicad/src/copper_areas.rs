@@ -300,7 +300,7 @@ impl Writer<'_> {
                 String::new()
             }
         };
-        if has_saved_copper(zone) && !states_refill_settings(zone) {
+        if written_as_shapes(zone) {
             self.flattened(
                 path,
                 "This zone is written as its saved copper, in filled shapes, not as a KiCad zone: \
@@ -768,6 +768,11 @@ fn has_saved_copper(zone: &Zone) -> bool {
     zone.fill.as_ref().is_some_and(|fill| {
         fill.validity == FillValidity::Current && fill.regions.values().any(|r| !r.is_empty())
     })
+}
+
+/// Whether a zone is written as its saved copper, in filled shapes, and as no KiCad zone.
+pub(super) fn written_as_shapes(zone: &Zone) -> bool {
+    has_saved_copper(zone) && !states_refill_settings(zone)
 }
 
 /// Whether the zone states what a refill follows: the clearance, the minimum width, and the pad

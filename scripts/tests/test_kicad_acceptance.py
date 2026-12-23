@@ -1195,8 +1195,9 @@ class ConnectionTests(unittest.TestCase):
                     'placement': {'position': {'x': 0, 'y': 0}, 'side': 'top'}}},
                 **objects}
 
-    def open(self, pads, **objects):
-        return check.source_connections('b', self.board(pads, **objects)).get('sig', 0)
+    def open(self, pads, fills=(), **objects):
+        board = self.board(pads, **objects)
+        return check.source_connections('b', board, fills).get('sig', 0)
 
     def route(self, start, end, layer='top'):
         return {'net': {'state': 'net', 'id': 'n'}, 'layer': layer,
@@ -1229,14 +1230,22 @@ class ConnectionTests(unittest.TestCase):
 
     def test_zone_fill_alone_needs_no_connection(self):
         """KiCad asks for no connection to a piece of zone fill that touches no pad, via, or
-        track. It asks for one to such a copper region."""
+        track. It asks for one when the same copper is written as a filled shape, or is a copper
+        region."""
         pads = [self.pad('1', 0, 0), self.pad('2', 10, 0)]
         island = self.region(20, -1, 22, 1)
         zone = {'net': {'state': 'net', 'id': 'n'},
                 'fill': {'validity': 'current', 'regions': {'top': island['regions']}}}
-        self.assertEqual(self.open(pads, zones={'z': zone}), 1)
-        self.assertEqual(self.open(pads, copper_regions={'z': island}), 2)
-        # Fill that joins the two pads still joins them.
+        written = check.Outline()
+        for a, b in [((20, -1), (22, -1)), ((22, -1), (22, 1)), ((22, 1), (20, 1)),
+                     ((20, 1), (20, -1))]:
+            written.line(a, b)
+        layer = check.copper_name(self.board(pads), 'top')
+        fills = [{'layer': layer, 'net': 'sig', 'outline': written}]
+        self.assertEqual(self.open(pads, fills, zones={'z': zone}), 1)
+        self.assertEqual(self.open(pads, zones={'z': zone}), 2)
+        self.assertEqual(self.open(pads, fills, copper_regions={'z': island}), 2)
+        # Fill that joins the two pads still joins them, however it is written.
         zone['fill']['regions']['top'] = self.region(0, -1, 10, 1)['regions']
         self.assertEqual(self.open(pads, zones={'z': zone}), 0)
 

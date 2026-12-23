@@ -92,9 +92,12 @@ We do not read this from the report of `pcb drc`, which stops at 499 open connec
 must be the count that KiCad's connectivity gives itself. We count the file as written, and the copy
 that KiCad saved after it filled its zones again.
 
-A group of zone fill alone, with no pad, via, track, or copper region, needs no connection: KiCad
-asks for none, in the source count and in ours of KiCad. It does ask for one to a filled shape that
-touches nothing. We measured both with KiCad 10.0.9 on boards written by hand.
+KiCad asks for no connection to copper of zones alone, and asks for one to a filled shape that
+touches nothing. We measured both with KiCad 10.0.9 on boards written by hand. So a group of zone
+fill alone, with no pad, via, track, or copper region, needs no connection when the written file
+holds that zone as a zone. When the saved copper of a zone is written as
+[filled shapes](kicad-writer.md#saved-fills-and-a-refill), such a group needs one, in the source
+count too. KiCad's design check then lists that dead copper as unconnected.
 
 A net with more or fewer open connections than in the source is `wrong`, and no loss note explains
 that. A net that is open in the source stays open. KiCad is stricter than 0.001 mm: it joins copper
