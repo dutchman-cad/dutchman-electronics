@@ -35,7 +35,8 @@ We accept at most one board. Straight closed outlines become polygon boards
 (rectangles are four-point polygons), with the thickness of the board. Arcs in an
 outline or cutout become chords with sagitta at most 0.0001 mm and a
 `geometry.approximated` note at the boundary path. Circular and polygon boundary
-holes become cutouts; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
+holes become cutouts, also where they cross the outline, since a cutout removes only board
+that is there; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
 drills become holes. Circular plated through pads, circular through vias,
 SMT pads with circular or rectangular shapes, fixed-width straight traces, polygon copper
 regions without holes, board silkscreen line paths, and named component
@@ -147,7 +148,7 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | --- | --- | --- |
 | Copper region with straight edges and no holes | `pcb_copper_pour` of shape `polygon` | |
 | Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule |
-| Copper region whose contours cross | The contours joined: one pour for each piece of copper, with arcs as chords and `geometry.approximated`, and `target.intent_flattened` | A region with too much to join |
+| Copper region whose contours cross, or with a hole that reaches more than 0.001 mm past the outline or lies wholly on it | The contours joined: one pour for each piece of copper, with arcs as chords and `geometry.approximated`, and `target.intent_flattened` | A region with too much to join |
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |
@@ -174,8 +175,10 @@ with the same name stay two layers.
 
 Traces, surface pads, and pours name their layer. Through vias and plated pads list
 the layers where their padstack has copper. They also list an inner layer without a ring when a
-copper region of the same net covers the hole there, as an [internal plane](planes.md) does, with
-a `target.intent_flattened` note at `padstack/layers`. Zone fills are not looked at for this. For a
+copper region or a current zone fill of the same net covers the hole there, as an
+[internal plane](planes.md) does. Where one area of that copper holds the whole ring, the ring adds
+no copper and there is no note; where the ring reaches past it, there is a `target.intent_flattened`
+note at `padstack/layers`. For a
 part on the bottom side the model does not
 say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
 pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
@@ -485,11 +488,23 @@ a round hole or a slot at its own position. The fields come from the vendored
 
 | Pad | What we write | The note |
 |---|---|---|
-| Its copper differs between layers | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
+| Its copper differs between layers, and one of its shapes lies inside all the others | That shape as the plated hole, and a `pcb_smtpad` over it on each layer with more copper | `target.intent_flattened`, at `padstack/layers` |
+| Its copper differs between layers in any other way | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
 | Its copper has a gap or lies in pieces | The outline of the piece around the hole, with its gaps filled | At each layer |
 | None of these stays clear of other nets, or an element holds none of them | The wall of the hole: a pad exactly as wide as the hole | At each layer |
 | It states no copper on any layer | The wall of the hole, on both outer layers and on the inner ones where copper of its net joins it | `target.intent_flattened`, at `padstack/layers` |
 | The hole is square or has a contour of its own | Nothing. No element has such a hole, and a round one would be wrong | At the pad |
+
+**Surface pads over the hole.** Where one shape of the pad lies inside all the others, each element
+has exactly copper that the pad has, so the file is exact and no layer gets a loss note. Each surface
+pad lies on one layer (`pcb_smtpad.ts`, `layer`), inner ones included, and has the part, number, port,
+and net of the plated hole, and on an outer layer the mask settings of that face. The other shapes
+must be circles, ovals, rectangles, or rounded rectangles with one corner radius, and a part on the
+bottom side gets no surface pad on an inner layer, because the source does not say which one it is. A
+reader that does not put the two together sees more than one pad with that number.
+
+**What the note says.** At each layer whose copper differs, the note says why, and names the shape
+and size that the source has there and those that the file has.
 
 **Copper that reaches too far.** On a layer that differs, the written copper may be larger than its
 own. So we look at everything of another net on that layer: pads, vias, tracks, copper regions,

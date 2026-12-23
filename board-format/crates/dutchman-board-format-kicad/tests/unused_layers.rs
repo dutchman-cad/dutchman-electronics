@@ -276,8 +276,8 @@ fn area(layer: &str, (x, y): (f64, f64), hole: Option<f64>) -> Value {
         .collect();
     let mut region = json!({ "outer": outer });
     if let Some(radius) = hole {
-        region["holes"] =
-            json!([[{"curve": {"type": "circle", "center": {"x": x, "y": y}, "radius": radius}}]]);
+        region["holes"] = json!([[{"curve": {"type": "circle", "center": {"x": x, "y": y}, "radius": radius},
+                "reversed": true}]]);
     }
     json!({"net": {"state": "net", "id": "gnd"}, "layer": layer, "regions": [region]})
 }

@@ -257,12 +257,19 @@ class ComparisonTests(unittest.TestCase):
 
     def test_the_layers_note_explains_a_layer_too_many_and_never_one_too_few(self):
         path = '/boards/board/vias/copper-0/padstack/layers'
+        # The plane ends 0.2 mm right of the via's middle, across its ring of 0.3 mm radius.
+        board = source()
+        board['board']['copper'][4]['Region']['contour'] = lines(corners(1, 1, 10.2, 19))
         for layers, noted, plain in ((['top', 'bottom', 'inner1'], 'noted', 'wrong'),
                                      (['top', 'inner1'], 'wrong', 'wrong')):
             elements = written()
             by_type(elements, 'pcb_via')['layers'] = layers
-            self.assertEqual(self.results(source(), elements, path)['pads'], noted)
-            self.assertEqual(self.results(source(), elements)['pads'], plain)
+            self.assertEqual(self.results(board, elements, path)['pads'], noted)
+            self.assertEqual(self.results(board, elements)['pads'], plain)
+        # Where the plane holds the whole ring, listing its layer adds no copper.
+        elements = written()
+        by_type(elements, 'pcb_via')['layers'] = ['top', 'bottom', 'inner1']
+        self.assertEqual(self.results(source(), elements)['pads'], 'right')
 
     def test_a_net_the_source_does_not_state_needs_a_note(self):
         board, elements = source(), written()
@@ -384,6 +391,59 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual((found['pads'], found['nets']), ('wrong', 'wrong'))
         larger = corners(6.5, 9, 8.51, 11)
         self.assertEqual(self.results(board, pieces(shapes[0], larger), layers)['pads'], 'wrong')
+
+    def test_a_plated_pad_with_more_copper_on_one_layer(self):
+        # A disk of 2 mm on both faces but 3 mm square on top, around a hole of 1 mm.
+        disk, square = check.circle(8, 10, 2), check.box(8, 10, 3, 3)
+        land = {'copper': {'top': square, 'bottom': disk}, 'drilled': True, 'via': False,
+                'ref': 'R1', 'pin': '2', 'net': 'GND', 'known': True, 'key': 'p', 'label': 'pad',
+                'ids': {}, 'hole': check.circle(8, 10, 1), 'at': (8, 10)}
+        hole = {'drilled': True, 'via': False, 'ref': 'R1', 'pin': '2', 'port': 'p2',
+                'names': ['GND'], 'net': 'n', 'layers': ['top', 'bottom'], 'shape': disk}
+        over = {**hole, 'drilled': False, 'layers': ['top'], 'shape': square}
+        notes = check.adapted_notes({'document': [], 'circuit_json': []})
+
+        def pads(*elements):
+            found = check.pair_lands([land], list(elements))
+            return check.compare_pads(*found, notes).result()['result']
+        self.assertEqual(pads(hole, over), 'right')
+        # The surface pad or the hole is missing, or the pad is on another layer or port.
+        self.assertEqual(pads(hole), 'wrong')
+        self.assertEqual(pads(over), 'wrong')
+        self.assertEqual(pads(hole, {**over, 'layers': ['bottom']}), 'wrong')
+        self.assertEqual(pads(hole, {**over, 'port': None}), 'wrong')
+        # A second surface pad is one pad too many.
+        self.assertEqual(pads(hole, over, dict(over)), 'wrong')
+        # A hole's element with more copper than a layer has is not hidden by the pad over it.
+        small = check.box(8, 10, 1.5, 1.5)
+        land['copper']['top'] = small
+        self.assertEqual(pads(hole, {**over, 'shape': small}), 'wrong')
+
+    def test_a_ring_listed_where_the_source_has_none(self):
+        # A via of 0.8 mm at (8, 10) lists inner1, where only a plane reaches its hole.
+        ring = check.circle(8, 10, 0.8)
+        land = {'copper': {'top': ring, 'bottom': ring}, 'drilled': True, 'via': True, 'ref': None,
+                'pin': None, 'net': 'GND', 'known': True, 'key': 'v', 'label': 'via', 'ids': {},
+                'hole': True, 'at': (8, 10)}
+        via = {'drilled': True, 'via': True, 'ref': None, 'pin': None, 'names': ['GND'], 'net': 'n',
+               'layers': ['top', 'inner1', 'bottom'], 'shape': ring}
+
+        def pads(outer, holes=(), net='GND', noted=False):
+            area = {'layer': 'inner1', 'net': net, 'contours': [outer, *holes]}
+            paths = [{'code': 'target.intent_flattened', 'paths': ['v/padstack/layers']}]
+            notes = check.adapted_notes({'document': [],
+                                         'circuit_json': paths if noted else []})
+            found = check.pair_lands([land], [via])
+            return check.compare_pads(*found, notes, [area]).result()['result']
+        plane = corners(0, 0, 20, 20)
+        self.assertEqual(pads(plane), 'right')
+        self.assertEqual(pads(plane, [corners(9, 9, 10, 11)]), 'right')
+        # An edge across the ring, a clearance into it, and the plane of another net.
+        for outer, holes in ((corners(0, 0, 8.2, 20), ()),
+                             (plane, [corners(8.3, 9, 10, 11)])):
+            self.assertEqual(pads(outer, holes), 'wrong')
+            self.assertEqual(pads(outer, holes, noted=True), 'noted')
+        self.assertEqual(pads(plane, net='VCC'), 'wrong')
 
     def test_the_pieces_of_a_pad_of_no_part(self):
         # The file gives such a pad a part of its own, so its two pieces are still one pad.

@@ -5,7 +5,9 @@ use super::{
     Arcs, Corner, Ring, MAX_SAGITTA, SAME_POINT,
 };
 use dutchman_board_core::{Budget, Refusal, WorkMeter};
-use dutchman_board_model::{merge_contours, FillRule, MergedPiece, MergedRing, Point, Region};
+use dutchman_board_model::{
+    holes_leave_outline, merge_contours, FillRule, MergedPiece, MergedRing, Point, Region,
+};
 
 /// The most work to join the contours of one region. More ends in a note.
 const MOST_WORK: u64 = 40_000_000;
@@ -58,9 +60,61 @@ pub(crate) fn rings(
             }
         }
     }
+    // Holes that take all the copper away leave no ring.
+    let single =
+        single.filter(|one| region.holes.is_empty() || area(&one.corners).abs() > SAME_AREA);
     Ok(single.map(|one| Rings {
         rings: vec![one],
         joined: false,
+    }))
+}
+
+/// Millimeters: a cut-out this far past the outline is cut into it.
+const PAST_OUTLINE: f64 = 0.001;
+
+/// A board outline and its cut-outs, drawn anew because they cannot be drawn one by one.
+pub(crate) struct Cut {
+    /// The loops around the board that is left: a contour of the region by its place, the outline
+    /// first, or a new one of straight edges. None when nothing is left.
+    pub(crate) loops: Vec<MergedRing>,
+    /// The largest distance of a chord of a new loop from its arc.
+    pub(crate) deviation: Option<f64>,
+}
+
+/// The loops of an outline with a cut-out that crosses an edge or another cut-out, leaves the
+/// outline, or lies wholly on it. `None` when each contour can be drawn as it is, or when the
+/// contours are not lines and circular arcs that we can join.
+pub(crate) fn cut(region: &Region, meter: &mut WorkMeter) -> Result<Option<Cut>, Refusal> {
+    if region.holes.is_empty() || region.fill_rule.is_some() {
+        return Ok(None);
+    }
+    let Some(contours) = contours(region, meter) else {
+        return Ok(None);
+    };
+    let points: Vec<Vec<Point>> = contours
+        .chords
+        .iter()
+        .map(|c| c.iter().map(|corner| corner.at).collect())
+        .collect();
+    let crosses = match contours.chords.split_first() {
+        Some((outer, holes)) => contours_meet(outer, holes, false, &mut false, meter)?,
+        None => false,
+    };
+    if !crosses && !holes_leave_outline(&points, PAST_OUTLINE, meter)? {
+        return Ok(None);
+    }
+    let Some(pieces) = merge_contours(&points, None, meter)? else {
+        return Ok(None);
+    };
+    let loops: Vec<MergedRing> = pieces
+        .into_iter()
+        .flat_map(|p| std::iter::once(p.outer).chain(p.holes))
+        .collect();
+    let traced = loops.iter().any(|l| matches!(l, MergedRing::Traced(_)));
+    let deviation = contours.deviations.iter().copied().fold(None, larger);
+    Ok(Some(Cut {
+        loops,
+        deviation: deviation.filter(|_| traced),
     }))
 }
 
@@ -160,6 +214,15 @@ fn join_rings(own: &[Ring], meter: &mut WorkMeter) -> Option<(Vec<Ring>, bool)> 
         chords: corners,
     };
     Some((bridge(&pieces, &contours, false, meter)?, holed))
+}
+
+/// Whether two rings of straight edges share an area, and not only an edge or a point. `None`
+/// when there is too much to join.
+pub(super) fn overlap(a: &Ring, b: &Ring, meter: &mut WorkMeter) -> Option<bool> {
+    let apart = area(&a.corners) + area(&b.corners);
+    let (joined, _) = join_rings(&[a.clone(), b.clone()], meter)?;
+    let together: f64 = joined.iter().map(|r| area(&r.corners)).sum();
+    Some(apart - together > SAME_AREA)
 }
 
 /// The area of a ring of straight edges.

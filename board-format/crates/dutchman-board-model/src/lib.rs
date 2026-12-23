@@ -25,7 +25,7 @@ pub use document::*;
 pub use geometry::*;
 pub use layers::*;
 pub use merge::{merge_contours, MergedPiece, MergedRing};
-pub use nearby::{contours_meet, Bounds, BoxIndex};
+pub use nearby::{contours_meet, holes_leave_outline, Bounds, BoxIndex};
 pub use outside_stack::copper_outside_stack;
 pub use pads::*;
 pub use routing::*;

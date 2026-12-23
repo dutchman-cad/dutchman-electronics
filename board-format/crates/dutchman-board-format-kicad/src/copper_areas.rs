@@ -15,13 +15,16 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bridges;
 mod merged;
 
-pub(super) use merged::{rings, Rings};
+pub(super) use merged::{cut, rings, Rings};
 
 /// Points closer than this are one point, millimeters (KiCad's own grid is one nanometer).
 const SAME_POINT: f64 = 1e-6;
 /// The farthest a chord may lie from its arc where no board of ours shows an arc, millimeters.
 /// It is five times finer than our 0.001 mm limit, so that round clearances keep their area too.
 const MAX_SAGITTA: f64 = 0.0002;
+/// The most work to compare the outlines of zones with no priority. Beyond it, a zone counts as
+/// overlapping.
+const MOST_ORDER_WORK: u64 = 40_000_000;
 /// The boundary hatch KiCad draws on screen. It is a display choice, not a design value.
 const DISPLAY_HATCH: &str = "(hatch edge 0.5)";
 
@@ -46,6 +49,7 @@ pub(super) fn write(
         budget,
         output,
         notes,
+        placed: Vec::new(),
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
@@ -55,6 +59,7 @@ pub(super) fn write(
         writer.check()?;
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
     }
+    writer.unordered_zones()?;
     for (id, keepout) in &board.keepouts {
         writer.check()?;
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
@@ -90,6 +95,17 @@ struct Writer<'a> {
     budget: &'a Budget,
     output: &'a mut String,
     notes: &'a mut Vec<Note>,
+    /// The zones written so far.
+    placed: Vec<Placed>,
+}
+
+/// A written zone, as far as its fill order matters.
+struct Placed {
+    path: String,
+    layers: Vec<String>,
+    rings: Vec<Ring>,
+    /// Whether the document states no priority.
+    unordered: bool,
 }
 
 impl Writer<'_> {
@@ -284,9 +300,26 @@ impl Writer<'_> {
                 String::new()
             }
         };
+        if has_saved_copper(zone) && !states_refill_settings(zone) {
+            self.flattened(
+                path,
+                "This zone is written as its saved copper, in filled shapes, not as a KiCad zone: \
+                 the document does not state every setting a refill follows, and filling it again \
+                 could open connections. KiCad has no zone here to fill again or reshape",
+            );
+            self.metadata(
+                path,
+                &zone.name,
+                &zone.attributes,
+                &zone.source_ref,
+                zone.locked,
+            );
+            return self.fill_as_copper(path, zone, &BTreeMap::new());
+        }
         let settings = self.zone_settings(path, zone);
         let fills = self.current_fill(path, zone)?;
         self.fill_as_copper(path, zone, &fills)?;
+        let written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
         for (id, name) in layers {
             let name = quoted(&name);
             let empty = Vec::new();
@@ -333,7 +366,50 @@ impl Writer<'_> {
             &zone.source_ref,
             zone.locked,
         );
+        self.placed.push(Placed {
+            path: path.to_string(),
+            layers: written,
+            rings: found.rings.rings,
+            unordered: zone.priority.is_none(),
+        });
         Ok(())
+    }
+
+    /// Notes, for each layer, the zones with no priority whose outlines overlap another zone.
+    /// Where a zone overlaps none, its priority has no meaning, and nothing is lost.
+    fn unordered_zones(&mut self) -> Result<(), Refusal> {
+        let placed = std::mem::take(&mut self.placed);
+        let mut local = WorkMeter::new(&Budget {
+            max_work_units: MOST_ORDER_WORK,
+            ..Budget::default()
+        });
+        let layers: BTreeSet<&String> = placed.iter().flat_map(|z| &z.layers).collect();
+        for layer in layers {
+            let here: Vec<&Placed> = placed.iter().filter(|z| z.layers.contains(layer)).collect();
+            let mut paths = Vec::new();
+            for (i, zone) in here.iter().enumerate().filter(|(_, z)| z.unordered) {
+                let mut others = here.iter().enumerate().filter(|&(j, _)| j != i);
+                if others.any(|(_, other)| overlapping(&zone.rings, &other.rings, &mut local)) {
+                    paths.push(format!("{}/priority", zone.path));
+                }
+            }
+            if paths.is_empty() {
+                continue;
+            }
+            let message = format!(
+                "The priority of {} zone(s) on {layer} that overlap other zones is unknown, so \
+                 none is written; KiCad may fill a shared area from either zone",
+                paths.len()
+            );
+            let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
+            note.count = paths.len() as u64;
+            for path in paths {
+                note = note.with_path(path);
+            }
+            self.notes.push(note);
+        }
+        self.meter.spend(local.used().min(MOST_ORDER_WORK))?;
+        self.check()
     }
 
     /// Writes the current fill of each layer that did not go into a zone as plain copper, so
@@ -396,17 +472,25 @@ impl Writer<'_> {
     fn zone_settings(&mut self, path: &str, zone: &Zone) -> String {
         let mut out = String::new();
         // KiCad fills the higher priority first. No priority token means 0, the lowest.
+        // An unknown priority matters only where zones overlap: see `unordered_zones`.
         match zone.priority {
-            Some(0) => {}
+            Some(0) | None => {}
             Some(priority @ 1..) => out.push_str(&format!(" (priority {priority})")),
             Some(_) => self.dropped(&format!("{path}/priority"), OUTSIDE),
-            None => self.dropped(&format!("{path}/priority"), UNKNOWN),
         }
+        // A solid connection is a form of its own.
+        let solid = matches!(&zone.thermal, Some(t) if t.mode == ThermalMode::Solid);
+        let connect = if solid { " yes" } else { "" };
         match zone.clearance {
             Some(clearance) => {
-                out.push_str(&format!(" (connect_pads (clearance {clearance}))"));
+                out.push_str(&format!(" (connect_pads{connect} (clearance {clearance}))"));
             }
-            None => self.dropped(&format!("{path}/clearance"), UNKNOWN),
+            None => {
+                if solid {
+                    out.push_str(" (connect_pads yes)");
+                }
+                self.dropped(&format!("{path}/clearance"), UNKNOWN);
+            }
         }
         match zone.min_width {
             Some(width) => out.push_str(&format!(" (min_thickness {width})")),
@@ -477,10 +561,25 @@ impl Writer<'_> {
             self.dropped(path, UNKNOWN);
             return;
         };
+        if thermal.mode == ThermalMode::Solid {
+            // Written with the pad connection; a solid one has no gap or spokes.
+            for (key, present) in [
+                ("gap", thermal.gap.is_some()),
+                ("spoke_width", thermal.spoke_width.is_some()),
+                ("spoke_count", thermal.spoke_count.is_some()),
+                ("spoke_angle", thermal.spoke_angle.is_some()),
+            ] {
+                if present {
+                    self.dropped(&format!("{path}/{key}"), OUTSIDE);
+                }
+            }
+            return;
+        }
         if thermal.mode != ThermalMode::Relief {
             self.dropped(
                 path,
-                "Only thermal relief is written; KiCad may apply relief to this zone",
+                "Only thermal relief and solid connections are written; KiCad may apply relief to \
+                 this zone",
             );
             return;
         }
@@ -664,6 +763,53 @@ impl Writer<'_> {
     }
 }
 
+/// Whether the zone has copper that a refill would replace.
+fn has_saved_copper(zone: &Zone) -> bool {
+    zone.fill.as_ref().is_some_and(|fill| {
+        fill.validity == FillValidity::Current && fill.regions.values().any(|r| !r.is_empty())
+    })
+}
+
+/// Whether the zone states what a refill follows: the clearance, the minimum width, and the pad
+/// connection. With KiCad's own values for any of these, filling again can open connections.
+fn states_refill_settings(zone: &Zone) -> bool {
+    let connection = zone.thermal.as_ref().is_some_and(|t| match t.mode {
+        ThermalMode::Solid => true,
+        ThermalMode::Relief => t.gap.is_some() && t.spoke_width.is_some(),
+        _ => false,
+    });
+    zone.clearance.is_some() && zone.min_width.is_some() && connection
+}
+
+/// Whether the outlines of two zones share an area. Also when there is too much to compare.
+fn overlapping(a: &[Ring], b: &[Ring], meter: &mut WorkMeter) -> bool {
+    a.iter().any(|a| {
+        b.iter().any(|b| {
+            meter.spend(a.corners.len() as u64).is_err()
+                || meter.spend(b.corners.len() as u64).is_err()
+                || (boxes_overlap(a, b) && merged::overlap(a, b, meter) != Some(false))
+        })
+    })
+}
+
+/// Whether the boxes of the corners of two rings share an area.
+fn boxes_overlap(a: &Ring, b: &Ring) -> bool {
+    let of = |ring: &Ring| {
+        let start = (
+            Point::new(f64::MAX, f64::MAX),
+            Point::new(f64::MIN, f64::MIN),
+        );
+        ring.corners.iter().fold(start, |(min, max), c| {
+            (
+                Point::new(min.x.min(c.at.x), min.y.min(c.at.y)),
+                Point::new(max.x.max(c.at.x), max.y.max(c.at.y)),
+            )
+        })
+    };
+    let (a, b) = (of(a), of(b));
+    a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y
+}
+
 /// Reports contours that were joined into the rings of a region, and the chords that took.
 pub(super) fn joined_notes(notes: &mut Vec<Note>, path: &str, found: &Rings) {
     if !found.joined {
@@ -829,6 +975,7 @@ pub(super) enum Arcs {
 }
 
 /// A closed ring, and the largest distance of its chords from the arcs they replace.
+#[derive(Clone)]
 pub(super) struct Ring {
     pub(super) corners: Vec<Corner>,
     deviation: Option<f64>,

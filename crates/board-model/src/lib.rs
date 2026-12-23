@@ -284,10 +284,31 @@ pub struct Color {
     pub opacity: Option<f64>,
 }
 
+/// The color words of the solder mask and silkscreen, exactly as the file writes them.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColorWords {
+    pub top_solder_mask: Option<String>,
+    pub bottom_solder_mask: Option<String>,
+    pub top_silkscreen: Option<String>,
+    pub bottom_silkscreen: Option<String>,
+}
+
+impl ColorWords {
+    /// Whether the file names no color at all.
+    pub fn is_empty(&self) -> bool {
+        *self == ColorWords::default()
+    }
+}
+
 /// How the board's faces look, as the file records it. `None` where the file says nothing.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Appearance {
+    /// The words behind the colors below, for a file that names them. A color without a word
+    /// here may be the reader's own default.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "ColorWords::is_empty"))]
+    pub color_words: ColorWords,
     pub top_solder_mask: Option<Color>,
     pub bottom_solder_mask: Option<Color>,
     pub top_silkscreen: Option<Color>,
@@ -1086,6 +1107,9 @@ pub struct Stratum {
     pub layer: Option<usize>,
     /// The material's name, when the file gives one.
     pub material: Option<String>,
+    /// Whether a dielectric is a core or a prepreg, in the file's own word.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub dielectric_type: Option<String>,
     /// The relative permittivity (Dk), a number without a unit, when the file gives one.
     pub dielectric_constant: Option<f64>,
     /// The loss tangent (Df), a number without a unit, when the file gives one.

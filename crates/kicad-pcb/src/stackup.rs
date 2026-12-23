@@ -115,6 +115,11 @@ fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
             None
         };
         let outer = matches!(name, "F.Cu" | "B.Cu");
+        // A dielectric states its type once, for all of its sublayers.
+        let dielectric_type = entry
+            .child("type")
+            .and_then(|t| t.str_at(0))
+            .filter(|t| kind == StratumKind::Dielectric && !t.is_empty());
         for (i, sheet) in entry.args().split(is_sublayer).enumerate() {
             // Only a dielectric has more than one sheet.
             if i > 0 && kind != StratumKind::Dielectric {
@@ -145,6 +150,7 @@ fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
                     .and_then(|m| m.str_at(0))
                     .filter(|m| !m.is_empty())
                     .map(str::to_string),
+                dielectric_type: dielectric_type.map(str::to_string),
                 dielectric_constant: field("epsilon_r")
                     .and_then(|e| e.num(0))
                     .filter(|e| *e >= 1.0),

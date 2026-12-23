@@ -1,9 +1,12 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
-use dutchman_board_model::{check, copper_outside_stack, Curve, CurveUse, Document, Point};
+use dutchman_board_model::{
+    check, copper_outside_stack, Curve, CurveUse, Document, MergedRing, Point,
+};
 use serde_json::Value;
 
 mod annotations;
+mod colors;
 mod copper_areas;
 mod distances;
 mod fit;
@@ -71,6 +74,45 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         )
         .with_path(path),
     );
+}
+/// Millimeters: corners of a new outline closer than this are one corner. KiCad 10.0.9 calls an
+/// outline with a much shorter segment malformed.
+const WELD: f64 = 0.001;
+
+/// The corners of a closed loop without the segments that are too short to draw.
+fn welded(corners: &[Point]) -> Vec<Point> {
+    let mut kept: Vec<Point> = Vec::with_capacity(corners.len());
+    for corner in corners {
+        if kept
+            .last()
+            .is_none_or(|last| last.distance(*corner) >= WELD)
+        {
+            kept.push(*corner);
+        }
+    }
+    let first = kept.first().copied().unwrap_or_default();
+    while kept.len() > 1 && kept.last().is_some_and(|last| last.distance(first) < WELD) {
+        kept.pop();
+    }
+    kept
+}
+
+/// Reports cut-outs that were cut into the outline, and the chords that took.
+fn cut_notes(notes: &mut Vec<Note>, path: &str, deviation: Option<f64>) {
+    let message = "Cut-outs that cross or leave the outline are joined; the board area is that of \
+                   the document";
+    notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
+    if let Some(deviation) = deviation {
+        // Rounded up, so that the stated number is never too small.
+        let limit = (deviation * 1e6).ceil() / 1e6;
+        let message = format!(
+            "Circular arcs are written as chords at most {limit} mm from the true curve where the outline is joined"
+        );
+        let mut note = Note::new("geometry.approximated", Stage::Encode, message).with_path(path);
+        note.method = Some("Uniform angular chords".into());
+        note.error_bound = Some(limit);
+        notes.push(note);
+    }
 }
 /// An ID or a name as one part of a JSON pointer.
 fn escaped(id: &str) -> String {
@@ -266,15 +308,23 @@ fn stack(
         out.push_str("(setup (stackup\n");
         for Sheet { name, strata } in sheets {
             out.push_str(&format!("(layer \"{name}\""));
-            // The neutral model does not distinguish core from prepreg. Leave type absent.
+            // A dielectric has one type for all of its sublayers: the first one's.
+            let kind = strata
+                .first()
+                .filter(|_| name.starts_with("dielectric "))
+                .and_then(|&(_, _, stratum)| stratum.dielectric_type.as_deref())
+                .filter(|kind| matches!(*kind, "core" | "prepreg"));
             if name.ends_with(".Cu") {
                 out.push_str(" (type \"copper\")");
+            }
+            if let Some(kind) = kind {
+                out.push_str(&format!(" (type \"{kind}\")"));
             }
             // Each further dielectric that touches the first one follows it as a sublayer.
             let mut between = "";
             for (i, thickness, stratum) in strata {
                 let further = !between.is_empty();
-                let values = losses::sheet(&name, further, i, stratum, path, notes)?;
+                let values = losses::sheet(&name, further, kind, i, stratum, path, notes)?;
                 out.push_str(&format!("{between} (thickness {thickness}){values}"));
                 between = " addsublayer";
                 growth.report(notes)?;
@@ -874,7 +924,11 @@ fn write_board(
     )?;
     annotations.board(&mut output, &mut notes)?;
     annotations.list_layers(&mut output);
+    if stack_written {
+        colors::list_layers(board, &mut output);
+    }
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     // All copper is written, so we know what needs the named rings.
     let mut meter = WorkMeter::new(budget);
     let settled = distances::settle(&mut output, &growth.held, &mut notes, &mut meter)?;
@@ -902,11 +956,27 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}"),
     )?;
+    let mut outline_meter = WorkMeter::new(budget);
     for (i, region) in board.boundary.iter().enumerate() {
-        let contours = std::iter::once(&region.outer).chain(region.holes.iter());
+        let contours: Vec<_> = std::iter::once(&region.outer)
+            .chain(region.holes.iter())
+            .collect();
         let mut geometry = Vec::new();
         let mut supported = region.fill_rule.is_none();
-        for (place, contour) in contours.enumerate() {
+        let cut = copper_areas::cut(region, &mut outline_meter)?;
+        // The places of the contours that are written as they are.
+        let kept: Vec<usize> = match &cut {
+            Some(cut) => cut
+                .loops
+                .iter()
+                .filter_map(|ring| match ring {
+                    MergedRing::Input(place) => Some(*place),
+                    MergedRing::Traced(_) => None,
+                })
+                .collect(),
+            None => (0..contours.len()).collect(),
+        };
+        for (place, contour) in kept.iter().filter_map(|k| Some((*k, *contours.get(*k)?))) {
             for c in contour {
                 let mut c = c.clone();
                 // KiCad 10.0.9 reports copper that is near a circle on the edge layer, and inside it,
@@ -918,6 +988,22 @@ fn write_board(
                     Some(parts) => geometry.extend(parts),
                     None => supported = false,
                 }
+            }
+        }
+        if let Some(cut) = &cut {
+            for ring in &cut.loops {
+                if let MergedRing::Traced(corners) = ring {
+                    let corners = welded(corners);
+                    for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                        let (a, b) = (point(*a), point(*b));
+                        geometry.push(format!("(gr_line (start {a}) (end {b})"));
+                    }
+                }
+            }
+            supported &= !cut.loops.is_empty();
+            if supported {
+                let path = format!("/boards/{id}/boundary/{i}/holes");
+                cut_notes(&mut notes, &path, cut.deviation);
             }
         }
         if supported {

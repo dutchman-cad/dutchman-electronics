@@ -362,7 +362,8 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     assert!(done.status.success(), "{summary}");
     let project = scratch.0.join("dense.kicad_pro");
     let notes = scratch.0.join("dense.kicad_pcb.notes.json");
-    assert_eq!(text(&done.stdout), wrote(&[&out, &project, &notes]));
+    let model = the_model(&scratch.0.join("3dmodels"));
+    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project, &notes]));
 
     let written = json(&project);
     assert_eq!(written["meta"]["filename"], "dense.kicad_pro");
@@ -512,8 +513,11 @@ fn an_existing_project_file_stays_unless_forced() {
 
     let done = convert(&board, "kicad", &out, &["--force"]);
     assert!(done.status.success(), "{}", text(&done.stderr));
-    assert_eq!(text(&done.stdout), wrote(&[&out, &project]));
+    let models = scratch.0.join("3dmodels");
+    let model = the_model(&models);
+    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project]));
     assert_eq!(json(&project)["meta"]["filename"], "b.kicad_pro");
+    std::fs::remove_dir_all(&models).unwrap();
 
     // A folder in the project's place cannot be replaced, so there is no board either.
     std::fs::remove_file(&out).unwrap();

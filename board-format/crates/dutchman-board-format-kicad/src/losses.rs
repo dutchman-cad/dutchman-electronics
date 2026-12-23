@@ -578,6 +578,7 @@ pub(super) fn via(
 pub(super) fn sheet(
     name: &str,
     further: bool,
+    kind: Option<&str>,
     i: usize,
     stratum: &Stratum,
     path: &str,
@@ -605,6 +606,15 @@ pub(super) fn sheet(
     let field = format!("{path}/strata/{i}");
     // Copper as the material of a copper sheet says no more than the sheet does.
     let copper = name.ends_with(".Cu") && own.is_some_and(|m| m.eq_ignore_ascii_case("copper"));
+    let typed = stratum.dielectric_type.as_deref();
+    if typed.is_some_and(|t| !t.is_empty() && Some(t) != kind) {
+        lost(
+            notes,
+            format!("{field}/dielectric_type"),
+            "KiCad has one type for a dielectric and its sublayers, a core or a prepreg, so this \
+             one is not written",
+        );
+    }
     for (key, left) in [
         ("material", own.is_some() && material.is_none() && !copper),
         (
@@ -650,6 +660,7 @@ pub(super) fn sheet(
             "z_bottom",
             "thickness",
             "material",
+            "dielectric_type",
             "dielectric_constant",
             "loss_tangent",
             "finish",

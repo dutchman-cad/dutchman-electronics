@@ -36,6 +36,8 @@ fn written(sheets: &[Value]) -> Vec<u8> {
         .iter()
         .position(|s| s["layer"].is_null())
         .unwrap();
+    // The sheets are 0.41 mm in place of 0.1 mm.
+    board["stackup"]["nominal_thickness"] = json!(1.91);
     board["stackup"]["strata"]
         .as_array_mut()
         .unwrap()
@@ -94,7 +96,16 @@ fn a_saved_board_keeps_each_sheet_through_the_neutral_document() {
         .collect();
     assert!(lost.is_empty(), "{lost:?}");
     let back = read(&written.bytes);
-    assert_eq!(back.strata, source.strata);
+    // The two files list their layers in another order, so we compare the names of the layers.
+    let sheets = |board: &Board| -> Vec<_> {
+        let mut sheets = board.strata.clone();
+        let names: Vec<_> = sheets
+            .iter_mut()
+            .map(|s| s.layer.take().map(|i| board.layers[i].name.clone()))
+            .collect();
+        sheets.into_iter().zip(names).collect()
+    };
+    assert_eq!(sheets(&back), sheets(&source));
 }
 
 #[test]

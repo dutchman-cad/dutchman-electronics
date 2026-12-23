@@ -114,6 +114,9 @@ object! {
         pub thickness: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub material: Option<String>,
+        /// Whether a dielectric sheet is a core or a prepreg, in the source's own word.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub dielectric_type: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub dielectric_constant: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

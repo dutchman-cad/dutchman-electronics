@@ -22,8 +22,8 @@ stackup is added only when every stratum has a known thickness and the strata ar
 order [our boards show](#order-of-the-physical-stack). We preserve dielectric and outer solder
 mask thicknesses, and the [material values](#what-each-sheet-says) of those sheets.
 Copper table entries use canonical names and signal declarations; a plane, a mixed layer, or a
-negative one gets a note. We leave dielectric type absent because the
-neutral model does not distinguish core from prepreg. Independent application
+negative one gets a note. A dielectric says whether it is a core or a prepreg when the document
+does (see [the words of the stack](#the-words-of-the-stack)). Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
 We write fixed-width copper routes made of lines, arcs, and circles, with their
@@ -227,6 +227,30 @@ KiCad gives a sheet that states no value one of its own: for a dielectric `FR4`,
 and for a mask 3.3 and 0. A further sublayer that states a material and no constants gets 1 and 0
 (`k10-sublayer-defaults.kicad_pcb`). Those are not values of the board's designer.
 
+### The words of the stack
+
+A stratum's `dielectric_type` of `core` or `prepreg` is written as the `type` of its dielectric.
+The sublayers of one dielectric share one type, that of the first; any other type has a note.
+
+The solder mask and silkscreen colors of `appearance` are written as `color` on `F.Mask`,
+`B.Mask`, `F.SilkS`, and `B.SilkS`, with each color's `source` as the word. A word is written
+only when KiCad reads it as the color that the document states, or the document states no
+`rgba` (colors as in [KiCad colors](../kicad-colors.md)). Every other color has a note, as do
+the colors of the surface finish and the board edge, and a color whose layer has no line in the
+stack. A silkscreen that has a color and nothing drawn on it is listed in the layer table, so
+that its line can be in the stack.
+
+A silkscreen has no sheet in the document, so its `material`, `epsilon_r`, `loss_tangent`, and
+`thickness` are not carried: our KiCad reader notes them when it reads the board. The same holds
+for a mask without a thickness, which has no sheet either.
+
+| Written form | Measured |
+|---|---|
+| `type`, then `color` on a mask, `thickness`, and `material` | `stackup-4layer-0p8-resaved.kicad_pcb` |
+| `color` on a silkscreen, after its `type` | `k10-stack-words.kicad_pcb`, which KiCad 10.0.9 saved |
+| A `#RRGGBBAA` word, and a word KiCad has no color for | `k10-stack-words.kicad_pcb` |
+| `color` on a mask without a `type` | KiCad 10.0.9, run as a program, saved the colors again unchanged |
+
 ## Layer numbers
 
 Our CC0 boards `k10-four-layer`, `stackup-6layer-0p8-resaved`, and
@@ -299,12 +323,20 @@ Contours may have circular arcs and circles, with or without holes:
   distance. For a round clearance of radius 1 mm the area changes by less than 0.001 mm2.
   The change grows with the radius.
 
+A board outline is written contour by contour on `Edge.Cuts`. Where a cut-out crosses the
+outline or another cut-out, reaches more than 0.001 mm past the outline, or lies wholly on it,
+the outline and cut-outs are joined in the same way: the lines around the board that is left are
+written, corners closer than 0.001 mm become one (KiCad 10.0.9 calls an outline with a shorter
+segment malformed), contours that meet no other one keep their arcs, and the notes are
+`target.intent_flattened` and, with arcs, `geometry.approximated`.
+
 Contours that are apart are written one by one, as above. Contours that touch, overlap, or lie
 in one another are joined first, so that the copper on the layer is that of the document:
 
 - Holes that overlap or touch become one hole. A hole on or across the outer contour becomes part
-  of the edge. A hole inside a hole takes away nothing more. With a fill rule, the rule decides,
-  and a hole inside a hole can leave an island.
+  of the edge, and the part of it outside takes away nothing. A hole inside a hole takes away
+  nothing more. With a fill rule, the rule decides, and a hole inside a hole can leave an island.
+- Holes that leave no copper leave the region out, with a note.
 - Where holes cut the copper into pieces, each piece is written by itself: one `gr_poly`, one
   zone, or one rule area for each.
 - Only the contours that meet are redrawn, and the others keep their arcs. Arcs of redrawn
@@ -355,6 +387,22 @@ zones. We gave KiCad 10.0.9, run as a program, a hand-made board with three such
 one of them in the hole of another: it filled each within its outline, and its design check found
 no zones that intersect.
 
+#### Saved fills and a refill
+
+A refill in KiCad replaces the saved fill of a zone with one that follows the zone's settings. Where
+the document does not state one, KiCad uses its own (clearance 0.5 mm, minimum width 0.25 mm, and a
+thermal gap and spoke width of 0.5 mm), and on converted, openly licensed boards, filling again then
+opened connections that the saved copper made. So a zone with a current saved fill is written as a
+zone only when the document states its clearance, its minimum width, and its pad connection (solid,
+or thermal relief with a gap and a spoke width). Otherwise its saved fill is written as filled
+shapes on its net, which a refill does not change, and a `target.intent_flattened` note at the zone
+says so. What the user loses there is the zone: KiCad has no outline or settings to fill again or
+reshape, and the copper does not move away from a track or via that the user adds later. The design
+rule check reports such a place.
+
+A solid pad connection is written as `(connect_pads yes ...)`, as the CC0 board
+`copper-rule-zone-solid-d0` has it.
+
 A zone priority above 0 is written as `(priority N)`; no token means 0. We gave KiCad 10.0.9,
 run as a program, hand-made boards with saved fills and had it fill the zones again:
 
@@ -366,6 +414,21 @@ run as a program, hand-made boards with saved fills and had it fill the zones ag
 | Two zones side by side | none | each within 0.02 mm2 of its saved fill |
 | A small zone inside a large one of the same net | 0 (large), 1 (small) | the large one meets the small one with no gap, and no connection is missing |
 | The same, both filled whole | 0, 0 | both filled whole; the design check says the zones intersect |
+
+For two zones of one net, or of no net, we filled further hand-made boards again with KiCad 10.0.9:
+
+| Board | Priorities | Filled again |
+|---|---|---|
+| Two zones that overlap in part, or one inside the other | 0, 0 | the design check says the zones intersect |
+| The same | 0 and 1, either way round | the lower zone is cut where the higher one lies, with no gap: the joined area and the number of pieces are those of equal priorities |
+| Two zones that only share an edge or a corner | 0, 0 | the design check says the zones intersect |
+| Two zones 0.01 mm apart | 0, 0 | no finding |
+| Different clearances and minimum widths | 0 and 1, either way round | the joined area of equal priorities |
+| The lower zone sticks out 0.15 mm, less than its minimum width of 0.25 mm | 0 and 1 | the strip stays filled |
+
+A zone with no stated priority is written without a token. That is a loss only where its outline
+shares an area with another zone on its layer: one counted `target.feature_dropped` note for each
+such layer names these zones.
 
 These stay outside the envelope, each with a note:
 

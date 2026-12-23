@@ -166,6 +166,7 @@ fn a_stack_that_lists_a_layer_twice_copies_no_copper() {
         thickness,
         layer,
         material: None,
+        dielectric_type: None,
         dielectric_constant: None,
         loss_tangent: None,
         finish: None,
