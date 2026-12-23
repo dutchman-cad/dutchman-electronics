@@ -58,7 +58,8 @@ impl<'a> Variants<'a> {
                 dropped(
                     notes,
                     &field,
-                    "KiCad knows a variant by its name, and this name is taken",
+                    "Another assembly variant has this name, and KiCad tells them apart only by \
+                     name, so this one is missing from the new file",
                 );
                 continue;
             }
@@ -77,7 +78,11 @@ impl<'a> Variants<'a> {
                 let field = format!("{field}/overrides/{component}");
                 let placed = board.components.get(component);
                 if !placed.is_some_and(|c| matches!(c.placement.side, Side::Top | Side::Bottom)) {
-                    dropped(notes, &field, "The component itself is not written");
+                    dropped(
+                        notes,
+                        &field,
+                        "Its part is not in the new file, so this change to it is left out",
+                    );
                     continue;
                 }
                 for (key, present) in [
@@ -161,19 +166,21 @@ pub(super) fn part(
         let key = name.replace('~', "~0").replace('/', "~1");
         let field = format!("{path}/properties/{key}");
         if name.is_empty() {
-            dropped(notes, &field, "A KiCad field needs a name");
+            dropped(notes, &field, "A data field with no name is missing from the new file, because KiCad needs a name");
             continue;
         }
         if OWN_FIELDS.contains(&name.as_str()) {
             dropped(
                 notes,
                 &field,
-                "KiCad keeps the designator or the value in the field of this name",
+                "KiCad uses this field name for the part's label or value, so your data field \
+                 of that name is left out",
             );
             continue;
         }
         if text.contains("${") {
-            dropped(notes, &field, "KiCad reads this literal text as a variable");
+            dropped(notes, &field, "KiCad reads part of this text as a variable, so it can show other words. Check it \
+             there");
         }
         output.push_str(&hidden_field(name, text, "Fab", &component.placement));
     }

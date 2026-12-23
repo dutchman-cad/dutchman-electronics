@@ -412,7 +412,8 @@ fn pad(
         dropped(
             doc,
             &format!("/copper/{i}/owner"),
-            "A pad without a resolved component owner is held by a generated component, which is marked as holding only pads of no part.",
+            "This pad belongs to no part, so the new file puts it in an added stand-in part of \
+             its own. Do not count that part as a real one.",
         );
         let position = local(at, b::Point::default(), 0.0, flip);
         (fid, cid, position, 0.0, flip)
@@ -569,7 +570,8 @@ fn pad(
         dropped(
             doc,
             &format!("/copper/{i}/number"),
-            "The source does not give this pad a number; the pad number remains unknown.",
+            "The original board gives this pad no number, so it has none in the new file. Type \
+             one in if you need it.",
         );
     }
     Ok(())
@@ -693,22 +695,25 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         },
     );
     doc.notes.extend(retained(
-        "Design rules of a kind, or with values, that we do not read are kept as source records.",
+        "Some design rules are of a kind, or have values, that we cannot read yet, so the new \
+         file does not check them. Set them again in your design program.",
         unread,
     ));
     doc.notes.extend(retained(
-        "Design rules with values that differ by layer become neutral rules without those values; \
-         the source records keep them.",
+        "Some design rules have different values on different layers. The new file loses those \
+         values. Set them again in your design program.",
         by_layer,
     ));
     doc.notes.extend(retained(
-        "Design rules for some objects only are kept as source records with their scope as written.",
+        "Some design rules cover only some objects, so the new file does not check them. Set \
+         them again in your design program.",
         narrower,
     ));
     doc.notes.extend(
         retained(
-            "Design rules beside a board-wide rule of the same kind are kept as source records \
-             with their scope as written; the board-wide values may not hold where these apply.",
+            "Some design rules change a board-wide rule for some objects only. The new file \
+             checks only the board-wide values there, which may be wrong. Set these rules again \
+             in your design program.",
             beside,
         )
         .map(|mut note| {
@@ -717,7 +722,8 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         }),
     );
     doc.notes.extend(retained(
-        "Design rules that are switched off are kept as source records.",
+        "Design rules that are switched off are not set in the new file. You need to do nothing \
+         unless you want to switch one on again.",
         off,
     ));
 }
@@ -775,10 +781,10 @@ fn least_clearance(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) 
         "target.intent_flattened",
         Stage::Encode,
         format!(
-            "The source has no clearance rule for every object that we can read. The board-wide \
-             clearance is {min} mm, the least general clearance that its clearance rules state. A \
-             rule that asks for more is not held, and tables of clearances by object type are not \
-             read"
+            "The original board has no one clearance rule for everything that we can read. The \
+             new file uses {min} mm everywhere, the smallest clearance its rules give. It does \
+             not ask for the larger distances that some rules or tables ask for. Check the \
+             design rules there"
         ),
     )
     .with_path(format!("/boards/board/rules/{LEAST_CLEARANCE}"));
@@ -895,8 +901,9 @@ fn build(
                 &mut doc,
                 &format!("/layers/{i}"),
                 format!(
-                    "Where the copper layer {:?} lies in the stack is not known, so no pad or via \
-                     that goes through the board has copper on it.",
+                    "We do not know where the copper layer {:?} lies between the other layers, \
+                     so no pad or via that goes through the board has copper on it. Check that \
+                     layer before you make the board.",
                     l.name
                 ),
             );
@@ -1123,7 +1130,8 @@ fn build(
                 limits.check(stack.len() + lookup.masks.len(), &doc)?;
                 if let Some(first) = lookup.drawings.later.get(&i) {
                     let message = format!(
-                        "This drawing of a drilled pad on one more layer is part of pad {first}."
+                        "This drawing was one more layer of a drilled pad. The new file holds \
+                         it as part of pad {first}."
                     );
                     let note = Note::new("target.intent_flattened", Stage::Encode, message);
                     doc.notes.push(note.with_path(format!("/copper/{i}")));
@@ -1172,7 +1180,8 @@ fn build(
                     dropped(
                         &mut doc,
                         &format!("/copper/{i}"),
-                        "This via joins layers that are not in the copper stack, so it is left out.",
+                        "This via joins layers that are not copper layers of the board, so it \
+                         is missing from the new file. Add it there if you need it.",
                     );
                     continue;
                 };
@@ -1220,7 +1229,8 @@ fn build(
             _ => dropped(
                 &mut doc,
                 &format!("/copper/{i}"),
-                "Pad geometry and attached holes are outside this adapter envelope.",
+                "This copper item is of a kind we cannot convert yet, so it and any hole in it \
+                 are missing from the new file. Add it there by hand.",
             ),
         }
     }
@@ -1248,7 +1258,8 @@ fn build(
             dropped(
                 &mut doc,
                 &path_of(i),
-                "A text without letters, and the knockout symbol it may hold, is outside this envelope.",
+                "A text with no letters is missing from the new file. If it held a symbol cut \
+                 out of copper or ink, such as a barcode, add that symbol there by hand.",
             );
             continue;
         }
@@ -1311,17 +1322,28 @@ fn build(
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
     let look_kept = stackup::colors(board, &mut out);
-    for (field, present) in [
-        ("stack", board.stack.is_some()),
-        ("free_models", !board.free_models.is_empty()),
-        ("appearance", !look_kept),
+    for (field, present, message) in [
+        (
+            "stack",
+            board.stack.is_some(),
+            "The exact heights of the copper, solder mask, and parts in the layer stack are \
+             missing from the new file. Tell the board maker if it matters.",
+        ),
+        (
+            "free_models",
+            !board.free_models.is_empty(),
+            "3D models that belong to no part are missing from the new file. The copper is not \
+             affected.",
+        ),
+        (
+            "appearance",
+            !look_kept,
+            "Some colors or other details of how the board looks are missing from the new \
+             file. Tell the board maker what you want.",
+        ),
     ] {
         if present {
-            dropped(
-                &mut doc,
-                &format!("/{field}"),
-                format!("{field} is outside this adapter envelope."),
-            );
+            dropped(&mut doc, &format!("/{field}"), message);
         }
     }
     masks.finish(&mut doc);
@@ -1342,5 +1364,6 @@ fn build(
     doc.boards.insert("board".into(), out);
     limits.check(0, &doc)?;
     repair::settle(&mut doc, board, &mut limits)?;
+    doc.notes = dutchman_board_core::gather(std::mem::take(&mut doc.notes));
     Ok(doc)
 }

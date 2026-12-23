@@ -852,8 +852,7 @@ fn a_drilled_pad_has_paste_on_the_sides_that_state_it() {
     );
 }
 
-const LISTED_NOTE: &str =
-    "KiCad joins copper to an unplated pad on its front-most copper layer only";
+const LISTED_NOTE: &str = "For an unplated pad, KiCad joins copper only on its front layer";
 
 /// Whether the pad got the note about the layers KiCad does not ask to connect.
 fn has_listed_note(result: &Encoded) -> bool {

@@ -44,7 +44,7 @@ fn written(document: &Document) -> Value {
 fn messages(notes: &[Note], path: &str) -> Vec<String> {
     notes
         .iter()
-        .filter(|n| n.field_paths == [path])
+        .filter(|n| n.field_paths.iter().any(|p| p == path))
         .map(|n| n.message.clone())
         .collect()
 }
@@ -619,7 +619,7 @@ fn minimums(value: &Value) -> Value {
 fn codes(notes: &[Note], path: &str) -> Vec<(String, Severity)> {
     notes
         .iter()
-        .filter(|n| n.field_paths == [path])
+        .filter(|n| n.field_paths.iter().any(|p| p == path))
         .map(|n| (n.code.clone(), n.severity))
         .collect()
 }

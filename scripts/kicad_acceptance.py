@@ -2769,7 +2769,7 @@ def compare_zones(board_id, board, nets, shapes, losses, saved=None):
 
 # How far the chords of two drawings of one arc may lie apart.
 CHORD_PAIR = 2 * CHORD_ERROR
-CHORDED = re.compile(r'chords at most ([0-9.]+) mm')
+CHORDED = re.compile(r'(?:chords|straight lines,) at most ([0-9.]+) mm')
 
 
 def chorded(notes):

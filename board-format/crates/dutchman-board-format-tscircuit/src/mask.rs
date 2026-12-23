@@ -95,7 +95,8 @@ pub(super) fn via(
         lost_margin(
             notes,
             path,
-            "A Circuit JSON via has no mask margin, so its mask opens exactly at its copper",
+            "Circuit JSON cannot set a via's solder mask margin, so the mask opens exactly at \
+             its copper",
         );
     } else if faces.iter().any(Face::grows) {
         lost_margin(

@@ -214,7 +214,7 @@ fn pads_keep_their_openings_beside_the_margin_of_the_vias() {
     let counted: Vec<_> = result
         .notes
         .iter()
-        .filter(|n| n.message.starts_with("Inherited mask margins"))
+        .filter(|n| n.message.contains("solder mask margin came from"))
         .collect();
     assert_eq!(counted.len(), 1, "{counted:?}");
     assert_eq!(counted[0].count, 2);

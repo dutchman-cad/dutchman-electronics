@@ -15,19 +15,22 @@ use std::collections::BTreeMap;
 const MOST_PATHS: usize = 10;
 
 pub(super) const OPENING: &str =
-    "Circuit JSON has no element for a drawn solder mask or paste opening";
-pub(super) const NO_KIND: &str = "Circuit JSON has no element for a drawing on such a layer";
-pub(super) const NO_TEXT_KIND: &str = "Circuit JSON has no element for a text on such a layer";
+    "Circuit JSON cannot hold a drawn solder mask or paste opening, so it is left out";
+pub(super) const NO_KIND: &str =
+    "Circuit JSON cannot hold a drawing on such a layer, so it is left out";
+pub(super) const NO_TEXT_KIND: &str =
+    "Circuit JSON cannot hold a text on such a layer, so it is left out";
 pub(super) const NO_SIDE: &str = "Circuit JSON places it on the top or the bottom, and the layer \
     is on neither";
-pub(super) const NOT_DRAWN: &str = "No silkscreen element draws it: it has no stroke width, or \
-    its shape has holes or curves that no element holds";
+pub(super) const NOT_DRAWN: &str =
+    "It has no line width, or has holes or curves that Circuit JSON cannot hold, so it is left out";
 const NO_PART: &str = "A courtyard in Circuit JSON belongs to a part, and this one has none that \
     is written";
-const NO_INK: &str = "It states no stroke width, and no element can say what it draws without one";
-const HOLES: &str = "No element of these drawings holds an area with holes";
-const NO_CURVE: &str = "No element of these drawings holds its curves";
-const NO_FILL: &str = "A note path has no fill, and it has no stroke";
+const NO_INK: &str =
+    "It has no line width, and Circuit JSON cannot draw it without one, so it is left out";
+const HOLES: &str = "Circuit JSON cannot hold a drawn area with holes, so it is left out";
+const NO_CURVE: &str = "Circuit JSON cannot hold the curves of this drawing, so it is left out";
+const NO_FILL: &str = "This is a filled shape with no outline, which Circuit JSON cannot hold here, so it is left out";
 const NO_PEN: &str = "The pen width was omitted; a courtyard in Circuit JSON has none";
 
 /// A layer, what kind of object, and the reason.
@@ -71,11 +74,11 @@ impl Counted {
             let field = field.trim_start_matches('/').replace('_', " ");
             let why = if field == "wrap width" {
                 format!(
-                    "No field holds this of {what}: {field}; it is shown with its own line \
-                     breaks only, so a long line can reach past its frame and over its neighbors"
+                    "Circuit JSON cannot hold the {field} of {what}. The text no longer wraps \
+                     by itself, so a long line can reach past its frame and over its neighbors"
                 )
             } else {
-                format!("No field holds this of {what}: {field}")
+                format!("Circuit JSON cannot hold the {field} of {what}, so it is left out")
             };
             self.add(layer, &why, lost_path);
         }

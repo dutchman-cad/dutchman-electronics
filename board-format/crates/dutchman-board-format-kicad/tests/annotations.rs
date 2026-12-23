@@ -548,7 +548,7 @@ fn an_outline_fonts_line_spacing_is_written_and_a_wrap_width_is_told() {
     assert!(encoded
         .notes
         .iter()
-        .any(|n| n.message.starts_with("The wrap width is not written")));
+        .any(|n| n.message.starts_with("The text no longer wraps by itself")));
 }
 
 #[test]

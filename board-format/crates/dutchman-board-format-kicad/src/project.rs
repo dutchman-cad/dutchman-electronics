@@ -106,13 +106,15 @@ fn text_variables(
     dropped(
         notes,
         "/project/id".into(),
-        "Our KiCad project files show no place for the IDs of the project, its net classes, or its rules",
+        "We do not know where a KiCad project file holds the IDs of the project, net classes, \
+         or rules, so they are left out",
     );
     if project.name.is_some() {
         dropped(
             notes,
             "/project/name".into(),
-            "Our KiCad project files show no place for the project's name",
+            "We do not know where a KiCad project file holds the project's name, so it is left \
+             out",
         );
     }
     let mut variables = Map::new();
@@ -144,7 +146,7 @@ fn leftover(
             dropped(
                 notes,
                 format!("{path}/{key}"),
-                "Our KiCad project files show no place for this field",
+                "We do not know where a KiCad project file holds this value, so it is left out",
             );
         }
     }
@@ -355,7 +357,8 @@ fn assignments(
             dropped(
                 notes,
                 path(id),
-                "This net is in a net class the project file does not get",
+                "The net class of this net is missing from the new file, so the net follows the \
+                 default rules",
             );
         }
         joined
@@ -422,7 +425,8 @@ fn saved_minimums<'a>(
             dropped(
                 notes,
                 format!("{base}/{}", escaped(part)),
-                "Our KiCad project files show no place for this setting",
+                "We do not know where a KiCad project file holds this setting, so it is left \
+                 out. Set it in KiCad",
             );
             growth.report(notes)?;
             continue;
@@ -437,7 +441,8 @@ fn saved_minimums<'a>(
                 dropped(
                     notes,
                     format!("{base}/minimums/{}", escaped(key)),
-                    "This is no board minimum we can write, or not a value KiCad keeps",
+                    "KiCad cannot keep this board-wide minimum, so it is left out. Check the \
+                     design rules there",
                 );
                 growth.report(notes)?;
             }
@@ -469,7 +474,8 @@ fn saved_severities(
             dropped(
                 notes,
                 format!("/extensions/{DESIGN_RULES}/severities/{}", escaped(check)),
-                "This is no check severity we can write",
+                "We cannot set how strongly KiCad reports this check, so KiCad uses its own \
+                 setting",
             );
             growth.report(notes)?;
         }
@@ -518,7 +524,8 @@ fn minimums(
                 dropped(
                     notes,
                     path,
-                    "The KiCad project file does not get a rule kept as another program's expression",
+                    "A rule written in another program's own rule language is left out. Set it \
+                     again in KiCad",
                 );
                 continue;
             }
@@ -572,7 +579,8 @@ fn minimums(
                 dropped(
                     notes,
                     path,
-                    "Our KiCad project files show no board minimum for this kind of rule",
+                    "We know no board-wide minimum in KiCad for this kind of rule, so it is \
+                     left out. Set it in KiCad",
                 );
                 continue;
             }
@@ -872,6 +880,7 @@ fn project(
         budget.max_output_bytes,
         bytes.len() as u64,
     )?;
+    let notes = dutchman_board_core::gather(notes);
     Ok(Encoded { bytes, notes })
 }
 

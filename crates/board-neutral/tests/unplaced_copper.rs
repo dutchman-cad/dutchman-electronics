@@ -159,8 +159,8 @@ fn copper_on_an_unplaced_layer_stays_on_it() {
     let layers: Vec<_> = out.vias["copper-5"].padstack.layers.keys().collect();
     assert_eq!(layers, ["layer-0", "layer-1"]);
     assert!(!out.vias.contains_key("copper-6"));
-    assert!(noted(&doc, "/copper/6", "not in the copper stack"));
-    assert!(noted(&doc, "/layers/3", "lies in the stack is not known"));
+    assert!(noted(&doc, "/copper/6", "not copper layers of the board"));
+    assert!(noted(&doc, "/layers/3", "lies between the other layers"));
 }
 
 #[test]

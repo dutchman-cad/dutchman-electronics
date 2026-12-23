@@ -93,7 +93,7 @@ impl Object {
             Object::Zone(_) => ("copper pour", ""),
             Object::Graphic(_) => ("drawing", ""),
             Object::Text(_) => ("text", ""),
-            Object::Rule(_) => ("design rule", " Its source record stays in the document."),
+            Object::Rule(_) => ("design rule", " Set it again in your design program."),
             Object::Keepout(_) => ("keepout", ""),
             Object::Variant(_) => ("assembly variant", ""),
             Object::Pad(..) => ("pad", ""),
@@ -156,8 +156,10 @@ pub(crate) fn settle(
                 if !unzone(board, source, id, &mut limits.work)? {
                     return Err(refused(&found));
                 }
-                let message = "This pour's outline or saved fill is not valid for a zone, so its \
-                               copper is written as plain areas.";
+                let message =
+                    "The outline or saved copper of this zone cannot make a zone, so the new file \
+                 holds the copper as plain shapes. You cannot fill it again there. Draw the \
+                 zone again if you need to.";
                 let note = Note::new("target.intent_flattened", Stage::Encode, message);
                 doc.notes.push(note.with_path(object.path()));
                 continue;
@@ -517,7 +519,7 @@ impl Repair<'_> {
         if !crosses && self.empty.contains(outer.as_str()) {
             self.left_out(
                 path,
-                format!("This area encloses nothing, so it was left out ({outer})."),
+                format!("This shape has no area, so it was left out ({outer})."),
             );
             return Ok(Ok(Vec::new()));
         }
@@ -636,7 +638,7 @@ impl Repair<'_> {
                 _ => format!(", and {left_out} piece(s) that enclose nothing were left out"),
             };
             let message = format!(
-                "This contour crosses itself{at}. It was taken apart into {contours} contour(s) \
+                "This outline crosses itself{at}. It was taken apart into {contours} contour(s) \
                  that enclose the same area{rest}. ({CROSSES} at {path})"
             );
             let note = Note::new("source.recovery_applied", Stage::Encode, message);

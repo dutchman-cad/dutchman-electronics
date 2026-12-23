@@ -135,7 +135,8 @@ impl<'a> Layers<'a> {
         // Without a stack the file has no inner layer to name.
         if names.len().saturating_sub(before) != inner.len() {
             return Err(
-                "The inner copper layers of this pad have no names in KiCad, so it is left out",
+                "KiCad has no names for the inner copper layers of this pad, so the pad is \
+                 missing from the new file",
             );
         }
         if !back.is_empty() {
@@ -206,7 +207,8 @@ fn zone_tokens(pad: &Pad, away: bool, notes: &mut Vec<Note>, path: &str) -> Stri
             notes,
             "target.feature_dropped",
             &format!("{path}/padstack/thermal"),
-            "The pad joins zones differently by layer, which KiCad's pad settings cannot say; none is written",
+            "This pad joins zones in different ways on different layers. KiCad allows one way \
+             per pad, so the setting is left out. Check how it joins",
         );
         return out;
     }
@@ -226,7 +228,7 @@ fn zone_tokens(pad: &Pad, away: bool, notes: &mut Vec<Note>, path: &str) -> Stri
             notes,
             "target.feature_dropped",
             &format!("{path}/padstack/thermal"),
-            "The pad is written as joined by no zone, so its own connection to zones is not",
+            "No zone joins this pad in the new file, so its own zone setting is left out",
         ),
         _ => {}
     }
@@ -307,7 +309,8 @@ pub(super) fn write_pads(
                 notes,
                 "target.intent_flattened",
                 &format!("{path}/padstack/layers"),
-                "This pad touches a pad of its net by less than KiCad's grid holds, so it is written a few nanometers larger",
+                "This pad barely touches another pad of its net, so it is a few millionths of a \
+                 millimeter larger in the new file to stay connected",
             );
         }
         let away = layers
@@ -318,7 +321,8 @@ pub(super) fn write_pads(
                 notes,
                 "target.intent_flattened",
                 &format!("{path}/zone_connection"),
-                "The saved fill of a zone of this pad's net stays away from it, so the pad is written as joined by no zone",
+                "The saved copper of a zone on this pad's net does not touch the pad, so the \
+                 pad is set to join no zone in the new file. A new fill will not connect it",
             );
         }
         let joined = if away { " (zone_connect 0)" } else { "" };
@@ -373,7 +377,7 @@ pub(super) fn write_pads(
                 notes,
                 "target.feature_dropped",
                 &format!("{path}/number"),
-                "KiCad has no number on an unplated pad: it reads this one and saves the pad without it",
+                "KiCad drops the number of an unplated pad when it saves the file",
             );
         }
         if parts.iter().any(|built| length(built.origin) > SAME) {
@@ -381,7 +385,8 @@ pub(super) fn write_pads(
                 notes,
                 "target.intent_flattened",
                 &format!("{path}/position"),
-                "The KiCad pad sits at the hole or inside the copper; the geometry is exact, the pad center is not kept",
+                "The pad's center point moves to its hole or into its copper. The copper keeps \
+                 its shape and place",
             );
         }
         for (layer, size) in parts.iter().flat_map(|built| &built.approximated) {
@@ -390,8 +395,8 @@ pub(super) fn write_pads(
                 "geometry.approximated",
                 &format!("{path}/padstack/layers/{layer}"),
                 &format!(
-                    "KiCad cannot take this copper as drawn: we write copper {} mm across about \
-                     the hole that lies within it, so none is added",
+                    "KiCad cannot take this copper shape, so the pad gets a smaller round \
+                     piece, {} mm across, inside the old shape. Check the pad there",
                     num(*size)
                 ),
             );
@@ -401,7 +406,8 @@ pub(super) fn write_pads(
                 notes,
                 "target.intent_flattened",
                 &format!("{path}/padstack/layers"),
-                "KiCad joins copper to an unplated pad on its front-most copper layer only, and asks for no connection to the pad's copper on its other layers",
+                "For an unplated pad, KiCad joins copper only on its front layer. Its copper on \
+                 other layers is not checked for connections",
             );
         }
         if parts.iter().any(|built| built.unknown_copper) {
@@ -409,7 +415,8 @@ pub(super) fn write_pads(
                 notes,
                 "target.feature_dropped",
                 &format!("{path}/copper"),
-                "The copper around this hole is unknown on some layers, so none is written",
+                "We do not know the copper around this hole on some layers, so those layers \
+                 have none. Check the pad there",
             );
         }
     }
@@ -436,7 +443,8 @@ fn surface_notes(layers: &Layers, pad: &Pad, parts: &[Built], notes: &mut Vec<No
                 notes,
                 "target.feature_dropped",
                 &format!("{path}/padstack/layers/{id}"),
-                "A KiCad pad without a hole lies on an outer layer, so its copper on this inner layer is not written",
+                "A pad without a hole can sit only on an outer layer in KiCad, so its copper on \
+                 this inner layer is missing",
             );
         }
     }
@@ -483,7 +491,8 @@ pub(super) fn write_board_drills(
                     notes,
                     "target.feature_dropped",
                     &path,
-                    "Only an unplated standalone hole is written; our boards show no plated hole without a pad",
+                    "A plated hole that has no pad is missing from the new file. Add it as a \
+                     pad in KiCad",
                 );
                 continue;
             }
@@ -515,7 +524,8 @@ pub(super) fn write_board_drills(
             notes,
             "target.intent_flattened",
             &path,
-            "The hole becomes a footprint with one unplated pad; that footprint, its name, and its empty reference are synthetic",
+            "This separate hole becomes an added part with one unplated pad and no label. Do \
+             not count it as a real part",
         );
         if drill.size_meaning.is_some() {
             dropped(notes, &format!("{path}/size_meaning"));
@@ -714,7 +724,10 @@ impl Bore {
 
 fn bore(board: &Board, drill: &Drill) -> Result<Bore, &'static str> {
     if drill.backdrill.is_some() {
-        return Err("A back-drill is outside the KiCad board writer envelope");
+        return Err(
+            "We cannot write a back-drilled hole to KiCad yet, so it is left out. Tell the board \
+         maker about it",
+        );
     }
     let through = match &drill.span {
         DrillSpan::Through => true,
@@ -734,7 +747,8 @@ fn bore(board: &Board, drill: &Drill) -> Result<Bore, &'static str> {
         _ => false,
     };
     if !through {
-        return Err("Only a hole through the whole board is written");
+        return Err("Only holes through the whole board can be written here, so this hole is left out. Tell \
+         the board maker about it");
     }
     match &drill.profile {
         DrillProfile::Round { diameter } => Ok(Bore {
@@ -851,7 +865,8 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         .filter(|s| parts(s).is_some())
         .collect();
     if on(Side::None).iter().flatten().any(|s| parts(s).is_some()) {
-        return Err("A pad with copper on a layer whose side is not known is left out");
+        return Err("This pad has copper on a layer that may be on either side, so the pad is missing from \
+         the new file");
     }
     let Some((drill, bore)) = bore else {
         if copper.is_empty() {
@@ -867,11 +882,14 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
             match (drawn.next(), drawn.next()) {
                 (Some(only), None) => faces.push(surface_pad(only, face, flip)?),
                 (None, _) => {}
-                _ => return Err("A pad without a hole is written with one shape on each face"),
+                _ => return Err(
+                    "A pad without a hole can have only one shape on each side in KiCad, so this \
+                 pad is left out or changed",
+                ),
             }
         }
         if faces.is_empty() {
-            return Err("Copper of a pad without a hole is written on the outer layers only");
+            return Err("Inner copper of a pad without a hole is missing from the new file");
         }
         if layers.one_on_all_copper(pad) {
             faces.truncate(1);
@@ -884,7 +902,9 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     let kind = match drill.plating {
         Plating::Plated => "thru_hole",
         Plating::Unplated => "np_thru_hole",
-        Plating::Unknown => return Err("Whether the hole is plated is unknown"),
+        Plating::Unknown => {
+            return Err("We do not know whether this hole is plated, so this is left out")
+        }
     };
     if copper.is_empty() {
         let (copper, turn) = bare_hole(&bore);
@@ -929,7 +949,8 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         && !some_layers
         && (missing != removed || (missing > 0 && drill.plating != Plating::Plated))
     {
-        return Err("A pad with a hole is written with a known shape on every copper layer, or with none on inner layers when it is plated");
+        return Err("KiCad needs a known shape for this drilled pad on every copper layer. The pad does not \
+         give that, so it is missing from the new file");
     }
     // KiCad's own shape is the one on the front copper of the board, whatever side the part is on.
     let members = |side: Side| -> Vec<Member<'a>> {
@@ -1014,7 +1035,8 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
 type Member<'a> = (&'a String, &'a LayerShape);
 
 const NO_COPPER_AROUND: &str =
-    "No round copper about the hole lies within this pad's shapes, so the pad is left out";
+    "The copper of this pad does not surround its hole in a way KiCad can hold, so the pad is \
+     missing from the new file";
 
 /// The copper of a drilled pad as KiCad holds it.
 struct Stacked<'a> {
@@ -1429,10 +1451,11 @@ fn custom(
     wanted: Point,
 ) -> Result<(Copper, Point), &'static str> {
     const CURVES: &str =
-        "A custom shape is written from lines and circular arcs, without holes, differences, or a fill rule";
+        "This pad shape has holes, cuts, or curves that KiCad cannot draw, so it is missing \
+         from the new file";
     let paths = outline(shape).ok_or(CURVES)?;
-    let (anchor, room) =
-        inside(&paths, wanted).ok_or("The shape has no room for the anchor of a custom pad")?;
+    let (anchor, room) = inside(&paths, wanted)
+        .ok_or("This pad shape is too thin for KiCad, so it is missing from the new file")?;
     let mut extra = String::from(" (options (clearance outline) (anchor circle)) (primitives");
     for path in &paths {
         let points = corners(path, |p| flip.apply(turned(sub(p, anchor), turn))).ok_or(CURVES)?;
@@ -1815,7 +1838,8 @@ fn openings(
                 notes,
                 "target.feature_dropped",
                 field,
-                "A KiCad pad has one known mask margin for both sides, so the margin of this side is not kept",
+                "A KiCad pad has one solder mask margin for both sides, so this side uses the \
+                 other one. Check the opening",
             );
         }
     }
@@ -1896,7 +1920,8 @@ fn mask_side(
                 "{path}/mask/{}",
                 if side == Side::Top { "top" } else { "bottom" }
             ),
-            "Whether the solder mask opens over this pad is unknown, so the pad names no mask layer on that side",
+            "We do not know whether the solder mask opens over this pad, so it stays covered on \
+             that side. Check it before you make the board",
         );
         return Mask::Closed;
     };
@@ -1939,14 +1964,16 @@ fn mask_side(
                     notes,
                     "target.intent_flattened",
                     &shape_path,
-                    "The mask opening is an exact drawing in the footprint, no longer part of the pad",
+                    "The solder mask opening is now a separate drawing, so it does not change \
+                     when you change the pad",
                 );
             }
             None => note(
                 notes,
                 "target.feature_dropped",
                 &shape_path,
-                "A mask opening is drawn from lines and circular arcs, without holes, differences, or a fill rule",
+                "This solder mask opening has holes, cuts, or curves that KiCad cannot draw, so \
+                 it is missing from the new file",
             ),
         }
         return Mask::Closed;
@@ -1971,12 +1998,16 @@ fn mask_side(
 /// The notes of margins that a pad inherits and states itself in KiCad: on the mask of the front
 /// and the back, then on the paste.
 const INHERITED_MASK: [&str; 2] = [
-    "Inherited mask margins on the front are written as the pads' own values; each opening is the same",
-    "Inherited mask margins on the back are written as the pads' own values; each opening is the same",
+    "The front solder mask margin came from a shared setting and is now set on each pad. The \
+     openings are the same",
+    "The back solder mask margin came from a shared setting and is now set on each pad. The \
+     openings are the same",
 ];
 const INHERITED_PASTE: [&str; 2] = [
-    "Inherited paste margins on the front are written as the pads' own values; each opening is the same",
-    "Inherited paste margins on the back are written as the pads' own values; each opening is the same",
+    "The front solder paste margin came from a shared setting and is now set on each pad. The \
+     openings are the same",
+    "The back solder paste margin came from a shared setting and is now set on each pad. The \
+     openings are the same",
 ];
 
 fn inherited(notes: &mut Vec<Note>, path: &str, messages: [&str; 2], front: bool) {
@@ -2058,7 +2089,8 @@ fn holed_paste(
                 notes,
                 "target.feature_dropped",
                 &layer_path,
-                "The paste of a pad with a hole is written only where it follows the pad's own copper",
+                "Solder paste of its own shape on a drilled pad is left out. Check the paste \
+                 there",
             );
             continue;
         }
@@ -2085,7 +2117,8 @@ fn holed_paste(
                     notes,
                     "target.feature_dropped",
                     &layer_path,
-                    "A KiCad pad has one paste margin for both sides, so the paste of this side is not written",
+                    "A KiCad pad has one paste margin for both sides, so the paste setting of \
+                     this side is left out. Check it",
                 );
                 continue;
             }
@@ -2112,7 +2145,8 @@ fn holed_paste(
 }
 
 const CUSTOM_RATIO: &str =
-    "What KiCad does with a paste ratio on a custom pad is not known, so the pad gets no paste";
+    "We do not know how KiCad sizes paste by a share of the pad on a custom shape, so this pad \
+     gets no solder paste. Add it there";
 
 /// Whether the margin has a ratio and the pad is a custom shape, on which we have not measured one.
 fn unmeasured_ratio(built: &Built, margin: Option<&Margin>) -> bool {
@@ -2168,7 +2202,8 @@ fn paste(
             notes,
             "target.feature_dropped",
             &format!("{path}/paste"),
-            "Whether this pad gets solder paste is unknown, so the pad names no paste layer",
+            "We do not know whether this pad gets solder paste, so it gets none. Check it \
+             before you order a stencil",
         );
         return;
     };
@@ -2191,7 +2226,8 @@ fn paste(
                 notes,
                 "target.feature_dropped",
                 &format!("{path}/padstack/layers/{id}"),
-                "A paste opening is written only when it is the pad's own copper; the pad gets no paste",
+                "This pad's solder paste has its own shape, which we cannot write, so it gets \
+                 no paste. Add it there",
             );
             return;
         }

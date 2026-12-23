@@ -65,8 +65,9 @@ pub(super) fn copper(
         return Ok(None);
     };
     if drawing.cut {
-        let message = "A polygon pad of Circuit JSON has no holes, so a cut without width joins \
-                       the gap in this copper to its edge; the copper is the same";
+        let message =
+            "Circuit JSON pads cannot have holes, so a cut with no width joins the gap in this \
+         copper to its edge. The copper is the same";
         notes.push(
             Note::new("target.intent_flattened", Stage::Encode, message)
                 .with_path(format!("{path}/padstack/layers/{}", face.id)),

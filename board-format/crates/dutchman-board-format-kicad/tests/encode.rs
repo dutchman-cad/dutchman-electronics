@@ -486,7 +486,8 @@ fn the_stack_lists_the_layers_of_the_table() {
         }
         assert!(stack.contains(mask), "{stack}");
         let unknown = notes.iter().any(|n| {
-            n.message.starts_with("The value is unknown")
+            n.message
+                .starts_with("The original board does not give this value")
                 && n.field_paths
                     .iter()
                     .any(|p| p == "/boards/b1/stackup/strata")

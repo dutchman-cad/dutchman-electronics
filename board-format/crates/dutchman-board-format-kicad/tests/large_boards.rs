@@ -189,7 +189,8 @@ fn too_much_output_refuses_and_writes_nothing() {
 fn the_notes_of_a_shared_footprint_count_as_output() {
     // Each of the 200 drawings is lost once for each of the 100 parts.
     let encoded = encode(&shared(100, 200), &Budget::default(), false).unwrap();
-    assert!(encoded.notes.len() >= 20_000, "{}", encoded.notes.len());
+    let lost: u64 = encoded.notes.iter().map(|note| note.count).sum();
+    assert!(lost >= 20_000, "{lost}");
     // The file alone is far smaller than this limit; the report is far larger.
     let limit = 200_000;
     assert!(encoded.bytes.len() < limit / 4, "{}", encoded.bytes.len());
