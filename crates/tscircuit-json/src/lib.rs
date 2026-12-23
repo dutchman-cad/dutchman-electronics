@@ -959,8 +959,14 @@ impl Reader {
                     match point(e, "center") {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
+                            // A file that generates no body for the part may still name its
+                            // footprint, in `pcb_component.ts` metadata.
                             footprint: text(e, "pcb_component_id")
                                 .and_then(|id| footprints.get(id).copied())
+                                .or_else(|| {
+                                    e.pointer("/metadata/kicad_footprint/footprintName")
+                                        .and_then(Value::as_str)
+                                })
                                 .unwrap_or_default()
                                 .to_string(),
                             at,
