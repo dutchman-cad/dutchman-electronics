@@ -560,6 +560,37 @@ fn copper_on_both_faces_without_a_hole_is_two_pads() {
 }
 
 #[test]
+fn one_shape_and_one_setting_on_all_copper_is_one_pad() {
+    // KiCad 10.0.9 keeps a surface pad on `*.Cu`, and saves it with both masks.
+    let circle = || shape(json!({"type": "circle", "diameter": 2}));
+    let mut pad = surface(circle());
+    pad["padstack"]["layers"]["bottom"] = circle();
+    pad["padstack"]["margins"] = json!({"top_mask": {"absolute": 0.07},
+        "bottom_mask": {"absolute": 0.07}});
+    for side in ["top", "bottom"] {
+        let (text, result) = write(&document(pad.clone(), side, 0.0));
+        let [only] = pad_tokens(&text)[..] else {
+            panic!("{text}")
+        };
+        assert_has(only, "(pad \"1\" smd circle (size 2 2)");
+        assert_has(only, "(layers \"*.Cu\" \"*.Mask\")");
+        assert_has(only, "(solder_mask_margin 0.07)");
+        assert!(codes(&result, &format!("{PAD}/padstack/layers")).is_empty());
+        assert!(codes(&result, PAD).is_empty());
+    }
+
+    // A mask margin of its own on one face, or anything about paste, keeps the two pads.
+    let mut margin = pad.clone();
+    margin["padstack"]["margins"]["bottom_mask"] = json!({"absolute": 0.03});
+    let mut paste = pad;
+    paste["padstack"]["margins"]["top_paste"] = json!({"absolute": 0});
+    for pad in [margin, paste] {
+        let (text, _) = write(&document(pad, "top", 0.0));
+        assert_eq!(pad_tokens(&text).len(), 2, "{text}");
+    }
+}
+
+#[test]
 fn a_pad_with_no_copper_and_no_hole_is_named() {
     let pad = surface(json!({"state": "no_copper"}));
     let (text, result) = write(&document(pad, "top", 0.0));
