@@ -1,6 +1,6 @@
 //! What lies near the copper of a pad. A pad whose layers differ gets one shape on all of them, so
 //! on some layer it may be larger than in the source. There it must stay clear of other nets.
-use super::areas::segments_cross;
+use super::areas::{segments_cross, Copper};
 use super::joined::Contour;
 use super::shapes::{chords, sampled, ROUGH};
 use super::transform;
@@ -107,8 +107,14 @@ impl<'a> Layered<'a> {
 }
 
 /// Whether the copper that a pad has on the layer `from` of its padstack lies on `to`. A part on
-/// the bottom side swaps the outer layers, and the model does not say what it does to inner ones.
-fn lands(board: &Board, from: &str, bottom: bool, to: &str) -> bool {
+/// the bottom side mirrors all copper layers. Without the order of the strata we do not know which
+/// inner layer is which there, so it counts on every one.
+fn lands(board: &Board, copper: &Copper, from: &str, bottom: bool, to: &str) -> bool {
+    let (from, bottom) = if bottom && copper.has_order() {
+        (copper.placed(from, true), false)
+    } else {
+        (from, bottom)
+    };
     let (Some(own), Some(other)) = (board.layers.get(from), board.layers.get(to)) else {
         return false;
     };
@@ -130,6 +136,7 @@ fn lands(board: &Board, from: &str, bottom: bool, to: &str) -> bool {
 /// Collects the copper of one layer.
 fn collect<'a>(
     board: &'a Board,
+    copper: &Copper,
     layer: &str,
     work: &mut WorkMeter,
 ) -> Result<(BoxIndex, Layered<'a>), BudgetExceeded> {
@@ -150,7 +157,7 @@ fn collect<'a>(
                 else {
                     continue;
                 };
-                if !lands(board, from, bottom, layer) {
+                if !lands(board, copper, from, bottom, layer) {
                     continue;
                 }
                 let spot = Spot {
@@ -179,7 +186,7 @@ fn collect<'a>(
             else {
                 continue;
             };
-            if lands(board, from, false, layer) {
+            if lands(board, copper, from, false, layer) {
                 let spot = Spot {
                     offset: *offset,
                     rotation: *rotation,
@@ -197,7 +204,7 @@ fn collect<'a>(
     }
     for route in board.routes.values() {
         work.spend(1)?;
-        if !lands(board, &route.layer, false, layer) {
+        if !lands(board, copper, &route.layer, false, layer) {
             continue;
         }
         let width = match &route.width {
@@ -213,7 +220,7 @@ fn collect<'a>(
         }
     }
     for region in board.copper_regions.values() {
-        if lands(board, &region.layer, false, layer) {
+        if lands(board, copper, &region.layer, false, layer) {
             for area in &region.regions {
                 found.area(&region.net, area, work)?;
             }
@@ -221,7 +228,7 @@ fn collect<'a>(
     }
     for zone in board.zones.values() {
         for (from, regions) in zone.fill.iter().flat_map(|fill| &fill.regions) {
-            if lands(board, from, false, layer) {
+            if lands(board, copper, from, false, layer) {
                 for area in regions {
                     found.area(&zone.net, area, work)?;
                 }
@@ -229,7 +236,7 @@ fn collect<'a>(
         }
     }
     for text in board.texts.values() {
-        if lands(board, &text.layer, false, layer) {
+        if lands(board, copper, &text.layer, false, layer) {
             // Letters lie around the place of their text, no farther than their number allows.
             let far = 1.5 * text.size * (text.text.chars().count() as f64 + 2.0);
             found.piece(&UNKNOWN, text.position, text.position, far);
@@ -258,6 +265,7 @@ impl<'a> Others<'a> {
     /// nets where the pad `own` has its layer `from`.
     pub(super) fn clear(
         &mut self,
+        copper: &Copper,
         (from, bottom): (&str, bool),
         contour: &[Point],
         (own, net): (Own, Option<&NetRef>),
@@ -265,7 +273,7 @@ impl<'a> Others<'a> {
     ) -> Result<bool, BudgetExceeded> {
         let board = self.board;
         for (id, layer) in &board.layers {
-            if !lands(board, from, bottom, id) {
+            if !lands(board, copper, from, bottom, id) {
                 continue;
             }
             // Where drawings are gaps, there is copper everywhere else.
@@ -274,7 +282,7 @@ impl<'a> Others<'a> {
             }
             let (index, layered) = match self.layers.entry(id.as_str()) {
                 Entry::Occupied(known) => known.into_mut(),
-                Entry::Vacant(new) => new.insert(collect(board, id, work)?),
+                Entry::Vacant(new) => new.insert(collect(board, copper, id, work)?),
             };
             if touches(index, layered, contour, own, net, work)? {
                 return Ok(false);

@@ -150,6 +150,9 @@ pub struct FootprintAnchor {
 
 object! {
     /// A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.
+    /// Its layers are described as if its component were on the top. For a component on the bottom
+    /// each layer it names changes places with its mirror image in the stack: top with bottom, and
+    /// the first inner copper layer with the last, and so on.
     pub struct Footprint {
         pub pads: BTreeMap<Id, Pad>,
         #[serde(default)]

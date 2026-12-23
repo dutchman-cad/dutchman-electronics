@@ -327,7 +327,9 @@ The document has no field for the board's expansion itself, so a `target.intent_
 `/solder_mask_expansion` gives its value and counts the pads and vias that took it. When none
 did, the note is `target.feature_dropped`.
 
-A bottom footprint is described as if placed on top, so its two sides change places.
+A bottom footprint is described as if placed on top, so its two sides change places, and its inner
+copper layers mirror through the stack ([frames and sides](model.md#frames-and-sides)). This holds for
+every source, because every adapter goes through `board-neutral`.
 
 The numbers come from the README.txt of our Altium boards: 0, 0.05, 0.15, and 0.2 mm on the
 `mask-expansion` boards, eight different pads on `pad-mask-overrides`, and the tented sides on
