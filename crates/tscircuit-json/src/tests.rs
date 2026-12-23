@@ -1545,3 +1545,30 @@ fn a_route_via_to_an_inner_layer_is_read_as_through_with_a_note() {
     let own = read("inner1", own);
     assert!(!has_note(&own, named), "{:?}", own.notes);
 }
+
+/// The definitions require a width at every route point, so ours is a guess.
+#[test]
+fn a_trace_without_a_width_is_drawn_with_a_note() {
+    let read = |points: Value| {
+        let e = serde_json::json!({ "route": points });
+        traces(&e, &Value::Null, &|_| Some(0)).unwrap()
+    };
+    let route = read(serde_json::json!([
+        {"route_type":"wire", "x":0, "y":0, "layer":"top"},
+        {"route_type":"wire", "x":1, "y":0, "width":"wide", "layer":"top"},
+        {"route_type":"wire", "x":2, "y":0, "width":0.3, "layer":"top"},
+        // The width of the last point is not used.
+        {"route_type":"wire", "x":3, "y":0, "layer":"top"}
+    ]));
+    let widths: Vec<f64> = route
+        .tracks
+        .iter()
+        .filter_map(|t| match t {
+            CopperItem::Track { width, .. } => Some(*width),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths, [0.15, 0.15, 0.3]);
+    let named = "trace segment(s) without a width that can be read: drawn 0.15 mm wide";
+    assert_eq!(route.lost, [named, named]);
+}

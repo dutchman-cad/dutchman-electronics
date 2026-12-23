@@ -123,6 +123,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:1112` | {ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view |
 | `crates/tscircuit-json/src/lib.rs:1122` | {open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them |
 | `crates/tscircuit-json/src/lib.rs` | trace route via(s) that join an inner layer: read as through, since a route does not say how deep the hole goes |
+| `crates/tscircuit-json/src/lib.rs` | trace segment(s) without a width that can be read: drawn 0.15 mm wide |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) that name neither the top nor the bottom layer: drawn on the top |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen element(s) of a pcb_component without a named source component: drawn without an owner |
 | `crates/tscircuit-json/src/lib.rs` | silkscreen field(s) is_filled, has_stroke, or is_stroke_dashed that are not true or false: read as absent |

@@ -2489,12 +2489,18 @@ fn traces(
     let mut vias = Vec::new();
     let mut partial = std::collections::BTreeSet::new();
     let mut lost = Vec::new();
-    let mut previous: Option<(Point, Option<usize>, f64)> = None;
+    let mut previous: Option<(Point, Option<usize>, Option<f64>)> = None;
+    let mut unstated = 0usize;
     let mut still = false;
-    let mut run = |from: Point, to: Point, layer: usize, width: f64| {
+    let mut run = |from: Point, to: Point, layer: usize, width: Option<f64>| {
         if from == to {
             still = true;
         } else {
+            // The definitions require a width and give no default.
+            let width = width.unwrap_or_else(|| {
+                unstated = unstated.saturating_add(1);
+                0.15
+            });
             tracks.push(CopperItem::Track {
                 layer,
                 from,
@@ -2513,7 +2519,7 @@ fn traces(
         match text(p, "route_type") {
             Some("via") => {
                 let at = xy(p)?;
-                let mut width = 0.15;
+                let mut width = None;
                 if let Some((from, layer, prev_width)) = previous {
                     width = prev_width;
                     if let Some(l) = layer {
@@ -2555,7 +2561,7 @@ fn traces(
             Some("through_pad") => {
                 let (start, end) = (point(p, "start")?, point(p, "end")?);
                 let (first, last) = (named(p, "start_layer"), named(p, "end_layer"));
-                let width = length(p, "width").unwrap_or(0.15);
+                let width = length(p, "width");
                 if first.is_none() || last.is_none() {
                     lost.push(NO_LAYER);
                 }
@@ -2577,8 +2583,11 @@ fn traces(
                 if layer.is_none() {
                     lost.push(NO_LAYER);
                 }
-                let width = length(p, "width").unwrap_or(0.15);
-                if length(p, "end_width").is_some_and(|end| (end - width).abs() > 1e-9) {
+                let width = length(p, "width");
+                if width
+                    .zip(length(p, "end_width"))
+                    .is_some_and(|(start, end)| (end - start).abs() > 1e-9)
+                {
                     lost.push("tapered trace segment(s): drawn at their start width");
                 }
                 if let Some((from, prev_layer, prev_width)) = previous {
@@ -2592,6 +2601,10 @@ fn traces(
             }
         }
     }
+    lost.resize(
+        lost.len().saturating_add(unstated),
+        "trace segment(s) without a width that can be read: drawn 0.15 mm wide",
+    );
     // A point that is listed twice in a longer trace changes nothing. Alone it is a dot of copper.
     if still && tracks.is_empty() && vias.is_empty() {
         lost.push("trace(s) that stay at one place: their dot of copper is omitted");
