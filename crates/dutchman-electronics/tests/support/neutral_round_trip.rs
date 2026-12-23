@@ -904,11 +904,12 @@ impl Trip {
                 "{label}: designator of component {j}"
             );
             let designator = if repeated { "" } else { c.designator.as_str() };
-            // A Circuit JSON file names the footprint of a tscircuit part that is on top, or on
-            // the bottom and not turned, and our reader takes values of at most 256 bytes.
-            let named = !c.source_kind.is_empty()
-                && !c.footprint.is_empty()
-                && (c.side == Side::Top || c.rotation_deg == 0.0);
+            // Our writer names a footprint of at most 256 bytes in a Circuit JSON file.
+            let name = if c.footprint.len() > 256 {
+                ""
+            } else {
+                c.footprint.as_str()
+            };
             let value = if c.comment.len() > 256 {
                 ""
             } else {
@@ -921,8 +922,7 @@ impl Trip {
                     && b.side == c.side
                     && b.fitted == c.fitted
                     && if self.target == Target::Circuit {
-                        b.comment == value
-                            && b.footprint == if named { c.footprint.as_str() } else { "" }
+                        b.comment == value && b.footprint == name
                     } else {
                         b.comment == c.comment
                             && Some(b.footprint.as_str()) == c.footprint.rsplit(':').next()
