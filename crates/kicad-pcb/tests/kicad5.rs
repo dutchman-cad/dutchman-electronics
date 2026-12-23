@@ -10,6 +10,7 @@
 
 use board_model::{
     Board, Contour, CopperItem, Graphic, InputFormat, ModelRef, ReadOutcome, Segment, Severity,
+    Text,
 };
 use kicad_pcb::{board_rules, KiCad};
 
@@ -33,6 +34,21 @@ fn short(item: impl std::fmt::Debug) -> String {
 
 fn sorted<T: std::fmt::Debug>(items: &[T]) -> Vec<String> {
     let mut all: Vec<String> = items.iter().map(short).collect();
+    all.sort();
+    all
+}
+
+/// The texts, each with the name of its part: KiCad 10 saves the parts in another order.
+fn texts(board: &Board) -> Vec<String> {
+    let named = board.texts.iter().map(|text| {
+        let part = text.component.map(|i| &board.components[i].designator);
+        let text = Text {
+            component: None,
+            ..text.clone()
+        };
+        short((part, text))
+    });
+    let mut all: Vec<String> = named.collect();
     all.sort();
     all
 }
@@ -143,7 +159,7 @@ fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
     let (old, new) = (old.board, new.board);
     assert_eq!(copper(&old), copper(&new));
     assert_eq!(sorted(&old.graphics), sorted(&new.graphics));
-    assert_eq!(sorted(&old.texts), sorted(&new.texts));
+    assert_eq!(texts(&old), texts(&new));
     assert_eq!(sorted(&old.mask_openings), sorted(&new.mask_openings));
     assert_eq!(sorted(&old.components), sorted(&new.components));
     assert_eq!(sorted(&old.keepouts), sorted(&new.keepouts));
