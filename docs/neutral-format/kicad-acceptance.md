@@ -217,7 +217,12 @@ The rules are those of [Altium's frames](../altium-text-frames.md) and
 [KiCad's text metrics](../kicad-text-metrics.md). The height of a stroke text is compared only when
 its lines hold nothing but capitals (without J and Q), digits, and spaces, whose ink stands on the
 baseline and reaches the capital height. A stroke text must agree within 0.002 mm, the residual of
-the measured rules, and a TrueType text within 0.003 mm. The command centers each line of an
+the measured rules, and a TrueType text within 0.003 mm. KiCad draws another font in place of one
+it lacks, whose letters start and end elsewhere, so such a text's place is not measured: the cell
+counts it as `not measured` and names the font (`fc-match` tells which fonts KiCad has). To measure
+it, put the font files the board embeds into a font folder KiCad reads, for a container for example
+a folder mounted under `/usr/share/fonts`. Spaces at the end of a line and empty lines at the end
+show nothing, so we do not compare them. The command centers each line of an
 outline font on its ink as nearly as one position for the whole text allows, so the ink of a
 centered block can lie a little off the middle (0.0012 mm on our boards).
 

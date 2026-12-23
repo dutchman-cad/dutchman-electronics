@@ -1856,6 +1856,19 @@ class SourceTests(unittest.TestCase):
         low = self.found(original, (2.972399, 7.825), box)
         self.assertEqual(low['result'], 'wrong', low)
 
+    def test_a_font_that_kicad_lacks_places_nothing(self):
+        source = {'content': 'AB', 'frame': None}
+        text = {'label': 'text 0', 'path': '/boards/b/texts/text-0', 'expression': False}
+        cell = check.Cell(1)
+        check.compare_source_text(cell, text, {'text': 'AB', 'face': 'Made Up'}, source, [],
+                                  losses(), {'Made Up'})
+        result = cell.result()
+        self.assertEqual(result['result'], 'right', result)
+        self.assertIn("1 not measured: KiCad has no font 'Made Up'", result['text'])
+        # The spaces at the end of lines and the empty lines at the end show nothing.
+        self.assertEqual(check.shown_lines('A \r\nB \n\n'), check.shown_lines('A\nB'))
+        self.assertNotEqual(check.shown_lines(' A'), check.shown_lines('A'))
+
     def test_models(self):
         embedded = {'source': {'Embedded': {'id': 'a'}}}
         linked = {'source': {'External': {'file': 'x.step', 'checksum': None}}}

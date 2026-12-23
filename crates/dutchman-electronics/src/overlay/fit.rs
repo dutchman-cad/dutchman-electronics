@@ -30,6 +30,11 @@ const KICAD_TRUETYPE_PITCH: f64 = 1.68;
 const BOTTOM_BASELINE: f64 = 0.17;
 const TOP_BASELINE: f64 = -1.0;
 const CENTER_BASELINE: f64 = -0.415;
+/// KiCad draws the letters of a TrueType font hinted at this many steps of its em
+/// ([`FrameLine::drawn`]).
+const KICAD_STEPS_PER_EM: f64 = 358.0;
+/// How far the letters of a line may lie from their place before we say so, in mm.
+const LINE_TOLERANCE: f64 = 0.003;
 
 const BROKEN: &str = "The lines are broken where the source's text frame breaks them. The frame \
     is not kept, so an edited text does not wrap again";
@@ -39,6 +44,11 @@ const MOST_LOCAL_FONTS: usize = 16;
 const MOST_LOCAL_FONT_BYTES: usize = 64 << 20;
 /// The most characters of a font name that a note repeats.
 const MOST_NAME: usize = 40;
+
+const TRIMMED: &str = "Spaces and empty lines at the end of this text's lines are omitted, so \
+    that KiCad puts the letters where the source has them";
+const UNEVEN: &str = "KiCad lines up the lines of this text by their spacing and the source by \
+    their letters, so a line can lie a little to the side. Compare it with the original board";
 
 const SPACED: &str = "KiCad spaces the lines of its stroke font by its own rule, so they can lie \
     a little higher or lower than in the source";
@@ -179,54 +189,88 @@ fn stroke_shift(text: &Text, width: f64, lines: &[String], extension: f64) -> Op
     Some((dx, altium - kicad_rise(&kicad, width, lines.len(), pitch)))
 }
 
+/// The lines up to the last one with letters. KiCad gives an empty line at the end no room.
+fn lettered(lines: &[FrameLine]) -> Option<&[FrameLine]> {
+    let last = lines.iter().rposition(|l| l.high > l.low)?;
+    lines.get(..=last)
+}
+
+/// How far each line with letters asks us to move a text toward its end, so that its letters
+/// lie where the source has them: the least and the most.
+fn across_range(anchor: HorizontalAnchor, lines: &[FrameLine]) -> Option<(f64, f64)> {
+    let (low, high) = lines
+        .iter()
+        .filter(|l| l.high > l.low)
+        .map(|l| match anchor {
+            HorizontalAnchor::Left => -l.left,
+            // KiCad centers each line on its advance, Altium on its ink.
+            HorizontalAnchor::Center => (l.right - l.left) / 2.0,
+            HorizontalAnchor::Right => l.right,
+        })
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| {
+            (a.min(d), b.max(d))
+        });
+    (low <= high).then_some((low, high))
+}
+
+/// How far the worst line of a text stays from its place after the move.
+fn across_error(anchor: HorizontalAnchor, lines: &[FrameLine]) -> f64 {
+    across_range(anchor, lines).map_or(0.0, |(low, high)| match anchor {
+        HorizontalAnchor::Center => (high - low) / 2.0,
+        HorizontalAnchor::Left | HorizontalAnchor::Right => high - low,
+    })
+}
+
 /// The same for a TrueType text in a frame, which KiCad writes at `size`.
 fn truetype_shift(text: &Text, size: f64, lines: &[FrameLine], pitch: f64) -> Option<(f64, f64)> {
+    let lines = lettered(lines)?;
     let below = lines.len().saturating_sub(1) as f64 * pitch;
     let (first, last) = (lines.first()?, lines.last()?);
+    // The lowest and highest points of a line as KiCad draws them.
+    let step = size * KICAD_EM_PER_SIZE / KICAD_STEPS_PER_EM;
+    let low = |l: &FrameLine| l.drawn.map_or(l.low, |(bottom, _)| bottom * step);
+    let high = |l: &FrameLine| l.drawn.map_or(l.high, |(_, top)| top * step);
     // In a frame each line's ink stands on its own position, one pitch above the next.
     let top = lines
         .iter()
         .enumerate()
-        .map(|(row, l)| l.high - l.low - row as f64 * pitch)
-        .fold(first.high - first.low, f64::max);
+        .map(|(row, l)| high(l) - low(l) - row as f64 * pitch)
+        .fold(high(first) - low(first), f64::max);
     let bottom = -below;
     // Altium stands each line's ink on its own position, KiCad spaces the baselines evenly, and a
     // letter that reaches below its baseline moves that line's baseline up in Altium. So we match
     // the baseline of the line that the anchor holds: the first line's at the top, the last line's
     // at the bottom, and the middle of the two in the center.
     let (altium, kicad) = match text.anchor.vertical {
-        VerticalAnchor::Top => (-top - first.low, TOP_BASELINE * size),
+        VerticalAnchor::Top => (-top - low(first), TOP_BASELINE * size),
         VerticalAnchor::Center => {
             // The position of the first line's ink bottom, from the anchor.
             let rise = -(bottom + top) / 2.0;
-            let middle = rise - (below + first.low + last.low) / 2.0;
+            let middle = rise - (below + low(first) + low(last)) / 2.0;
             (middle, CENTER_BASELINE * size)
         }
-        VerticalAnchor::Bottom => (-last.low, BOTTOM_BASELINE * size),
+        VerticalAnchor::Bottom => (-low(last), BOTTOM_BASELINE * size),
         VerticalAnchor::Baseline => return None,
     };
-    let edge = |f: fn(&FrameLine) -> f64| lines.iter().map(f).fold(f64::INFINITY, f64::min);
-    let dx = match text.anchor.horizontal {
-        HorizontalAnchor::Left => -edge(|l| l.left),
-        // KiCad centers each line on its advance, Altium on its ink: take the shift in the middle
-        // of the ones the lines need. A line without ink needs none.
-        HorizontalAnchor::Center => {
-            let (low, high) = lines
-                .iter()
-                .filter(|l| l.high > l.low)
-                .map(|l| (l.right - l.left) / 2.0)
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| {
-                    (a.min(d), b.max(d))
-                });
-            if low <= high {
-                (low + high) / 2.0
-            } else {
-                0.0
-            }
+    // KiCad puts every line at one place, so take the edge of the block, or in the center the
+    // middle of what the lines need.
+    let dx = across_range(text.anchor.horizontal, lines).map_or(0.0, |(low, high)| {
+        match text.anchor.horizontal {
+            HorizontalAnchor::Left => high,
+            HorizontalAnchor::Center => (low + high) / 2.0,
+            HorizontalAnchor::Right => low,
         }
-        HorizontalAnchor::Right => edge(|l| l.right),
-    };
+    });
     Some((dx, altium - kicad))
+}
+
+/// The text without the spaces at the end of its lines and the empty lines at its end, when
+/// that changes it and leaves a letter. KiCad counts the spaces in a line's width.
+fn trimmed(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.split('\n').map(str::trim_end).collect();
+    let joined = lines.join("\n");
+    let joined = joined.trim_end();
+    (!joined.is_empty() && joined != text).then(|| joined.to_string())
 }
 
 /// Writes the lines of each framed text into the document and, for a KiCad board made from an
@@ -259,7 +303,7 @@ pub(crate) fn fit_texts(
             let framed = text.wrap_width.is_some();
             // The name of the font, when only this computer has its file.
             let mut installed = None;
-            let rows = framed
+            let mut rows = framed
                 .then(|| {
                     let face = match &text.font {
                         TextFont::TrueType { name, .. }
@@ -319,9 +363,30 @@ pub(crate) fn fit_texts(
                 }
                 TextFont::TrueType { .. } => {
                     let size = out.kicad_size();
+                    // The box of a knockout text holds its spaces, so we leave that text alone.
+                    let cut = (!text.knockout).then(|| trimmed(&out.text)).flatten();
+                    if let Some(cut) = cut {
+                        out.text = cut;
+                        notes.push(
+                            Note::new("target.intent_flattened", Stage::Encode, TRIMMED)
+                                .with_path(format!("{path}/text")),
+                        );
+                        if let Some((lines, _)) = rows.as_mut().and_then(|r| r.truetype.as_mut()) {
+                            for line in lines {
+                                line.right -= line.trailing;
+                            }
+                        }
+                    }
                     rows.as_ref()
                         .and_then(|r| r.truetype.as_ref())
                         .and_then(|(lines, pitch)| {
+                            let lines = lettered(lines)?;
+                            if across_error(text.anchor.horizontal, lines) > LINE_TOLERANCE {
+                                notes.push(
+                                    Note::new("target.intent_flattened", Stage::Encode, UNEVEN)
+                                        .with_path(format!("{path}/position")),
+                                );
+                            }
                             if lines.len() > 1 {
                                 // The writer states this spacing as a multiple of KiCad's own.
                                 let ratio = pitch / (KICAD_TRUETYPE_PITCH * size);
@@ -381,6 +446,89 @@ pub(crate) fn fit_texts(
 mod tests {
     use super::*;
     use board_model::TextAnchor;
+
+    fn line(left: f64, right: f64, trailing: f64, low: f64, high: f64) -> FrameLine {
+        FrameLine {
+            text: String::new(),
+            left,
+            right,
+            trailing,
+            low,
+            high,
+            drawn: None,
+        }
+    }
+
+    fn outline_text(horizontal: HorizontalAnchor) -> Text {
+        Text {
+            layer: 0,
+            at: Point { x: 10.0, y: 10.0 },
+            content: "A\n".into(),
+            height: 2.0,
+            width: None,
+            rotation_deg: 0.0,
+            mirrored: false,
+            anchor: TextAnchor {
+                horizontal,
+                vertical: VerticalAnchor::Bottom,
+            },
+            line_pitch: None,
+            wrap_width: Some(10.0),
+            font: TextFont::TrueType {
+                name: "Made Up".into(),
+                bold: false,
+                italic: false,
+            },
+            knockout_shape: None,
+            knockout_frame: None,
+            knockout: false,
+            knockout_margin: None,
+            component: None,
+        }
+    }
+
+    /// An empty line at the end has no letters, so it moves nothing: the letters of the line
+    /// above start at the position and stand on it.
+    #[test]
+    fn an_empty_last_line_does_not_move_an_outline_text() {
+        let lines = [line(0.1, 0.2, 0.0, 0.0, 1.4), line(0.0, 0.0, 0.0, 0.0, 0.0)];
+        let (x, y) =
+            truetype_shift(&outline_text(HorizontalAnchor::Left), 1.0, &lines, 2.0).unwrap();
+        assert!((x + 0.1).abs() < 1e-9, "{x}");
+        assert!((y + BOTTOM_BASELINE).abs() < 1e-9, "{y}");
+        assert!(across_error(HorizontalAnchor::Left, &lines) < 1e-9);
+    }
+
+    /// A letter that the font puts 0.01 mm below its baseline and KiCad draws 5 steps below it
+    /// moves the text up by those 5 steps.
+    #[test]
+    fn an_outline_text_stands_where_kicad_draws_its_letters() {
+        let step = KICAD_EM_PER_SIZE / KICAD_STEPS_PER_EM;
+        let mut lines = [line(0.0, 0.0, 0.0, -0.01, 1.4)];
+        lines[0].drawn = Some((-5.0, 358.0));
+        let (_, y) =
+            truetype_shift(&outline_text(HorizontalAnchor::Left), 1.0, &lines, 2.0).unwrap();
+        assert!((y - (5.0 * step - BOTTOM_BASELINE)).abs() < 1e-9, "{y}");
+    }
+
+    /// Spaces at the end of lines and empty lines at the end go; spaces in front stay.
+    #[test]
+    fn the_ends_of_lines_lose_their_spaces() {
+        assert_eq!(trimmed(" AB \nC \n").as_deref(), Some(" AB\nC"));
+        assert_eq!(trimmed("AB\n\nC"), None);
+        assert_eq!(trimmed("  "), None);
+    }
+
+    /// Two centered lines whose letters lie 0.1 and 0.3 mm from the middle of their advances
+    /// move by 0.2 mm, and each stays 0.1 mm from its place.
+    #[test]
+    fn centered_lines_that_differ_stay_off_by_half_their_difference() {
+        let lines = [line(0.0, 0.2, 0.0, 0.0, 1.4), line(0.0, 0.6, 0.0, 0.0, 1.4)];
+        let (x, _) =
+            truetype_shift(&outline_text(HorizontalAnchor::Center), 1.0, &lines, 2.0).unwrap();
+        assert!((x - 0.2).abs() < 1e-9, "{x}");
+        assert!((across_error(HorizontalAnchor::Center, &lines) - 0.1).abs() < 1e-9);
+    }
 
     /// "CM" and "CT" centered in a frame, 1 mm high, in the Default stroke font. In KiCad 10.0.9
     /// with a 0.125 pen the ink of a centered "CM" spans -0.943452 to 0.895833 from its
