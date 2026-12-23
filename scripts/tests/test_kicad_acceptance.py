@@ -579,6 +579,12 @@ class CompareTests(unittest.TestCase):
         # A refill that adds copper is wrong, and no probe is asked.
         def unasked():
             self.fail('the probe was asked')
+        # The source's own board, filled again, explains a saved fill that is out of date.
+        old = check.compare_refill(filled(10), filled(11), None, lambda: filled(11)).result()
+        self.assertEqual(old['wrong'], [])
+        self.assertIn('out of date', old['noted'][0])
+        other = check.compare_refill(filled(10), filled(11), None, lambda: filled(12)).result()
+        self.assertEqual(len(other['wrong']), 1)
         added = check.compare_refill(filled(10), filled(11), unasked).result()
         self.assertEqual(added['result'], 'wrong')
         # Nothing differs, so nothing is asked.
@@ -1898,6 +1904,13 @@ class ConnectionTests(unittest.TestCase):
 
         self.assertEqual(check.compare_connections({'a': 1}, counted(a=1), counted(a=1))
                          .result()['text'], 'right')
+        # Open after a refill as in the source's own board, filled again.
+        both = check.compare_connections({}, counted(), counted(a=1),
+                                         original=lambda: counted(a=1)).result()
+        self.assertEqual(both['wrong'], [])
+        self.assertIn('as many in the source board', both['noted'][0])
+        ours = check.compare_connections({}, counted(), counted(a=1), original=counted).result()
+        self.assertEqual(len(ours['wrong']), 1)
         self.assertEqual(check.compare_connections({'a': 1}, counted(a=3), counted(a=3))
                          .result()['text'], 'wrong: net a: 3 open in KiCad, 1 in the source')
         self.assertEqual(check.compare_connections({'a': 1}, counted(), counted())

@@ -3462,17 +3462,20 @@ def fills_by_net(board):
     return groups
 
 
-def compare_refill(written, refilled, probe=None):
+def compare_refill(written, refilled, probe=None, original=None):
     """The copper of each net on each layer as we saved it, and as KiCad fills it again.
 
     A difference is a note, not a fault, for one reason only: KiCad leaves out copper narrower
     than a zone's minimum width, and cuts round clearances as chords. `probe` gives the board
     filled again with both set to `PROBE`, and is asked only when something differs. The
     difference then needs a fill that adds no copper, and a probe that has the saved area.
-    Connections are a column of their own, which this does not change."""
+    Connections are a column of their own, which this does not change.
+
+    `original` gives the source's own board filled again, or None without one. Where KiCad fills
+    it as it fills ours, the difference is that the source's saved fill is out of date."""
     saved, filled = fills_by_net(written), fills_by_net(refilled)
     cell = Cell(len(saved))
-    probed = None
+    probed, source_fills = None, None
     for (layer, net), outlines in sorted(saved.items()):
         again = filled.get((layer, net), [])
         label = f'{net or "no net"} on {layer}'
@@ -3485,6 +3488,16 @@ def compare_refill(written, refilled, probe=None):
             continue
         text = (f'{label}: {new_area:.3f} mm2 in {new_pieces} piece(s), saved '
                 f'{area:.3f} mm2 in {pieces}')
+        if original is not None and source_fills is None:
+            board = original()
+            source_fills = {} if board is None else fills_by_net(board)
+        theirs = (source_fills or {}).get((layer, net))
+        if theirs and sum(len(o.chords) for o in theirs) <= MOST_FILL_EDGES:
+            their_area, their_pieces = union_of(theirs)
+            if abs(new_area - their_area) <= allowed and new_pieces == their_pieces:
+                cell.noted.append(f'{text}; KiCad fills the source board the same way, so its '
+                                  'saved fill is out of date')
+                continue
         # A fill that adds copper has another cause, and needs no probe to say so.
         if probe is None or new_area > area + allowed:
             cell.wrong.append(text)
@@ -3868,11 +3881,11 @@ def parse_count(text):
     raise ParseError('KiCad printed no count of its connections')
 
 
-def compare_connections(wanted, written, refilled, lone=None, notes=()):
+def compare_connections(wanted, written, refilled, lone=None, notes=(), original=None):
     """The open connections of each net: in the source, in the board as written, and after KiCad
     filled its zones again. No loss note explains a difference. `lone` counts, by net, the open
     connections to filled shapes that touch no pad, via, or track: a note of the writer must say
-    each one."""
+    each one. `original` gives KiCad's count of the source's own board filled again, or None."""
     cell = Cell(len(wanted))
     for counted, when in ((written, ''), (refilled, ' after a refill')):
         total = sum(counted['nets'].values())
@@ -3885,8 +3898,12 @@ def compare_connections(wanted, written, refilled, lone=None, notes=()):
         if got != want:
             cell.wrong.append(f'net {name}: {got} open in KiCad, {want} in the source')
         if after != want and after != got:
-            cell.wrong.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
-                              'source')
+            text = f'net {name}: {after} open in KiCad after a refill, {want} in the source'
+            theirs = original() if original is not None else None
+            if theirs is not None and theirs['nets'].get(name, 0) == after:
+                cell.noted.append(f'{text}, and as many in the source board after a refill')
+            else:
+                cell.wrong.append(text)
     lone, said = lone or {}, lone_notes(notes)
     if said is None:
         cell.noted.append('the writer cannot tell which copper touches no pad, via, or track')
@@ -4683,6 +4700,30 @@ def check_board(kicad, name, source, work):
 
     kept = parse_board(saved.read_text(encoding='utf-8'))
 
+    refilled_originals = []
+
+    def original_refilled():
+        """KiCad's copy of the source's own board with its zones filled again, or None where
+        `NAME.original.kicad_pcb` is not there."""
+        if refilled_originals:
+            return refilled_originals[0]
+        beside = source / f'{name}.original.kicad_pcb'
+        if not beside.exists():
+            return None
+        folder = work / 'original'
+        folder.mkdir()
+        board_file = folder / pcb.name
+        shutil.copyfile(beside, board_file)
+        for ending in ('.kicad_pro', '.kicad_dru'):
+            settings = source / f'{name}.original{ending}'
+            if settings.exists():
+                shutil.copyfile(settings, folder / f'{name}{ending}')
+        output = folder / 'drc.json'
+        kicad.make(output, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
+                   '--save-board', '-o', str(output), str(board_file))
+        refilled_originals.append(board_file)
+        return board_file
+
     def apart():
         """The paths of the pads that the file holds as two."""
         return {pad['path'] for pad, *_ in split_pads(neutral_pads(board_id, board),
@@ -4789,7 +4830,11 @@ def check_board(kicad, name, source, work):
         return parse_board(finer.read_text(encoding='utf-8'))
 
     def refill():
-        return compare_refill(written, kept, refill_finer)
+        def original():
+            found = original_refilled()
+            return None if found is None else parse_board(found.read_text(encoding='utf-8'))
+
+        return compare_refill(written, kept, refill_finer, original)
 
     def texts():
         wanted = neutral_texts(board_id, board, user_layers(kept, board))
@@ -4807,8 +4852,12 @@ def check_board(kicad, name, source, work):
     def connections():
         fills = zone_fills(written)
         wanted = source_connections(board_id, board, fills, apart=apart())
+        def original():
+            found = original_refilled()
+            return None if found is None else kicad.count(found)
+
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
-                                   source_lone(board_id, board, fills), notes['kicad'])
+                                   source_lone(board_id, board, fills), notes['kicad'], original)
 
     def shorts():
         output = as_saved.parent / 'drc.json'
@@ -4880,7 +4929,9 @@ def main():
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     names = sorted(path.name.removesuffix('.kicad_pcb')
-                   for path in args.converted.glob('*.kicad_pcb'))
+                   for path in args.converted.glob('*.kicad_pcb')
+                   # A source board beside its conversion: see `original_refilled`.
+                   if not path.name.endswith('.original.kicad_pcb'))
     if not names:
         print(f'no boards in {args.converted}', file=sys.stderr)
         return 2

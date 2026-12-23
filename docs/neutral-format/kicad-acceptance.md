@@ -38,6 +38,11 @@ lines of each framed text; `NAME.neutral.json`, the neutral document as the KiCa
 That the command's printed report has every note of the document and of the writer is tested in
 `crates/dutchman-electronics/tests/convert_report.rs` and `src/convert.rs`, not in this table.
 
+A source that is a KiCad board can also give the board itself, as `NAME.original.kicad_pcb` with its
+project as `NAME.original.kicad_pro`. A saved fill can be out of date, so where ours changes at a
+refill, KiCad fills the source board too. A net's copper or open connections that come out the same
+there are `noted`, not `wrong`.
+
 ## What each column compares
 
 | Column | What KiCad prints | Compared with the neutral document |
