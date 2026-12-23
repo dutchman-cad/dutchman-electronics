@@ -125,7 +125,11 @@ impl<'a> Fills<'a> {
             let Some(fill) = &zone.fill else {
                 continue;
             };
-            if fill.validity != FillValidity::Current || copper_areas::written_as_shapes(zone) {
+            // A zone with KiCad's own settings keeps a fill away by those, and the pads keep theirs.
+            if fill.validity != FillValidity::Current
+                || copper_areas::written_as_shapes(zone)
+                || copper_areas::has_kicad_settings(zone)
+            {
                 continue;
             }
             for layer in &zone.layers {

@@ -243,7 +243,7 @@ fn a_net_is_named_when_its_name_or_data_is_lost() {
 
 #[test]
 fn footprints_pads_and_parts_are_named_field_by_field() {
-    let (_, notes) = changed(|board| {
+    let (text, notes) = changed(|board| {
         board["footprints"]["unused"] = json!({"pads":{}});
         board["footprints"]["f"]["anchors"] = json!([{"name":"a","position":{"x":0,"y":0}}]);
         board["footprints"]["f"]["pads"]["p"] = json!({"number":"1","function":"A",
@@ -265,13 +265,20 @@ fn footprints_pads_and_parts_are_named_field_by_field() {
         "components/c/placement/mirror",
         "footprints/f/anchors",
         "footprints/f/pads/p/function",
-        "footprints/f/pads/p/padstack/clearance",
-        "footprints/f/pads/p/padstack/thermal",
         "footprints/unused",
     ] {
         let path = format!("/boards/b/{path}");
         assert!(paths.contains(&path.as_str()), "{path}: {notes:?}");
     }
+    // The pad's clearance and connection are written, so no note says they are lost.
+    for kept in ["clearance", "thermal"] {
+        let path = format!("/boards/b/footprints/f/pads/p/padstack/{kept}");
+        assert!(!paths.contains(&path.as_str()), "{path}: {notes:?}");
+    }
+    assert!(
+        text.contains(" (clearance 0.15) (zone_connect 1)"),
+        "{text}"
+    );
     // No note stands for a collection as a whole.
     for path in ["/boards/b/components", "/boards/b/footprints"] {
         assert!(!paths.contains(&path), "{path}");

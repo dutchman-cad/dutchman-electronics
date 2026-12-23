@@ -472,16 +472,26 @@ fn footprints(
         )?;
         for (pad_id, pad) in &footprint.pads {
             let field = format!("{field}/pads/{pad_id}");
+            let mut said = pad.clone();
+            // `zone_connect` 3 is written from this attribute.
+            if said
+                .attributes
+                .get("kicad.zone_connect")
+                .is_some_and(|v| v == "3")
+            {
+                said.attributes.remove("kicad.zone_connect");
+            }
             rest(
-                serde_json::to_value(pad),
+                serde_json::to_value(&said),
                 &["number", "position", "rotation", "padstack", "drills"],
                 &field,
                 "pad",
                 notes,
             )?;
+            // What a pad's clearance and connection cannot say is noted where the pad is written.
             rest(
                 serde_json::to_value(&pad.padstack),
-                &["layers", "margins", "tenting"],
+                &["layers", "margins", "tenting", "clearance", "thermal"],
                 &format!("{field}/padstack"),
                 "pad",
                 notes,

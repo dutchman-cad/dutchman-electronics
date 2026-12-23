@@ -43,10 +43,11 @@ impl<'a> Zones<'a> {
         let mut fitting = Vec::new();
         for (k, pour) in board.pours.iter().enumerate() {
             let mut items = BTreeSet::new();
+            // A pour with settings of its own may have been saved without a fill.
             let fits = !pour.outline.segments.is_empty()
                 && !pour.layers.is_empty()
                 && pour.layers.iter().all(|&l| l < board.layers.len())
-                && !pour.copper.is_empty()
+                && (!pour.copper.is_empty() || board.zone_settings.pours.contains_key(&k))
                 && pour.copper.iter().all(|&i| {
                     let region = matches!(board.copper.get(i),
                         Some(b::CopperItem::Region { layer, net, .. })
@@ -63,18 +64,26 @@ impl<'a> Zones<'a> {
                 doc.notes.push(note.with_path(format!("/pours/{k}")));
             }
         }
-        // The order of the others is worked out from their copper.
-        let unordered: Vec<usize> = fitting
-            .into_iter()
+        // A stated priority needs no order worked out from the copper.
+        let unstated: Vec<usize> = fitting
+            .iter()
+            .copied()
             .filter(|&k| board.pours.get(k).is_some_and(|p| p.priority.is_none()))
             .collect();
-        let order = pour_order::order(board, &unordered, work)?;
+        let order = pour_order::order(board, &unstated, work)?;
         order_notes(&order, doc);
+        // A zone saved without a fill has no copper to bring it in.
+        let found = fitting
+            .iter()
+            .filter_map(|&k| Some((k, board.pours.get(k)?)))
+            .filter(|(_, pour)| pour.copper.is_empty())
+            .map(|(k, pour)| (k, (net_of(board, pour), BTreeMap::new())))
+            .collect();
         Ok(Zones {
             board,
             of,
             priority: order.ranks,
-            found: BTreeMap::new(),
+            found,
         })
     }
 
@@ -106,28 +115,59 @@ impl<'a> Zones<'a> {
             let Some(pour) = self.board.pours.get(k) else {
                 continue;
             };
-            let fill_style = match pour.fill {
-                b::PourFill::Solid => n::FillStyle::Solid,
+            let settings = self.board.zone_settings.pours.get(&k);
+            let hatch = settings.and_then(|s| s.hatch);
+            let fill_style = match (pour.fill, hatch) {
+                (b::PourFill::Solid, None) => n::FillStyle::Solid,
+                (b::PourFill::Solid, Some(_)) => n::FillStyle::Hatched,
             };
-            out.zones.insert(
-                zone_id(k),
-                n::Zone {
+            if let (n::NetRef::Net { id }, Some(name)) = (&net, &pour.net) {
+                out.nets.entry(id.clone()).or_insert_with(|| n::Net {
                     name: None,
                     attributes: Default::default(),
                     source_ref: None,
                     locked: None,
+                    net_name: name.clone(),
+                    aliases: Default::default(),
+                    pins: Default::default(),
+                    ties: Default::default(),
+                    classes: Default::default(),
+                });
+            }
+            let mut attributes = BTreeMap::new();
+            if let Some(settings) = settings {
+                attributes.extend(settings.own.clone());
+                attributes.insert(KICAD_ZONE.to_string(), "yes".to_string());
+            }
+            let mut pad_connection = pour.thermal.map(thermal);
+            if let (Some(out), Some(s)) = (pad_connection.as_mut(), settings) {
+                out.gap = s.thermal_gap;
+                out.spoke_width = s.spoke_width;
+            }
+            let holes = settings.map_or(&[][..], |s| &s.holes[..]);
+            out.zones.insert(
+                zone_id(k),
+                n::Zone {
+                    name: settings.and_then(|s| s.name.clone()),
+                    attributes,
+                    source_ref: None,
+                    locked: settings.filter(|s| s.locked).map(|s| s.locked),
                     net,
                     layers: pour.layers.iter().map(|l| format!("layer-{l}")).collect(),
-                    boundary: vec![region(&pour.outline, &[])],
+                    boundary: vec![region(&pour.outline, holes)],
                     priority: pour.priority.or_else(|| self.priority.get(&k).copied()),
                     tie: None,
                     clearance: pour.clearance,
                     min_width: pour.min_width,
-                    thermal: pour.thermal.map(thermal),
+                    thermal: pad_connection,
                     island_removal: pour.islands.map(island_removal),
-                    hatch: None,
+                    hatch: hatch.map(|[width, gap, angle]| n::Hatch {
+                        pitch: width + gap,
+                        angle,
+                        width,
+                    }),
                     fill_style: Some(fill_style),
-                    fill: Some(n::FilledResult {
+                    fill: (!pour.copper.is_empty()).then(|| n::FilledResult {
                         validity: n::FillValidity::Current,
                         engine: None,
                         engine_version: None,
@@ -185,6 +225,71 @@ fn order_notes(order: &pour_order::Order, doc: &mut n::Document) {
     }
 }
 
+/// Marks a zone that came with all the settings of a KiCad zone.
+const KICAD_ZONE: &str = "kicad.zone";
+
+/// The net of a pour that has no copper to say it.
+fn net_of(board: &b::Board, pour: &b::Pour) -> n::NetRef {
+    match &pour.net {
+        Some(name) => n::NetRef::Net {
+            id: format!("net-{name}"),
+        },
+        None if board.nets_stated => n::NetRef::Unconnected,
+        None => n::NetRef::Unknown,
+    }
+}
+
+/// Writes what a pad says about the pours around it into its padstack.
+pub(crate) fn pad_zone(board: &b::Board, pad: usize, stack: &mut n::Padstack) {
+    let Some(zone) = board.zone_settings.pads.get(&pad) else {
+        return;
+    };
+    stack.clearance = zone.clearance;
+    let mode = match zone.connection {
+        Some(b::PadConnection::Isolated) => n::ThermalMode::None,
+        Some(b::PadConnection::Relief) => n::ThermalMode::Relief,
+        Some(b::PadConnection::Solid) => n::ThermalMode::Solid,
+        // The attribute of `pad_attributes` holds the choice by the pad's hole.
+        Some(b::PadConnection::ReliefThroughHoles) | None => n::ThermalMode::Inherit,
+    };
+    let unsaid = zone.connection.is_none()
+        && zone.thermal_gap.is_none()
+        && zone.spoke_width.is_none()
+        && zone.spoke_angle.is_none();
+    if unsaid {
+        return;
+    }
+    let thermal = n::Thermal {
+        mode,
+        spoke_count: None,
+        spoke_angle: zone.spoke_angle,
+        spoke_width: zone.spoke_width,
+        gap: zone.thermal_gap,
+    };
+    // A connection is a matter of copper layers, not of the pad's mask openings.
+    for (i, layer) in board.layers.iter().enumerate() {
+        let id = format!("layer-{i}");
+        let copper = matches!(layer.kind, b::LayerKind::Copper | b::LayerKind::Plane);
+        if copper && stack.layers.contains_key(&id) {
+            stack.thermal.insert(id, thermal.clone());
+        }
+    }
+}
+
+/// The attributes of a pad that its padstack has no field for.
+pub(crate) fn pad_attributes(board: &b::Board, pad: usize) -> BTreeMap<String, String> {
+    let connection = board
+        .zone_settings
+        .pads
+        .get(&pad)
+        .and_then(|z| z.connection);
+    if connection == Some(b::PadConnection::ReliefThroughHoles) {
+        BTreeMap::from([("kicad.zone_connect".to_string(), "3".to_string())])
+    } else {
+        BTreeMap::new()
+    }
+}
+
 fn zone_id(pour: usize) -> n::Id {
     format!("pour-{pour}")
 }
@@ -216,6 +321,11 @@ fn thermal(thermal: b::PourThermal) -> n::Thermal {
             out.gap = Some(gap);
             out.spoke_width = Some(spoke_width);
             out.spoke_count = Some(spoke_count);
+        }
+        b::PourThermal::Spokes { gap, spoke_width } => {
+            out.mode = n::ThermalMode::Relief;
+            out.gap = Some(gap);
+            out.spoke_width = Some(spoke_width);
         }
         b::PourThermal::Solid => out.mode = n::ThermalMode::Solid,
         b::PourThermal::Isolated => {}

@@ -434,6 +434,15 @@
     "notes": [],
     "shorts": []
   },
+  "k10-zone-settings.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "A": 2,
+      "GND": 4
+    },
+    "notes": [],
+    "shorts": []
+  },
   "k10-zone-thermal.kicad_pcb": {
     "complete": true,
     "isolated": {},

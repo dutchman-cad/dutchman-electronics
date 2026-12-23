@@ -484,19 +484,19 @@ fn zones_keep_their_recorded_areas() {
 }
 
 #[test]
-fn a_zone_leaves_as_filled_copper_with_its_net() {
+fn a_zone_leaves_as_a_zone_with_its_fill_and_net() {
     let source = kicad_named("k10-one-zone", Target::Kicad).source;
     let document = board_neutral::convert(&source, &[]).unwrap();
     let written =
         dutchman_board_format_kicad::encode(&document, &Default::default(), false).unwrap();
     let tree = kicad_pcb::sexpr::parse(std::str::from_utf8(&written.bytes).unwrap()).unwrap();
-    // The source states final copper, not pour settings.
-    assert_eq!(tree.children("zone").count(), 0);
-    let shapes: Vec<_> = tree
-        .children("gr_poly")
+    // The source states the zone, so the fill is not written a second time as a shape.
+    let zones: Vec<_> = tree
+        .children("zone")
         .map(|s| ["layer", "net"].map(|key| s.child(key).and_then(|c| c.str_at(0))))
         .collect();
-    assert_eq!(shapes, [[Some("F.Cu"), Some("GND")]]);
+    assert_eq!(zones, [[Some("F.Cu"), Some("GND")]]);
+    assert_eq!(tree.children("gr_poly").count(), 0);
 
     for target in BOTH {
         let back = kicad_named("k10-one-zone", target).back;

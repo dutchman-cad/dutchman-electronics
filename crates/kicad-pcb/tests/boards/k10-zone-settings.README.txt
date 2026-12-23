@@ -1,0 +1,32 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Made with KiCad 10.0.9 by fixtures/kicad/build_k10_zone_settings.py, which fills every zone but
+"unfilled". Coordinates are millimeters from the board's top left corner at page (100, 100), with
+Y down as KiCad shows it. The board is 60 x 40 mm with 2 copper layers and nets GND and A.
+
+Every zone has a minimum width of 0.2 and a clearance of 0.3, except as said.
+
+- "plane": GND, F.Cu, (5, 5) to (25, 35). Priority 3, locked, pads joined solid, thermal gap 0.4
+  and spoke width 0.35, islands under 5 mm2 removed, corners filleted with radius 1.
+- "open": A, B.Cu, the same rectangle. No connection to pads, islands kept, corners chamfered by
+  0.5, gap and spoke width 0.5.
+- "thru": A, F.Cu, (30, 5) to (55, 15). Relief on pads with a hole only.
+- "holed": GND, F.Cu, (30, 20) to (55, 35), with the hole (40, 25) to (45, 30). Thermal relief,
+  gap and spoke width 0.5.
+- "unfilled": GND, B.Cu, (30, 5) to (55, 15). Never filled: `fill` has no `yes`.
+- "both": GND, F.Cu and B.Cu, (45, 36) to (55, 39). Thermal relief.
+- A teardrop area of type padvia (KiCad saves it without a name): GND, F.Cu, (26, 36) to
+  (29, 39). Priority 30000, pads joined solid.
+
+U1 at (10, 10) has six plated holes of 0.8 mm with round pads of 1.6 mm, all GND:
+
+- pads 1 to 4 at x = 10, 13, 16, 19 and y = 10: `zone_connect` 1, 2, 0, and 3, which KiCad's
+  program calls thermal, solid, none, and thermal on through holes only;
+- pad 5 at (10, 14): clearance 0.6, spoke width 0.45, spoke angle 30, gap 0.3;
+- pad 6 at (13, 14): nothing of its own.
+
+U2 at (10, 20) has `clearance` 0.4 and `zone_connect` 1 for its pads. Its pad 1 at (10, 20) states
+nothing; pad 2 at (13, 20) states clearance 0.5 and `zone_connect` 0.
+
+The `attr` of the teardrop area and the spoke width of pad 5 have no call in KiCad's Python: the
+script writes the two tokens into the saved file, and KiCad loads and saves it once more.

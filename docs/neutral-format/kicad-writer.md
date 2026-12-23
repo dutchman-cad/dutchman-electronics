@@ -314,10 +314,11 @@ curve is omitted with a note.
 
 KiCad saves a fill with holes as one ring, with a zero-width bridge to each hole
 (`k10-zone-cutout`). We write holes that way in copper regions, saved fills, zone
-boundaries, and keepouts. A bridge runs straight left from the leftmost point of the
+boundaries of zones from another source, and keepouts. A bridge runs straight left from the leftmost point of the
 hole to the nearest contour, and it covers no area. None of our boards shows a hole in a zone
-*boundary*, so there the separate hole contour is reported as `target.intent_flattened`,
-and refilling such a zone in KiCad remains to verify.
+*boundary* from another source than KiCad, so there the separate hole contour is reported as
+`target.intent_flattened`, and refilling such a zone in KiCad remains to verify. A KiCad zone
+states each hole as a further `polygon` (`k10-zone-settings`), and we write it that way.
 
 Contours may have circular arcs and circles, with or without holes:
 
@@ -455,6 +456,37 @@ rule check reports such a place.
 A solid pad connection is written as `(connect_pads yes ...)`, as the CC0 board
 `copper-rule-zone-solid-d0` has it.
 
+### Zones of a KiCad board
+
+The reader of KiCad boards keeps each copper zone with everything a refill follows, and `--to
+kicad` writes it as a zone again, with its saved fill. `k10-zone-settings` shows each token.
+
+| Kept | Written form |
+|---|---|
+| Outline and holes | One `polygon` for the outline and one for each hole |
+| Layers, net, name, lock, priority | One zone for each layer; `net`, `name`, `locked`, `priority` |
+| Clearance, minimum width, pad connection | `connect_pads` (no word, `yes`, or `no`) with `clearance`, and `min_thickness` |
+| Thermal gap and spoke width, also of a zone joined solid or not at all | `thermal_gap`, `thermal_bridge_width` |
+| Islands | `island_removal_mode` 0, 1, or 2 with `island_area_min` |
+| Corner smoothing | `smoothing` `fillet` or `chamfer`, and `radius` |
+| Hatched fill at 0 or 45 degrees | `mode hatch` and the `hatch_` tokens (`k10-feature-sweep`) |
+| Teardrop areas | `attr` with `teardrop` of type `padvia` |
+| Never filled | `fill` without `yes`, and no `filled_polygon` |
+| A pad's or its footprint's own settings | `clearance`, `zone_connect` (0, 1, 2, or 3), `thermal_gap`, `thermal_bridge_width`, `thermal_bridge_angle` on the pad |
+
+The pad tokens of this table are written for a pad's clearance and connection from any source.
+A pad that states a different connection on each layer gets none, and a number of spokes is not
+written; both get a note.
+
+A zone stays fixed copper, with a note that says why, when it has any other setting or value: a
+connection that relieves only pads with a hole (`thru_hole_only`), a hatch at another angle, a
+teardrop of another type, polygons that do not lie in the first one, or a token we do not know.
+So do all zones when a layer mapping is given. The other outputs use the saved copper as before.
+
+The net classes and board minimums that a refill also follows come from the
+[project file](#reading-a-kicad-project). Custom rules are not converted; the note says to copy
+them.
+
 A zone priority above 0 is written as `(priority N)`; no token means 0. We gave KiCad 10.0.9,
 run as a program, hand-made boards with saved fills and had it fill the zones again:
 
@@ -485,8 +517,8 @@ such layer names these zones.
 These stay outside the envelope, each with a note:
 
 - A negative zone priority and tie behavior.
-- An inherited pad connection, the spoke count, and the spoke angle. KiCad may then apply its
-  own relief to the zone.
+- An inherited pad connection, the spoke count, and the spoke angle of a zone. KiCad may then
+  apply its own relief to the zone.
 - Zones and keepouts with ellipses, Béziers, or splines, or with too much to join.
   A zone with such a region, or with a region that has no copper left, is left out whole, but
   its current fill stays as plain copper.

@@ -27,6 +27,7 @@ podman run --rm --userns=keep-id -v "$PWD:/work:Z" docker.io/kicad/kicad:10.0 sh
   python3 /work/fixtures/kicad/build_k10_copper_nets.py /work/$out &&
   python3 /work/fixtures/kicad/fill_zones.py /work/$out/k10-footprint-zone.kicad_pcb &&
   python3 /work/fixtures/kicad/build_k10_drill_boards.py /work/$out &&
+  python3 /work/fixtures/kicad/build_k10_zone_settings.py /work/$out &&
   python3 /work/fixtures/kicad/build_k10_text_upright.py /work/$out"
 # One via of each kind; this board was saved by KiCad 10.0.9, so the image is pinned.
 podman run --rm --network none --userns=keep-id -v "$PWD:/work:Z" \

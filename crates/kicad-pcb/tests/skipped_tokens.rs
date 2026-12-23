@@ -16,17 +16,16 @@ fn notes(text: &str) -> Vec<String> {
 }
 
 #[test]
-fn zone_settings_are_counted() {
-    // k10-one-zone has one zone: its connect_pads, min_thickness, hatch, fill, and polygon
-    // (one each) are in the file.
-    let n = notes(include_str!("boards/k10-one-zone.kicad_pcb"));
-    let line = n
-        .iter()
-        .find(|m| m.contains("zone setting(s)"))
-        .unwrap_or_else(|| panic!("{n:?}"));
-    assert!(line.starts_with("5 zone setting(s)"), "{line}");
-    for head in ["connect_pads", "min_thickness", "hatch", "fill", "polygon"] {
-        assert!(line.contains(head), "{line}");
+fn zone_settings_are_read_and_not_counted_as_lost() {
+    // k10-one-zone has one zone, and k10-one-resistor has pads with a thermal bridge angle.
+    for text in [
+        include_str!("boards/k10-one-zone.kicad_pcb"),
+        include_str!("boards/k10-one-resistor.kicad_pcb"),
+    ] {
+        let n = notes(text);
+        for words in ["zone setting(s)", "thermal_bridge_angle field(s)"] {
+            assert!(!n.iter().any(|m| m.contains(words)), "{n:?}");
+        }
     }
 }
 
@@ -37,19 +36,6 @@ fn bill_of_materials_marks_are_counted() {
     assert!(
         n.iter()
             .any(|m| m.starts_with("3 footprint(s) marked out of")),
-        "{n:?}"
-    );
-}
-
-#[test]
-fn thermal_bridge_angles_of_pads_are_counted() {
-    let text = include_str!("boards/k10-one-resistor.kicad_pcb");
-    let n = notes(text);
-    let want = text.matches("(thermal_bridge_angle").count();
-    assert!(want > 0);
-    assert!(
-        n.iter().any(|m| m
-            == &format!("{want} thermal_bridge_angle field(s) (source metadata is not retained)")),
         "{n:?}"
     );
 }
