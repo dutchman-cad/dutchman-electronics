@@ -17,6 +17,10 @@ use crate::{bodies, dropped};
 const LARGEST_OFFSET: f64 = 1e5;
 const LARGEST_SCALE: f64 = 1e6;
 
+/// Whose a body is, in the notes.
+const OF_PART: &str = "of this part";
+const OF_NO_PART: &str = "that belongs to no part";
+
 /// The media type of a STEP file.
 const STEP_TYPE: &str = "model/step";
 
@@ -110,23 +114,30 @@ impl<'a> Models<'a> {
         }
     }
 
+    /// Whether the target takes model files, also those made for bodies without one.
+    pub(crate) fn takes_files(&self) -> bool {
+        self.shapes.is_some()
+    }
+
     /// Gives the part an instance of the STEP file of a body without a model file, or says why
     /// not in a note at the part.
     fn body(
         &mut self,
         model: &b::ModelRef,
         shape: Result<bodies::Shape, bodies::Lost>,
-        out: &mut n::Component,
+        out: &mut Vec<n::ModelInstance>,
         doc: &mut n::Document,
-        path: &str,
-        field: &str,
+        (path, field): (&str, &str),
+        free: bool,
     ) {
+        let whose = if free { OF_NO_PART } else { OF_PART };
         let Some(mut shapes) = self.shapes.take() else {
-            dropped(doc, path, bodies::note(model, None));
+            dropped(doc, path, bodies::note(model, None, whose));
             return;
         };
-        let opacity = model.opacity.or(model.color.and_then(|c| c.opacity));
-        if opacity.is_some_and(|o| o <= 0.0) {
+        let opacity = opacity(model);
+        let see_through = opacity.is_some_and(|o| o <= 0.0);
+        if see_through && !free {
             dropped(
                 doc,
                 &format!("{field}/opacity"),
@@ -146,14 +157,14 @@ impl<'a> Models<'a> {
             match made {
                 Ok((resource, at)) => match transform(model).and_then(|t| moved(t, at)) {
                     Some(transform) => {
-                        if opacity.is_some_and(|o| o < 1.0) {
+                        if !see_through && opacity.is_some_and(|o| o < 1.0) {
                             dropped(
                                 doc,
                                 &format!("{field}/opacity"),
                                 "The opacity of this 3D model is left out.",
                             );
                         }
-                        out.models.push(instance(resource, transform));
+                        out.push(instance(resource, transform, see_through));
                     }
                     None => dropped(
                         doc,
@@ -161,10 +172,104 @@ impl<'a> Models<'a> {
                         "This 3D model has an offset, turn, or scale that is not usable.",
                     ),
                 },
-                Err(lost) => dropped(doc, path, bodies::note(model, Some(&lost))),
+                Err(lost) => dropped(doc, path, bodies::note(model, Some(&lost), whose)),
             }
         }
         self.shapes = Some(shapes);
+    }
+
+    /// Adds an instance to `out` for a model that has a file or gets one, or a note. `path` is
+    /// that of what the model is on, `field` that of the model, and `free` says that it belongs
+    /// to no part.
+    fn one(
+        &mut self,
+        model: &'a b::ModelRef,
+        out: &mut Vec<n::ModelInstance>,
+        doc: &mut n::Document,
+        path: &str,
+        field: &str,
+        free: bool,
+    ) {
+        let id = match &model.source {
+            b::ModelSource::Embedded { id } => id.as_str(),
+            b::ModelSource::External { file, .. } => {
+                dropped(
+                    doc,
+                    field,
+                    format!(
+                        "The 3D model file {file:?} is linked, not stored in the board, and \
+                         is left out."
+                    ),
+                );
+                return;
+            }
+            b::ModelSource::Extruded { .. } | b::ModelSource::Sphere { .. } => {
+                if let Some(shape) = bodies::shape(model) {
+                    self.body(model, shape, out, doc, (path, field), free);
+                }
+                return;
+            }
+        };
+        let Some(transform) = transform(model) else {
+            dropped(
+                doc,
+                field,
+                "This 3D model has an offset, turn, or scale that is not usable.",
+            );
+            return;
+        };
+        let resource = match self.keep(id, doc) {
+            Some(Kept::Resource(resource)) => resource,
+            Some(Kept::TooLarge) => {
+                dropped(
+                    doc,
+                    field,
+                    format!(
+                        "This 3D model is left out: a model file may have at most {} bytes, \
+                         and all of them together at most {} bytes in base64.",
+                        self.largest, self.most
+                    ),
+                );
+                return;
+            }
+            None => {
+                doc.notes.push(
+                    Note::new(
+                        "resource.unresolved",
+                        Stage::Encode,
+                        "We could not read the file of this 3D model, so it is missing from \
+                         the new file. Add it there if you need it.",
+                    )
+                    .with_path(field.to_string()),
+                );
+                return;
+            }
+        };
+        // A body of no part that the source shows fully see-through stays, hidden.
+        let hidden = free && opacity(model).is_some_and(|o| o <= 0.0);
+        if !hidden && model.opacity.is_some_and(|o| o < 1.0) {
+            dropped(
+                doc,
+                &format!("{field}/opacity"),
+                "The opacity of this 3D model is left out.",
+            );
+        }
+        out.push(instance(resource, transform, hidden));
+    }
+
+    /// The instances of the bodies that belong to no part, in the board's frame, for the
+    /// stand-ins that hold them.
+    pub(crate) fn free(
+        &mut self,
+        models: &'a [b::ModelRef],
+        doc: &mut n::Document,
+    ) -> Vec<n::ModelInstance> {
+        let mut out = Vec::new();
+        for (i, model) in models.iter().enumerate() {
+            let field = format!("/free_models/{i}");
+            self.one(model, &mut out, doc, &field, &field, true);
+        }
+        out
     }
 
     /// Gives the part at `path` an instance for each model it has a file for, and a note for
@@ -191,69 +296,7 @@ impl<'a> Models<'a> {
         };
         for (i, model) in shown.iter().enumerate() {
             let field = format!("{path}/models/{i}");
-            let id = match &model.source {
-                b::ModelSource::Embedded { id } => id.as_str(),
-                b::ModelSource::External { file, .. } => {
-                    dropped(
-                        doc,
-                        &field,
-                        format!(
-                            "The 3D model file {file:?} is linked, not stored in the board, and \
-                             is left out."
-                        ),
-                    );
-                    continue;
-                }
-                b::ModelSource::Extruded { .. } | b::ModelSource::Sphere { .. } => {
-                    if let Some(shape) = bodies::shape(model) {
-                        self.body(model, shape, out, doc, path, &field);
-                    }
-                    continue;
-                }
-            };
-            let Some(transform) = transform(model) else {
-                dropped(
-                    doc,
-                    &field,
-                    "This 3D model has an offset, turn, or scale that is not usable.",
-                );
-                continue;
-            };
-            let resource = match self.keep(id, doc) {
-                Some(Kept::Resource(resource)) => resource,
-                Some(Kept::TooLarge) => {
-                    dropped(
-                        doc,
-                        &field,
-                        format!(
-                            "This 3D model is left out: a model file may have at most {} bytes, \
-                             and all of them together at most {} bytes in base64.",
-                            self.largest, self.most
-                        ),
-                    );
-                    continue;
-                }
-                None => {
-                    doc.notes.push(
-                        Note::new(
-                            "resource.unresolved",
-                            Stage::Encode,
-                            "We could not read the file of this 3D model, so it is missing from \
-                             the new file. Add it there if you need it.",
-                        )
-                        .with_path(field),
-                    );
-                    continue;
-                }
-            };
-            if model.opacity.is_some_and(|o| o < 1.0) {
-                dropped(
-                    doc,
-                    &format!("{field}/opacity"),
-                    "The opacity of this 3D model is left out.",
-                );
-            }
-            out.models.push(instance(resource, transform));
+            self.one(model, &mut out.models, doc, path, &field, false);
         }
         if !out.models.is_empty() {
             out.body_mode = n::BodyMode::Shown;
@@ -268,12 +311,17 @@ impl<'a> Models<'a> {
     }
 }
 
-fn instance(resource: String, transform: n::Transform3) -> n::ModelInstance {
+/// The opacity of a model, or else of the color it is drawn in.
+fn opacity(model: &b::ModelRef) -> Option<f64> {
+    model.opacity.or(model.color.and_then(|c| c.opacity))
+}
+
+fn instance(resource: String, transform: n::Transform3, hidden: bool) -> n::ModelInstance {
     n::ModelInstance {
         resource,
         transform,
         unit_scale: None,
-        visible: None,
+        visible: hidden.then_some(false),
         appearance: None,
     }
 }

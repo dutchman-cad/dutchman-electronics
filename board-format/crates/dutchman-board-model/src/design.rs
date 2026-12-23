@@ -240,8 +240,33 @@ object! {
 pub const HOLDS_ATTRIBUTE: &str = "holds";
 /// The value of [`HOLDS_ATTRIBUTE`] on a component that is there only to hold pads of no part.
 pub const PADS_OF_NO_PART: &str = "pads_of_no_part";
+/// The value of [`HOLDS_ATTRIBUTE`] on a component that is there only to hold 3D models that
+/// belong to no part, such as an enclosure.
+pub const BODIES_OF_NO_PART: &str = "bodies_of_no_part";
 
 impl Component {
+    /// Whether this is no part of the design and only holds 3D models that belong to none: it
+    /// says so, and neither it nor its footprint states anything else about a part.
+    pub fn holds_only_bodies_of_no_part(&self, footprint: Option<&Footprint>) -> bool {
+        self.attributes.len() == 1
+            && self
+                .attributes
+                .get(HOLDS_ATTRIBUTE)
+                .is_some_and(|holds| holds == BODIES_OF_NO_PART)
+            && self.value.is_none()
+            && self.properties.is_empty()
+            && self.fitted.is_none()
+            && self.schematic.is_none()
+            && self.pad_nets.is_empty()
+            && footprint.is_some_and(|f| {
+                f.pads.is_empty()
+                    && f.graphics.is_empty()
+                    && f.texts.is_empty()
+                    && f.rule_areas.is_empty()
+                    && f.anchors.is_empty()
+            })
+    }
+
     /// Whether this is no part of the design and only holds pads that belong to none: it says so,
     /// and neither it nor its footprint states anything else about a part. A component that says
     /// so and states more is read as a part, so that nothing of it is lost.

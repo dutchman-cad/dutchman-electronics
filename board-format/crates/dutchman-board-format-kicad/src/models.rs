@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
 use dutchman_board_core::{Note, Refusal, Stage};
-use dutchman_board_model::{Component, Document, Id, ModelInstance, ResourceData};
+use dutchman_board_model::{
+    Component, Document, Id, ModelInstance, ResourceData, BODIES_OF_NO_PART, HOLDS_ATTRIBUTE,
+};
 
 use super::{dropped, Growth};
 
@@ -86,6 +88,12 @@ impl Models {
             }
             return Ok(());
         }
+        // The stand-in for the bodies of no part keeps a hidden one, hidden, so that all the
+        // source board holds is there.
+        let keeps_hidden = component
+            .attributes
+            .get(HOLDS_ATTRIBUTE)
+            .is_some_and(|holds| holds == BODIES_OF_NO_PART);
         let mut count = 0_usize;
         for (i, model) in component.models.iter().enumerate() {
             growth.report(notes)?;
@@ -94,7 +102,8 @@ impl Models {
                 left_out(notes, &field, "A model of a mirrored part is not written");
                 continue;
             }
-            if model.visible == Some(false) {
+            let hidden = model.visible == Some(false);
+            if hidden && !keeps_hidden {
                 left_out(notes, &field, "A hidden model is not written");
                 continue;
             }
@@ -135,8 +144,9 @@ impl Models {
                 dropped(notes, &format!("{field}/appearance"));
             }
             output.push_str(&format!(
-                "(model {} (offset (xyz {})) (scale (xyz {})) (rotate (xyz {})))\n",
+                "(model {}{} (offset (xyz {})) (scale (xyz {})) (rotate (xyz {})))\n",
                 super::quoted(&format!("${{KIPRJMOD}}/{MODEL_FOLDER}/{name}")),
+                if hidden { " (hide yes)" } else { "" },
                 triple(stands.offset),
                 triple(stands.scale),
                 triple(stands.rotate),

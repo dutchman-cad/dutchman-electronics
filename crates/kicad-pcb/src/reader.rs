@@ -309,6 +309,8 @@ struct Reader {
     board_models: Vec<crate::embedded_models::File>,
     model_budget: usize,
     models_used: Vec<EmbeddedModel>,
+    /// The models of the stand-ins for 3D bodies that belong to no part.
+    free_models: Vec<ModelRef>,
     /// Each footprint's fields as stored, for the text variables.
     fields: Vec<Fields>,
     /// For each text in `texts`: its stored string, the footprint it belongs to (an index into
@@ -404,9 +406,26 @@ fn setup_tenting(setup: &Node) -> Option<[bool; 2]> {
 /// nothing else of its own. These are the marks that our writer of the neutral format puts there.
 /// A footprint with anything more is read as a part.
 fn holds_pads_of_no_part(fp: &Node) -> bool {
+    stands_in(fp, "pads_of_no_part", "pad")
+}
+
+/// The same for a footprint that only holds 3D models that belong to no part. It also stands
+/// where our writer puts it, on top at the origin and not turned, so that a model's offset is
+/// its place on the board. A moved one is read as a part.
+fn holds_bodies_of_no_part(fp: &Node) -> bool {
+    let at_origin = fp
+        .child("at")
+        .is_some_and(|at| (0..3).all(|i| at.num(i).unwrap_or(0.0) == 0.0));
+    let on_top = fp.child("layer").and_then(|l| l.str_at(0)) == Some("F.Cu");
+    at_origin && on_top && stands_in(fp, "bodies_of_no_part", "model")
+}
+
+/// Whether a footprint says that it `holds` this, has the marks of no part, and has nothing of
+/// its own but items of the kind `held`.
+fn stands_in(fp: &Node, holds: &str, held: &str) -> bool {
     let says_so = fp
         .children("property")
-        .any(|p| p.str_at(0) == Some("holds") && p.str_at(1) == Some("pads_of_no_part"));
+        .any(|p| p.str_at(0) == Some("holds") && p.str_at(1) == Some(holds));
     let marked = |word: &str| {
         fp.child("attr")
             .is_some_and(|a| a.args().iter().any(|k| k.text() == Some(word)))
@@ -419,19 +438,19 @@ fn holds_pads_of_no_part(fp: &Node) -> bool {
             // A field without a word shows nothing, hidden or not.
             .all(|p| p.str_at(1) == Some("") || p.has_flag("hide") || p.is_yes("hide"))
         && fp.args().iter().filter_map(Node::head).all(|head| {
-            matches!(
-                head,
-                "pad"
-                    | "property"
-                    | "at"
-                    | "layer"
-                    | "attr"
-                    | "uuid"
-                    | "tstamp"
-                    | "locked"
-                    | "embedded_fonts"
-                    | "duplicate_pad_numbers_are_jumpers"
-            )
+            head == held
+                || matches!(
+                    head,
+                    "property"
+                        | "at"
+                        | "layer"
+                        | "attr"
+                        | "uuid"
+                        | "tstamp"
+                        | "locked"
+                        | "embedded_fonts"
+                        | "duplicate_pad_numbers_are_jumpers"
+                )
         })
 }
 
@@ -2432,6 +2451,12 @@ impl Reader {
             &["solder_paste_margin_ratio", "solder_paste_ratio"],
         );
         self.footprint_zone = zones::pad_zone(fp);
+        if holds_bodies_of_no_part(fp) {
+            // The footprint is there only to hold its models, so they have no part.
+            self.fields.pop();
+            self.bodies_of_no_part(fp);
+            return;
+        }
         if holds_pads_of_no_part(fp) {
             // The footprint is there only to hold its pads, so they have no part.
             self.fields.pop();
@@ -2592,6 +2617,32 @@ impl Reader {
             fitted,
             height: None,
         });
+    }
+
+    /// Reads the models of a stand-in footprint as bodies of no part. It stands at the board's
+    /// origin, on top and not turned, so each model's place is its place on the board.
+    fn bodies_of_no_part(&mut self, fp: &Node) {
+        let mut local_notes = Vec::new();
+        let local_models =
+            crate::embedded_models::read(fp, &mut self.model_budget, &mut local_notes);
+        for n in local_notes {
+            self.tally.add(n.severity, n.message);
+        }
+        for (i, m) in fp.children("model").enumerate() {
+            if i >= 64 {
+                self.tally.add(
+                    Severity::Dropped,
+                    "3D model reference(s) past the 64 read for each footprint",
+                );
+                continue;
+            }
+            // No part has this index, so the file of a stand-in's own list gets an id of its
+            // own.
+            let index = usize::MAX.saturating_sub(self.free_models.len());
+            if let Some(model) = self.model(m, &local_models, index) {
+                self.free_models.push(model);
+            }
+        }
     }
 
     /// Keeps a footprint's `(variant (name "LITE") (dnp yes) (field (name "Value") (value "1k")))`
@@ -4036,6 +4087,7 @@ pub(crate) fn read(
         board_models: Vec::new(),
         model_budget: crate::embedded_models::MAX_TOTAL,
         models_used: Vec::new(),
+        free_models: Vec::new(),
         fonts_used: Vec::new(),
         embedded: Vec::new(),
         fields: Vec::new(),
@@ -4389,7 +4441,7 @@ pub(crate) fn read(
             texts: r.texts,
             components: r.components,
             appearance,
-            free_models: Vec::new(),
+            free_models: r.free_models,
             variants,
             solder_mask_expansion: mask_expansion,
             design_rules: Vec::new(),

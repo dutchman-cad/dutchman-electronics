@@ -254,8 +254,8 @@ impl<T: Clone> Shapes<T> {
     }
 }
 
-/// The note of a body that is left out.
-pub(crate) fn note(model: &b::ModelRef, lost: Option<&Lost>) -> String {
+/// The note of a body that is left out; `whose` says which body, as "of this part".
+pub(crate) fn note(model: &b::ModelRef, lost: Option<&Lost>, whose: &str) -> String {
     let what = match model.source {
         b::ModelSource::Sphere { .. } => "a ball",
         _ => "an outline with a height",
@@ -269,7 +269,7 @@ pub(crate) fn note(model: &b::ModelRef, lost: Option<&Lost>) -> String {
         ),
     };
     format!(
-        "A 3D shape of this part is only {what}{why}, so it is missing from the new file. Add a \
+        "A 3D shape {whose} is only {what}{why}, so it is missing from the new file. Add a \
          3D model there if you need it."
     )
 }

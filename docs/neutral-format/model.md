@@ -141,6 +141,11 @@ A writer whose format can hold a pad without a part writes the pads and not the 
 [Circuit JSON](tscircuit-writer.md#pads-of-no-part) and [KiCad](kicad-writer.md#pads-of-no-part).
 A component with this attribute and anything more is written as a part.
 
+A component with `holds` set to `bodies_of_no_part` is there only to hold 3D models that belong
+to no part. It states no value, property, fitted state, or schematic identity, and its footprint
+is empty. Its models may be hidden. [The KiCad writer](kicad-writer.md#bodies-of-no-part) keeps
+a hidden one, hidden.
+
 Pads have a pad number or pin name (empty when the source states that the pad has none,
 absent when the source does not supply it, never guessed), optional component owner, net ID, local placement,
 and a padstack. A padstack explicitly associates each physical layer with copper

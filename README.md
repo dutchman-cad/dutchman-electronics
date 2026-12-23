@@ -217,7 +217,9 @@ no schematic.
 
 The 3D models that the board holds come along as STEP files in a folder `3dmodels` beside the
 board, so KiCad's 3D view shows the parts. A part that your board draws only as a flat outline
-with a height, or as a ball, gets such a file too, made by us. Keep that folder with the board.
+with a height, or as a ball, gets such a file too, made by us. 3D bodies that belong to no part, such as a case,
+are there too, on an added stand-in part that is in no parts list; one that your board shows fully
+see-through is hidden. Keep that folder with the board.
 We replace a different file of the same name only with `--force`.
 
 In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,

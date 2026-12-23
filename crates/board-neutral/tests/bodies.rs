@@ -376,3 +376,188 @@ fn a_document_for_another_target_has_no_made_files() {
     assert!(document.resources.is_empty());
     assert_eq!(about_bodies(&document.notes).len(), 1);
 }
+
+/// The KiCad board and its files, as text.
+fn board_text(read: &b::ReadOutcome) -> String {
+    let document = board_neutral::convert_read_with_bodies(read, &Budget::default()).unwrap();
+    let (encoded, _) =
+        dutchman_board_format_kicad::encode_with_models(&document, &Budget::default(), false)
+            .unwrap();
+    String::from_utf8(encoded.bytes).unwrap()
+}
+
+/// The box of a body of no part from the board's origin, seen from the top: z up from the top
+/// face. Turns about Z only.
+fn free_box(model: &b::ModelRef, files: &[ModelFile]) -> [f64; 6] {
+    assert_eq!(&model.rotation_deg[..2], &[0.0, 0.0]);
+    let (s, c) = model.rotation_deg[2].to_radians().sin_cos();
+    let mut found = [f64::MAX, f64::MIN, f64::MAX, f64::MIN, f64::MAX, f64::MIN];
+    for [x, y, z] in vertices(linked(model, files)) {
+        let at = [
+            c * x - s * y + model.offset[0],
+            s * x + c * y + model.offset[1],
+            z + model.offset[2],
+        ];
+        for (i, v) in at.into_iter().enumerate() {
+            found[2 * i] = found[2 * i].min(v);
+            found[2 * i + 1] = found[2 * i + 1].max(v);
+        }
+    }
+    found
+}
+
+fn about_free(notes: &[Note]) -> Vec<&Note> {
+    notes
+        .iter()
+        .filter(|n| n.message.contains("belong"))
+        .filter(|n| n.field_paths.iter().any(|p| p.starts_with("/free_models")))
+        .collect()
+}
+
+fn rectangle(x: f64, y: f64, width: f64, height: f64) -> b::Contour {
+    let mut contour = square(x, y, 1.0);
+    for segment in &mut contour.segments {
+        if let b::Segment::Line { from, to } = segment {
+            for p in [from, to] {
+                p.x = x + (p.x - x) * width;
+                p.y = y + (p.y - y) * height;
+            }
+        }
+    }
+    contour
+}
+
+/// `one-offset-extruded-resistor` with no body on R1 and these bodies of no part.
+fn with_free(sources: Vec<b::ModelSource>) -> b::ReadOutcome {
+    let mut read = board("one-offset-extruded-resistor");
+    let model = read.board.components[0].models.remove(0);
+    read.board.free_models = sources
+        .into_iter()
+        .map(|source| b::ModelRef {
+            source,
+            ..model.clone()
+        })
+        .collect();
+    read
+}
+
+#[test]
+fn a_body_of_no_part_is_written_on_a_stand_in() {
+    // README.txt: the rounded slot, box (28, 13) to (38, 17), standoff 0, height 0.508. Its
+    // ends are half circles of radius 2, so its corners run from x 30 to 36.
+    let source = board("arc-region");
+    let (back, files, notes) = written(&source);
+    assert_eq!(files.len(), 1);
+    let [model] = back.board.free_models.as_slice() else {
+        panic!("{:?}", back.board.free_models);
+    };
+    let [x0, x1, y0, y1, z0, z1] = free_box(model, &files);
+    near(
+        &[(x0 + x1) / 2.0, y0, y1, z0, z1],
+        &[33.0, 13.0, 17.0, 0.0, 0.508],
+    );
+    assert!(linked(model, &files).contains("CYLINDRICAL_SURFACE"));
+    // The stand-in is no part.
+    assert_eq!(back.board.components.len(), source.board.components.len());
+    let text = board_text(&source);
+    assert!(text.contains("bodies_of_no_part"), "{text}");
+    assert!(text.contains("(attr board_only exclude_from_pos_files exclude_from_bom)"));
+    assert!(text.contains("free-bodies-0") && !text.contains("(hide yes) (offset"));
+    let [note] = about_free(&notes)[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(note.message.contains("case: 1."), "{note:?}");
+    assert!(!note.message.contains("Hidden"), "{note:?}");
+}
+
+#[test]
+fn a_board_with_only_bodies_of_no_part_keeps_their_side_height_and_turn() {
+    let mut read = with_free(vec![
+        // Above the board, and wholly below its top face.
+        extruded(square(3.0, 4.0, 1.0), 0.0, 0.5),
+        extruded(square(10.0, 20.0, 1.0), -2.0, -1.6),
+        extruded(rectangle(0.0, 0.0, 2.0, 1.0), 0.25, 1.25),
+    ]);
+    read.board.free_models[2].rotation_deg = [0.0, 0.0, 90.0];
+    read.board.free_models[2].offset = [5.0, 6.0, 0.0];
+    read.board.components.clear();
+    read.board.copper.clear();
+    let (back, files, notes) = written(&read);
+    assert!(
+        back.board.components.is_empty(),
+        "{:?}",
+        back.board.components
+    );
+    let want = [
+        [3.0, 4.0, 4.0, 5.0, 0.0, 0.5],
+        [10.0, 11.0, 20.0, 21.0, -2.0, -1.6],
+        [4.0, 5.0, 6.0, 8.0, 0.25, 1.25],
+    ];
+    assert_eq!(back.board.free_models.len(), want.len());
+    for (model, want) in back.board.free_models.iter().zip(&want) {
+        near(&free_box(model, &files), want);
+    }
+    let [note] = about_free(&notes)[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(note.message.contains("case: 3."), "{note:?}");
+}
+
+#[test]
+fn a_see_through_body_of_no_part_stays_hidden() {
+    let mut read = with_free(vec![extruded(square(3.0, 4.0, 1.0), 0.0, 0.5)]);
+    read.board.free_models[0].opacity = Some(0.0);
+    let (back, files, notes) = written(&read);
+    assert_eq!(files.len(), 1);
+    let text = board_text(&read);
+    assert!(text.contains(".step\" (hide yes) (offset"), "{text}");
+    // Our reader omits a hidden model, as KiCad does not show it.
+    assert!(back.board.free_models.is_empty());
+    let [note] = about_free(&notes)[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(note.message.contains("fully see-through: 1."), "{note:?}");
+}
+
+#[test]
+fn a_broken_body_of_no_part_has_a_note_and_the_rest_is_written() {
+    let read = with_free(vec![
+        extruded(b::Contour::default(), 0.0, 0.5),
+        extruded(square(3.0, 4.0, 1.0), 0.0, 0.5),
+    ]);
+    let (back, files, notes) = written(&read);
+    assert_eq!(files.len(), 1);
+    assert_eq!(back.board.free_models.len(), 1);
+    assert!(about_free(&notes)
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p == "/free_models/0")));
+}
+
+#[test]
+fn a_stand_in_holds_as_many_bodies_as_one_part() {
+    let many = (0..65)
+        .map(|i| extruded(square(f64::from(i), 0.0, 1.0), 0.0, 0.5))
+        .collect();
+    let mut read = with_free(many);
+    // A part that has the stand-in's name keeps it.
+    read.board.components[0].designator = "free-bodies-0".into();
+    let (back, files, notes) = written(&read);
+    assert_eq!(files.len(), 1);
+    assert_eq!(back.board.free_models.len(), 65);
+    let [note] = about_free(&notes)[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(note.message.contains("case: 65."), "{note:?}");
+    let text = board_text(&read);
+    assert!(text.contains("free-bodies-1"), "{text}");
+}
+
+#[test]
+fn another_target_has_one_note_for_the_bodies_of_no_part() {
+    let document = board_neutral::convert_read(&board("arc-region")).unwrap();
+    assert!(document.resources.is_empty());
+    assert!(document
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p == "/free_models")));
+}
