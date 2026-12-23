@@ -303,8 +303,8 @@ fn notes(left: Left) -> Vec<Note> {
         out.push(note(
             Severity::Dropped,
             format!(
-                "ODB++: {} silkscreen layer(s) have no features file that is read (a compressed \
-                 `features.Z` is not); any printing on them is omitted",
+                "ODB++: {} silkscreen layer(s) have no features file that we \
+                 read; any printing on them is omitted",
                 left.missing
             ),
         ));

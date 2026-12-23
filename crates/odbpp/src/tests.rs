@@ -1105,8 +1105,8 @@ fn copper_and_silkscreen_layers_without_a_features_file_are_counted() {
     let folder = "steps/pcb/layers";
     let empty = b"UNITS=MM\nF 0\n".to_vec();
     t.0.insert(format!("{folder}/f.cu/features"), empty.clone());
-    // A compressed file is not the one that is read.
-    t.0.insert(format!("{folder}/b.cu/features.Z"), vec![0x1f, 0x9d]);
+    // A file of another name is not the one that is read.
+    t.0.insert(format!("{folder}/b.cu/other"), empty.clone());
     assert!(said(&t, "1 copper") && said(&t, "1 silkscreen"));
     t.0.insert(format!("{folder}/b.cu/features"), empty.clone());
     t.0.insert(format!("{folder}/f.silk/features"), empty);

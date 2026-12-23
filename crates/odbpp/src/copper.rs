@@ -839,8 +839,8 @@ pub(super) fn read(
         notes.push(note(
             Severity::Dropped,
             format!(
-                "ODB++: {missing} copper layer(s) have no features file that is read (a compressed \
-                 `features.Z` is not); any copper on them is omitted"
+                "ODB++: {missing} copper layer(s) have no features file that we \
+                 read; any copper on them is omitted"
             ),
         ));
     }
