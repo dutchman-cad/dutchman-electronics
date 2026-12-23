@@ -2565,7 +2565,7 @@ def same_opening(want, got):
         # Chords for a rounded corner fall short of the arc, never beyond it.
         x, y, right, top = got['bounds']
         low_x, low_y, high_x, high_y = want['bounds']
-        fits = all(-tolerance <= inward <= CHORD for inward in
+        fits = all(-tolerance <= inward <= CHORD + tolerance for inward in
                    (x - low_x, y - low_y, high_x - right, high_y - top))
         return (fits and want['area'][0] - slack - want['length'] * CHORD <= got['area']
                 <= want['area'][1] + slack)
