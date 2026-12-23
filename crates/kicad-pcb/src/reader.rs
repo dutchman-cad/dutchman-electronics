@@ -4764,7 +4764,7 @@ mod curve_room {
         };
         let three = || {
             Some(Contour {
-                segments: vec![piece, piece, piece],
+                segments: vec![piece.clone(); 3],
             })
         };
         let mut left = 7;
