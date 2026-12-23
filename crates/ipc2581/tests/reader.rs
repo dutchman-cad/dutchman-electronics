@@ -1493,3 +1493,19 @@ fn tens_of_thousands_of_pads_and_holes_are_read() {
     ));
     assert_eq!(added, before + 25_000);
 }
+
+/// A line of no length on the outline layer, as real boards hold, does not refuse the board.
+#[test]
+fn an_outline_line_of_no_length_is_passed_over() {
+    let source = include_str!("boards/k10-outline-shapes.xml");
+    let at = source
+        .find("<LayerFeature layerRef=\"Edge.Cuts\">")
+        .unwrap();
+    let set = at + source[at..].find("<Line ").unwrap();
+    let dot = "<Line startX=\"85.0\" startY=\"-125.0\" endX=\"85.0\" endY=\"-125.0\">\
+               <LineDesc lineWidth=\"0.05\" lineEnd=\"ROUND\"/></Line>";
+    let xml = format!("{}{dot}{}", &source[..set], &source[set..]);
+    let with = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    let without = Ipc2581.read(source.as_bytes()).unwrap().board;
+    assert_eq!(with.outline, without.outline);
+}

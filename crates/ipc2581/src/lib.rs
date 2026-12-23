@@ -475,6 +475,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                                 clockwise: get(&a, "clockwise")? == "true",
                             }
                         };
+                        // A line of no length draws nothing, and alone it matches no contour.
+                        if matches!(s, Segment::Line { .. }) && near(from, to) {
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        }
                         // Chaining exact edges compares each with the rest, so their count is
                         // bounded more tightly than profile points.
                         if edges.len() >= MAX_EXACT_EDGES {
