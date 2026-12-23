@@ -4274,6 +4274,41 @@
       "additionalProperties": false,
       "description": "The physical stack, top to bottom.",
       "properties": {
+        "bevelled_edge_connector": {
+          "description": "Whether that edge connector is beveled.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "castellated_pads": {
+          "description": "Whether the board edge has castellated pads.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "edge_connector": {
+          "description": "Whether the board has a connector made of its edge.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "edge_plating": {
+          "description": "Whether the board edge is plated.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "impedance_controlled": {
+          "description": "Whether the board maker must hold the dielectrics to the stated values. Absent means the\nsource does not ask.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "nominal_thickness": {
           "description": "The nominal board thickness the source declares, millimeters. Kept apart from the sum of\nthe strata; disagreement is a finding.",
           "format": "double",

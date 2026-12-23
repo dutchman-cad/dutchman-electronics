@@ -139,6 +139,22 @@ pub struct Stackup {
     pub nominal_thickness: Option<f64>,
     #[serde(default)]
     pub strata: Vec<Stratum>,
+    /// Whether the board maker must hold the dielectrics to the stated values. Absent means the
+    /// source does not ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impedance_controlled: Option<bool>,
+    /// Whether the board has a connector made of its edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_connector: Option<bool>,
+    /// Whether that edge connector is beveled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bevelled_edge_connector: Option<bool>,
+    /// Whether the board edge has castellated pads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub castellated_pads: Option<bool>,
+    /// Whether the board edge is plated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_plating: Option<bool>,
 }
 
 /// Appearance of the board, separate from stack materials. Each part is absent when the source

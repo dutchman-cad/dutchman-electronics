@@ -110,7 +110,7 @@ fn the_material_of_a_mask_is_written_on_its_sheet() {
     });
     assert!(notes.is_empty(), "{notes:?}");
     assert!(text.contains(
-        "(layer \"F.Mask\" (thickness 0.01) (material \"Solder Resist\") (epsilon_r 3.5) \
+        "(layer \"F.Mask\" (type \"Top Solder Mask\") (thickness 0.01) (material \"Solder Resist\") (epsilon_r 3.5) \
          (loss_tangent 0.025))"
     ));
 }

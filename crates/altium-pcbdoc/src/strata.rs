@@ -147,6 +147,8 @@ fn sheets(
             dielectric_constant,
             loss_tangent: None,
             finish: None,
+            color: None,
+            locked: false,
         });
     }
     Ok(strata)

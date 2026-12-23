@@ -186,6 +186,7 @@ fn measured_stack(rows: &[&MatrixLayer], thick: &[f64], other: usize) -> Built {
             copper: copper_t,
             mask,
             part_plane: [body + copper_t[0] + 0.05, -(copper_t[1] + 0.05)],
+            assumed: false,
         },
         copper,
         notes,
@@ -221,6 +222,7 @@ fn default_stack(signals: &[&&MatrixLayer], why: &str) -> Built {
             copper: [0.035; 2],
             mask: [0.01; 2],
             part_plane: [body + 0.035 + 0.05, -(0.035 + 0.05)],
+            assumed: true,
         },
         copper,
         notes: vec![note(

@@ -895,6 +895,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         copper,
         mask,
         part_plane: [body + copper[0] + 0.05, -(copper[1] + 0.05)],
+        assumed: stack.is_empty(),
     });
     let ranks: BTreeMap<_, _> = stack
         .iter()

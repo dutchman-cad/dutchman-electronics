@@ -245,6 +245,15 @@ We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends w
 
 ### What each sheet says
 
+A dielectric sheet's `color` attribute is written as its `color`, in front of its `thickness`,
+and a locked stratum as `(thickness N locked)`. The `material` attribute of a silkscreen layer
+is written on that layer's line. After `copper_finish` come `dielectric_constraints`,
+`edge_connector` (`yes` or `bevelled`), `castellated_pads`, and `edge_plating`, as the stack
+states them. KiCad 10.0.9 leaves `castellated_pads` out when it saves a board
+(`k10-fab-stackup`); we write it because the published format has it. When the sheets cannot be
+written, one note names what the stack says of them. A stack whose copper layers KiCad can list,
+and which says nothing more, gets no note.
+
 A dielectric or mask sheet gets `material`, `epsilon_r`, and `loss_tangent` after its thickness,
 each when the document states it. A sublayer after the first one gets `epsilon_r` and
 `loss_tangent` only with a `material`: without one KiCad 10.0.9 drops them, so each has a note
@@ -257,6 +266,8 @@ top of `F.Cu`, or from the face of the laminate under it, where our KiCad reader
 |---|---|
 | `material`, `epsilon_r`, and `loss_tangent` on a mask and on a dielectric | `stackup-4layer-0p8-resaved.kicad_pcb` |
 | `copper_finish` after the last sheet | `stackup-4layer-0p8-resaved.kicad_pcb` |
+| The `type` of copper and mask lines | `k10-four-layer-stackup.kicad_pcb` |
+| `color` of each dielectric sheet, `locked`, the silkscreen `material`, and the lines after the finish | `k10-fab-stackup.kicad_pcb`; its job file lists the same colors, materials, finish, impedance control, edge plating, and beveled edge connector |
 | Each value on a sheet without a `type` | KiCad 10.0.9, run as a program, saved them again with the same values |
 | No constants on a further sublayer without a material | `k10-sublayer-defaults.kicad_pcb` |
 

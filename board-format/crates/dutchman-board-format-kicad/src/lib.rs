@@ -409,7 +409,10 @@ fn stack(
         return Ok(out);
     };
     if let Some(thickness) = stack.nominal_thickness {
-        out.push_str(&format!("(general (thickness {thickness}))\n"));
+        out.push_str(&format!(
+            "(general (thickness {}))\n",
+            pad_shapes::num(thickness)
+        ));
     }
     if copper.is_empty() {
         return Ok(out);
@@ -456,8 +459,8 @@ fn stack(
                 .filter(|_| name.starts_with("dielectric "))
                 .and_then(|&(_, _, stratum)| stratum.dielectric_type.as_deref())
                 .filter(|kind| matches!(*kind, "core" | "prepreg"));
-            if name.ends_with(".Cu") {
-                out.push_str(" (type \"copper\")");
+            if let Some(usual) = usual_type(&name) {
+                out.push_str(&format!(" (type \"{usual}\")"));
             }
             if let Some(kind) = kind {
                 out.push_str(&format!(" (type \"{kind}\")"));
@@ -467,7 +470,21 @@ fn stack(
             for (i, thickness, stratum) in strata {
                 let further = !between.is_empty();
                 let values = losses::sheet(&name, further, kind, i, stratum, path, notes)?;
-                out.push_str(&format!("{between} (thickness {thickness}){values}"));
+                // KiCad colors each sheet of a dielectric by itself.
+                let color = stratum
+                    .attributes
+                    .get("color")
+                    .filter(|c| name.starts_with("dielectric ") && !c.is_empty())
+                    .map_or_else(String::new, |c| format!(" (color {})", quoted(c)));
+                let lock = if stratum.locked == Some(true) {
+                    " locked"
+                } else {
+                    ""
+                };
+                let thickness = pad_shapes::num(thickness);
+                out.push_str(&format!(
+                    "{between}{color} (thickness {thickness}{lock}){values}"
+                ));
                 between = " addsublayer";
                 growth.report(notes)?;
             }
@@ -476,6 +493,16 @@ fn stack(
         out.push_str("))\n");
     }
     Ok(out)
+}
+
+/// The `type` that KiCad gives a copper or solder mask line of the stack.
+fn usual_type(name: &str) -> Option<&'static str> {
+    match name {
+        "F.Mask" => Some("Top Solder Mask"),
+        "B.Mask" => Some("Bottom Solder Mask"),
+        _ if name.ends_with(".Cu") => Some("copper"),
+        _ => None,
+    }
 }
 
 /// One layer of the written stack, and the strata it stands for with their places and
@@ -1130,6 +1157,7 @@ fn write_board(
         colors::list_layers(board, &mut output);
     }
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    colors::write_materials(board, &mut output, &mut notes, &format!("/boards/{id}"));
     colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     // All copper is written, so we know what needs the named rings.
     let mut meter = WorkMeter::new(budget);
@@ -1143,6 +1171,7 @@ fn write_board(
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);
     }
+    losses::write_marks(board, &mut output, &mut notes, &format!("/boards/{id}"));
     mask_settings::write_board_margin(&mut output, layers.mask_margin());
     if let Some(title) = losses::title_block(board) {
         // Where our boards have it: before the layer table.

@@ -97,7 +97,9 @@ impl Tally {
 fn audit_metadata(node: &Node, tally: &mut Tally) {
     // A copper zone's lock is read with the zone.
     let zone = node.head() == Some("zone") && node.child("keepout").is_none();
-    if !zone && (node.has_flag("locked") || node.child("locked").is_some()) {
+    // A locked sheet thickness of the stack is read with the stack.
+    let sheet = node.head() == Some("thickness");
+    if !zone && !sheet && (node.has_flag("locked") || node.child("locked").is_some()) {
         tally.add(
             Severity::Info,
             "locked flag(s) (editor state is not retained)",
@@ -4247,6 +4249,7 @@ fn read_stack(
             copper,
             mask,
             part_plane: [body + copper[0] + 0.05, -(copper[1] + 0.05)],
+            assumed: stackup.is_none(),
         },
     )
 }
@@ -4821,8 +4824,8 @@ pub(crate) fn read(
     let mut appearance_notes = Vec::new();
     let mut appearance = crate::appearance::read(root, &mut appearance_notes);
     appearance.line_styles = std::mem::take(&mut r.line_styles);
-    crate::stackup::read(root, &mut r.tally);
     let strata = crate::stackup::sheets(root, &r.layers);
+    crate::stackup::read(root, &strata, &mut r.tally);
     let mut notes = r.tally.into_notes();
     notes.extend(r.part_fields.notes());
     notes.extend(unfilled_notes);
@@ -4857,6 +4860,7 @@ pub(crate) fn read(
             differential_pairs: Vec::new(),
             nets_stated: r.nets_stated,
             strata,
+            fabrication: crate::stackup::fabrication(root),
             pad_paste: r.pad_paste,
             hole_paste: r.hole_paste,
             pours: r.pours,

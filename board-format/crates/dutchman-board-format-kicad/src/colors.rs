@@ -105,8 +105,48 @@ fn word(color: &Color, mask: bool) -> Option<&str> {
     same.then_some(word)
 }
 
-/// Lists a silkscreen that has a color and a layer in the document, though nothing is drawn on
-/// it: its color stands on its line of the stack.
+/// The material of a silkscreen: the `material` attribute of its layer.
+fn material(board: &Board, side: Side) -> Option<(&str, &str)> {
+    board
+        .layers
+        .iter()
+        .filter(|(_, l)| l.kind == LayerKind::Silkscreen && l.side == side)
+        .find_map(|(id, l)| {
+            let material = l.attributes.get("material").filter(|m| !m.is_empty())?;
+            Some((id.as_str(), material.as_str()))
+        })
+}
+
+/// Writes the material of each silkscreen into its line of the stack. Run before [`write`], which
+/// puts the color in front of it.
+pub(super) fn write_materials(
+    board: &Board,
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) {
+    for (side, name, _) in SILK {
+        let Some((id, material)) = material(board, side) else {
+            continue;
+        };
+        if !insert(output, name, &format!("(material {})", quoted(material))) {
+            notes.push(
+                Note::new(
+                    "target.feature_dropped",
+                    Stage::Encode,
+                    format!(
+                        "The layer stack in the new file has no line for the silkscreen, so its \
+                         material {material:?} is left out"
+                    ),
+                )
+                .with_path(format!("{path}/layers/{id}/attributes/material")),
+            );
+        }
+    }
+}
+
+/// Lists a silkscreen that has a color or a material and a layer in the document, though nothing
+/// is drawn on it: both stand on its line of the stack.
 pub(super) fn list_layers(board: &Board, output: &mut String) {
     for (side, name, entry) in SILK {
         let colored = board
@@ -114,11 +154,12 @@ pub(super) fn list_layers(board: &Board, output: &mut String) {
             .silkscreen
             .get(&side)
             .is_some_and(|c| word(c, false).is_some());
+        let said = colored || material(board, side).is_some();
         let layered = board
             .layers
             .values()
             .any(|l| l.kind == LayerKind::Silkscreen && l.side == side);
-        if colored && layered && !output.contains(&format!("\"{name}\" user")) {
+        if said && layered && !output.contains(&format!("\"{name}\" user")) {
             if let Some(at) = output.find(annotations::LAST_LAYER) {
                 output.insert_str(at, &format!("{entry} "));
             }
@@ -126,8 +167,8 @@ pub(super) fn list_layers(board: &Board, output: &mut String) {
     }
 }
 
-/// Adds a color to the line of its layer, after the type. False when the stack has no such line.
-fn insert(output: &mut String, name: &str, word: &str) -> bool {
+/// Adds a token to the line of a layer, after the type. False when the stack has no such line.
+fn insert(output: &mut String, name: &str, token: &str) -> bool {
     let Some(start) = output.find(annotations::STACK_START) else {
         return false;
     };
@@ -146,10 +187,7 @@ fn insert(output: &mut String, name: &str, word: &str) -> bool {
             at = at.saturating_add(close).saturating_add(2);
         }
     }
-    output.insert_str(
-        start.saturating_add(at),
-        &format!(" (color {})", quoted(word)),
-    );
+    output.insert_str(start.saturating_add(at), &format!(" {token}"));
     true
 }
 
@@ -185,7 +223,8 @@ pub(super) fn write(board: &Board, output: &mut String, notes: &mut Vec<Note>, p
                 );
                 continue;
             };
-            let written = prefix.is_some_and(|p| insert(output, &format!("{p}.{suffix}"), word));
+            let token = format!("(color {})", quoted(word));
+            let written = prefix.is_some_and(|p| insert(output, &format!("{p}.{suffix}"), &token));
             if !written {
                 lost(
                     field,

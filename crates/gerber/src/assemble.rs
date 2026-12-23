@@ -1501,6 +1501,7 @@ fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
             copper: [top, bottom],
             mask,
             part_plane: [body + top, -bottom],
+            assumed: false,
         });
         return;
     }

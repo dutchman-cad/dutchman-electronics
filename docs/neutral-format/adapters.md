@@ -31,7 +31,7 @@ not see them. This is a limited milestone 2 envelope.
 | Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. The saved fill of a [designed pour](#designed-pours) is a zone instead. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A pad with a hole, plated or not, has no copper on an internal plane unless the source draws some there. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source states that it has none keeps an empty number, and one whose number is unknown stays without one, with an encode note at `/copper/<index>/number` |
-| Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
+| Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). The reader's body planes follow from the sheets; a solder mask thickness that no written sheet holds is an encode loss that names it |
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
 | Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge; see [Fonts](#fonts) for TrueType), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
@@ -374,14 +374,27 @@ The KiCad reader takes its sheets from `setup` > `stackup`. A dielectric of seve
 one stratum for each, all with the name of that dielectric. Each sheet keeps its thickness,
 material, dielectric constant, and loss tangent, and `F.Cu` and `B.Cu` keep the `copper_finish`
 word. It lists no sheets when the stack-up does not run from `F.Cu` to `B.Cu` with every copper
-layer and a thickness for each copper and dielectric sheet. The type of a dielectric (core or
-prepreg) has no place in the document and stays a note.
+layer and a thickness for each copper and dielectric sheet.
+
+The document keeps the type of a dielectric (core or prepreg), its `color` as the stratum's
+`color` attribute, and a locked thickness as the stratum's `locked`. The material of a silkscreen
+is the `material` attribute of its layer. The stack itself keeps what it asks of the board maker:
+`dielectric_constraints` as `impedance_controlled`, `edge_connector` as `edge_connector` and
+`bevelled_edge_connector`, and `castellated_pads` and `edge_plating` under their own names.
+
+A KiCad board without a stack-up states no thickness for any sheet. Its copper layers stand in the
+stack in order with no thickness, and nothing about the stack is noted: the reader's default
+planes serve drawing only.
+
 
 | What we read | Measured |
 |---|---|
 | The bare word `addsublayer` starts the next sheet of a dielectric | `k10-sublayers.kicad_pcb`, which KiCad 10.0.9 saved: three sheets of 0.11, 0.13, and 0.17 mm |
 | `material`, `epsilon_r`, and `loss_tangent` of a sheet | `k10-sublayers.kicad_pcb` and `stackup-4layer-0p8-resaved.kicad_pcb` |
 | `copper_finish` | `k10-four-layer-stackup.kicad_pcb` (`None`) and `k10-all-features.kicad_pcb` (`ENIG`) |
+| `color` on a dielectric sheet, also on a further one | `k10-fab-stackup.kicad_pcb`, which KiCad 10.0.9 saved |
+| `(thickness N locked)` | `k10-fab-stackup.kicad_pcb` |
+| `dielectric_constraints`, `edge_connector`, `castellated_pads`, `edge_plating` | The [published board format](https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/), "Stack Up Settings"; all but `castellated_pads` also in `k10-fab-stackup.kicad_pcb` and its job file |
 
 A list `(addsublayer ...)` is not what KiCad saves: KiCad 10.0.9 drops it, so we leave it out with
 a note.
