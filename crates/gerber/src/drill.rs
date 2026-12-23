@@ -174,7 +174,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
     let mut header = false;
     let mut routing = false;
     let mut path: Vec<(Point, Point)> = Vec::new();
-    let mut path_arcs = 0usize;
+    // Arcs and undefined moves of the open path: what makes it more than straight lines.
+    let mut path_unread = 0usize;
     let mut down = false;
     let mut seen_m48 = false;
 
@@ -245,14 +246,14 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
     };
 
     let finish_path = |path: &mut Vec<(Point, Point)>,
-                       arcs: &mut usize,
+                       unread: &mut usize,
                        tool: Option<Tool>,
                        holes: &mut Vec<DrillHole>,
                        counts: &mut Counts| {
-        if path.is_empty() && *arcs == 0 {
+        if path.is_empty() && *unread == 0 {
             return;
         }
-        match (path.as_slice(), *arcs, tool) {
+        match (path.as_slice(), *unread, tool) {
             ([(a, b)], 0, Some(t)) => {
                 counts.hole(t.special);
                 holes.push(DrillHole {
@@ -266,7 +267,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             _ => counts.routs += 1,
         }
         path.clear();
-        *arcs = 0;
+        *unread = 0;
     };
 
     for raw in text.lines() {
@@ -337,11 +338,23 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             }
             "FMAT,2" | "G90" => continue,
             "M30" => {
-                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                finish_path(
+                    &mut path,
+                    &mut path_unread,
+                    tool,
+                    &mut out.holes,
+                    &mut counts,
+                );
                 break;
             }
             "G05" => {
-                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                finish_path(
+                    &mut path,
+                    &mut path_unread,
+                    tool,
+                    &mut out.holes,
+                    &mut counts,
+                );
                 routing = false;
                 down = false;
                 continue;
@@ -351,7 +364,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                 continue;
             }
             "M16" => {
-                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                finish_path(
+                    &mut path,
+                    &mut path_unread,
+                    tool,
+                    &mut out.holes,
+                    &mut counts,
+                );
                 down = false;
                 continue;
             }
@@ -398,7 +417,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                     tool = tools.get(&n).copied();
                 }
             } else {
-                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                finish_path(
+                    &mut path,
+                    &mut path_unread,
+                    tool,
+                    &mut out.holes,
+                    &mut counts,
+                );
                 tool = tools.get(&n).copied();
                 if tool.is_none() && n != 0 {
                     return Err(format!("tool T{n} is used but not declared"));
@@ -407,7 +432,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             continue;
         }
         if let Some(rest) = line.strip_prefix("G00") {
-            finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+            finish_path(
+                &mut path,
+                &mut path_unread,
+                tool,
+                &mut out.holes,
+                &mut counts,
+            );
             routing = true;
             point = coords(rest, point, unit, fixed, lz)?.0;
             continue;
@@ -425,7 +456,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
         if line.starts_with("G02") || line.starts_with("G03") {
             let (to, _) = coords(line.get(3..).unwrap_or(""), point, unit, fixed, lz)?;
             if routing && down {
-                path_arcs += 1;
+                path_unread += 1;
             } else {
                 counts.undefined += 1;
             }
@@ -433,6 +464,19 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             continue;
         }
         if line.starts_with('X') || line.starts_with('Y') {
+            // Coordinates alone are a drill hit in drill mode only (XNC 3.9). In rout mode every
+            // move has its own command (XNC 3.7 and 3.12 to 3.14): with the tool down they are
+            // part of a path whose shape the file does not give as XNC has it, so the path is
+            // omitted as a whole; with the tool up they cut nothing.
+            if routing && !line.contains("G85") {
+                point = coords(line, point, unit, fixed, lz)?.0;
+                if down {
+                    path_unread += 1;
+                } else {
+                    counts.undefined += 1;
+                }
+                continue;
+            }
             let Some(t) = tool else {
                 counts.no_tool += 1;
                 continue;
@@ -465,7 +509,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
         }
         counts.undefined += 1;
     }
-    finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+    finish_path(
+        &mut path,
+        &mut path_unread,
+        tool,
+        &mut out.holes,
+        &mut counts,
+    );
     if !seen_m48 {
         return Err("the file does not start with M48".into());
     }
@@ -534,6 +584,29 @@ mod tests {
         );
         assert_eq!(f.holes[2].at, Point { x: 1.0, y: 1.0 });
         assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+    }
+
+    // Original hand-written CC0 text: a 10 by 10 mm rout that gives G01 on its first side only,
+    // then a hit after G05, and coordinates in rout mode with the tool up.
+    #[test]
+    fn coordinates_alone_in_rout_mode_are_no_drill_hits() {
+        let f = read(
+            b"M48\nMETRIC\nT1C1.0\n%\nG05\nT1\nG00X10.0Y10.0\nM15\nG01X20.0Y10.0\nX20.0Y20.0\n\
+              X10.0Y20.0\nX10.0Y10.0\nM16\nG05\nX5.0Y5.0\nM30\n",
+        )
+        .expect("reads");
+        assert_eq!(f.holes.len(), 1, "{:?}", f.holes);
+        assert_eq!(
+            (f.holes[0].at, f.holes[0].to),
+            (Point { x: 5.0, y: 5.0 }, None)
+        );
+        assert_eq!(
+            f.warnings,
+            ["1 rout path(s) that are not one straight line were omitted"]
+        );
+        let up = read(b"M48\nMETRIC\nT1C1.0\n%\nT1\nG00X1.0Y1.0\nX2.0Y2.0\nM30\n").expect("reads");
+        assert!(up.holes.is_empty());
+        assert_eq!(up.warnings, ["1 line(s) not defined by XNC were omitted"]);
     }
 
     #[test]
