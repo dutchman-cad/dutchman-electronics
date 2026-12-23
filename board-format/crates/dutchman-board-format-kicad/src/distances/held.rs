@@ -316,14 +316,27 @@ pub(crate) fn settle(
             }
         }
     }
-    // From the end, so that the places before stay.
-    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
-    for (range, with) in edits {
-        if board.get(range.clone()).is_some() {
-            board.replace_range(range, &with);
-        }
+    if !edits.is_empty() {
+        *board = replaced(board, edits);
     }
     Ok(Settled { narrow_via: narrow })
+}
+
+/// The text with each of these ranges, none of which overlap, replaced. It is built once: a
+/// change in place moves all that follows it, once for every hole.
+fn replaced(text: &str, mut edits: Vec<(std::ops::Range<usize>, String)>) -> String {
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (range, with) in edits {
+        if let (Some(kept), Some(_)) = (text.get(done..range.start), text.get(range.clone())) {
+            out.push_str(kept);
+            out.push_str(&with);
+            done = range.end;
+        }
+    }
+    out.push_str(text.get(done..).unwrap_or_default());
+    out
 }
 
 /// The tokens that keep every ring of a hole, the new size of a via whose `F.Cu` has none, and the
@@ -383,4 +396,20 @@ fn in_span(hole: &Held, stack: &[&str], name: &str) -> bool {
     };
     let ends = (place(hole.first), place(hole.last));
     matches!(ends, (Some(first), Some(last)) if (first..=last).contains(&own))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replaced;
+
+    #[test]
+    fn edits_in_any_order_are_made_in_one_copy() {
+        let edits = vec![
+            (8..9, "EIGHT".to_string()),
+            (0..2, "a".to_string()),
+            (5..5, "+".to_string()),
+        ];
+        assert_eq!(replaced("0123456789", edits), "a234+567EIGHT9");
+        assert_eq!(replaced("0123", Vec::new()), "0123");
+    }
 }
