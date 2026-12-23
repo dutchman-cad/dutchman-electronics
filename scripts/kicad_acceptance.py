@@ -3130,14 +3130,20 @@ def compare_zone_settings(cell, path, label, zone, written, losses):
         return None if found is None else float(found)
 
     thermal = zone.get('thermal') or {}
-    relief = thermal.get('mode') == 'relief'
+    # `yes` joins solid, `no` not at all, and no word by spokes.
+    join = {'solid': 'yes', 'none': 'no', 'relief': ''}.get(thermal.get('mode'))
+    if join is not None:
+        pads = next(iter(children(written, 'connect_pads')), [])
+        said = next((word for word in pads[1:] if isinstance(word, str)), '')
+        if said != join:
+            cell.differ(losses, f'{path}/thermal/mode',
+                        f'{label}: pads join {said or "by spokes"}, expected {thermal["mode"]}')
     for field, wanted, got in (
             ('clearance', zone.get('clearance'), number('connect_pads', 'clearance')),
             ('min_width', zone.get('min_width'), number('min_thickness')),
             ('priority', zone.get('priority') or None, number('priority')),
-            ('thermal/gap', thermal.get('gap') if relief else None,
-             number('fill', 'thermal_gap')),
-            ('thermal/spoke_width', thermal.get('spoke_width') if relief else None,
+            ('thermal/gap', thermal.get('gap'), number('fill', 'thermal_gap')),
+            ('thermal/spoke_width', thermal.get('spoke_width'),
              number('fill', 'thermal_bridge_width'))):
         if wanted is not None and (got is None or not near(wanted, got)):
             cell.differ(losses, f'{path}/{field}', f'{label}: {field} {got}, expected {wanted}')

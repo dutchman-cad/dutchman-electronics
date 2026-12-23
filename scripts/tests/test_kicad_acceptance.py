@@ -2388,6 +2388,25 @@ class SharperTests(unittest.TestCase):
             self.assertIn('stands elsewhere', judged(90))
             self.assertIn('holds another model', judged(-90, step + b'other'))
 
+    def zone(self, thermal):
+        square = {'outer': [line((0, 0), (4, 0)), line((4, 0), (4, 2)),
+                            line((4, 2), (0, 2)), line((0, 2), (0, 0))]}
+        return {**board(), 'copper_regions': {}, 'zones': {'z': {
+            'net': {'state': 'net', 'id': 'n2'}, 'boundary': [square], 'layers': ['bottom'],
+            'thermal': thermal}}}
+
+    def test_how_pads_join_a_zone(self):
+        def judged(mode, pads):
+            written = check.parse_board(
+                f'(kicad_pcb (zone (net "GND") (layer "B.Cu") (connect_pads {pads}) (fill yes) '
+                '(polygon (pts (xy 0 0) (xy 4 0) (xy 4 -2) (xy 0 -2)))))')
+            data = self.zone({'mode': mode})
+            return check.compare_zones('b', data, ['GND'], [], losses(), written).result()['text']
+        for mode, word in (('solid', 'yes'), ('none', 'no'), ('relief', '')):
+            self.assertEqual(judged(mode, word), 'right')
+        self.assertIn('pads join by spokes, expected solid', judged('solid', ''))
+        self.assertIn('pads join yes, expected relief', judged('relief', 'yes'))
+
 
 if __name__ == '__main__':
     unittest.main()
