@@ -397,6 +397,10 @@ class CompareTests(unittest.TestCase):
         fewer = {**JOB, 'MaterialStackup': JOB['MaterialStackup'][:3]}
         self.assertIn('2 layers (Copper, Dielectric), expected 3',
                       self.stackup(board(), job=fewer)['text'])
+        # A note at the list of all sheets does not hide them; one at a sheet does.
+        self.assertEqual(self.stackup(board(), '/boards/b/stackup/strata')['text'], 'right')
+        self.assertIn('expected 2',
+                      self.stackup(board(), '/boards/b/stackup/strata/1')['text'])
         # A copper layer with a name of its own has it in the job file, as on
         # k10-bare-openings.
         named = board()

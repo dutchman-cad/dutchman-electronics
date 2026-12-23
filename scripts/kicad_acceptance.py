@@ -2634,7 +2634,8 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
     for i, stratum in enumerate(strata):
         kind = board['layers'][stratum['layer']]['kind'] if stratum.get('layer') else 'dielectric'
         path = f'/boards/{board_id}/stackup/strata/{i}'
-        if losses.cover(path) or kind not in kinds:
+        # A note at the list of all sheets says what one of them lacks, not that they are missing.
+        if path in losses.paths or kind not in kinds:
             cell.differ(losses, path, f'stratum {i} ({kind.replace("_", " ")}) is missing')
             continue
         name = None
