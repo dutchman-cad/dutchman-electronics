@@ -1171,6 +1171,19 @@ def rounded(x, y, width, height, radius):
 class OpeningTests(unittest.TestCase):
     """The openings of KiCad's plots against what the document says. The forms of the Gerber
     lines are those KiCad 10.0.9 plotted of boards written by hand."""
+
+    def test_a_rounded_pad_grows_by_its_margin_and_not_by_the_ratio_of_its_corners(self):
+        def opening(ratio, **corners):
+            shape = {'type': 'rounded_rectangle', 'width': 0.6, 'height': 1.0, **corners}
+            found = check.wanted_opening({'shape': shape}, lambda x, y: (x, y), 0.05, ratio)
+            left, low, right, high = found['bounds']
+            return round(right - left, 6), round(high - low, 6)
+
+        for corners in ({'corner_radius_ratio': 0.25}, {'corner_radius': 0.15}):
+            self.assertEqual(opening(0.0, **corners), (0.7, 1.1))
+            # A ratio adds its share of each side at both ends: 0.6 * 0.8 and 1.0 * 0.8.
+            self.assertEqual(opening(-0.1, **corners), (0.58, 0.9))
+
     VIA_PATH = '/boards/b/vias/v'
     PAD = '/boards/b/components/c/pads/p'
 
