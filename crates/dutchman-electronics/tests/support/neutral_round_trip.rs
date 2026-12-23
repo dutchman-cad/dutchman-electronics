@@ -2224,11 +2224,20 @@ impl Trip {
                 self.label
             );
         }
-        for i in 0..self.source.mask_openings.len() {
+        for (i, opening) in self.source.mask_openings.iter().enumerate() {
             let path = format!("/boards/board/graphics/mask-opening-{i}");
+            // Circuit JSON holds an opening only as copper of the same outline without mask.
+            let came_back = || {
+                self.back.mask_openings.iter().any(|b| {
+                    b.side == opening.side
+                        && b.holes.len() == opening.holes.len()
+                        && same_contour(&b.contour, &opening.contour)
+                })
+            };
             assert!(
                 self.is_lost(&path)
-                    || self.target == Target::Kicad && !self.back.mask_openings.is_empty(),
+                    || self.target == Target::Kicad && !self.back.mask_openings.is_empty()
+                    || self.target == Target::Circuit && came_back(),
                 "{}: {path}",
                 self.label
             );

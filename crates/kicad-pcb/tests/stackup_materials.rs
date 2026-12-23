@@ -149,6 +149,10 @@ fn resaved_stacks_match_original_probes() {
                 false
             }
         });
+        // The saved file says of each track that it has no net; the original version gives a net
+        // number whose meaning no board of ours shows.
+        assert!(saved.nets_stated && !original.nets_stated, "{name}");
+        saved.nets_stated = false;
         assert_eq!(saved, original, "{name}");
     }
 }
