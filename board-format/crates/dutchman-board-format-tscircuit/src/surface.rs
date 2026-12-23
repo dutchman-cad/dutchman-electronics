@@ -124,11 +124,13 @@ pub(super) fn unheld(
     path: &str,
     notes: &mut Vec<Note>,
 ) {
+    let has = |side| faces.iter().any(|face| face.local == Some(side));
+    let (top, bottom) = (has(Side::Top), has(Side::Bottom));
     // Paste and mask on a face with copper.
     let on_face = |id: &str| {
         copper.board.layers.get(id).is_some_and(|l| {
             matches!(l.kind, LayerKind::Paste | LayerKind::SolderMask)
-                && faces.iter().any(|face| face.local == Some(l.side))
+                && ((top && l.side == Side::Top) || (bottom && l.side == Side::Bottom))
         })
     };
     for (id, drawn) in &stack.layers {

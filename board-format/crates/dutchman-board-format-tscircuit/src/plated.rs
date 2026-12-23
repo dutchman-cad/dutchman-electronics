@@ -448,6 +448,20 @@ const PART: &str =
 const WALL: &str = "No plated pad of Circuit JSON holds this copper, so the hole is written with \
                     its wall only";
 
+/// About how many corners a shape has, at least one.
+fn corner_count(shape: &Shape) -> u64 {
+    let count: usize = match shape {
+        Shape::Polygon { points } => points.len(),
+        Shape::Custom { operations } => {
+            let regions = operations.iter().map(|o| &o.region);
+            let contours = regions.flat_map(|r| std::iter::once(&r.outer).chain(&r.holes));
+            contours.map(Vec::len).sum()
+        }
+        _ => 1,
+    };
+    count.max(1) as u64
+}
+
 /// Chooses the element of a plated pad from its copper on each layer. `clear` says whether an edge
 /// in board coordinates stays clear of other nets where the pad has this layer, and `stackable`
 /// whether a layer can have a surface pad over the hole. `None` when no element has such a hole.
@@ -462,6 +476,8 @@ pub(super) fn pad(
 ) -> Result<Option<Written>, Refusal> {
     let mut groups: Vec<(&Shape, Vec<&str>)> = Vec::new();
     for (id, shape) in stack {
+        // The shape is compared with each one that differs from those before it.
+        work.spend(corner_count(shape).saturating_mul(groups.len() as u64))?;
         if let Some((_, ids)) = groups.iter_mut().find(|(known, _)| *known == *shape) {
             ids.push(id.as_str());
         } else {
@@ -519,6 +535,8 @@ pub(super) fn pad(
             } else {
                 LARGER
             };
+            // The words of the note give the size of both shapes.
+            work.spend(corner_count(shape).saturating_add(corner_count(&h.shape)))?;
             let message = differs(message, shape, &h.shape);
             for id in ids {
                 safe = safe && clear(id, &edge, work)?;

@@ -256,3 +256,36 @@ fn a_bottom_pad_mirrors_every_inner_layer() {
     ]);
     assert_eq!(plated["layers"], listed);
 }
+
+/// 40 parts on the bottom of a board with 3,002 copper layers, each with one plated pad that has a
+/// ring on every layer. A search through the list of layers for each ring would take more than
+/// 1,000,000,000 comparisons of names; looked up, it is about as much work as the rings.
+#[test]
+fn each_ring_of_a_pad_is_looked_up_on_a_board_of_many_layers() {
+    let (elements, notes) = written(3000, |board| {
+        board["components"]["c"]["placement"]["side"] = "bottom".into();
+        let layers = &mut board["footprints"]["fp"]["pads"]["plated"]["padstack"]["layers"];
+        for i in 1..=3000 {
+            layers[format!("in{i}")] = circle(0.6);
+        }
+        let mut part = board["components"]["c"].clone();
+        part.as_object_mut().unwrap().remove("pad_nets");
+        for i in 1..40 {
+            part["designator"] = json!(format!("X{i}"));
+            part["placement"]["position"] = json!({"x":-12,"y":f64::from(i) * 0.25});
+            board["components"][format!("x{i}")] = part.clone();
+        }
+    });
+    let listed = json!([
+        "top", "bottom", "inner1", "inner2", "inner3", "inner4", "inner5", "inner6", "inner7",
+        "inner8"
+    ]);
+    let plated: Vec<&Value> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_plated_hole")
+        .collect();
+    assert_eq!(plated.len(), 40);
+    assert!(plated.iter().all(|e| e["layers"] == listed));
+    // The via and the 40 pads.
+    assert_eq!(about(&notes, "41 via(s) or plated pad(s) keep").count, 41);
+}

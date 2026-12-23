@@ -34,6 +34,10 @@ pub(super) struct Copper<'a> {
     by_id: BTreeMap<&'a str, &'static str>,
     /// Every copper layer ID from the top down; empty when the strata do not give the order.
     order: Vec<&'a str>,
+    /// The place of each layer in `order`.
+    places: BTreeMap<&'a str, usize>,
+    /// The first layer of the top and of the bottom.
+    outer: [Option<&'a str>; 2],
     /// The inner copper layers of the stack below `inner8`, from the top down. The target has no
     /// name for them.
     beyond: Vec<&'a str>,
@@ -78,6 +82,10 @@ impl<'a> Copper<'a> {
             }
         }
         let by_id = names.iter().copied().collect();
+        // A pad asks for each of its layers, so none of these questions may search a list.
+        let places = order.iter().enumerate().map(|(at, id)| (*id, at)).collect();
+        let first = |side: &str| names.iter().find(|(_, name)| *name == side).map(|n| n.0);
+        let outer = [first("top"), first("bottom")];
         let outside = if order.is_empty() {
             BTreeMap::new()
         } else {
@@ -88,6 +96,8 @@ impl<'a> Copper<'a> {
             names,
             by_id,
             order,
+            places,
+            outer,
             beyond,
             outside,
             plugged: false,
@@ -107,7 +117,8 @@ impl<'a> Copper<'a> {
 
     /// Whether this is an inner copper layer of the stack that the target cannot name.
     pub(super) fn is_beyond(&self, id: &str) -> bool {
-        self.beyond.contains(&id)
+        // The outer layers of the stack and `inner1` to `inner8` have a name.
+        self.places.contains_key(id) && !self.by_id.contains_key(id)
     }
 
     /// The inner copper layers of the stack that the target cannot name, from the top down.
@@ -122,16 +133,18 @@ impl<'a> Copper<'a> {
         if !bottom {
             return id;
         }
-        if let Some(at) = self.order.iter().position(|l| *l == id) {
-            return self.order.iter().rev().nth(at).copied().unwrap_or(id);
+        if let Some(at) = self.places.get(id) {
+            let mirrored = self.order.len().checked_sub(at.saturating_add(1));
+            let found = mirrored.and_then(|at| self.order.get(at));
+            return found.copied().unwrap_or(id);
         }
+        let [top, bottom] = self.outer;
         let other = match self.by_id.get(id) {
-            Some(&"top") => "bottom",
-            Some(&"bottom") => "top",
-            _ => return id,
+            Some(&"top") => bottom,
+            Some(&"bottom") => top,
+            _ => None,
         };
-        let found = self.names.iter().find(|(_, name)| *name == other);
-        found.map_or(id, |&(layer, _)| layer)
+        other.unwrap_or(id)
     }
 
     /// The name in the target of the layer where the layer `id` of a part's footprint lies.
@@ -198,8 +211,7 @@ impl<'a> Copper<'a> {
     /// `None` when the order or the name of an end is unknown, or `end` is not below `start`. A
     /// layer in between without a name is not in the list.
     pub(super) fn between(&self, start: &str, end: &str) -> Option<(Vec<Named<'a>>, bool)> {
-        let place = |id: &str| self.order.iter().position(|l| *l == id);
-        let (from, to) = (place(start)?, place(end)?);
+        let (from, to) = (*self.places.get(start)?, *self.places.get(end)?);
         if from >= to || !self.is_listed(start) || !self.is_listed(end) {
             return None;
         }

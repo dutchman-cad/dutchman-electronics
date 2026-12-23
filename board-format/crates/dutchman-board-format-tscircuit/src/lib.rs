@@ -418,6 +418,8 @@ fn pads<'a>(
                     None,
                 )?;
                 for (piece, (mut e, points)) in written.elements.into_iter().enumerate() {
+                    // The mask of each piece is looked up among all layers of the pad.
+                    work.spend(own.padstack.layers.len() as u64)?;
                     // Every piece has the mask and paste of its face. The first one says what of
                     // them is lost.
                     let mut again = Vec::new();
@@ -610,6 +612,8 @@ fn pads<'a>(
             };
             notes.extend(more.chords);
             for (piece, (mut e, points)) in more.elements.into_iter().enumerate() {
+                // The mask of each piece is looked up among all layers of the pad.
+                work.spend(own.padstack.layers.len() as u64)?;
                 mask::on_face(&masks, face.local, &mut e, &path, &mut again);
                 let side = face.local.as_slice();
                 mask::openings(copper.board, &own.padstack, side, &mut e, &path, &mut again);
