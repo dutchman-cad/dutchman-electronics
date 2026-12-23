@@ -168,3 +168,35 @@ fn a_cut_out_over_the_board_edge_is_written_whole() {
     let cutout = elements.iter().find(|e| e["type"] == "pcb_cutout").unwrap();
     same(area(&cutout["points"]), 16.0);
 }
+
+#[test]
+fn large_round_holes_that_cross_by_little_are_one_ring() {
+    // Two holes of radius 20 that share a sliver 0.03 wide. It lies at 2.8125 degrees, halfway
+    // between two of 64 points around each hole, where 64 chords leave a gap of 0.018.
+    let round = |x: f64, y: f64| {
+        json!([{"curve":{"type":"arc","center":{"x":x,"y":y},"radius":20.0,
+            "start_angle":0.0,"sweep":-360.0}}])
+    };
+    let (sin, cos) = 2.8125f64.to_radians().sin_cos();
+    let mut value: Value =
+        serde_json::from_str(include_str!("../../../examples/valid/copper-areas.json")).unwrap();
+    let board = &mut value["boards"]["b1"];
+    board["zones"] = json!({});
+    board["keepouts"] = json!({});
+    board["copper_regions"]["ell"]["regions"] = json!([{
+        "outer":contour(&[[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]),
+        "holes":[round(30.0, 30.0), round(30.0 + 39.97 * cos, 30.0 + 39.97 * sin)]}]);
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&doc, &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let pour = elements
+        .iter()
+        .find(|e| e["type"] == "pcb_copper_pour")
+        .unwrap();
+    let inner = pour["brep_shape"]["inner_rings"].as_array().unwrap();
+    assert_eq!(inner.len(), 1);
+    let found = area(&inner[0]["vertices"]);
+    let sliver = 4.0 / 3.0 * (20.0f64 * 0.03).sqrt() * 0.03;
+    let want = 800.0 * std::f64::consts::PI - sliver;
+    assert!((found - want).abs() < 0.01, "{found} is not {want}");
+}

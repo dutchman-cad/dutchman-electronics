@@ -112,7 +112,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | Neutral content | Circuit JSON output | Remaining loss |
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
-| Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font (the note names the font that is lost; a TrueType text is written at the size KiCad would state, not its em), pen width, bold, italic, spacing, wrapping, expressions, and visibility |
+| Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font (the note names the font that is lost; a TrueType text is written at the size KiCad would state, not its em), pen width, bold, italic, spacing, wrapping, and expressions. A hidden text is left out, because Circuit JSON shows every text |
 | Drawings on copper | See [Drawings on copper](#drawings-on-copper) | See there |
 | Silk graphics | Straight path runs, rectangular areas at any turn, other filled areas as rectangles, complete circles, and circular arcs as chords | Other curves in paths, splines, areas with holes that are not filled, and stroke styles other than solid |
 | Courtyard, fabrication, and mechanical drawings and texts | See [Other drawings](#other-drawings) | See there |
@@ -182,7 +182,9 @@ no copper and there is no note; where the ring reaches past it, there is a `targ
 note at `padstack/layers`. A footprint is
 described as if its component were on the top ([frames and sides](model.md#frames-and-sides)), so
 for a part on the bottom side we mirror all its copper layers back, the inner ones too. Shapes on a plane with negative
-polarity are gaps, not copper, and are left out. [Internal planes](planes.md)
+polarity are gaps, not copper, and are left out: the `layers` of a pad or via do not list that plane. Holes of one area that cross are joined first. We look
+for crossings on chords within 0.0005 mm of each arc, or on 1,024 chords for one with a radius
+above about 100 mm. [Internal planes](planes.md)
 lists the planes of our boards with their areas. The next section covers blind and buried vias.
 
 **Holes.** A footprint pad that is only unplated holes, with no copper left on any layer it names,
@@ -373,7 +375,8 @@ so.
 and `/paste`, from the vendored `src/pcb/pcb_solder_paste.ts`. An opening of its own shape on the
 paste layer is the paste, at its own offset and rotation. A margin of the pad's own beside such an
 opening is not applied, and gets a note. Without an opening, the paste is the copper with the paste
-margin around it.
+margin around it. A side with several paste layers gets the paste of each of them: the later ones end
+in `/paste/1` and so on. Two layers in a row that say the same are one paste.
 
 A plated pad with a hole (pin in paste) gets a `pcb_solder_paste` on each side that states paste, with
 the same shapes, around that side's copper. It has the ID of the pad, `/paste/`, and the side, names
@@ -492,7 +495,8 @@ that is thinner than a strip may come out shorter or narrower than it is.
 
 **Bounds.** One area may have 10,000 corners, counting the ends of the chords, and become 4,096
 rectangles. All filled areas of a board may become 20,000 rectangles, taken in the order of their
-IDs.
+IDs. One area may also take at most half of the work that the board has left of its limit, so an
+area that is slow to cut up is left out and does not stop the whole board.
 
 We do not draw the edge of a filled area in place of its fill. An edge needs a stroke width, and the
 drawing states none, so every width would be our invention. A width of zero is no way out either:
@@ -593,7 +597,10 @@ side, at the same offset and rotation, is written as that margin; for a plated p
 to open by the same one. Every other opening leaves the pad uncovered
 (`is_covered_with_solder_mask` set to false), with a `target.feature_dropped` note at the opening:
 the mask then opens over all of the copper, also where the source covers it, and not beyond the
-copper. That opens no less than the source does over the pad. We do not write the per-side margins
+copper. That opens no less than the source does over the pad. A plated pad has one setting for both
+faces. When one face draws its opening exactly at the copper and the other has a margin, we write the
+margin, with a note at the opening. When one face draws another opening, the margin of the other face
+is left out, with a note at `padstack/margins`. We do not write the per-side margins
 of a rectangle: the definitions do not say in which frame a turned rectangle reads them.
 
 A margin that comes from a rule of the board is written like one of the pad's own. Where it came from
@@ -658,7 +665,7 @@ A loss note stands at the smallest thing that was lost. When an object is writte
 | Via or pad | It is not written at all: at its own path |
 | Its padstack | A layer is drawn that the element does not list, whose copper differs from what is written, or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
 | Its drill | The source gives a plating thickness, a backdrill, or what the size means. A surface pad has no drill, so it has no such note |
-| Drawing | It is not written at all, for example because it is not on a silkscreen layer: at its own path. When only a part of it is lost, the note is at that part: a piece, `filled`, or `stroke`, as [the table of areas](#filled-silkscreen-areas) says. A dashed or dotted stroke has its note at `stroke/style` |
+| Drawing | It is not written at all, for example because it is not on a silkscreen layer: at its own path. When only a part of it is lost, the note is at that part: a piece, `filled`, or `stroke`, as [the table of areas](#filled-silkscreen-areas) says. A dashed or dotted stroke has its note at `stroke/style`, unless every element of it says that it is dashed |
 | Component | For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |
 
 An outer layer that the padstack of a through via or pad does not mention is still listed, because the
@@ -726,7 +733,7 @@ tracks and copper regions, so they are written as those, once.
 A trace of a part's drawing has the part's `pcb_component_id`. A pour has no such field, so a
 filled shape of a part has a note at its `owner`. Left out, with a note: a drawing with no width
 that is not filled, a curve that is not a line, arc, or circle, and copper on a layer that the file
-cannot name, including a plane with negative polarity, where a drawing is a gap. Stroke styles
+cannot name, including a plane with negative polarity, where a drawing or a text is a gap. Stroke styles
 other than solid get a note, and the copper is written solid.
 
 ## Other drawings
@@ -748,8 +755,17 @@ Left out, with a note: a courtyard drawing without a written part, a drawing wit
 element can fill, an area with holes, a spline or an ellipse, a note text anchored at the middle of a side,
 and anything on a layer on neither the top nor the bottom. We choose no side for such a layer. A courtyard
 has no pen width, a `pcb_note_text` has no turn, and a `pcb_fabrication_note_text` has no mirroring.
-A `pcb_note_*` element holds the name of its mechanical layer in `name`; the definitions do not say what
+A `pcb_note_*` element holds the name of its mechanical layer in `name`, and when none of the drawings
+and texts of such a layer is written, the name has a note; the definitions do not say what
 `name` means.
+
+An area with a stroke that does not say whether it is filled is written as not filled, with a note at its
+`filled`, on these layers and on copper. The outline of a courtyard says nothing about a fill, so it needs
+no note.
+
+An outline that crosses itself needs a fill rule to say what lies inside it, and no element has one. A
+board outline, a courtyard area, or a filled fabrication or mechanical area with such a rule is written as
+its lines, with a note at its `fill_rule`. A paste area with one is left out, as a copper area is.
 
 Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
 for each layer and reason, with drawings and texts apart. It names the layer, the count, and which of the

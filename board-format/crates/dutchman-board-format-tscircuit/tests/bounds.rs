@@ -302,3 +302,111 @@ fn the_paths_of_lost_objects_count_while_they_are_collected() {
     let doc = named(&"b".repeat(2000), value);
     assert_output_refused(&doc, &limits(5000, 100_000));
 }
+
+/// A square with one round corner. Its arc is a quarter turn of about 5,000 chords.
+fn one_round_corner() -> Value {
+    json!({"state":"shape","shape":{"type":"rounded_rectangle","width":20_000,"height":20_000,
+        "corner_radius":8_105,"corners":["top_left"]}})
+}
+
+/// A board with paste on the top and one part with the pads `p` and `q`, which are alike.
+fn two_pads(pad: &Value) -> Document {
+    let mut value = board();
+    value["layers"]["paste"] = json!({"kind":"paste","side":"top"});
+    value["footprints"] = json!({"f":{"pads":{"p":pad,"q":pad}}});
+    value["components"] = json!({"c":{"footprint":"f","designator":"U1","body_mode":"unknown",
+        "placement":{"position":{"x":10,"y":20},"side":"top"}}});
+    document(value)
+}
+
+#[test]
+fn the_corners_of_a_pad_count_in_full_before_the_next_pad() {
+    let square = json!({"state":"shape","shape":{"type":"rectangle","width":1,"height":1}});
+    let at = json!({"x":0,"y":0});
+    let drill = json!([{"id":"d","profile":{"type":"round","diameter":0.3},"plating":"plated",
+        "span":{"type":"through"}}]);
+    let copper = json!({"number":"1","position":at,
+        "padstack":{"layers":{"top":one_round_corner()}}});
+    let paste = json!({"number":"1","position":at,
+        "padstack":{"layers":{"top":square,"paste":one_round_corner()}}});
+    let mut plated = copper.clone();
+    plated["padstack"]["layers"]["bot"] = one_round_corner();
+    // The two pads of a footprint need their own drill IDs, so only one of them has a hole here.
+    plated["drills"] = drill;
+    for (kind, pad) in [("copper", copper), ("paste", paste)] {
+        let doc = two_pads(&pad);
+        // The 5,000 corners of one pad take more than 100,000 bytes, and the chords of the second
+        // pad would take more work than is left.
+        let refusal = encode(&doc, &limits(8_000, 100_000), false).unwrap_err();
+        assert_eq!(refusal.code, "budget.max_output_bytes", "{kind}");
+        let refusal = encode(&doc, &limits(8_000, 100_000_000), false).unwrap_err();
+        assert_eq!(refusal.code, "budget.max_work_units", "{kind}");
+    }
+    let mut value = serde_json::to_value(two_pads(&plated)).unwrap();
+    let pads = &mut value["boards"]["b"]["footprints"]["f"]["pads"];
+    pads["q"]["drills"] = json!([]);
+    let doc: Document = serde_json::from_value(value).unwrap();
+    assert_output_refused(&doc, &limits(8_000, 100_000));
+}
+
+#[test]
+fn every_polygon_comes_back_in_canonical_form() {
+    let corners = |points: &[[f64; 2]]| -> Value {
+        let next = points.iter().cycle().skip(1);
+        points.iter().zip(next).map(|(a, b)| line(*a, *b)).collect()
+    };
+    let outer = corners(&[[1.0, 1.0], [9.0, 1.0], [9.0, 9.0], [1.0, 9.0]]);
+    let inner = |x: f64| corners(&[[x, 5.0], [x + 1.0, 5.0], [x + 1.0, 4.0], [x, 4.0]]);
+    let region = json!({"outer":outer,"holes":[inner(2.0), inner(4.0)]});
+    let corner = json!({"state":"shape","shape":{"type":"rounded_rectangle","width":2,"height":2,
+        "corner_radius":0.5,"corners":["top_left"]}});
+    let mut value = board();
+    value["layers"]["paste"] = json!({"kind":"paste","side":"top"});
+    value["copper_regions"] = json!({"r":{"net":{"state":"unconnected"},"layer":"bot",
+        "regions":[region]}});
+    value["graphics"] = json!({"g":{"layer":"paste","filled":true,
+        "geometry":{"type":"area","region":region}}});
+    value["footprints"] = json!({"f":{"pads":{
+        "hole":{"number":"1","position":{"x":0,"y":0},
+            "padstack":{"layers":{"top":corner,"bot":corner,"paste":corner}},
+            "drills":[{"id":"d","profile":{"type":"round","diameter":0.3},"plating":"plated",
+                "span":{"type":"through"}}]},
+        "smd":{"number":"2","position":{"x":5,"y":0},
+            "padstack":{"layers":{"top":corner,"paste":corner}}}
+    }}});
+    value["components"] = json!({"c":{"footprint":"f","designator":"U1","body_mode":"unknown",
+        "placement":{"position":{"x":20,"y":20},"side":"top"}}});
+    let encoded = encode(&document(value), &Budget::default(), false).unwrap();
+    let tree = parse_value(&encoded.bytes, &Budget::default()).unwrap();
+    assert_eq!(canonical_bytes(&tree, u64::MAX).unwrap(), encoded.bytes);
+    let elements = tree.as_array().unwrap();
+    let count = |list: &Value| list.as_array().unwrap().len();
+    let pour = find(elements, "pcb_copper_pour");
+    assert_eq!(count(&pour["brep_shape"]["outer_ring"]["vertices"]), 4);
+    let rings = pour["brep_shape"]["inner_rings"].as_array().unwrap();
+    assert_eq!(rings.len(), 2);
+    assert!(rings.iter().all(|r| count(&r["vertices"]) == 4));
+    let paste: Vec<&Value> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_solder_paste")
+        .collect();
+    assert_eq!(paste.len(), 3);
+    let drawn = paste.iter().find(|e| e["holes"].is_array()).unwrap();
+    assert_eq!(count(&drawn["points"]), 4);
+    assert_eq!(count(&drawn["holes"]), 2);
+    assert!(drawn["holes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|h| count(h) == 4));
+    // Three sharp corners and the chords of the round one.
+    let pad = count(&find(elements, "pcb_smtpad")["points"]);
+    assert!(pad > 10, "{pad}");
+    assert_eq!(
+        count(&find(elements, "pcb_plated_hole")["pad_outline"]),
+        pad
+    );
+    for own in paste.iter().filter(|e| !e["holes"].is_array()) {
+        assert_eq!(count(&own["points"]), pad);
+    }
+}

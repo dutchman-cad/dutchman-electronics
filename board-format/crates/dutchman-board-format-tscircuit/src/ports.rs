@@ -1,7 +1,42 @@
-//! Port names, so that a pad on a net always has a port to hold the net.
+//! Port names, so that a pad on a net always has a port to hold the net, and which elements belong to
+//! which pad.
 use dutchman_board_core::{BudgetExceeded, Disposition, Note, Stage, WorkMeter};
 use dutchman_board_model::{Footprint, Pad};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The elements of each pad: its surface pads and its plated hole. Their places in the file tell
+/// which pad they belong to, because the ID of one may read like the ID of another pad.
+#[derive(Default)]
+pub(super) struct Elements<'a> {
+    ids: BTreeSet<String>,
+    /// By the IDs of the component and the pad.
+    places: BTreeMap<(&'a str, &'a str), Vec<usize>>,
+}
+
+impl<'a> Elements<'a> {
+    /// Takes the ID for the element at `place` in the file, which belongs to `pad`. An ID that
+    /// another element has gets hyphens until none has it.
+    pub(super) fn take(
+        &mut self,
+        pad: (&'a str, &'a str),
+        place: usize,
+        mut id: String,
+        work: &mut WorkMeter,
+    ) -> Result<String, BudgetExceeded> {
+        while !self.ids.insert(id.clone()) {
+            work.spend(1)?;
+            id.push('-');
+        }
+        self.places.entry(pad).or_default().push(place);
+        Ok(id)
+    }
+
+    /// Where the elements of a pad are, the first one first.
+    pub(super) fn of(&self, pad: (&str, &str)) -> &[usize] {
+        let places = self.places.get(&pad);
+        places.map(Vec::as_slice).unwrap_or_default()
+    }
+}
 
 /// What every generated port name starts with.
 const GENERATED: &str = "unnumbered-";

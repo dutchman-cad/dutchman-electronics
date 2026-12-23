@@ -57,6 +57,9 @@ fn loss(notes: &mut Vec<Note>, path: &str) {
         .with_path(path),
     );
 }
+const CROSSING_BOARD: &str = "The source says which parts inside the outlines of the board are \
+    board where their lines cross, and Circuit JSON cannot say that, so the file holds the lines \
+    alone. Compare the outline with the original board";
 /// The most characters of a font name that a note repeats.
 const MAX_FONT_NAME: usize = 40;
 /// Why a text's font is lost, which names the font.
@@ -275,15 +278,29 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
         value.get("pads").map_or(0, least_bytes) / COPIED_BYTES,
     )
 }
+/// Adds each note of `more` that says something new: neither the notes from `start` on nor the ones
+/// before it in `more` say it.
+fn add_new(notes: &mut Vec<Note>, start: usize, more: Vec<Note>) {
+    fn said(note: &Note) -> (&str, &str, &[String]) {
+        (&note.code, &note.message, &note.field_paths)
+    }
+    let new: Vec<bool> = {
+        let mut known: BTreeSet<_> = notes.iter().skip(start).map(said).collect();
+        more.iter().map(|note| known.insert(said(note))).collect()
+    };
+    let more = more.into_iter().zip(new);
+    notes.extend(more.filter_map(|(note, new)| new.then_some(note)));
+}
 fn pads<'a>(
-    (copper, planes, others, tally): (
+    (copper, planes, others, tally, elements): (
         &areas::Copper,
         &joined::Joined,
         &mut reach::Others,
         &mut beyond::Tally<'a>,
+        &mut ports::Elements<'a>,
     ),
-    fp: &Footprint,
-    component: &'a Component,
+    fp: &'a Footprint,
+    (cid, component): (&'a str, &'a Component),
     (owner, source): (&str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
@@ -292,6 +309,8 @@ fn pads<'a>(
     let place = &component.placement;
     for (id, p) in &fp.pads {
         growth.check(out, notes)?;
+        let told_before = notes.len();
+        let id_of_pad = id.as_str();
         let element = format!("{owner}/pads/{id}");
         let path = format!("{source}/pads/{id}");
         if areas::copperless_pad(copper, p, place, (owner, path.as_str()), out, notes) {
@@ -417,7 +436,9 @@ fn pads<'a>(
                     (&mut *growth, &mut *work),
                     None,
                 )?;
-                for (piece, mut e) in written.elements.into_iter().enumerate() {
+                for (piece, (mut e, points)) in written.elements.into_iter().enumerate() {
+                    // The mask of each piece is looked up among all layers of the pad.
+                    work.spend(own.padstack.layers.len() as u64)?;
                     // Every piece has the mask and paste of its face. The first one says what of
                     // them is lost.
                     let mut again = Vec::new();
@@ -426,6 +447,7 @@ fn pads<'a>(
                     let side = face.local.as_slice();
                     mask::openings(copper.board, &own.padstack, side, &mut e, &path, told);
                     let id = surface::id(&element, face.layer, layers == 0, piece);
+                    let id = elements.take((cid, id_of_pad), out.len(), id, work)?;
                     count += 1;
                     let drawn = e.get("shape") == Some(&json!("polygon"));
                     if let Some(m) = e.as_object_mut() {
@@ -441,9 +463,11 @@ fn pads<'a>(
                             m.insert("y".into(), json!(pos.y));
                         }
                     }
-                    let paste = solder.elements(&e, piece);
-                    out.push(e);
-                    out.extend(paste);
+                    if drawn {
+                        growth.points(out.len(), "points", &points)?;
+                    }
+                    out.push(e.clone());
+                    solder.write((&e, &points), piece, out, growth)?;
                 }
                 layers += 1;
                 growth.elements(out)?;
@@ -561,8 +585,9 @@ fn pads<'a>(
         mask::through_pad(copper.board, &p.padstack, &mut e, &path, notes);
         let sides = [Side::Top, Side::Bottom];
         mask::openings(copper.board, &own.padstack, &sides, &mut e, &path, notes);
+        let hole = elements.take((cid, id_of_pad), out.len(), element.clone(), work)?;
         if let Some(m) = e.as_object_mut() {
-            m.insert("pcb_plated_hole_id".into(), json!(element));
+            m.insert("pcb_plated_hole_id".into(), json!(hole));
             m.insert("layers".into(), json!(layers));
             m.insert("pcb_component_id".into(), json!(owner));
             if let Some(number) = &p.number {
@@ -570,6 +595,9 @@ fn pads<'a>(
             }
             m.insert("x".into(), json!(pos.x));
             m.insert("y".into(), json!(pos.y));
+        }
+        if !written.outline.is_empty() {
+            growth.points(out.len(), "pad_outline", &written.outline)?;
         }
         out.push(e);
         let mut faces: Vec<_> = ls
@@ -604,13 +632,16 @@ fn pads<'a>(
                 continue;
             };
             notes.extend(more.chords);
-            for (piece, mut e) in more.elements.into_iter().enumerate() {
+            for (piece, (mut e, points)) in more.elements.into_iter().enumerate() {
+                // The mask of each piece is looked up among all layers of the pad.
+                work.spend(own.padstack.layers.len() as u64)?;
                 mask::on_face(&masks, face.local, &mut e, &path, &mut again);
                 let side = face.local.as_slice();
                 mask::openings(copper.board, &own.padstack, side, &mut e, &path, &mut again);
                 let drawn = e.get("shape") == Some(&json!("polygon"));
+                let id = surface::id(&element, face.layer, false, piece);
+                let id = elements.take((cid, id_of_pad), out.len(), id, work)?;
                 if let Some(m) = e.as_object_mut() {
-                    let id = surface::id(&element, face.layer, false, piece);
                     m.insert("pcb_smtpad_id".into(), json!(id));
                     m.insert("layer".into(), json!(face.layer));
                     m.insert("pcb_component_id".into(), json!(owner));
@@ -623,21 +654,21 @@ fn pads<'a>(
                         m.insert("y".into(), json!(pos.y));
                     }
                 }
+                if drawn {
+                    growth.points(out.len(), "points", &points)?;
+                }
                 out.push(e);
             }
             growth.elements(out)?;
         }
-        for note in again {
-            if !notes.contains(&note) {
-                notes.push(note);
-            }
-        }
+        // Every note about this pad names it, so no note from before the pad says the same.
+        add_new(notes, told_before, again);
         surface::stacked(faces.len(), &path, notes);
         paste::holed(
             copper.board,
             &p.padstack,
             (&on_board, angle, bottom),
-            (&element, owner),
+            (&hole, owner),
             (path.as_str(), &mut *notes),
             (&mut *growth, &mut *work),
             out,
@@ -720,6 +751,7 @@ fn connectivity(
     bid: &str,
     // The paths of pads that are left out and counted, without a note of their own.
     gone: BTreeSet<String>,
+    elements: &ports::Elements,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
     (work, growth): (&mut dutchman_board_core::WorkMeter, &mut Growth),
@@ -727,10 +759,6 @@ fn connectivity(
     let members = members(b);
     let mut names: BTreeMap<&str, BTreeMap<&str, String>> = BTreeMap::new();
     let none = Members::default();
-    let pads = places(out, |e| {
-        e.get("pcb_smtpad_id")
-            .or_else(|| e.get("pcb_plated_hole_id"))
-    });
     let traces = places(out, |e| e.get("pcb_trace_id"));
     let vias = places(out, |e| e.get("pcb_via_id"));
     // The pads that are left out have their note already.
@@ -746,7 +774,6 @@ fn connectivity(
         let trace_id = format!("{net_id}/trace");
         let mut ports = Vec::new();
         for (cid, c, pid) in &members.pads {
-            let pad_id = format!("{bid}/{cid}/pads/{pid}");
             let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
             let Some(footprint) = b.footprints.get(&c.footprint) else {
                 continue;
@@ -754,7 +781,14 @@ fn connectivity(
             let Some(pad) = footprint.pads.get(*pid) else {
                 continue;
             };
-            let Some(element) = pads.get(&pad_id).and_then(|i| out.get_mut(*i)) else {
+            let own = elements.of((cid, pid));
+            let first = own.first().and_then(|i| out.get_mut(*i));
+            let named = first.and_then(|element| {
+                let id = element.get("pcb_smtpad_id");
+                let id = id.or_else(|| element.get("pcb_plated_hole_id"))?;
+                Some((format!("{}/port", id.as_str()?), element))
+            });
+            let Some((port_id, element)) = named else {
                 // What is there without a port, such as a hole without copper, loses its net.
                 if !omitted.contains(&source) {
                     loss(notes, &format!("{source}/net"));
@@ -767,34 +801,31 @@ fn connectivity(
                 Entry::Vacant(new) => new.insert(ports::generated(footprint, work)?),
             };
             let name = ports::name(generated, pid, pad, &source, notes);
-            let port_id = format!("{pad_id}/port");
             element["pcb_port_id"] = json!(port_id);
             let mut layers = element
                 .get("layers")
                 .cloned()
                 .unwrap_or_else(|| json!([element.get("layer")]));
-            // A surface pad has one element for each piece of its copper on each layer.
-            let own = element.get("layer").cloned();
+            // A surface pad has one element for each piece of its copper on each layer. A plated
+            // pad may have surface pads over it, on layers that it lists itself.
             let surface = element.get("type") == Some(&json!("pcb_smtpad"));
-            for layer in ["top", "bottom"].into_iter().chain(areas::INNER) {
-                // A plated pad may have surface pads over it, on layers that it lists itself.
-                let first = own == Some(json!(layer));
-                if !(first || pad.padstack.layers.len() > 1) {
+            let mut last = element.get("layer").cloned();
+            for i in own.iter().skip(1) {
+                let Some(more) = out.get_mut(*i) else {
+                    continue;
+                };
+                more["pcb_port_id"] = json!(port_id);
+                growth.add(&port_id)?;
+                // The pieces on one layer follow each other.
+                let layer = more.get("layer").cloned();
+                if layer == last {
                     continue;
                 }
-                for piece in 0usize.. {
-                    let id = surface::id(&pad_id, layer, first, piece);
-                    let Some(more) = pads.get(&id).and_then(|i| out.get_mut(*i)) else {
-                        break;
-                    };
-                    more["pcb_port_id"] = json!(port_id);
-                    if piece > 0 {
-                        growth.add(&port_id)?;
-                    } else if let (true, Some(layers)) = (surface && !first, layers.as_array_mut())
-                    {
-                        layers.push(json!(layer));
-                    }
+                if let (true, Some(layer), Some(layers)) = (surface, &layer, layers.as_array_mut())
+                {
+                    layers.push(layer.clone());
                 }
+                last = layer;
             }
             let pos = transform(shapes::middle(pad), &c.placement);
             out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
@@ -878,6 +909,15 @@ fn text_elements(
             counted.add(&t.layer, drawings::NO_SIDE, &path);
             continue;
         };
+        if t.visible == Some(false) {
+            counted.add(&t.layer, drawings::HIDDEN_TEXT, &path);
+            continue;
+        }
+        if on.is_some_and(|l| l.kind == LayerKind::Copper && l.polarity == Some(Polarity::Negative))
+        {
+            counted.add(&t.layer, drawings::NEGATIVE_TEXT, &path);
+            continue;
+        }
         let anchor = match t.anchor {
             Anchor::TopLeft => "top_left",
             Anchor::TopCenter => "top_center",
@@ -900,8 +940,9 @@ fn text_elements(
             counted.add(&t.layer, why, &path);
             continue;
         }
+        // A text that is written is shown, so `visible` is no loss here.
         let mut allowed = vec![
-            "text", "size", "layer", "anchor", "position", "owner", "font",
+            "text", "size", "layer", "anchor", "position", "owner", "font", "visible",
         ];
         let mut e = json!({"type":kind,"font":"tscircuit2024","text":t.text,"font_size":t.kicad_size(),"layer":l,"anchor_position":t.position,"anchor_alignment":anchor});
         if let Some(fields) = e.as_object_mut() {
@@ -1049,6 +1090,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
+        let mut elements = ports::Elements::default();
         extras(
             &serialized(b),
             &[
@@ -1104,6 +1146,11 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let mut element = json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":[],"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers});
                 fields.mark(&mut element);
                 out.push(element);
+                if region.fill_rule.is_some() {
+                    let at = format!("{bp}/boundary/fill_rule");
+                    let note = Note::new("target.feature_dropped", Stage::Encode, CROSSING_BOARD);
+                    notes.push(note.with_path(at));
+                }
                 for (i, h) in region.holes.iter().enumerate() {
                     let cutout = format!("{bid}/cutout/{i}");
                     let path = format!("{bp}/boundary/holes/{i}");
@@ -1166,9 +1213,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
                 work.spend(looked_at.saturating_add(*copied))?;
                 let paths = (owner.as_str(), source.as_str());
-                let stack = (&copper, &planes, &mut others, &mut tally);
+                let stack = (&copper, &planes, &mut others, &mut tally, &mut elements);
                 let limits = (&mut growth, &mut work);
-                pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
+                pads(stack, fp, (id, c), paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter() {
                     let path = format!("{source}{field}");
                     if field != "/footprint/name" {
@@ -1178,11 +1225,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     }
                 }
             }
-            // At height 0 the part sits on the board, where every part of the target does.
+            // At height 0 the part sits on the board, where every part of the target does. A
+            // mirrored part is left out above, so a `mirror` here says that there is none.
             let placed: &[&str] = if p.z == 0.0 {
-                &["position", "rotation", "side", "z"]
+                &["position", "rotation", "side", "mirror", "z"]
             } else {
-                &["position", "rotation", "side"]
+                &["position", "rotation", "side", "mirror"]
             };
             extras(
                 &serialized(p),
@@ -1376,9 +1424,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         )?;
         growth.check(&out, &notes)?;
         let limits = (&mut work, &mut growth);
-        connectivity(b, bid, tally.gone, &mut out, &mut notes, limits)?;
+        connectivity(b, bid, tally.gone, &elements, &mut out, &mut notes, limits)?;
         let parts = (bp.as_str(), &parts);
         text_elements(b, parts, &mut out, &mut notes, &mut growth, &mut counted)?;
+        envelope::note_names(b, &bp, &out, &mut notes, &mut growth)?;
         counted.notes(b, &mut notes);
         areas::missing_holes(b, &bp, &out, &mut notes);
         growth.check(&out, &notes)?;
