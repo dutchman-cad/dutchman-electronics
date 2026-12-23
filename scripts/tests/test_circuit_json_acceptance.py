@@ -1389,6 +1389,21 @@ class AreaTests(unittest.TestCase):
         self.assertFalse(check.same_shape(check.circle(3.003, 4.0, 2.0), rings))
 
 
+class SharperTests(unittest.TestCase):
+    """What a note on an object, or no note at all, once let pass."""
+
+    @staticmethod
+    def square(size):
+        return [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size)]
+
+    def test_an_approximation_excuses_no_more_than_its_bound(self):
+        area = {'layer': 'top', 'net': 'GND', 'contours': [self.square(10.0)], 'key': '/a',
+                'known': True}
+        noted = check.Notes([('geometry.approximated', '/a', 0.001)], False)
+        cell = check.compare_areas([area], [], [], [], noted)
+        self.assertIn('100.000 of 100.000 mm2 missing', ' '.join(cell.wrong))
+
+
 class HandWrittenTests(unittest.TestCase):
     def test_the_examples_give_their_recorded_numbers(self):
         examples = SCRIPTS.parent / 'board-format/examples/valid'

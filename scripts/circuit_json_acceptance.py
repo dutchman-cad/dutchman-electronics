@@ -2033,8 +2033,12 @@ def compare_areas(source, written, texts, written_texts, notes):
             if i < len(mine):
                 if area > slack:
                     whole = area_of(item['contours'])
+                    # An edge that moves by the noted bound takes no more area than this.
+                    bound = notes.bounds.get(item['key'])
                     cell.differ(notes.left_out(item['key'], '')
-                                or item['key'] in notes.bounds,
+                                or bound is not None
+                                and area <= length_of(item['contours']) * (bound + TOLERANCE)
+                                + CROSSING,
                                 f'{what}: {area:.3f} of {whole:.3f} mm2 missing')
                 elif not item['known']:
                     # An area of a zone has the note of the zone, whose fill it is.
