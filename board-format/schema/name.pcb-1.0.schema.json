@@ -864,6 +864,25 @@
         },
         {
           "additionalProperties": false,
+          "description": "The least distance from copper to the edge of the board.",
+          "properties": {
+            "min": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "edge_clearance",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "min"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "max": {
               "format": "double",

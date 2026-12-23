@@ -766,6 +766,19 @@ fn a_clearance_rule_below_kicads_default_class_states_that_class() {
 }
 
 #[test]
+fn an_edge_clearance_rule_is_the_board_minimum_to_the_edge() {
+    let mut value = plain_board();
+    value["boards"]["b"]["rules"] = json!({
+        "r": { "scope": [{ "type": "all" }],
+               "constraint": { "type": "edge_clearance", "min": 0.3 } }
+    });
+    assert_eq!(
+        written(&document(value))["board"]["design_settings"]["rules"],
+        json!({ "min_copper_edge_clearance": 0.3 })
+    );
+}
+
+#[test]
 fn the_distance_of_two_holes_follows_what_kicad_compares() {
     // Holes of 0.4 mm whose edges are 0.1 mm apart.
     let size = (0.8, 0.4);

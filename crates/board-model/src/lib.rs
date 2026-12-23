@@ -1151,6 +1151,8 @@ pub struct Stratum {
 pub enum RuleConstraint {
     /// The least distance between copper of different nets on one layer.
     Clearance { min: f64 },
+    /// The least distance from copper to the edge of the board.
+    EdgeClearance { min: f64 },
     /// The widths a track may have, on every copper layer the board has. `None` for a value the
     /// file does not state for all of them.
     TrackWidth {

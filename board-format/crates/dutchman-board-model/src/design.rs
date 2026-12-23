@@ -85,6 +85,10 @@ pub enum Constraint {
     Clearance {
         min: f64,
     },
+    /// The least distance from copper to the edge of the board.
+    EdgeClearance {
+        min: f64,
+    },
     TrackWidth {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min: Option<f64>,

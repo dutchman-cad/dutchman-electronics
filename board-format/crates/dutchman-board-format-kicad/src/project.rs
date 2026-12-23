@@ -486,7 +486,7 @@ struct Minimum<'a> {
 
 /// The board minimums. Only a rule for the whole board is one; the others are noted. A minimum that
 /// no rule states, or that a rule states larger than the smallest object, comes from that object.
-/// The neutral format has no rule for the distances from copper to a hole and to the board's edge.
+/// The neutral format has no rule for the distance from copper to a hole.
 ///
 /// With the minimums of a KiCad project in `saved`, those are the source's own: they go in as they
 /// are, a rule that states the same value changes nothing, and we measure no other minimum, because
@@ -531,6 +531,9 @@ fn minimums(
                 continue;
             }
             Constraint::Clearance { min } => state("min_clearance", "min", Some(*min)),
+            Constraint::EdgeClearance { min } => {
+                state(sizes::EDGE_CLEARANCE.key, "min", Some(*min));
+            }
             Constraint::TrackWidth {
                 min,
                 preferred,
