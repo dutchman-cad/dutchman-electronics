@@ -449,6 +449,52 @@
     "notes": [],
     "shorts": []
   },
+  "k5-board-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1,
+      "VCC": 1
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k5-board.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1,
+      "VCC": 1
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k5-names-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-names.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-text-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 2
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k5-text.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 2
+    },
+    "notes": [],
+    "shorts": []
+  },
   "k9-paste-ratio.kicad_pcb": {
     "complete": true,
     "isolated": {},

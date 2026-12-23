@@ -1,0 +1,327 @@
+//! Boards of KiCad 4 and 5, checked against what KiCad 10.0.9 saves after opening them (the
+//! `k5-*` boards in `tests/boards`; their README files have the numbers).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+
+use board_model::{
+    Board, Contour, CopperItem, Graphic, InputFormat, ModelRef, ReadOutcome, Segment, Severity,
+};
+use kicad_pcb::{board_rules, KiCad};
+
+fn bytes(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards")
+        .join(format!("{name}.kicad_pcb"));
+    std::fs::read(path).unwrap()
+}
+
+fn read(name: &str) -> ReadOutcome {
+    KiCad.read(&bytes(name)).unwrap()
+}
+
+/// An item as text with its numbers to a thousandth.
+fn short(item: impl std::fmt::Debug) -> String {
+    format!("{item:.3?}")
+        .replace("-0.000", "0.000")
+        .replace("360.000", "0.000")
+}
+
+fn sorted<T: std::fmt::Debug>(items: &[T]) -> Vec<String> {
+    let mut all: Vec<String> = items.iter().map(short).collect();
+    all.sort();
+    all
+}
+
+/// The copper that is not a zone's fill, each with its paste and zone settings. KiCad 10 states
+/// the protection of every via, so that is left aside.
+fn copper(board: &Board) -> Vec<String> {
+    let mut all: Vec<String> = board
+        .copper
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !matches!(item, CopperItem::Region { .. }))
+        .map(|(i, item)| {
+            let mut item = item.clone();
+            if let CopperItem::Via { protection, .. } = &mut item {
+                *protection = Default::default();
+            }
+            short((
+                item,
+                board.pad_paste.get(&i),
+                board.hole_paste.get(&i),
+                board.zone_settings.pads.get(&i),
+            ))
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// The box of a contour of straight pieces.
+fn bounds(contour: &Contour) -> [f64; 4] {
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for segment in &contour.segments {
+        let Segment::Line { from, to } = segment else {
+            unreachable!("a fill has straight pieces")
+        };
+        for p in [from, to] {
+            b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
+        }
+    }
+    b
+}
+
+fn area(contour: &Contour) -> f64 {
+    contour
+        .segments
+        .iter()
+        .map(|s| match s {
+            Segment::Line { from, to } => (from.x * to.y - to.x * from.y) / 2.0,
+            Segment::Arc { .. } => unreachable!("a fill has straight pieces"),
+        })
+        .sum::<f64>()
+        .abs()
+}
+
+/// Each fill's box, area, and hole boxes, by where it lies.
+fn fills(board: &Board) -> Vec<([f64; 4], f64, Vec<[f64; 4]>)> {
+    let mut all: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Region { contour, holes, .. } => Some((
+                bounds(contour),
+                area(contour),
+                holes.iter().map(bounds).collect::<Vec<_>>(),
+            )),
+            _ => None,
+        })
+        .collect();
+    all.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+    all
+}
+
+fn near(a: [f64; 4], b: [f64; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.001)
+}
+
+fn no_dropped(outcome: &ReadOutcome, allowed: &[&str]) {
+    for note in &outcome.notes {
+        assert!(
+            note.severity != Severity::Dropped
+                || allowed.iter().any(|word| note.message.contains(word)),
+            "{}",
+            note.message
+        );
+    }
+}
+
+#[test]
+fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
+    let (old, new) = (read("k5-board"), read("k5-board-upgraded"));
+    // Both copies have the same drawings on layers that are not read.
+    no_dropped(&old, &["Dwgs.User"]);
+    let (old, new) = (old.board, new.board);
+    assert_eq!(copper(&old), copper(&new));
+    assert_eq!(sorted(&old.graphics), sorted(&new.graphics));
+    assert_eq!(sorted(&old.texts), sorted(&new.texts));
+    assert_eq!(sorted(&old.mask_openings), sorted(&new.mask_openings));
+    assert_eq!(sorted(&old.components), sorted(&new.components));
+    assert_eq!(sorted(&old.keepouts), sorted(&new.keepouts));
+    assert_eq!(old.outline.outer.segments.len(), 5);
+    assert_eq!(
+        sorted(&old.outline.outer.segments).len(),
+        sorted(&new.outline.outer.segments).len()
+    );
+    assert_eq!(old.thickness, new.thickness);
+    assert_eq!(old.solder_mask_expansion, Some(0.07));
+    let names = |b: &Board| b.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&old), names(&new));
+
+    // The fills, widened by half the minimum width, as KiCad widens them.
+    let (a, b) = (fills(&old), fills(&new));
+    assert_eq!(a.len(), 2);
+    assert_eq!(b.len(), 2);
+    for (ours, kicad) in a.iter().zip(&b) {
+        assert!(near(ours.0, kicad.0), "{:?} {:?}", ours.0, kicad.0);
+        assert!((ours.1 - kicad.1).abs() < 0.01, "{} {}", ours.1, kicad.1);
+        assert_eq!(ours.2.len(), kicad.2.len());
+        assert!(ours.2.iter().zip(&kicad.2).all(|(a, b)| near(*a, *b)));
+    }
+    assert!(near(a[0].0, [112.0, -136.0, 124.0, -126.0]), "{:?}", a[0].0);
+    assert!(near(a[1].0, [112.0, -122.0, 124.0, -112.0]), "{:?}", a[1].0);
+    assert!(near(a[1].2[0], [116.2, -118.8, 118.8, -115.2]));
+
+    // The zones stay zones.
+    assert_eq!(old.pours.len(), 2);
+    assert_eq!(new.pours.len(), 2);
+    let settings = |b: &Board| {
+        let mut all: Vec<String> = b
+            .pours
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                short((
+                    &p.outline,
+                    &p.net,
+                    p.clearance,
+                    p.thermal,
+                    b.zone_settings.pours.get(&i),
+                ))
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(settings(&old), settings(&new));
+}
+
+#[test]
+fn a_3d_model_position_is_read_in_inches() {
+    let board = read("k5-board").board;
+    let r1 = board
+        .components
+        .iter()
+        .find(|c| c.designator == "R1")
+        .unwrap();
+    let ModelRef { offset, .. } = &r1.models[0];
+    for (got, want) in offset.iter().zip([2.54, 5.08, 7.62]) {
+        assert!((got - want).abs() < 0.001, "{got} {want}");
+    }
+}
+
+#[test]
+fn net_classes_and_minimums_come_from_the_board() {
+    let board = read("k5-board").board;
+    assert_eq!(board.net_classes.len(), 1);
+    assert_eq!(board.net_classes[0].name, "Power");
+    assert!(board.net_classes[0].nets.contains("VCC"));
+    let rules = board_rules(&bytes("k5-board")).unwrap();
+    let [default, power] = rules.classes.as_slice() else {
+        panic!("{:?}", rules.classes)
+    };
+    assert_eq!(default.name, "Default");
+    assert_eq!(default.clearance, Some(0.2));
+    assert_eq!(default.nets.len(), 2);
+    assert_eq!(power.clearance, Some(0.3));
+    assert_eq!(power.track_width, Some(0.6));
+    assert_eq!(power.via_diameter, Some(1.0));
+    assert_eq!(power.via_drill, Some(0.5));
+    assert_eq!(power.diff_pair_width, Some(0.2));
+    assert_eq!(power.diff_pair_gap, Some(0.25));
+    for (key, value) in [
+        ("min_track_width", 0.15),
+        ("min_via_diameter", 0.4),
+        ("min_through_hole_diameter", 0.3),
+        ("min_microvia_diameter", 0.2),
+        ("min_microvia_drill", 0.1),
+    ] {
+        assert_eq!(rules.minimums[key].as_f64(), Some(value), "{key}");
+    }
+    assert!(board_rules(&bytes("k5-board-upgraded")).is_none());
+}
+
+#[test]
+fn renamed_copper_layers_get_their_standard_names() {
+    let (old, new) = (read("k5-names"), read("k5-names-upgraded"));
+    no_dropped(&old, &[]);
+    let (old, new) = (old.board, new.board);
+    assert_eq!(copper(&old), copper(&new));
+    for name in ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"] {
+        assert!(old.layers.iter().any(|l| l.name == name), "{name}");
+    }
+    let mut shown: Vec<_> = old.shown_names.iter().collect();
+    shown.sort();
+    let mut kicad: Vec<_> = new.shown_names.iter().collect();
+    kicad.sort();
+    assert_eq!(shown, kicad);
+    assert_eq!(shown.len(), 4);
+    let (a, b) = (fills(&old), fills(&new));
+    assert!(near(a[0].0, [0.875, -8.125, 8.125, -0.875]), "{:?}", a[0].0);
+    assert!(near(a[0].0, b[0].0));
+    assert!((a[0].1 - b[0].1).abs() < 0.01);
+}
+
+#[test]
+fn old_text_markup_reads_as_kicad_10_writes_it() {
+    let (old, new) = (read("k5-text").board, read("k5-text-upgraded").board);
+    // The dimension's text is the stored one, which KiCad 10 computes again.
+    let words = |b: &Board| {
+        let mut all: Vec<String> = b
+            .texts
+            .iter()
+            .map(|t| t.content.clone())
+            .filter(|t| !t.ends_with(" mm") && !t.ends_with(" in"))
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(words(&old), words(&new));
+    assert!(words(&old).iter().any(|w| w == "~{AB} CD"));
+    assert!(old.texts.iter().any(|t| t.content == "20.000 mm"));
+    let nets = |b: &Board| {
+        let mut all: Vec<String> = b
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Pad { net, .. } => net.clone(),
+                _ => None,
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(nets(&old), ["GND", "~{CS}"]);
+    assert_eq!(nets(&old), nets(&new));
+}
+
+#[test]
+fn a_saved_dimension_is_drawn_from_its_lines() {
+    let outcome = read("k5-text");
+    let dimension = outcome
+        .board
+        .graphics
+        .iter()
+        .filter(|g| matches!(g, Graphic::Line { width, .. } if (width - 0.3).abs() < 0.001))
+        .count();
+    assert_eq!(dimension, 7);
+    assert!(outcome
+        .notes
+        .iter()
+        .any(|n| n.message.contains("KiCad 5 dimension(s)")));
+}
+
+#[test]
+fn old_fill_modes_keep_what_can_be_filled_again() {
+    let (old, new) = (read("k5-text").board, read("k5-text-upgraded").board);
+    // The zone with the segment fill stays a zone; the hatch smoothing is a setting we do not
+    // carry, so that zone stays fixed copper in both.
+    assert_eq!(old.pours.len(), 1);
+    assert_eq!(new.pours.len(), 1);
+    let (a, b) = (fills(&old), fills(&new));
+    assert_eq!(a.len(), 2);
+    for (ours, kicad) in a.iter().zip(&b) {
+        assert!(near(ours.0, kicad.0), "{:?} {:?}", ours.0, kicad.0);
+    }
+}
+
+#[test]
+fn every_read_version_reads_and_the_others_say_what_to_do() {
+    let text = String::from_utf8(bytes("k5-board")).unwrap();
+    for version in [4, 20160815, 20170123, 20170920, 20171114, 20171130] {
+        let text = text.replace("(version 20171130)", &format!("(version {version})"));
+        let board = KiCad.read(text.as_bytes()).unwrap().board;
+        assert_eq!(board.components.len(), 3, "{version}");
+    }
+    for version in [3, 20160814, 20171129, 20171131] {
+        let text = text.replace("(version 20171130)", &format!("(version {version})"));
+        let outcome = KiCad.read(text.as_bytes()).unwrap();
+        assert!(outcome.board.copper.is_empty(), "{version}");
+        assert!(outcome.notes[0].message.contains("KiCad 6 or newer"));
+    }
+}

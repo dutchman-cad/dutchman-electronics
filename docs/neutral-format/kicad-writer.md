@@ -1207,6 +1207,9 @@ This was a check by hand. In CI, tests compare our keys and values with the save
 
 ## Reading a KiCad project
 
+A board of KiCad 4 or 5 holds its net classes and minimums itself. `convert` reads them when no
+`.kicad_pro` lies beside the board, and writes them as KiCad 10 does when it saves such a board.
+
 A KiCad board file holds no net class and no minimum. `dutchman-electronics convert` takes them
 from the `.kicad_pro` of the board's name beside it, or from `--project FILE`. Without the file
 beside it, or with one that is broken or too large, we convert the board and say what is missing. A

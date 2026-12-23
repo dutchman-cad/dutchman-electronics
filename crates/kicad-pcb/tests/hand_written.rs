@@ -59,7 +59,7 @@ fn a_stackup_that_disagrees_with_the_general_thickness_wins_with_a_warning() {
 fn unsupported_versions_are_named_in_a_dropped_note() {
     for version in [
         "1",
-        "20171130",
+        "20171129",
         "20211013",
         "20260207",
         "20261231",

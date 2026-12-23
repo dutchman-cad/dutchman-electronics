@@ -265,7 +265,12 @@ fn convert(
     document.project.attributes = input.parameters.iter().cloned().collect();
     #[cfg(feature = "kicad")]
     if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
-        crate::kicad_project::apply(&input.path, request.project.as_deref(), &mut document)?;
+        crate::kicad_project::apply(
+            &input.path,
+            &input.bytes,
+            request.project.as_deref(),
+            &mut document,
+        )?;
     }
     if request.target != Target::Neutral {
         #[cfg(feature = "altium")]

@@ -701,6 +701,7 @@ name = "kicad-pcb"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "geo",
  "qrcodegen",
  "ruzstd",
  "serde_json",
