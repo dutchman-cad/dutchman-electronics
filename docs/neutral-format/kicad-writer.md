@@ -131,7 +131,7 @@ what is left out.
 | An origin other than (0, 0), or a source transform other than the identity | Not there | `frame/origin`, `frame/source_transform` |
 | A design rule | Not there; a project file holds some, and the [custom rules file](#rules-for-one-net-or-net-class) others | `rules/ID` |
 | A layer name that differs from KiCad's | KiCad's name | `layers/ID/name`, one note for the copper layers and one for the others, each listing the names |
-| A layer that the layer table does not get | Not there | `layers/ID`, one note that lists them |
+| A layer that the layer table does not get | Not there | `layers/ID`, one note that lists those that an object of the board names; a layer that holds nothing is no loss |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
 | A net that no written object is on | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
 | A footprint that no written part places | Not there | `footprints/ID` |

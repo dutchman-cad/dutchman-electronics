@@ -206,6 +206,38 @@ fn opposite(one: &str, other: &str) -> bool {
     )
 }
 
+/// Every name and value that the objects of a board, written as JSON, give: all of the board but
+/// its layer list and its stack. The key of a layer on which a padstack has no copper is left out,
+/// as that puts nothing there.
+fn named_by_objects(board: &Value) -> BTreeSet<&str> {
+    let mut used = BTreeSet::new();
+    let mut left: Vec<&Value> = board
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !matches!(key.as_str(), "layers" | "stackup"))
+        .map(|(_, value)| value)
+        .collect();
+    while let Some(value) = left.pop() {
+        match value {
+            Value::String(name) => {
+                used.insert(name.as_str());
+            }
+            Value::Array(items) => left.extend(items),
+            Value::Object(fields) => {
+                for (key, value) in fields {
+                    if value.get("state").and_then(Value::as_str) != Some("no_copper") {
+                        used.insert(key.as_str());
+                        left.push(value);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    used
+}
+
 /// Layer names that KiCad replaces with its own, layers that are not in its table, and what else
 /// a layer says.
 #[allow(clippy::too_many_arguments)]
@@ -246,6 +278,9 @@ fn layers(
         .layers
         .iter()
         .filter(|(id, _)| !copper.iter().any(|(listed, _)| listed == *id));
+    // A layer that no object names holds nothing, so nothing is lost when the table lacks it.
+    let objects = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
+    let used = named_by_objects(&objects);
     let mut taken = BTreeSet::new();
     let (mut renamed_copper, mut copper_paths) = (Vec::new(), Vec::new());
     let (mut renamed, mut renamed_paths) = (Vec::new(), Vec::new());
@@ -256,7 +291,7 @@ fn layers(
         let sheet = layer.kind == LayerKind::Dielectric && sheets.contains(id);
         if name.is_none() && !sheet {
             // Copper that is left out of the stack has a note of its own.
-            if !outside.contains(id.as_str()) {
+            if !outside.contains(id.as_str()) && used.contains(id.as_str()) {
                 absent.push(layer_label(board, id));
                 absent_paths.push(field);
             }
