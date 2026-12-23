@@ -628,13 +628,13 @@ fn an_unknown_target_is_a_usage_mistake() {
 fn an_unread_kicad_version_gives_no_empty_board() {
     let scratch = Scratch::new("version");
     let board = scratch.0.join("old.kicad_pcb");
-    std::fs::write(&board, b"(kicad_pcb (version 20171130) (host pcbnew 5.1))").unwrap();
+    std::fs::write(&board, b"(kicad_pcb (version 20171129) (host pcbnew 5.1))").unwrap();
     let out = scratch.0.join("old.circuit.json");
     let done = convert(&board, "tscircuit", &out, &[]);
     assert_eq!(done.status.code(), Some(1));
     let said = text(&done.stderr);
     assert!(said.starts_with("cannot convert "), "{said}");
-    assert!(said.contains("20171130"), "{said}");
+    assert!(said.contains("20171129"), "{said}");
     assert_eq!(scratch.files(), ["old.kicad_pcb"]);
 }
 

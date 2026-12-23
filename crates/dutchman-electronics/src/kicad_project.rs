@@ -1,6 +1,6 @@
 //! The design rules of a KiCad board that `convert` reads. KiCad keeps them beside the board, in
-//! the project file: the net classes, the board minimums, and the check severities. They go into
-//! the neutral document here, after the adapter, because only this crate has both the KiCad reader
+//! the project file (KiCad 4 and 5 in the board itself): the net classes, the board minimums, and
+//! the check severities. They go into the neutral document here, after the adapter, because only this crate has both the KiCad reader
 //! and the document.
 //!
 //! `docs/neutral-format/kicad-writer.md` says what KiCad does with them.
@@ -22,6 +22,7 @@ use crate::package;
 /// one that cannot be used. Custom rules beside the board are noted as lost.
 pub(crate) fn apply(
     board: &Path,
+    bytes: &[u8],
     given: Option<&Path>,
     document: &mut n::Document,
 ) -> Result<(), String> {
@@ -34,6 +35,11 @@ pub(crate) fn apply(
     let bytes = match found {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
+            // A board of KiCad 4 or 5 holds its classes and minimums itself.
+            if let Some(rules) = kicad_pcb::board_rules(bytes) {
+                add(rules, document);
+                return Ok(());
+            }
             document.notes.push(Note::new(
                 "target.setting_derived",
                 Stage::Decode,
@@ -137,6 +143,13 @@ fn rule(key: &str, min: f64) -> Option<(&'static str, n::Constraint)> {
 
 fn add(project: ProjectRules, document: &mut n::Document) {
     for board in document.boards.values_mut() {
+        // A KiCad 5 board already has its classes, without their values; these replace them.
+        if !project.classes.is_empty() {
+            board.netclasses.clear();
+            for net in board.nets.values_mut() {
+                net.classes.clear();
+            }
+        }
         for (i, class) in project.classes.iter().enumerate() {
             let id = format!("netclass-{i}");
             for net in board.nets.values_mut() {

@@ -1,0 +1,24 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by hand in the form KiCad 5 saves (version 20171130). Positions are in mm, Y down.
+The layer table lists the layers in KiCad 10's order, so that both copies number them alike.
+
+- Board 60 x 40 from (100,100) to (160,140), 1.2 thick. The top left corner is a quarter
+  circle: center (103,103), from (100,103), angle 90.
+- R1 at (110,110) turned 30, on the top. Its silk arcs: center (3,0) from (3,-1) angle 90, and
+  center (-3,0) from (-3,-1) angle -135. Its model states (at (xyz 0.1 0.2 0.3)) in inches:
+  an offset of 2.54, 5.08, 7.62.
+- J1 at (130,110) turned 90, on the bottom: five pads, one of them custom.
+- G1 at (150,120), virtual, hidden reference and value, one pad.
+- A silk arc with angle -270, center (140,130), from (143,130): it ends at (140,133).
+- Three zones: a GND fill on F.Cu with a hole, minimum width 0.4; a VCC fill on B.Cu, minimum
+  width 0.254, priority 3; a rule area on F&B.Cu.
+- The GND fill as saved runs from (112.2,112.2) to (123.8,121.8), with a hole from (116,115) to
+  (119,119). The copper reaches 0.2 further: (112,112) to (124,122), with the hole
+  (116.2,115.2) to (118.8,118.8), corners outside rounded.
+- The VCC fill as saved runs from (112.127,126.127) to (123.873,135.873): the copper is
+  (112,126) to (124,136).
+- Net classes: Default (clearance 0.2, width 0.25) with GND and Net-(R1-Pad1), Power
+  (clearance 0.3, width 0.6, via 1 with drill 0.5, pair 0.2 and gap 0.25) with VCC.
+- setup: trace_min 0.15, via_min_size 0.4, via_min_drill 0.3, uvia_min_size 0.2,
+  uvia_min_drill 0.1.

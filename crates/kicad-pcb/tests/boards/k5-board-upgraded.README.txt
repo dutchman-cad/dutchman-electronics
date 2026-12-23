@@ -1,0 +1,4 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k5-board.kicad_pcb as KiCad 10.0.9 saves it after opening it (pcbnew LoadBoard and SaveBoard). It
+shows what each old form means. Numbers: see k5-board.README.txt.

@@ -318,6 +318,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:545` | drawing item(s) on layer {layer_name} (a mask layer of no side) |
 | `crates/kicad-pcb/src/reader.rs:551` | drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read) |
 | `crates/kicad-pcb/src/reader.rs:837` | hidden text(s) were not drawn |
+| `crates/kicad-pcb/src/reader.rs` | KiCad 5 net class(es) (the board keeps their names and nets; only a conversion reads their widths, clearances, and via sizes) |
+| `crates/kicad-pcb/src/reader.rs` | KiCad 5 dimension(s) drawn from their saved lines and text; KiCad 6 and newer compute a dimension again and may draw or word it otherwise |
 | `crates/kicad-pcb/src/reader.rs:842` | empty text(s) were not drawn |
 | `crates/kicad-pcb/src/reader.rs:851` | text(s) on a layer the board does not list |
 | `crates/kicad-pcb/src/reader.rs:867` | text(s) on layer {layer_name} (only silkscreen and copper texts are read) |

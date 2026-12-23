@@ -1,13 +1,13 @@
 # KiCad support
 
-We read `.kicad_pcb` files saved by KiCad 6 through 10, as listed in
-[our format table](../../README.md#formats). See the [label definitions](README.md).
+We read `.kicad_pcb` files saved by KiCad 4 through 10, as listed in
+[our format table](../../README.md#formats); [boards of KiCad 4 and 5](#boards-of-kicad-4-and-5) have their own section. See the [label definitions](README.md).
 We have KiCad 10.0.8 exports of our test boards. Our comparisons with those exports were withdrawn, because the tool that ran them depended on OpenCascade and Shapely, which this project no longer uses. We withdrew every pass and fail count, boundary difference, and measured height. Independent checks will return later using SolidCraft's own tools. The [layer comparison][layers] page says what stays.
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
 | Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, vias, and saved zone fills keep their explicit net names. Missing net links remain unspecified, except on KiCad 10 boards where only pads and zones lack one: [those are on no net](../neutral-format/adapters.md#copper-on-no-net). See the [net regressions](../../crates/kicad-pcb/tests/boards.rs). |
-| Net classes and board minimums | Read in part | `convert` reads them from the project file (`.kicad_pro`): each class's clearance, track width, via diameter, via drill, pair width, and pair gap, its nets, the minimums, and the check severities. Excluded violations are not read. Custom rules are noted, not converted, and some regular-expression patterns match only as wildcards. See [the project file](../neutral-format/kicad-writer.md#reading-a-kicad-project). |
+| Net classes and board minimums | Read in part | A KiCad 4 or 5 board holds them itself. For newer boards, `convert` reads them from the project file (`.kicad_pro`): each class's clearance, track width, via diameter, via drill, pair width, and pair gap, its nets, the minimums, and the check severities. Excluded violations are not read. Custom rules are noted, not converted, and some regular-expression patterns match only as wildcards. See [the project file](../neutral-format/kicad-writer.md#reading-a-kicad-project). |
 | Board outline and cutouts | Read exactly | We retain line and circular geometry. The [edge-opening derivation][edges] covers exact subtraction at the board edge, including slots. This does not establish a worst difference for every outline. |
 | Round holes and oval drills | Read exactly | We retain centers, widths, lengths, rotation, and plating flags. The [drill tests][drills] check the known board values within 0.001 mm; this is a test tolerance. |
 | Tracks, arcs, and ordinary pads | Approximated | Saved shapes become copper solids. Curves use a 0.0005 mm chord limit, which is an algorithm limit. No measured bound now. Custom-pad exceptions are below. |
@@ -31,6 +31,27 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Fabrication/courtyard graphics | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
 | Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size; a number it has is not kept. Paste drawings are kept. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
 | Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
+
+## Boards of KiCad 4 and 5
+
+We read the header versions `4`, `20160815`, `20170123`, `20170920`, `20171114`, and `20171130`. Each old form below is rewritten into its newer form as KiCad 10.0.9 does when it opens and saves our hand-written boards ([k5 tests](../../crates/kicad-pcb/tests/kicad5.rs)). Another version converts nothing and says to open the board in KiCad 6 or newer and save it.
+
+| Old form | What we do |
+|---|---|
+| `module`, layer names without quotes, renamed copper layers | Read. A renamed copper layer gets its standard name and keeps the old one as its user name. |
+| `gr_arc` and `fp_arc` by center, first point, and angle | Read, for angles above 0 and below 360 degrees either way; others are dropped with a note. |
+| `gr_poly` and `fp_poly`, and circles of width 0, without `fill` | Read as filled. |
+| `filled_polygon` of a zone without `filled_areas_thickness` | Widened by half the zone's minimum width with round corners, into holes too. A piece we cannot widen is kept as saved, with a warning. |
+| Zone `arc_segments` and `(mode segment)` with `fill_segments` | Dropped, as KiCad 10 drops them. The zone stays a zone. |
+| Rule areas without `pads` and `footprints` | Both are allowed. |
+| `~` overbars, `%R`, and `%V` in texts; `~` in net names | Written in today's markup. |
+| `unlocked` in a text's `at`; pad `thermal_width`; `attr virtual` | Read as their newer forms. |
+| 3D model `at` | An offset in inches. |
+| `dimension` | Drawn from its saved lines and text, with a note: KiCad 6 and newer compute it again. |
+| `net_class` and the minimums in `setup` | Net classes keep their names and nets. A conversion also reads their values and the minimums when no `.kicad_pro` lies beside the board. |
+| `host`, `page` | Skipped. |
+
+Forms that our test boards do not show are not rewritten. KiCad's source code was not read.
 
 ## Component bodies
 
@@ -139,14 +160,18 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `variants` | Read | `board_variants`: variant names. |
 | `embedded_fonts` | Skipped | `read`: a yes/no setting; the fonts themselves are under `embedded_files`. |
 | `embedded_files` | Read | `fonts.rs` and `embedded_models.rs`: fonts and 3D models. Other file types are noted. |
-| `footprint` | Read | `Reader::footprint`; see [Inside a footprint](#inside-a-footprint). |
+| `footprint`, `module` | Read | `Reader::footprint`; see [Inside a footprint](#inside-a-footprint). `module` is the name in KiCad 4 and 5. |
+| `host` | Skipped | `kicad5::upgrade`: writer metadata of KiCad 4 and 5. |
+| `page` | Skipped | `kicad5::upgrade`: page size in KiCad 4 and 5. |
+| `net_class` | Read in part | `kicad5::upgrade`: names, nets, and values. Microvia sizes and descriptions are not read. |
+| `target` | Noted | `read`: left out. |
 | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Drawings on other layers are noted unless mapped. |
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
 | `gr_text` | Read | `Reader::text`: silkscreen, copper, and solder mask. Texts on other layers are noted. |
 | `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
 | `table` | Read | `Reader::table`: cell texts and border lines. Patterned lines are drawn solid with a note. |
 | `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes. Other kinds are noted. |
-| `dimension` | Noted | `read`: left out, as KiCad 10 STEP export leaves it out. |
+| `dimension` | Read in part | `Reader::dimension`: its lines and text; a read for a package leaves it out, as KiCad 10 STEP export does. |
 | `image` | Noted | `read`: left out, as KiCad 10 STEP export leaves it out. |
 | `group` | Skipped | `read`: the members are ordinary items and are read; the grouping is not kept. |
 | `segment` | Read | `Reader::segment`. |
@@ -172,6 +197,11 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `fp_line`, `fp_rect`, `fp_circle`, `fp_poly` | Read | `Reader::graphic_item`, as for the `gr_` shapes. |
 | `fp_text` | Read | `Reader::text`, as for `gr_text`. |
 | `fp_text_box` | Read | `Reader::read_text_box`, as for `gr_text_box`. |
+| `descr`, `tags`, `path` | Skipped | `Reader::footprint`: library words and the link to the schematic. |
+| `locked` | Noted | `audit_metadata`: editor state. |
+| `solder_mask_margin`, `solder_paste_margin`, `solder_paste_margin_ratio` | Read | `Reader::footprint`: the defaults of its pads. |
+| `fp_arc` | Read | `Reader::graphic_item`, as for `gr_arc`. |
+| `fp_curve` | Read | `Reader::graphic_item`, as for `gr_curve`. |
 | `net_tie_pad_groups` | Noted | `audit_metadata`: the pads are read; their electrical grouping is not kept. |
 | `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting. |
 | `embedded_fonts` | Skipped | `Reader::footprint`: a yes/no setting. |
