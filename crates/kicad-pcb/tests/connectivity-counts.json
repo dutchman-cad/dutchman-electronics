@@ -183,6 +183,15 @@
     "notes": [],
     "shorts": []
   },
+  "k10-copper-nets.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1,
+      "SIG": 1
+    },
+    "notes": [],
+    "shorts": []
+  },
   "k10-copper-shapes.kicad_pcb": {
     "complete": true,
     "isolated": {},

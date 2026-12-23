@@ -42,23 +42,32 @@ pub fn join(open: Vec<Segment>, closed: Vec<Contour>) -> Joined {
         let start = ends(first).0;
         let mut tail = ends(first).1;
         loop {
-            if dist(start, tail) <= JOIN_TOLERANCE {
-                break;
-            }
+            // The nearest free end within the tolerance, so that a piece shorter than the
+            // tolerance is neither skipped nor closed into a contour of its own.
             let mut next: Option<(usize, Segment)> = None;
+            let mut nearest = f64::INFINITY;
             for (j, p) in pieces.iter().enumerate() {
                 if used.get(j).copied().unwrap_or(true) {
                     continue;
                 }
                 let (a, b) = ends(p);
-                if dist(a, tail) <= JOIN_TOLERANCE {
+                let (from_a, from_b) = (dist(a, tail), dist(b, tail));
+                if from_a <= JOIN_TOLERANCE && from_a < nearest {
+                    nearest = from_a;
                     next = Some((j, p.clone()));
-                    break;
                 }
-                if dist(b, tail) <= JOIN_TOLERANCE {
+                if from_b <= JOIN_TOLERANCE && from_b < nearest {
+                    nearest = from_b;
                     next = Some((j, reversed(p)));
+                }
+                if nearest == 0.0 {
                     break;
                 }
+            }
+            // The chain is closed when its start is at least as near as any other end.
+            let gap = dist(start, tail);
+            if gap <= JOIN_TOLERANCE && gap <= nearest {
+                break;
             }
             let Some((j, seg)) = next else { break };
             if let Some(flag) = used.get_mut(j) {

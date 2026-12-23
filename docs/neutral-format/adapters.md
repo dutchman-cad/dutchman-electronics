@@ -108,6 +108,9 @@ These readers set it, each only as far as our own test boards show:
 | Altium: regions, pours, and planes | The same, or a polygon record without `NET` | Measured: `one-region` and `one-pour` (no net by README.txt), and Layer 2 of `four-layer-planes`, right of x = 25 |
 | KiCad, file version 20260206: pads | No `net` token | Measured: KiCad's ODB++ export of `k10-one-resistor` lists the two pads, which have no token, under `NET $NONE$` (`crates/odbpp/tests/boards/k10-one-resistor`) |
 | KiCad, file version 20260206: zones | No `net` token | Measured: `k10-footprint-zone`, whose README.txt gives both zones no net |
+| KiCad, file version 20260206: shapes drawn on the board on copper | No `net` token | Measured: `k10-copper-nets`, whose netless polygon KiCad saved without one |
+| KiCad, file version 20260206: tracks and vias | `(net "")` | Measured: `k10-copper-nets`, whose netless track and via KiCad saved so |
+| KiCad, file version 20260206: pads | `(net "")` | Measured: `k10-copper-nets`, whose README.txt records that KiCad saves such a pad without the token |
 | ODB++ | A copper feature listed under `NET $NONE$` in `eda/data` | Measured: the two pads of `k10-one-resistor` in `crates/odbpp/tests/boards`, whose source board has no nets |
 
 These boards keep the field false:
@@ -115,8 +118,9 @@ These boards keep the field false:
 - **Altium** boards with an arc, via, pad, or fill that has the net index `ff ff` and names a
   polygon. None of our boards has one. A track that names a polygon takes that polygon's net;
   when the file does not have the polygon or its net, the field is false too, with a note.
-- **KiCad** boards of any other file version, boards with shapes drawn on copper, and boards with
-  a track or via without a net name. None of our boards shows what a missing net means there.
+- **KiCad** boards of any other file version, boards with shapes that a footprint draws on copper,
+  and boards with a track or via without a `net` token. None of our boards shows what a missing net
+  means there.
 - **ODB++** jobs with a copper feature that `eda/data` does not list, or with a drill hit that has
   no pad: the hit names no net.
 - **Eagle**, **IPC-2581**, **Circuit JSON**, and **Gerber** files. There a missing net is only a

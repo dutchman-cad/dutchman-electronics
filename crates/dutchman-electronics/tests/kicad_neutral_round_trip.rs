@@ -516,6 +516,12 @@ fn a_zone_leaves_as_filled_copper_with_its_net() {
             near(*width, 40.0) && near(*height, 20.0),
             "{target:?}: {regions:?}"
         );
+        if matches!(target, Target::Kicad) {
+            assert!(back.copper.iter().any(|c| matches!(
+                c,
+                CopperItem::Region { net, .. } if net.as_deref() == Some("GND")
+            )));
+        }
         let through = span_of(&back, at(25.0, 15.0), (0.8, 0.4), Some("SIG"));
         assert!(through.is_empty(), "{target:?}");
     }
