@@ -1,0 +1,34 @@
+UNITS=MM
+#
+#Num Features
+#
+F 7
+
+#
+#Feature symbol names
+#
+$0 r600.0
+$1 oval600.0x1600.0
+$2 r800.0
+$3 r700.0
+
+#
+#Feature attribute names
+#
+@0 .drill
+@1 .geometry
+
+#
+#Feature attribute text strings
+#
+&0 VIA_ROUNDD1200000
+#
+#Layer features
+#
+P 122.0 -112.0 0 P 0 8 0.0 ;0=2,1=0
+P 110.0 -110.0 0 P 0 8 0.0 ;0=0
+P 126.0 -110.0 1 P 0 8 0.0 ;0=0
+P 130.0 -110.0 1 P 0 8 330.0 ;0=0
+P 134.0 -110.0 1 P 0 8 270.0 ;0=0
+P 116.0 -110.0 2 P 0 8 330.0 ;0=0
+P 119.0 -110.0 3 P 0 8 225.0 ;0=0

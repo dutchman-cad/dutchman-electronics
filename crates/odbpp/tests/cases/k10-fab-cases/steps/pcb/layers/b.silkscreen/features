@@ -1,0 +1,28 @@
+UNITS=MM
+#
+#Num Features
+#
+F 1
+
+#
+#Feature symbol names
+#
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+S P 0 
+OB 135.0 -123.0 I
+OS 135.0 -123.0
+OS 133.0 -126.0
+OS 131.0 -123.0
+OS 135.0 -123.0
+OE
+SE

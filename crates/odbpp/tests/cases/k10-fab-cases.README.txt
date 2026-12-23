@@ -1,0 +1,26 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board ../../../ipc2581/tests/cases/k10-fab-cases.kicad_pcb.
+
+The source is a 50 x 30 mm two-layer board written by hand for the things boards of real size hold,
+with no nets. Positions are KiCad's (the exports write Y negated):
+  J1  at (110,110): one plated pad, round 1.2, drill 0.6; its Datasheet property holds text.
+  Via at (122,112): 1.2 across, drill 0.6, the same size as J1's drill.
+  J2  at (116,110): plated rect 1.6 x 1.2 turned 30, drill 0.8; 3 mm right, round 1.6 turned 135, drill 0.7.
+  J3  at (126,110): oval pads 1.2 x 2.2 with plated oval drills 0.6 x 1.6, turned 0, 30 and 90, 4 mm
+      apart; then an unplated oval hole 1.8 x 0.8 turned 45 at (138,110).
+  R1  at (112,118): SMD pads 1.6 x 1.0, 3 mm apart: rounded rectangles (ratio 0.25) turned 0, 30
+      and 90, an oval turned 30 and a rectangle turned 30.
+  Two parts both named REF**, at (132,118) and (136,118), one round 1.0 pad each.
+  F.SilkS triangles and a pentagon: filled with no stroke, filled with a 0.2 stroke, outline only
+  (0.15), and one filled with no stroke on B.SilkS; the text "Ab8" in the DejaVu Sans outline font.
+
+Source:   ../../../ipc2581/tests/cases/k10-fab-cases.kicad_pcb
+Source SHA-256: 3b98b59079f81d5579a4c3a7b0bb5d16106fc44741f9b351899e04166e1e3ab4
+Output:   k10-fab-cases/ (65 files, 48063 bytes, not counting fonts/standard)
+Output tree SHA-256: f75a196eae41321fb11268b7992b7caac1d620c2a48a0551762971aa9e914c61
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-fab-cases k10-fab-cases.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.

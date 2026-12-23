@@ -38,6 +38,9 @@ enum Symbol {
     Round(f64),
     /// `rect<width>x<height>`.
     Rect(f64, f64),
+    /// `rect<width>x<height>xr<radius>`: rounded corners; the last number is the radius over
+    /// the shorter side.
+    Rounded(f64, f64, f64),
     /// `oval<width>x<height>`.
     Oval(f64, f64),
     /// `donut_r<outer>x<inner>`: a ring, read only on silkscreen layers.
@@ -58,7 +61,12 @@ fn symbol(name: &str) -> Option<Symbol> {
         Some((size(w)?, size(h)?))
     };
     if let Some(rest) = name.strip_prefix("rect") {
-        pair(rest).map(|(w, h)| Symbol::Rect(w, h))
+        let Some((sides, radius)) = rest.split_once("xr") else {
+            return pair(rest).map(|(w, h)| Symbol::Rect(w, h));
+        };
+        let ((w, h), radius) = (pair(sides)?, size(radius)?);
+        let ratio = radius / w.min(h);
+        (ratio <= 0.5 + 1e-9).then(|| Symbol::Rounded(w, h, ratio.min(0.5)))
     } else if let Some(rest) = name.strip_prefix("oval") {
         pair(rest).map(|(w, h)| Symbol::Oval(w, h))
     } else {
@@ -147,7 +155,7 @@ impl Layer {
 pub(super) const NEGATIVE: &str = "negative polarity, whose meaning is not established";
 pub(super) const SYMBOL: &str = "a symbol that is not understood";
 const DIRECTION: &str = "an arc whose direction is not `Y` or whose ends are not on its circle";
-const ROTATION: &str = "a pad turned by an angle that is not a multiple of 90 degrees";
+const ROTATION: &str = "a mirrored pad turned by an angle that is not a multiple of 90 degrees";
 const ORIENT: &str = "a pad orientation other than 8 and 9";
 const NUMBERS: &str = "numbers that could not be read";
 const KIND: &str = "a record that is not understood";
@@ -227,11 +235,12 @@ struct Surface {
 }
 
 /// The turn of a pad in our model, counter-clockwise in degrees, from the record's orientation
-/// word and angle; `None` when the angle is not a multiple of 90 degrees. With the orientation 8
-/// the angle is clockwise (a top part turned 90 degrees reads 270), with 9 it is the board's.
+/// word and angle. With the orientation 8 the angle is clockwise (a top part turned 90 degrees
+/// reads 270, one turned 30 reads 330), with 9 it is the board's; `None` for a 9 that is not a
+/// multiple of 90 degrees, which none of our exports holds.
 fn turned(orient: &str, angle: f64) -> Option<f64> {
     let quarter = angle / 90.0;
-    if (quarter - quarter.round()).abs() > 1e-6 {
+    if orient == "9" && (quarter - quarter.round()).abs() > 1e-6 {
         return None;
     }
     let a = angle.rem_euclid(360.0);
@@ -463,6 +472,9 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
                         Some(Symbol::Round(d)) => Ok((PadShape::Round, d, d, 0.0)),
                         Some(Symbol::Rect(w, h)) => turned(orient, angle)
                             .map(|r| (PadShape::Rectangle, w, h, r))
+                            .ok_or(ROTATION),
+                        Some(Symbol::Rounded(w, h, radius_ratio)) => turned(orient, angle)
+                            .map(|r| (PadShape::RoundedRectangle { radius_ratio }, w, h, r))
                             .ok_or(ROTATION),
                         Some(Symbol::Oval(w, h)) => turned(orient, angle)
                             .map(|r| (PadShape::Oval, w, h, r))
