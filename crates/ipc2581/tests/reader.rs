@@ -1450,3 +1450,46 @@ fn via_pads_are_not_pads_without_a_part() {
     assert!(out.notes.iter().any(|n| n.message
         == "1 copper pads without a PinRef belong to no part; their ownership is omitted"));
 }
+
+/// A board of real size has tens of thousands of pad and drill records. Each is read.
+#[test]
+fn tens_of_thousands_of_pads_and_holes_are_read() {
+    let records = |record: fn(f64, f64) -> String| {
+        (0..25_000i32)
+            .map(|i| {
+                record(
+                    101.0 + f64::from(i % 200) * 0.2,
+                    -101.0 - f64::from(i / 200) * 0.2,
+                )
+            })
+            .collect::<String>()
+    };
+    let pads = records(|x, y| {
+        format!(
+            "<Pad padstackDefRef=\"PADSTACK_1\"><Location x=\"{x:.2}\" y=\"{y:.2}\"/>\
+             <StandardPrimitiveRef id=\"RECT_1\"/></Pad>"
+        )
+    });
+    let holes = records(|x, y| {
+        format!(
+            "<Hole name=\"H\" diameter=\"0.1\" platingStatus=\"NONPLATED\" \
+             x=\"{x:.2}\" y=\"{y:.2}\"/>"
+        )
+    });
+    let source = include_str!("boards/k10-one-resistor.xml");
+    let read = |added: String| {
+        let at = "<LayerFeature layerRef=\"F.Cu\">";
+        assert_eq!(source.matches(at).count(), 1);
+        let xml = source.replace(at, &(added + at));
+        Ipc2581.read(xml.as_bytes()).unwrap().board.copper.len()
+    };
+    let before = read(String::new());
+    let added = read(format!(
+        "<LayerFeature layerRef=\"F.Cu\"><Set>{pads}</Set></LayerFeature>"
+    ));
+    assert_eq!(added, before + 25_000);
+    let added = read(format!(
+        "<LayerFeature layerRef=\"F.Cu\"><Set geometry=\"H\">{holes}</Set></LayerFeature>"
+    ));
+    assert_eq!(added, before + 25_000);
+}

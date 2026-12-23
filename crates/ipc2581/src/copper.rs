@@ -24,6 +24,11 @@ const MAX_COPIED_NAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_ENTRY_NAME_BYTES: usize = 64 * 1024 * 1024;
 /// The most segments of dictionary polygons copied onto the pads and graphics that use them.
 const MAX_COPIED_SEGMENTS: usize = 8_000_000;
+/// The most pad records. A board has one for each copper, mask, and paste layer a pad or via
+/// is on, so a few thousand vias on eight layers are already tens of thousands.
+const MAX_PADS: usize = 1_000_000;
+/// The most drill records, and the most via positions with a protection value.
+const MAX_HOLES: usize = 200_000;
 
 /// A pin name as the board gives it. The exporter writes `NPTH` and a count for a pad without a
 /// number (`k10-one-thru-hole-pads`: `NPTH0` on the pad its board leaves unnumbered), which is
@@ -208,7 +213,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     {
                         let at = point(&a, "x", "y")?;
                         let key = (protection_stack.clone(), at.x.to_bits(), at.y.to_bits());
-                        if protections.len() >= 20_000 && !protections.contains_key(&key) {
+                        if protections.len() >= MAX_HOLES && !protections.contains_key(&key) {
                             return Err(bad("via protection matching limit"));
                         }
                         let value = protections.entry(key).or_default();
@@ -431,7 +436,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .or_default() += 1;
                     }
                     "Hole" => {
-                        if holes.len() >= 20_000 {
+                        if holes.len() >= MAX_HOLES {
                             return Err(bad("drill matching limit"));
                         }
                         let at = point(&a, "x", "y")?;
@@ -470,7 +475,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     b"Pad" => {
                         if let Some(p) = pad.take() {
-                            if pads.len() >= 20_000 {
+                            if pads.len() >= MAX_PADS {
                                 return Err(bad("pad matching limit"));
                             }
                             pads.push((layer.ok_or_else(|| bad("pad layer"))?, p));
