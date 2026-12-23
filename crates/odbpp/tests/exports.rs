@@ -1088,3 +1088,36 @@ fn fabrication_text_attributes_are_counted_but_silkscreen_text_is_read() {
         .message
         .contains("feature attribute .string on F.SILKSCREEN")));
 }
+
+/// Empty `Datasheet` and `Description` properties, and a side without a components file, lose
+/// nothing. A property with text is counted.
+#[test]
+fn only_component_properties_with_text_are_reported() -> Result<(), Box<dyn std::error::Error>> {
+    for name in [
+        "k10-one-resistor",
+        "k10-empty-outline",
+        "k10-model-placements",
+    ] {
+        let out = read(name)?;
+        assert!(
+            !out.notes
+                .iter()
+                .any(|n| n.message.contains("component records")
+                    || n.message.contains("component property")),
+            "{name}: {:?}",
+            out.notes
+        );
+    }
+    let mut tree = tree("k10-one-resistor");
+    let path = "steps/pcb/layers/comp_+_top/components";
+    let text = String::from_utf8(tree.0.get(path).ok_or("no components")?.clone())?;
+    let filled = text.replace("PRP Datasheet ''", "PRP Datasheet 'see the maker'");
+    assert_ne!(filled, text);
+    tree.0.insert(path.into(), filled.into_bytes());
+    let out = read_job(&tree)?.read(&tree)?;
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message == "ODB++: 1 component property value(s) other than Value are omitted"));
+    Ok(())
+}

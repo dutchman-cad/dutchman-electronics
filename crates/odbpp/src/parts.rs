@@ -49,6 +49,7 @@ pub(super) fn read(
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
     let mut dropped = 0usize;
+    let mut properties = 0usize;
     let mut names = Budget::new(
         MAX_PART_NAME_BYTES,
         "the pins repeat too many bytes of part names",
@@ -64,8 +65,8 @@ pub(super) fn read(
         };
         let path = layer_path(step, &layer.name, "components")
             .ok_or_else(|| bad("invalid component layer"))?;
+        // A side without parts has no components file (`k10-empty-outline`).
         let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
-            dropped = dropped.saturating_add(1);
             continue;
         };
         let mut current = None;
@@ -116,6 +117,10 @@ pub(super) fn read(
                         .ok_or_else(|| bad("property without component"))?;
                     c.comment = value.into();
                 }
+                // KiCad writes `Datasheet` and `Description` on every part, mostly empty. An
+                // empty property holds nothing to lose.
+                Some("PRP") if w.len() == 3 && w.get(2) == Some(&"''") => (),
+                Some("PRP") => properties = properties.saturating_add(1),
                 Some("TOP") => {
                     let (i, component) = current.ok_or_else(|| bad("pin without component"))?;
                     let pin = index(&w, 1)?;
@@ -200,6 +205,7 @@ pub(super) fn read(
             dropped,
             "component records or layers without supported content",
         ),
+        (properties, "component property value(s) other than Value"),
         (
             geometry,
             "package geometry records (no 3D body established)",

@@ -323,7 +323,8 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   We keep the component footprint spelling; `eda/data` calls package 0 `R_0603`.
 - `PRP Value '10k'` supplies the value; empty quoted values occur in
   `k10-model-placements/steps/pcb/layers/comp_+_top/components`. Datasheet and Description
-  properties are counted as unread. No population or height field has been established.
+  properties that hold text are counted as unread; empty ones hold nothing. A side without
+  parts has no `components` file. No population or height field has been established.
 - `k10-one-bottom-resistor/steps/pcb/layers/comp_+_bot/components` writes R1 at
   (125,-115), angle 270, marker M. Top uses N. Negating the angle and normalizing
   to [-180,180) gives the IPC-2581 placements. In `k10-model-placements`, bottom
