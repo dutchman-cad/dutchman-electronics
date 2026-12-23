@@ -592,6 +592,10 @@ fn midpoints(c: &Contour) -> impl Iterator<Item = Point> + '_ {
     })
 }
 
+fn axis_parallel(s: &Segment) -> bool {
+    matches!(s, Segment::Line { from, to } if near(from.x, to.x) || near(from.y, to.y))
+}
+
 /// Whether the union of the pieces is the area with its holes: their areas add up to its area,
 /// every edge of the area has a piece along it, and every edge of a piece runs along an edge of
 /// the area or along another edge of the pieces, where a neighbor or a bridge is.
@@ -2220,13 +2224,17 @@ impl Trip {
                 }
                 bridged(contour, holes, c)
             });
-            // A large area comes back as the pieces its note tells of.
+            // A large area comes back as the pieces its note tells of. The saved copper of a
+            // pour is a zone's fill in the document, and its note is at the fill.
             let region = format!("{path}/regions/{k}");
+            let said = |p: &String| {
+                *p == region || (self.poured.contains(&i) && p.starts_with("/boards/board/zones/"))
+            };
             let in_pieces = !found
                 && self
                     .notes
                     .iter()
-                    .any(|n| n.message.contains(IN_PIECES) && n.field_paths.contains(&region))
+                    .any(|n| n.message.contains(IN_PIECES) && n.field_paths.iter().any(said))
                 && self.take_pieces(layer, contour, holes, left);
             assert!(
                 found || in_pieces,
@@ -2252,9 +2260,18 @@ impl Trip {
                 holes: h,
                 ..
             } if self.on_layer(layer, *l) && h.is_empty() => {
-                // Within the area, and not the copper of another shape inside one of its holes.
-                let inside = midpoints(c).all(|p| within(p, contour))
-                    && !holes.iter().any(|h| midpoints(c).all(|p| within(p, h)));
+                // A cut runs along an axis, so every other edge is an edge of the area. This
+                // leaves out other copper that overlaps it.
+                let cut = midpoints(c).zip(&c.segments).all(|(p, own)| {
+                    axis_parallel(own) || on_edge(p, std::iter::once(contour).chain(holes))
+                });
+                // Within the area, and not the copper of another shape clearly inside one of its
+                // holes. A sliver of the area itself runs along the edge of a hole.
+                let inside = cut
+                    && midpoints(c).all(|p| within(p, contour))
+                    && !holes
+                        .iter()
+                        .any(|h| midpoints(c).all(|p| within(p, h) && !on_edge(p, [h])));
                 inside.then(|| c.clone())
             }
             _ => None,

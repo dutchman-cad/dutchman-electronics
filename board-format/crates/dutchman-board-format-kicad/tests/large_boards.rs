@@ -155,16 +155,36 @@ fn many_tracks_vias_parts_and_pads_are_written_within_a_small_budget() {
 }
 
 #[test]
-fn a_plane_with_thousands_of_holes_is_one_exact_polygon() {
+fn a_plane_with_thousands_of_holes_is_exact_in_few_pieces() {
     // Looking through the whole ring for each hole would take more than 50,000,000 units.
     let encoded = encode(&plane(5000), &work(5_000_000), false).unwrap();
-    assert_eq!(count(&encoded.bytes, "(gr_poly"), 1);
-    // Four corners of the plane, and of each hole its four corners, the way back, and the way in.
     let text = std::str::from_utf8(&encoded.bytes).unwrap();
-    let polygon = &text[text.find("(gr_poly").unwrap()..];
-    let polygon = &polygon[..polygon.find('\n').unwrap()];
-    let corners = polygon.matches("(xy ").count();
-    assert!((5000 * 6..=4 + 5000 * 7).contains(&corners), "{corners}");
+    let (mut pieces, mut corners, mut area) = (0, 0, 0.0);
+    for line in text.lines().filter(|line| line.starts_with("(gr_poly")) {
+        let points: Vec<(f64, f64)> = line
+            .split("(xy ")
+            .skip(1)
+            .map(|entry| {
+                let mut numbers = entry.split([' ', ')']);
+                let mut next = || numbers.next().unwrap().parse().unwrap();
+                (next(), next())
+            })
+            .collect();
+        assert!(points.len() <= 1000, "{}", points.len());
+        let twice: f64 = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+            .sum();
+        area += (twice / 2.0).abs();
+        corners += points.len();
+        pieces += 1;
+    }
+    // About 30,000 corners, cut between the rows of holes and not through them.
+    assert!((30..=80).contains(&pieces), "{pieces}");
+    assert!((5000 * 6..=5000 * 7).contains(&corners), "{corners}");
+    let covered = 198.0 * 198.0 - 5000.0 * 0.25;
+    assert!((area - covered).abs() < 1e-6, "{area}");
 }
 
 #[test]

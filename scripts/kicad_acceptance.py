@@ -585,6 +585,36 @@ def removed_ring(copper, at, hole, reach):
     return joined or covered, ring_only and not joined
 
 
+def uncovered(chord, others):
+    """The parts of an edge of filled copper that no edge of a neighbor runs along the other way.
+    `others` are the edges that may, each in the direction that keeps its copper on the same side
+    as that of `chord`."""
+    (ax, ay), (bx, by) = chord
+    length = math.dist(*chord)
+    if not length:
+        return []
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    spans = []
+    for (cx, cy), (dx, dy) in others:
+        if (abs((cx - ax) * uy - (cy - ay) * ux) > HOLE_TOUCH
+                or abs((dx - ax) * uy - (dy - ay) * ux) > HOLE_TOUCH):
+            continue
+        start, end = (cx - ax) * ux + (cy - ay) * uy, (dx - ax) * ux + (dy - ay) * uy
+        if end < start:
+            spans.append((end, start))
+    left, at = [], 0.0
+    for low, high in sorted(spans):
+        if low > at + HOLE_TOUCH:
+            left.append((at, min(low, length)))
+        at = max(at, high)
+        if at >= length:
+            break
+    if at < length - HOLE_TOUCH:
+        left.append((at, length))
+    return [((ax + low * ux, ay + low * uy), (ax + high * ux, ay + high * uy))
+            for low, high in left if low < high]
+
+
 def under_plane(copper, hole, outlines):
     """Whether a ring around a hole of radius `hole` lies wholly inside filled copper of its net,
     so that it adds no copper there. `outlines` are those of the ring."""
@@ -614,7 +644,20 @@ def under_plane(copper, hole, outlines):
                 crossing = [(a, b) for a, b in crossing if (b, a) not in sides]
             if not crossing:
                 return True
-        return False
+        # A large area is written in pieces that share their edges, so a seam may run through the
+        # ring. Together the pieces cover it when each edge near it has a neighbor along it.
+        near_ring, found = [], False
+        for kind, outline, _ in copper:
+            if kind == 'track':
+                continue
+            low_x, low_y, high_x, high_y = outline.bounds()
+            if not (low_x <= right and left <= high_x and low_y <= top and bottom <= high_y):
+                continue
+            found = found or inside(outline, probe)
+            near_ring += [chord if outline.area >= 0 else chord[::-1]
+                          for chord in outline.chords if not clear(*chord)]
+        return found and all(clear(*part) for chord in near_ring
+                             for part in uncovered(chord, near_ring))
 
     return bool(outlines) and all(covers(ring) for ring in outlines)
 
