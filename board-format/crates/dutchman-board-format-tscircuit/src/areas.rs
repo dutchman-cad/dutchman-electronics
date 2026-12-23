@@ -264,11 +264,21 @@ impl<'a> Copper<'a> {
         self.by_id.get(id).copied()
     }
 
+    /// The inner copper layers that have a name, from the top down.
+    pub(super) fn inner(&self) -> impl Iterator<Item = Named<'a>> + '_ {
+        let names = self.names.iter().copied();
+        names.filter(|(_, name)| !matches!(*name, "top" | "bottom"))
+    }
+
     /// The layers a through pad or via has copper on. The outer ends of the barrel count unless
-    /// the padstack says they have none; an inner layer counts only when the padstack says so.
-    /// Copper of the same net that reaches the hole on a layer without a ring is its own area: the
-    /// drill meets it, and a ring listed there would be copper the board does not have.
-    pub(super) fn through(&self, padstack: &Padstack, bottom: bool) -> Vec<&'static str> {
+    /// the padstack says they have none; an inner layer counts only when the padstack says so, or
+    /// when it is in `joined`: copper of the same net reaches the hole there.
+    pub(super) fn through(
+        &self,
+        padstack: &Padstack,
+        bottom: bool,
+        joined: &[&str],
+    ) -> Vec<&'static str> {
         let has = |shape: Option<&LayerShape>| matches!(shape, Some(LayerShape::Shape { .. }));
         let mut outer = Vec::new();
         let mut inner = Vec::new();
@@ -295,8 +305,8 @@ impl<'a> Copper<'a> {
             .collect();
         let same = drawn.iter().eq(drawn.iter().rev());
         if !bottom || same {
-            let ringed = inner.iter().filter(|(_, on)| *on);
-            outer.extend(ringed.map(|(name, _)| *name));
+            let listed = |(name, on): &&(&'static str, bool)| *on || joined.contains(name);
+            outer.extend(inner.iter().filter(listed).map(|(name, _)| *name));
         }
         outer
     }

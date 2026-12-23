@@ -7,11 +7,11 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 mod areas;
 mod beyond;
-mod contour;
 mod drawings;
 mod envelope;
 mod fit;
 mod growth;
+mod joined;
 mod mask;
 mod parts;
 mod paste;
@@ -274,7 +274,12 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
     )
 }
 fn pads<'a>(
-    (copper, others, tally): (&areas::Copper, &mut reach::Others, &mut beyond::Tally<'a>),
+    (copper, planes, others, tally): (
+        &areas::Copper,
+        &joined::Joined,
+        &mut reach::Others,
+        &mut beyond::Tally<'a>,
+    ),
     fp: &Footprint,
     component: &'a Component,
     (owner, source): (&str, &str),
@@ -507,10 +512,24 @@ fn pads<'a>(
             continue;
         };
         let mut e = written.element;
-        let layers = if walled {
-            plated::wall_layers(copper, bottom, &path, notes)
+        let stack = (&p.padstack, net);
+        let joined = planes.layers(copper, stack, (pos, bottom), work)?;
+        // A ring that the plane covers whole adds no copper, so only one that reaches past it is
+        // noted. A pad that is only the wall of its hole keeps the note.
+        let past = if walled || joined.is_empty() {
+            joined.clone()
         } else {
-            copper.through(&p.padstack, bottom)
+            let mut ring = shapes::sampled(&written.shape);
+            for point in ring.iter_mut().flatten() {
+                *point = on_board(point);
+            }
+            planes.past(copper, (&joined, net), (pos, &mut ring), work)?
+        };
+        joined::note(&past, &path, notes);
+        let layers = if walled {
+            plated::wall_layers(copper, bottom, &joined, &path, notes)
+        } else {
+            copper.through(&p.padstack, bottom, &joined)
         };
         let before = notes.len();
         // The mask openings have their own notes, from `mask::openings`.
@@ -980,6 +999,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
         let copper = areas::Copper::new(b);
+        let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
         extras(
@@ -1090,7 +1110,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
                 work.spend(looked_at.saturating_add(*copied))?;
                 let paths = (owner.as_str(), source.as_str());
-                let stack = (&copper, &mut others, &mut tally);
+                let stack = (&copper, &planes, &mut others, &mut tally);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter().filter(|f| !named || *f != "/footprint/name") {
@@ -1152,7 +1172,11 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 tally.add(beyond::Lost::Via, path, Some(&v.net));
                 continue;
             }
-            if spans::via(&copper, v, &path, &mut out, &mut notes) {
+            let stack = (&v.padstack, Some(&v.net));
+            let joined = planes.layers(&copper, stack, (v.position, false), &mut work)?;
+            if spans::via(&copper, (v, joined.as_slice()), &path, &mut out, &mut notes) {
+                let told = (path.as_str(), &mut notes);
+                planes.note_via(&copper, &joined, v, out.last(), told, &mut work)?;
                 tally.ring(&copper, &v.padstack, &path);
                 growth.check(&out, &notes)?;
                 continue;
@@ -1189,7 +1213,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 if v.via_type == ViaType::Through
                     && shapes.iter().all(|s| Some(*s) == shapes.first().copied())
                 {
-                    let layers = copper.through(&v.padstack, false);
+                    let layers = copper.through(&v.padstack, false, &joined);
                     let mut e = json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":layers,"through_hole":true});
                     let ring = Shape::Circle {
                         diameter: *diameter,
@@ -1197,6 +1221,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     copper.unheld(&v.padstack, &ring, &layers, false, &path, &mut notes);
                     copper.assumed(&v.padstack, &path, &mut notes);
                     spans::details(&copper, v, &mut e, &path, &mut notes);
+                    let told = (path.as_str(), &mut notes);
+                    planes.note_via(&copper, &joined, v, Some(&e), told, &mut work)?;
                     out.push(e);
                     tally.ring(&copper, &v.padstack, &path);
                     growth.check(&out, &notes)?;

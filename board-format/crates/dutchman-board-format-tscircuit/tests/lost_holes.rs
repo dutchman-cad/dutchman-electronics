@@ -257,6 +257,12 @@ fn larger_copper_is_not_written_where_it_reaches_another_net() {
     assert_eq!(element["shape"], "circle");
     near(&element["outer_diameter"], 2.0);
     assert_eq!(differing(&notes), LAYERS[..5]);
+    // Each note says what differs.
+    for (_, message) in noted(&notes, "target.feature_dropped") {
+        let what = "The source has a rectangle of 4 by 1.5 mm on this layer, and the file has a \
+                    circle 2 mm across";
+        assert!(message.ends_with(what), "{message}");
+    }
 
     // Copper of the same net may touch it.
     let (elements, notes) = written(|board| {

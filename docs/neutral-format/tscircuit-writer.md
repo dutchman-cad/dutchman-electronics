@@ -481,11 +481,23 @@ a round hole or a slot at its own position. The fields come from the vendored
 
 | Pad | What we write | The note |
 |---|---|---|
-| Its copper differs between layers | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
+| Its copper differs between layers, and one of its shapes lies inside all the others | That shape as the plated hole, and a `pcb_smtpad` over it on each layer with more copper | `target.intent_flattened`, at `padstack/layers` |
+| Its copper differs between layers in any other way | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
 | Its copper has a gap or lies in pieces | The outline of the piece around the hole, with its gaps filled | At each layer |
 | None of these stays clear of other nets, or an element holds none of them | The wall of the hole: a pad exactly as wide as the hole | At each layer |
 | It states no copper on any layer | The wall of the hole, on both outer layers and on the inner ones where copper of its net joins it | `target.intent_flattened`, at `padstack/layers` |
 | The hole is square or has a contour of its own | Nothing. No element has such a hole, and a round one would be wrong | At the pad |
+
+**Surface pads over the hole.** Where one shape of the pad lies inside all the others, each element
+has exactly copper that the pad has, so the file is exact and no layer gets a loss note. Each surface
+pad lies on one layer (`pcb_smtpad.ts`, `layer`), inner ones included, and has the part, number, port,
+and net of the plated hole, and on an outer layer the mask settings of that face. The other shapes
+must be circles, ovals, rectangles, or rounded rectangles with one corner radius, and a part on the
+bottom side gets no surface pad on an inner layer, because the source does not say which one it is. A
+reader that does not put the two together sees more than one pad with that number.
+
+**What the note says.** At each layer whose copper differs, the note says why, and names the shape
+and size that the source has there and those that the file has.
 
 **Copper that reaches too far.** On a layer that differs, the written copper may be larger than its
 own. So we look at everything of another net on that layer: pads, vias, tracks, copper regions,

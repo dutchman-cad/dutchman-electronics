@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 #[path = "support/areas_board.rs"]
 mod areas_board;
-use areas_board::{document, line, rectangle, value};
+use areas_board::{circle, document, line, rectangle, value};
 
 fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
     let mut v = value();
@@ -346,46 +346,69 @@ fn strict_mode_and_a_small_work_budget_refuse() {
     assert!(encode(&doc, &tiny, false).is_err());
 }
 
-/// The via at (0, 18), 0.8 across with a 0.4 hole, has no ring on inner3. A plane that reaches
-/// its hole there is written as copper of its own; a ring listed for it would not be on the board.
+/// The via at (0, 18), 0.8 across with a 0.4 hole, has no ring on inner3. A plane there may join
+/// it, keep away from it, or belong to another net.
 #[test]
-fn a_layer_without_a_ring_is_never_listed() {
+fn a_layer_without_a_ring_is_listed_where_copper_joins_the_hole() {
     let ringed = json!(["top", "bottom", "inner1", "inner2", "inner4"]);
-    let (elements, notes) = written(|board| {
-        board["copper_regions"]["plane"] = json!({
-            "net": {"state":"net","id":"g"}, "layer": "x",
-            "regions": [{"outer": rectangle(-5.0, 14.0, 5.0, 19.5, false)}]});
-    });
-    let via = element(&elements, "pcb_via_id", "/boards/b/vias/v").unwrap();
-    near(&via["outer_diameter"], 0.8);
-    near(&via["hole_diameter"], 0.4);
-    assert_eq!(via["layers"], ringed);
-    assert_eq!(via["through_hole"], true);
-    let plane = pour(&elements, "copper_regions/plane/0").unwrap();
-    assert_eq!(plane["layer"], "inner3");
-    assert!(!noted(
-        &notes,
-        "target.intent_flattened",
-        "/boards/b/vias/v/padstack/layers"
-    ));
+    let joined = json!(["top", "bottom", "inner1", "inner2", "inner3", "inner4"]);
+    let clear = circle((0.0, 18.0), 0.5, true);
+    let beside = circle((3.0, 18.0), 0.5, true);
+    // The ring ends 0.4 from the middle of the via; this clearance and this edge reach into it.
+    let into = circle((0.6, 18.0), 0.3, true);
+    for (what, net, top, hole, layers, past) in [
+        ("a direct joint", "g", 19.5, None, &joined, false),
+        ("a hole elsewhere", "g", 19.5, Some(&beside), &joined, false),
+        (
+            "a clearance into the ring",
+            "g",
+            19.5,
+            Some(&into),
+            &joined,
+            true,
+        ),
+        ("an edge across the ring", "g", 18.2, None, &joined, true),
+        ("a clearance", "g", 19.5, Some(&clear), &ringed, false),
+        ("another net", "s", 19.5, None, &ringed, false),
+    ] {
+        let (elements, notes) = written(|board| {
+            board["copper_regions"]["plane"] = json!({
+                "net": {"state":"net","id":net}, "layer": "x",
+                "regions": [{"outer": rectangle(-5.0, 14.0, 5.0, top, false),
+                    "holes": hole.into_iter().collect::<Vec<_>>()}]});
+        });
+        let via = element(&elements, "pcb_via_id", "/boards/b/vias/v").unwrap();
+        near(&via["outer_diameter"], 0.8);
+        near(&via["hole_diameter"], 0.4);
+        assert_eq!(&via["layers"], layers, "{what}");
+        assert_eq!(
+            noted(
+                &notes,
+                "target.intent_flattened",
+                "/boards/b/vias/v/padstack/layers"
+            ),
+            past,
+            "{what}"
+        );
+    }
 }
 
 /// A plated pad at (-24, 16), 2 across with a 1 mm hole, on a plane that joins it.
 #[test]
-fn a_plated_pad_on_a_plane_lists_only_its_rings() {
+fn a_plated_pad_lists_the_planes_that_join_it() {
     let none = json!({"state":"no_copper"});
     for (side, inner, layers) in [
         (
             "top",
             ["y"].as_slice(),
-            json!(["top", "bottom", "inner1", "inner3", "inner4"]),
+            json!(["top", "bottom", "inner1", "inner2", "inner3", "inner4"]),
         ),
-        // On the bottom the inner layers count only when that makes no difference.
+        // On the bottom the inner layers count only when the pad has a ring on none of them.
         ("bottom", ["y"].as_slice(), json!(["top", "bottom"])),
         (
             "bottom",
             ["z", "y", "x", "w"].as_slice(),
-            json!(["top", "bottom"]),
+            json!(["top", "bottom", "inner2"]),
         ),
     ] {
         let (elements, _) = written(|board| {

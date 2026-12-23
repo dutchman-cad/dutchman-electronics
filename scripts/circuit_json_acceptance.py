@@ -1537,7 +1537,55 @@ def gone(land, layer, notes):
     return notes.on(land['key'], '', *(() if layer is None else ('/padstack/layers/',)))
 
 
-def compare_pads(pairs, missing, extra, notes):
+def covered(shape, net, layer, areas):
+    """Whether one area of the net on the layer holds all of the shape, to the tolerance. A ring
+    listed on a layer where the source has none is right only then: it adds no copper."""
+    if net is None:
+        return False
+    at = center(shape)
+    rings = []
+    for contour in drawing(shape):
+        ring = []
+        for x, y in contour:
+            far = math.dist((x, y), at)
+            keep = 1 - TOLERANCE / far if far > TOLERANCE else 1
+            ring.append((at[0] + (x - at[0]) * keep, at[1] + (y - at[1]) * keep))
+        rings.append(ring)
+
+    def cuts(contour, ring):
+        x0, y0, x1, y1 = bounds([ring])
+        sides = list(zip(ring, ring[1:] + ring[:1]))
+        for a, b in zip(contour, contour[1:] + contour[:1]):
+            if (max(a[0], b[0]) < x0 or min(a[0], b[0]) > x1
+                    or max(a[1], b[1]) < y0 or min(a[1], b[1]) > y1):
+                continue
+            if inside(a, ring) or any(crosses(a, b, c, d) for c, d in sides):
+                return True
+        return False
+
+    def holds_all(area, ring):
+        # A plane has thousands of holes: only one whose box meets the ring's needs a look.
+        outer, *holes = area['contours']
+        if 'boxes' not in area:
+            area['boxes'] = [bounds([h]) for h in holes]
+        x0, y0, x1, y1 = bounds([ring])
+        near_ring = (h for h, (a0, b0, a1, b1) in zip(holes, area['boxes'])
+                     if a0 <= x1 and a1 >= x0 and b0 <= y1 and b1 >= y0)
+        return (inside(ring[0], outer) and not cuts(outer, ring)
+                and not any(inside(ring[0], h) or cuts(h, ring) for h in near_ring))
+
+    return any(all(holds_all(a, r) for r in rings)
+               for a in areas if a['layer'] == layer and a['net'] == net)
+
+
+def crosses(a, b, c, d):
+    """Whether two segments cross, each through the inside of the other."""
+    def side(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def compare_pads(pairs, missing, extra, notes, areas=()):
     """The copper of pads and vias, layer by layer."""
     cell = Cell(len(pairs) + len(missing))
     for (land, layer), e in pairs:
@@ -1545,9 +1593,13 @@ def compare_pads(pairs, missing, extra, notes):
         if 'pieces' in e:
             cell.differ(notes.on(land['key'], '/padstack/layers'),
                         f'{land["label"]}: {e["pieces"]} pads for its separate pieces')
-        if sorted(copper) != sorted(e['layers']):
+        # A layer without a ring may be listed where the element's shape on it adds no copper.
+        drawn_on = [n for n in e['layers']
+                    if layer is not None or n in copper
+                    or not covered(e['shape'], land['net'], n, areas)]
+        if sorted(copper) != sorted(drawn_on):
             # The note says that a layer is listed too much, never that one is left out.
-            more = layer is None and set(copper) < set(e['layers'])
+            more = layer is None and set(copper) < set(drawn_on)
             cell.differ(more and notes.on(land['key'], '/padstack/layers'),
                         f'{land["label"]}: on {listed(e["layers"])}, expected {listed(copper)}')
         # Without a ring on any layer, the copper of a via ends at its hole.
@@ -2592,7 +2644,7 @@ def compare(source, elements, notes):
     cells = {
         'nets': compare_nets(*lands, notes),
         'drills': compare_drills(source['holes'], written['holes'], notes),
-        'pads': compare_pads(*lands, notes),
+        'pads': compare_pads(*lands, notes, source['areas']),
         'areas': compare_areas(source['areas'], written['areas'], source['texts'],
                                written['texts'], notes),
         'outline': compare_outline(source, written, notes),

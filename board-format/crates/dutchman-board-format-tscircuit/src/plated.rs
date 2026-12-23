@@ -37,7 +37,7 @@ pub(super) struct Written {
     /// The copper the element draws. It is the pad's own shape where that is written as it is.
     pub(super) shape: Shape,
     /// What to say at each layer whose copper differs.
-    pub(super) why: BTreeMap<String, &'static str>,
+    pub(super) why: BTreeMap<String, String>,
     /// The layers whose copper is larger than the element's and holds all of it. Each is written
     /// as a surface pad over the element.
     pub(super) over: Vec<String>,
@@ -389,6 +389,44 @@ fn lies_under(
     Ok(!held.edge.is_empty())
 }
 
+/// A length for a note, to a thousandth of a millimeter.
+fn length(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+/// A shape in plain words, with its size.
+fn described(shape: &Shape) -> String {
+    let sized = |what: &str, width: f64, height: f64| {
+        format!("{what} of {} by {} mm", length(width), length(height))
+    };
+    match shape {
+        Shape::Circle { diameter } => format!("a circle {} mm across", length(*diameter)),
+        Shape::Rectangle { width, height } => sized("a rectangle", *width, *height),
+        Shape::RoundedRectangle { width, height, .. } => {
+            sized("a rounded rectangle", *width, *height)
+        }
+        Shape::Oval { width, height } => sized("an oval", *width, *height),
+        _ => {
+            let mut low = Point::new(f64::INFINITY, f64::INFINITY);
+            let mut high = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for p in sampled(shape).iter().flatten() {
+                low = Point::new(low.x.min(p.x), low.y.min(p.y));
+                high = Point::new(high.x.max(p.x), high.y.max(p.y));
+            }
+            sized("a drawn outline", high.x - low.x, high.y - low.y)
+        }
+    }
+}
+
+/// The words of a note at a layer whose copper differs: why, and what differs.
+fn differs(why: &str, source: &Shape, written: &Shape) -> String {
+    format!(
+        "{why}. The source has {} on this layer, and the file has {}",
+        described(source),
+        described(written)
+    )
+}
+
 const SMALLER: &str = "Circuit JSON gives a plated pad one shape on all layers, so this layer has \
                        the copper of another one, which reaches no farther than its own";
 const LARGER: &str = "Circuit JSON gives a plated pad one shape on all layers, so this layer has \
@@ -471,9 +509,10 @@ pub(super) fn pad(
             } else {
                 LARGER
             };
+            let message = differs(message, shape, &h.shape);
             for id in ids {
                 safe = safe && clear(id, &edge, work)?;
-                why.insert(id.to_string(), message);
+                why.insert(id.to_string(), message.clone());
             }
         }
         if safe {
@@ -486,12 +525,16 @@ pub(super) fn pad(
             }));
         }
     }
-    let ids = stack.iter().map(|(id, _)| (id.to_string(), WALL));
-    Ok(wall(profile, spot).map(|(element, shape)| Written {
-        element,
-        shape,
-        why: ids.collect(),
-        over: Vec::new(),
+    Ok(wall(profile, spot).map(|(element, shape)| {
+        let ids = stack
+            .iter()
+            .map(|(id, own)| (id.to_string(), differs(WALL, own, &shape)));
+        Written {
+            element,
+            why: ids.collect(),
+            shape,
+            over: Vec::new(),
+        }
     }))
 }
 
@@ -502,10 +545,12 @@ pub(super) fn without_copper(copper: &Copper, stack: &Padstack) -> bool {
     shapes.peek().is_some() && shapes.all(|drawn| *drawn == LayerShape::NoCopper)
 }
 
-/// The layers of a pad that is only the wall of its hole: both outer ones, where the hole opens.
+/// The layers of a pad that is only the wall of its hole: both outer ones, where the hole opens,
+/// and the inner ones where copper of its net joins it.
 pub(super) fn wall_layers(
     copper: &Copper,
     bottom: bool,
+    joined: &[&str],
     path: &str,
     notes: &mut Vec<Note>,
 ) -> Vec<&'static str> {
@@ -515,12 +560,12 @@ pub(super) fn wall_layers(
         Note::new("target.intent_flattened", Stage::Encode, message)
             .with_path(format!("{path}/padstack/layers")),
     );
-    copper.through(&Padstack::default(), bottom)
+    copper.through(&Padstack::default(), bottom, joined)
 }
 
 /// Gives the notes about single layers, from `before` on, their own words.
 pub(super) fn explain(
-    why: &BTreeMap<String, &'static str>,
+    why: &BTreeMap<String, String>,
     path: &str,
     notes: &mut [Note],
     before: usize,
@@ -531,7 +576,7 @@ pub(super) fn explain(
             rest.strip_prefix("/padstack/layers/")
         });
         if let Some(message) = layers.filter_map(|id| why.get(id)).next() {
-            note.message = (*message).into();
+            note.message.clone_from(message);
         }
     }
 }
