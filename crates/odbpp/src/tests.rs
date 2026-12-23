@@ -1136,3 +1136,20 @@ fn a_line_without_length_at_a_corner_does_not_replace_the_outline() {
     assert!(notes.iter().any(|n| n.contains("1 record(s)")), "{notes:?}");
     assert!(!notes.iter().any(|n| n.contains("no exact edges")));
 }
+
+#[test]
+fn a_feature_past_the_first_100_000_still_has_its_part() {
+    let (job, mut t) = part_job("R1");
+    let front = format!(
+        "UNITS=MM\n$0 r500.0\n@0 .pad_usage\n{}P 5 5 0 P 0 8 0.0 ;0=0\n",
+        "L 0 0 1 1 0 P 0\n".repeat(100_000)
+    );
+    t.0.insert("steps/pcb/layers/f.cu/features".into(), front.into_bytes());
+    t.0.insert(
+        "steps/pcb/eda/data".into(),
+        b"LYR f.cu\nNET A\nSNT TOP T 0 0\nFID C 0 100000\n".to_vec(),
+    );
+    let board = job.read(&t).expect("reads").board;
+    assert!(board.copper.iter().any(|c| matches!(c,
+        CopperItem::Pad { owner: Some(part), number: Some(pin), .. } if part == "R1" && pin == "1")));
+}

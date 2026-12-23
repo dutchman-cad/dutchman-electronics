@@ -171,7 +171,9 @@ pub(super) fn read(
                     let layer = layers
                         .get(index(&w, 2)?)
                         .ok_or_else(|| bad("unknown feature layer"))?;
-                    let feature = index(&w, 3)?;
+                    // A position in the layer's features file, which may hold more records than
+                    // LIMIT; it is only a key, and the count of keys is bounded below.
+                    let feature = word(&w, 3)?.parse::<usize>().map_err(bad)?;
                     if let Some(pin) = owner {
                         if owned >= LIMIT {
                             return Err(bad("ownership count limit"));
