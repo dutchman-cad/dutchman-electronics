@@ -13,6 +13,7 @@ use dutchman_board_model::{
     DrillSpan, LayerKind, LayerShape, Margin, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp,
     Side,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod abutting;
@@ -108,6 +109,39 @@ impl<'a> Layers<'a> {
             }
         };
         self.stack.iter().enumerate().map(place).collect()
+    }
+
+    /// The quoted KiCad names of the layers on which a drilled pad has copper, from the front
+    /// down. `groups` holds those layers as the front of the board, the inside, and the back.
+    fn named(
+        &self,
+        pad: &Pad,
+        flip: Flip,
+        groups: &[Vec<Member<'_>>; 3],
+    ) -> Result<Vec<String>, &'static str> {
+        let [front, inner, back] = groups;
+        let mut names = Vec::new();
+        if !front.is_empty() {
+            names.push("\"F.Cu\"".to_string());
+        }
+        let places = self.places(pad, flip);
+        let inside = places
+            .iter()
+            .take(places.len().saturating_sub(1))
+            .skip(1)
+            .filter(|place| place.ring);
+        let before = names.len();
+        names.extend(inside.map(|place| format!("\"{}\"", place.name)));
+        // Without a stack the file has no inner layer to name.
+        if names.len().saturating_sub(before) != inner.len() {
+            return Err(
+                "The inner copper layers of this pad have no names in KiCad, so it is left out",
+            );
+        }
+        if !back.is_empty() {
+            names.push("\"B.Cu\"".to_string());
+        }
+        Ok(names)
     }
 
     fn copper(&self, side: Side) -> &[&'a String] {
@@ -297,6 +331,14 @@ pub(super) fn write_pads(
                      the hole that lies within it, so none is added",
                     num(*size)
                 ),
+            );
+        }
+        if parts.iter().any(|built| built.listed) {
+            note(
+                notes,
+                "target.intent_flattened",
+                &format!("{path}/padstack/layers"),
+                "KiCad joins copper to an unplated pad on its front-most copper layer only, and asks for no connection to the pad's copper on its other layers",
             );
         }
         if parts.iter().any(|built| built.unknown_copper) {
@@ -685,7 +727,7 @@ struct Built<'a> {
     kind: &'static str,
     copper: Copper,
     /// Quoted copper layer names.
-    layers: &'static str,
+    layers: Cow<'static, str>,
     drill: String,
     bored: Option<Bored>,
     /// The `padstack` token when layers differ.
@@ -703,6 +745,9 @@ struct Built<'a> {
     unknown_copper: bool,
     /// The layers that get a simpler shape than the document draws, with its size across.
     approximated: Vec<(&'a String, f64)>,
+    /// Whether the pad is an unplated one that names two or more of its copper layers one by
+    /// one, because others have no copper.
+    listed: bool,
 }
 
 /// The tokens that keep KiCad from drawing a ring on any layer.
@@ -768,7 +813,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         if layers.one_on_all_copper(pad) {
             faces.truncate(1);
             for whole in &mut faces {
-                whole.layers = ALL_COPPER;
+                whole.layers = ALL_COPPER.into();
             }
         }
         return Ok(faces);
@@ -783,7 +828,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         return Ok(vec![Built {
             kind,
             copper,
-            layers: "\"*.Cu\"",
+            layers: ALL_COPPER.into(),
             drill: bore.token(turn, Point::default()),
             bored: Some(bore.bored(None)),
             stack: String::new(),
@@ -795,10 +840,11 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
             bare: true,
             unknown_copper: physical().any(|s| s.is_none()),
             approximated: Vec::new(),
+            listed: false,
         }]);
     }
-    // A pad may lack copper only on inner layers: a plated one on any of them, an unplated one on
-    // all of them.
+    // A plated pad may lack copper only on inner layers. An unplated one may lack it on any layer
+    // when the document says what every layer has.
     let ringed = |s: &&Option<&LayerShape>| s.is_some_and(|s| parts(s).is_some());
     let missing = physical().filter(|s| !ringed(s)).count();
     let removed = inner
@@ -812,7 +858,14 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         && [&top, &bottom]
             .iter()
             .all(|face| !face.is_empty() && face.iter().filter(ringed).count() == face.len());
-    if !outer_only && (missing != removed || (missing > 0 && drill.plating != Plating::Plated)) {
+    let some_layers = drill.plating == Plating::Unplated
+        && !outer_only
+        && missing > 0
+        && physical().all(|s| s.is_some());
+    if !outer_only
+        && !some_layers
+        && (missing != removed || (missing > 0 && drill.plating != Plating::Plated))
+    {
         return Err("A pad with a hole is written with a known shape on every copper layer, or with none on inner layers when it is plated");
     }
     // KiCad's own shape is the one on the front copper of the board, whatever side the part is on.
@@ -830,6 +883,11 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         (Side::Top, Side::Bottom)
     };
     let groups = [members(front), members(Side::Internal), members(back)];
+    let named = if some_layers {
+        Some(layers.named(pad, flip, &groups)?)
+    } else {
+        None
+    };
     let hole = Holed {
         at: drill.offset,
         bore: &bore,
@@ -867,7 +925,12 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     Ok(vec![Built {
         kind,
         copper,
-        layers: if outer_only { "\"F&B.Cu\"" } else { "\"*.Cu\"" },
+        listed: named.as_ref().is_some_and(|names| names.len() > 1),
+        layers: match named {
+            Some(names) => names.join(" ").into(),
+            None if outer_only => "\"F&B.Cu\"".into(),
+            None => ALL_COPPER.into(),
+        },
         drill: bore.token(turn, moved),
         bored: Some(bore.bored(ring)),
         stack,
@@ -1158,9 +1221,9 @@ fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &
         kind: "smd",
         copper,
         layers: if flip.front(face) {
-            "\"F.Cu\""
+            "\"F.Cu\"".into()
         } else {
-            "\"B.Cu\""
+            "\"B.Cu\"".into()
         },
         drill,
         bored: None,
@@ -1173,6 +1236,7 @@ fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &
         bare: false,
         unknown_copper: false,
         approximated: Vec::new(),
+        listed: false,
     })
 }
 

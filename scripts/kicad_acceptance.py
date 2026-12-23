@@ -3334,14 +3334,27 @@ def written_as_zones(board_id, board, fills):
     return found
 
 
-def source_nodes(board_id, board, fills=()):
+def front_copper(stack, rings):
+    """The rings on the front-most copper layer that an unplated pad has."""
+    first = min((layer for layer, _ in rings),
+                key=lambda layer: stack.index(layer) if layer in stack else len(stack))
+    return [ring for ring in rings if ring[0] == first]
+
+
+def source_nodes(board_id, board, fills=(), loose=None, front_only=False):
     """The pieces of copper of each net of the document, by net name. `fills` are the zone fills
-    of the written file."""
+    of the written file. `loose`, when given, gets the pieces that have no net and through which
+    KiCad joins others: tracks, vias, and filled shapes, but no pads and no zone fill.
+    `front_only` gives an unplated pad its copper on the front-most layer only, as KiCad joins
+    it."""
     found = {}
 
-    def add(reference, node):
+    def add(reference, node, pad=False):
         if (reference or {}).get('state') == 'net' and node:
             found.setdefault(board['nets'][reference['id']]['net_name'], []).append(node)
+        elif loose is not None and node and not pad \
+                and not any(shape.zone_fill for _, shape in node):
+            loose.append(node)
 
     for route in board.get('routes', {}).values():
         layer, width = copper_name(board, route['layer']), route['width'].get('width')
@@ -3368,8 +3381,14 @@ def source_nodes(board_id, board, fills=()):
         rings = [(layer, outline_shape(outline)) for layer, said in copper.items()
                  for outline in said['outlines']]
         barrels = [hole_shapes(board, drill, place, bottom) for drill in pad.get('drills', [])]
-        for node in holed_nodes(rings, barrels):
-            add(component.get('pad_nets', {}).get(pad_id), node)
+        nodes = holed_nodes(rings, barrels)
+        if front_only and rings and not any(barrels) and any(
+                drill.get('plating') == 'unplated' for drill in pad.get('drills', [])):
+            # KiCad 10.0.9 joins copper to such a pad on its front-most copper layer only, and
+            # asks for no connection to the rest; the writer notes it.
+            nodes = [front_copper(stack_names(board), rings)]
+        for node in nodes:
+            add(component.get('pad_nets', {}).get(pad_id), node, pad=True)
     for via in board.get('vias', {}).values():
         def place(x, y, via=via):
             return x + via['position']['x'], y + via['position']['y']
@@ -3408,8 +3427,10 @@ def lone_count(nodes):
     return max(lone - (0 if anchored else 1), 0)
 
 
-def copper_groups(nodes):
-    """The places of the nodes of each group of touching copper that KiCad asks to connect."""
+def copper_groups(nodes, names=None):
+    """The places of the nodes of each group of touching copper that KiCad asks to connect.
+    `names`, when given, holds the net of each node or None, and nodes of two nets are not joined
+    to each other."""
     parent = list(range(len(nodes)))
 
     def root(i):
@@ -3432,6 +3453,8 @@ def copper_groups(nodes):
                 if (other.box[1] > top + 2 * TOLERANCE or other.box[3] < bottom - 2 * TOLERANCE
                         or root(i) == root(j)):
                     continue
+                if names and None not in (names[i], names[j]) and names[i] != names[j]:
+                    continue
                 if touching(shape, other):
                     parent[root(i)] = root(j)
             active.append((i, shape))
@@ -3442,12 +3465,23 @@ def copper_groups(nodes):
             if not all(shape.zone_fill for i in group for _, shape in nodes[i])]
 
 
-def source_connections(board_id, board, fills=()):
+def source_connections(board_id, board, fills=(), kicad=True):
     """The connections that each net of the document still needs, by net name. `fills` are the
     zone fills of the written file: a lone piece of copper needs a connection when it is written
-    as a filled shape, and none when it is part of a zone."""
-    return {name: open_count(nodes)
-            for name, nodes in source_nodes(board_id, board, fills).items()}
+    as a filled shape, and none when it is part of a zone. With `kicad`, copper joins as KiCad
+    has it: copper without a net joins what it touches, and an unplated pad counts on its
+    front-most layer."""
+    loose = []
+    found = source_nodes(board_id, board, fills, loose if kicad else None, front_only=kicad)
+    nodes = [node for own in found.values() for node in own] + loose
+    names = [name for name, own in found.items() for _ in own] + [None] * len(loose)
+    groups = dict.fromkeys(found, 0)
+    # One pass over all nets: copper of two nets never joins here, and a piece without a net
+    # joins what it touches.
+    for group in copper_groups(nodes, names):
+        for name in {names[i] for i in group} - {None}:
+            groups[name] += 1
+    return {name: max(count - 1, 0) for name, count in groups.items()}
 
 
 def source_lone(board_id, board, fills=()):

@@ -1393,6 +1393,43 @@ class ConnectionTests(unittest.TestCase):
             pads = [self.pad('1', 50, 0), self.pad('2', corner + 0.5, corner + 0.5)]
             self.assertEqual(self.open(pads, routes={'r': arc}), open_connections, gap)
 
+    def test_copper_without_a_net_joins_what_it_touches(self):
+        """As KiCad 10.0.9 has it: a track, a via, or a filled shape without a net joins the
+        copper of a net, and a pad or a zone fill without one does not."""
+        pads = [self.pad('1', 0, 0), self.pad('2', 10, 0)]
+        loose = {**self.route((0, 0), (10, 0)), 'net': {'state': 'unconnected'}}
+        self.assertEqual(self.open(pads, routes={'r': loose}), 0)
+        self.assertEqual(self.open(pads, routes={'r': {**loose, 'net': {'state': 'unknown'}}}), 0)
+        filled = {**self.region(0, -1, 10, 1), 'net': {'state': 'unconnected'}}
+        self.assertEqual(self.open(pads, copper_regions={'z': filled}), 0)
+        # A pad without a net between the ends of two tracks.
+        board = self.board(
+            pads + [self.pad('3', 5, 0)],
+            routes={'r': self.route((0, 0), (4.6, 0)), 's': self.route((5.4, 0), (10, 0))})
+        del board['components']['c']['pad_nets']['3']
+        self.assertEqual(check.source_connections('b', board), {'sig': 1})
+
+    def test_copper_without_a_net_does_not_count_for_the_circuit_check(self):
+        pads = [self.pad('1', 0, 0), self.pad('2', 10, 0)]
+        loose = {**self.route((0, 0), (10, 0)), 'net': {'state': 'unconnected'}}
+        board = self.board(pads, routes={'r': loose})
+        self.assertEqual(check.source_connections('b', board, kicad=False), {'sig': 1})
+
+    def test_an_unplated_pad_joins_on_its_front_layer_only(self):
+        ring = shape('circle', diameter=3)
+        hole = {'profile': {'type': 'round', 'diameter': 1}, 'span': {'type': 'through'},
+                'plating': 'unplated'}
+        mounting = ('1', {'position': {'x': 0, 'y': 0}, 'drills': [hole],
+                          'padstack': {'layers': {'top': ring, 'bottom': ring}}})
+        # Alone, its two rings ask for no connection.
+        self.assertEqual(self.open([mounting]), 0)
+        front = [mounting, self.pad('2', 10, 0)]
+        self.assertEqual(self.open(front, routes={'r': self.route((0, 1), (10, 0))}), 0)
+        # A track on the back that ends on the back ring does not reach the pad.
+        back = [mounting, self.pad('2', 10, 0, 'bottom')]
+        routes = {'r': self.route((0, 1), (10, 0), 'bottom')}
+        self.assertEqual(self.open(back, routes=routes), 1)
+
     def test_more_or_fewer_open_in_kicad_is_wrong(self):
         def counted(**nets):
             return {'total': sum(nets.values()), 'nets': nets}
