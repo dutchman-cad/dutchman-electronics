@@ -1159,8 +1159,9 @@ This was a check by hand. In CI, tests compare our keys and values with the save
 ## Reading a KiCad project
 
 A KiCad board file holds no net class and no minimum. `dutchman-electronics convert` takes them
-from the `.kicad_pro` of the board's name beside it, or from `--project FILE`. Without the file, or
-with one that is broken or too large, we convert the board and say what is missing.
+from the `.kicad_pro` of the board's name beside it, or from `--project FILE`. Without the file
+beside it, or with one that is broken or too large, we convert the board and say what is missing. A
+file named with `--project` that is missing, broken, or too large stops the command.
 
 | From the project | In the neutral document | In a KiCad board we write |
 |---|---|---|
@@ -1171,6 +1172,11 @@ with one that is broken or too large, we convert the board and say what is missi
 | All `min_*` keys and `solder_mask_to_copper_clearance` | The extension `kicad.design_rules` | The keys of `k10-net-rules.kicad_pro`, as saved |
 | `board.design_settings.rule_severities` | The extension `kicad.design_rules` | The same |
 | `drc_exclusions` | A note | Not written |
+| Custom rules, in the `.kicad_dru` of the board's name | A note | Not written |
+
+KiCad 10.0.9 applied a `.kicad_dru` with a rule to the board of the same name, with and without a
+project file, so a copy under the new board's name keeps the rules. It did not apply one of another
+name, one with only the version line, or a rule in lines that start with `#`.
 
 With the source's minimums we measure none of our own: for a key the source does not state, KiCad
 used its own number there, and does so again. A value above 25 mm or below zero gets a note.

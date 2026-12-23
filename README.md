@@ -196,7 +196,10 @@ a note says so.
 Keep the first two files together: when you open the board, KiCad finds its project by the name.
 This also counts for the board you convert. With `board.kicad_pro` beside `board.kicad_pcb` (or
 given with `--project`), the new board keeps its net classes, minimums, and check severities. Without that file we say
-so in the notes, and KiCad checks the new board with other numbers than the designer's.
+so in the notes, and KiCad checks the new board with other numbers than the designer's. A file
+you name with `--project` that we cannot read stops the command instead. Custom rules
+(`board.kicad_dru`) are not converted: the notes say when there are some, and you can copy that
+file next to the new board, under the new board's name.
 The parameters of an Altium project become KiCad text variables. A board with nothing for the
 project file gets the board file only. If something goes wrong, we write neither file. We write
 no schematic.

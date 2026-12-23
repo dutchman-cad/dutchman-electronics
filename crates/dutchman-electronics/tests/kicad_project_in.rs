@@ -9,6 +9,7 @@
 )]
 #![cfg(feature = "kicad")]
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -212,14 +213,66 @@ fn a_missing_or_broken_project_never_stops_the_conversion() {
     let notes = broken.notes("new.kicad_pcb");
     let skipped = |m: &String| m.contains("was not used: not a KiCad project file");
     assert!(notes.iter().any(skipped), "{notes:?}");
+}
 
-    // The same for a file named with --project.
-    let file = broken.0.join(PROJECT);
-    broken.convert(
-        "kicad",
-        "other.kicad_pcb",
-        &["--project", file.to_str().unwrap()],
-    );
-    let notes = broken.notes("other.kicad_pcb");
-    assert!(notes.iter().any(skipped), "{notes:?}");
+#[test]
+fn a_project_named_with_the_option_that_cannot_be_used_stops_the_command() {
+    let scratch = Scratch::new("named", None);
+    let broken = scratch.0.join("broken.kicad_pro");
+    std::fs::write(&broken, b"(not json").unwrap();
+    let missing = scratch.0.join("missing.kicad_pro");
+    let board = scratch.0.join(BOARD);
+    let out = scratch.0.join("new.kicad_pcb");
+    let package = scratch.0.join("package");
+    for (project, why) in [
+        (&broken, "not a KiCad project file"),
+        (&missing, "cannot read"),
+    ] {
+        let convert = [
+            OsStr::new("convert"),
+            board.as_os_str(),
+            OsStr::new("--to"),
+            OsStr::new("kicad"),
+            OsStr::new("--out"),
+            out.as_os_str(),
+        ];
+        let read = [
+            OsStr::new("read"),
+            board.as_os_str(),
+            OsStr::new("--out"),
+            package.as_os_str(),
+            OsStr::new("--json"),
+        ];
+        for words in [&convert[..], &read[..]] {
+            let done = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+                .env("DUTCHMAN_NO_DOWNLOADS", "1")
+                .args(words)
+                .arg("--project")
+                .arg(project)
+                .output()
+                .unwrap();
+            assert_eq!(done.status.code(), Some(1), "{words:?}");
+            let said = [done.stdout, done.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert!(said.contains(why), "{said}");
+        }
+        assert!(!out.exists());
+    }
+}
+
+/// KiCad 10.0.9 applied this rule to a board of the same name, and nothing of the version line.
+const RULE: &str = "(version 1)\n(rule \"wide\"\n  (constraint clearance (min 0.5mm)))\n";
+
+#[test]
+fn custom_rules_beside_the_board_are_noted_with_the_file_to_copy() {
+    for (tag, rules, noted) in [("rule", RULE, true), ("version", "(version 1)\n", false)] {
+        let scratch = Scratch::new(tag, Some(&source()));
+        std::fs::write(scratch.0.join("k10-project-rules.kicad_dru"), rules).unwrap();
+        scratch.convert("kicad", "new.kicad_pcb", &[]);
+        let notes = scratch.notes("new.kicad_pcb");
+        let said = |m: &String| {
+            m.contains("custom design rules") && m.contains("copy k10-project-rules.kicad_dru")
+        };
+        assert_eq!(notes.iter().any(said), noted, "{tag}: {notes:?}");
+    }
 }

@@ -28,7 +28,7 @@ pub mod sexpr;
 mod stackup;
 mod text_vars;
 
-pub use project::{project_rules, ProjectClass, ProjectRules};
+pub use project::{has_custom_rules, project_rules, ProjectClass, ProjectRules};
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};

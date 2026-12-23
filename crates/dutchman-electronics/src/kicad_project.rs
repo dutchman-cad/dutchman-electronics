@@ -17,10 +17,21 @@ use serde_json::{json, Map, Value};
 use crate::package;
 
 /// Adds the design rules of the project of `board` to its document: of the `.kicad_pro` in `given`,
-/// else of the one beside the board. A project that is missing or cannot be used adds nothing; the
-/// notes of the opening already name one that cannot be used.
-pub(crate) fn apply(board: &Path, given: Option<&Path>, document: &mut n::Document) {
-    let bytes = match package::kicad_project_file(board, given) {
+/// else of the one beside the board. A file in `given` that cannot be used is an error. One beside
+/// the board that is missing or cannot be used adds nothing; the notes of the opening already name
+/// one that cannot be used. Custom rules beside the board are noted as lost.
+pub(crate) fn apply(
+    board: &Path,
+    given: Option<&Path>,
+    document: &mut n::Document,
+) -> Result<(), String> {
+    custom_rules(board, document);
+    let given = given.filter(|path| package::is_kicad_project(path));
+    let found = match given {
+        Some(given) => package::read_input(given).map(Some),
+        None => package::file_beside(board, "kicad_pro"),
+    };
+    let bytes = match found {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
             document.notes.push(Note::new(
@@ -30,9 +41,9 @@ pub(crate) fn apply(board: &Path, given: Option<&Path>, document: &mut n::Docume
                  there are no net classes or board minimums to carry over, and a design rule check \
                  of the result uses other numbers than the designer's",
             ));
-            return;
+            return Ok(());
         }
-        Err(_) => return,
+        Err(why) => return given.map_or(Ok(()), |_| Err(why)),
     };
     let rules = {
         let names: BTreeSet<&str> = document
@@ -44,10 +55,42 @@ pub(crate) fn apply(board: &Path, given: Option<&Path>, document: &mut n::Docume
             .collect();
         kicad_pcb::project_rules(&bytes, &names)
     };
-    // A file that is no project is named by the notes of the opening.
-    if let Ok(rules) = rules {
-        add(rules, document);
+    match rules {
+        Ok(rules) => add(rules, document),
+        Err(why) => {
+            // A file beside the board that is no project is named by the notes of the opening.
+            if let Some(given) = given {
+                return Err(format!("{}: {why}", given.display()));
+            }
+        }
     }
+    Ok(())
+}
+
+/// Notes the custom rules of the `.kicad_dru` beside the board, which the neutral model has no
+/// place for. KiCad 10.0.9 applies that file to the board of the same name only.
+fn custom_rules(board: &Path, document: &mut n::Document) {
+    let name = board
+        .with_extension("kicad_dru")
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let message = match package::file_beside(board, "kicad_dru") {
+        Ok(Some(bytes)) if kicad_pcb::has_custom_rules(&bytes) => format!(
+            "The custom design rules in {name} are not carried over. To keep them, copy {name} \
+             next to the new KiCad board and give it that board's name, ending in .kicad_dru"
+        ),
+        Ok(_) => return,
+        Err(why) => format!(
+            "The custom rules file {name} next to the board was not read: {why}; any rules in it \
+             are not carried over"
+        ),
+    };
+    document.notes.push(Note::new(
+        "source.unsupported_dropped",
+        Stage::Decode,
+        message,
+    ));
 }
 
 fn net_class(class: &ProjectClass) -> n::NetClass {

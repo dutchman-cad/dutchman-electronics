@@ -274,6 +274,19 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     }
 }
 
+/// Whether a custom rules file (`.kicad_dru`) holds a rule, and not only its version line. A line
+/// that starts with `#` is a comment: KiCad 10.0.9 applied no rule written in such lines.
+pub fn has_custom_rules(bytes: &[u8]) -> bool {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .any(|line| {
+            line.split("(rule").skip(1).any(|after| {
+                after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || c == '"')
+            })
+        })
+}
+
 /// One character a regular expression asks for.
 #[derive(Debug)]
 enum Atom {
@@ -504,6 +517,17 @@ mod tests {
         assert!(Pattern::new("(OLD|STR)").unevaluated);
         assert!(!Pattern::new("Net-(U1-*)").unevaluated);
         assert!(!Pattern::new("*/+3V8").unevaluated);
+    }
+
+    #[test]
+    fn a_rules_file_with_only_a_version_or_comments_holds_no_rule() {
+        assert!(has_custom_rules(
+            b"(version 1)\n(rule \"wide\"\n  (constraint clearance (min 0.5mm)))\n"
+        ));
+        assert!(has_custom_rules(b"(version 1)\r\n(rule\r\n\"wide\")"));
+        assert!(!has_custom_rules(b"(version 1)\n"));
+        assert!(!has_custom_rules(b"(version 1)\n# (rule \"wide\")\n"));
+        assert!(!has_custom_rules(b""));
     }
 
     #[test]
