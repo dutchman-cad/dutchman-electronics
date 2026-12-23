@@ -311,7 +311,7 @@ pub(super) fn graphic(
     if courtyard && g.stroke.is_some() {
         counted.add(sheet.layer, NO_PEN, &format!("{path}/stroke"));
     } else if g.stroke.as_ref().is_some_and(|s| {
-        matches!(s.style, Some(StrokeStyle::Dashed | StrokeStyle::Dotted)) && !lost.dashes_held
+        s.style.is_some_and(|x| x != StrokeStyle::Solid) && !lost.dashes_held
     }) {
         loss(sink.notes, &format!("{path}/stroke/style"));
     }

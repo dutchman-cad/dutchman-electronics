@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
-    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste, PadShape,
-    PadZone, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment, Severity, Side,
-    StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor, ZoneSettings,
-    KICAD_LINE_PITCH,
+    Layer, LayerKind, LineStyle, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste,
+    PadShape, PadZone, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment,
+    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
+    VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
@@ -224,6 +224,20 @@ fn stack_rank(name: &str, file_order: usize) -> usize {
     }
 }
 
+const DRAWN_SOLID: &str = "drawing item(s) with a dashed or dotted stroke were drawn solid";
+
+/// The pattern a stroke's `type` names, as KiCad's published format lists them. `None` for any
+/// other word.
+fn line_style(word: &str) -> Option<LineStyle> {
+    match word {
+        "dash" => Some(LineStyle::Dashed),
+        "dot" => Some(LineStyle::Dotted),
+        "dash_dot" => Some(LineStyle::DashDot),
+        "dash_dot_dot" => Some(LineStyle::DashDotDot),
+        _ => None,
+    }
+}
+
 /// One face's shape of a pad: its plain shape and size, and its own outline when it is not a
 /// plain shape (contours in the pad's frame, Y up).
 struct PadBack {
@@ -290,6 +304,8 @@ struct Reader {
     copper: Vec<CopperItem>,
     keepouts: Vec<board_model::Keepout>,
     graphics: Vec<Graphic>,
+    /// The patterns of the lines in `graphics` that are not solid, by their index.
+    line_styles: BTreeMap<usize, LineStyle>,
     texts: Vec<Text>,
     components: Vec<Placement>,
     /// Each outline piece with the line width of its drawing, in mm; 0 when it states none.
@@ -675,17 +691,15 @@ impl Reader {
                 .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
             return;
         };
-        if n.child("stroke")
+        let pattern = n
+            .child("stroke")
             .and_then(|s| s.child("type"))
             .and_then(|t| t.str_at(0))
-            .is_some_and(|t| !matches!(t, "default" | "solid"))
-        {
-            self.tally.add(
-                Severity::Warning,
-                "drawing item(s) with a dashed or dotted stroke were drawn solid",
-            );
-        }
+            .filter(|t| !matches!(*t, "default" | "solid"));
         if layer_name == "Edge.Cuts" {
+            if pattern.is_some() {
+                self.tally.add(Severity::Warning, DRAWN_SOLID);
+            }
             let own_width = Self::stroke_width(n).unwrap_or(0.0);
             if let Some(width) = Self::stroke_width(n).filter(|w| *w > 0.0) {
                 // In whole nanometers, KiCad's own unit, so that equal widths are one.
@@ -716,6 +730,7 @@ impl Reader {
             return;
         };
         let kind_of = self.layers.get(layer).map(|l| l.kind);
+        let drawn = self.drawn();
         let Some(width) = Self::stroke_width(n) else {
             self.tally
                 .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
@@ -775,6 +790,42 @@ impl Reader {
                 Severity::Dropped,
                 format!("drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read)"),
             ),
+        }
+        if let Some(pattern) = pattern {
+            // A curve is kept as short chords, each of which would start its pattern again.
+            let style = line_style(pattern).filter(|_| !self.step && kind != "curve");
+            self.keep_line_style(style, drawn);
+        }
+    }
+
+    /// How much has been drawn: drawings, copper, and mask openings.
+    fn drawn(&self) -> (usize, usize) {
+        let other = self
+            .copper
+            .len()
+            .saturating_add(self.mask_openings.len())
+            .saturating_add(self.mask_discs.len());
+        (self.graphics.len(), other)
+    }
+
+    /// Gives the lines drawn since `before` their pattern. Copper and mask openings have none,
+    /// so a note says when some part of the item is solid for that reason, or because `style` is
+    /// `None`.
+    fn keep_line_style(&mut self, style: Option<LineStyle>, before: (usize, usize)) {
+        let mut solid = self.drawn().1 > before.1;
+        for (i, graphic) in self.graphics.iter().enumerate().skip(before.0) {
+            if matches!(graphic, Graphic::Area { .. }) {
+                continue;
+            }
+            match style {
+                Some(style) => {
+                    self.line_styles.insert(i, style);
+                }
+                None => solid = true,
+            }
+        }
+        if solid {
+            self.tally.add(Severity::Warning, DRAWN_SOLID);
         }
     }
 
@@ -4072,6 +4123,7 @@ pub(crate) fn read(
         copper: Vec::new(),
         keepouts: Vec::new(),
         graphics: Vec::new(),
+        line_styles: BTreeMap::new(),
         texts: Vec::new(),
         components: Vec::new(),
         edge_open: Vec::new(),
@@ -4414,7 +4466,8 @@ pub(crate) fn read(
     };
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
-    let appearance = crate::appearance::read(root, &mut appearance_notes);
+    let mut appearance = crate::appearance::read(root, &mut appearance_notes);
+    appearance.line_styles = std::mem::take(&mut r.line_styles);
     crate::stackup::read(root, &mut r.tally);
     let strata = crate::stackup::sheets(root, &r.layers);
     let mut notes = r.tally.into_notes();

@@ -1456,6 +1456,7 @@ impl Reader {
                         top_mask_over_pour: Some(over_pour),
                         bottom_mask_over_pour: Some(over_pour),
                         board_edge: look.edge,
+                        line_styles: Default::default(),
                     }
                 },
                 // tscircuit's view opens the mask exactly over an uncovered pad or via.

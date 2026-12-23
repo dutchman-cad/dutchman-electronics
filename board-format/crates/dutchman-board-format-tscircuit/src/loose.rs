@@ -76,7 +76,7 @@ pub(super) fn traces(
                 };
                 strokes(g, &pen, &path, sink)?;
                 let style = g.stroke.as_ref().and_then(|s| s.style);
-                if matches!(style, Some(StrokeStyle::Dashed | StrokeStyle::Dotted)) {
+                if style.is_some_and(|s| s != StrokeStyle::Solid) {
                     loss(sink.notes, &format!("{path}/stroke/style"));
                 }
                 // A filled path has no inside that the model gives.

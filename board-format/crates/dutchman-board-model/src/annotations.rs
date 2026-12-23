@@ -150,6 +150,8 @@ pub enum StrokeStyle {
     Solid,
     Dashed,
     Dotted,
+    DashDot,
+    DashDotDot,
 }
 
 /// The geometry of a graphic.

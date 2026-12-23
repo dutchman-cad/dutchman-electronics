@@ -1006,6 +1006,7 @@ and arcs.
 | Neutral object | Written form | Board that shows it |
 |---|---|---|
 | Line, arc, and circle | `gr_line`, `gr_arc`, and `gr_circle` with `stroke` and `fill no` on a circle | `k10-silkscreen` and `k10-mask-shapes` |
+| Line pattern | The stroke's `type`: `dash`, `dot`, `dash_dot`, `dash_dot_dot`, or `default` for a solid line. KiCad draws the dashes by its own lengths | The [common syntax page](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/), "Stroke Definition" |
 | Filled area | `gr_poly` or `gr_circle` with `fill yes`; stroke width 0 without a stroke | `k10-silk-filled` and `k10-mask-shapes` |
 | Footprint graphics | `fp_line`, `fp_arc`, `fp_circle`, and `fp_poly` | `k10-silk-filled` and `k10-mask-shapes` for the circle, the polygon, and the bottom side; the common syntax page for the line and the arc |
 | Text | `gr_text` with `at`, `layer`, `size`, and `thickness` | `k10-silkscreen` and `k10-text-upright` |
@@ -1060,7 +1061,6 @@ These stay outside the envelope, each with a note:
 - Ellipses, Béziers, and splines, and drawings with an unknown stroke width.
   An area that may or may not be filled is written as its stroke.
 - A filled area with too much to join.
-- Dashed and dotted strokes, which are written solid.
 - Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
   our boards show one only on footprint fields.
 - Wrap width: the text is written with its own line breaks. (`dutchman-electronics convert`

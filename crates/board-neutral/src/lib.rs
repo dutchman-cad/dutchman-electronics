@@ -1197,6 +1197,16 @@ fn build(
             },
         };
         let mut graphic: n::Graphic = serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?;
+        if let (Some(style), Some(stroke)) =
+            (board.appearance.line_styles.get(&i), graphic.stroke.as_mut())
+        {
+            stroke.style = Some(match style {
+                b::LineStyle::Dashed => n::StrokeStyle::Dashed,
+                b::LineStyle::Dotted => n::StrokeStyle::Dotted,
+                b::LineStyle::DashDot => n::StrokeStyle::DashDot,
+                b::LineStyle::DashDotDot => n::StrokeStyle::DashDotDot,
+            });
+        }
         if let Some(name) = owner {
             match lookup.owner(name) {
                 Ok(part) => graphic.owner = Some(drawings::part(part)),

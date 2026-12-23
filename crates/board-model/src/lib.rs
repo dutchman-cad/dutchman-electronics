@@ -336,6 +336,21 @@ pub struct Appearance {
     /// The board's edge (its substrate seen from the side), when the file's own view gives it.
     /// `None`: the module's default for the format.
     pub board_edge: Option<Color>,
+    /// The line patterns of the drawings that are not drawn solid, by index into
+    /// [`Board::graphics`]. A filled area has none: its border is drawn by items of their own.
+    /// Only a read that keeps a design gives them. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub line_styles: std::collections::BTreeMap<usize, LineStyle>,
+}
+
+/// A line pattern that is not solid. The lengths of its dashes and gaps are the drawing
+/// program's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineStyle {
+    Dashed,
+    Dotted,
+    DashDot,
+    DashDotDot,
 }
 
 /// A surface finish on the outer copper, as the file names it.

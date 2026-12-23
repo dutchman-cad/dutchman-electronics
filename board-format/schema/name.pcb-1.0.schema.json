@@ -4448,7 +4448,9 @@
       "enum": [
         "solid",
         "dashed",
-        "dotted"
+        "dotted",
+        "dash_dot",
+        "dash_dot_dot"
       ],
       "type": "string"
     },
