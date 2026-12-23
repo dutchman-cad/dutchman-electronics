@@ -109,6 +109,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's |
 | `crates/board-neutral/src/widths.rs` | {count} drawing(s) on silkscreen or documentation layers have a width of zero in  the original. The new file draws them 0.1 mm wide, so you can still see them.  Nothing on copper, solder mask, paste, or the board outline changed. |
 | `crates/altium-pcbdoc/src/copper.rs:1110` | {middle_own} pad(s) have a middle size or shape of their own; inner layers are  drawn with the top size and shape |
 | `crates/altium-pcbdoc/src/copper.rs:1119` | {bottom_unread} pad(s) have a bottom shape of their own that is not read yet;  the bottom is drawn with the top size and shape |

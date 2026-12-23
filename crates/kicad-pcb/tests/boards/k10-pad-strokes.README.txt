@@ -1,0 +1,68 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-pad-strokes: custom pads with one primitive each (pad 12 has two), to measure what copper KiCad draws for a primitive and its width.
+
+Made with KiCad 10.0.9 by fixtures/kicad/build_k10_pad_strokes.py, which writes the board's text and has KiCad load and save it. The board's top-left corner is at page position (100, 100) and it measures 65 x 90 mm. The model gives Y up: model y = -(page Y).
+
+U1 (top, at (10,10) from the corner, not turned) has pads 1 to 18, six to a row, 8 mm apart. U2 (top, at (10,40), turned 30) and U3 (bottom, at (10,70), turned 90) have pads 1, 4, 6, 8, 9, 10, 11, and 17, placed the same way. Every pad has a circle anchor of diameter 0.2 mm on its center.
+
+The primitives, in the pad's frame (KiCad's Y down). "ELL" is the polygon (0,0), (2,0), (2,1), (1,1), (1,2), (0,2).
+ 1 ELL, filled, width 0.4
+ 2 ELL, filled, width 0
+ 3 ELL, not filled, width 0.2
+ 4 rectangle (-1,-0.5) to (1.5,1), filled, width 0.4
+ 5 the same rectangle, not filled, width 0.2
+ 6 circle about (0.3,0), radius 1, filled, width 0.4
+ 7 circle about (0,0), radius 1.5, not filled, width 0.3
+ 8 line (0,0) to (2,1), width 0.3
+ 9 arc from (1.2,0) through (0,-1.2) to (0,1.2), width 0.4
+10 curve with control points (0,0), (1,-2), (2,2), (3,0), width 0.3
+11 polygon of one arc from (0,-1.5) through (1.5,0) to (0,1.5), filled, width 0.3
+12 rectangle (-1,-0.5) to (1.5,1) and circle about (2,0) of radius 0.6, both filled, width 0
+13 ELL, not filled, width 0 (KiCad saves it with width 0.1)
+14 line (0,0) to (2,1), width 0 (KiCad saves it with width 0.1)
+15 the arc of pad 9, width 0.2, marked filled
+16 the curve of pad 10, width 0.2, marked filled
+17 rectangle (-1,-0.5) to (1.5,1) with corner radius 0.4, filled, width 0.2
+18 the same rounded rectangle, not filled, width 0.2
+
+What KiCad draws (kicad-cli pcb export gerbers --disable-aperture-macros, KiCad 10.0.9, layers F.Cu and B.Cu): every width is drawn with round ends and round corners; a filled polygon, rectangle, or circle grows by half its width; a line, arc, or curve is its stroke alone, marked filled or not.
+
+The area (mm2) and extents (mm, model coordinates) of each pad's copper in that export, anchor included. KiCad draws arcs and curves as chords up to 0.005 mm inside them.
+
+pad U1 1 area 4.7124 x 109.8000 112.2000 y -112.2000 -109.8000
+pad U1 2 area 3.0230 x 117.9019 120.0000 y -112.0000 -109.9019
+pad U1 3 area 1.5861 x 125.9000 128.1000 y -112.1000 -109.9000
+pad U1 4 area 5.4731 x 132.8000 135.7000 y -111.2000 -109.3000
+pad U1 5 area 1.6214 x 140.9000 143.6000 y -111.1000 -109.4000
+pad U1 6 area 4.5053 x 149.1037 151.4963 y -111.1963 -108.8037
+pad U1 7 area 2.8111 x 108.3551 111.6449 y -119.6449 -116.3551
+pad U1 8 area 0.7399 x 117.8512 120.1488 y -119.1488 -117.8512
+pad U1 9 area 2.3873 x 124.6021 127.4000 y -119.4000 -116.6021
+pad U1 10 area 1.2480 x 133.8507 137.1495 y -118.7270 -117.2744
+pad U1 11 area 4.7595 x 141.8500 143.6504 y -119.6500 -116.3500
+pad U1 12 area 4.8256 x 149.0000 152.5949 y -119.0000 -117.4051
+pad U1 13 area 0.8085 x 109.9019 112.0500 y -128.0500 -125.9019
+pad U1 14 area 0.2484 x 117.9019 120.0499 y -127.0499 -125.9019
+pad U1 15 area 1.1654 x 124.7020 127.3000 y -127.3000 -124.7020
+pad U1 16 area 0.8168 x 133.9004 137.0997 y -126.6771 -125.3244
+pad U1 17 area 4.3660 x 140.9000 143.6000 y -127.1000 -125.4000
+pad U1 18 area 1.4844 x 148.9000 151.6000 y -127.1000 -125.4000
+pad U2 1 area 4.7124 x 109.8006 112.4315 y -141.9315 -138.8006
+pad U2 4 area 5.4731 x 115.6126 118.9268 y -137.5656 -134.6174
+pad U2 6 area 4.5053 x 122.9166 125.3158 y -133.0496 -130.6504
+pad U2 8 area 0.7399 x 130.6360 133.1653 y -128.1497 -127.7163
+pad U2 9 area 2.3873 x 136.3130 138.9503 y -125.3991 -122.6037
+pad U2 10 area 1.2480 x 144.4866 147.3920 y -120.1479 -118.3525
+pad U2 11 area 4.7595 x 113.1000 115.6503 y -148.3772 -145.2782
+pad U2 17 area 4.3660 x 119.8587 122.6807 y -144.2477 -141.7917
+pad U3 1 area 4.7124 x 109.8000 112.2000 y -170.2000 -167.8000
+pad U3 4 area 5.4731 x 109.3000 111.2000 y -163.2000 -160.3000
+pad U3 6 area 4.5053 x 108.8037 111.1963 y -154.8963 -152.5037
+pad U3 8 area 0.7399 x 109.8512 111.1488 y -146.1488 -143.8512
+pad U3 9 area 2.3873 x 108.6021 111.4000 y -139.3979 -136.6000
+pad U3 10 area 1.2480 x 109.2744 110.7270 y -130.1493 -126.8505
+pad U3 11 area 4.7595 x 116.3500 119.6500 y -170.1500 -168.3496
+pad U3 17 area 4.3660 x 117.4000 119.1000 y -163.1000 -160.4000
+
+Without a `fill` token, and for a width of 0 in a file KiCad has not saved again, KiCad 10.0.9 draws (measured the same way on files written by hand, which are not committed): a polygon filled, whatever its width; a rectangle or circle filled when its width is 0 and as an outline otherwise; and an outline or path of width 0 as 0.1 mm wide. A gr_bbox or gr_vector draws no copper. The reader's tests hold these cases.

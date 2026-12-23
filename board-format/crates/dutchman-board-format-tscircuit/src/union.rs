@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 const SNAP: f64 = 1e-6;
 /// Millimeters: how far beside an edge we look whether there is copper.
 const BESIDE: f64 = 1e-5;
+/// [`SNAP`] and [`BESIDE`] for a second try when the edge does not close: many short chords of
+/// nearly the same circle, as the round ends of a stroked curve have, leave slivers thinner than
+/// the first pair can tell apart.
+const FINE: (f64, f64) = (1e-8, 1e-7);
 /// A pad with more edges than this is not joined into one outline.
 const MOST_EDGES: usize = 20_000;
 
@@ -30,14 +34,14 @@ impl Edge {
     }
 
     /// Where the other edge meets this one, as fractions of its length without its own ends.
-    fn meetings(&self, other: &Edge) -> Vec<f64> {
+    fn meetings(&self, other: &Edge, snap: f64) -> Vec<f64> {
         let (dx, dy) = (self.b.x - self.a.x, self.b.y - self.a.y);
         let (ox, oy) = (other.b.x - other.a.x, other.b.y - other.a.y);
         let length = dx * dx + dy * dy;
         let mut found = Vec::new();
         for p in [other.a, other.b] {
             let t = ((p.x - self.a.x) * dx + (p.y - self.a.y) * dy) / length;
-            if t > 0.0 && t < 1.0 && self.at(t).distance(p) <= SNAP {
+            if t > 0.0 && t < 1.0 && self.at(t).distance(p) <= snap {
                 found.push(t);
             }
         }
@@ -57,13 +61,15 @@ impl Edge {
 /// Corners by number, so that equal places have equal numbers.
 #[derive(Default)]
 struct Corners {
+    snap: f64,
     points: Vec<Point>,
     cells: BTreeMap<(i64, i64), usize>,
 }
 
 impl Corners {
     fn number(&mut self, p: Point) -> usize {
-        let cell = |v: f64| (v / SNAP).round() as i64;
+        let snap = self.snap;
+        let cell = |v: f64| (v / snap).round() as i64;
         let (x, y) = (cell(p.x), cell(p.y));
         for dx in -1..=1_i64 {
             for dy in -1..=1_i64 {
@@ -139,12 +145,23 @@ pub(super) fn loops(
     steps: &[Step],
     work: &mut WorkMeter,
 ) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
+    match loops_at(steps, (SNAP, BESIDE), work)? {
+        Some(found) => Ok(Some(found)),
+        None => loops_at(steps, FINE, work),
+    }
+}
+
+fn loops_at(
+    steps: &[Step],
+    (snap, beside_by): (f64, f64),
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
     let mut edges = Vec::new();
     let contours = steps.iter().flat_map(|step| &step.contours);
     for (contour, points) in contours.enumerate() {
         let ends = points.iter().cycle().skip(1);
         for (a, b) in points.iter().zip(ends) {
-            if a.distance(*b) > SNAP {
+            if a.distance(*b) > snap {
                 edges.push(Edge {
                     a: *a,
                     b: *b,
@@ -158,13 +175,16 @@ pub(super) fn loops(
     }
     work.spend(edges.len() as u64)?;
     let index = BoxIndex::new(edges.iter().map(Edge::bounds));
-    let mut corners = Corners::default();
+    let mut corners = Corners {
+        snap,
+        ..Corners::default()
+    };
     let mut kept: BTreeSet<(usize, usize)> = BTreeSet::new();
     for (i, edge) in edges.iter().enumerate() {
         let mut cuts = vec![0.0, 1.0];
-        for j in index.near(&edge.bounds().grown(SNAP), work)? {
+        for j in index.near(&edge.bounds().grown(snap), work)? {
             if let Some(other) = edges.get(j).filter(|_| j != i) {
-                cuts.extend(edge.meetings(other));
+                cuts.extend(edge.meetings(other, snap));
             }
         }
         cuts.sort_by(f64::total_cmp);
@@ -176,7 +196,7 @@ pub(super) fn loops(
                 continue;
             }
             // A point beside the middle of the piece, to its left or to its right.
-            let away = BESIDE.min(length / 4.0) / length;
+            let away = beside_by.min(length / 4.0) / length;
             let beside = |way: f64| {
                 Point::new(
                     (a.x + b.x) / 2.0 - (b.y - a.y) * away * way,
