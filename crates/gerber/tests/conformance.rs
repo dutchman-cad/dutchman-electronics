@@ -943,14 +943,15 @@ fn a_bottom_legend_and_a_bottom_mask_belong_to_the_bottom() {
 fn a_file_without_a_file_function_has_no_role() {
     // Neither the attribute, a job file nor the name says what this is, so it is left out.
     let plain = format!("{MM}{BLOCK}M02*\n");
-    let out = read_files(&[edge(), ("plain.gbr", plain.clone())]);
-    assert!(regions(&out).is_empty());
+    let top = ("top.gbr", layer_file("Copper,L1,Top", MM, BLOCK));
+    let out = read_files(&[top, ("plain.gbr", plain.clone())]);
+    assert_eq!(regions(&out).len(), 1);
     assert!(has_note(
         &out,
         Severity::Warning,
         "neither they nor the job file say what they are for"
     ));
-    // With no copper file to be told at all, the set is refused.
+    // Without any file known to be copper, this could be the copper, so the set is refused.
     let alone = [SetFile {
         name: "plain.gbr".into(),
         bytes: plain.into_bytes(),

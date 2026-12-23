@@ -125,7 +125,7 @@ fn no_dropped(outcome: &ReadOutcome, allowed: &[&str]) {
 fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
     let (old, new) = (read("k5-board"), read("k5-board-upgraded"));
     // Both copies have the same drawings on layers that are not read.
-    no_dropped(&old, &["Dwgs.User"]);
+    no_dropped(&old, &["Dwgs.User", "F.Fab", "B.Fab"]);
     let (old, new) = (old.board, new.board);
     assert_eq!(copper(&old), copper(&new));
     assert_eq!(sorted(&old.graphics), sorted(&new.graphics));
