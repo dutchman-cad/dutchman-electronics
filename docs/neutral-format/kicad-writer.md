@@ -139,6 +139,12 @@ what is left out.
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
 | Appearance, groups, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
 
+A note of the document that the purpose of a layer is lost stays out of the report of a KiCad board
+when nothing is: the layer holds nothing; it is KiCad's own `Dwgs.User`, `Cmts.User`, `Eco1.User`,
+`Eco2.User`, or `Margin`, which stays that layer; or it marks the centers of parts, which KiCad
+takes from the position of each footprint. A layer of names or of values that holds drawings or
+texts keeps its note, since KiCad puts them on a silkscreen layer with everything else there.
+
 Paths without a leading slash are below `/boards/ID/`. The ID of the project, like every other
 ID, is an identity and not a loss of the board file; the [project file](#project-file) notes it.
 How a reader learned the kind of a layer (`mapping_origin`) says nothing of the board and has no

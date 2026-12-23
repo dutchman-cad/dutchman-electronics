@@ -325,6 +325,14 @@ fn convert(
             )
         })?;
     let mut notes = encoded.notes;
+    if request.target == Target::Kicad {
+        // Notes of the document that are not true of a KiCad board: a board rule that it holds as
+        // its own setting, and the purpose of a layer that it keeps.
+        notes.retain(|n| {
+            !dutchman_board_format_kicad::keeps_shared_setting(&document, n)
+                && !board_neutral::kicad_keeps_purpose(&outcome.board, n)
+        });
+    }
     *losses = summary(&document, &notes, request);
     // Shorts that the source has itself are reported apart: nothing is lost, so `--strict` does
     // not refuse them, and they are in the report alone, never in a written board.
@@ -546,9 +554,7 @@ fn encode(
                     (board, None, None, models)
                 }
             };
-            // A rule that the KiCad board holds as its own setting is not flattened there.
             let mut notes = document.notes.clone();
-            notes.retain(|n| !dutchman_board_format_kicad::keeps_shared_setting(document, n));
             let project = match beside {
                 Some(project) => {
                     notes.extend(dutchman_board_format_kicad::combine_notes(
