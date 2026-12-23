@@ -55,11 +55,13 @@ fn rest(
             other => meaningful(other),
         };
         if says && !written.contains(&key.as_str()) {
-            lost(
-                notes,
-                format!("{path}/{key}"),
-                format!("A KiCad board file cannot hold the {key} of a {what}, so it is left out"),
-            );
+            // KiCad has locks of its own; we just do not write this one.
+            let why = if key == "locked" {
+                format!("The new file does not keep that this {what} is locked")
+            } else {
+                format!("A KiCad board file cannot hold the {key} of a {what}, so it is left out")
+            };
+            lost(notes, format!("{path}/{key}"), why);
         }
     }
     Ok(())

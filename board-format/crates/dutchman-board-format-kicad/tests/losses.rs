@@ -438,3 +438,12 @@ fn a_stated_order_of_a_paste_margin_and_its_ratio_is_noted() {
         assert_eq!(paths(&notes).contains(&path), noted, "{notes:?}");
     }
 }
+
+#[test]
+fn a_lock_that_is_not_written_is_not_called_impossible() {
+    let (_, notes) = changed(|board| board["components"]["c"]["locked"] = true.into());
+    assert_eq!(
+        message(&notes, "components/c/locked"),
+        "The new file does not keep that this part is locked"
+    );
+}
