@@ -1700,6 +1700,9 @@ impl Work {
     }
 }
 
+/// For two fills: a piece of the one and a piece of the other that touch.
+type Touching = Vec<(usize, usize)>;
+
 /// The tracks, vias, and pads of one net, and which of them touch one another.
 struct Contacts<'a> {
     /// Each shape on each layer: the number of its item among these, its layer, and its bounds.
@@ -1709,7 +1712,7 @@ struct Contacts<'a> {
     /// How many fills were made for this net; each has its number.
     fills: Cell<usize>,
     /// For the numbers of two fills: which pieces of the one touch which of the other.
-    met: RefCell<BTreeMap<(usize, usize), Vec<(usize, usize)>>>,
+    met: RefCell<BTreeMap<(usize, usize), Touching>>,
 }
 
 impl<'a> Contacts<'a> {

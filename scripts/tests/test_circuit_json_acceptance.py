@@ -2032,6 +2032,26 @@ class SilkPartTests(unittest.TestCase):
     def test_no_part(self):
         self.assertTrue(any('in no part, expected R1' in s for s in self.compare('').wrong))
 
+    def test_a_part_whose_name_a_note_leaves_out(self):
+        parts = [{'key': f'/boards/board/components/component-{i}', 'ref': 'L1', 'side': 'top',
+                  'at': (5.0 * i, 0.0)} for i in range(2)]
+        elements = [e for i, name in enumerate(('L1', '')) for e in (
+            {'type': 'source_component', 'source_component_id': f's{i}', 'name': name},
+            {'type': 'pcb_component', 'pcb_component_id': f'c{i}', 'source_component_id': f's{i}',
+             'layer': 'top', 'center': {'x': 5.0 * i, 'y': 0.0}})]
+
+        def second(parts, *paths):
+            notes = check.Notes([('target.feature_dropped', path) for path in paths], True)
+            return check.with_dropped_names(parts, elements, notes)[2]['name']
+        note = parts[1]['key'] + '/designator'
+        self.assertEqual(second(parts, note), 'L1')
+        self.assertEqual(second(parts, '/components/1/designator'), 'L1')
+        # Without its own note, or with no part or two parts at its place, it stays without a name.
+        self.assertEqual(second(parts), '')
+        self.assertEqual(second(parts, parts[0]['key'] + '/designator'), '')
+        self.assertEqual(second(parts[:1], note), '')
+        self.assertEqual(second(parts + [{**parts[1], 'ref': 'L2'}], note), '')
+
     def test_the_part_of_a_text_and_of_an_object_in_the_document(self):
         board = source()
         board['board']['components'] = [{'designator': 'R1', 'side': 'Top'}]
