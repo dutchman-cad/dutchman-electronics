@@ -1284,9 +1284,10 @@ fn build(
             },
         };
         let mut graphic: n::Graphic = serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?;
-        if let (Some(style), Some(stroke)) =
-            (board.appearance.line_styles.get(&i), graphic.stroke.as_mut())
-        {
+        if let (Some(style), Some(stroke)) = (
+            board.appearance.line_styles.get(&i),
+            graphic.stroke.as_mut(),
+        ) {
             stroke.style = Some(match style {
                 b::LineStyle::Dashed => n::StrokeStyle::Dashed,
                 b::LineStyle::Dotted => n::StrokeStyle::Dotted,
