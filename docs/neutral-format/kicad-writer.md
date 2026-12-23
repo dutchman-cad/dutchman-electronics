@@ -407,6 +407,9 @@ the saved zone kept the tokens.
 | `(island_removal_mode 2) (island_area_min 200)` | The piece of about 140 mm2 is removed; the piece of about 270 mm2 stays |
 | `(island_removal_mode 2) (island_area_min 0.5)` | All three pieces stay |
 
+With `connect_pads no` and no island mode written, all three pieces stayed, although the saved
+file says `(island_removal_mode 0)`.
+
 So a document whose zone removes no islands is written with mode 1, one that removes every island
 with mode 0, and one with a smallest area with mode 2 and that area in square millimeters. An
 area on a zone that removes no islands has no meaning and gets a note. KiCad joins the vias of a

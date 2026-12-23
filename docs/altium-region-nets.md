@@ -95,11 +95,12 @@ A pour is listed only when all that names it in bytes 5..7 is saved copper regio
 and on its net, each with a corner inside the outline or within 0.001 mm of it. An inner layer is
 not on a face, whatever `LAYER` calls it.
 
-The thermal relief and the clearance come from the [design rules](altium-design-rules.md). We
-take the rule of that kind that is on, is for every object, and comes before every other rule of
-its kind that is on (the lowest `PRIORITY`, as `plane-polygon-connect` shows for connect rules).
-A rule for some objects that comes first may hold for a pour, so then we give nothing.
-`CONNECTSTYLE` is
+The thermal relief and the clearance come from the [design rules](altium-design-rules.md). For
+the relief we take the `PolygonConnect` rule that is on, is for every object, and comes before
+every other one that is on (the lowest `PRIORITY`, as `plane-polygon-connect` shows). A rule for
+some objects that comes first may hold for a pour, so then we give nothing. No board of ours has
+two clearance rules, so the clearance is read only when one `Clearance` rule is on and it is for
+every object. `CONNECTSTYLE` is
 `Relief`, `Direct`, or `NoConnect` (`plane-polygon-connect`), with `AIRGAPWIDTH` 10mil,
 `RELIEFCONDUCTORWIDTH` 10mil, and `RELIEFENTRIES` 4.
 
@@ -108,7 +109,7 @@ A rule for some objects that comes first may hold for a pour, so then we give no
 | Setting | Where the file holds it | Read | Neutral zone | KiCad zone |
 |---|---|---|---|---|
 | Outline, layer, net | The polygon record | Yes, for solid pours with straight edges | `boundary`, `layers`, `net` | Written |
-| Clearance | `Clearance` rule, `GAP` | Yes, as above | `clearance` | `connect_pads` `clearance` |
+| Clearance | `Clearance` rule, `GAP` | Yes, when it is the only rule of its kind | `clearance` | `connect_pads` `clearance` |
 | Pad connection | `PolygonConnect` rule, `CONNECTSTYLE` | Yes: `Relief`, `Direct`, and `NoConnect` | `thermal.mode` | `connect_pads`, plain, `yes`, or `no` |
 | Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
 | Spoke count | The same rule, `RELIEFENTRIES` | Yes | `thermal.spoke_count` | No token; a note says it is left out |
@@ -138,8 +139,10 @@ These fields stay unread, and each needs a test board:
 | A curved edge of a pour | One pour with a rounded corner of a stated radius and a half-circle edge |
 | The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
 | Minimum width | Two copies of one pour that differ only in the neck width |
-| Island removal and the smallest island | Two copies of one pour that differ only in "remove dead copper", or only in the area limit |
-| Spoke angle and spoke count | Two copies of one pour that differ only in the relief angle, or only in the number of spokes |
+| Island removal and the smallest island | Two files that differ only in "remove dead copper", and two that differ only in the area limit |
+| Spoke angle | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
+| Spoke count | Two copies of one pour that differ only in the number of spokes |
+| The order of two clearance rules | Two clearance rules with stated gaps, and the same board with their priorities swapped |
 | A connect rule by kind of object | One pour with a rule that gives surface pads, through-hole pads, and vias different connections |
 | A clearance rule for polygons only | One pour with a second clearance rule with the scope `InPolygon` and a stated gap |
 | `LAYER` of a pour on an inner signal layer | `four-layer` with one pour on each inner layer |
