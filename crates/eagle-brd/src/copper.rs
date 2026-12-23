@@ -595,7 +595,12 @@ impl Saved {
                     } else {
                         Some((first, last))
                     },
-                    tented: [mask.via(drill); 2],
+                    // A via saved as always open has no cover, whatever its drill.
+                    tented: if a.get("alwaysstop").is_some_and(|v| v == "yes") {
+                        [Some(false); 2]
+                    } else {
+                        [mask.via(drill); 2]
+                    },
                     mask_expansion: [None; 2],
                 })
             })();

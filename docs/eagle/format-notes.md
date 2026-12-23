@@ -189,7 +189,7 @@ twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
 by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
 Artemis drill 0.15 and minimum 3mil give 0.3024 mm. See "Via rings" for saved
 diameters. Missing/invalid rules omit only affected vias. No via in the set
-has shape or alwaysstop attributes; tenting and expansion stay unspecified.
+has shape or alwaysstop attributes.
 Nonround shapes, if encountered, receive a counted approximation note.
 
 Free hole definitions occur only inside packages: RedBot 9, Edge 3, Tiny AVR
@@ -280,6 +280,11 @@ WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, and RedBot save a 20mil
 Artemis, and Edge save 25mil (0.635 mm). We interpret drills at or below it
 as covered, larger drills as open. This is a saved-rule interpretation,
 not an independently measured manufactured opening.
+
+A via with `alwaysstop="yes"` is open at any drill: our own Fusion boards save
+that switch on their vias next to a 32mil `mlViaStopLimit`, which alone would
+cover them. This reads the saved switch as `stop="no"` is read on a pad; no
+manufactured opening was measured.
 
 Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
