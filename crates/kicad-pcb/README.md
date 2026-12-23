@@ -40,7 +40,7 @@ were accepted without a limit.
 | solder mask opening | `setup` > `pad_to_mask_clearance` |
 | a via's own mask margin | KiCad saves none. A filled `gr_circle` without a stroke on `F.Mask` or `B.Mask`, about the middle of a via that is tented on that side, is that via's opening there, not a drawing |
 | pads of no part | a footprint with a hidden `holds` field of `pads_of_no_part`, both `exclude_from_bom` and `exclude_from_pos_files`, and nothing but pads and hidden fields: no placement, and its pads have no owner |
-| solder paste | the `F.Paste` and `B.Paste` a pad names (also with a hole, pin in paste), with the pad's or the footprint's `solder_paste_margin`, else `setup` > `pad_to_paste_clearance`; a nonzero margin ratio leaves the pad's paste unknown, with a note |
+| solder paste | the `F.Paste` and `B.Paste` a pad names (also with a hole, pin in paste), with the pad's or the footprint's `solder_paste_margin`, else `setup` > `pad_to_paste_clearance`, and the margin ratio from the same three places; with a ratio, each axis grows by the margin plus that share of the pad's size along it ([probe](tests/boards/k9-paste-ratio.README.txt)) |
 | layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side |
 | placements | `footprint`: reference, library name, comment (the Value field), `at`, side from `layer`, first `model` (file, offset, rotate), not fitted when `attr` holds `dnp` (`k10-dnp`) |
 | variants | KiCad 10's `(variants (variant (name ...)))` and each footprint's `(variant ...)` entry: `(dnp yes)` leaves the part out of that variant (`not_fitted`), `(dnp no)` on a part the board marks `dnp` fits it (`fitted`), a `Value` field changes its comment; a part is never in both lists (two entries that disagree keep the first, with a warning); other settings and fields of an entry get a note |
@@ -134,7 +134,7 @@ against every head in our test boards at board, footprint, pad, zone, graphic, a
 - `pcbplotparams`, `zone_defaults`: the plot dialog's settings and the defaults for zones drawn later.
 
 These get an Info note, counted, instead: `locked`, net-tie groups, `clearance`, `zone_connect`,
-`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`, solder paste margin ratios,
+`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`,
 `pinfunction`, `pintype`, `die_length`, the settings of a zone (`connect_pads`, `min_thickness`,
 `priority`, `hatch`, `fill`, `filled_areas_thickness`, `placement`, `polygon`), the board's
 via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,

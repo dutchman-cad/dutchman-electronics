@@ -335,10 +335,12 @@ fn mask_and_paste_layers_follow_what_is_known() {
         );
         assert!(codes(&result, &format!("{PAD}/mask/top")).is_empty());
         assert!(codes(&result, &format!("{PAD}/paste")).is_empty());
-        assert_eq!(
-            codes(&result, &format!("{PAD}/padstack/margins/top_paste/ratio")),
-            ["target.feature_dropped"]
+        // The ratio is a fraction of the pad's size, as k9-paste-ratio of the reader shows.
+        assert_has(
+            &text,
+            "(solder_paste_margin -0.05) (solder_paste_margin_ratio 0.1)",
         );
+        assert!(codes(&result, &format!("{PAD}/padstack/margins/top_paste/ratio")).is_empty());
     }
     // Paste over the whole pad, and mask over all of it.
     let mut pad = surface(copper());

@@ -10,7 +10,8 @@ use super::{dropped, point, quoted, Growth};
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Drill, DrillProfile,
-    DrillSpan, LayerKind, LayerShape, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp, Side,
+    DrillSpan, LayerKind, LayerShape, Margin, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp,
+    Side,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1926,17 +1927,22 @@ fn holed_paste(
             );
             continue;
         }
+        if drawn.is_none() && unmeasured_ratio(built, margin) {
+            note(notes, "target.feature_dropped", &margin_path, CUSTOM_RATIO);
+            continue;
+        }
+        // The margin in millimeters and the ratio.
         let value = match margin.filter(|_| drawn.is_none()) {
             Some(margin) => {
-                if margin.ratio.is_some() {
-                    dropped(notes, &format!("{margin_path}/ratio"));
-                }
                 if margin.absolute.is_none() {
                     dropped(notes, &format!("{margin_path}/absolute"));
+                    if margin.ratio.is_some() {
+                        dropped(notes, &format!("{margin_path}/ratio"));
+                    }
                 }
-                margin.absolute
+                margin.absolute.map(|a| (a, margin.ratio.unwrap_or(0.0)))
             }
-            None => Some(0.0),
+            None => Some((0.0, 0.0)),
         };
         if let Some(value) = value {
             if *common.get_or_insert(value) != value {
@@ -1963,9 +1969,26 @@ fn holed_paste(
         }
     }
     // A drawn opening is the copper itself, which is a margin of zero.
-    if let Some(value) = common.filter(|_| named.contains(&true)) {
+    if let Some((value, ratio)) = common.filter(|_| named.contains(&true)) {
         out.margins
             .push_str(&format!(" (solder_paste_margin {})", num(value)));
+        push_ratio(out, ratio);
+    }
+}
+
+const CUSTOM_RATIO: &str =
+    "What KiCad does with a paste ratio on a custom pad is not known, so the pad gets no paste";
+
+/// Whether the margin has a ratio and the pad is a custom shape, on which we have not measured one.
+fn unmeasured_ratio(built: &Built, margin: Option<&Margin>) -> bool {
+    built.copper.name == "custom" && margin.and_then(|m| m.ratio).is_some_and(|r| r != 0.0)
+}
+
+/// The pad's paste margin ratio, a fraction of its size along each axis.
+fn push_ratio(out: &mut Openings, ratio: f64) {
+    if ratio != 0.0 {
+        out.margins
+            .push_str(&format!(" (solder_paste_margin_ratio {})", num(ratio)));
     }
 }
 
@@ -2038,6 +2061,10 @@ fn paste(
             return;
         }
     }
+    if !stack.layers.contains_key(id) && unmeasured_ratio(built, margin) {
+        note(notes, "target.feature_dropped", &margin_path, CUSTOM_RATIO);
+        return;
+    }
     out.layers.push_str(if flip.front(built.face) {
         " \"F.Paste\""
     } else {
@@ -2054,11 +2081,13 @@ fn paste(
                 let path = format!("{margin_path}/inherited_from");
                 inherited(notes, &path, INHERITED_PASTE, flip.front(built.face));
             }
+            push_ratio(out, margin.ratio.unwrap_or(0.0));
         }
-        None => dropped(notes, &format!("{margin_path}/absolute")),
-    }
-    // Whether KiCad's ratio is a fraction or a percentage is not in our evidence.
-    if margin.ratio.is_some() {
-        dropped(notes, &format!("{margin_path}/ratio"));
+        None => {
+            dropped(notes, &format!("{margin_path}/absolute"));
+            if margin.ratio.is_some() {
+                dropped(notes, &format!("{margin_path}/ratio"));
+            }
+        }
     }
 }

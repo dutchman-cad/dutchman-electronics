@@ -536,6 +536,9 @@ def source_paste(pasted, holed, lands):
               for face, paste in zip(('top', 'bottom'), both) if paste is not None]
     for i, face, paste in faces:
         kind, margin = variant(paste)
+        if kind == 'Scaled':
+            # Our Circuit JSON writer does not write a margin by ratio, and notes it.
+            continue
         land = lands.get(f'/copper/{i}')
         if land is None:
             continue

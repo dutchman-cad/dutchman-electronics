@@ -3001,17 +3001,19 @@ impl Reader {
                 .any(|l| l == side || l == "*.Paste")
         };
         let faces = [named("F.Paste"), named("B.Paste")];
-        let by_ratio = ratio.is_some_and(|r| r != 0.0);
-        if by_ratio && faces.contains(&true) {
-            self.tally.add(
-                Severity::Dropped,
-                "pad(s) with a solder paste margin ratio: their paste size was omitted",
-            );
-        }
-        let stated = match own.margin.or(footprint.margin) {
-            _ if by_ratio => None,
-            Some(margin) => Some(PadPaste::Own(margin)),
-            None => Some(PadPaste::Rule(self.board_paste.margin.unwrap_or(0.0))),
+        let margin = own.margin.or(footprint.margin);
+        let stated = match ratio.filter(|r| *r != 0.0) {
+            // KiCad resolves the margin and the ratio apart, each from the pad, its footprint,
+            // or the board.
+            Some(ratio) => Some(PadPaste::Scaled {
+                expansion: margin.or(self.board_paste.margin).unwrap_or(0.0),
+                ratio,
+                ruled: margin.is_none() && own.ratio.or(footprint.ratio).is_none(),
+            }),
+            None => match margin {
+                Some(margin) => Some(PadPaste::Own(margin)),
+                None => Some(PadPaste::Rule(self.board_paste.margin.unwrap_or(0.0))),
+            },
         };
         faces.map(|named| (named, stated))
     }

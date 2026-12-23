@@ -928,7 +928,8 @@ def file_pad(pad, stack, on_board, joining=None):
             'covered': covered, 'unjoined': unjoined,
             # An unplated pad as large as its hole is how KiCad says a hole without copper.
             'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
-            'paste_margin': float(value(pad, 'solder_paste_margin', 0))}
+            'paste_margin': float(value(pad, 'solder_paste_margin', 0)),
+            'paste_ratio': float(value(pad, 'solder_paste_margin_ratio', 0))}
 
 
 # --- What the neutral document says ---------------------------------------------------------
@@ -1884,8 +1885,9 @@ def opening_difference(layer, said, pad, read):
         return f'{path}/absolute', f'{layer}: unknown margin became {margin:g} mm'
     if not near(said['margin'], margin):
         return f'{path}/absolute', f'{layer}: margin {margin:g} mm, expected {said["margin"]:g} mm'
-    if said['ratio']:
-        return f'{path}/ratio', f'{layer}: no margin by ratio, expected {said["ratio"]:g}'
+    ratio = 0.0 if mask else read.get('paste_ratio', 0.0)
+    if not near(said['ratio'] or 0.0, ratio):
+        return f'{path}/ratio', f'{layer}: ratio {ratio:g}, expected {said["ratio"] or 0:g}'
     return None
 
 
@@ -2074,18 +2076,21 @@ def convex(outline):
 ROUND_FAMILY = ('circle', 'oval', 'rectangle', 'rounded_rectangle')
 
 
-def wanted_opening(layer_shape, place, margin):
+def wanted_opening(layer_shape, place, margin, ratio=0.0):
     """The opening a margin around one copper shape makes: every point within the margin of the
-    copper, or, for a negative one, every point that far inside it. None when we cannot say, and
-    an empty dictionary when nothing is left."""
+    copper, or, for a negative one, every point that far inside it. A ratio adds that share of the
+    shape's size along each axis, and keeps the corners' ratio, as KiCad 10.0.9 plots its paste.
+    None when we cannot say, and an empty dictionary when nothing is left."""
     outlines = shape_outlines(layer_shape, place)
     if not outlines:
         return None
     shape = layer_shape['shape']
     kind = shape['type']
+    if ratio and kind not in ROUND_FAMILY:
+        return None
     if kind in ROUND_FAMILY:
         if kind == 'circle':
-            size = {'diameter': shape['diameter'] + 2 * margin}
+            size = {'diameter': shape['diameter'] * (1 + 2 * ratio) + 2 * margin}
             if size['diameter'] <= NOTHING:
                 return {}
             grown = shape_outlines({**layer_shape, 'shape': {**shape, **size}}, place)[0]
@@ -2104,9 +2109,14 @@ def wanted_opening(layer_shape, place, margin):
             for name in CORNERS:
                 own = radius if shape.get('corners') is None or name in shape['corners'] else 0.0
                 round_by[name] = max(own + margin, 0.0) if own > 0 or margin > 0 else 0.0
-            width, height = width + 2 * margin, height + 2 * margin
+            width = width * (1 + 2 * ratio) + 2 * margin
+            height = height * (1 + 2 * ratio) + 2 * margin
             if min(width, height) <= NOTHING:
                 return {}
+            if ratio and short > 0:
+                share = min(width, height) / short
+                round_by = {name: radius * share if shape.get('corners') is None
+                            or name in shape['corners'] else 0.0 for name in CORNERS}
             offset, turn = layer_shape.get('offset') or {}, layer_shape.get('rotation', 0.0)
 
             def on_board(x, y):
@@ -2174,12 +2184,12 @@ def margin_item(item, said, layer_shape, place):
     """Fills in what a margin around the copper asks for."""
     if said['margin'] is None:
         item.update(field=f'{item["field"]}/absolute', problem='the margin is unknown')
-    elif said['ratio']:
+    elif said['ratio'] and layer_shape['shape']['type'] not in ROUND_FAMILY:
         item.update(field=f'{item["field"]}/ratio', problem='no margin by ratio')
     else:
         item.update(field=f'{item["field"]}/absolute')
     item['paths'] = [item['field'], *item['paths'][1:]]
-    want = wanted_opening(layer_shape, place, said['margin'] or 0.0)
+    want = wanted_opening(layer_shape, place, said['margin'] or 0.0, said['ratio'] or 0.0)
     if want == {}:
         item['closed'] = True
     else:

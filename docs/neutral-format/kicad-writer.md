@@ -715,8 +715,8 @@ These stay outside the envelope, each with a note:
 - Mask and paste of a pad without a hole on a face where it has no copper.
 - Different mask margins on the two sides of one pad: KiCad has one value, so we write none, and
   the pad gets 0 mm.
-- Margin ratios, and paste shapes other than the copper. On a pad with a hole, also paste where the
-  pad is written with a simpler shape than its copper.
+- Mask margin ratios, paste margin ratios on custom pads, and paste shapes other than the copper.
+  On a pad with a hole, also paste where the pad is written with a simpler shape than its copper.
 
 The tests read each shape back on the top and the bottom, turned by 0, 90, and 30 degrees, and
 compare edge points, area, hole, and mask opening within 0.001 mm (0.001 mm2 for areas). Others
