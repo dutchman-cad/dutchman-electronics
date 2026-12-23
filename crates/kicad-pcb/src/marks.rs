@@ -18,7 +18,7 @@ const MAX_TIE_PADS: usize = 1_024;
 
 /// The notes that the reader writes about what an output without marks loses. An output that
 /// keeps marks leaves them out.
-const READ_NOTES: [&str; 4] = [
+const READ_NOTES: [&str; 5] = [
     "locked flag(s) (editor state is not retained)",
     "net-tie pad group(s) (electrical grouping is not retained)",
     "(the marks are not retained)",
