@@ -645,13 +645,27 @@ fn overlapping_clearances_are_subtracted_once() {
 
 #[test]
 fn cutout_pour_is_explicitly_omitted() {
-    // Synthetic unsupported-style probe, not evidence of cutout subtraction semantics.
+    // Synthetic probe, not evidence of cutout subtraction semantics.
     let r = Eagle
         .read(pour_board("pour=\"cutout\"", "").as_bytes())
         .unwrap();
     assert_eq!(pour_area(&r), 0.0);
     assert!(r.notes.iter().any(|n| {
-        n.severity == board_model::Severity::Dropped
-            && n.message.contains("unsupported pour style omitted")
+        n.severity == board_model::Severity::Warning
+            && n.message.contains("Polygon cutout on layer 1 not applied")
     }));
+    assert!(!r.notes.iter().any(|n| n.message.contains("fixed copper")));
+}
+
+/// Polygons left out by their style do not use up the limit of 256 fills.
+#[test]
+fn skipped_polygons_do_not_use_up_the_pour_limit() {
+    let cutout = r#"<polygon width="0" layer="1" pour="cutout"><vertex x="20" y="20"/><vertex x="21" y="20"/><vertex x="21" y="21"/></polygon>"#;
+    let extra = format!(r#"<signal name="CUT">{}</signal>"#, cutout.repeat(300));
+    let r = Eagle
+        .read(pour_board("rank=\"2\" thermals=\"no\"", &extra).as_bytes())
+        .unwrap();
+    assert!((pour_area(&r) - 104.0314).abs() < 0.01);
+    assert!(!r.notes.iter().any(|n| n.message.contains("limit exceeded")));
+    assert!(r.notes.iter().any(|n| n.message.contains("fixed copper")));
 }

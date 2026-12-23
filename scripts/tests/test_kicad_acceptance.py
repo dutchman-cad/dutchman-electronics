@@ -390,6 +390,10 @@ class CompareTests(unittest.TestCase):
         thicker['stackup']['nominal_thickness'] = 1.62
         self.assertIn('board thickness 1.6 mm, expected 1.62 mm',
                       self.stackup(thicker, written=False)['text'])
+        # KiCad's job lists masks that a document with no mask sheet says nothing of.
+        mask = {'Type': 'SolderMask', 'Thickness': 0.01, 'Name': 'Top Solder Mask'}
+        masked = {**JOB, 'MaterialStackup': [mask, *JOB['MaterialStackup'], mask]}
+        self.assertEqual(self.stackup(board(), job=masked)['text'], 'right')
         fewer = {**JOB, 'MaterialStackup': JOB['MaterialStackup'][:3]}
         self.assertIn('2 layers (Copper, Dielectric), expected 3',
                       self.stackup(board(), job=fewer)['text'])
@@ -519,6 +523,42 @@ class CompareTests(unittest.TestCase):
         other = '(gr_circle (center 9 -9) (end 10 -9) (fill yes) (layer "F.Cu"))'
         self.assertEqual(self.copper(*shapes, other, graphics={'g': graphic})['text'],
                          'wrong: copper on F.Cu at (8, 8) is extra')
+
+    def test_a_circle_of_the_file_is_the_arcs_of_the_document(self):
+        def arc(start, sweep, x=5.0):
+            return {'curve': {'type': 'arc', 'center': {'x': x, 'y': 5.0}, 'radius': 1.0,
+                              'start_angle': start, 'sweep': sweep}}
+        disc = check.file_outline(parsed(
+            '(gr_circle (center 5 -5) (end 6 -5) (fill yes) (layer "F.Mask"))')[-1])
+        for count in (2, 4):
+            turn = 360 / count
+            region = {'outer': [arc(turn * i, turn) for i in range(count)]}
+            self.assertIsNone(check.outline_difference(check.neutral_outline(region), disc))
+        moved = {'outer': [arc(0, 180, 5.01), arc(180, 180, 5.01)]}
+        self.assertIsNotNone(check.outline_difference(check.neutral_outline(moved), disc))
+
+    def test_paste_artwork_of_a_part_is_no_extra_opening(self):
+        fill = {'layer': 'F.Paste', 'outline': check.neutral_outline({'outer': [
+            {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 5.0}, 'radius': 1.0}}]})}
+        part = {**fill, 'part': 'R1'}
+        self.assertEqual(len(check.drawn_openings([fill], [part])), 1)
+        self.assertEqual(check.drawn_openings([], [part]), [])
+        self.assertEqual(len(check.drawn_openings([], [{**fill, 'part': ''}])), 1)
+
+    def test_filled_copper_of_a_part_is_a_drawing_of_the_document(self):
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 5.0}, 'radius': 1.0}}
+        graphic = {'layer': 'top', 'filled': True,
+                   'geometry': {'type': 'area', 'region': {'outer': [disc]}}}
+        graphic['owner'] = {'kind': 'component', 'id': 'c'}
+        data = {**board(), 'graphics': {'g': graphic}, 'components': {'c': {'designator': 'R1'}}}
+        saved = parsed('(footprint "f" (layer "F.Cu") (at 5 -5) (property "Reference" "R1") '
+                       '(fp_circle (center 0 0) (end 1 0) '
+                       '(stroke (width 0)) (fill yes) (layer "F.Cu")))')
+        for tree, expected in [(saved, 'right'),
+                               (parsed(), 'wrong: drawing g on F.Cu at (4, 4) is missing')]:
+            cell = check.Cell()
+            check.compare_copper_drawings(cell, 'b', data, tree, [], losses())
+            self.assertEqual(cell.result()['text'], expected)
 
     def test_an_inner_layer_is_named_by_the_stack(self):
         data = {'layers': {name: {'kind': 'copper', 'side': 'internal'} for name in 'abc'},

@@ -300,6 +300,8 @@ class Outline:
         self.edge = []
         # Straight pieces between points of the outline, close enough to say what is inside.
         self.chords = []
+        # The center and radius when the outline is one circle of a board file.
+        self.circle = None
 
     def line(self, a, b):
         self.area += (a[0] * b[1] - b[0] * a[1]) / 2
@@ -327,6 +329,7 @@ class Outline:
     def disc(self, center, radius):
         """A whole circle. It has no corner, wherever its curve starts."""
         x, y = center
+        self.circle = center, radius
         self.area += math.pi * radius * radius
         self.length += 2 * math.pi * radius
         self.edge += [(x + radius, y), (x, y + radius), (x - radius, y), (x, y - radius)]
@@ -396,6 +399,7 @@ def file_outline(shape, place=lambda x, y: (x, y)):
         outline = Outline()
         center, edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
         outline.arc(place(*center), math.dist(center, edge), 0.0, 2 * math.pi)
+        outline.circle = place(*center), math.dist(center, edge)
         return outline
     pieces = []
     for entry in children(shape, 'pts')[0][1:]:
@@ -2180,6 +2184,16 @@ def with_spot(expected):
     return expected
 
 
+def drawn_openings(wanted, filled):
+    """The filled drawings of a board file whose plots are no extra openings: those of the board,
+    and those of a part that are drawings of the document, such as a source's paste artwork."""
+    return [(fill['layer'], fill['outline']) for fill in filled
+            if not fill['part'] or any(
+                area['layer'] == fill['layer'] and area['outline'] is not None
+                and outline_difference(area['outline'], fill['outline']) is None
+                for area in wanted)]
+
+
 def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
     """The openings of one kind. `plotted` holds what KiCad plots on each layer, `drawings` the
     comparison of the drawings on these layers in the saved board, `excused` the outlines of
@@ -2226,11 +2240,11 @@ def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
         wanted = size_text(item['want']['bounds']) if item['want'] else 'another'
         differ(item, item['problem']
                or f'an opening of {size_text(near_by[0]["bounds"])}, expected {wanted}')
+    # KiCad plots each of two equal drawings and saves one, so a drawing claims every such plot.
     for outline_layer, outline in excused:
         for got in close(outline_layer, mid_of(outline.bounds()), TOLERANCE):
             if all(near(a, b) for a, b in zip(got['bounds'], outline.bounds())):
                 got['claimed'] = True
-                break
     for item in items:
         near_by = item['closed'] and close(item['layer'], item['at'], TOLERANCE)
         if near_by:
@@ -2357,6 +2371,10 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
         compare_colors(cell, board_id, board, saved, losses)
     if job['copper_layers'] != len(copper):
         cell.wrong.append(f'{job["copper_layers"]} copper layers, expected {len(copper)}')
+    # KiCad lists a mask in the job for each mask layer of the board, stack or no stack. A
+    # document that states no mask sheet says nothing of them.
+    if not any(e[2] == 'SolderMask' for e in expected):
+        job = {**job, 'layers': [s for s in job['layers'] if s['type'] != 'SolderMask']}
     kinds_written = [layer['type'] for layer in job['layers']]
     if kinds_written != [e[2] for e in expected]:
         cell.wrong.append(f'{len(kinds_written)} layers ({", ".join(kinds_written)}), expected '
@@ -2388,7 +2406,8 @@ def copper_name(board, layer_id):
 
 def outline_difference(wanted, got):
     """What is different between two outlines, or None. KiCad's ring has corners of its own where
-    a bridge to a hole starts, so only the corners of the document must be there."""
+    a bridge to a hole starts, so only the corners of the document must be there. A circle of the
+    file has no corners: those of the document, where its arcs meet, must lie on it."""
     if abs(abs(wanted.area) - abs(got.area)) > AREA_TOLERANCE + GRID * wanted.length:
         return f'{abs(got.area):.3f} mm2, expected {abs(wanted.area):.3f} mm2'
     if not all(near(a, b) for a, b in zip(wanted.bounds(), got.bounds())):
@@ -2397,6 +2416,12 @@ def outline_difference(wanted, got):
     grid = {}
     for x, y in got.corners:
         grid.setdefault((math.floor(x / size), math.floor(y / size)), []).append((x, y))
+    if got.circle:
+        center, radius = got.circle
+        for point in wanted.corners:
+            if not near(math.dist(center, point), radius):
+                return f'no corner at {where(*point)}'
+        return None
     for x, y in wanted.corners:
         cx, cy = math.floor(x / size), math.floor(y / size)
         if not any(near(x, u) and near(y, v) for i in (-1, 0, 1) for j in (-1, 0, 1)
@@ -2471,9 +2496,12 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
     """The drawings of the document on copper against the lines of the file and the filled
     shapes that no copper area accounts for. Every other such shape is extra."""
     strokes, fills = neutral_drawings(board_id, board, ('.Cu',))
-    drawn = file_drawings(saved, own_items(board, 'graphics'), ('.Cu',))[0] if saved else []
-    found = compare_drawings((strokes, fills), (drawn, [s for s in shapes if not s['net']]),
-                             losses)
+    drawn, filled = (file_drawings(saved, own_items(board, 'graphics'), ('.Cu',))
+                     if saved else ([], []))
+    # A part's own filled copper can be a drawing of the document, and is never extra here.
+    parts = [{**s, 'uncompared': True} for s in filled if s['part']]
+    found = compare_drawings((strokes, fills),
+                             (drawn, [s for s in shapes if not s['net']] + parts), losses)
     cell.compared += found.compared
     cell.wrong += [text.replace('filled shape on', 'copper on') for text in found.wrong]
     cell.noted += found.noted
@@ -3342,8 +3370,9 @@ def check_board(kicad, name, source, work):
         layers = [layer for layer in OPENING_LAYERS if layer.endswith(suffix)]
         items = [item for item in items if item['layer'] in layers]
         filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,))
-        drawings = compare_drawings(neutral_drawings(board_id, board, (suffix,)), filed, losses)
-        excused = [(fill['layer'], fill['outline']) for fill in filed[1] if not fill['part']]
+        wanted = neutral_drawings(board_id, board, (suffix,))
+        drawings = compare_drawings(wanted, filed, losses)
+        excused = drawn_openings(wanted[1], filed[1])
         texts = {}
         for text in neutral_texts(board_id, board):
             reach = (len(text['text']) + 2) * text['height'] * 1.5

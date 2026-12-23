@@ -1559,11 +1559,13 @@ def pair_lands(source, written):
     def score(a, b):
         land, layer = a
         shapes = land['copper'].values() if layer is None else [land['copper'][layer]]
-        return sum((16 * (land['via'] == b['via'] and (layer is None) == b['drilled']),
+        like = sum((16 * (land['via'] == b['via'] and (layer is None) == b['drilled']),
                     8 * (layer is None or b['layers'] == [layer]),
                     4 * (land['ref'] == b['ref']),
                     2 * (land['pin'] == b['pin'] and [land['net']] == (b['names'] or [None])),
                     any(same_shape(s, b['shape']) for s in shapes)))
+        # Stacked blind vias differ in their layers only.
+        return 2 * like + (sorted(land['copper']) == sorted(b['layers']))
 
     def position(item):
         if isinstance(item, dict):
@@ -1716,9 +1718,14 @@ def compare_drills(source, written, notes):
     def wall(hole):
         return 'plated' if hole['plated'] else 'unplated'
 
+    def alike(a, b):
+        # A hole without a span goes through the whole board.
+        same_span = not a['span'] or a['span'] == (b['span'] or ('top', 'bottom'))
+        return (4 * (a['plated'] == b['plated']) + 2 * same_shape(a['shape'], b['shape'])
+                + same_span)
+
     pairs, missing, extra = pair(source, written, lambda h: center(h['shape']), TOLERANCE,
-                                 lambda a, b: 2 * (a['plated'] == b['plated'])
-                                 + same_shape(a['shape'], b['shape']))
+                                 alike)
     for hole, e in pairs:
         at = where(*center(hole['shape']))
         if hole['plated'] != e['plated'] or not same_shape(hole['shape'], e['shape']):

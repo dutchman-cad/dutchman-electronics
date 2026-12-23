@@ -236,6 +236,48 @@ fn setup_layers(setup: &str) -> BTreeSet<u8> {
         .collect()
 }
 
+/// The sheets of the stack from the top down: each copper layer and the dielectric below it, by
+/// the design rules' `mtIsolate` entry for that layer's number. Empty when a sheet has no
+/// thickness, or when the file has no dielectric array.
+fn strata(layers: &[Layer], ids: &[u8], isolate: Option<&[f64]>) -> Vec<Stratum> {
+    let Some(isolate) = isolate else {
+        return Vec::new();
+    };
+    let sheet = |kind, name, thickness, layer| Stratum {
+        kind,
+        name,
+        thickness,
+        layer,
+        material: None,
+        dielectric_type: None,
+        dielectric_constant: None,
+        loss_tangent: None,
+        finish: None,
+    };
+    let mut strata = Vec::new();
+    for (i, (id, layer)) in ids.iter().zip(layers).enumerate() {
+        let Some(foil) = layer.position.map(|p| p.thickness).filter(|t| *t > 0.0) else {
+            return Vec::new();
+        };
+        strata.push(sheet(
+            StratumKind::Copper,
+            layer.name.clone(),
+            foil,
+            Some(i),
+        ));
+        if i.saturating_add(1) < ids.len() {
+            let gap = isolate.get(usize::from(*id).saturating_sub(1));
+            let Some(gap) = gap.copied().filter(|t| *t > 0.0) else {
+                return Vec::new();
+            };
+            // Eagle names no dielectric, so we take the name that KiCad gives it.
+            let name = format!("dielectric {}", i.saturating_add(1));
+            strata.push(sheet(StratumKind::Dielectric, name, gap, None));
+        }
+    }
+    strata
+}
+
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     Ok(read_with_map(bytes, &LayerMap::default())?.0)
 }
@@ -727,6 +769,15 @@ fn read_with_map(
         };
     }
     out.board.thickness = Some(thickness);
+    // A layer map may move a copper layer away from copper, and the stack would no longer fit.
+    if mapping.0.is_empty() {
+        out.board.strata = strata(
+            &out.board.layers,
+            &ids,
+            isolate.as_deref().filter(|_| copper.is_some()),
+        );
+        out.board.nets_stated = saved_copper.nets_stated();
+    }
     let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
     saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
     if !mapping.0.is_empty() {
