@@ -696,16 +696,18 @@ fn pads<'a>(
 
 /// A via element has one size. A via whose rings differ is written with the smallest of them on
 /// every layer that has one, so that no copper appears where the board has none.
-fn one_ring<'a>(via: &'a Via, path: &str, notes: &mut Vec<Note>) -> Cow<'a, Via> {
+fn one_ring<'a>(board: &Board, via: &'a Via, path: &str, notes: &mut Vec<Note>) -> Cow<'a, Via> {
+    // An opening in the solder mask is no ring.
+    let copper = |id: &str| board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Copper);
     let sizes = via
         .padstack
         .layers
-        .values()
-        .filter_map(|shape| match shape {
+        .iter()
+        .filter_map(|(id, shape)| match shape {
             LayerShape::Shape {
                 shape: Shape::Circle { diameter },
                 ..
-            } => Some(*diameter),
+            } if copper(id) => Some(*diameter),
             _ => None,
         });
     let (least, most) = sizes.fold((f64::INFINITY, 0.0_f64), |(least, most), size| {
@@ -715,13 +717,15 @@ fn one_ring<'a>(via: &'a Via, path: &str, notes: &mut Vec<Note>) -> Cow<'a, Via>
         return Cow::Borrowed(via);
     }
     let mut via = via.clone();
-    for shape in via.padstack.layers.values_mut() {
+    for (id, shape) in &mut via.padstack.layers {
         if let LayerShape::Shape {
             shape: Shape::Circle { diameter },
             ..
         } = shape
         {
-            *diameter = least;
+            if copper(id) {
+                *diameter = least;
+            }
         }
     }
     let message = "This via has rings of different sizes on its layers. The Circuit JSON file \
@@ -1315,7 +1319,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         for (id, via) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
-            let held = one_ring(via, &path, &mut notes);
+            let held = one_ring(b, via, &path, &mut notes);
             let v: &Via = &held;
             // The file cannot name the end of this span, so it cannot show the via.
             let ends_beyond =
