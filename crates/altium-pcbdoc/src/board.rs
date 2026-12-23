@@ -37,6 +37,7 @@
 //!   half circles of radius 2 (centers (10, 15) and (16, 15)) there, so its outline is read from
 //!   there too. Its holes stay as they are here.
 
+use crate::legacy_stack;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -133,7 +134,7 @@ pub(crate) fn board_record(data: &[u8]) -> Result<Properties, String> {
         .checked_add(len)
         .and_then(|end| data.get(4..end))
         .ok_or("/Board6/Data is shorter than its record says")?;
-    let record = Properties::parse(text);
+    let mut record = Properties::parse(text);
     for (key, value) in record.fields() {
         let names_layer = ["LAYER", "V9_STACK_LAYER", "V9_SUBSTACK"]
             .iter()
@@ -147,6 +148,7 @@ pub(crate) fn board_record(data: &[u8]) -> Result<Properties, String> {
             ));
         }
     }
+    legacy_stack::add_v9_keys(&mut record.0);
     Ok(record)
 }
 

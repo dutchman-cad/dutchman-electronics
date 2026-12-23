@@ -157,6 +157,14 @@ known dimensions. Unknown stratum thickness leaves the physical stackup unwritte
 with one note at `stackup`; the layer table stays. [KiCad itself opens every converted Altium
 board](kicad-acceptance.md) in CI.
 
+**Track ends.** KiCad 10.0.9 joins two tracks only where their ends are the same point. A source
+can give two arcs whose ends are less than a micrometer apart, and then KiCad's design check
+reports the net as open. We write such an end at the other end of the same net and layer, with a
+`geometry.approximated` note. A piece of track not longer than 0.002 mm stays as it is. We saw this
+on an openly licensed board: the report was gone once the ends were one point.
+[`track_ends.rs`](../../board-format/crates/dutchman-board-format-kicad/tests/track_ends.rs) checks
+the rule.
+
 We follow named-net route forms in `k10-one-track-arc-via.kicad_pcb`.
 Round-trip tests use its recorded line coordinates, layer names, arc center,
 radius, widths, and net names within 0.001 mm. The existing neutral examples

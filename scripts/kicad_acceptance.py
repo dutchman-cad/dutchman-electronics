@@ -1081,7 +1081,8 @@ def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask')):
             outline = None if region.get('fill_rule') else neutral_outline(region)
             # The stroke around an area with holes is drawn by itself.
             own = 0.0 if region.get('holes') else width or 0.0
-            fills.append({**item, 'width': own, 'outline': outline})
+            fills.append({**item, 'width': own, 'outline': outline,
+                          'holed': bool(region.get('holes'))})
             if width is None or not region.get('holes'):
                 continue
         pieces = [curve_pieces(used) for contour in contours for used in contour]
@@ -1602,12 +1603,43 @@ def copper_differences(wanted, got):
     return found
 
 
+def pieces_of(area, shapes):
+    """The filled shapes that together cover an area with holes, or an empty list. KiCad's file
+    holds an area whose holes cut it apart as one shape for each piece. They are its pieces when
+    they are as large as it, reach as far, and have every corner on its edge."""
+    outline = area['outline']
+    left, bottom, right, top = outline.bounds()
+    pieces = []
+    for shape in shapes:
+        x0, y0, x1, y1 = shape['outline'].bounds()
+        if (shape['layer'] == area['layer'] and same_part(area, shape)
+                and x0 >= left - TOLERANCE and y0 >= bottom - TOLERANCE
+                and x1 <= right + TOLERANCE and y1 <= top + TOLERANCE):
+            pieces.append(shape)
+    if len(pieces) < 2:
+        return []
+    bounds = [shape['outline'].bounds() for shape in pieces]
+    reach = (min(b[0] for b in bounds), min(b[1] for b in bounds),
+             max(b[2] for b in bounds), max(b[3] for b in bounds))
+    total = sum(abs(shape['outline'].area) for shape in pieces)
+    if (not all(near(a, b) for a, b in zip(reach, outline.bounds()))
+            or abs(total - abs(outline.area)) > outline.length * TOLERANCE):
+        return []
+    known = {(round(x, 3), round(y, 3)) for x, y in outline.corners}
+    for x, y in (corner for shape in pieces for corner in shape['outline'].corners):
+        if (round(x, 3), round(y, 3)) not in known and not any(
+                segment_distance((x, y), a, b) <= TOLERANCE for a, b in outline.chords):
+            return []
+    return pieces
+
+
 def compare_drawings(expected, actual, losses):
     (strokes, fills), (drawn, filled) = expected, actual
     # KiCad saves two equal drawings as one. It keeps both of two equal tracks.
     cell = compare_tracks(strokes, drawn, losses, once=True)
     cell.compared += len(fills)
     remaining, matched = list(filled), []
+    apart = []
     for area in fills:
         label = f'{area["label"]} on {area["layer"]}'
         if area['outline'] is None:
@@ -1617,8 +1649,7 @@ def compare_drawings(expected, actual, losses):
         found = next((shape for shape in shapes if shape['layer'] == area['layer']
                       and outline_difference(area['outline'], shape['outline']) is None), None)
         if found is None:
-            cell.differ(losses, area['path'],
-                        f'{label} at {where(*area["outline"].bounds()[:2])} is missing')
+            apart.append((area, label))
             continue
         remaining = [shape for shape in remaining if shape is not found]
         matched.append(found)
@@ -1626,6 +1657,13 @@ def compare_drawings(expected, actual, losses):
         if not near(area['width'], found['width']):
             cell.differ(losses, f'{area["path"]}/stroke', f'{label}: stroke {found["width"]:g} mm, '
                                                           f'expected {area["width"]:g} mm')
+    # Pieces come last, so that a drawing inside the area has claimed its own shape.
+    for area, label in apart:
+        pieces = pieces_of(area, remaining) if area.get('holed') else []
+        if not pieces:
+            cell.differ(losses, area['path'],
+                        f'{label} at {where(*area["outline"].bounds()[:2])} is missing')
+        remaining = [shape for shape in remaining if all(shape is not p for p in pieces)]
     for shape in compared(remaining):
         cell.wrong.append(f'filled shape on {shape["layer"]} at '
                           f'{where(*shape["outline"].bounds()[:2])} is extra')
@@ -2152,11 +2190,12 @@ def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
         wanted = size_text(item['want']['bounds']) if item['want'] else 'another'
         differ(item, item['problem']
                or f'an opening of {size_text(near_by[0]["bounds"])}, expected {wanted}')
+    # KiCad saves two equal drawings as one but plots what it was given, so one outline stands
+    # for every opening of its size in its place. A second one opens nothing more.
     for outline_layer, outline in excused:
         for got in close(outline_layer, mid_of(outline.bounds()), TOLERANCE):
             if all(near(a, b) for a, b in zip(got['bounds'], outline.bounds())):
                 got['claimed'] = True
-                break
     for item in items:
         near_by = item['closed'] and close(item['layer'], item['at'], TOLERANCE)
         if near_by:
