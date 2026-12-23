@@ -1,0 +1,9 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+The board of one-resistor (see one-resistor.README.txt for its numbers) whose part R1 links five 3D model files that the board does not hold, one for each kind of link. We typed the model lines and KiCad 10.0.9 saved the board (file version 20260206). No model file comes with it.
+
+  1. ${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step  offset 0.5 0.25 0.1, rotate 0 0 30
+  2. ${KISYS3DMOD}/Resistor_SMD.3dshapes/R_0603.wrl  scale 2 1 1, opacity 0.5
+  3. ${MY_SHAPES}/box.step  hidden, offset 1 0 0
+  4. ${KIPRJMOD}/shapes/box.step  rotate 90 0 0
+  5. shapes/other box.step  offset 0 2 0

@@ -99,6 +99,14 @@ the [conversion makes](adapters.md#part-bodies-without-a-model-file): `body`, `c
 `ball`, and the start of its digest. The `offset` of its `model` line includes where the shape's
 origin stands.
 
+A model that the document only links to (a resource with `storage` `linked`, see
+[the adapter](adapters.md#links-of-a-kicad-board)) keeps its link: the `model` line has the
+`uri` itself, also when the caller takes no files. It may be hidden, `(hide yes)`, and an
+appearance whose `source` is `(opacity N)` gives `(opacity N)`. KiCad 10.0.9, run as a program,
+saved such lines again in the order `hide`, `opacity`, `offset`, `scale`, `rotate`. A file whose
+name already ends with the start of its digest keeps that name, so a board that is converted
+again links the same file.
+
 One model file may have at most 32 MiB, all of them together at most 128 MiB, and a part at most
 64 models. A model that is left out has a note at its part: one over these limits, one that is not
 STEP, a hidden one, one of a mirrored part, one with a unit scale other than 1, and one whose

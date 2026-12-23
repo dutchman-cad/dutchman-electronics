@@ -342,6 +342,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             side,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment,
             fitted,

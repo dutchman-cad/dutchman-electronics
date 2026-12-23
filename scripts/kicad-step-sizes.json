@@ -46,6 +46,7 @@
   "k10-holes-point-touch": [50.0, 30.0, 1.51],
   "k10-holes-turned-overlap": [50.0, 30.0, 1.51],
   "k10-mask-shapes": [50.0, 30.0, 1.51],
+  "k10-model-links": [50.0, 30.0, 1.51],
   "k10-model-placements": [50.0, 30.0, 1.51],
   "k10-one-bottom-resistor": [50.0, 30.0, 1.51],
   "k10-one-resistor": [50.0, 30.0, 1.51],

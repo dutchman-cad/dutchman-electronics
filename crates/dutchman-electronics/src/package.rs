@@ -2988,6 +2988,7 @@ mod tests {
     fn part(designator: &str, x: f64, y: f64, rotation_deg: f64, side: Side) -> Placement {
         Placement {
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: designator.into(),
             footprint: "0603".into(),

@@ -2340,6 +2340,17 @@ class SourceTests(unittest.TestCase):
             drawn = {'source': {'Extruded': {}}}
             self.assertEqual(found([drawn], [], 'kicad_document', '/of/source'), 'noted')
             self.assertEqual(found([drawn], [], 'kicad_document', '/c'), 'wrong')
+
+            # A link that the KiCad board keeps, also a hidden one.
+            def kept(part, lines):
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', part, lines, folder, {})
+                return cell.result()['result']
+            self.assertEqual(kept({'models': [linked]}, ['x.step']), 'right')
+            self.assertEqual(kept({'models': [linked]}, ['${KIPRJMOD}/x.step']), 'right')
+            self.assertEqual(kept({'models': [linked]}, ['y.step']), 'wrong')
+            self.assertEqual(kept({'hidden_models': [linked]}, ['x.step']), 'right')
+            self.assertEqual(kept({'hidden_models': [linked]}, []), 'wrong')
             # The second model is the document's first when the first is left out.
             self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
 

@@ -359,6 +359,7 @@ mod tests {
             ],
             components: vec![Placement {
                 models_hidden: false,
+                hidden_models: Vec::new(),
                 source_kind: String::new(),
                 designator: "R1".into(),
                 footprint: "R0603".into(),

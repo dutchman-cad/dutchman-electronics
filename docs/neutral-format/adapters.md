@@ -107,7 +107,31 @@ and a note says so.
 A neutral file and Circuit JSON get no such files: the body has a note at its part.
 
 These are not carried: a linked model file the board does not hold, the part's height, and a
-model's opacity.
+model's opacity. A KiCad board's [links](#links-of-a-kicad-board) are the exception.
+
+### Links of a KiCad board
+
+A KiCad board often links its models without holding them. For such a source and a KiCad or
+neutral target (`convert_read_keeping_links`), each link becomes a resource with `storage`
+`linked` and the link as its `uri`, once for each different link. We hold no bytes of it, so its
+`byte_length` is 0 and its `sha256` that of no bytes. Each part that uses it gets a model
+instance with the offset, turn, and scale; a hidden model has `visible` false, and an opacity is
+the `source` of the instance's `appearance`, in KiCad's words: `(opacity 0.5)`. Other targets
+and other sources leave links out with a note.
+
+- A link through a variable, or a relative path, stays as the source has it.
+- An absolute path, or one through a folder named `home` or `Users`, can name a person or a
+  computer, which `privacy-check` counts as a personal trace. Only its file name stays, after
+  `${KIPRJMOD}/`.
+- A link that is longer than 1024 bytes, holds control characters, or names no file is left out.
+- One note names the files to copy along, and the variables of the designer's own. A link through
+  KiCad's library variables (`${KICAD10_3DMODEL_DIR}`, older names, and `${KISYS3DMOD}`) needs
+  nothing.
+
+For a KiCad target, the `convert` command first looks at the place of each shown link that
+starts with `${KIPRJMOD}`, is relative, or is absolute. A STEP file there (or a STEP file of the
+same name beside a mesh) goes into the new board as a model the board holds. It searches no
+folders, follows no `..`, and takes nothing of a KiCad library.
 
 ### Bodies of no part
 

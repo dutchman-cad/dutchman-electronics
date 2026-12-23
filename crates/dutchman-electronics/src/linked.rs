@@ -780,6 +780,125 @@ pub fn resolve_with(
     notes
 }
 
+/// The largest file that [`embed_beside`] takes, which is the largest model the KiCad writer
+/// takes: a larger one stays a link.
+const MAX_BESIDE: u64 = 32 << 20;
+
+/// For a KiCad board that becomes a KiCad board, whose links stay: a link that leads somewhere
+/// only where the board is (a relative path, one from the project's folder, or an absolute one)
+/// and has its STEP file there becomes that file, so that the new board brings it along. We look
+/// at the link's own place only, search no folders, and take no file of a KiCad library.
+pub fn embed_beside(outcome: &mut ReadOutcome, board: &Path) -> Vec<Note> {
+    let folder = board
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let project = project_root(board, folder);
+    let mut budget = MAX_INPUT_BYTES;
+    // What each link became, so that a file is read once.
+    let mut found: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut copied = 0_usize;
+    let files = &mut outcome.models;
+    let models = outcome
+        .board
+        .components
+        .iter_mut()
+        .flat_map(|p| p.models.iter_mut())
+        .chain(outcome.board.free_models.iter_mut());
+    for model in models {
+        let ModelSource::External { file, .. } = &model.source else {
+            continue;
+        };
+        let id = found.entry(file.clone()).or_insert_with(|| {
+            let path = local_path(file, folder, &project)?;
+            let (name, step) = step_at(&path, &mut budget)?;
+            copied = copied.saturating_add(1);
+            let id = format!("{ID_PREFIX}file:{copied}:{name}");
+            files.push(EmbeddedModel {
+                id: id.clone(),
+                name,
+                step,
+            });
+            Some(id)
+        });
+        if let Some(id) = id {
+            model.source = ModelSource::Embedded { id: id.clone() };
+        }
+    }
+    let mut notes = Vec::new();
+    if copied > 0 {
+        info(
+            &mut notes,
+            format!(
+                "{copied} linked 3D model file(s) were found where the board links them; the new \
+                 board brings them along"
+            ),
+        );
+    }
+    notes
+}
+
+/// Where on this computer a link of the board's own leads: from the project's folder, from the
+/// board's folder, or an absolute path. `None` for any other variable, for a link that climbs
+/// out of a folder (`..`) or names a network computer, and for a place in a KiCad library.
+fn local_path(file: &str, folder: &Path, project: &Path) -> Option<PathBuf> {
+    if file.len() > 1024
+        || file.chars().any(char::is_control)
+        || file.starts_with("//")
+        || file.starts_with("\\")
+        || file.contains("://")
+    {
+        return None;
+    }
+    let from_project = ["${KIPRJMOD}", "$(KIPRJMOD)"]
+        .iter()
+        .find_map(|variable| file.strip_prefix(variable));
+    let rest = from_project.unwrap_or(file);
+    if rest.contains("${") || rest.contains("$(") {
+        return None;
+    }
+    let parts: Vec<&str> = rest.split(['/', '\\']).collect();
+    let in_library = parts.windows(2).any(|pair| {
+        matches!(pair, [parent, child] if child.eq_ignore_ascii_case("3dmodels")
+            && ["kicad", "SharedSupport", "files"]
+                .iter()
+                .any(|name| parent.eq_ignore_ascii_case(name)))
+    });
+    if in_library || parts.contains(&"..") {
+        return None;
+    }
+    let below = parts.iter().filter(|p| !p.is_empty() && **p != ".");
+    let mut path = match from_project {
+        Some(_) => project.to_path_buf(),
+        None if Path::new(file).is_absolute() => return Some(PathBuf::from(file)),
+        None => folder.to_path_buf(),
+    };
+    path.extend(below);
+    Some(path)
+}
+
+/// The STEP file at `path`, or beside it for a link to a mesh, and its name.
+fn step_at(path: &Path, budget: &mut usize) -> Option<(String, Vec<u8>)> {
+    let name = path.file_name()?.to_str()?;
+    let candidates = match stem_of_mesh(name) {
+        Some(stem) => vec![
+            path.with_file_name(format!("{stem}.step")),
+            path.with_file_name(format!("{stem}.stp")),
+        ],
+        None => vec![path.to_path_buf()],
+    };
+    candidates.into_iter().find_map(|path| {
+        let fits = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BESIDE);
+        if !fits {
+            return None;
+        }
+        match read_step(&path, budget, &mut Vec::new()) {
+            Read::Bytes(bytes) => Some((path.file_name()?.to_str()?.to_string(), bytes)),
+            Read::TooBig | Read::Unreadable => None,
+        }
+    })
+}
+
 /// Bake model scales into separate embedded files; never stretch a placement matrix.
 /// Failed rewrites are cached too, and the original file remains untouched.
 pub(crate) fn embed_scales(outcome: &mut ReadOutcome) {
@@ -2201,6 +2320,65 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn only_a_link_to_a_file_beside_the_board_becomes_that_file(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Path::new("board");
+        let project = Path::new("project");
+        for link in [
+            "${KICAD10_3DMODEL_DIR}/a.step",
+            "${MY_LIB}/a.step",
+            "${KIPRJMOD}/../a.step",
+            "../a.step",
+            "//computer/share/a.step",
+            "/usr/share/kicad/3dmodels/a.step",
+            "kicad-embed://a.step",
+            "a\nb.step",
+        ] {
+            assert_eq!(local_path(link, dir, project), None, "{link:?}");
+        }
+        assert_eq!(
+            local_path("${KIPRJMOD}/shapes/a.step", dir, project),
+            Some(project.join("shapes").join("a.step"))
+        );
+        assert_eq!(
+            local_path("shapes\\a.step", dir, project),
+            Some(dir.join("shapes").join("a.step"))
+        );
+
+        let folder = std::env::temp_dir().join(format!(
+            "dutchman-electronics-beside-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(folder.join("shapes"))?;
+        std::fs::write(folder.join("shapes").join("a.step"), b"ISO-10303-21;")?;
+        std::fs::write(folder.join("shapes").join("text.step"), b"not a model")?;
+        let link = |file: &str| format!("(model \"{file}\")");
+        let text = format!(
+            "(kicad_pcb (version 20240108) (footprint \"t:a\" (layer \"F.Cu\") (at 1 1) \
+             (property \"Reference\" \"U1\") {} {} {} {}))",
+            link("${KIPRJMOD}/shapes/a.step"),
+            link("shapes/a.wrl"),
+            link("shapes/text.step"),
+            link("shapes/gone.step"),
+        );
+        let mut outcome = kicad_pcb::KiCad.read(text.as_bytes())?;
+        let notes = embed_beside(&mut outcome, &folder.join("a.kicad_pcb"));
+        std::fs::remove_dir_all(&folder)?;
+        let held: Vec<bool> = outcome
+            .board
+            .components
+            .iter()
+            .flat_map(|p| &p.models)
+            .map(|m| matches!(m.source, ModelSource::Embedded { .. }))
+            .collect();
+        assert_eq!(held, [true, true, false, false]);
+        assert_eq!(outcome.models.len(), 2);
+        assert_eq!(notes.len(), 1);
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn project_walk_does_not_follow_symlinked_directories() -> Result<(), Box<dyn std::error::Error>>
@@ -2417,6 +2595,7 @@ mod tests {
     fn part(designator: &str, file: &str, checksum: Option<u32>) -> Placement {
         Placement {
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: designator.into(),
             footprint: String::new(),

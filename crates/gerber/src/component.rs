@@ -150,6 +150,7 @@ pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) 
             side,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment: get(".CVal").unwrap_or_default(),
             // A component layer lists the parts to place.
@@ -554,6 +555,7 @@ pub(crate) fn from_pads(pads: &BTreeMap<String, (Side, Bounds)>) -> Vec<Placemen
             side: *side,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment: String::new(),
             fitted: true,

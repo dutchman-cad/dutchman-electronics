@@ -88,6 +88,7 @@ fn board(copper: Vec<CopperItem>) -> Board {
             side: Side::Bottom,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment: String::new(),
             fitted: true,

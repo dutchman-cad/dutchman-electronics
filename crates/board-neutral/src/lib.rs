@@ -1048,7 +1048,7 @@ pub fn convert_within(
     notes: &[b::Note],
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
-    build(board, notes, (&[], &[]), false, budget)
+    build(board, notes, (&[], &[]), Options::default(), budget)
 }
 
 /// [`convert_read`] with the caller's limits, as [`convert_within`] has them.
@@ -1057,7 +1057,7 @@ pub fn convert_read_within(read: &b::ReadOutcome, budget: &Budget) -> Result<n::
         &read.board,
         &read.notes,
         (&read.fonts, &read.models),
-        false,
+        Options::default(),
         budget,
     )
 }
@@ -1073,16 +1073,49 @@ pub fn convert_read_with_bodies(
         &read.board,
         &read.notes,
         (&read.fonts, &read.models),
-        true,
+        Options {
+            make_bodies: true,
+            keep_links: false,
+        },
         budget,
     )
+}
+
+/// [`convert_read_within`] for a KiCad board whose links to model files stay in the result: as
+/// linked resources, which the KiCad writer writes as `model` lines. `make_bodies` is as in
+/// [`convert_read_with_bodies`]. The links of other formats mean nothing to KiCad, so use this
+/// for a KiCad source only.
+pub fn convert_read_keeping_links(
+    read: &b::ReadOutcome,
+    budget: &Budget,
+    make_bodies: bool,
+) -> Result<n::Document, Refusal> {
+    build(
+        &read.board,
+        &read.notes,
+        (&read.fonts, &read.models),
+        Options {
+            make_bodies,
+            keep_links: true,
+        },
+        budget,
+    )
+}
+
+/// What a conversion does with 3D models.
+#[derive(Clone, Copy, Default)]
+struct Options {
+    /// Make files for the bodies without one.
+    make_bodies: bool,
+    /// Keep the links to model files.
+    keep_links: bool,
 }
 
 fn build(
     board: &b::Board,
     notes: &[b::Note],
     (fonts, files): (&[b::EmbeddedFont], &[b::EmbeddedModel]),
-    make_bodies: bool,
+    options: Options,
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
     let mut limits = Limits {
@@ -1150,7 +1183,7 @@ fn build(
         }
     }
     let mut named = BTreeSet::new();
-    let mut models = models::Models::new(files, budget, make_bodies);
+    let mut models = models::Models::new(files, budget, options.make_bodies, options.keep_links);
     for (i, c) in board.components.iter().enumerate() {
         // A designator names one component of the document, and the first part keeps it.
         let repeated = !c.designator.is_empty() && !named.insert(c.designator.as_str());
@@ -1178,6 +1211,7 @@ fn build(
     if models.takes_files() {
         free_bodies(board, &named, &mut models, &mut out, &mut doc, &mut limits)?;
     }
+    models.finish(&mut doc);
     limits.check(board.strata.len(), &doc)?;
     stackup::write(board, &mut out, &mut doc)?;
     let mut widened = Vec::new();
@@ -1635,6 +1669,9 @@ fn build(
     masks.finish(&mut doc);
     pastes.finish(&mut doc);
     for note in notes.iter().chain(&board.pour_notes) {
+        if options.keep_links && models::kept_link_answers(&note.message) {
+            continue;
+        }
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",
             _ => "legacy.unclassified",

@@ -29,6 +29,12 @@ use crate::zones;
 
 pub(crate) mod layer_list;
 
+/// The notes for hidden 3D models: links, which a target that keeps links writes all the same,
+/// and the others.
+const HIDDEN_LINK: &str = "hidden 3D model(s) were omitted, as KiCad hides them";
+const HIDDEN_HELD: &str =
+    "hidden 3D model(s) that the board holds, or that belong to no part, were omitted, as KiCad \
+     hides them";
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 
@@ -2824,6 +2830,7 @@ impl Reader {
         }
         let footprint_index = self.components.len();
         let mut models = Vec::new();
+        let mut hidden_models = Vec::new();
         for m in fp.children("model") {
             if let Some(file) =
                 first_model_file.filter(|f| !f.starts_with(crate::embedded_models::PREFIX))
@@ -2834,7 +2841,10 @@ impl Reader {
                 );
             }
             if hidden(m) {
-                let _ = self.model(m, &local_models, footprint_index);
+                let link = self.hidden_model(m, &local_models, footprint_index);
+                if hidden_models.len() < 64 {
+                    hidden_models.extend(link);
+                }
             } else if models.len() < 64 {
                 if let Some(model) = self.model(m, &local_models, footprint_index) {
                     models.push(model);
@@ -2876,6 +2886,7 @@ impl Reader {
             side: if bottom { Side::Bottom } else { Side::Top },
             models,
             models_hidden,
+            hidden_models,
             source_kind,
             comment,
             fitted,
@@ -2937,6 +2948,7 @@ impl Reader {
     /// Reads the models of a stand-in footprint as bodies of no part. It stands at the board's
     /// origin, on top and not turned, so each model's place is its place on the board.
     fn bodies_of_no_part(&mut self, fp: &Node) {
+        let hidden = |m: &Node| m.has_flag("hide") || m.is_yes("hide");
         let mut local_notes = Vec::new();
         let local_models = crate::embedded_models::read(
             fp,
@@ -2958,6 +2970,10 @@ impl Reader {
             // No part has this index, so the file of a stand-in's own list gets an id of its
             // own.
             let index = usize::MAX.saturating_sub(self.free_models.len());
+            if hidden(m) {
+                self.tally.add(Severity::Info, HIDDEN_HELD);
+                continue;
+            }
             if let Some(model) = self.model(m, &local_models, index) {
                 self.free_models.push(model);
             }
@@ -3019,19 +3035,29 @@ impl Reader {
         }
     }
 
+    /// The link of a hidden model, for a target that keeps links. A hidden model that the
+    /// board holds is left out.
+    fn hidden_model(
+        &mut self,
+        m: &Node,
+        local: &[crate::embedded_models::File],
+        footprint_index: usize,
+    ) -> Option<ModelRef> {
+        let file = m.args().first().and_then(|a| a.text());
+        if file.is_none_or(|f| f.starts_with(crate::embedded_models::PREFIX)) {
+            self.tally.add(Severity::Info, HIDDEN_HELD);
+            return None;
+        }
+        self.tally.add(Severity::Info, HIDDEN_LINK);
+        self.model(m, local, footprint_index)
+    }
+
     fn model(
         &mut self,
         m: &Node,
         local: &[crate::embedded_models::File],
         footprint_index: usize,
     ) -> Option<ModelRef> {
-        if m.has_flag("hide") || m.is_yes("hide") {
-            self.tally.add(
-                Severity::Info,
-                "hidden 3D model(s) were omitted, as KiCad hides them",
-            );
-            return None;
-        }
         let opacity = m.child("opacity").and_then(|n| match n.num(0) {
             Some(value) => {
                 if !(0.0..=1.0).contains(&value) {
