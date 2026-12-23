@@ -495,6 +495,8 @@ and placement follow measurements from our own KiCad 10.0.8 boards; see [text me
 Named TrueType faces that are not embedded are looked up by family and style
 in the computer's native font folders. We use those files locally and never
 include them in an exported package. Missing faces fall back to stroke text.
+`convert` also uses them to break the lines of a framed text whose font the board
+does not embed, with a note that names the font.
 For reproducible runs and testing, set
 `DUTCHMAN_ELECTRONICS_SYSTEM_FONTS=none` to disable that lookup.
 
