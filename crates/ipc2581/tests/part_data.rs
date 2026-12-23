@@ -1,6 +1,8 @@
 //! BOM characteristics and the approved vendor list become the fields of their parts, in the
 //! layout that KiCad 10.0.9 exported from our board `k10-all-features` with its `--bom-col-mfg`,
 //! `--bom-col-mfg-pn`, `--bom-col-dist`, and `--bom-col-dist-pn` options.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use board_model::{InputFormat, ReadOutcome};
 use ipc2581::Ipc2581;
 

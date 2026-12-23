@@ -165,7 +165,7 @@ pub fn letter_measures(text: &Text, fonts: &[EmbeddedFont]) -> Option<LetterMeas
             Some(LetterMeasures {
                 capital: ink.capital,
                 length: Some(ink.length),
-                block: (below > 0).then(|| below as f64 * pitch + ink.capital),
+                block: (below > 0).then_some(below as f64 * pitch + ink.capital),
             })
         }
     }
