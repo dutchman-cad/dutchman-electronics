@@ -513,6 +513,12 @@
     "notes": [],
     "shorts": []
   },
+  "line-styles.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "model-placements.kicad_pcb": {
     "complete": true,
     "isolated": {},

@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
-    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste, PadShape,
-    PadZone, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment, Severity, Side,
-    StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor, ZoneSettings,
-    KICAD_LINE_PITCH,
+    Layer, LayerKind, LineStyle, MaskOpening, ModelRef, ModelSource, NetClass, Note, PadPaste,
+    PadShape, PadZone, Placement, Point, Pour, PourFill, PourSettings, ReadOutcome, Segment,
+    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
+    VerticalAnchor, ZoneSettings, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, FillPiece, Frame};
@@ -224,6 +224,61 @@ fn stack_rank(name: &str, file_order: usize) -> usize {
     }
 }
 
+const DRAWN_SOLID: &str = "drawing item(s) with a dashed or dotted stroke were drawn solid";
+
+/// The pattern a stroke's `type` names, as KiCad's published format lists them. `None` for any
+/// other word.
+fn line_style(word: &str) -> Option<LineStyle> {
+    match word {
+        "dash" => Some(LineStyle::Dashed),
+        "dot" => Some(LineStyle::Dotted),
+        "dash_dot" => Some(LineStyle::DashDot),
+        "dash_dot_dot" => Some(LineStyle::DashDotDot),
+        _ => None,
+    }
+}
+
+/// Notes the board's `generated` items, which the published format does not describe. KiCad 10
+/// boards hold one for each length-tuned track, naming the segments and arcs it is made of as
+/// its `members`; those are ordinary tracks of the board and are read as such.
+fn generated_notes(root: &Node, generated: &[&Node], tally: &mut Tally) {
+    if generated.is_empty() {
+        return;
+    }
+    let tracks: BTreeSet<&str> = root
+        .args()
+        .iter()
+        .filter(|n| matches!(n.head(), Some("segment" | "arc" | "via")))
+        .filter_map(|n| n.child("uuid")?.str_at(0))
+        .collect();
+    for item in generated {
+        let kind = item
+            .child("type")
+            .and_then(|t| t.str_at(0))
+            .unwrap_or("unnamed");
+        let members = item.child("members").map_or(&[][..], Node::args);
+        if kind == "tuning_pattern"
+            && !members.is_empty()
+            && members
+                .iter()
+                .all(|m| m.text().is_some_and(|id| tracks.contains(id)))
+        {
+            tally.add(
+                Severity::Info,
+                "length-tuning pattern(s) (\"generated\") omitted as patterns: their copper is \
+                 kept as ordinary tracks, which cannot be tuned again as one",
+            );
+        } else {
+            tally.add(
+                Severity::Dropped,
+                format!(
+                    "object(s) made by an editor tool (\"generated\", type \"{kind}\") omitted"
+                ),
+            );
+        }
+    }
+}
+
 /// One face's shape of a pad: its plain shape and size, and its own outline when it is not a
 /// plain shape (contours in the pad's frame, Y up).
 struct PadBack {
@@ -290,6 +345,8 @@ struct Reader {
     copper: Vec<CopperItem>,
     keepouts: Vec<board_model::Keepout>,
     graphics: Vec<Graphic>,
+    /// The patterns of the lines in `graphics` that are not solid, by their index.
+    line_styles: BTreeMap<usize, LineStyle>,
     texts: Vec<Text>,
     components: Vec<Placement>,
     /// Each outline piece with the line width of its drawing, in mm; 0 when it states none.
@@ -649,6 +706,16 @@ impl Reader {
         }
     }
 
+    /// Whether the item's line width is below zero by no more than a few of KiCad's steps of
+    /// one nanometer.
+    fn width_is_rounding(n: &Node) -> bool {
+        n.child("stroke")
+            .and_then(|s| s.child("width"))
+            .or_else(|| n.child("width"))
+            .and_then(|w| w.num(0))
+            .is_some_and(|w| (-0.000_01..0.0).contains(&w))
+    }
+
     /// One `gr_*` / `fp_*` shape item.
     fn graphic_item(
         &mut self,
@@ -675,17 +742,15 @@ impl Reader {
                 .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
             return;
         };
-        if n.child("stroke")
+        let pattern = n
+            .child("stroke")
             .and_then(|s| s.child("type"))
             .and_then(|t| t.str_at(0))
-            .is_some_and(|t| !matches!(t, "default" | "solid"))
-        {
-            self.tally.add(
-                Severity::Warning,
-                "drawing item(s) with a dashed or dotted stroke were drawn solid",
-            );
-        }
+            .filter(|t| !matches!(*t, "default" | "solid"));
         if layer_name == "Edge.Cuts" {
+            if pattern.is_some() {
+                self.tally.add(Severity::Warning, DRAWN_SOLID);
+            }
             let own_width = Self::stroke_width(n).unwrap_or(0.0);
             if let Some(width) = Self::stroke_width(n).filter(|w| *w > 0.0) {
                 // In whole nanometers, KiCad's own unit, so that equal widths are one.
@@ -716,15 +781,21 @@ impl Reader {
             return;
         };
         let kind_of = self.layers.get(layer).map(|l| l.kind);
-        let Some(width) = Self::stroke_width(n) else {
-            self.tally
-                .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
-            return;
-        };
+        let drawn = self.drawn();
         let filled = n
             .child("fill")
             .is_some_and(|x| matches!(x.str_at(0), Some("yes") | Some("solid")))
             || n.is_yes("fill");
+        // Some boards give a filled shape a width a nanometer below zero. Its area is stated in
+        // full all the same, so it has no border; any other such item cannot be drawn.
+        let area = filled && matches!(shape, Shape::Circle(..) | Shape::Poly(_));
+        let Some(width) =
+            Self::stroke_width(n).or_else(|| (area && Self::width_is_rounding(n)).then_some(0.0))
+        else {
+            self.tally
+                .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
+            return;
+        };
         // A read for a package or a picture draws paste only when a layer mapping asks for it.
         let paste = !self.step || self.mapped_layers.contains(&layer);
         match kind_of {
@@ -775,6 +846,42 @@ impl Reader {
                 Severity::Dropped,
                 format!("drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read)"),
             ),
+        }
+        if let Some(pattern) = pattern {
+            // A curve is kept as short chords, each of which would start its pattern again.
+            let style = line_style(pattern).filter(|_| !self.step && kind != "curve");
+            self.keep_line_style(style, drawn);
+        }
+    }
+
+    /// How much has been drawn: drawings, copper, and mask openings.
+    fn drawn(&self) -> (usize, usize) {
+        let other = self
+            .copper
+            .len()
+            .saturating_add(self.mask_openings.len())
+            .saturating_add(self.mask_discs.len());
+        (self.graphics.len(), other)
+    }
+
+    /// Gives the lines drawn since `before` their pattern. Copper and mask openings have none,
+    /// so a note says when some part of the item is solid for that reason, or because `style` is
+    /// `None`.
+    fn keep_line_style(&mut self, style: Option<LineStyle>, before: (usize, usize)) {
+        let mut solid = self.drawn().1 > before.1;
+        for (i, graphic) in self.graphics.iter().enumerate().skip(before.0) {
+            if matches!(graphic, Graphic::Area { .. }) {
+                continue;
+            }
+            match style {
+                Some(style) => {
+                    self.line_styles.insert(i, style);
+                }
+                None => solid = true,
+            }
+        }
+        if solid {
+            self.tally.add(Severity::Warning, DRAWN_SOLID);
         }
     }
 
@@ -2538,6 +2645,38 @@ impl Reader {
                 | "zone_connect"
                 | "thermal_width"
                 | "thermal_gap" => {}
+                // The models in it are read below. A footprint's other files are not.
+                "embedded_files" => {
+                    for file in item.children("file") {
+                        let is_model =
+                            file.child("type").and_then(|t| t.str_at(0)) == Some("model");
+                        if !is_model && file.child("data").is_some() {
+                            self.tally.add(
+                                Severity::Dropped,
+                                "embedded file(s) in footprints that are not 3D models (omitted)",
+                            );
+                        }
+                    }
+                }
+                "units" => self.tally.add(
+                    Severity::Info,
+                    "footprint list(s) of the schematic symbol's unit names and pins (\"units\") \
+                     omitted: it draws nothing on the board",
+                ),
+                "group" => self.tally.add(
+                    Severity::Info,
+                    "editor group(s) in footprints (\"group\") omitted: the items in them are \
+                     read one by one",
+                ),
+                "dimension" => self.tally.add(
+                    Severity::Dropped,
+                    "dimension(s) drawn inside footprints (\"dimension\") omitted: their lines and \
+                     text are not in the result",
+                ),
+                "image" => self.tally.add(
+                    Severity::Dropped,
+                    "picture(s) placed in footprints (\"image\") omitted",
+                ),
                 other => self.tally.add(
                     Severity::Dropped,
                     format!("footprint item(s) of kind \"{other}\" (omitted)"),
@@ -2554,8 +2693,12 @@ impl Reader {
             .and_then(|first| first.args().first())
             .and_then(|a| a.text());
         let mut local_notes = Vec::new();
-        let local_models =
-            crate::embedded_models::read(fp, &mut self.model_budget, &mut local_notes);
+        let local_models = crate::embedded_models::read(
+            fp,
+            &self.board_models,
+            &mut self.model_budget,
+            &mut local_notes,
+        );
         for n in local_notes {
             self.tally.add(n.severity, n.message);
         }
@@ -2624,8 +2767,12 @@ impl Reader {
     /// origin, on top and not turned, so each model's place is its place on the board.
     fn bodies_of_no_part(&mut self, fp: &Node) {
         let mut local_notes = Vec::new();
-        let local_models =
-            crate::embedded_models::read(fp, &mut self.model_budget, &mut local_notes);
+        let local_models = crate::embedded_models::read(
+            fp,
+            &self.board_models,
+            &mut self.model_budget,
+            &mut local_notes,
+        );
         for n in local_notes {
             self.tally.add(n.severity, n.message);
         }
@@ -4073,6 +4220,7 @@ pub(crate) fn read(
         copper: Vec::new(),
         keepouts: Vec::new(),
         graphics: Vec::new(),
+        line_styles: BTreeMap::new(),
         texts: Vec::new(),
         components: Vec::new(),
         edge_open: Vec::new(),
@@ -4124,11 +4272,12 @@ pub(crate) fn read(
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];
-    r.board_models = crate::embedded_models::read(root, &mut r.model_budget, &mut font_notes);
+    r.board_models = crate::embedded_models::read(root, &[], &mut r.model_budget, &mut font_notes);
     for n in font_notes {
         r.tally.add(n.severity, n.message);
     }
 
+    let mut generated = Vec::new();
     for item in root.args() {
         let Some(head) = item.head() else { continue };
         match head {
@@ -4138,6 +4287,11 @@ pub(crate) fn read(
             "footprint" | "module" => r.footprint(item),
             "target" if !step => r.target(item),
             "dimension" if !step => r.dimension(item),
+            "image" if !step => r.tally.add(
+                Severity::Dropped,
+                "picture(s) placed on the board (\"image\") omitted",
+            ),
+            "generated" => generated.push(item),
             "dimension" | "image" | "target" => r.tally.add(
                 Severity::Info,
                 format!("board item(s) of kind \"{head}\" were omitted; KiCad 10 STEP export leaves them out too"),
@@ -4165,6 +4319,7 @@ pub(crate) fn read(
         }
     }
 
+    generated_notes(root, &generated, &mut r.tally);
     r.via_openings();
 
     let joined = outline::join(
@@ -4188,12 +4343,27 @@ pub(crate) fn read(
         );
     }
     if joined.outside > 0 {
+        let (x0, y0, x1, y1) = joined.outside_box.unwrap_or_default();
+        // In KiCad's own coordinates, Y down, so that the shape can be found there.
+        let message = format!(
+            "closed Edge.Cuts shape(s) outside the outline were omitted, so this part of the \
+             drawing is missing from the board's outline. We read one board, the one with the \
+             biggest box; other boards of a panel are not separate results, and what is drawn on \
+             them is still read, off the board. The biggest one omitted is {:.3} by {:.3} mm, \
+             with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+            x1 - x0,
+            y1 - y0,
+            0.0 - y1,
+        );
+        r.tally.counts.insert((0, message), joined.outside);
+    }
+    if joined.points > 0 {
         r.tally.counts.insert(
             (
-                0,
-                "closed Edge.Cuts shape(s) outside the outline were omitted".into(),
+                2,
+                "Edge.Cuts line(s) of no length were omitted: they cut nothing".into(),
             ),
-            joined.outside,
+            joined.points,
         );
     }
     if joined.over_limit > 0 {
@@ -4415,7 +4585,8 @@ pub(crate) fn read(
     };
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
-    let appearance = crate::appearance::read(root, &mut appearance_notes);
+    let mut appearance = crate::appearance::read(root, &mut appearance_notes);
+    appearance.line_styles = std::mem::take(&mut r.line_styles);
     crate::stackup::read(root, &mut r.tally);
     let strata = crate::stackup::sheets(root, &r.layers);
     let mut notes = r.tally.into_notes();

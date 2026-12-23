@@ -249,7 +249,9 @@ fn graphics_outside_the_envelope_have_notes() {
     for id in ["ellipse", "no_width"] {
         assert!(dropped(&encoded, &format!("graphics/{id}")), "{id}");
     }
-    for path in ["dashed/stroke/style", "dashed/name", "maybe/filled"] {
+    assert!(!dropped(&encoded, "graphics/dashed/stroke/style"));
+    assert!(text.contains("(stroke (width 0.1) (type dash))"));
+    for path in ["dashed/name", "maybe/filled"] {
         assert!(dropped(&encoded, &format!("graphics/{path}")), "{path}");
     }
     assert!(!dropped(&encoded, "graphics/dashed"));
@@ -261,6 +263,26 @@ fn graphics_outside_the_envelope_have_notes() {
         .lines()
         .filter(|l| l.starts_with("(gr_line") && l.contains("F.SilkS"));
     assert_eq!(silk_lines.count(), 1 + 8 + 8);
+}
+
+#[test]
+fn each_line_pattern_is_written_by_its_name() {
+    for (style, word) in [
+        ("solid", "default"),
+        ("dashed", "dash"),
+        ("dotted", "dot"),
+        ("dash_dot", "dash_dot"),
+        ("dash_dot_dot", "dash_dot_dot"),
+    ] {
+        let mut value = board();
+        let mut drawing = path("silk", 0.2, json!([line([1.0, 1.0], [6.0, 1.0])]));
+        drawing["stroke"]["style"] = json!(style);
+        value["boards"]["b1"]["graphics"] = json!({ "g": drawing });
+        let (text, encoded) = write(&value);
+        let stroke = format!("(stroke (width 0.2) (type {word}))");
+        assert_eq!(text.matches(&stroke).count(), 1, "{text}");
+        assert!(!any_note(&encoded, "graphics/g/stroke"), "{style}");
+    }
 }
 
 #[test]

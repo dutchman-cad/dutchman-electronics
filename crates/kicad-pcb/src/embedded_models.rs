@@ -30,8 +30,9 @@ pub struct File {
 
 /// Reads the model files of `node`'s `embedded_files` list (`node` is the board or a footprint).
 /// `budget` is what is left of [`MAX_TOTAL`]; each file takes what it unpacked, or the most it
-/// could have cost when it fails.
-pub fn read(node: &Node, budget: &mut usize, notes: &mut Vec<Note>) -> Vec<File> {
+/// could have cost when it fails. An entry without data whose name is in `held` (the board's
+/// files, for a footprint) only names that file, so it gets no note.
+pub fn read(node: &Node, held: &[File], budget: &mut usize, notes: &mut Vec<Note>) -> Vec<File> {
     let mut out = Vec::new();
     let Some(files) = node.child("embedded_files") else {
         return out;
@@ -49,6 +50,9 @@ pub fn read(node: &Node, budget: &mut usize, notes: &mut Vec<Note>) -> Vec<File>
         }
         let name = file.child("name").and_then(|n| n.str_at(0)).unwrap_or("?");
         let Some(data) = file.child("data").and_then(|d| d.str_at(0)) else {
+            if held.iter().any(|f| f.name == name) {
+                continue;
+            }
             notes.push(note(
                 Severity::Warning,
                 format!("the embedded 3D model {name} has no data"),

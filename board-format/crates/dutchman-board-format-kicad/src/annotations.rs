@@ -770,6 +770,13 @@ impl<'a> Writer<'a> {
             dropped(notes, path, SHAPE);
             return Ok(());
         }
+        let line = match graphic.stroke.as_ref().and_then(|s| s.style) {
+            None | Some(StrokeStyle::Solid) => "default",
+            Some(StrokeStyle::Dashed) => "dash",
+            Some(StrokeStyle::Dotted) => "dot",
+            Some(StrokeStyle::DashDot) => "dash_dot",
+            Some(StrokeStyle::DashDotDot) => "dash_dot_dot",
+        };
         for (shape, width, filled) in shapes {
             let shape = if local.is_some() {
                 shape.replacen("(gr_", "(fp_", 1)
@@ -784,7 +791,7 @@ impl<'a> Writer<'a> {
                 ""
             };
             output.push_str(&format!(
-                "{shape} (stroke (width {width}) (type default)){fill} (layer \"{layer}\"))\n"
+                "{shape} (stroke (width {width}) (type {line})){fill} (layer \"{layer}\"))\n"
             ));
         }
         self.check(output, notes)?;
@@ -807,14 +814,6 @@ impl<'a> Writer<'a> {
                 dropped(notes, &format!("{path}/filled"), UNKNOWN);
             }
             _ => {}
-        }
-        let style = graphic.stroke.as_ref().and_then(|s| s.style);
-        if matches!(style, Some(StrokeStyle::Dashed | StrokeStyle::Dotted)) {
-            dropped(
-                notes,
-                &format!("{path}/stroke/style"),
-                "A dashed or dotted line is solid in the new file",
-            );
         }
         metadata(
             notes,

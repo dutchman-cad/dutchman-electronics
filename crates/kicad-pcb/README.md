@@ -155,8 +155,24 @@ These get an Info note, counted, instead: `locked` (but on a copper zone it is r
 groups, `thermal_width`, the zone settings of one layer of a pad stack, `teardrops`,
 `pinfunction`, `pintype`, `die_length`, the board's
 via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,
-a footprint's `exclude_from_bom`, `exclude_from_pos_files`, and `board_only` marks, and a graphic
-stroke that is not solid (a Warning, drawn solid).
+and a footprint's `exclude_from_bom`, `exclude_from_pos_files`, and `board_only` marks.
+
+A drawing's line pattern (`dash`, `dot`, `dash_dot`, or `dash_dot_dot`, `boards/line-styles`) is
+read with it, so a conversion to KiCad keeps it. The file does not hold the lengths of the dashes,
+and we invent none. Copper, mask openings, the outline, Bezier curves, and a read for a package or
+a picture are solid, with a Warning.
+
+A footprint's `units`, `group`, `dimension`, and `image` items and the board's `image` and
+`generated` items get a note that says what each is. The published format does not describe
+`generated`: in real boards, a `tuning_pattern` names tracks that the board holds anyway, so its
+copper is kept, and the note says so only when every member is a track of the board. A filled
+shape whose line width is below zero by no more than 0.00001 mm, as real boards have it, is its
+area with no border.
+
+One board is read from a file: the closed shape on `Edge.Cuts` with the biggest box is the
+outline, and the closed shapes inside that box are its cutouts. A closed shape outside it (another
+board of a panel, or a stray shape) is left out with a note that gives its size and place. A line
+of no length on `Edge.Cuts` cuts nothing and gets a note of its own.
 
 ## Frames
 
