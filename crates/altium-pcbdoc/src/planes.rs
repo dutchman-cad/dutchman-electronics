@@ -85,12 +85,16 @@ use board_model::{Contour, CopperItem, Hole, MaskOpening, Note, Point, Segment, 
 use crate::board::{vertex_contour, Properties};
 use crate::components::text_records;
 use crate::copper::{CopperLayers, Drill, DrillOf, PlaneLine};
-use crate::layer_number;
+use crate::layer_number::{self, INTERNAL_PLANES};
 
 /// The most slot or square holes named one by one in the note on their round thermal reliefs.
 const MAX_NAMED_ROUNDED: usize = 20;
 /// The most rule records read before the file is treated as hostile.
 const MAX_RULES: usize = 100_000;
+/// The most fields of one rule record, and of all of them: each takes far more memory than its
+/// bytes in the file. A rule of a real board has less than a thousand.
+const MAX_RULE_FIELDS: usize = 10_000;
+const MAX_ALL_RULE_FIELDS: usize = 1_000_000;
 /// The plane-clearance rule Altium gave our board, used when a file has none: 20 mil.
 const DEFAULT_CLEARANCE: f64 = 0.508;
 /// The plane-connect rule Altium gave our board, used when a file has none: a relief with
@@ -110,6 +114,9 @@ const FLATTEN_STEP_DEG: f64 = 5.0;
 /// The most outline pieces held for the holes of all split-plane regions together: every region
 /// can be cut by every via, pad, and cutout.
 const MAX_HOLE_SEGMENTS: usize = 8_000_000;
+/// The most corners of all region outlines together, their arcs cut into straight pieces. A full
+/// circle takes 72, far more than its bytes in the file.
+const MAX_OUTLINE_CORNERS: usize = 8_000_000;
 /// The most steps spent testing vias, pads, and cutouts against the edges of all split-plane
 /// regions together.
 const MAX_EDGE_TESTS: u64 = 2_000_000_000;
@@ -128,6 +135,8 @@ const STROKE_SEGMENTS: usize = 16;
 struct Work {
     segments: usize,
     tests: u64,
+    /// The corners that the flattened region outlines may still take.
+    corners: usize,
 }
 
 impl Work {
@@ -136,6 +145,15 @@ impl Work {
         self.segments = self.segments.checked_sub(n).ok_or(
             "/Polygons6/Data: the holes in the split-plane regions have too many outline pieces",
         )?;
+        Ok(())
+    }
+
+    /// Takes the `n` corners of a flattened region outline, which is kept.
+    fn keep(&mut self, n: usize) -> Result<(), String> {
+        self.corners = self
+            .corners
+            .checked_sub(n)
+            .ok_or("/Polygons6/Data: the split-plane outlines have too many corners")?;
         Ok(())
     }
 
@@ -274,6 +292,15 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
         missing.push("PlaneClearance");
         DEFAULT_CLEARANCE
     });
+    if clearance < 0.0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "the plane clearance rule gives a negative value, {clearance:.3} mm; it is used \
+                 as written, so the gaps in the planes are smaller than the holes"
+            ),
+        });
+    }
     let (connect, connect_vias) = match connect_rule {
         Some(rule) => {
             let pads = connect_of(rule, "PAD.", notes)?;
@@ -382,6 +409,7 @@ fn connect_of(rule: &Properties, object: &str, notes: &mut Vec<Note>) -> Result<
 pub(crate) fn rule_records(data: &[u8]) -> Result<Vec<Properties>, String> {
     let mut records = Vec::new();
     let mut at = 0usize;
+    let mut all_fields = 0usize;
     while at < data.len() {
         if records.len() >= MAX_RULES {
             return Err(format!("/Rules6/Data has more than {MAX_RULES} records"));
@@ -398,10 +426,23 @@ pub(crate) fn rule_records(data: &[u8]) -> Result<Vec<Properties>, String> {
             .checked_add(len)
             .filter(|&e| e <= data.len())
             .ok_or("/Rules6/Data: record is longer than the stream")?;
-        records.push(Properties::parse(
-            data.get(start..end)
-                .ok_or("/Rules6/Data: record out of range")?,
-        ));
+        let record = data
+            .get(start..end)
+            .ok_or("/Rules6/Data: record out of range")?;
+        // Counted before the fields are built.
+        let fields = record.iter().filter(|&&byte| byte == b'|').count();
+        if fields > MAX_RULE_FIELDS {
+            return Err(format!(
+                "/Rules6/Data: a rule has more than {MAX_RULE_FIELDS} fields"
+            ));
+        }
+        all_fields = all_fields.saturating_add(fields);
+        if all_fields > MAX_ALL_RULE_FIELDS {
+            return Err(format!(
+                "/Rules6/Data: the rules have more than {MAX_ALL_RULE_FIELDS} fields"
+            ));
+        }
+        records.push(Properties::parse(record));
         at = end;
     }
     Ok(records)
@@ -432,6 +473,7 @@ pub(crate) fn read(
     let work = Work {
         segments: MAX_HOLE_SEGMENTS,
         tests: MAX_EDGE_TESTS,
+        corners: MAX_OUTLINE_CORNERS,
     };
     read_within(data, layers, lines, drills, cutouts, rules, work, notes)
 }
@@ -605,7 +647,9 @@ fn read_within(
             });
             None
         });
-        splits.push(Split::new(layer, contour, net));
+        let split = Split::new(layer, contour, net);
+        work.keep(split.edge.len())?;
+        splits.push(split);
     }
     let mut inner = Inner::default();
     for split in &splits {
@@ -619,6 +663,13 @@ fn read_within(
         let mut holes = Vec::new();
         for drill in drills {
             work.test(1)?;
+            // A blind or buried via has no hole in a plane its span does not reach.
+            if drill
+                .span
+                .is_some_and(|(first, last)| !(first..=last).contains(&layer))
+            {
+                continue;
+            }
             let reach = drill
                 .hole
                 .inset(-rules.clearance)
@@ -809,6 +860,33 @@ fn read_within(
     Ok(planes)
 }
 
+/// A Dropped note for the planes of the stack that got no copper: a plane's copper is read from
+/// its split-plane regions only.
+pub(crate) fn note_bare(layers: &CopperLayers, copper: &[CopperItem], notes: &mut Vec<Note>) {
+    let bare: Vec<String> = INTERNAL_PLANES
+        .filter_map(|number| layers.plane_index(number))
+        .filter(|&index| {
+            !copper
+                .iter()
+                .any(|item| matches!(item, CopperItem::Region { layer, .. } if *layer == index))
+        })
+        .filter_map(|index| layers.layers.get(index))
+        .map(|layer| layer.name.clone())
+        .collect();
+    if bare.is_empty() {
+        return;
+    }
+    notes.push(Note {
+        severity: Severity::Dropped,
+        message: format!(
+            "the copper of {} internal plane(s) is omitted: {}. The file holds no split-plane \
+             region that could be read for them",
+            bare.len(),
+            board_model::english_list(&bare, board_model::Conjunction::And)
+        ),
+    });
+}
+
 /// A board cutout with what is needed to tell, for each region, whether to grow it.
 struct Cutout<'a> {
     contour: &'a Contour,
@@ -877,6 +955,10 @@ fn circle(center: Point, radius: f64) -> Contour {
 /// four spokes `width` wide at [`SPOKES_DEG`], as four closed pieces. Each runs along the outer
 /// edge counter-clockwise from one spoke to the next, then back along the inner edge.
 fn relief(center: Point, inner: f64, outer: f64, width: f64) -> Vec<Contour> {
+    if outer <= inner {
+        // No ring of air, and at size 0 no angle to measure the spokes by.
+        return Vec::new();
+    }
     let half_angle = |r: f64| ((width / 2.0) / r).clamp(-1.0, 1.0).asin().to_degrees();
     let (inner_half, outer_half) = (half_angle(inner), half_angle(outer));
     let mut pieces = Vec::new();
@@ -1214,6 +1296,7 @@ mod tests {
             hole,
             net: net.map(String::from),
             of: DrillOf::Pad("Free-S".into()),
+            span: None,
         }
     }
 
@@ -1230,6 +1313,7 @@ mod tests {
             hole: Hole::Round { diameter: 0.3 },
             net: Some("GND".into()),
             of: DrillOf::Via,
+            span: None,
         };
         let read_nets = |nets: &[Option<&str>]| {
             let data: Vec<u8> = nets.iter().flat_map(|&net| region_record(net)).collect();
@@ -1258,6 +1342,55 @@ mod tests {
         );
         for nets in [&[Some("GND")][..], &[Some("GND"), None]] {
             assert!(read_nets(nets).1.is_empty(), "{nets:?}");
+        }
+    }
+
+    /// The plane is layer 1: a via from layer 0 to 1 reaches it, one from layer 2 on does not.
+    #[test]
+    fn a_blind_via_cuts_only_the_planes_its_span_reaches() {
+        let via = |span| Drill {
+            at: p(20.0, 15.0),
+            hole: Hole::Round { diameter: 0.3 },
+            net: None,
+            of: DrillOf::Via,
+            span,
+        };
+        assert_eq!(plane_with(None, &[via(Some((0, 1)))]).0.len(), 1);
+        assert_eq!(plane_with(None, &[via(None)]).0.len(), 1);
+        assert!(plane_with(None, &[via(Some((2, 2)))]).0.is_empty());
+    }
+
+    #[test]
+    fn rule_records_with_too_many_fields_are_refused() {
+        let with = |fields: usize| rule(0, &"|A=".repeat(fields));
+        assert_eq!(rule_records(&with(MAX_RULE_FIELDS)).unwrap().len(), 1);
+        let error = rule_records(&with(MAX_RULE_FIELDS + 1)).unwrap_err();
+        assert!(error.contains("a rule has more than"), "{error}");
+        let many = with(MAX_RULE_FIELDS).repeat(MAX_ALL_RULE_FIELDS / MAX_RULE_FIELDS + 1);
+        let error = rule_records(&many).unwrap_err();
+        assert!(error.contains("the rules have more than"), "{error}");
+    }
+
+    #[test]
+    fn a_relief_of_no_size_cuts_nothing() {
+        assert!(relief(p(0.0, 0.0), 0.0, 0.0, 0.0).is_empty());
+        assert!(relief(p(0.0, 0.0), 0.5, 0.5, 0.2).is_empty());
+        assert_eq!(relief(p(0.0, 0.0), 0.5, 0.8, 0.2).len(), 4);
+    }
+
+    #[test]
+    fn region_outlines_with_too_many_corners_are_refused() {
+        let data = region_record(None).repeat(3);
+        let mut notes = Vec::new();
+        let rules = rules(None, &mut notes).unwrap();
+        for (corners, fits) in [(12, true), (11, false)] {
+            let work = Work {
+                segments: MAX_HOLE_SEGMENTS,
+                tests: MAX_EDGE_TESTS,
+                corners,
+            };
+            let read = read_within(&data, &one_plane(), &[], &[], &[], &rules, work, &mut notes);
+            assert_eq!(read.is_ok(), fits, "{corners}");
         }
     }
 
@@ -1566,12 +1699,14 @@ mod tests {
             hole: Hole::Round { diameter: 0.3 },
             net: Some(net.into()),
             of: DrillOf::Via,
+            span: None,
         };
         let pad = Drill {
             at: p(30.0, 15.0),
             hole: Hole::Round { diameter: 0.9 },
             net: Some("GND".into()),
             of: DrillOf::ComponentPad,
+            span: None,
         };
         let (regions, _) = regions_of(
             &split_record((0.0, 0.0, 50.0, 30.0), 0),
@@ -1609,6 +1744,7 @@ mod tests {
             hole: Hole::Round { diameter: 1.0 },
             net: Some("3V3".into()),
             of: DrillOf::ComponentPad,
+            span: None,
         };
         let data = split_record((0.0, 0.0, 50.0, 30.0), 0);
         let (regions, _) = regions_of(&data, &[], &[drill], &rules);
@@ -1662,6 +1798,23 @@ mod tests {
         out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
         out.extend(text.as_bytes());
         out
+    }
+
+    #[test]
+    fn a_negative_plane_clearance_is_noted() {
+        let data = rule(
+            0x31,
+            "|RULEKIND=PlaneClearance|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All\
+             |CLEARANCE=-11.811mil",
+        );
+        let mut notes = Vec::new();
+        rules(Some(&data), &mut notes).unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.message.contains("negative value, -0.300 mm")),
+            "{notes:?}"
+        );
     }
 
     #[test]
@@ -1875,7 +2028,11 @@ mod tests {
         data.extend_from_slice(text.as_bytes());
         let mut notes = Vec::new();
         let rules = rules(None, &mut notes)?;
-        let work = Work { segments, tests };
+        let work = Work {
+            segments,
+            tests,
+            corners: MAX_OUTLINE_CORNERS,
+        };
         read_within(
             &data.repeat(count),
             &layers,

@@ -129,8 +129,8 @@ We read no minimum width, so every Altium pour is still written as its saved cop
 A polygon record of our boards also has fields named `REMOVEDEAD`, `REMOVEISLANDSBYAREA`,
 `AREATHRESHOLD`, `REMOVENECKS`, and `NECKWIDTHTHRESHOLD`. All pours of our boards have the same
 value in each of them, so no board tells what any of them does, and we read none. A connect rule may also give surface pads, through-hole pads, and vias their own
-settings, with `SMDPAD.`, `THPAD.`, and `VIA.` before each key. We have no board with that form,
-and we do not read it.
+settings, with `SMDPAD.`, `THPAD.`, and `VIA.` before each key. Openly licensed boards have
+`PolygonConnect` rules with that form; no board of ours does, and we do not read it.
 
 To find the field that a setting changes, save one board twice with that one setting changed, and
 run `python3 tools/altium-diff/pour_diff.py first.PcbDoc second.PcbDoc`. It prints the properties

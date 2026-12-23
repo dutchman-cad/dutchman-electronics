@@ -317,6 +317,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/planes.rs:743` | {} split line(s) that lie on the copper of a split-plane region are cut out of it |
 | `crates/altium-pcbdoc/src/planes.rs:469` | board cutouts cut out of split-plane regions {cut} time(s), each grown by its  plane's pull-back from the board edge |
 | `crates/altium-pcbdoc/src/planes.rs:487` | {} split-plane region(s) read as plane copper, with clearances and thermal  reliefs from the plane rules |
+| `crates/altium-pcbdoc/src/planes.rs` | the plane clearance rule gives a negative value, {clearance:.3} mm; it is used  as written, so the gaps in the planes are smaller than the holes |
 | `crates/altium-pcbdoc/src/planes.rs:736` | {} internal plane(s) name no net in the file: {}. Their split-plane regions are  read without a net, and vias and pads are cleared from them, not joined; to  join them, set each plane's net in Altium and save the board |
 | `crates/altium-pcbdoc/src/project.rs:193` | variant \"{}\" sets the parameter {parameter} of {designator} to  {new_value}; only a part's Comment is read |
 | `crates/altium-pcbdoc/src/project.rs:220` | variant \"{}\" fits the alternate part {alternate} for  {designator}; alternate part not applied |

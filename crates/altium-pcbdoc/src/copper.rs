@@ -45,8 +45,8 @@
 //!   via joins, as layer bytes (see below): 1 and 32 for Top Layer to Bottom Layer on `one-via`;
 //!   on `vias-blind-buried` 1 and 2 (Top Layer to Layer 1), 3 and 32 (Layer 2 to Bottom Layer),
 //!   2 and 3 (Layer 1 to Layer 2) and 1 and 3. A via that does not join the top and bottom copper
-//!   layers keeps that span; one whose layer bytes name no copper layer is read as a through via,
-//!   with a warning.
+//!   layers keeps that span, an internal plane included; one whose layer bytes name no copper
+//!   layer is read as a through via, with a warning.
 //!   Solder mask (`vias-tenting`, `vias-tented-rule`, compared with `vias-sizes`): byte 1 holds
 //!   flags, 0x20 when the mask covers (tents) the via on the top side and 0x40 on the bottom (12 on
 //!   an open via, 44 tented on top, 76 on the bottom, 108 on both). Altium sets them both for a
@@ -202,6 +202,12 @@ const VIA_TENTED_BOTTOM: u8 = 0x40;
 /// Where a via's own mask expansion starts, and the byte that says whether it is used.
 const VIA_MASK_EXPANSION_AT: usize = 54;
 const VIA_MASK_MODE_AT: usize = 66;
+/// Where a via's Manual expansion is repeated, when the byte before it is 0. On openly licensed
+/// boards with 1 there, what follows is not a length.
+const VIA_MASK_SECOND_AT: usize = 242;
+const VIA_MASK_SECOND_KIND_AT: usize = 241;
+/// 32 diameters, one a layer; a board of ours repeats the via's diameter in all of them.
+const VIA_LAYER_DIAMETERS: std::ops::Range<usize> = 75..203;
 /// A pad's tenting bits are in the same byte as a via's; the rest of its mask settings are in
 /// the geometry block (see the module notes).
 const PAD_FLAGS_AT: usize = 1;
@@ -230,6 +236,9 @@ const PAD_LAYER_TABLE_BLOCK: usize = 5;
 /// Where in that block the top layer's shape is, and its corner percentage.
 const LAYER_TABLE_TOP_SHAPE: usize = 640;
 const LAYER_TABLE_TOP_CORNER: usize = 649;
+/// The first and last of block 5's 32 shapes and 32 corner radii.
+const LAYER_TABLE_SHAPE_ENDS: (usize, usize) = (532, 563);
+const LAYER_TABLE_CORNER_ENDS: (usize, usize) = (564, 595);
 /// Where in that block a hole that is not round keeps its type, a slot's length and its turn.
 const LAYER_TABLE_HOLE_TYPE: usize = 262;
 const LAYER_TABLE_SLOT_LENGTH: usize = 263;
@@ -351,6 +360,9 @@ pub(crate) struct Drill {
     pub net: Option<String>,
     /// What the hole is, for the plane rules' scopes.
     pub of: DrillOf,
+    /// The layers the hole passes through, first and last index in the board's layers; `None`
+    /// for a hole through the whole board.
+    pub span: Option<(usize, usize)>,
 }
 
 /// What a drilled hole belongs to, as a rule's scope sees it.
@@ -401,6 +413,8 @@ pub(crate) struct CopperLayers {
     mech_pairs: Vec<Option<u8>>,
     /// Set when the net of a piece of copper is not known (see [`CopperLayers::nets_stated`]).
     net_unknown: std::cell::Cell<bool>,
+    /// The layer bytes of the planes that `/Polygons6/Data` gives a split-plane region.
+    region_planes: std::collections::BTreeSet<u8>,
 }
 
 /// What a typed mechanical layer is for (`LAYERnMECHKIND`), and its pair.
@@ -627,6 +641,7 @@ impl CopperLayers {
             pull_backs,
             mech,
             net_unknown: Default::default(),
+            region_planes: Default::default(),
         }
     }
 
@@ -898,6 +913,11 @@ impl CopperLayers {
     /// Keeps the net of each record of `/Polygons6/Data`; `nets` must be read already.
     pub(crate) fn set_polygons(&mut self, polygons: &[Properties]) {
         self.polygon_nets = polygons.iter().map(|p| polygon_net(p, self)).collect();
+        self.region_planes = polygons
+            .iter()
+            .filter(|p| p.get("POLYGONTYPE").map(str::trim) == Some("Split Plane"))
+            .filter_map(|p| p.get("LAYER").and_then(layer_number::of_plane))
+            .collect();
     }
 
     /// The net of the polygon with this record index: `Ok(None)` for a polygon on no net,
@@ -1010,6 +1030,8 @@ struct Skipped {
     /// Whether the items on a plane are lines, which there mark where copper is left out and are
     /// already in the plane's split-plane regions; anything else on a plane is not read yet.
     plane_lines: bool,
+    /// The layers of `on_plane` that have no split-plane region in the file.
+    bare_planes: std::collections::BTreeSet<String>,
     /// Items on the Keep-Out layer.
     keepout_layer: usize,
     /// Items on a copper layer with the Keepout box ticked, by layer name.
@@ -1027,6 +1049,9 @@ impl Skipped {
             return false;
         }
         *self.on_plane.entry(layers.name(number)).or_default() += 1;
+        if !layers.region_planes.contains(&number) {
+            self.bare_planes.insert(layers.name(number));
+        }
         true
     }
 
@@ -1092,7 +1117,16 @@ impl Skipped {
             });
         }
         for (layer, count) in self.on_plane {
-            notes.push(if self.plane_lines {
+            notes.push(if self.plane_lines && self.bare_planes.contains(&layer) {
+                Note {
+                    severity: Severity::Info,
+                    message: format!(
+                        "{count} {what} on plane layer {layer} are omitted: on a plane they mark \
+                         where copper is left out, and the file holds no split-plane region for \
+                         that plane"
+                    ),
+                }
+            } else if self.plane_lines {
                 Note {
                     severity: Severity::Info,
                     message: format!(
@@ -1305,6 +1339,9 @@ pub(crate) fn pads(
     let mid_layers: Vec<usize> = MID_LAYERS.filter_map(|n| layers.copper_index(n)).collect();
     let mut inner_outlines = 0usize;
     let mut bottom_unread = 0usize;
+    let mut bottom_in_table = 0usize;
+    let mut shapes_elsewhere = 0usize;
+    let mut unknown_paste = 0usize;
     let mut swapped_slots: Vec<String> = Vec::new();
     let mut unread_slots = 0usize;
     let mut unread_names = 0usize;
@@ -1410,6 +1447,7 @@ pub(crate) fn pads(
                     Some(c) if c != NO_COMPONENT_INDEX => DrillOf::ComponentPad,
                     _ => DrillOf::Pad(format!("Free-{}", pad_designator(name_block))),
                 },
+                span: None,
             });
         }
         let shapes = g.get(49..52).ok_or("pad shapes cut short")?;
@@ -1429,6 +1467,10 @@ pub(crate) fn pads(
         let own = pad_mask(g);
         own_masks.count(&own);
         // Every pad that gets this far adds one item.
+        unknown_paste += usize::from(
+            g.get(PAD_PASTE_MODE_AT)
+                .is_some_and(|&mode| mode != PASTE_BY_RULE && mode != MASK_MANUAL),
+        );
         if let Some(stated) = pad_paste(g) {
             paste.insert(items.len(), stated);
         }
@@ -1450,8 +1492,14 @@ pub(crate) fn pads(
             .flatten();
         let drawn_by_regions = regions_of.contains_key(&(count, layer_number));
         let mut inner = Vec::new();
-        if middle != top || middle_code != top_code {
-            let stack = g.get(PAD_STACK_MODE_AT);
+        let stack = g.get(PAD_STACK_MODE_AT);
+        // A full stack's mid layers have their sizes in block 5, whatever block 4 says.
+        let own_table = stack == Some(&FULL_STACK)
+            && layer_number == MULTI_LAYER
+            && !mid_layers.is_empty()
+            && layer_table.get(LAYER_TABLE_SHAPES).is_some()
+            && !all_mid_layers_are_the_middle(layer_table, g);
+        if middle != top || middle_code != top_code || own_table {
             let read = layer_number == MULTI_LAYER
                 && (stack == Some(&TOP_MIDDLE_BOTTOM)
                     || (stack == Some(&FULL_STACK)
@@ -1471,6 +1519,12 @@ pub(crate) fn pads(
                 None => middle_own += 1,
             }
         }
+        // Copper that names this pad from another layer is not joined to it.
+        shapes_elsewhere += usize::from(
+            regions_of
+                .range((count, 0)..=(count, u8::MAX))
+                .any(|(&(_, of), _)| of != layer_number && layers.copper_index(of).is_some()),
+        );
         // A chamfered or custom pad: its copper is the regions that name this pad.
         if let Some(own_regions) = regions_of.get(&(count, layer_number)) {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
@@ -1494,6 +1548,21 @@ pub(crate) fn pads(
         // the pad's bottom; a rounded rectangle keeps its corner only in block 5, read for the top.
         let bottom_differs = bottom != top || bottom_code != top_code;
         let octagonal = top_code == Some(&3);
+        // Round and rounded rectangle share a code in block 4, so only block 5 can tell the
+        // bottom of a rounded pad apart.
+        let ends_differ =
+            |(first, last): (usize, usize)| layer_table.get(first) != layer_table.get(last);
+        if !bottom_differs
+            && rounded.is_some()
+            && layer_number == MULTI_LAYER
+            && matches!(
+                g.get(PAD_STACK_MODE_AT),
+                Some(&TOP_MIDDLE_BOTTOM) | Some(&FULL_STACK)
+            )
+            && (ends_differ(LAYER_TABLE_SHAPE_ENDS) || ends_differ(LAYER_TABLE_CORNER_ENDS))
+        {
+            bottom_in_table += 1;
+        }
         let bottom_shape = if !bottom_differs || octagonal {
             None
         } else {
@@ -1587,6 +1656,35 @@ pub(crate) fn pads(
             message: format!(
                 "{bottom_unread} pad(s) have a bottom shape of their own that is not read yet; \
                  the bottom is drawn with the top size and shape"
+            ),
+        });
+    }
+    if bottom_in_table > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{bottom_in_table} rounded pad(s) have a last layer shape or corner radius that \
+                 differs from the first, likely a bottom shape of their own; it is omitted and \
+                 the bottom is drawn like the top"
+            ),
+        });
+    }
+    if unknown_paste > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unknown_paste} pad(s) have a solder paste setting of a kind that is not read; \
+                 their paste is omitted"
+            ),
+        });
+    }
+    if shapes_elsewhere > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{shapes_elsewhere} pad(s) are named by a copper region on a layer other than \
+                 their own; the joining is omitted: the pad keeps its plain size and the region \
+                 is read as copper on its own"
             ),
         });
     }
@@ -1884,19 +1982,30 @@ pub(crate) fn vias(
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
     let mut skipped = Skipped::default();
-    let (mut partial, mut spans) = (0usize, 0usize);
+    let (mut partial, mut spans, mut own_sizes) = (0usize, 0usize, 0usize);
+    let mut second_expansions = 0usize;
     for body in records(data, VIA_RECORD, "/Vias6/Data", notes)? {
         let at = point(body, 13)?;
         let diameter = length(body, 21)?;
         let drill = length(body, 25)?;
         let ends = body.get(29..31).ok_or("via layers cut short")?;
+        own_sizes += usize::from(body.get(VIA_LAYER_DIAMETERS).is_some_and(|sizes| {
+            let one = body.get(21..25);
+            sizes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|size| Some(size.as_slice()) != one)
+        }));
         let mut span = None;
         if let [a, b] = ends {
             if !layers.are_top_and_bottom(*a, *b) {
-                // Only a copper layer with a place in the stack can end a via (not Multi-Layer).
+                // Only a copper layer or a plane with a place in the stack can end a via (not
+                // Multi-Layer).
                 let stacked = |n: u8| {
                     layers
                         .copper_index(n)
+                        .or_else(|| layers.plane_index(n))
                         .filter(|&i| layers.layers.get(i).is_some_and(|l| l.position.is_some()))
                 };
                 match (stacked(*a), stacked(*b)) {
@@ -1916,6 +2025,13 @@ pub(crate) fn vias(
             None => [None, None],
         };
         let mask_expansion = if body.get(VIA_MASK_MODE_AT) == Some(&MASK_MANUAL) {
+            let second = body.get(VIA_MASK_SECOND_AT..VIA_MASK_SECOND_AT + 4);
+            second_expansions += usize::from(
+                body.get(VIA_MASK_SECOND_KIND_AT) == Some(&0)
+                    && second.is_some_and(|second| {
+                        body.get(VIA_MASK_EXPANSION_AT..VIA_MASK_EXPANSION_AT + 4) != Some(second)
+                    }),
+            );
             Some(length(body, VIA_MASK_EXPANSION_AT)?)
         } else {
             None
@@ -1929,6 +2045,7 @@ pub(crate) fn vias(
             hole: Hole::Round { diameter: drill },
             net: layers.net(body).ok().flatten(),
             of: DrillOf::Via,
+            span,
         });
         layers.check_record_net(body);
         items.push(CopperItem::Via {
@@ -1947,6 +2064,25 @@ pub(crate) fn vias(
             severity: Severity::Info,
             message: format!(
                 "{spans} blind or buried via(s) read with the copper layers they join"
+            ),
+        });
+    }
+    if own_sizes > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{own_sizes} via(s) hold diameters that differ from layer to layer; they are \
+                 omitted, and every layer has the via's one diameter"
+            ),
+        });
+    }
+    if second_expansions > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{second_expansions} via(s) hold a second solder mask expansion, likely the \
+                 bottom's, that differs from the first; it is omitted and both sides have the \
+                 first"
             ),
         });
     }
@@ -2035,6 +2171,8 @@ pub(crate) fn fills(
             continue;
         };
         layers.check_record_net(body);
+        // As for arcs: no board of ours has a fill of a pour.
+        skipped.unread_polygon += usize::from(polygon_of(body).is_some());
         items.push(CopperItem::Region {
             layer,
             contour: closed(&corners),
@@ -2946,6 +3084,32 @@ mod tests {
         // The arc that starts at 45 degrees gets no note about its start (`one-overlay-arc`).
         assert!(
             !notes.iter().any(|n| n.message.contains("start")),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn a_fill_that_names_a_polygon_is_noted() {
+        let data = record(FILL_RECORD, 46, |b| {
+            b[0] = 1;
+            b[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+            b[5..7].copy_from_slice(&0u16.to_le_bytes());
+        });
+        let (mut graphics, mut openings, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+        let items = fills(
+            &data,
+            &mut top_only(),
+            &Components::default(),
+            &mut graphics,
+            &mut openings,
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.message.contains("belong to a polygon")),
             "{notes:?}"
         );
     }

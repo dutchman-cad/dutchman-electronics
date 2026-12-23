@@ -290,6 +290,7 @@ impl Altium {
             }
         }
         let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
+        board::note_stack_gap(&record, &mut notes);
         let appearance = appearance::read(&record, &mut notes);
         let board_regions = board_regions
             .map(|data| flex::read(&data, &mut notes))
@@ -490,6 +491,7 @@ impl Altium {
             copper.extend(planes.copper);
             polygon_pours = planes.others;
         }
+        planes::note_bare(&layers, &copper, &mut notes);
         // Past the limit the copies are empty, so nothing made from them may be handed over.
         layers.net_copies.check().map_err(ReadError::Invalid)?;
         components.copies.check().map_err(ReadError::Invalid)?;
