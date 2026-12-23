@@ -468,6 +468,9 @@ fn pads<'a>(
                 continue;
             }
             mask::off_face(&masks, &faces, &path, notes);
+            if bare {
+                mask::beside_copper(&masks, &faces, &path, notes);
+            }
             surface::unheld(copper, &p.padstack, &faces, &path, notes);
             extras(&serialized(p), &kept, &path, notes);
             extras(

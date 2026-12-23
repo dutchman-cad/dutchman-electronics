@@ -183,6 +183,34 @@ pub(super) fn off_face(
     lost_there(own, other, path, notes);
 }
 
+/// An unplated pad that has no copper on an outer face opens over its hole only there. A margin of
+/// that face would open the mask around the hole as far as the pad's copper elsewhere reaches, also
+/// a margin of the whole board, so a note says that this opening is not there. `faces` are those
+/// with copper of a pad whose holes have no wall.
+pub(super) fn beside_copper(
+    masks: &[Face; 2],
+    faces: &[super::surface::Face],
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    let lost = [Side::Top, Side::Bottom]
+        .into_iter()
+        .zip(masks)
+        .any(|(side, mask)| {
+            mask.margin.is_some()
+                && mask.tented != Some(true)
+                && !faces.iter().any(|face| face.local == Some(side))
+        });
+    if lost {
+        lost_margin(
+            notes,
+            path,
+            "The mask opens only over the hole on the side where an unplated pad has no copper; \
+             the wider opening of its margin there was omitted",
+        );
+    }
+}
+
 fn lost_there(own: Face, other: &Face, path: &str, notes: &mut Vec<Note>) {
     if other.tented.is_some() && other.tented != own.tented {
         loss(notes, &format!("{path}/padstack/tenting"));

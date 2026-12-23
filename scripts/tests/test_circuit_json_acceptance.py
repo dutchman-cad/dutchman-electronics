@@ -508,6 +508,23 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(check.ParseError, 'two elements'):
             cells(source(), written() + [by_type(written(), 'pcb_via')])
 
+class OutlineTests(unittest.TestCase):
+    def test_the_note_on_a_cutout_of_the_document_explains_that_of_the_source(self):
+        outline = corners(0, 0, 20, 10)
+        source = {'board': '/boards/board', 'outline': outline, 'thickness': 1.6, 'layers': 2,
+                  'cutouts': [{'key': f'/boards/board/boundary/holes/{i}',
+                               'contour': corners(x, 2, x + 1, 5)}
+                              for i, x in enumerate((30, 40))]}
+        board = {'shape': 'polygon', 'outline': [xy(*p) for p in outline], 'width': 20,
+                 'height': 10, 'center': xy(10, 5), 'thickness': 1.6, 'num_layers': 2}
+        note = {'code': 'target.feature_dropped', 'paths': ['/boards/board/boundary/0/holes/1']}
+        notes = check.adapted_notes({'document': [note], 'circuit_json': []})
+        cell = check.compare_outline(source, {'board': board, 'cutouts': []}, notes).result()
+        # The note names the second cutout only.
+        self.assertEqual((cell['result'], len(cell['noted']), len(cell['wrong'])),
+                         ('wrong', 1, 1), cell)
+        self.assertIn('(30.5, 3.5)', cell['wrong'][0])
+
 
 class TrackTests(unittest.TestCase):
     def fixture(self):

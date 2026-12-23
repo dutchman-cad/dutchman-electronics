@@ -117,6 +117,31 @@ fn a_ring_on_the_outer_layers_only_is_pads_around_a_hole() {
 }
 
 #[test]
+fn an_opening_beside_the_copper_of_an_unplated_pad_is_named() {
+    let disk = json!({"state":"shape","shape":{"type":"circle","diameter":4}});
+    let margin = json!({"absolute":0.1,"inherited_from":"board_rule"});
+    let named = |sides: &[&str]| {
+        let (elements, notes) = written(|board| {
+            board["layers"]["top_mask"] = json!({"kind":"solder_mask","side":"top"});
+            board["layers"]["bottom_mask"] = json!({"kind":"solder_mask","side":"bottom"});
+            for side in sides {
+                pad(board)["padstack"]["layers"][*side] = disk.clone();
+            }
+            pad(board)["padstack"]["margins"] = json!({"top_mask": margin, "bottom_mask": margin});
+        });
+        assert_slot(&elements);
+        let margins = format!("{PAD}/padstack/margins");
+        notes
+            .iter()
+            .any(|n| n.message.contains("omitted") && n.field_paths.iter().any(|p| *p == margins))
+    };
+    assert!(named(&["bottom"]));
+    assert!(named(&["top"]));
+    // With copper on both outer faces the pads over the hole open both.
+    assert!(!named(&["top", "bottom"]));
+}
+
+#[test]
 fn a_hole_that_cannot_be_written_is_named() {
     // A square turned 30 degrees: `pcb_hole` has no turn for a rectangle.
     let (elements, notes) = written(|board| {
