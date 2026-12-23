@@ -235,7 +235,13 @@ pub(super) fn parse_edges(bytes: &[u8]) -> Result<Edges, ReadError> {
                     .zip(num(2).zip(num(3)))
                     .map(|((x1, y1), (x2, y2))| {
                         let (from, to) = (Point { x: x1, y: y1 }, Point { x: x2, y: y2 });
-                        out.edges.push((from, to, Segment::Line { from, to }));
+                        if near(from, to) {
+                            // A line without length is no edge: alone it would look like a
+                            // closed loop and take the place of the contour at its point.
+                            out.dropped = out.dropped.saturating_add(1);
+                        } else {
+                            out.edges.push((from, to, Segment::Line { from, to }));
+                        }
                     })
             }
             // `Y` is clockwise, measured on three arcs. `N` is in none of our exports, so its

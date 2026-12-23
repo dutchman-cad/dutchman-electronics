@@ -1124,3 +1124,15 @@ fn parts_in_other_units_are_refused_not_misplaced() {
     t.0.insert(path.into(), inches.into_bytes());
     assert!(matches!(job.read(&t), Err(ReadError::NotYet(why)) if why.contains("INCH")));
 }
+
+#[test]
+fn a_line_without_length_at_a_corner_does_not_replace_the_outline() {
+    let dot = SQUARE_EDGES.replace("$0 r100.0\n", "$0 r100.0\nL 0 0 0 0 0 P 0\n");
+    let (job, t) = tree(STACK_MATRIX, SQUARE, Some(&dot));
+    let out = job.read(&t).expect("reads");
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    assert!((signed_area(&out.board.outline.outer) - 100.0).abs() < 1e-9);
+    let notes = notes_of(&job, &t);
+    assert!(notes.iter().any(|n| n.contains("1 record(s)")), "{notes:?}");
+    assert!(!notes.iter().any(|n| n.contains("no exact edges")));
+}
