@@ -211,6 +211,19 @@ fn equal_pad_numbers_on_two_nets_are_named() {
         pad("B", 6.0, "3"),
     ]);
     assert!(said(&same).is_empty());
+    // KiCad reports a pad without a net beside one with a net too.
+    let bare = board(vec![
+        pad("A", 0.0, "2"),
+        pad("", 3.0, "2"),
+        pad("B", 6.0, "3"),
+    ]);
+    assert_eq!(
+        said(&bare),
+        [
+            "Part J1 has 2 pads numbered 2 on different nets (no net and A) in the source file; \
+             KiCad reports them as a short"
+        ]
+    );
 }
 
 #[test]

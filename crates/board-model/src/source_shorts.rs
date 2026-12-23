@@ -994,7 +994,7 @@ fn pair_notes(board: &Board, pairs: &Pairs<'_>, y_down: bool) -> Vec<Note> {
     notes
 }
 
-/// Pads of one part with one number and more than one net.
+/// Pads of one part with one number and more than one net, or with a net and without one.
 fn pad_notes(board: &Board) -> Vec<Note> {
     let mut named: BTreeMap<&str, usize> = BTreeMap::new();
     for part in &board.components {
@@ -1015,18 +1015,24 @@ fn pad_notes(board: &Board) -> Vec<Note> {
         }
         let (count, nets) = pads.entry((owner, number)).or_default();
         *count = count.saturating_add(1);
-        if let Some(net) = item.net().filter(|n| !n.is_empty()) {
-            nets.insert(net);
-        }
+        nets.insert(item.net().unwrap_or_default());
     }
+    // An empty name marks a pad without a net: KiCad reports it beside one with a net too.
     pads.retain(|_, (_, nets)| nets.len() > 1);
     let mut notes: Vec<Note> = pads
         .iter()
         .take(MOST_NAMED)
         .map(|(&(owner, number), (count, nets))| {
-            let mut nets: Vec<String> =
-                nets.iter().take(MOST_NAMED).map(|n| printable(n)).collect();
-            if nets.len() == MOST_NAMED {
+            let more = nets.len() > MOST_NAMED;
+            let mut nets: Vec<String> = nets
+                .iter()
+                .take(MOST_NAMED)
+                .map(|n| match *n {
+                    "" => "no net".into(),
+                    net => printable(net),
+                })
+                .collect();
+            if more {
                 nets.push("others".into());
             }
             warning(format!(
