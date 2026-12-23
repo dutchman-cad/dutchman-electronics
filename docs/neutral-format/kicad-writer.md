@@ -364,6 +364,14 @@ coordinates. The way to the left then passes a corner by less than 0.000001 mm, 
 that corner. KiCad 10.0.9 opened a hand-made board with two such holes: the shape kept its area
 of 1088 mm2, and filling a zone around it made no short.
 
+A small arc that curves around a gap in filled copper, such as a clearance circle around a via,
+is written as chords at most 0.0002 mm from the curve, with a `geometry.approximated` note. This
+covers arcs with a radius below 1 mm in a region with holes or joined contours. KiCad 10.0.9
+checks an arc as chords of its own: with a clearance circle written as arcs at exactly the rule's
+distance, its design check measured 0.0006 mm less than the rule and reported it, and with our
+chords it reported nothing. Larger arcs, arcs that bulge out of the copper, and the arcs of a
+region without holes stay arcs.
+
 Copper on an inner layer that the stack of the board does not have is left out, because KiCad has no
 place for it. One `target.feature_dropped` note at the layer gives its name and the number of objects
 with copper on it. Such a layer does not keep a via or a drilled pad out of the file: we compare

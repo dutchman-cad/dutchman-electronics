@@ -22,6 +22,9 @@ const SAME_POINT: f64 = 1e-6;
 /// The farthest a chord may lie from its arc where no board of ours shows an arc, millimeters.
 /// It is five times finer than our 0.001 mm limit, so that round clearances keep their area too.
 const MAX_SAGITTA: f64 = 0.0002;
+/// Millimeters: a hollow arc of filled copper with a smaller radius is written as chords. The
+/// clearance circles around vias and pads are this small.
+const HOLLOW_RADIUS: f64 = 1.0;
 /// The most work to compare the outlines of zones with no priority. Beyond it, a zone counts as
 /// overlapping.
 const MOST_ORDER_WORK: u64 = 40_000_000;
@@ -148,6 +151,22 @@ impl Writer<'_> {
         }
     }
 
+    /// Reports the hollow arcs of filled copper that are written as chords.
+    fn hollowed(&mut self, path: &str, deviation: Option<f64>) {
+        if let Some(deviation) = deviation {
+            // Rounded up, so that the stated number is never too small.
+            let limit = (deviation * 1e6).ceil() / 1e6;
+            let message = format!(
+                "Small circular arcs that curve around a gap in the copper are written as chords at most {limit} mm from the true curve, so that KiCad does not measure less clearance than the document has"
+            );
+            let mut note =
+                Note::new("geometry.approximated", Stage::Encode, message).with_path(path);
+            note.method = Some("Uniform angular chords".into());
+            note.error_bound = Some(limit);
+            self.notes.push(note);
+        }
+    }
+
     /// Reports contours that were joined into the rings of a region.
     fn joined(&mut self, path: &str, found: &Rings) {
         joined_notes(self.notes, path, found);
@@ -210,13 +229,24 @@ impl Writer<'_> {
             let shapes = if region.holes.is_empty() && region.fill_rule.is_none() {
                 filled_graphic(region).map(|shape| vec![shape])
             } else {
-                rings(region, Arcs::Exact, &mut self.meter)?.map(|found| {
-                    self.joined(&region_path, &found);
-                    let polygons = found.rings.iter();
-                    polygons
-                        .map(|r| format!("(gr_poly {}", points(&r.corners)))
-                        .collect()
-                })
+                match rings(region, Arcs::Exact, &mut self.meter)? {
+                    Some(mut found) => {
+                        self.joined(&region_path, &found);
+                        let mut deviation = None;
+                        for ring in &mut found.rings {
+                            let chorded = chord_hollows(&mut ring.corners, &mut self.meter)?;
+                            deviation = larger(deviation, chorded);
+                        }
+                        self.hollowed(&region_path, deviation);
+                        let polygons = found.rings.iter();
+                        Some(
+                            polygons
+                                .map(|r| format!("(gr_poly {}", points(&r.corners)))
+                                .collect(),
+                        )
+                    }
+                    None => None,
+                }
             };
             let Some(shapes) = shapes else {
                 self.dropped(
@@ -1249,14 +1279,46 @@ fn flatten(
     sagitta: f64,
     meter: &mut WorkMeter,
 ) -> Result<Option<f64>, Refusal> {
+    flatten_where(contour, sagitta, meter, |_| true)
+}
+
+/// Writes as chords the small arcs of a ring that have their center outside the copper. KiCad
+/// 10.0.9 checks an arc as chords of its own, which cut into such a gap by more than it forgives.
+fn chord_hollows(ring: &mut Vec<Corner>, meter: &mut WorkMeter) -> Result<Option<f64>, Refusal> {
+    // Twice the signed area, positive for a counterclockwise ring, arcs included.
+    let next = ring.iter().cycle().skip(1);
+    let area: f64 = ring
+        .iter()
+        .zip(next)
+        .map(|(a, b)| {
+            let slice = a.bend.map_or(0.0, |bend| {
+                let turn = bend.sweep.to_radians();
+                bend.radius * bend.radius * (turn - turn.sin())
+            });
+            a.at.x * b.at.y - b.at.x * a.at.y + slice
+        })
+        .sum();
+    flatten_where(ring, MAX_SAGITTA, meter, |bend| {
+        bend.radius < HOLLOW_RADIUS && bend.sweep * area < 0.0
+    })
+}
+
+/// [`flatten`] for the arcs that `wanted` picks. The others stay arcs.
+fn flatten_where(
+    contour: &mut Vec<Corner>,
+    sagitta: f64,
+    meter: &mut WorkMeter,
+    wanted: impl Fn(&Bend) -> bool,
+) -> Result<Option<f64>, Refusal> {
     let mut out = Vec::with_capacity(contour.len());
     let mut deviation: Option<f64> = None;
     for corner in contour.iter() {
+        let chorded = corner.bend.filter(&wanted);
         out.push(Corner {
             at: corner.at,
-            bend: None,
+            bend: corner.bend.filter(|_| chorded.is_none()),
         });
-        let Some(bend) = corner.bend else { continue };
+        let Some(bend) = chorded else { continue };
         let step = 2.0 * (1.0 - sagitta / bend.radius).max(0.0).acos();
         let step = step.to_degrees().min(45.0);
         let count = (bend.sweep.abs() / step).ceil().max(1.0);

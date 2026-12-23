@@ -74,6 +74,13 @@
 //!   keep clear of a circle there, and those of the outer layers of a square. A middle the reader
 //!   cannot shape keeps the top (a note says so), and a bottom it cannot shape (a rounded
 //!   rectangle's, or another shape under an octagon) is noted.
+//!   Byte 62 is 2 on a pad with a full stack, whose block 5 has 29 `i32` x sizes (bytes 0..116),
+//!   29 y sizes (116..232), and 29 shape bytes (232..261) for the mid layers. On an openly
+//!   licensed board with such pads (6.350 at the top and bottom, all 29 entries and the block 4
+//!   middle 3.683), a saved pour of another net on a mid layer comes within 1.942 of the pad's
+//!   center, so the pad has no copper of its top size there. Which entry belongs to which layer is
+//!   not read: the middle is used only when all 29 agree with it, and otherwise the pad keeps its
+//!   top, with the note.
 //!   Bytes 7..9 are the index of the component the pad belongs to (see `components.rs`);
 //!   its designator becomes the pad's owner.
 //!   Block 0 is the pad's name, its number or pin name: a length byte, then that many bytes. It
@@ -255,6 +262,12 @@ const MID_LAYERS: std::ops::RangeInclusive<u8> = 2..=31;
 /// Where a pad's geometry block says how its stack is given, and the Top-Middle-Bottom mode.
 const PAD_STACK_MODE_AT: usize = 62;
 const TOP_MIDDLE_BOTTOM: u8 = 1;
+/// The stack mode of a pad with a size of its own on each layer.
+const FULL_STACK: u8 = 2;
+/// The bytes of block 5 with the x sizes, the y sizes, and the shapes of the 29 mid layers.
+const LAYER_TABLE_X_SIZES: std::ops::Range<usize> = 0..116;
+const LAYER_TABLE_Y_SIZES: std::ops::Range<usize> = 116..232;
+const LAYER_TABLE_SHAPES: std::ops::Range<usize> = 232..261;
 /// The most middle outlines read for the pads of one board. The pads past it are counted in the
 /// note, so many pads on many layers cannot use up the memory.
 const MAX_INNER_OUTLINES: usize = 200_000;
@@ -1438,8 +1451,11 @@ pub(crate) fn pads(
         let drawn_by_regions = regions_of.contains_key(&(count, layer_number));
         let mut inner = Vec::new();
         if middle != top || middle_code != top_code {
+            let stack = g.get(PAD_STACK_MODE_AT);
             let read = layer_number == MULTI_LAYER
-                && g.get(PAD_STACK_MODE_AT) == Some(&TOP_MIDDLE_BOTTOM)
+                && (stack == Some(&TOP_MIDDLE_BOTTOM)
+                    || (stack == Some(&FULL_STACK)
+                        && all_mid_layers_are_the_middle(layer_table, g)))
                 && rounded.is_none()
                 && !drawn_by_regions
                 && !mid_layers.is_empty()
@@ -2205,6 +2221,28 @@ fn octagon(at: Point, size_x: f64, size_y: f64, rotation_deg: f64) -> Contour {
     closed(&corners)
 }
 
+/// Whether block 5 of a pad with a full stack gives every mid layer the middle size and shape of
+/// block 4. Which entry is which layer is not read, so only a table that says one thing is used.
+fn all_mid_layers_are_the_middle(layer_table: &[u8], geometry: &[u8]) -> bool {
+    let all = |table: std::ops::Range<usize>, size: std::ops::Range<usize>| {
+        layer_table
+            .get(table)
+            .zip(geometry.get(size))
+            .is_some_and(|(table, size)| {
+                table
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|entry| entry.as_slice() == size)
+            })
+    };
+    all(LAYER_TABLE_X_SIZES, 29..33)
+        && all(LAYER_TABLE_Y_SIZES, 33..37)
+        && layer_table
+            .get(LAYER_TABLE_SHAPES)
+            .is_some_and(|shapes| shapes.iter().all(|shape| geometry.get(50) == Some(shape)))
+}
+
 /// The copper of a pad's middle size on a mid layer, in board coordinates: none when the size is
 /// zero, and `None` for a shape code that is not read.
 fn middle_copper(
@@ -2717,7 +2755,8 @@ mod tests {
              |LAYER1NAME=Top Layer|LAYER2NAME=Mid 1|LAYER3NAME=Mid 2|LAYER39NAME=Plane\
              |LAYER32NAME=Bottom Layer|LAYER74NAME=Multi-Layer",
         ));
-        let pad = |mode: u8, middle_code: u8| {
+        // `table`: the size and shape block 5 gives the last mid layer of a full stack.
+        let pad = |mode: u8, middle_code: u8, table: Option<(f64, u8)>| {
             let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
             let mut g = vec![0u8; 130];
             g[0] = MULTI_LAYER;
@@ -2732,9 +2771,22 @@ mod tests {
             g[49..52].copy_from_slice(&[2, middle_code, 2]);
             g[60] = 1;
             g[PAD_STACK_MODE_AT] = mode;
+            let mut sizes = Vec::new();
+            if let Some((last, code)) = table {
+                for _ in 0..2 {
+                    sizes.extend(units(1.5).repeat(28));
+                    sizes.extend(units(last));
+                }
+                sizes.extend([middle_code; 28]);
+                sizes.push(code);
+            }
             let mut data = vec![PAD_RECORD];
             for block in 0..PAD_BLOCKS {
-                let body: &[u8] = if block == PAD_GEOMETRY_BLOCK { &g } else { &[] };
+                let body: &[u8] = match block {
+                    PAD_GEOMETRY_BLOCK => &g,
+                    PAD_LAYER_TABLE_BLOCK => &sizes,
+                    _ => &[],
+                };
                 data.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
                 data.extend_from_slice(body);
             }
@@ -2756,7 +2808,7 @@ mod tests {
             assert_eq!(*shape, PadShape::Rectangle);
             (inner.clone(), notes)
         };
-        let (inner, notes) = pad(TOP_MIDDLE_BOTTOM, 1);
+        let (inner, notes) = pad(TOP_MIDDLE_BOTTOM, 1, None);
         assert!(notes.is_empty(), "{notes:?}");
         let names: Vec<&str> = inner
             .iter()
@@ -2775,9 +2827,18 @@ mod tests {
                 assert!((radius - 0.75).abs() < 0.001, "{radius}");
             }
         }
+        // A full stack is read when its table gives every mid layer the middle of block 4.
+        let (inner, notes) = pad(FULL_STACK, 1, Some((1.5, 1)));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(inner.len(), 2);
+        for table in [Some((1.2, 1)), Some((1.5, 2)), None] {
+            let (inner, notes) = pad(FULL_STACK, 1, table);
+            assert!(inner.is_empty(), "{inner:?}");
+            assert!(notes[0].message.contains("a middle size or shape"));
+        }
         // The same middle has nothing to say in another stack mode, nor has an unknown shape.
         for (mode, code) in [(0, 1), (TOP_MIDDLE_BOTTOM, 9)] {
-            let (inner, notes) = pad(mode, code);
+            let (inner, notes) = pad(mode, code, None);
             assert!(inner.is_empty(), "{inner:?}");
             assert!(notes[0].message.contains("a middle size or shape"));
         }
