@@ -1248,6 +1248,16 @@ fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
     let (text, encoded) = write(&value);
     assert!(dropped(&encoded, "zones/plain"));
     assert_areas(&text, "gr_poly", &[800.0]);
+    // The zone's copper is there, so the note does not call it missing.
+    let notes = encoded.notes.iter().map(|n| n.message.as_str());
+    let note: Vec<_> = notes
+        .filter(|m| m.contains("The outline of this zone"))
+        .collect();
+    assert_eq!(note.len(), 1, "{note:?}");
+    assert!(
+        note[0].contains("there is no KiCad zone for it"),
+        "{note:?}"
+    );
 }
 
 /// A refill with KiCad's own values would open connections, so a zone with a saved fill and an
