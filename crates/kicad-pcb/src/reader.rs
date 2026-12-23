@@ -760,9 +760,11 @@ impl Reader {
                 };
                 let on = |l: usize| self.layers.get(l).and_then(|l| l.side) == Some(side);
                 let reaches = layers.is_none_or(|(a, z)| on(a) || on(z));
-                if let (true, Some(covered @ Some(true)), Some(expansion)) =
-                    (reaches, tented.get_mut(face), mask_expansion.get_mut(face))
-                {
+                let sides = (tented.get_mut(face), mask_expansion.get_mut(face));
+                let (Some(covered), Some(expansion)) = sides else {
+                    continue;
+                };
+                if reaches && *covered == Some(true) {
                     *covered = Some(false);
                     *expansion = Some(((radius - *diameter / 2.0) * 1e6).round() / 1e6);
                     taken.insert(index);
