@@ -162,6 +162,13 @@ read with it, so a conversion to KiCad keeps it. The file does not hold the leng
 and we invent none. Copper, mask openings, the outline, Bezier curves, and a read for a package or
 a picture are solid, with a Warning.
 
+A footprint's `units`, `group`, `dimension`, and `image` items and the board's `image` and
+`generated` items get a note that says what each is. The published format does not describe
+`generated`: in real boards, a `tuning_pattern` names tracks that the board holds anyway, so its
+copper is kept, and the note says so only when every member is a track of the board. A filled
+shape whose line width is below zero by no more than 0.00001 mm, as real boards have it, is its
+area with no border.
+
 ## Frames
 
 KiCad has Y pointing down; the model has Y up, so the reader negates every Y. A footprint's
