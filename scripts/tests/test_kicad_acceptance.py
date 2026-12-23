@@ -2228,6 +2228,26 @@ class NetlistNameTests(unittest.TestCase):
                          [{'net': 'GND'}, {'net': None}])
 
 
+class TextWidthTests(unittest.TestCase):
+    def test_letters_are_as_wide_as_the_document_states(self):
+        def result(width, written):
+            data = board()
+            data['texts'] = {'t': {'text': 'A', 'layer': 'silk', 'anchor': 'bottom_left',
+                                   'position': {'x': 1.0, 'y': 2.0}, 'size': 1.0}}
+            data['layers']['silk'] = {'kind': 'silkscreen', 'side': 'top'}
+            if width is not None:
+                data['texts']['t']['width'] = width
+            saved = check.file_texts(kicad(
+                f'(gr_text "A" (at 1 -2 0) (layer "F.SilkS") (effects (font (size 1 {written}) '
+                '(thickness 0.15)) (justify left bottom)))'))
+            return check.compare_texts(check.neutral_texts('b', data), saved, losses()).result()
+
+        self.assertEqual(result(0.6, 0.6)['wrong'], [])
+        self.assertEqual(result(None, 1)['wrong'], [])
+        self.assertIn('0.6 mm wide', result(None, 0.6)['wrong'][0])
+        self.assertIn('1 mm wide', result(0.6, 1)['wrong'][0])
+
+
 class ViaOpeningTests(unittest.TestCase):
     def test_a_circle_over_a_tented_side_is_no_drawing(self):
         def circle(x, layer, fill='yes'):

@@ -1366,8 +1366,13 @@ def neutral_texts(board_id, board, user=None):
         up, _, across = text['anchor'].rpartition('_')
         words = {'top', 'bottom', 'left', 'right'} & {up, across}
         at = text['position']['x'], text['position']['y']
+        height = kicad_text_size(text)
+        # The width is in the measure of `size`, which KiCad's height may not be.
+        wide = text.get('width')
+        if wide is not None:
+            wide = round(height * wide / text['size'], 6)
         found.append({'path': f'/boards/{board_id}/texts/{text_id}', 'at': at, 'text': text['text'],
-                      'label': f'text {text_id} at {where(*at)}', 'height': kicad_text_size(text),
+                      'label': f'text {text_id} at {where(*at)}', 'height': height, 'wide': wide,
                       'layer': drawing_layer(board, text['layer'], user),
                       'expression': bool(text.get('expression')), 'part': owner_of(board, text),
                       'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),
@@ -2130,7 +2135,9 @@ def compare_texts(expected, actual, losses, source=None, ink=None, source_losses
             cell.differ(losses, f'{path}/anchor', f'{label}: {words[0]}, expected {words[1]}')
         if text['knockout'] != read['knockout']:
             cell.differ(losses, f'{path}/knockout', f'{label}: another knockout')
-        if 'width' in read and not near(read['height'], read['width']):
+        # Without a width of their own the letters are as wide as they are high.
+        wide = text.get('wide')
+        if 'width' in read and not near(read['width'], read['height'] if wide is None else wide):
             cell.differ(losses, f'{path}/size', f'{label}: letters {read["width"]:g} mm wide and '
                                                 f'{read["height"]:g} mm high')
         if text.get('thickness') is not None and read.get('thickness') is not None \
