@@ -51,6 +51,7 @@ mod job;
 mod lands;
 mod layer;
 mod net_index;
+mod region_net;
 mod shape;
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};

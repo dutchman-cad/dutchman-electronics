@@ -15,6 +15,7 @@ use crate::job::{self, Job};
 use crate::lands;
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
 use crate::net_index;
+use crate::region_net::Corners;
 use crate::shape::{self, Area, Bounds};
 use crate::SetFile;
 
@@ -23,6 +24,9 @@ use crate::SetFile;
 const MAX_OVERLAP_CHECKS: usize = 50_000_000;
 /// Profile segment ends closer than this (mm) are joined.
 const JOIN: f64 = 1e-3;
+/// The most comparisons of corners and edges that naming the nets of a set's copper areas gets. A
+/// board of 100,000 copper objects needs far fewer: an area looks only at what is near it.
+const MAX_REGION_NET_CHECKS: usize = 2_000_000_000;
 /// Copper thickness when the job file gives none, in mm.
 const DEFAULT_COPPER: f64 = 0.035;
 /// Board thickness when the job file gives none, in mm (as board-step assumes).
@@ -961,6 +965,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     }
     .join(&mut drilled_items);
     let none_taken = BTreeSet::new();
+    let mut region_checks_left = MAX_REGION_NET_CHECKS;
+    let mut unnamed_areas = 0usize;
 
     for (key, (role, name, file)) in &by_role {
         let negative = is_negative(role, name, file);
@@ -1087,8 +1093,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 let Some(&layer) = copper_index.get(number) else {
                     continue;
                 };
+                let corners = Corners::new(objects);
                 for a in areas {
-                    let net = region_net(&a, objects);
+                    let net = corners
+                        .as_ref()
+                        .and_then(|c| c.net(&a, &mut region_checks_left));
+                    if corners.is_some() && net.is_none() && region_checks_left == 0 {
+                        unnamed_areas = unnamed_areas.saturating_add(1);
+                    }
                     board.copper.push(CopperItem::Region {
                         layer,
                         contour: a.outer,
@@ -1140,6 +1152,15 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         }
     }
 
+    if unnamed_areas > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!(
+                "more than {MAX_REGION_NET_CHECKS} comparisons for the nets of copper areas (.N): \
+                 the nets of {unnamed_areas} area(s) were omitted"
+            ),
+        );
+    }
     component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
     // A through-hole pad keeps its part only when the part keeps all its pads, and, with
     // component layers, when one of them lists the part.
@@ -1348,30 +1369,6 @@ fn name_nets(board: &mut Board, notes: &mut Notes) {
 
 fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
-}
-
-/// The one net named by dark objects contributing a corner to this copper area.
-/// Missing names or contributions from different nets leave it unspecified.
-fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
-    let area = shape::FlattenedArea::new(area);
-    let mut found: Option<&str> = None;
-    for o in objects.iter().filter(|o| o.dark) {
-        let touches = o.areas.iter().any(|a| {
-            a.outer
-                .segments
-                .iter()
-                .any(|s| area.touches(shape::ends(s).0))
-        });
-        if !touches {
-            continue;
-        }
-        let net = o.net.as_deref()?;
-        match found {
-            Some(n) if n != net => return None,
-            _ => found = Some(net),
-        }
-    }
-    found.map(str::to_string)
 }
 
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
@@ -2248,6 +2245,10 @@ mod crosscheck_tests {
                 path: Some(Path::Region(contour)),
                 net: Some(net.into()),
             }
+        };
+        let region_net = |area: &Area, objects: &[Object]| {
+            let mut left = MAX_REGION_NET_CHECKS;
+            Corners::new(objects).and_then(|c| c.net(area, &mut left))
         };
         let excluded = [
             region(shape::pt(0.0, 0.0), "HOLE"),

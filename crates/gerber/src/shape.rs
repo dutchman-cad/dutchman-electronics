@@ -545,13 +545,13 @@ fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
 }
 
 fn inside(ring: &[Point], p: Point) -> bool {
-    edges(ring).fold(false, |odd, (a, b)| {
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            !odd
-        } else {
-            odd
-        }
-    })
+    edges(ring).fold(false, |odd, (a, b)| odd ^ crosses(a, b, p))
+}
+
+/// Whether the line from `p` to the right crosses the edge from `a` to `b`: a point is inside a
+/// ring when an odd number of its edges are crossed.
+pub(crate) fn crosses(a: Point, b: Point, p: Point) -> bool {
+    (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
 }
 
 /// Whether two contours run along one another, whatever their directions and starts: every point
@@ -566,16 +566,19 @@ fn near_edge(ring: &[Point], p: Point) -> bool {
 }
 
 fn near_ring(ring: &[Point], p: Point, tolerance: f64) -> bool {
-    edges(ring).any(|(a, b)| {
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let len2 = dx * dx + dy * dy;
-        let t = if len2 > 0.0 {
-            (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        dist(p, pt(a.x + t * dx, a.y + t * dy)) <= tolerance
-    })
+    edges(ring).any(|(a, b)| near_line(a, b, p, tolerance))
+}
+
+/// Whether `p` lies within `tolerance` of the line from `a` to `b`.
+pub(crate) fn near_line(a: Point, b: Point, p: Point, tolerance: f64) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    dist(p, pt(a.x + t * dx, a.y + t * dy)) <= tolerance
 }
 
 /// The signed area of a contour, positive when it runs counter-clockwise.
