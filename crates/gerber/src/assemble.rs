@@ -764,6 +764,17 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         let Role::Mask(side) = role else {
             continue;
         };
+        let polarity =
+            file.polarity.is_some() || job_function(name).is_some_and(|f| f.polarity.is_some());
+        if !polarity && !named_files.contains(*name) {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{name} states no polarity (.FilePolarity): it was read as positive, so what \
+                     it draws is solder mask and the rest of the board is open"
+                ),
+            );
+        }
         let want_image = is_negative(role, name, file);
         if let Ok(Some(areas)) = areas_of(&file.objects, want_image, board_area.as_ref()) {
             match side {
