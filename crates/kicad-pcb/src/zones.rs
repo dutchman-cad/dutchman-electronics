@@ -171,9 +171,9 @@ pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
     let islands = match mode {
         // With no mode, KiCad removes every island.
         None => PourIslands::Remove,
-        Some(Some(m)) if m == 0.0 => PourIslands::Remove,
-        Some(Some(m)) if m == 1.0 => PourIslands::Keep,
-        Some(Some(m)) if m == 2.0 => {
+        Some(Some(0.0)) => PourIslands::Remove,
+        Some(Some(1.0)) => PourIslands::Keep,
+        Some(Some(2.0)) => {
             PourIslands::RemoveSmaller(length(fill, "island_area_min")?.ok_or(BAD_NUMBER)?)
         }
         _ => return Err(UNKNOWN_SETTING),
@@ -292,10 +292,10 @@ pub(crate) fn pad_zone(node: &Node) -> PadZone {
     PadZone {
         clearance: length("clearance"),
         connection: match number("zone_connect") {
-            Some(n) if n == 0.0 => Some(PadConnection::Isolated),
-            Some(n) if n == 1.0 => Some(PadConnection::Relief),
-            Some(n) if n == 2.0 => Some(PadConnection::Solid),
-            Some(n) if n == 3.0 => Some(PadConnection::ReliefThroughHoles),
+            Some(0.0) => Some(PadConnection::Isolated),
+            Some(1.0) => Some(PadConnection::Relief),
+            Some(2.0) => Some(PadConnection::Solid),
+            Some(3.0) => Some(PadConnection::ReliefThroughHoles),
             // -1, and no token, leave it to the footprint and the zone.
             _ => None,
         },
