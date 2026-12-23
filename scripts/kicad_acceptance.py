@@ -3284,7 +3284,8 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
             'side': value(part, 'layer'), 'fitted': 'dnp' not in attributes,
             'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
             'models': [model[1] for model in children(part, 'model')],
-            'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
+            'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), ''),
+            'holds': next((p[2] for p in children(part, 'property') if p[1] == 'holds'), '')})
     cell = Cell()
     for component_id, component in board.get('components', {}).items():
         path = f'/boards/{board_id}/components/{component_id}'
@@ -3328,9 +3329,11 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
         if read['fitted'] != (component.get('fitted') is not False):
             cell.differ(losses, f'{path}/fitted',
                         f'{label}: {"fitted" if read["fitted"] else "not fitted"}')
-    # A hole of the board itself is a footprint without a designator.
+    # A hole of the board itself is a footprint without a designator. The stand-in for the 3D
+    # bodies of no part is made for KiCad only, so no other document of the board has it.
     cell.wrong += [f'part {f["ref"]} at {where(*f["at"])} is extra'
-                   for f in footprints if f['ref']]
+                   for f in footprints
+                   if f['ref'] and not (f['no part'] and f['holds'] == 'bodies_of_no_part')]
     return cell
 
 

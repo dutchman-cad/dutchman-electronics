@@ -3,8 +3,8 @@
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{
-    Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride, HOLDS_ATTRIBUTE,
-    PADS_OF_NO_PART,
+    Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride, BODIES_OF_NO_PART,
+    HOLDS_ATTRIBUTE, PADS_OF_NO_PART,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,14 +185,21 @@ pub(super) fn part(
         output.push_str(&hidden_field(name, text, "Fab", &component.placement));
     }
     let mut words: Vec<&str> = mounting(footprint).into_iter().collect();
-    if component.holds_only_pads_of_no_part(Some(footprint)) {
-        // KiCad needs a footprint to hold a pad. This one is no part, and the hidden field says
+    let holds = if component.holds_only_pads_of_no_part(Some(footprint)) {
+        Some(PADS_OF_NO_PART)
+    } else if component.holds_only_bodies_of_no_part(Some(footprint)) {
+        Some(BODIES_OF_NO_PART)
+    } else {
+        None
+    };
+    if let Some(holds) = holds {
+        // KiCad needs a footprint to hold a pad or a 3D model. This one is no part, and the hidden field says
         // what it is to a reader. The footprint has no value, and KiCad 10.0.9 shows a field that
         // it has to add.
         output.push_str(&hidden_field("Value", "", "Fab", &component.placement));
         output.push_str(&hidden_field(
             HOLDS_ATTRIBUTE,
-            PADS_OF_NO_PART,
+            holds,
             "Fab",
             &component.placement,
         ));

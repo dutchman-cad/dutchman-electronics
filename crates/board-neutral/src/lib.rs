@@ -277,6 +277,61 @@ fn goes_through(board: &b::Board) -> bool {
     })
 }
 
+/// The most bodies of no part on one stand-in: the most models that the KiCad writer puts on
+/// one part.
+const BODIES_PER_STAND_IN: usize = 64;
+
+/// Puts the 3D bodies that belong to no part on stand-in parts at the board's origin, on top,
+/// so that a model's offset is its place on the board. `named` holds the designators of the
+/// board's parts.
+fn free_bodies<'a>(
+    board: &'a b::Board,
+    named: &BTreeSet<&str>,
+    models: &mut models::Models<'a>,
+    out: &mut n::Board,
+    doc: &mut n::Document,
+    limits: &mut Limits<'_>,
+) -> Result<(), Refusal> {
+    let held = models.free(&board.free_models, doc);
+    if held.is_empty() {
+        return Ok(());
+    }
+    let hidden = held.iter().filter(|m| m.visible == Some(false)).count();
+    for (i, some) in held.chunks(BODIES_PER_STAND_IN).enumerate() {
+        let fid = format!("free-footprint-{i}");
+        out.footprints.insert(
+            fid.clone(),
+            serde_json::from_value(json!({"attributes":{},"pads":{}})).map_err(invalid)?,
+        );
+        let holds = json!({(n::HOLDS_ATTRIBUTE): n::BODIES_OF_NO_PART});
+        let name = format!("free-bodies-{i}");
+        let designator = if named.contains(name.as_str()) {
+            ""
+        } else {
+            name.as_str()
+        };
+        let mut part: n::Component = serde_json::from_value(json!({"attributes":holds,"footprint":fid,"designator":designator,"placement":{"position":{"x":0.0,"y":0.0},"side":"top"},"body_mode":"shown"})).map_err(invalid)?;
+        part.models = some.to_vec();
+        out.components.insert(format!("free-component-{i}"), part);
+        limits.check(1, doc)?;
+    }
+    let mut message = format!(
+        "3D shapes that belong to no part, such as a case: {}. They are in the new file, in an \
+         added stand-in part. Do not count that part as a real one.",
+        held.len()
+    );
+    if hidden > 0 {
+        message.push_str(&format!(
+            " Hidden, because the original board shows them fully see-through: {hidden}. You can \
+             show them in the 3D model settings of that part."
+        ));
+    }
+    doc.notes.push(
+        Note::new("target.intent_flattened", Stage::Encode, message).with_path("/free_models"),
+    );
+    Ok(())
+}
+
 /// A drill through the pad's center. Its profile keeps the hole's own turn, in the pad's frame.
 fn drill(hole: b::Hole, id: String, plated: bool) -> n::Drill {
     let profile = match hole {
@@ -1033,6 +1088,9 @@ fn build(
         }
         limits.check(1, &doc)?;
     }
+    if models.takes_files() {
+        free_bodies(board, &named, &mut models, &mut out, &mut doc, &mut limits)?;
+    }
     limits.check(board.strata.len(), &doc)?;
     stackup::write(board, &mut out, &mut doc)?;
     let mut widened = Vec::new();
@@ -1461,7 +1519,7 @@ fn build(
         ),
         (
             "free_models",
-            !board.free_models.is_empty(),
+            !make_bodies && !board.free_models.is_empty(),
             "3D models that belong to no part are missing from the new file. The copper is not \
              affected.",
         ),

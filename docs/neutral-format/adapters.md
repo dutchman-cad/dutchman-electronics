@@ -38,7 +38,8 @@ not see them. This is a limited milestone 2 envelope.
 | Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). 3D model files the board holds become [model instances](#3d-models); height and bodies without a file get encode-loss notes |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
-| Free models and appearance | Outside this initial envelope: `target.feature_dropped` per populated field |
+| Free models | For KiCad, model instances on a [stand-in component](#bodies-of-no-part), with `target.intent_flattened`; for other targets `target.feature_dropped` |
+| Appearance | Outside this initial envelope: `target.feature_dropped` |
 | Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance`, `track_width`, or `hole_size`), with its source kind and scope as attributes. A width that differs by layer is left out of the neutral rule. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. A clearance or width rule for exactly one net or net class also becomes a neutral rule, with that selector, when the [priorities can be kept](../altium-design-rules.md#rules-for-one-net-or-net-class). When no clearance rule becomes a neutral rule and every one that is on states a least clearance, the rule `clearance-least` holds the smallest of them for every object, with a `target.intent_flattened` note ([how](../altium-design-rules.md#what-we-read)). Only the [Altium reader](../altium-design-rules.md) supplies rules |
 | Net classes | Net classes with their names, and the class of each net. A net that has a class but no copper is added. A class gets a clearance and a track width only from a design rule for it that became a neutral rule; when a design rule that is on names it in its scope and did not, one `Degraded` `rule.opaque_retained` note at `/boards/board/netclasses` counts and names such classes. Only the [Altium reader](../altium-design-rules.md#net-classes) supplies classes |
 | Differential pairs | Each pair with its name and its two nets, also those without copper. Pairs are never worked out from net names. Only the [Altium reader](../altium-design-rules.md#differential-pairs) supplies pairs; the KiCad writer notes those that KiCad will not find by their names |
@@ -91,8 +92,23 @@ and a note says so.
 
 A neutral file and Circuit JSON get no such files: the body has a note at its part.
 
-These are not carried: a linked model file the board does not hold, the part's height, a model's
-opacity, and bodies that belong to no part.
+These are not carried: a linked model file the board does not hold, the part's height, and a
+model's opacity.
+
+### Bodies of no part
+
+A board may have 3D bodies that belong to no part, such as a case. A conversion to KiCad puts
+them on a stand-in component that has the attribute `holds` with the value `bodies_of_no_part`
+(see [the model](model.md#components-pads-and-drilling)). The stand-in is on top, at the board's
+origin, and not turned, so a model's offset is the body's place on the board, and its height and
+turn are those of the source. One stand-in holds at most 64 models, so a board with more has more
+stand-ins. A body below the board stays on the top stand-in, with its negative height. A note at
+`/free_models` counts the bodies. A body that is left out has a note of its own, at
+`/free_models/<index>`.
+
+A body that the source shows fully see-through (opacity zero) is written too, but hidden. For a
+part's body without a model file, and for one with an opacity between zero and one, the rules
+above do not change. A conversion to another target leaves the bodies of no part out, with a note.
 
 ## Tolerance
 
