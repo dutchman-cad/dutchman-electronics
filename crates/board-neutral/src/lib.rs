@@ -641,6 +641,9 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                 }
                 let constraint = match constraint {
                     b::RuleConstraint::Clearance { min } => n::Constraint::Clearance { min },
+                    b::RuleConstraint::EdgeClearance { min } => {
+                        n::Constraint::EdgeClearance { min }
+                    }
                     b::RuleConstraint::TrackWidth {
                         min,
                         preferred,

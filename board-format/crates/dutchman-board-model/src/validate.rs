@@ -1451,7 +1451,9 @@ impl V<'_> {
                 }
             };
             match &r.constraint {
-                Constraint::Clearance { min } => self.nonneg(&j(&cp, "min"), *min),
+                Constraint::Clearance { min } | Constraint::EdgeClearance { min } => {
+                    self.nonneg(&j(&cp, "min"), *min);
+                }
                 Constraint::TrackWidth {
                     min,
                     preferred,

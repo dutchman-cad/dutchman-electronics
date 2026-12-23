@@ -583,11 +583,39 @@ the same small scale as R0603 and TH2, already documented above; we retain them.
 f12 saves all sixteen rule keys from its expected.json in board designrules
 and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
 annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
-0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
+0.2mm, and copper-to-Dimension 0.5mm. The clearances and that distance are
+[carried as rules](#design-rules-and-net-classes). We measure the existing mask clamp and
 via-ring behavior. Other rules now receive a Note naming each unrepresented
 parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
 sidecar reader or guessed pad-annulus behavior. The schematic remains
 a separate file. See [the measurement report](fusion.md) for numeric gaps.
+
+## Design rules and net classes
+
+What we carry from `designrules` and `classes`, and why we take each to mean what it does:
+
+| Saved | Carried as | Evidence |
+|---|---|---|
+| `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`, `mdPadVia`, `mdViaVia`, `mdSmdPad`, `mdSmdVia`, `mdSmdSmd` | Copper clearance between the two kinds of object in the name. When all nine are one value, one rule for the whole board | f12's README.txt lists all nine, at 0.2 mm, in a rule set it calls "clearances" |
+| `mdCopperDimension` | Distance from copper to the board's edge | f12's README.txt, 0.5 mm in the same list |
+| `class` with its `name` and `number`, and `class` on a `signal` | A net class and its nets. Class 0, which holds every other net, is left out | The file itself: the signal names the class by its number. Our boards have only class 0, so a small hand-made board tests the others |
+
+When the clearances differ or some are zero, each stays a rule for its two kinds of object, and
+the board-wide clearance of the converted board is the least of those above zero, with a note
+(as for [Altium](../altium-design-rules.md)). A zero is left in the note of rules that are not
+represented: no test board shows what Eagle does with it. A pair that asks for more than the
+least is not held by KiCad's design rule check. Pours carry their own clearance in each zone.
+
+Not carried, because no test board of ours confirms what they do:
+
+- `msWidth`, `msDrill`, `mdDrill`, `mdViaViaSameLayer`, and every other parameter in the note.
+  The KiCad project file gets the smallest track and hole measured on the board where they are
+  below KiCad's own minimums.
+- A class's `width`, `drill`, and `clearance` values. A note names the classes that save one that
+  is not zero.
+
+The pour guard (see [Pour zones](#pour-zones)) still assumes KiCad's 0.2 mm and 0.5 mm: a
+`.kicad_pcb` can be opened without its project file, and then KiCad uses those.
 
 ## Via rings
 
