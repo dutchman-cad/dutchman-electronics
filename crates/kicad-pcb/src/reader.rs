@@ -1166,7 +1166,16 @@ impl Reader {
                 VerticalAnchor::Center
             },
         };
-        let line_pitch = Some(KICAD_LINE_PITCH);
+        // KiCad spaces the lines of an outline font by this value, and those of its stroke
+        // font not.
+        let spacing = node
+            .child("effects")
+            .and_then(|e| e.child("font"))
+            .filter(|_| matches!(text_font, TextFont::TrueType { .. }))
+            .and_then(|f| f.child("line_spacing"))
+            .and_then(|s| s.num(0))
+            .filter(|s| *s > 0.0 && *s <= 100.0);
+        let line_pitch = Some(KICAD_LINE_PITCH * spacing.unwrap_or(1.0));
         // A footprint's text is drawn readable: KiCad's STEP export turns one whose angle lies in
         // (90, 270] a half turn about its anchor, justification unchanged. A board text is drawn
         // at its angle as stored, and so is a footprint text with `(unlocked yes)`

@@ -239,6 +239,14 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
             )
         })?;
     document.project.attributes = input.parameters.iter().cloned().collect();
+    if request.target != Target::Neutral {
+        #[cfg(feature = "altium")]
+        let altium = format == board_model::InputFormat::name(&altium_pcbdoc::Altium);
+        #[cfg(not(feature = "altium"))]
+        let altium = false;
+        let kicad = request.target == Target::Kicad;
+        crate::overlay::fit_texts(&outcome.board, altium, kicad, &mut document);
+    }
     let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
         format!(
             "cannot convert {} to {}: {}",

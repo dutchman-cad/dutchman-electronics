@@ -212,6 +212,10 @@ pub(super) struct Drawn {
     pub missing: usize,
     /// Characters past [`MAX_CHARS`], left out.
     pub cut: usize,
+    /// The lines as they are drawn, after a frame's word wrapping.
+    pub rows: Vec<String>,
+    /// How far a frame reaches past its stored width to hold its longest word, in mm.
+    pub extension: f64,
 }
 
 /// The pen strokes of `text`, or `None` when its height (zero, or over [`board_text::MAX_HEIGHT`]), pen
@@ -384,6 +388,14 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         pen,
         missing: 0,
         cut: text.content.chars().count().saturating_sub(MAX_CHARS),
+        rows: chars
+            .iter()
+            .filter(|&&c| c != '\r')
+            .collect::<String>()
+            .split('\n')
+            .map(str::to_string)
+            .collect(),
+        extension: frame_extension,
     };
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
@@ -568,7 +580,7 @@ fn baseline_rise(text: &Text, lines: usize, pitch: f64) -> f64 {
 }
 
 // The frame export places the stroke centerline one pen width above its bottom.
-fn frame_stroke_rise(text: &Text, pen: f64, lines: usize, pitch: f64) -> f64 {
+pub(super) fn frame_stroke_rise(text: &Text, pen: f64, lines: usize, pitch: f64) -> f64 {
     let below = lines.saturating_sub(1) as f64 * pitch;
     match text.anchor.vertical {
         VerticalAnchor::Baseline => 0.0,
@@ -589,7 +601,7 @@ const KICAD_BOX_HEIGHT: f64 = 1.17;
 const KICAD_PEN_RISE: f64 = 0.052;
 
 /// [`baseline_rise`] for KiCad's stroke font: its own box and the pen's rise.
-fn kicad_rise(text: &Text, thickness: f64, lines: usize, pitch: f64) -> f64 {
+pub(super) fn kicad_rise(text: &Text, thickness: f64, lines: usize, pitch: f64) -> f64 {
     let h = text.height;
     let below_first = lines.saturating_sub(1) as f64 * pitch;
     let first_baseline_below_top = (KICAD_CAP_GAP + 1.0) * h;

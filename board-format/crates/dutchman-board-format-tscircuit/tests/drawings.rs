@@ -225,3 +225,13 @@ fn texts_on_documentation_layers_are_note_texts() {
     assert!(noted(&notes, "/boards/b/texts/mech/rotation"));
     assert!(!noted(&notes, "/boards/b/texts/fab/rotation"));
 }
+
+#[test]
+fn a_wrap_width_note_says_what_is_shown() {
+    let (_, notes) = written(|board| {
+        board["texts"] = json!({"t":{"layer":"fab","text":"A B","position":{"x":0,"y":0},"size":1,"anchor":"center","wrap_width":1}});
+    });
+    assert!(notes
+        .iter()
+        .any(|n| n.message.contains("can reach past its frame")));
+}
