@@ -478,16 +478,19 @@ impl Writer<'_> {
             Some(priority @ 1..) => out.push_str(&format!(" (priority {priority})")),
             Some(_) => self.dropped(&format!("{path}/priority"), OUTSIDE),
         }
-        // A solid connection is a form of its own.
-        let solid = matches!(&zone.thermal, Some(t) if t.mode == ThermalMode::Solid);
-        let connect = if solid { " yes" } else { "" };
+        // A solid connection and no connection are forms of their own; no word means relief.
+        let connect = match zone.thermal.as_ref().map(|t| t.mode) {
+            Some(ThermalMode::Solid) => " yes",
+            Some(ThermalMode::None) => " no",
+            _ => "",
+        };
         match zone.clearance {
             Some(clearance) => {
                 out.push_str(&format!(" (connect_pads{connect} (clearance {clearance}))"));
             }
             None => {
-                if solid {
-                    out.push_str(" (connect_pads yes)");
+                if !connect.is_empty() {
+                    out.push_str(&format!(" (connect_pads{connect})"));
                 }
                 self.dropped(&format!("{path}/clearance"), UNKNOWN);
             }
@@ -502,18 +505,35 @@ impl Writer<'_> {
             out.push_str(" (mode hatch)");
         }
         self.thermal(&format!("{path}/thermal"), zone.thermal.as_ref(), &mut out);
+        self.islands(&format!("{path}/island_removal"), zone, &mut out);
         out.push_str(&hatch.unwrap_or_default());
         out.push(')');
-        // Our boards do not show what each island mode number means.
-        let known = zone.island_removal.is_some();
-        self.dropped(
-            &format!("{path}/island_removal"),
-            if known { OUTSIDE } else { UNKNOWN },
-        );
         if zone.tie.is_some() {
             self.dropped(&format!("{path}/tie"), OUTSIDE);
         }
         out
+    }
+
+    /// What a refill does with a piece of copper that reaches no pad or via of the zone's net.
+    /// Mode 0 removes each one, mode 1 keeps them, and mode 2 removes those smaller than the
+    /// area, in square millimeters. With no mode, KiCad removes each one.
+    fn islands(&mut self, path: &str, zone: &Zone, out: &mut String) {
+        let Some(islands) = &zone.island_removal else {
+            self.dropped(path, UNKNOWN);
+            return;
+        };
+        match (islands.enabled, islands.min_area) {
+            (false, area) => {
+                out.push_str(" (island_removal_mode 1)");
+                if area.is_some() {
+                    self.dropped(&format!("{path}/min_area"), OUTSIDE);
+                }
+            }
+            (true, None) => out.push_str(" (island_removal_mode 0)"),
+            (true, Some(area)) => out.push_str(&format!(
+                " (island_removal_mode 2) (island_area_min {area})"
+            )),
+        }
     }
 
     /// The hatch tokens of a hatched zone. No mode token means a solid fill.
@@ -561,8 +581,8 @@ impl Writer<'_> {
             self.dropped(path, UNKNOWN);
             return;
         };
-        if thermal.mode == ThermalMode::Solid {
-            // Written with the pad connection; a solid one has no gap or spokes.
+        if matches!(thermal.mode, ThermalMode::Solid | ThermalMode::None) {
+            // Written with the pad connection; only relief has a gap and spokes.
             for (key, present) in [
                 ("gap", thermal.gap.is_some()),
                 ("spoke_width", thermal.spoke_width.is_some()),
@@ -578,8 +598,7 @@ impl Writer<'_> {
         if thermal.mode != ThermalMode::Relief {
             self.dropped(
                 path,
-                "Only thermal relief and solid connections are written; KiCad may apply relief to \
-                 this zone",
+                "An inherited pad connection is not written; KiCad may apply relief to this zone",
             );
             return;
         }
@@ -774,7 +793,7 @@ fn has_saved_copper(zone: &Zone) -> bool {
 /// connection. With KiCad's own values for any of these, filling again can open connections.
 fn states_refill_settings(zone: &Zone) -> bool {
     let connection = zone.thermal.as_ref().is_some_and(|t| match t.mode {
-        ThermalMode::Solid => true,
+        ThermalMode::Solid | ThermalMode::None => true,
         ThermalMode::Relief => t.gap.is_some() && t.spoke_width.is_some(),
         _ => false,
     });

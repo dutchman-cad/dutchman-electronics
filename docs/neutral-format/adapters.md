@@ -376,8 +376,9 @@ time as copper regions, so the document holds the same copper as it did without 
 is `current`: it is the copper that the board file holds, and the copper that Altium shows and
 plots from that file.
 
-The zone gets a clearance and a thermal relief only when the board has exactly one rule of that
-kind, switched on, for every object. With more rules, one for some objects may hold for the pour.
+The zone gets a clearance and a thermal relief only from a rule of that kind that is switched on,
+is for every object, and comes before every other rule of its kind. A rule for some objects that
+comes first may hold for the pour.
 It gets no minimum width or island removal: our test boards do not show which values of a pour
 mean them. A target that fills the zone again uses its own values for all of these.
 

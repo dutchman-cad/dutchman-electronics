@@ -1186,6 +1186,22 @@ pub struct Pour {
     pub clearance: Option<f64>,
     /// How a rule of the board joins pads of the pour's net; `None` as for `clearance`.
     pub thermal: Option<PourThermal>,
+    /// The narrowest copper the fill keeps, in mm; `None` when the reader does not know it.
+    pub min_width: Option<f64>,
+    /// What filling does with copper that reaches nothing of the pour's net; `None` when the
+    /// reader does not know it.
+    pub islands: Option<PourIslands>,
+}
+
+/// What filling a pour does with a piece of copper that reaches nothing of the pour's net.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PourIslands {
+    /// Every such piece stays.
+    Keep,
+    /// Every such piece is removed.
+    Remove,
+    /// Such a piece is removed when its area is under this, in square millimeters.
+    RemoveSmaller(f64),
 }
 
 /// How the inside of a pour is filled. A reader lists only solid pours so far.

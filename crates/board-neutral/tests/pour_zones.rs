@@ -7,7 +7,9 @@
     clippy::panic,
     clippy::unreachable
 )]
-use board_model::{Board, Contour, CopperItem, InputFormat, Point, Pour, PourFill, Segment};
+use board_model::{
+    Board, Contour, CopperItem, InputFormat, Point, Pour, PourFill, PourIslands, Segment,
+};
 use dutchman_board_core::Budget;
 use dutchman_board_model::{self as n, Curve, Document, FillStyle, FillValidity, NetRef};
 use std::collections::BTreeSet;
@@ -174,6 +176,8 @@ fn inner() -> (Board, usize) {
         copper: vec![item],
         clearance: None,
         thermal: None,
+        min_width: None,
+        islands: None,
     }];
     (board, layer)
 }
@@ -288,6 +292,39 @@ fn kicad_gets_the_saved_fill_as_copper_and_circuit_json_the_same_pours() {
     assert_eq!(pours(&doc), pours(&plain));
 }
 
+/// A reader that knows a pour's minimum width and islands gets a KiCad zone. No reader knows
+/// them yet, so this states them on the pours of small-board, whose clearance and relief we read.
+#[test]
+fn a_minimum_width_and_the_islands_reach_the_zone() {
+    for (islands, enabled, min_area, tokens) in [
+        (PourIslands::Keep, false, None, "(island_removal_mode 1)"),
+        (PourIslands::Remove, true, None, "(island_removal_mode 0)"),
+        (
+            PourIslands::RemoveSmaller(2.5),
+            true,
+            Some(2.5),
+            "(island_removal_mode 2) (island_area_min 2.5)",
+        ),
+    ] {
+        let mut source = read("small-board.PcbDoc");
+        for pour in &mut source.pours {
+            pour.min_width = Some(0.2);
+            pour.islands = Some(islands);
+        }
+        let doc = convert(&source);
+        let zone = &doc.boards["board"].zones["pour-0"];
+        assert_eq!(zone.min_width, Some(0.2));
+        assert_eq!(
+            zone.island_removal,
+            Some(n::IslandRemoval { enabled, min_area })
+        );
+        let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+        let text = String::from_utf8(written.bytes).unwrap();
+        assert_eq!(text.matches("(min_thickness 0.2)").count(), 2);
+        assert_eq!(text.matches(tokens).count(), 2, "{tokens}");
+    }
+}
+
 /// four-layer with pours on its first inner layer: each has an outline, a net, and its saved copper
 /// as (contour, hole) pieces.
 type Saved = (Contour, &'static str, Vec<(Contour, Option<Contour>)>);
@@ -315,6 +352,8 @@ fn poured(pours: &[Saved]) -> Board {
             copper,
             clearance: None,
             thermal: None,
+            min_width: None,
+            islands: None,
         });
     }
     board

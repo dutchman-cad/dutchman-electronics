@@ -238,7 +238,8 @@ fn unsupported_zone_settings_are_named() {
     let (text, encoded) = write(&value);
     assert!(!text.contains("priority") && !text.contains("0.7"));
     assert!(text.contains("(connect_pads yes (clearance 0.5))"));
-    for key in ["name", "priority", "tie", "island_removal", "thermal/gap"] {
+    assert!(text.contains("(island_removal_mode 2) (island_area_min 0.5)"));
+    for key in ["name", "priority", "tie", "thermal/gap"] {
         assert!(dropped(&encoded, &format!("zones/plain/{key}")), "{key}");
     }
     let zone = &mut value["boards"]["b1"]["zones"]["plain"];
@@ -246,7 +247,9 @@ fn unsupported_zone_settings_are_named() {
     zone.as_object_mut().unwrap().remove("fill");
     zone["thermal"] = json!({"mode":"relief","gap":0.7,"spoke_count":4,"spoke_angle":45});
     let (text, encoded) = write(&value);
-    assert!(text.contains("(fill yes (thermal_gap 0.7))"));
+    assert!(
+        text.contains("(fill yes (thermal_gap 0.7) (island_removal_mode 2) (island_area_min 0.5))")
+    );
     for key in ["spoke_width", "spoke_count", "spoke_angle"] {
         assert!(dropped(&encoded, &format!("zones/plain/thermal/{key}")));
     }
@@ -1228,6 +1231,40 @@ fn a_filled_zone_with_an_unknown_setting_is_written_as_its_copper() {
         assert!(text.contains("(net \"GND\"))"), "{key}");
         assert!(flattened(&encoded, "zones/plain"), "{key}");
     }
+}
+
+/// The tokens that KiCad 10.0.9 loaded, filled by, and saved back: see the writer page.
+#[test]
+fn no_connection_and_island_removal_are_written() {
+    let mut value = only("zones");
+    let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+    zones.remove("with_hole");
+    // Without a connection there is no gap or spoke to state, so the zone stays a zone.
+    zones["plain"]["thermal"] = json!({"mode":"none"});
+    let (text, encoded) = write(&value);
+    assert!(text.contains("(connect_pads no (clearance 0.5)) (min_thickness 0.25) (fill yes)"));
+    assert!(!dropped(&encoded, "zones/plain/thermal"));
+    assert!(!flattened(&encoded, "zones/plain"));
+
+    for (islands, tokens) in [
+        (json!({"enabled":false}), "(island_removal_mode 1)"),
+        (json!({"enabled":true}), "(island_removal_mode 0)"),
+        (
+            json!({"enabled":true,"min_area":12.5}),
+            "(island_removal_mode 2) (island_area_min 12.5)",
+        ),
+    ] {
+        value["boards"]["b1"]["zones"]["plain"]["island_removal"] = islands;
+        let (text, encoded) = write(&value);
+        assert!(text.contains(&format!("(fill yes {tokens})")), "{tokens}");
+        assert!(!dropped(&encoded, "zones/plain/island_removal"));
+    }
+    // An area means nothing where every island stays.
+    value["boards"]["b1"]["zones"]["plain"]["island_removal"] =
+        json!({"enabled":false,"min_area":12.5});
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("island_area_min"));
+    assert!(dropped(&encoded, "zones/plain/island_removal/min_area"));
 }
 
 /// An unknown priority is a loss only where a zone overlaps another one on its layer.
