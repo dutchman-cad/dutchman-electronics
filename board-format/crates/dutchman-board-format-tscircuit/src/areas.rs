@@ -531,11 +531,15 @@ fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal>
     ))
 }
 
-/// Whether two different contours of one region cross, tested on fine chords. Only chords that
-/// lie close together are tested against each other.
+/// Millimeters: a hole this far past the outline is cut into it, not written as a ring of its own.
+const PAST_OUTLINE: f64 = 0.001;
+
+/// Whether two different contours of one region cross, or a hole leaves the outline or lies wholly
+/// on it, tested on fine chords. Only chords that lie close together are tested against each other.
 fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal> {
     let mut chords: Vec<(Point, Point)> = Vec::new();
     let mut boxes: Vec<(usize, Bounds)> = Vec::new();
+    let mut contours: Vec<Vec<Point>> = vec![Vec::new(); region.holes.len() + 1];
     for (i, path) in std::iter::once(&region.outer)
         .chain(&region.holes)
         .enumerate()
@@ -550,6 +554,9 @@ fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal
             let points = used.sample(parts);
             for (a, b) in points.iter().zip(points.iter().skip(1)) {
                 chords.push((*a, *b));
+                if let Some(contour) = contours.get_mut(i) {
+                    contour.push(*a);
+                }
                 boxes.push((i, Bounds::around([*a, *b])));
             }
         }
@@ -559,7 +566,7 @@ fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal
         work,
         |i, j| matches!((chords.get(i), chords.get(j)), (Some((a, b)), Some((c, d))) if segments_cross(*a, *b, *c, *d)),
     )?;
-    Ok(found)
+    Ok(found || holes_leave_outline(&contours, PAST_OUTLINE, work)?)
 }
 
 pub(super) fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {

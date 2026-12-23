@@ -112,3 +112,59 @@ fn a_hole_that_cuts_the_copper_leaves_two_pours() {
         pours[1]["pcb_copper_pour_id"]
     );
 }
+
+#[test]
+fn a_hole_that_starts_outside_the_copper_is_cut_from_it() {
+    // 2 by 2 of the 4 by 2 hole lie on the plate.
+    let (pours, _) = pours(json!([hole(38.0, 22.0, 42.0, 24.0)]));
+    assert_eq!(pours.len(), 1);
+    assert_eq!(pours[0]["shape"], "polygon");
+    same(area(&pours[0]["points"]), 76.0);
+}
+
+#[test]
+fn a_hole_that_touches_the_copper_from_outside_takes_nothing() {
+    let diamond = contour(&[[40.0, 24.0], [41.0, 25.0], [42.0, 24.0], [41.0, 23.0]]);
+    let (pours, _) = pours(json!([diamond]));
+    assert_eq!(pours.len(), 1);
+    let points = match pours[0]["shape"].as_str() {
+        Some("polygon") => &pours[0]["points"],
+        _ => &pours[0]["brep_shape"]["outer_ring"]["vertices"],
+    };
+    same(area(points), 80.0);
+    assert!(pours[0]["brep_shape"]["inner_rings"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+}
+
+#[test]
+fn a_hole_that_is_the_outline_leaves_no_copper() {
+    let (pours, notes) = pours(json!([hole(30.0, 20.0, 40.0, 28.0)]));
+    assert!(pours.is_empty());
+    assert!(notes.iter().any(|c| c == "target.feature_dropped"));
+}
+
+#[test]
+fn a_curved_hole_over_the_edge_is_cut_from_the_copper() {
+    // A circle of radius 1 whose center is on the edge: half of it lies on the plate.
+    let circle = json!([{"curve":{"type":"arc","center":{"x":40.0,"y":24.0},"radius":1.0,"start_angle":0.0,"sweep":-360.0}}]);
+    let (pours, notes) = pours(json!([circle]));
+    assert_eq!(pours.len(), 1);
+    let found = area(&pours[0]["points"]);
+    let want = 80.0 - std::f64::consts::FRAC_PI_2;
+    assert!((found - want).abs() < 0.001, "{found}");
+    assert!(notes.iter().any(|c| c == "geometry.approximated"));
+}
+
+#[test]
+fn a_cut_out_over_the_board_edge_is_written_whole() {
+    // A cut-out removes what it covers, so the part past the edge takes nothing away.
+    let mut value: Value =
+        serde_json::from_str(include_str!("../../../examples/valid/copper-areas.json")).unwrap();
+    value["boards"]["b1"]["boundary"][0]["holes"] = json!([hole(48.0, 10.0, 52.0, 14.0)]);
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let encoded = encode(&doc, &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let cutout = elements.iter().find(|e| e["type"] == "pcb_cutout").unwrap();
+    same(area(&cutout["points"]), 16.0);
+}

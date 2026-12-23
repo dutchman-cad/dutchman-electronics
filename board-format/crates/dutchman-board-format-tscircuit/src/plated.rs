@@ -1,6 +1,8 @@
-//! Plated pads, from the vendored `pcb_plated_hole.ts`. An element has one shape for all layers. A
-//! pad that no element holds still keeps its hole: we write the copper that is right on the most
-//! layers, or only the wall of the hole, and a note at each layer that differs.
+//! Plated pads, from the vendored `pcb_plated_hole.ts`. An element has one shape for all layers.
+//! Where one of the pad's shapes lies inside all the others, it is written, and each layer with
+//! more copper gets a surface pad over it. A pad that this does not hold still keeps its hole: we
+//! write the copper that is right on the most layers, or only the wall of the hole, and a note at
+//! each layer that differs.
 use super::areas::{odd_quarter, Copper};
 use super::growth::Growth;
 use super::pieces::{self, NO_AREA};
@@ -35,7 +37,10 @@ pub(super) struct Written {
     /// The copper the element draws. It is the pad's own shape where that is written as it is.
     pub(super) shape: Shape,
     /// What to say at each layer whose copper differs.
-    pub(super) why: BTreeMap<String, &'static str>,
+    pub(super) why: BTreeMap<String, String>,
+    /// The layers whose copper is larger than the element's and holds all of it. Each is written
+    /// as a surface pad over the element.
+    pub(super) over: Vec<String>,
 }
 
 /// An element for the shape of some of the layers.
@@ -342,6 +347,86 @@ fn within(edge: &[Point], shape: &Shape, work: &mut WorkMeter) -> Result<bool, B
     Ok(ends.all(|(a, b)| inside(*a) && inside(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))))
 }
 
+/// How far past the edge of a shape a point may lie and still count as on it, in millimeters.
+const ON_EDGE: f64 = 0.001;
+
+/// Whether every point of `edge`, around the pad's middle, lies on or inside the shape. `None` for
+/// any shape but a circle, an oval, or a rectangle with one corner radius or none, which we can
+/// tell exactly.
+fn inside_box(edge: &[Point], shape: &Shape) -> Option<bool> {
+    let (width, height, radius) = match shape {
+        Shape::Circle { diameter } => (*diameter, *diameter, diameter / 2.0),
+        Shape::Rectangle { width, height } => (*width, *height, 0.0),
+        Shape::Oval { width, height } => (*width, *height, width.min(*height) / 2.0),
+        Shape::RoundedRectangle { .. } => rounded(shape)?,
+        _ => return None,
+    };
+    let (x, y) = (width / 2.0 - radius, height / 2.0 - radius);
+    Some(edge.iter().all(|p| {
+        // The distance from the box of the corner centers, less the radius.
+        let (dx, dy) = (p.x.abs() - x, p.y.abs() - y);
+        let past = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0);
+        past - radius <= ON_EDGE
+    }))
+}
+
+/// Whether every other shape of the pad holds all of this one's copper and can be a surface pad.
+fn lies_under(
+    held: &Held,
+    groups: &[(&Shape, Vec<&str>)],
+    stackable: &impl Fn(&str) -> bool,
+    work: &mut WorkMeter,
+) -> Result<bool, BudgetExceeded> {
+    for (shape, ids) in groups {
+        if *shape == held.source {
+            continue;
+        }
+        work.spend(held.edge.len() as u64)?;
+        if !ids.iter().all(|id| stackable(id)) || inside_box(&held.edge, shape) != Some(true) {
+            return Ok(false);
+        }
+    }
+    Ok(!held.edge.is_empty())
+}
+
+/// A length for a note, to a thousandth of a millimeter.
+fn length(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+/// A shape in plain words, with its size.
+fn described(shape: &Shape) -> String {
+    let sized = |what: &str, width: f64, height: f64| {
+        format!("{what} of {} by {} mm", length(width), length(height))
+    };
+    match shape {
+        Shape::Circle { diameter } => format!("a circle {} mm across", length(*diameter)),
+        Shape::Rectangle { width, height } => sized("a rectangle", *width, *height),
+        Shape::RoundedRectangle { width, height, .. } => {
+            sized("a rounded rectangle", *width, *height)
+        }
+        Shape::Oval { width, height } => sized("an oval", *width, *height),
+        _ => {
+            let mut low = Point::new(f64::INFINITY, f64::INFINITY);
+            let mut high = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for p in sampled(shape).iter().flatten() {
+                low = Point::new(low.x.min(p.x), low.y.min(p.y));
+                high = Point::new(high.x.max(p.x), high.y.max(p.y));
+            }
+            sized("a drawn outline", high.x - low.x, high.y - low.y)
+        }
+    }
+}
+
+/// The words of a note at a layer whose copper differs: why, and what differs.
+fn differs(why: &str, source: &Shape, written: &Shape) -> String {
+    format!(
+        "{why}. The source has {} on this layer, and the file has {}",
+        described(source),
+        described(written)
+    )
+}
+
 const SMALLER: &str = "Circuit JSON gives a plated pad one shape on all layers, so this layer has \
                        the copper of another one, which reaches no farther than its own";
 const LARGER: &str = "Circuit JSON gives a plated pad one shape on all layers, so this layer has \
@@ -355,13 +440,14 @@ const WALL: &str = "No plated pad of Circuit JSON holds this copper, so the hole
                     its wall only";
 
 /// Chooses the element of a plated pad from its copper on each layer. `clear` says whether an edge
-/// in board coordinates stays clear of other nets where the pad has this layer. `None` when no
-/// element has such a hole.
+/// in board coordinates stays clear of other nets where the pad has this layer, and `stackable`
+/// whether a layer can have a surface pad over the hole. `None` when no element has such a hole.
 pub(super) fn pad(
     stack: &[(&String, &Shape)],
     profile: &DrillProfile,
     spot: &Spot,
     mut clear: impl FnMut(&str, &[Point], &mut WorkMeter) -> Result<bool, BudgetExceeded>,
+    stackable: impl Fn(&str) -> bool,
     (path, notes): (&str, &mut Vec<Note>),
     (growth, work): (&mut Growth, &mut WorkMeter),
 ) -> Result<Option<Written>, Refusal> {
@@ -386,6 +472,28 @@ pub(super) fn pad(
         let right = b.exact.cmp(&a.exact).then(b.count.cmp(&a.count));
         right.then(area(a).total_cmp(&area(b)))
     });
+    if groups.len() > 1 {
+        let mut under = None;
+        for (i, h) in held.iter().enumerate() {
+            if h.exact && lies_under(h, &groups, &stackable, work)? {
+                under = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = under {
+            let h = held.remove(i);
+            let larger = groups.iter().filter(|(shape, _)| *shape != h.source);
+            let over = larger.flat_map(|(_, ids)| ids.iter().map(|id| id.to_string()));
+            let over = over.collect();
+            notes.extend(h.notes);
+            return Ok(Some(Written {
+                element: h.element,
+                shape: h.shape,
+                why: BTreeMap::new(),
+                over,
+            }));
+        }
+    }
     for h in held {
         let edge: Vec<Point> = h.edge.iter().map(|p| (spot.on_board)(p)).collect();
         let mut why = BTreeMap::new();
@@ -401,9 +509,10 @@ pub(super) fn pad(
             } else {
                 LARGER
             };
+            let message = differs(message, shape, &h.shape);
             for id in ids {
                 safe = safe && clear(id, &edge, work)?;
-                why.insert(id.to_string(), message);
+                why.insert(id.to_string(), message.clone());
             }
         }
         if safe {
@@ -412,14 +521,20 @@ pub(super) fn pad(
                 element: h.element,
                 shape: h.shape,
                 why,
+                over: Vec::new(),
             }));
         }
     }
-    let ids = stack.iter().map(|(id, _)| (id.to_string(), WALL));
-    Ok(wall(profile, spot).map(|(element, shape)| Written {
-        element,
-        shape,
-        why: ids.collect(),
+    Ok(wall(profile, spot).map(|(element, shape)| {
+        let ids = stack
+            .iter()
+            .map(|(id, own)| (id.to_string(), differs(WALL, own, &shape)));
+        Written {
+            element,
+            why: ids.collect(),
+            shape,
+            over: Vec::new(),
+        }
     }))
 }
 
@@ -450,7 +565,7 @@ pub(super) fn wall_layers(
 
 /// Gives the notes about single layers, from `before` on, their own words.
 pub(super) fn explain(
-    why: &BTreeMap<String, &'static str>,
+    why: &BTreeMap<String, String>,
     path: &str,
     notes: &mut [Note],
     before: usize,
@@ -461,7 +576,7 @@ pub(super) fn explain(
             rest.strip_prefix("/padstack/layers/")
         });
         if let Some(message) = layers.filter_map(|id| why.get(id)).next() {
-            note.message = (*message).into();
+            note.message.clone_from(message);
         }
     }
 }

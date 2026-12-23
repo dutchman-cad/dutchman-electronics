@@ -354,16 +354,27 @@ fn a_layer_without_a_ring_is_listed_where_copper_joins_the_hole() {
     let joined = json!(["top", "bottom", "inner1", "inner2", "inner3", "inner4"]);
     let clear = circle((0.0, 18.0), 0.5, true);
     let beside = circle((3.0, 18.0), 0.5, true);
-    for (what, net, hole, layers) in [
-        ("a direct joint", "g", None, &joined),
-        ("a hole elsewhere", "g", Some(&beside), &joined),
-        ("a clearance", "g", Some(&clear), &ringed),
-        ("another net", "s", None, &ringed),
+    // The ring ends 0.4 from the middle of the via; this clearance and this edge reach into it.
+    let into = circle((0.6, 18.0), 0.3, true);
+    for (what, net, top, hole, layers, past) in [
+        ("a direct joint", "g", 19.5, None, &joined, false),
+        ("a hole elsewhere", "g", 19.5, Some(&beside), &joined, false),
+        (
+            "a clearance into the ring",
+            "g",
+            19.5,
+            Some(&into),
+            &joined,
+            true,
+        ),
+        ("an edge across the ring", "g", 18.2, None, &joined, true),
+        ("a clearance", "g", 19.5, Some(&clear), &ringed, false),
+        ("another net", "s", 19.5, None, &ringed, false),
     ] {
         let (elements, notes) = written(|board| {
             board["copper_regions"]["plane"] = json!({
                 "net": {"state":"net","id":net}, "layer": "x",
-                "regions": [{"outer": rectangle(-5.0, 14.0, 5.0, 19.5, false),
+                "regions": [{"outer": rectangle(-5.0, 14.0, 5.0, top, false),
                     "holes": hole.into_iter().collect::<Vec<_>>()}]});
         });
         let via = element(&elements, "pcb_via_id", "/boards/b/vias/v").unwrap();
@@ -376,7 +387,7 @@ fn a_layer_without_a_ring_is_listed_where_copper_joins_the_hole() {
                 "target.intent_flattened",
                 "/boards/b/vias/v/padstack/layers"
             ),
-            layers == &joined,
+            past,
             "{what}"
         );
     }

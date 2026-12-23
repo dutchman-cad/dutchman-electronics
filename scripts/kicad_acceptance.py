@@ -27,14 +27,17 @@ import tempfile
 import threading
 
 COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'tracks', 'vias', 'pads', 'mask', 'paste',
-           'zones', 'texts', 'drawings', 'connections',
-           'notes')
+           'zones', 'refill', 'texts', 'drawings', 'connections', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
 # one step of its grid, in millimeters.
 AREA_TOLERANCE = 0.001
 GRID = 0.000001
+# The share of a saved fill that filling again in KiCad may add or take away.
+REFILL_SHARE = 0.001
+# The most edges of one layer and net whose union we work out, so that the check ends.
+MOST_FILL_EDGES = 200_000
 # One step of the netlist's coordinates, 0.0001 inch, in millimeters.
 NETLIST_STEP = 0.00254
 NO_NET = 'N/C'
@@ -2164,7 +2167,8 @@ def saved_dielectrics(board):
                 sheets.append({})
                 for field in layer[2:]:
                     if field == 'addsublayer':
-                        sheets.append({})
+                        # The layer states its type once, for all of its sheets.
+                        sheets.append({k: v for k, v in sheets[-1].items() if k == 'type'})
                     elif isinstance(field, list) and len(field) > 1:
                         sheets[-1][field[0]] = field[1]
     return sheets
@@ -2176,6 +2180,10 @@ def compare_materials(cell, path, label, stratum, sheet, losses):
     if material and sheet.get('material') != material:
         cell.differ(losses, path + '/material',
                     f'{label} is of {sheet.get("material")}, expected {material}')
+    kind = stratum.get('dielectric_type')
+    if kind and sheet.get('type') != kind:
+        cell.differ(losses, path + '/dielectric_type',
+                    f'{label} is a {sheet.get("type")}, expected {kind}')
     for field, token in (('dielectric_constant', 'epsilon_r'), ('loss_tangent', 'loss_tangent')):
         wanted = stratum.get(field)
         if wanted is None:
@@ -2184,6 +2192,33 @@ def compare_materials(cell, path, label, stratum, sheet, losses):
         if found is None or abs(float(found) - wanted) > 1e-6:
             cell.differ(losses, f'{path}/{field}',
                         f'{label} has {token} {found}, expected {wanted:g}')
+
+
+def saved_colors(board):
+    """The color word of each layer of a board file's stack that has one."""
+    colors = {}
+    for setup in children(board, 'setup'):
+        for stack in children(setup, 'stackup'):
+            for layer in children(stack, 'layer'):
+                for color in children(layer, 'color'):
+                    colors[str(layer[1])] = color[1]
+    return colors
+
+
+def compare_colors(cell, board_id, board, saved, losses):
+    """The color words of the solder mask and silkscreen, against what KiCad saved."""
+    found = saved_colors(saved)
+    appearance = board.get('appearance') or {}
+    for key, kind in (('solder_mask', 'Mask'), ('silkscreen', 'SilkS')):
+        for side, prefix in (('top', 'F'), ('bottom', 'B')):
+            word = ((appearance.get(key) or {}).get(side) or {}).get('source')
+            if not word:
+                continue
+            cell.compared += 1
+            name = f'{prefix}.{kind}'
+            if found.get(name) != word:
+                cell.differ(losses, f'/boards/{board_id}/appearance/{key}/{side}',
+                            f'{name} has the color {found.get(name)}, expected {word}')
 
 
 def compare_stackup(board_id, board, job, written, losses, saved=None):
@@ -2216,6 +2251,8 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
             name = 'F.Cu' if n == 0 else 'B.Cu' if n + 1 == len(copper) else f'In{n}.Cu'
         expected.append((i, path, kinds[kind], name, stratum.get('thickness')))
     cell.compared += len(expected)
+    if saved:
+        compare_colors(cell, board_id, board, saved, losses)
     if job['copper_layers'] != len(copper):
         cell.wrong.append(f'{job["copper_layers"]} copper layers, expected {len(copper)}')
     kinds_written = [layer['type'] for layer in job['layers']]
@@ -2358,6 +2395,83 @@ def compare_zones(board_id, board, nets, shapes, losses):
         items = cell.noted if name in split else cell.wrong
         items.append(f'a zone on {name or "no net"} is extra')
     compare_copper(cell, board_id, board, shapes, losses)
+    return cell
+
+
+def union_of(outlines):
+    """The area of the union of filled outlines, and the number of separate pieces of it. We cut
+    the plane into strips at every corner and add up what is covered along the middle of each."""
+    edges = []
+    for outline in outlines:
+        turn = 1 if outline.area >= 0 else -1
+        for a, b in outline.chords:
+            if a[1] != b[1]:
+                low, high = sorted((a, b), key=lambda point: point[1])
+                slope = (high[0] - low[0]) / (high[1] - low[1])
+                edges.append((low[1], high[1], low[0], slope, turn if b[1] > a[1] else -turn))
+    edges.sort()
+    levels = sorted({y for edge in edges for y in edge[:2]})
+    area, parent, active, before, taken = 0.0, [], [], [], 0
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for bottom, top in zip(levels, levels[1:]):
+        while taken < len(edges) and edges[taken][0] <= bottom:
+            active.append(edges[taken])
+            taken += 1
+        active = [edge for edge in active if edge[1] > bottom]
+        middle = (bottom + top) / 2
+        crossed = sorted((x + slope * (middle - low), low, x, slope, turn)
+                         for low, _, x, slope, turn in active)
+        # Each run of copper, as its left and right edge.
+        runs, winding = [], 0
+        for edge in crossed:
+            if winding == 0:
+                # Two shapes that share an edge are one run.
+                if runs and edge[0] - runs[-1][1][0] <= GRID:
+                    left = runs.pop()[0]
+                else:
+                    left = edge
+            winding += edge[4]
+            if winding == 0:
+                runs.append((left, edge))
+        here = []
+        for left, right in runs:
+            area += (right[0] - left[0]) * (top - bottom)
+            start, end, up_start, up_end = (e[2] + e[3] * (y - e[1])
+                                            for y in (bottom, top) for e in (left, right))
+            piece = len(parent)
+            parent.append(piece)
+            for other_start, other_end, other in before:
+                if min(end, other_end) - max(start, other_start) >= -GRID:
+                    parent[root(other)] = root(piece)
+            here.append((up_start, up_end, piece))
+        before = here
+    return area, len({root(i) for i in range(len(parent))})
+
+
+def compare_refill(written, refilled):
+    """The copper of each net on each layer as we saved it, and as KiCad fills it again."""
+    groups = [{}, {}]
+    for group, board in zip(groups, (written, refilled)):
+        for fill in zone_fills(board):
+            group.setdefault((fill['layer'], fill['net']), []).append(fill['outline'])
+    saved, filled = groups
+    cell = Cell(len(saved))
+    for (layer, net), outlines in sorted(saved.items()):
+        again = filled.get((layer, net), [])
+        label = f'{net or "no net"} on {layer}'
+        if sum(len(o.chords) for o in outlines + again) > MOST_FILL_EDGES:
+            cell.wrong.append(f'{label}: not measured, too many edges')
+            continue
+        (area, pieces), (new_area, new_pieces) = union_of(outlines), union_of(again)
+        if abs(new_area - area) > REFILL_SHARE * area + AREA_TOLERANCE or new_pieces != pieces:
+            cell.wrong.append(f'{label}: {new_area:.3f} mm2 in {new_pieces} piece(s), saved '
+                              f'{area:.3f} mm2 in {pieces}')
     return cell
 
 
@@ -2793,6 +2907,9 @@ def check_board(kicad, name, source, work):
         shapes = filled_copper(kept) + zone_fills(written)
         return compare_zones(board_id, board, zone_nets(kept), shapes, losses)
 
+    def refill():
+        return compare_refill(written, kept)
+
     def texts():
         return compare_texts(neutral_texts(board_id, board),
                              file_texts(kept, own_items(board, 'texts')), losses)
@@ -2807,8 +2924,9 @@ def check_board(kicad, name, source, work):
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
-                            ('mask', mask), ('paste', paste), ('zones', zones), ('texts', texts),
-                            ('drawings', drawings), ('connections', connections)):
+                            ('mask', mask), ('paste', paste), ('zones', zones),
+                            ('refill', refill), ('texts', texts), ('drawings', drawings),
+                            ('connections', connections)):
         try:
             cell = compare()
         except KiCadError as error:

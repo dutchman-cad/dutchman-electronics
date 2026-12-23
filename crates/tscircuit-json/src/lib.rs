@@ -1278,6 +1278,7 @@ impl Reader {
                         thickness: None,
                     };
                     Appearance {
+                        color_words: Default::default(),
                         top_solder_mask: Some(mask),
                         bottom_solder_mask: Some(mask),
                         top_silkscreen: Some(silk),

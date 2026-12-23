@@ -7,7 +7,7 @@
 
 use dutchman_board_core::{BudgetExceeded, WorkMeter};
 
-use crate::geometry::{crosses_ray, Point};
+use crate::geometry::{crosses_ray, segments_cross, Point};
 
 /// The most boxes in one leaf of the tree.
 const LEAF: usize = 8;
@@ -159,6 +159,56 @@ impl BoxIndex {
     }
 }
 
+/// Millimeters: contours this close to each other touch.
+const TOUCH: f64 = 1e-6;
+
+/// Whether a hole of `contours[1..]` reaches farther than `tolerance` past the outline
+/// `contours[0]`, or lies wholly on it, so that the two cannot be drawn one by one. Each hole is
+/// looked at in its corners and the middles of its edges; two edges that cross between those are
+/// for a test of crossings, such as [`contours_meet`].
+pub fn holes_leave_outline(
+    contours: &[Vec<Point>],
+    tolerance: f64,
+    meter: &mut WorkMeter,
+) -> Result<bool, BudgetExceeded> {
+    let Some((outline, holes)) = contours.split_first().filter(|(_, h)| !h.is_empty()) else {
+        return Ok(false);
+    };
+    meter.spend(outline.len() as u64)?;
+    let around = Inside::new(outline);
+    for hole in holes {
+        let mut off_outline = false;
+        for (a, b) in hole.iter().zip(hole.iter().cycle().skip(1)) {
+            let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            for p in [*a, middle] {
+                if around.meets(p, p, tolerance, meter)? {
+                    continue;
+                }
+                if !around.holds(p, meter)? {
+                    return Ok(true);
+                }
+                off_outline = true;
+            }
+        }
+        if !off_outline && !hole.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// How far `p` is from the segment `a` to `b`.
+fn away(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let square = dx * dx + dy * dy;
+    let t = if square > 0.0 {
+        (((p.x - a.x) * dx + (p.y - a.y) * dy) / square).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Point::new(a.x + t * dx, a.y + t * dy).distance(p)
+}
+
 /// A closed polygon that is asked about many points.
 pub(crate) struct Inside<'a> {
     points: &'a [Point],
@@ -195,6 +245,56 @@ impl<'a> Inside<'a> {
             Ok(())
         })?;
         Ok(inside)
+    }
+
+    /// Whether the segment `a` to `b` crosses an edge or comes within `tolerance` of one.
+    fn meets(
+        &self,
+        a: Point,
+        b: Point,
+        tolerance: f64,
+        meter: &mut WorkMeter,
+    ) -> Result<bool, BudgetExceeded> {
+        let mut place = Bounds::around([a, b]).grown(tolerance);
+        let mut met = false;
+        self.edges.visit(&mut place, meter, &mut |i, place, _| {
+            let next = self.points.get(i + 1).or_else(|| self.points.first());
+            if let (Some(c), Some(d)) = (self.points.get(i), next) {
+                if segments_cross(a, b, *c, *d)
+                    || away(a, *c, *d) <= tolerance
+                    || away(b, *c, *d) <= tolerance
+                    || away(*c, a, b) <= tolerance
+                    || away(*d, a, b) <= tolerance
+                {
+                    met = true;
+                    // One is enough, so no more boxes are wanted.
+                    *place = Bounds::EMPTY;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(met)
+    }
+
+    /// Whether some of the closed contour `hole` lies inside the polygon or on it. The answer
+    /// does not depend on the point the contour starts at.
+    pub(crate) fn reached_by(
+        &self,
+        hole: &[Point],
+        meter: &mut WorkMeter,
+    ) -> Result<bool, BudgetExceeded> {
+        // A contour that meets no edge lies wholly on one side, so one point tells which.
+        if let Some(first) = hole.first() {
+            if self.holds(*first, meter)? {
+                return Ok(true);
+            }
+        }
+        for (a, b) in hole.iter().zip(hole.iter().cycle().skip(1)) {
+            if self.meets(*a, *b, TOUCH, meter)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

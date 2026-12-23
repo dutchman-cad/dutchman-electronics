@@ -429,7 +429,7 @@ fn cross(o: Point, a: Point, b: Point) -> f64 {
 }
 
 /// Whether two segments properly cross (touching at shared endpoints does not count).
-fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
+pub(crate) fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
     let d1 = cross(a, b, c);
     let d2 = cross(a, b, d);
     let d3 = cross(c, d, a);

@@ -1,0 +1,19 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-stack-words: color words in the stack-up
+
+KiCad version: 10.0.9 (file version 20260206). We added the words below to
+k10-four-layer-stackup by hand, opened the board in KiCad 10.0.9, and saved it
+(kicad-cli pcb upgrade --force). The file is the saved copy. KiCad saved each word below
+unchanged.
+
+  Layer    color          material
+  F.SilkS  "White"        "MatS"
+  F.Mask   "#33CC99CC"    none
+  B.Mask   "Matte Black"  none
+  B.SilkS  "#FF8800"      none
+
+The dielectrics, top first, are a prepreg, a core, and a prepreg.
+
+KiCad wrote the color after the type and before the thickness. When we removed the type of each
+mask and saved the board again, KiCad kept the colors and gave each mask the type "soldermask".

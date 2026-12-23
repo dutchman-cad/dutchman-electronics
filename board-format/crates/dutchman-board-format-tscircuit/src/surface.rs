@@ -173,3 +173,19 @@ pub(super) fn split(
         );
     }
 }
+
+/// Says that a plated pad became a plated hole with `count` surface pads over it.
+pub(super) fn stacked(count: usize, path: &str, notes: &mut Vec<Note>) {
+    if count == 0 {
+        return;
+    }
+    let plural = if count == 1 { "" } else { "s" };
+    let message = format!(
+        "The pad has more copper on {count} layer{plural} than on the others, so it becomes a \
+         plated hole with {count} surface pad{plural} over it that share its port and number"
+    );
+    notes.push(
+        Note::new("target.intent_flattened", Stage::Encode, message)
+            .with_path(format!("{path}/padstack/layers")),
+    );
+}

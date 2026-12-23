@@ -147,7 +147,8 @@ fn the_example_uses_the_forms_of_our_boards() {
     }
     for zone in ["plain", "with_hole"] {
         assert!(!dropped(&encoded, &format!("zones/{zone}")));
-        assert!(dropped(&encoded, &format!("zones/{zone}/priority")));
+        // The two are on different layers, so their priorities have no meaning.
+        assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
         assert!(dropped(&encoded, &format!("zones/{zone}/island_removal")));
     }
     assert!(flattened(&encoded, "zones/with_hole/boundary/0/holes"));
@@ -214,7 +215,6 @@ fn unknown_zone_values_are_left_out_with_notes() {
         "min_width",
         "thermal",
         "fill_style",
-        "priority",
         "island_removal",
     ] {
         assert!(dropped(&encoded, &format!("zones/plain/{key}")), "{key}");
@@ -237,11 +237,14 @@ fn unsupported_zone_settings_are_named() {
     zone["thermal"] = json!({"mode":"solid","gap":0.7});
     let (text, encoded) = write(&value);
     assert!(!text.contains("priority") && !text.contains("0.7"));
-    for key in ["name", "priority", "tie", "island_removal", "thermal"] {
+    assert!(text.contains("(connect_pads yes (clearance 0.5))"));
+    for key in ["name", "priority", "tie", "island_removal", "thermal/gap"] {
         assert!(dropped(&encoded, &format!("zones/plain/{key}")), "{key}");
     }
-    value["boards"]["b1"]["zones"]["plain"]["thermal"] =
-        json!({"mode":"relief","gap":0.7,"spoke_count":4,"spoke_angle":45});
+    let zone = &mut value["boards"]["b1"]["zones"]["plain"];
+    // Without a saved fill, an unknown spoke width leaves the zone a zone.
+    zone.as_object_mut().unwrap().remove("fill");
+    zone["thermal"] = json!({"mode":"relief","gap":0.7,"spoke_count":4,"spoke_angle":45});
     let (text, encoded) = write(&value);
     assert!(text.contains("(fill yes (thermal_gap 0.7))"));
     for key in ["spoke_width", "spoke_count", "spoke_angle"] {
@@ -1210,6 +1213,65 @@ fn the_current_fill_of_a_zone_left_out_stays_as_copper() {
     assert_areas(&text, "gr_poly", &[800.0]);
 }
 
+/// A refill with KiCad's own values would open connections, so a zone with a saved fill and an
+/// unknown setting is written as that copper.
+#[test]
+fn a_filled_zone_with_an_unknown_setting_is_written_as_its_copper() {
+    for key in ["clearance", "min_width", "thermal"] {
+        let mut value = only("zones");
+        let zones = value["boards"]["b1"]["zones"].as_object_mut().unwrap();
+        zones.remove("with_hole");
+        zones["plain"].as_object_mut().unwrap().remove(key);
+        let (text, encoded) = write(&value);
+        assert!(!text.contains("(zone "), "{key}");
+        assert_areas(&text, "gr_poly", &[800.0]);
+        assert!(text.contains("(net \"GND\"))"), "{key}");
+        assert!(flattened(&encoded, "zones/plain"), "{key}");
+    }
+}
+
+/// An unknown priority is a loss only where a zone overlaps another one on its layer.
+#[test]
+fn zones_with_no_priority_are_noted_only_where_they_overlap() {
+    let mut value = only("zones");
+    let zones = &mut value["boards"]["b1"]["zones"];
+    // Both on the bottom: (5, 5) to (45, 25) and (5, 5) to (25, 25).
+    let layers = zones["plain"]["layers"].clone();
+    zones["with_hole"]["layers"] = layers;
+    // Its saved fill names the other layer.
+    zones["with_hole"].as_object_mut().unwrap().remove("fill");
+    let (text, encoded) = write(&value);
+    assert!(!text.contains("(priority "));
+    let note = encoded
+        .notes
+        .iter()
+        .find(|n| n.message.contains("overlap other zones"))
+        .unwrap();
+    assert_eq!(note.count, 2);
+    assert!(note.message.contains("2 zone(s) on B.Cu"));
+    for zone in ["plain", "with_hole"] {
+        assert!(dropped(&encoded, &format!("zones/{zone}/priority")));
+    }
+    // One stated priority leaves only the other unknown.
+    value["boards"]["b1"]["zones"]["with_hole"]["priority"] = json!(1);
+    let (_, encoded) = write(&value);
+    assert!(dropped(&encoded, "zones/plain/priority"));
+    assert!(!dropped(&encoded, "zones/with_hole/priority"));
+
+    // Side by side along the edge x = 45, they share no area.
+    let zones = &mut value["boards"]["b1"]["zones"];
+    let beside = contour(&[[45.0, 5.0], [50.0, 5.0], [50.0, 25.0], [45.0, 25.0]]);
+    zones["with_hole"]["boundary"] = json!([{ "outer": beside }]);
+    zones["with_hole"]
+        .as_object_mut()
+        .unwrap()
+        .remove("priority");
+    let (_, encoded) = write(&value);
+    for zone in ["plain", "with_hole"] {
+        assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
+    }
+}
+
 /// KiCad fills the higher priority first, and no token means 0.
 #[test]
 fn a_zone_priority_is_written() {
@@ -1221,5 +1283,120 @@ fn a_zone_priority_is_written() {
     assert!(text.contains("(hatch edge 0.5) (priority 2) "));
     for zone in ["plain", "with_hole"] {
         assert!(!dropped(&encoded, &format!("zones/{zone}/priority")));
+    }
+}
+
+/// The copper regions written for a plate of 10 by 8 with one hole.
+fn holed_plate(hole: Value) -> (String, Encoded) {
+    let mut value = only("copper_regions");
+    let plate = contour(&[[30.0, 20.0], [40.0, 20.0], [40.0, 28.0], [30.0, 28.0]]);
+    value["boards"]["b1"]["copper_regions"]["ell"]["regions"] =
+        json!([{"outer":plate,"holes":[hole]}]);
+    write(&value)
+}
+
+#[test]
+fn a_hole_that_starts_outside_the_copper_is_cut_from_it() {
+    // 2 by 2 of the 4 by 2 hole lie on the plate.
+    let (text, encoded) = holed_plate(hole(38.0, 22.0, 42.0, 24.0));
+    let rings = areas(&text, "gr_poly");
+    assert!(rings.iter().any(|a| (a - 76.0).abs() < 1e-6), "{rings:?}");
+    assert!(flattened(&encoded, "copper_regions/ell/regions/0"));
+}
+
+#[test]
+fn a_hole_that_touches_the_copper_from_outside_takes_nothing() {
+    let diamond = contour(&[[40.0, 24.0], [41.0, 25.0], [42.0, 24.0], [41.0, 23.0]]);
+    let (text, _) = holed_plate(diamond);
+    let rings = areas(&text, "gr_poly");
+    assert!(rings.iter().any(|a| (a - 80.0).abs() < 1e-6), "{rings:?}");
+}
+
+#[test]
+fn a_hole_that_is_the_outline_leaves_no_copper() {
+    let (_, encoded) = holed_plate(hole(30.0, 20.0, 40.0, 28.0));
+    assert!(dropped(&encoded, "copper_regions/ell/regions/0"));
+}
+
+#[test]
+fn a_curved_hole_over_the_edge_is_cut_from_the_copper() {
+    // A circle of radius 1 whose center is on the edge: half of it, pi / 2, lies on the plate.
+    let circle = json!([{"curve":{"type":"arc","center":{"x":40.0,"y":24.0},"radius":1.0,"start_angle":0.0,"sweep":-360.0}}]);
+    let (_, encoded) = holed_plate(circle);
+    assert!(!dropped(&encoded, "copper_regions/ell/regions/0"));
+    assert!(flattened(&encoded, "copper_regions/ell/regions/0"));
+    assert!(noted(
+        &encoded,
+        "geometry.approximated",
+        "copper_regions/ell/regions/0"
+    ));
+}
+
+/// The board with this cut-out in its outline of 50 by 30: the ends of each line written on
+/// `Edge.Cuts`, and the result.
+fn cut_board(cutout: Value) -> (Vec<[f64; 4]>, Encoded) {
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"] = json!({});
+    value["boards"]["b1"]["boundary"][0]["holes"] = json!([cutout]);
+    let (text, encoded) = write(&value);
+    let number = |part: &str, token: &str| -> [f64; 2] {
+        let rest = part.split(token).nth(1).unwrap();
+        let mut numbers = rest.split(')').next().unwrap().split_whitespace();
+        [(); 2].map(|()| numbers.next().unwrap().parse().unwrap())
+    };
+    let lines = text
+        .lines()
+        .filter(|l| l.starts_with("(gr_line") && l.contains("Edge.Cuts"))
+        .map(|l| {
+            let (a, b) = (number(l, "(start "), number(l, "(end "));
+            [a[0], a[1], b[0], b[1]]
+        })
+        .collect();
+    (lines, encoded)
+}
+
+/// The length of the lines together.
+fn length(lines: &[[f64; 4]]) -> f64 {
+    lines.iter().map(|l| (l[2] - l[0]).hypot(l[3] - l[1])).sum()
+}
+
+#[test]
+fn a_cut_out_over_the_board_edge_is_cut_into_the_outline() {
+    // A notch of 2 by 4 in the right edge: the outline gets 2 + 2 longer, from 160 to 164.
+    let (lines, encoded) = cut_board(hole(48.0, 10.0, 52.0, 14.0));
+    assert!((length(&lines) - 164.0).abs() < 1e-3, "{lines:?}");
+    assert!(flattened(&encoded, "boundary/0/holes"));
+
+    // A cut-out inside the board stays a contour of its own: 160 and 12.
+    let (lines, encoded) = cut_board(hole(10.0, 10.0, 12.0, 14.0));
+    assert_eq!(lines.len(), 8);
+    assert!((length(&lines) - 172.0).abs() < 1e-3, "{lines:?}");
+    assert!(!flattened(&encoded, "boundary/0/holes"));
+}
+
+#[test]
+fn a_joined_outline_has_no_segment_shorter_than_a_micrometer() {
+    // A cut-out of 1 by 2 that reaches 0.0003 mm out of another one of 2 by 4.
+    let mut value = only("copper_regions");
+    value["boards"]["b1"]["copper_regions"] = json!({});
+    value["boards"]["b1"]["boundary"][0]["holes"] = json!([
+        hole(10.0, 10.0, 12.0, 14.0),
+        hole(11.9997, 11.0, 14.0, 13.0)
+    ]);
+    let (text, encoded) = write(&value);
+    assert!(flattened(&encoded, "boundary/0/holes"));
+    let lines = text
+        .lines()
+        .filter(|l| l.starts_with("(gr_line") && l.contains("Edge.Cuts"));
+    for line in lines {
+        let numbers: Vec<f64> = line
+            .split("(stroke")
+            .next()
+            .unwrap()
+            .split([' ', '(', ')'])
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        let long = (numbers[2] - numbers[0]).hypot(numbers[3] - numbers[1]);
+        assert!(long >= 0.001, "{line}");
     }
 }

@@ -1230,10 +1230,11 @@ fn build(
     design_rules(board, &mut out, &mut doc);
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
+    let look_kept = stackup::colors(board, &mut out);
     for (field, present) in [
         ("stack", board.stack.is_some()),
         ("free_models", !board.free_models.is_empty()),
-        ("appearance", board.appearance != b::Appearance::default()),
+        ("appearance", !look_kept),
     ] {
         if present {
             dropped(

@@ -4312,6 +4312,13 @@
             "null"
           ]
         },
+        "dielectric_type": {
+          "description": "Whether a dielectric sheet is a core or a prepreg, in the source's own word.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "finish": {
           "type": [
             "string",
