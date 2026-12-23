@@ -83,7 +83,7 @@ fn rules(rooms: &[Room], edge: f64, hole: f64) -> String {
         |layer: &str, what: &str, condition: &str, constraint: &str, kept: f64, used: f64| {
             let kept = (kept * STEPS).floor() / STEPS;
             // A layer name of ours holds no quotation mark; one that does would break the rule.
-            if kept > used + WORTH && !layer.contains(|c| matches!(c, '"' | '\\')) {
+            if kept > used + WORTH && !layer.contains(['"', '\\']) {
                 out.push_str(&format!(
                     "(rule \"zones keep from {what} on {layer}\"\n (layer \"{layer}\")\n \
                  (condition \"{condition}\")\n (constraint {constraint} (min {kept}mm)))\n"

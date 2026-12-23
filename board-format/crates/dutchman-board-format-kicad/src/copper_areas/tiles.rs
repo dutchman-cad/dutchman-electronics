@@ -290,8 +290,6 @@ fn same_area(ring: &[Point], parts: &[Vec<Point>]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::*;
     use dutchman_board_core::Budget;
 
@@ -312,14 +310,16 @@ mod tests {
 
     fn check(ring: &[Corner]) -> Vec<Vec<Corner>> {
         let mut meter = WorkMeter::new(&Budget::default());
-        let tiles = split(ring, &mut meter).unwrap().unwrap();
-        let sum: f64 = tiles.pieces.iter().map(Vec::as_slice).map(area).sum();
+        let found = split(ring, &mut meter);
+        assert!(matches!(found, Ok(Some(_))));
+        let pieces = found.ok().flatten().map_or_else(Vec::new, |t| t.pieces);
+        let sum: f64 = pieces.iter().map(Vec::as_slice).map(area).sum();
         assert!((sum - area(ring)).abs() < 1e-6, "{sum} {}", area(ring));
-        for piece in &tiles.pieces {
+        for piece in &pieces {
             assert!(piece.len() <= MOST_POINTS, "{}", piece.len());
             assert!(area(piece) * area(ring) > 0.0);
         }
-        tiles.pieces
+        pieces
     }
 
     /// A rectangle with many corners on its lower edge, and square holes in a row, each joined to
@@ -347,7 +347,7 @@ mod tests {
     fn a_small_ring_stays_whole() {
         let mut meter = WorkMeter::new(&Budget::default());
         let ring = corners(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]);
-        assert!(split(&ring, &mut meter).unwrap().is_none());
+        assert!(matches!(split(&ring, &mut meter), Ok(None)));
     }
 
     #[test]
@@ -392,7 +392,7 @@ mod tests {
             })
             .collect();
         let mut meter = WorkMeter::new(&Budget::default());
-        assert!(split(&corners(&points), &mut meter).unwrap().is_none());
+        assert!(matches!(split(&corners(&points), &mut meter), Ok(None)));
     }
 
     #[test]
