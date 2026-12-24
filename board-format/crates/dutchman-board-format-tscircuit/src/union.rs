@@ -105,7 +105,10 @@ fn covered(
     steps: &[Step],
     work: &mut WorkMeter,
 ) -> Result<bool, BudgetExceeded> {
-    let mut inside = vec![false; steps.iter().map(|s| s.contours.len()).sum()];
+    let contours: usize = steps.iter().map(|s| s.contours.len()).sum();
+    // Every call goes through all contours, however few edges are near the point.
+    work.spend((contours / 16) as u64)?;
+    let mut inside = vec![false; contours];
     // The edges that a ray to the right of the point may cross.
     let mut ray = Bounds {
         left: p.x,
@@ -297,6 +300,26 @@ mod tests {
         for (a, b) in found.iter().zip(expected) {
             assert!((a - b).abs() < 1e-4, "{found:?} != {expected:?}");
         }
+    }
+
+    #[test]
+    fn a_point_costs_the_contours_that_are_looked_through() -> Result<(), BudgetExceeded> {
+        // No edge is near the point, and still each contour is asked for its side.
+        let steps = [Step {
+            adds: true,
+            contours: vec![Vec::new(); 1600],
+        }];
+        let mut work = WorkMeter::new(&Budget::default());
+        let index = BoxIndex::new(Vec::new());
+        assert!(!covered(
+            Point::new(0.0, 0.0),
+            &[],
+            &index,
+            &steps,
+            &mut work
+        )?);
+        assert_eq!(work.used(), 101);
+        Ok(())
     }
 
     #[test]

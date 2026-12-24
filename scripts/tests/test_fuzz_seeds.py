@@ -1,5 +1,7 @@
 """Check that fuzz seeds preserve whole fixtures and honor the byte cap."""
+import base64
 import gzip
+import hashlib
 import importlib.util
 import io
 import json
@@ -72,9 +74,10 @@ class FuzzSeeds(unittest.TestCase):
         SEEDS.seed_neutral(ROOT, lambda *seed: seeded.update({seed[:2]: seed[2]}), 200000)
         examples = ROOT / "board-format/examples"
         cases = json.loads((examples / "invalid-cases.json").read_text(encoding="utf-8"))
+        features = json.loads((examples / "feature-cases.json").read_text(encoding="utf-8"))
         valid = sorted((examples / "valid").glob("*.json"))
         documents = {key: data for (target, key), data in seeded.items() if target == "neutral_document"}
-        self.assertEqual(len(documents), len(cases) + len(valid))
+        self.assertEqual(len(documents), len(cases) + len(features) + len(valid))
         for path in valid:
             self.assertEqual(documents[path.name], path.read_bytes())
         empty_id = json.loads(documents["invalid-project-id-empty.json"])
@@ -87,6 +90,82 @@ class FuzzSeeds(unittest.TestCase):
         ):
             path = ROOT / "crates" / name
             self.assertEqual(seeded["neutral_convert", path.name], selector + path.read_bytes())
+
+    def test_neutral_seeds_reach_each_feature(self):
+        seeded = {}
+        SEEDS.seed_neutral(ROOT, lambda *seed: seeded.update({seed[:2]: seed[2]}), 200000)
+
+        def seed(name):
+            document = json.loads(seeded["neutral_document", f"feature-{name}.json"])
+            board, = document["boards"].values()
+            return document, board
+
+        _, board = seed("part-fields")
+        part = board["components"]["c1"]
+        for field in ("value", "properties", "exclude_from_bom", "board_only", "schematic"):
+            self.assertTrue(part[field], field)
+
+        _, board = seed("component-classes")
+        kinds = [g.get("attributes", {}).get("kind") for g in board["groups"].values()]
+        self.assertEqual(kinds.count("component_class"), 2)
+
+        # A record is used only while its lines are the ones that the document draws.
+        document, board = seed("dimensions")
+        records = document["extensions"]["board_neutral.dimensions"]["value"]["dimensions"]
+        self.assertEqual([r["kind"] for r in records], ["aligned", "center"])
+        for record in records:
+            for name, line in zip(record["graphics"], record["lines"], strict=True):
+                drawn, = board["graphics"][name]["geometry"]["path"]
+                ends = [drawn["curve"][end][axis] for end in ("start", "end") for axis in "xy"]
+                self.assertEqual(ends, line)
+
+        _, board = seed("layer-stack")
+        strata = board["stackup"]["strata"]
+        self.assertAlmostEqual(sum(s["thickness"] for s in strata), board["stackup"]["nominal_thickness"])
+        for field in ("finish", "dielectric_type", "loss_tangent", "locked", "attributes"):
+            self.assertTrue(any(field in s for s in strata), field)
+
+        _, board = seed("mask-and-paste-margins")
+        stacks = [p["padstack"] for f in board["footprints"].values() for p in f["pads"].values()]
+        stacks += [via["padstack"] for via in board["vias"].values()]
+        shared = {
+            board["layers"][layer]["kind"]
+            for stack in stacks
+            for layer, margin in stack.get("margins", {}).items()
+            if margin.get("inherited_from") == "board_rule"
+        }
+        self.assertEqual(shared, {"solder_mask", "paste"})
+
+        document, board = seed("models-of-no-part")
+        free = [c for c in board["components"].values() if c.get("attributes") == {"holds": "bodies_of_no_part"}]
+        self.assertEqual([len(c["models"]) for c in free], [2])
+        step = document["resources"]["res_step"]
+        data = base64.b64decode(step["data"]["base64"])
+        self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (step["byte_length"], step["sha256"]))
+
+        _, board = seed("zones-without-a-fill")
+        self.assertEqual([z for z in board["zones"].values() if "fill" in z], [])
+        self.assertEqual(len(board["zones"]), 2)
+
+        document, board = seed("pairs-and-class-rules")
+        self.assertEqual(len(board["differential_pairs"]), 3)
+        scopes = {(r["scope"][0]["type"], "priority" in r) for r in board["rules"].values()}
+        self.assertLessEqual({("net_class", True), ("net", True), ("net", False)}, scopes)
+        self.assertIn("kicad.design_rules", document["extensions"])
+
+        # The same features as boards, for the conversion.
+        boards = {key for target, key in seeded if target == "neutral_convert"}
+        for name in (
+            "component-classes",
+            "k10-dimension-arrows",
+            "k10-fab-stackup",
+            "k10-marks",
+            "k10-mask-faces",
+            "k10-model-placements",
+            "k10-zone-unfilled",
+            "k9-paste-ratio",
+        ):
+            self.assertIn(name + ".kicad_pcb", boards)
 
     def test_edits_of_invalid_cases(self):
         document = {"a/b": [1, 2], "c": {"d": 3}}

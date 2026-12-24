@@ -128,10 +128,10 @@ struct Run {
 
 impl Run {
     /// Writes the gathered route as a trace. The first trace of a drawing has its path as its ID.
-    fn close(&mut self, pen: &Pen, path: &str, sink: &mut Sink) {
+    fn close(&mut self, pen: &Pen, path: &str, sink: &mut Sink) -> Result<(), Refusal> {
         self.end = None;
         if self.route.is_empty() {
-            return;
+            return Ok(());
         }
         let id = match self.written {
             0 => path.to_string(),
@@ -145,6 +145,7 @@ impl Run {
             fields.insert("pcb_component_id".into(), Value::from(owner));
         }
         sink.out.push(trace);
+        sink.growth.elements(sink.out)
     }
 }
 
@@ -165,8 +166,9 @@ fn strokes(g: &Graphic, pen: &Pen, path: &str, sink: &mut Sink) -> Result<(), Re
     for (field, segments) in contours {
         for (i, segment) in segments.iter().enumerate() {
             let Some(points) = sink.piece(segment, path)? else {
-                run.close(pen, path, sink);
+                run.close(pen, path, sink)?;
                 loss(sink.notes, &format!("{path}/{field}/{i}"));
+                sink.growth.report(sink.notes)?;
                 continue;
             };
             let joined = points
@@ -174,7 +176,7 @@ fn strokes(g: &Graphic, pen: &Pen, path: &str, sink: &mut Sink) -> Result<(), Re
                 .zip(run.end)
                 .is_some_and(|(p, end)| p.distance(end) <= SAME_POINT);
             if !joined {
-                run.close(pen, path, sink);
+                run.close(pen, path, sink)?;
             }
             run.end = points.last().copied();
             for p in points.into_iter().skip(usize::from(joined)) {
@@ -183,7 +185,7 @@ fn strokes(g: &Graphic, pen: &Pen, path: &str, sink: &mut Sink) -> Result<(), Re
             }
             sink.growth.report(sink.notes)?;
         }
-        run.close(pen, path, sink);
+        run.close(pen, path, sink)?;
     }
     sink.growth.check(sink.out, sink.notes)
 }

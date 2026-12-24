@@ -205,6 +205,7 @@ pub(crate) fn settle(
                 return Err(outline_refusal(doc, i, &found, stuck, &mut limits.work)?);
             }
             repaired.remove(&object);
+            limits.work.spend(search_work(doc, &object))?;
             leave_out(doc, &object, &found, stuck);
         }
     }
@@ -480,13 +481,22 @@ impl Repair<'_> {
         id: &str,
         path: &str,
     ) -> Result<Attempt<()>, BudgetExceeded> {
-        let Some(item) = graphics.get(id).cloned() else {
+        let Some(mut item) = graphics.get(id).cloned() else {
             return Ok(Err(None));
         };
-        let n::GraphicGeometry::Area { region } = &item.geometry else {
+        // Each part copies the rest of the drawing, so the whole area must not stay in it.
+        let empty = n::GraphicGeometry::Area {
+            region: n::Region {
+                outer: Vec::new(),
+                holes: Vec::new(),
+                fill_rule: None,
+            },
+        };
+        let n::GraphicGeometry::Area { region } = std::mem::replace(&mut item.geometry, empty)
+        else {
             return Ok(Err(None));
         };
-        let parts = match self.region(region, &format!("{path}/geometry/region"))? {
+        let parts = match self.region(&region, &format!("{path}/geometry/region"))? {
             Ok(parts) if !parts.is_empty() => parts,
             Ok(_) => return Ok(Err(None)),
             Err(stuck) => return Ok(Err(stuck)),
@@ -765,6 +775,33 @@ fn turned(contour: &[n::CurveUse]) -> n::Path {
     out
 }
 
+/// Objects that one work unit looks through when an object is left out.
+const LOOKED_PER_UNIT: usize = 16;
+
+/// The work to leave `object` out. What names a part or a rule is looked for in the whole
+/// document each time, so many bad ones on a large board would take the square of its size.
+fn search_work(doc: &n::Document, object: &Object) -> u64 {
+    let looked = match object {
+        Object::Part(_) => doc.boards.get("board").map_or(0, |board| {
+            [
+                board.graphics.len(),
+                board.texts.len(),
+                board.variants.len(),
+            ]
+            .into_iter()
+            .chain(board.groups.values().map(|group| group.members.len()))
+            .fold(0_usize, usize::saturating_add)
+        }),
+        Object::Rule(_) => doc
+            .extensions
+            .get(SOURCE_RULES)
+            .and_then(|e| e.value.get("rules")?.as_array())
+            .map_or(0, Vec::len),
+        _ => 0,
+    };
+    looked.div_ceil(LOOKED_PER_UNIT) as u64
+}
+
 /// Takes one object out of the document and says why.
 fn leave_out(doc: &mut n::Document, object: &Object, found: &[&Finding], stuck: Option<Stuck>) {
     if let Some(board) = doc.boards.get_mut("board") {
@@ -868,5 +905,49 @@ fn remove(board: &mut n::Board, object: &Object) {
                 (group.members).retain(|m| m.kind != n::ObjectKind::Component || m.id != *id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_out_a_rule_costs_a_look_at_every_record() {
+        let mut doc = n::Document::new("project");
+        let rule = Object::Rule("rule-0".into());
+        assert_eq!(search_work(&doc, &rule), 0);
+        let records = vec![serde_json::json!({}); 33];
+        doc.extensions.insert(
+            SOURCE_RULES.into(),
+            n::Extension {
+                version: "1".into(),
+                required: false,
+                value: serde_json::json!({ "rules": records }),
+            },
+        );
+        // 33 records at 16 for each unit.
+        assert_eq!(search_work(&doc, &rule), 3);
+        // Nothing else names a track, so nothing is looked for.
+        assert_eq!(search_work(&doc, &Object::Route("copper-0".into())), 0);
+    }
+
+    #[test]
+    fn leaving_out_a_part_costs_a_look_at_what_may_name_it() {
+        let mut board = n::Board::default();
+        for i in 0..20 {
+            let variant = n::Variant {
+                name: None,
+                attributes: BTreeMap::new(),
+                source_ref: None,
+                locked: None,
+                overrides: BTreeMap::new(),
+            };
+            board.variants.insert(format!("variant-{i}"), variant);
+        }
+        let mut doc = n::Document::new("project");
+        doc.boards.insert("board".into(), board);
+        let part = Object::Part("component-0".into());
+        assert_eq!(search_work(&doc, &part), 2);
     }
 }

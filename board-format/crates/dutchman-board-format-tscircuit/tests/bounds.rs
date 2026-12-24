@@ -410,3 +410,77 @@ fn every_polygon_comes_back_in_canonical_form() {
         assert_eq!(count(&own["points"]), pad);
     }
 }
+
+/// A board whose drawings belong to a part with this ID, one drawing of each kind.
+fn drawings(owner: &str, layer: &str) -> Value {
+    let mut value = board();
+    for (id, kind) in [("mech", "mechanical"), ("yard", "courtyard")] {
+        value["layers"][id] = json!({"kind":kind,"side":"top","name":layer});
+    }
+    value["footprints"] = json!({"f":{"pads":{"p":{"number":"1","position":{"x":0,"y":0},
+        "padstack":{"layers":{"top":{"state":"shape","shape":{"type":"circle","diameter":1}}}}}}}});
+    value["components"] = json!({});
+    value["components"][owner] = json!({"footprint":"f","designator":"U1","body_mode":"unknown",
+        "placement":{"position":{"x":10,"y":20},"side":"top"}});
+    // Twenty lines that do not touch, so that each one is an element of its own.
+    let lines: Vec<Value> = (0..20)
+        .map(|i| line([f64::from(i), 0.0], [f64::from(i) + 0.5, 0.0]))
+        .collect();
+    let path = |layer: &str, path: Value| {
+        json!({"layer":layer,"stroke":{"width":0.1},"owner":{"kind":"component","id":owner},
+            "geometry":{"type":"path","path":path}})
+    };
+    let triangle = [
+        line([1.0, 1.0], [9.0, 1.0]),
+        line([9.0, 1.0], [5.0, 4.0]),
+        line([5.0, 4.0], [1.0, 1.0]),
+    ];
+    value["graphics"] = json!({
+        "copper": path("top", json!(lines)),
+        "mechanical": path("mech", json!(lines)),
+        "yard": path("yard", json!([arc(5.0, 0.0, 90.0)])),
+        "silk": path("silk", json!(lines)),
+        "fill": {"layer":"silk","filled":true,"stroke":{"width":0.1},
+            "owner":{"kind":"component","id":owner},
+            "geometry":{"type":"area","region":{"outer":triangle}}},
+    });
+    value
+}
+
+#[test]
+fn drawings_need_their_exact_size() {
+    // What is added to a counted element counts once, and so does what is counted early.
+    let doc = document(drawings("c", "a layer"));
+    let plenty = encode(&doc, &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&plenty.bytes).unwrap();
+    let count = |kind: &str| elements.iter().filter(|e| e["type"] == kind).count();
+    assert_eq!(count("pcb_trace"), 20);
+    assert_eq!(count("pcb_note_line"), 20);
+    assert!(count("pcb_courtyard_outline") > 20);
+    assert!(count("pcb_silkscreen_rect") > 20);
+    let size = plenty.bytes.len() as u64;
+    let work = Budget::default().max_work_units;
+    let exact = encode(&doc, &limits(work, size), false).unwrap();
+    assert_eq!(exact.bytes, plenty.bytes);
+    assert_output_refused(&doc, &limits(work, size - 1));
+}
+
+#[test]
+fn long_names_count_on_every_element_of_a_drawing() {
+    for (kept, owner, layer) in [
+        ("copper", "c".repeat(9000), "l".into()),
+        ("mechanical", "c".repeat(9000), "l".into()),
+        ("mechanical", "c".into(), "l".repeat(9000)),
+        ("yard", "c".repeat(9000), "l".into()),
+        ("silk", "c".repeat(9000), "l".into()),
+        ("fill", "c".repeat(9000), "l".into()),
+    ] {
+        let mut value = drawings(&owner, &layer);
+        let drawing = value["graphics"][kept].take();
+        value["graphics"] = json!({kept:drawing});
+        let doc = document(value);
+        encode(&doc, &Budget::default(), false).unwrap();
+        let work = Budget::default().max_work_units;
+        assert_output_refused(&doc, &limits(work, 150_000));
+    }
+}

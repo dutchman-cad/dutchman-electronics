@@ -1,14 +1,18 @@
 //! A neutral board document through the decoder, the validator, its canonical form, and the KiCad
-//! and Circuit JSON writers. The canonical bytes must decode and give the same bytes again.
+//! and Circuit JSON writers, with the project file, the custom rules, and the model files. The
+//! canonical bytes must decode and give the same bytes again.
 #![no_main]
 
 use dutchman_board_core::{Budget, RefusalKind};
+use dutchman_board_format_kicad::{
+    combine_notes, encode_with_project_and_models, encode_zone_rules, keeps_shared_setting,
+};
 use dutchman_board_format_neutral::{decode, dump, encode};
 use dutchman_board_model::validate;
 use libfuzzer_sys::fuzz_target;
 
-/// Small enough that no input takes long. The writers multiply components by pads, and write up
-/// to one point per work unit, before they check their output, so these limits hold them too.
+/// Small enough that no input takes long: a shared footprint is written for every part that uses
+/// it, and a long name for every object that has it.
 fn small_budget() -> Budget {
     Budget {
         max_input_bytes: 32 * 1024,
@@ -54,5 +58,15 @@ fuzz_target!(|data: &[u8]| {
     for strict in [false, true] {
         let _ = dutchman_board_format_kicad::encode(&document, &budget, strict);
         let _ = dutchman_board_format_tscircuit::encode(&document, &budget, strict);
+        let _ = dutchman_board_format_tscircuit::encode_with_models(&document, &budget, strict);
+        // Net classes, rules, and differential pairs go beside the board.
+        let set = encode_with_project_and_models(&document, "a.kicad_pro", &budget, strict);
+        if let Ok((board, project, _)) = set {
+            let _ = encode_zone_rules(&document, &board, &project, &budget);
+            for note in &document.notes {
+                let _ = keeps_shared_setting(&document, note);
+            }
+            let _ = combine_notes(&document, board.notes, project.notes);
+        }
     }
 });

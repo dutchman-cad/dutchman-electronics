@@ -177,7 +177,9 @@ impl Marks {
                 }
             }
         }
-        let mut taken: BTreeSet<&str> = BTreeSet::new();
+        // Each form goes to the first group that names its object, so an object is looked up once,
+        // however many groups name it.
+        let mut taken: BTreeSet<&ObjectRef> = BTreeSet::new();
         for (id, group) in ordinary(board) {
             growth.report(notes)?;
             let field = format!("{path}/groups/{id}");
@@ -187,22 +189,16 @@ impl Marks {
             };
             let mut members = Vec::new();
             for member in &group.members {
-                let found: Vec<&str> = if member.kind == ObjectKind::Group {
-                    self.groups
-                        .get(&member.id)
-                        .filter(|_| written.contains(&member.id))
-                        .map(String::as_str)
-                        .into_iter()
-                        .collect()
-                } else {
-                    let ids = self.members.get(member).into_iter().flatten();
-                    ids.map(String::as_str).collect()
-                };
                 let before = members.len();
-                for found in &found {
-                    if taken.insert(found) {
-                        members.push(quoted(found));
-                    }
+                if !taken.insert(member) {
+                    // Another group holds it.
+                } else if member.kind == ObjectKind::Group {
+                    let found = self.groups.get(&member.id);
+                    let found = found.filter(|_| written.contains(&member.id));
+                    members.extend(found.map(|id| quoted(id)));
+                } else {
+                    let found = self.members.get(member).into_iter().flatten();
+                    members.extend(found.map(|id| quoted(id)));
                 }
                 if members.len() == before {
                     super::dropped(notes, &format!("{field}/members"));

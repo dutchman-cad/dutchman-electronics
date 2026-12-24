@@ -423,6 +423,8 @@ when a limit is passed, and with `convert.invalid` when the outline, the layers,
 not valid; that message gives the number of findings and names the first eight. `convert` uses the default
 budget, and its error text starts with the same `budget.` code. A plane whose contours have more
 than 20,000,000 pairs of edges near each other keeps its holes as they were read, as before.
+A drawn pad on all copper costs eight units for each line or arc on each copper layer, because
+every layer gets a copy of the shape.
 
 `crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
 takes them through both writers. It checks counts, work, and refusals, never time.

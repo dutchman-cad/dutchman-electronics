@@ -210,3 +210,150 @@ fn a_shared_pad_costs_the_holes_that_are_compared() {
     let refusal = encode(&doc, &limits(250_000, u64::MAX), false).unwrap_err();
     assert_eq!(refusal.code, "budget.max_work_units");
 }
+
+fn part_at(footprint: &str, x: usize) -> Value {
+    json!({"footprint":footprint,"designator":format!("U{x}"),"body_mode":"unknown",
+        "placement":{"position":{"x":x,"y":0},"side":"top"}})
+}
+
+#[test]
+fn the_copper_of_all_parts_counts_together() {
+    // One short track for each of 60 parts, each with the long name of its net.
+    let mut value = board();
+    value["nets"] = json!({"n":{"net_name":"N".repeat(2000)}});
+    value["footprints"] = json!({"f":{"pads":{}}});
+    for i in 0..60 {
+        let id = format!("c{i:02}");
+        value["components"][&id] = part_at("f", i);
+        value["routes"][format!("r{i:02}")] = json!({"net":{"state":"net","id":"n"},"layer":"top",
+            "width":{"type":"fixed","width":0.2},"owner":{"kind":"component","id":id},
+            "path":[line([1.0, 1.0], [2.0, 2.0])]});
+    }
+    let doc = named("b", value);
+    let text = write(&doc);
+    assert_eq!(text.matches("(fp_line ").count(), 60);
+    let refusal = encode(&doc, &limits(1_000_000, 100_000), false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn many_short_segments_of_an_outline_are_joined() {
+    // A rectangle whose lower right corner is 500 steps of 2.5 nm.
+    let mut corners = vec![[0.0, 0.0], [10.0, 0.0]];
+    corners.extend((1..=500).map(|i| [10.0 + f64::from(i) * 2.5e-6, 0.0]));
+    corners.extend([[10.00125, 5.0], [0.0, 5.0]]);
+    let mut value = board();
+    value["boundary"] = json!([{"outer":contour(&corners)}]);
+    let text = write(&named("b", value));
+    let edges: Vec<&str> = (text.lines())
+        .filter(|line| line.contains("(layer \"Edge.Cuts\")"))
+        .collect();
+    assert_eq!(edges.len(), 4, "{edges:?}");
+}
+
+#[test]
+fn many_groups_of_one_track_write_it_once() {
+    let mut value = board();
+    let path: Vec<Value> = (0..50)
+        .map(|i| line([f64::from(i), 1.0], [f64::from(i + 1), 1.0]))
+        .collect();
+    value["routes"] = json!({"r":{"net":{"state":"unconnected"},"layer":"top",
+        "width":{"type":"fixed","width":0.2},"path":path}});
+    for i in 0..50 {
+        value["groups"][format!("g{i:02}")] = json!({"members":[{"kind":"route","id":"r"}]});
+    }
+    let encoded = encode(&named("b", value), &Budget::default(), false).unwrap();
+    let text = String::from_utf8(encoded.bytes).unwrap();
+    let groups: Vec<&str> = (text.lines())
+        .filter(|line| line.starts_with("(group "))
+        .collect();
+    assert_eq!(groups.len(), 50);
+    // The first group has its own ID and those of the 50 pieces, and the others only their own.
+    assert_eq!(groups[0].matches("00000000-0000-4000-8000-").count(), 51);
+    for group in &groups[1..] {
+        assert_eq!(group.matches("00000000-0000-4000-8000-").count(), 1);
+    }
+    let lost = (encoded.notes.iter())
+        .flat_map(|note| &note.field_paths)
+        .filter(|path| path.starts_with("/boards/b/groups/") && path.ends_with("/members"));
+    assert_eq!(lost.count(), 49);
+}
+
+#[test]
+fn a_courtyard_of_very_many_pieces_stays_as_it_is() {
+    let courtyard = |pieces: i32| {
+        let path: Vec<Value> = (0..pieces)
+            .map(|i| line([f64::from(i), 0.0], [f64::from(i) + 0.5, 0.0]))
+            .collect();
+        let mut value = board();
+        value["layers"]["yard"] = json!({"kind":"courtyard","side":"top"});
+        value["footprints"] = json!({"f":{"pads":{},"graphics":{"g":{"layer":"yard",
+            "stroke":{"width":0.05},"geometry":{"type":"path","path":path}}}}});
+        value["components"] = json!({"c":part_at("f", 0)});
+        let text = write(&named("b", value));
+        let on = |layer: &str| {
+            let layer = format!("(layer \"{layer}\")");
+            (text.lines())
+                .filter(|line| line.contains("(fp_line ") && line.contains(&layer))
+                .count()
+        };
+        (on("F.CrtYd"), on("F.Fab"))
+    };
+    // Lines that close nothing move away from the courtyard, unless there are more than we look
+    // through.
+    assert_eq!(courtyard(10), (0, 10));
+    assert_eq!(courtyard(2_100), (2_100, 0));
+}
+
+#[test]
+fn the_name_of_a_net_counts_for_every_rule() {
+    // The project file holds none of these rules. The custom rules file repeats the name in each.
+    let rules = |count: usize| {
+        let mut value = board();
+        value["nets"] = json!({"n":{"net_name":"N".repeat(2000)}});
+        for i in 0..count {
+            value["rules"][format!("r{i:03}")] = json!({"priority":1,
+                "scope":[{"type":"net","id":"n"}],"constraint":{"type":"clearance","min":0.3}});
+        }
+        encode_project(
+            &named("b", value),
+            "a.kicad_pro",
+            &limits(1_000_000, 300_000),
+            false,
+        )
+    };
+    rules(10).unwrap();
+    assert_eq!(rules(200).unwrap_err().code, "budget.max_output_bytes");
+}
+
+#[test]
+fn the_name_of_a_class_counts_for_every_net() {
+    let mut value = board();
+    value["netclasses"] = json!({"c":{"name":"C".repeat(2000)}});
+    for i in 0..100 {
+        value["nets"][format!("n{i:02}")] = json!({"net_name":format!("N{i}"),"classes":["c"]});
+    }
+    let doc = named("b", value);
+    encode_project(&doc, "a.kicad_pro", &Budget::default(), false).unwrap();
+    let budget = limits(1_000_000, 100_000);
+    let refusal = encode_project(&doc, "a.kicad_pro", &budget, false).unwrap_err();
+    assert_eq!(refusal.code, "budget.max_output_bytes");
+}
+
+#[test]
+fn many_pairs_of_the_same_long_names_are_work() {
+    let pairs = |count: usize| {
+        let stem = "N".repeat(64_000);
+        let mut value = board();
+        value["nets"] = json!({"p":{"net_name":format!("{stem}_P")},
+            "n":{"net_name":format!("{stem}_N")}});
+        for i in 0..count {
+            value["differential_pairs"][format!("d{i:03}")] =
+                json!({"positive":"p","negative":"n"});
+        }
+        let budget = limits(500_000, 100_000_000);
+        encode_project(&named("b", value), "a.kicad_pro", &budget, false)
+    };
+    pairs(10).unwrap();
+    assert_eq!(pairs(300).unwrap_err().code, "budget.max_work_units");
+}

@@ -24,7 +24,7 @@ impl<'a> Elements<'a> {
         work: &mut WorkMeter,
     ) -> Result<String, BudgetExceeded> {
         while !self.ids.insert(id.clone()) {
-            work.spend(1)?;
+            work.spend(tries(&id))?;
             id.push('-');
         }
         self.places.entry(pad).or_default().push(place);
@@ -36,6 +36,11 @@ impl<'a> Elements<'a> {
         let places = self.places.get(&pad);
         places.map(Vec::as_slice).unwrap_or_default()
     }
+}
+
+/// The work of one more try for a name that is taken: a long one is copied and compared.
+fn tries(name: &str) -> u64 {
+    (name.len() / 64) as u64 + 1
 }
 
 /// What every generated port name starts with.
@@ -61,7 +66,7 @@ pub(super) fn generated<'a>(
         let mut name = format!("{GENERATED}{id}");
         // Each round makes the name longer, so it ends once it is longer than every number.
         while numbers.contains(name.as_str()) {
-            work.spend(1)?;
+            work.spend(tries(&name))?;
             name.push('-');
         }
         names.insert(id.as_str(), name);
@@ -95,4 +100,24 @@ pub(super) fn name(
         .with_path(format!("{path}/number")),
     );
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dutchman_board_core::Budget;
+
+    #[test]
+    fn a_taken_id_costs_its_length_for_every_try() -> Result<(), BudgetExceeded> {
+        let mut work = WorkMeter::new(&Budget::default());
+        let mut elements = Elements::default();
+        let long = "x".repeat(6400);
+        for (place, tries) in [(0usize, 0u64), (1, 1), (2, 3)] {
+            let id = elements.take(("c", "p"), place, long.clone(), &mut work)?;
+            assert_eq!(id.len(), long.len().saturating_add(place));
+            assert_eq!(work.used(), tries.saturating_mul(101));
+        }
+        assert_eq!(elements.of(("c", "p")), [0, 1, 2]);
+        Ok(())
+    }
 }

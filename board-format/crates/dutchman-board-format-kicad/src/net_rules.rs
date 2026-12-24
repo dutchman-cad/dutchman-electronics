@@ -6,6 +6,7 @@
 //! a net class's clearance, also with a smaller number. So the rules go from the lowest rank to
 //! the highest, and a rule that asks for less than a rule for the whole board is left out.
 use crate::sizes::{millimeters, steps};
+use dutchman_board_core::{Budget, BudgetExceeded};
 use dutchman_board_model::{Board, Constraint, Rule, Selector};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,8 +73,13 @@ fn clause(constraint: &Constraint) -> Option<String> {
 }
 
 /// Every clearance and track width rule of `board` for exactly one net or net class, from the
-/// highest rank to the lowest. `board` has the names that the written board has.
-pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
+/// highest rank to the lowest. `board` has the names that the written board has. The condition of
+/// each rule repeats the name of its net or class, so the names count as output, once for each
+/// rule and before they are copied.
+pub(crate) fn plan<'a>(
+    board: &'a Board,
+    budget: &Budget,
+) -> Result<Vec<(&'a str, Planned)>, BudgetExceeded> {
     let mut whole: BTreeMap<Family, Whole> = BTreeMap::new();
     let mut own: Vec<(&str, &Rule, Family, &Selector)> = Vec::new();
     for (id, rule) in &board.rules {
@@ -93,7 +99,7 @@ pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
         }
     }
     if own.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // The highest rank first, and before all of them a rule whose rank is unknown.
     own.sort_by_key(|(_, rule, ..)| std::cmp::Reverse(rule.priority.map_or(i64::MAX, i64::from)));
@@ -112,7 +118,17 @@ pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
     let mut seen: BTreeMap<(Family, &Selector), bool> = BTreeMap::new();
     let mut added: BTreeSet<(Family, &Selector)> = BTreeSet::new();
     let mut planned = Vec::new();
+    let mut repeated: u64 = 0;
     for (id, rule, family, selector) in own {
+        let name = match selector {
+            Selector::Net { id } => board.nets.get(id).map_or(0, |net| net.net_name.len()),
+            Selector::NetClass { id } => (board.netclasses.get(id))
+                .and_then(|class| class.name.as_deref())
+                .map_or(id.len(), str::len),
+            _ => 0,
+        };
+        repeated = repeated.saturating_add(name as u64);
+        budget.check("max_output_bytes", budget.max_output_bytes, repeated)?;
         let condition = match selector {
             Selector::Net { id } => board
                 .nets
@@ -196,17 +212,18 @@ pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
         };
         planned.push((id, outcome));
     }
-    planned
+    Ok(planned)
 }
 
 /// The rules of the custom rules file, in the order that makes the highest rank win.
-pub(crate) fn text(board: &Board) -> String {
-    plan(board)
+pub(crate) fn text(board: &Board, budget: &Budget) -> Result<String, BudgetExceeded> {
+    let planned = plan(board, budget)?;
+    Ok(planned
         .into_iter()
         .rev()
         .filter_map(|(_, outcome)| match outcome {
             Planned::Written(text) => Some(text),
             Planned::Left(_) => None,
         })
-        .collect()
+        .collect())
 }

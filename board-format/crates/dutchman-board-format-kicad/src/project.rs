@@ -355,6 +355,7 @@ fn assignments(
     let path = |id: &str| format!("{base}/nets/{}/classes", escaped(id));
     let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut members = Vec::new();
+    let mut bytes: usize = 0;
     for (id, net) in &board.nets {
         growth.report(notes)?;
         if net.net_name.is_empty() {
@@ -381,6 +382,11 @@ fn assignments(
             );
         }
         if !own.is_empty() {
+            // The file repeats the name of a class for each of its nets.
+            for name in own.iter().chain([&net.net_name.as_str()]) {
+                bytes = bytes.saturating_add(name.len());
+            }
+            growth.room(bytes)?;
             joined.insert(&net.net_name, own.clone());
         }
         members.push((id, own));
@@ -514,7 +520,7 @@ fn minimums(
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let mut stated: BTreeMap<&str, Vec<Minimum>> = BTreeMap::new();
-    let own: BTreeMap<&str, Planned> = net_rules::plan(board).into_iter().collect();
+    let own: BTreeMap<&str, Planned> = net_rules::plan(board, growth.budget)?.into_iter().collect();
     for (id, rule) in &board.rules {
         growth.report(notes)?;
         let path = format!("{base}/rules/{}", escaped(id));
@@ -749,9 +755,13 @@ fn electrical(
     };
     let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
+    let mut meter = WorkMeter::new(growth.budget);
     for (pair_id, pair) in &board.differential_pairs {
         let name = |net| board.nets.get(net).map(|n| n.net_name.as_str());
         let names = name(&pair.positive).zip(name(&pair.negative));
+        // Any number of pairs may name the same two nets.
+        let bytes = names.map_or(0, |(p, n)| p.len().saturating_add(n.len()));
+        meter.spend((bytes / 64) as u64)?;
         if names.is_some_and(|(positive, negative)| pairs_by_name(positive, negative)) {
             continue;
         }

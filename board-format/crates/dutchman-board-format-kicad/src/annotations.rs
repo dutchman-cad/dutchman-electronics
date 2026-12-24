@@ -774,7 +774,9 @@ impl<'a> Writer<'a> {
             (path, graphic, Local::new(placement))
         });
         let mut pieces = Vec::new();
+        // The path of each drawing, and for each piece the place of its drawing in that list.
         let mut paths = Vec::new();
+        let mut places = Vec::new();
         for (path, graphic, local) in own.chain(held) {
             let GraphicGeometry::Path { path: open } = &graphic.geometry else {
                 continue;
@@ -795,6 +797,8 @@ impl<'a> Writer<'a> {
                 continue;
             }
             self.meter.spend(curves(&graphic.geometry))?;
+            let place = paths.len();
+            paths.push(path);
             for used in local.path(open).unwrap_or_default() {
                 let Some((a, b)) = used.effective_interval() else {
                     continue;
@@ -807,17 +811,21 @@ impl<'a> Writer<'a> {
                         middle,
                         end,
                     });
-                    paths.push(path.clone());
+                    places.push(place);
+                }
+                if pieces.len() > MAX_COURTYARD_PIECES {
+                    return Ok(());
                 }
             }
         }
-        if pieces.len() > MAX_COURTYARD_PIECES {
-            return Ok(());
-        }
         let count = pieces.len() as u64;
         self.meter.spend(count.saturating_mul(count))?;
-        for (path, closed) in paths.into_iter().zip(closed(&pieces)) {
-            if !closed {
+        let open = places.into_iter().zip(closed(&pieces));
+        let open: BTreeSet<usize> = (open.filter(|(_, closed)| !closed))
+            .map(|(place, _)| place)
+            .collect();
+        for (place, path) in paths.into_iter().enumerate() {
+            if open.contains(&place) {
                 self.loose.insert(path);
             }
         }

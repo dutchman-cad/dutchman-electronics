@@ -460,6 +460,33 @@ fn custom(shapes: &[b::Contour], at: b::Point, angle: f64, flip: bool) -> n::Sha
         .collect();
     n::Shape::Custom { operations }
 }
+
+/// Work units for each line or arc of a drawn pad shape that one more layer of the pad holds: a
+/// copy of it takes far more memory than one unit stands for.
+const PIECE_WORK: usize = 8;
+
+/// The work to copy the drawn shapes of a pad on all copper to each of `layers` copper layers. A
+/// small file with one large shape and many layers would otherwise take gigabytes.
+fn copies(board: &b::Board, item: &b::CopperItem, layers: usize) -> usize {
+    let b::CopperItem::PolygonPad {
+        layer,
+        shapes,
+        bottom,
+        ..
+    } = item
+    else {
+        return 0;
+    };
+    if !board.is_all_copper(*layer) {
+        return 0;
+    }
+    let contours = shapes.iter().chain(bottom.iter().flatten());
+    contours
+        .fold(0_usize, |sum, c| sum.saturating_add(c.segments.len()))
+        .saturating_mul(layers)
+        .saturating_mul(PIECE_WORK)
+}
+
 fn pad(
     lookup: &Lookup,
     out: &mut n::Board,
@@ -693,10 +720,12 @@ fn pad(
     let pid = format!("pad-{i}");
     // An empty number is kept: the source states that the pad has none.
     let number = item.pad_number();
-    let p = serde_json::from_value(
-        json!({"attributes":pours::pad_attributes(board, i),"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
+    let mut p: n::Pad = serde_json::from_value(
+        json!({"attributes":pours::pad_attributes(board, i),"position":point(position),"number":number,"rotation":turn,"padstack":n::Padstack::default(),"drills":drills}),
     )
     .map_err(invalid)?;
+    // Not by way of JSON values, which take many times the memory of the shapes.
+    p.padstack = ps;
     if let Some(f) = out.footprints.get_mut(&fid) {
         f.pads.insert(pid.clone(), p);
     }
@@ -1184,6 +1213,9 @@ fn build(
     }
     let lookup = Lookup::new(board);
     let stack = &lookup.stack;
+    // The same for every outline layer, so it is worked out once.
+    let has_outline = board.layers.iter().any(|l| l.kind == b::LayerKind::Outline);
+    let widths = has_outline.then(|| outline_widths(board)).flatten();
     for (i, l) in board.layers.iter().enumerate() {
         let drawn = drawings::layer_kind(l);
         let kind = drawn.unwrap_or(match l.kind {
@@ -1208,8 +1240,10 @@ fn build(
             if let Some(width) = board.outline_width {
                 attributes.insert("outline_width", width.to_string());
             }
-            if let Some(widths) = outline_widths(board) {
-                attributes.insert("outline_widths", widths);
+            if let Some(widths) = &widths {
+                // Each such layer holds a copy.
+                limits.work.spend(widths.len() as u64)?;
+                attributes.insert("outline_widths", widths.clone());
             }
         }
         out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"roles":drawings::roles(l),"paired_layer":drawings::partner(board, i).map(|p| format!("layer-{p}")),"mapping_origin":{"origin":"source"},"attributes":attributes})).map_err(invalid)?);
@@ -1540,6 +1574,7 @@ fn build(
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
                 // A pad may have a shape on each copper layer and settings for each mask.
                 limits.check(stack.len() + lookup.masks.len(), &doc)?;
+                limits.work.spend(copies(board, item, stack.len()) as u64)?;
                 if lookup.drawings.later.contains_key(&i) {
                     // The layers of one pad of the file were never separate drawings.
                     if !board.further_layers.contains(&i) {
@@ -1764,7 +1799,8 @@ fn build(
             dropped(&mut doc, &path_of(i), message);
         }
         out.texts.insert(format!("text-{i}"), text);
-        limits.check(1, &doc)?;
+        // The font of each text is looked for among all fonts of the board.
+        limits.check(fonts.len().saturating_add(1), &doc)?;
     }
     design_rules(board, &mut out, &mut doc);
     dimensions::extension(board, &out, &mut doc);
@@ -1836,4 +1872,58 @@ fn build(
     marks::write(board, &mut doc);
     doc.notes = dutchman_board_core::gather(std::mem::take(&mut doc.notes));
     Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layer(side: Option<b::Side>) -> b::Layer {
+        b::Layer {
+            name: "copper".into(),
+            kind: b::LayerKind::Copper,
+            side,
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        }
+    }
+
+    /// A drawn pad on `layer` with a front shape of 100 lines and a bottom shape of 20.
+    fn drawn_pad(layer: usize) -> b::CopperItem {
+        let line = b::Segment::Line {
+            from: b::Point { x: 0.0, y: 0.0 },
+            to: b::Point { x: 1.0, y: 0.0 },
+        };
+        let shape = |lines: usize| b::Contour {
+            segments: vec![line.clone(); lines],
+        };
+        b::CopperItem::PolygonPad {
+            number: None,
+            net: None,
+            inner: Vec::new(),
+            layer,
+            at: b::Point { x: 0.0, y: 0.0 },
+            shapes: vec![shape(60), shape(40)],
+            bottom: Some(vec![shape(20)]),
+            hole: None,
+            plated: false,
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        }
+    }
+
+    #[test]
+    fn a_drawn_pad_costs_its_lines_on_every_layer_that_gets_a_copy() {
+        let board = b::Board {
+            layers: vec![layer(Some(b::Side::Top)), layer(None)],
+            ..b::Board::default()
+        };
+        // On all copper: 120 lines, 32 layers, 8 units each.
+        assert_eq!(copies(&board, &drawn_pad(1), 32), 30_720);
+        // On one face it is drawn once.
+        assert_eq!(copies(&board, &drawn_pad(0), 32), 0);
+    }
 }

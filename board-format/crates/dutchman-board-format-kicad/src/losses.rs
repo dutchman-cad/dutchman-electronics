@@ -312,11 +312,14 @@ fn layers(
             continue;
         }
         let kicad = name.map_or("a dielectric sheet", String::as_str);
+        // The table has no line for a dielectric sheet, so only a named layer is looked for in the
+        // whole output.
         let shown = |own: &str| {
             own.is_empty()
                 || own == kicad
                 || SHOWN_NAMES.iter().any(|(k, n)| *k == kicad && *n == own)
-                || output.contains(&format!("\"{kicad}\" user {}", quoted(own.trim())))
+                || name.is_some()
+                    && output.contains(&format!("\"{kicad}\" user {}", quoted(own.trim())))
         };
         if let Some(own) = layer.name.as_deref().filter(|own| !shown(own)) {
             if layer.kind == LayerKind::Copper {

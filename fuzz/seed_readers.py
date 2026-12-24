@@ -28,16 +28,20 @@ def edit(document, ops):
 
 
 def seed_neutral(root, put, cap):
-    # Neutral documents: the valid examples, and each invalid case as the document it describes.
+    # Neutral documents: the valid examples, each invalid case as the document it describes, and
+    # examples with one more feature each, so that every part of the writers has a small seed.
     base = root / "board-format/examples"
     for path in sorted(base.glob("valid/*.json")):
         put("neutral_document", path.name, path.read_bytes())
-    cases = base / "invalid-cases.json"
-    for case in json.loads(cases.read_bytes()) if cases.is_file() else []:
-        document = json.loads((base / "valid" / (case["base"] + ".json")).read_bytes())
-        edit(document, case["ops"])
-        text = json.dumps(document, ensure_ascii=False, separators=(",", ":"))
-        put("neutral_document", "invalid-" + case["name"] + ".json", text.encode())
+    for kind, cases in (
+        ("invalid", base / "invalid-cases.json"),
+        ("feature", base / "feature-cases.json"),
+    ):
+        for case in json.loads(cases.read_bytes()) if cases.is_file() else []:
+            document = json.loads((base / "valid" / (case["base"] + ".json")).read_bytes())
+            edit(document, case["ops"])
+            text = json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+            put("neutral_document", kind + "-" + case["name"] + ".json", text.encode())
 
     # Our own boards for the conversion: the first byte chooses the reader. The open-hardware
     # boards of others stay out.
