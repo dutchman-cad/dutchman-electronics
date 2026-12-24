@@ -60,6 +60,9 @@ one net without a name takes the new name.
 | shorts | Copper of two nets that touches in the written file. See [Shorts](#shorts) |
 | keepouts | For each keepout of the neutral document: the edge of each area, its layers, `allow_traces`, and `allow_placements`. A `pcb_keepout` that the document does not have, one with `warning_only` or excluded parts, and one with other rules are wrong. A keepout whose rules the fields cannot hold must be missing |
 
+A line or track without a length counts as the dot it draws: a filled circle as wide as its pen.
+The part that only holds 3D bodies of no part is expected when the source has such bodies.
+
 The last four columns compare with `NAME.neutral.json`, the neutral document, also for the test
 boards, and reuse what [the KiCad check](kicad-acceptance.md) works out from it. Without that file
 they have nothing to compare.
