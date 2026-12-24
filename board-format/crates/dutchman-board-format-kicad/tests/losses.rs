@@ -454,3 +454,42 @@ fn a_nul_in_a_name_does_not_cut_it_off() {
     // One on the track and one on the via.
     assert_eq!(note.map(|n| n.count), Some(2), "{notes:?}");
 }
+
+#[test]
+fn what_the_file_has_no_place_for_is_named_once_and_nothing_else_is() {
+    let mut value = plain();
+    value["source_fidelity"] =
+        json!([{"id":"s","source_format":"other","edit_validity":"unknown"}]);
+    let member = json!([{"kind":"component","id":"c"}]);
+    let board = &mut value["boards"]["b"];
+    let frame = json!({"layer":"silk","min":{"x":1,"y":1},"max":{"x":2,"y":2}});
+    board["frames"] = json!({"f1":frame,"f2":frame});
+    board["netclasses"] = json!({"wide":{"clearance":0.3}});
+    board["groups"] = json!({
+        "class":{"name":"Power","attributes":{"kind":"component_class"},"members":member},
+        "plain":{"members":member}
+    });
+    // A net is no part that could hold the track.
+    board["routes"]["r"]["owner"] = json!({"kind":"net","id":"n"});
+    let (_, notes) = written(value);
+    let paths = paths(&notes);
+    for expected in [
+        "/source_fidelity",
+        "/boards/b/frames",
+        "/boards/b/frames/f1",
+        "/boards/b/frames/f2",
+        "/boards/b/netclasses",
+        "/boards/b/routes/r/owner",
+    ] {
+        let count = paths.iter().filter(|path| **path == expected).count();
+        assert_eq!(count, 1, "{expected}: {paths:?}");
+    }
+    assert!(!paths.contains(&"/boards/b/groups"), "{paths:?}");
+    assert!(!paths.contains(&"/boards/b/routes/r/path"), "{paths:?}");
+}
+
+#[test]
+fn a_net_class_that_says_nothing_has_no_note() {
+    let (_, notes) = changed(|board| board["netclasses"] = json!({"empty":{}}));
+    assert!(!paths(&notes).contains(&"/boards/b/netclasses"));
+}

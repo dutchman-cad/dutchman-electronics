@@ -318,3 +318,39 @@ fn a_part_that_is_not_mirrored_has_no_note() {
     });
     assert_eq!(paths(&notes), [""; 0]);
 }
+
+#[test]
+fn a_component_class_is_not_noted_again_as_a_group() {
+    let member = json!([{"kind":"component","id":"c"}]);
+    let class = json!({"name":"Power","attributes":{"kind":"component_class"},"members":member});
+    let (_, notes) = written(|document| {
+        document["boards"]["b"]["groups"] = json!({"class": class});
+    });
+    assert_eq!(paths(&notes), ["/boards/b/groups/class"]);
+    let (_, notes) = written(|document| {
+        document["boards"]["b"]["groups"] = json!({"class": class, "plain": {"members": member}});
+    });
+    assert_eq!(
+        paths(&notes),
+        ["/boards/b/groups", "/boards/b/groups/class"]
+    );
+}
+
+#[test]
+fn the_part_of_a_copper_shape_and_the_source_records_are_noted() {
+    let (_, notes) = written(|document| {
+        document["source_fidelity"] =
+            json!([{"id":"s","source_format":"other","edit_validity":"unknown"}]);
+        let corners = [(5.0, 0.0), (6.0, 0.0), (6.0, 1.0), (5.0, 1.0)];
+        let outer: Vec<_> = (0..4)
+            .map(|i| line(corners[i], corners[(i + 1) % 4]))
+            .collect();
+        document["boards"]["b"]["copper_regions"] = json!({"r":{"layer":"top",
+            "net":{"state":"unconnected"},"owner":{"kind":"component","id":"c"},
+            "regions":[{"outer":outer}]}});
+    });
+    let paths = paths(&notes);
+    for expected in ["/source_fidelity", "/boards/b/copper_regions/r/owner"] {
+        assert!(paths.contains(&expected), "{expected}: {paths:?}");
+    }
+}
