@@ -192,3 +192,19 @@ fn two_different_links_never_become_one() {
     );
     assert!(omitted.is_empty(), "{omitted:?}");
 }
+
+#[test]
+fn hidden_links_past_the_64_of_a_footprint_are_counted() {
+    // The board has one hidden model; 64 more before it make one too many.
+    let more: String = (0..64)
+        .map(|i| format!("(model \"shapes/h{i}.step\" (hide yes))\n\t\t"))
+        .collect();
+    let hidden = "(model \"${MY_SHAPES}/box.step\"";
+    assert!(BOARD.contains(hidden));
+    let read = source(&BOARD.replacen(hidden, &format!("{more}{hidden}"), 1));
+    assert_eq!(read.board.components[0].hidden_models.len(), 64);
+    let (_, notes) = written(&read);
+    let past = said(&notes, "past the 64 read for each footprint");
+    assert_eq!(past.len(), 1, "{notes:?}");
+    assert!(past[0].message.starts_with("1 "), "{}", past[0].message);
+}
