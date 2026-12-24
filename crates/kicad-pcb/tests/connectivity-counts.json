@@ -400,11 +400,9 @@
     "shorts": []
   },
   "k10-pad-shapes.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a drill partly crosses its land boundary"
-    ],
+    "notes": [],
     "shorts": []
   },
   "k10-pad-strokes.kicad_pcb": {
@@ -841,11 +839,9 @@
     "shorts": []
   },
   "pad-shapes.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a drill partly crosses its land boundary"
-    ],
+    "notes": [],
     "shorts": []
   },
   "rim-glyph-1-10.kicad_pcb": {
