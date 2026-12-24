@@ -1,0 +1,26 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+IPC-2581 exports, revisions B and C, of our own CC0 test board
+../../../kicad-pcb/tests/boards/k10-cut-corners.kicad_pcb.
+
+The source is a 40 x 31 mm two-layer board of rectangles with one cut corner each, turned and not, on
+parts of the front and of the back.
+
+What the exports say, beside the numbers of the board's README.txt (Y is written negated):
+  - A rectangle with cut corners is a RectCham of 3 x 2 with chamfer 0.4. Each cut corner is named with
+    the value true: upperLeft for pad 1, upperRight for pad 2, lowerRight for pad 3, lowerLeft for
+    pad 4, upperLeft and upperRight for pad 5. A corner that is not cut is not named.
+  - The turned pads of both sides have an Xform with the rotation 30 and no mirror. The pads of the
+    parts on the back use the same shapes as those in front.
+  - The two revisions say the same of the pads.
+
+Source:   ../../../kicad-pcb/tests/boards/k10-cut-corners.kicad_pcb
+Source SHA-256: 56a8f8060023d1774b69c33eb42fbcc6e2ee23de74a22b735d3756f27df31a68
+Output:   k10-cut-corners-b.xml (43627 bytes)
+Output SHA-256: 44e3e8c76a6ad7f6d95f081d4e807a9270742f207ade28a8900ca041ec441f2e
+Output:   k10-cut-corners-c.xml (43699 bytes)
+Output SHA-256: 6a5f4e181e13fef65d5d979f82e78b2fdc5d2fa79f99eb24f6e91634dd5c5b06
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export ipc2581 --version B --units mm --precision 6 -o k10-cut-corners-b.xml k10-cut-corners.kicad_pcb
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-cut-corners-c.xml k10-cut-corners.kicad_pcb

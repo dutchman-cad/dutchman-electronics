@@ -10,6 +10,7 @@
 
 mod copper_polygons;
 mod custom_rules;
+mod cut_corners;
 mod diff_pair;
 mod footprint_dimensions;
 mod keepouts;

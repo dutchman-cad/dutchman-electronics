@@ -383,3 +383,40 @@ fn check_openings(out: &ReadOutcome) {
         }
     }
 }
+
+/// `k10-cut-corners.README.txt`: the rectangle and the oval of each part keep their turn, also on a
+/// part on the back, and the twenty pads with cut corners are counted.
+#[test]
+fn turned_pads_of_both_sides_keep_their_turn_beside_the_cut_ones() {
+    let b = include_str!("cases/k10-cut-corners-b.xml");
+    let c = include_str!("cases/k10-cut-corners-c.xml");
+    for out in [read(c), read(&as_revision_c(b))] {
+        let mut wanted = Vec::new();
+        for (part, y, turn, side) in [
+            ("U1", -105.0, 0.0, Side::Top),
+            ("U2", -112.0, 30.0, Side::Top),
+            ("U3", -119.0, 0.0, Side::Bottom),
+            ("U4", -126.0, 30.0, Side::Bottom),
+        ] {
+            for (x, shape) in [(130.0, PadShape::Rectangle), (135.0, PadShape::Oval)] {
+                wanted.push((part, Point { x, y }, turn, side, shape));
+            }
+        }
+        assert_eq!(out.board.copper.len(), wanted.len());
+        for (part, center, turn, side, want) in wanted {
+            assert!(
+                out.board.copper.iter().any(|c| matches!(c,
+                    CopperItem::Pad { layer, at, shape, size_x, size_y, rotation_deg, owner, .. }
+                    if out.board.layers[*layer].side == Some(side)
+                        && same(*at, center)
+                        && *shape == want
+                        && near(*size_x, 3.0)
+                        && near(*size_y, 2.0)
+                        && near(*rotation_deg, turn)
+                        && owner.as_deref() == Some(part))),
+                "{part}: no {want:?} at {center:?}"
+            );
+        }
+        assert_eq!(counted(&out, "unsupported pad shape (RECTCHAMFERED_"), 20);
+    }
+}

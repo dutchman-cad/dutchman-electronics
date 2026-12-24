@@ -1,0 +1,26 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-cut-corners: rectangles with one cut corner each, turned and not, on parts of the front and of the back. It shows which corner an export means. The board was written as text by fixtures/kicad/build_k10_cut_corners.py, then loaded and saved by KiCad 10.0.9 (kicad-cli pcb upgrade --force; file version 20260206). All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 40 x 31, two copper layers, 1.6 thick, with KiCad's default stackup.
+
+Every part has the same seven surface pads of 3 x 2 at X = 5, 10, 15, 20, 25, 30, 35. A cut corner loses 0.4 along each side (chamfer ratio 0.2); the others are sharp.
+
+| Pad | Shape |
+|---|---|
+| 1 | top left corner cut |
+| 2 | top right corner cut |
+| 3 | bottom right corner cut |
+| 4 | bottom left corner cut |
+| 5 | top left and top right corners cut |
+| 6 | rectangle |
+| 7 | oval |
+
+| Part | Y | Side | Pads turned |
+|---|---|---|---|
+| U1 | 5 | front | 0 |
+| U2 | 12 | front | 30 |
+| U3 | 19 | back | 0 |
+| U4 | 26 | back | 30 |
+
+The corners are named as KiCad's file names them, before the turn, and seen from the front also for a part on the back. The turn is counterclockwise, seen from the front. KiCad's Gerber plots of F.Cu and B.Cu have these outlines, with the same corners cut on both sides.

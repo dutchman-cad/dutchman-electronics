@@ -336,3 +336,44 @@ fn mask_and_paste_openings_have_the_sizes_the_pads_ask_for() {
         }
     }
 }
+
+/// `k10-cut-corners.README.txt`: the rectangle and the oval of each part. Those of the turned part on
+/// the back are not read, and neither are the twenty pads with cut corners; notes count both.
+#[test]
+fn turned_pads_in_front_are_read_and_those_behind_are_counted() {
+    let out = read("k10-cut-corners");
+    let mut pads = 0;
+    for (y, turn, side) in [
+        (-105.0, 0.0, Side::Top),
+        (-112.0, 30.0, Side::Top),
+        (-119.0, 0.0, Side::Bottom),
+    ] {
+        for (x, want) in [(130.0, PadShape::Rectangle), (135.0, PadShape::Oval)] {
+            assert!(
+                out.board.copper.iter().any(|c| matches!(c,
+                    CopperItem::Pad { layer, at, shape, size_x, size_y, rotation_deg, .. }
+                    if out.board.layers[*layer].side == Some(side)
+                        && same(*at, Point { x, y })
+                        && *shape == want
+                        && near(*size_x, 3.0)
+                        && near(*size_y, 2.0)
+                        && near(*rotation_deg, turn))),
+                "no {want:?} at ({x}, {y})"
+            );
+            pads += 1;
+        }
+    }
+    assert_eq!(out.board.copper.len(), pads);
+    for message in [
+        "ODB++: 20 copper record(s) are omitted: a symbol that is not understood \
+         (rect3000.0x2000.0xc400.0x1, rect3000.0x2000.0xc400.0x12, rect3000.0x2000.0xc400.0x2, \
+         rect3000.0x2000.0xc400.0x3, rect3000.0x2000.0xc400.0x4)",
+        "ODB++: 2 copper record(s) are omitted: a mirrored pad turned by an angle that is not a \
+         multiple of 90 degrees",
+    ] {
+        assert!(
+            out.notes.iter().any(|n| n.message == message),
+            "no note: {message}"
+        );
+    }
+}
