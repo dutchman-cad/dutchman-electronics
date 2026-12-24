@@ -8,6 +8,7 @@ mod header;
 mod layers;
 mod outline;
 mod pads;
+mod parts;
 mod text;
 mod tracks;
 
@@ -117,6 +118,7 @@ struct File {
     header: Header,
     outline: outline::Drawing,
     pads: pads::Records,
+    parts: parts::Records,
     tracks: tracks::Records,
 }
 
@@ -127,6 +129,9 @@ impl File {
             "BOARD" => self.outline.record(&self.header, line, tally),
             "PADS" => self.pads.pad(&self.header, line, tally),
             "PADSTACKS" => self.pads.padstack(&self.header, line, tally),
+            "SHAPES" => self.parts.shape(&self.header, line, tally),
+            "COMPONENTS" => self.parts.component(&self.header, line, tally),
+            "DEVICES" => self.parts.device(line, tally),
             "TRACKS" => self.tracks.track(&self.header, line, tally),
             "ROUTES" => self.tracks.route(&self.header, line, tally),
             other => {
@@ -169,12 +174,20 @@ fn read(bytes: &[u8]) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
         .stacks()
         .flat_map(|s| s.layers.iter().map(String::as_str))
         .chain(file.tracks.layers());
-    let layers = Layers::new(&file.header, names, &mut out.board, &mut tally);
+    let mut layers = Layers::new(&file.header, names, &mut out.board, &mut tally);
     let mut names = Budget::new(MAX_COPIED_BYTES, "names are copied too many times");
     file.tracks.finish(
         &file.header,
         &pads,
         &layers,
+        &mut out.board,
+        &mut names,
+        &mut tally,
+    )?;
+    file.parts.finish(
+        &file.header,
+        &pads,
+        &mut layers,
         &mut out.board,
         &mut names,
         &mut tally,

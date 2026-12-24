@@ -399,8 +399,8 @@ impl Pads {
 impl Copper {
     /// Whether a round hole at the pad's zero point leaves no copper around it.
     pub(crate) fn is_all_hole(&self, drill: f64) -> bool {
-        matches!(self, Self::Plain { center, shape: PadShape::Round, x, .. }
-            if distance(*center, Point::default()) <= JOIN && *x <= drill + JOIN)
+        matches!(self, Self::Plain { center, shape: PadShape::Round | PadShape::Oval, x, y }
+            if distance(*center, Point::default()) <= JOIN && x.max(*y) <= drill + JOIN)
     }
 
     /// How wide the copper is across its narrow side, for a plain shape.

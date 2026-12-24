@@ -94,6 +94,64 @@ fn reverse(s: &mut Segment) {
     }
 }
 
+/// How one frame lies in another: mirrored across its own X axis if at all, then turned
+/// counter-clockwise, then moved.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Motion {
+    pub(crate) mirrored: bool,
+    pub(crate) turn_deg: f64,
+    pub(crate) to: Point,
+}
+
+impl Motion {
+    pub(crate) fn point(&self, p: Point) -> Point {
+        let (sin, cos) = self.turn_deg.to_radians().sin_cos();
+        let y = if self.mirrored { -p.y } else { p.y };
+        Point {
+            x: self.to.x + p.x * cos - y * sin,
+            y: self.to.y + p.x * sin + y * cos,
+        }
+    }
+
+    /// The motion of a frame that is turned by `turn_deg` and moved to `first` in this one.
+    pub(crate) fn after(&self, first: Point, turn_deg: f64) -> Self {
+        let turn = if self.mirrored { -turn_deg } else { turn_deg };
+        Self {
+            mirrored: self.mirrored,
+            turn_deg: (self.turn_deg + turn).rem_euclid(360.0),
+            to: self.point(first),
+        }
+    }
+
+    pub(crate) fn contour(&self, c: &Contour) -> Contour {
+        let angle = |deg: f64| self.turn_deg + if self.mirrored { -deg } else { deg };
+        let segments = c
+            .segments
+            .iter()
+            .map(|s| match *s {
+                Segment::Line { from, to } => Segment::Line {
+                    from: self.point(from),
+                    to: self.point(to),
+                },
+                Segment::Arc {
+                    center,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    clockwise,
+                } => Segment::Arc {
+                    center: self.point(center),
+                    radius,
+                    start_deg: angle(start_deg),
+                    end_deg: angle(end_deg),
+                    clockwise: clockwise != self.mirrored,
+                },
+            })
+            .collect();
+        Contour { segments }
+    }
+}
+
 /// The area a closed contour encloses, positive when it runs counter-clockwise.
 pub(crate) fn area(c: &Contour) -> f64 {
     c.segments
@@ -324,6 +382,31 @@ mod tests {
         assert!(contains(&closed[0], p(3.0, 3.0)));
         assert!(!contains(&closed[0], p(4.0, 4.0)));
         assert!(arc(p(5.0, 0.0), p(0.0, 4.0), p(0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn a_turned_pad_of_a_mirrored_part_lies_where_both_put_it() {
+        let part = Motion {
+            mirrored: true,
+            turn_deg: 90.0,
+            to: p(10.0, 20.0),
+        };
+        // (1, 2) is mirrored to (1, -2), turned to (2, 1), and moved.
+        let at = part.point(p(1.0, 2.0));
+        assert!(distance(at, p(12.0, 21.0)) < 1e-12);
+        // A pad turned by 30 in the part turns the other way on the board.
+        let pad = part.after(p(1.0, 2.0), 30.0);
+        assert!(distance(pad.to, at) < 1e-12);
+        assert!((pad.turn_deg - 60.0).abs() < 1e-12);
+        let quarter = arc(p(5.0, 0.0), p(0.0, 5.0), p(0.0, 0.0)).unwrap();
+        let drawn = Contour {
+            segments: vec![quarter],
+        };
+        let moved = pad.contour(&drawn);
+        let (from, to) = ends(&moved.segments[0]);
+        assert!(distance(from, pad.point(p(5.0, 0.0))) < 1e-12);
+        assert!(distance(to, pad.point(p(0.0, 5.0))) < 1e-12);
+        assert_eq!(moved.segments[0].sweep_deg().map(f64::round), Some(-90.0));
     }
 
     #[test]

@@ -61,7 +61,7 @@ One program wrote every one of these files. What another program writes differen
 |---|---|
 | `PIN name padstack x y TOP turn 0`: a place and a counter-clockwise turn in the part's frame. | `k10-pad-shapes-turned` |
 | `PLACE x y` and `ROTATION r`: the part's frame is turned counter-clockwise by r and moved to the place. | `gencad-turned` |
-| A part on the bottom has `LAYER BOTTOM` and `SHAPE name MIRRORX FLIP`. Its frame is first mirrored across its own X axis (y becomes -y), then turned by `ROTATION` counter-clockwise as seen from the top, then moved. `TOP` in its padstacks is then the bottom of the board. | All bottom pads of our boards; mirroring across Y instead misplaces 55 pads |
+| A part on the bottom has `LAYER BOTTOM` and `SHAPE name MIRRORX FLIP`. Its frame is first mirrored across its own X axis (y becomes -y), then turned by `ROTATION` counter-clockwise as seen from the top, then moved. `TOP` in its padstacks is then the bottom of the board. | All bottom pads of our boards; mirroring across Y instead misplaces 55 of the 481 pad drawings we compared |
 | `DEVICE` names a record in `$DEVICES` with `PART` (a value) and `PACKAGE` (the footprint). Parts that share a footprint share one record, so `PART` is the value of the first of them. | `k10-all-features`: R1 is 10k and R3 is 4k7, both with `PART "10k"` |
 | **KiCad only:** `SHEET "RefDes: R3, Value: 4k7"` has the part's own value. | `k10-all-features` |
 | **KiCad only:** a pad without a number is `PIN "none"` (`"none_0"` and so on with `--unique-pins`). | `k10-one-thru-hole-pads`, `k10-bare-openings.pins` |
@@ -74,7 +74,7 @@ These are faults of the file, so no reader can undo them. A note says so for the
 - **Trapezoids are upside down.** `k10-pad-shapes` pad 2 is 2 mm wide at the top; the export is 4 mm wide there. All trapezoids of one size are one pad in the file, whichever side is the short one.
 - **Pads with cut corners are turned twice** when the pad or its part is turned: the drawing has the turn already, and `PIN` or `ROTATION` adds it again (`k10-pad-shapes-turned`, U1 pad 4 and U2 pad 3).
 - **A slot has only one size**, along the pad's own X axis (`k10-oval-drills`), so it reads as a round hole.
-- **A pad has one shape for all layers**, the front one (`k10-padstack`).
+- **A pad has one shape for all layers**, the front one (`k10-padstack`). In the same file the pad of U2, a rectangle of 3 x 1.5 mm on the front, uses the drawing of U1's pad 4, a rounded rectangle of 2 x 1.6 mm.
 - Copper pours, copper graphics, silkscreen, solder mask, paste, plating, the thickness, and the stack are not in the file.
 
 ## Unsourced
