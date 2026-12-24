@@ -746,6 +746,23 @@ class CompareTests(unittest.TestCase):
             check.compare_copper_drawings(cell, 'b', data, tree, [], losses())
             self.assertEqual(cell.result()['text'], expected)
 
+    def test_other_filled_copper_of_a_part_is_extra(self):
+        saved = parsed('(footprint "f" (layer "F.Cu") (at 5 -5) (property "Reference" "R1") '
+                       '(fp_circle (center 0 0) (end 1 0) '
+                       '(stroke (width 0)) (fill yes) (layer "F.Cu") (net "A")))')
+        data = {**board(), 'components': {'c': {'designator': 'R1'}}}
+        cell = check.Cell()
+        check.compare_copper_drawings(cell, 'b', data, saved, check.filled_copper(saved), losses())
+        self.assertEqual(cell.result()['text'], 'wrong: copper on F.Cu of part R1 at (4, 4) is extra')
+        # The drawing of the document that the shape is does account for it.
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 5.0}, 'radius': 1.0}}
+        data['graphics'] = {'g': {'layer': 'top', 'filled': True,
+                                  'owner': {'kind': 'component', 'id': 'c'},
+                                  'geometry': {'type': 'area', 'region': {'outer': [disc]}}}}
+        cell = check.Cell()
+        check.compare_copper_drawings(cell, 'b', data, saved, check.filled_copper(saved), losses())
+        self.assertEqual(cell.result()['text'], 'right')
+
     def test_copper_in_a_footprint_is_found_as_a_part_s_tracks_and_areas(self):
         owner = {'kind': 'component', 'id': 'c'}
         line = {'curve': {'type': 'line', 'start': {'x': 5.0, 'y': 5.0},

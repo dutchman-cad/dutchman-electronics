@@ -3176,6 +3176,20 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
     cell.noted += found.noted
     cell.wrong += [f'copper on {shape["layer"]} at {where(*shape["outline"].bounds()[:2])} is extra'
                    for shape in shapes if shape['net'] and not shape.get('part')]
+    # Filled copper in a footprint is one of the document's areas or drawings. A footprint's own
+    # drawings are not compared.
+    if own_items(board, 'graphics'):
+        return
+    spare = [shape for shape in shapes if shape.get('part')]
+    for area in fills:
+        if not area['part'] or area['outline'] is None:
+            continue
+        found = next((shape for shape in spare if shape['layer'] == area['layer']
+                      and outline_difference(area['outline'], shape['outline']) is None), None)
+        claimed = [found] if found else (pieces_of(area, spare) if area.get('holed') else [])
+        spare = [shape for shape in spare if all(shape is not other for other in claimed)]
+    cell.wrong += [f'copper on {shape["layer"]} of part {shape["part"]} at '
+                   f'{where(*shape["outline"].bounds()[:2])} is extra' for shape in spare]
 
 
 def compare_zones(board_id, board, written, shapes, losses, saved=None):
