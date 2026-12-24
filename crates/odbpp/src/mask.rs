@@ -648,25 +648,27 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
 
     #[test]
     fn what_is_not_understood_is_counted_never_guessed() {
+        // A negative line, pad, and surface; a symbol of an unknown name; the orientation 3;
+        // and a mirrored pad turned by 45 degrees.
         let (board, notes, result) = run(
             MATRIX,
-            Some("$3 donut_r3100.0x2900.0\nL 0 0 1 1 0 P 0\nP 5 5 0 N 0 8 0.0\nP 6 5 3 P 0 8 0.0\nP 7 5 0 P 0 3 0.0\nP 5 5 1 P 0 8 45.0\n"),
-            Some("S P 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n"),
+            Some("$3 thermal3100x2900\nL 0 0 1 1 0 N 0\nP 5 5 0 N 0 8 0.0\nP 6 5 3 P 0 8 0.0\nP 7 5 0 P 0 3 0.0\nP 5 5 1 P 0 9 45.0\n"),
+            Some("S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n"),
         );
         assert!(result.is_ok());
         assert!(board.mask_openings.is_empty());
         let text: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
-        assert!(
-            text.iter()
-                .any(|t| t.contains("2 solder mask record(s) are omitted: a line")),
-            "{text:?}"
-        );
-        assert!(text
-            .iter()
-            .any(|t| t.contains("omitted: negative polarity")));
-        assert!(text
-            .iter()
-            .any(|t| t.contains("omitted: a symbol that is not understood")));
+        for wanted in [
+            "3 solder mask record(s) are omitted: negative polarity",
+            "1 solder mask record(s) are omitted: a symbol that is not understood",
+            "1 solder mask record(s) are omitted: a pad orientation other than 8 and 9",
+            "1 solder mask record(s) are omitted: a mirrored pad turned by an angle",
+        ] {
+            assert!(
+                text.iter().any(|t| t.contains(wanted)),
+                "{wanted}: {text:?}"
+            );
+        }
         // Nothing is open, so a side with a mask layer tents the vias.
         assert_eq!(
             tented(&board),
