@@ -170,8 +170,14 @@ fn differential_pairs_have_their_names_and_two_nets() {
     let notes: Vec<_> = (out.notes.iter())
         .filter(|n| n.message.contains("differential pair"))
         .collect();
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].message.starts_with("1 differential pair omitted"));
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0]
+        .message
+        .starts_with("1 differential pair omitted: "));
+    // The package has no place for the two that are read. A conversion takes this note out.
+    let left = "2 differential pairs omitted (not supported yet)";
+    assert_eq!(notes[1].message, left);
+    assert!(out.board.marks.read_notes.contains(left));
     assert!(read("all-features.PcbDoc")
         .board
         .differential_pairs

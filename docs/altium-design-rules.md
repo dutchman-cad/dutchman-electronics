@@ -188,6 +188,9 @@ These get a counted `Dropped` note:
 No board of ours has a net class of the designer's, so our tests build the records in the form of
 `variants`.
 
+The package for SolidCraft has no place for a class or a differential pair. Its report says how many
+are left out, and a conversion to another board format takes that note out.
+
 A KiCad board keeps the component classes: see
 [KiCad](neutral-format/kicad-writer.md#component-classes). Circuit JSON has no place for them, and
 gets one note that names them. We do not read a rule scope by component class either.

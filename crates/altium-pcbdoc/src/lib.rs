@@ -462,6 +462,13 @@ impl Altium {
             .collect();
         let (net_classes, part_classes) =
             classes::read(classes6.as_deref(), &layers.nets, &designators, &mut notes);
+        let mut kept = std::collections::BTreeSet::new();
+        for found in [
+            (net_classes.len(), "net class", "net classes"),
+            (part_classes.len(), "component class", "component classes"),
+        ] {
+            classes::only_converted(found, &mut notes, &mut kept);
+        }
         // A layer mapping reorders and splits the copper, so no pour can point at it then.
         let pours = pours::read(
             &pours::Streams {
@@ -595,6 +602,15 @@ impl Altium {
             &layers.nets,
             &mut notes,
         );
+        classes::only_converted(
+            (
+                differential_pairs.len(),
+                "differential pair",
+                "differential pairs",
+            ),
+            &mut notes,
+            &mut kept,
+        );
         // Copper mapped from another layer (artwork) has no net of its own.
         let nets_stated = mapping.0.is_empty() && layers.nets_stated();
         Ok(ReadOutcome {
@@ -625,7 +641,10 @@ impl Altium {
                 fabrication: Default::default(),
                 outline_width: None,
                 outline_segment_widths: Vec::new(),
-                marks: Default::default(),
+                marks: board_model::Marks {
+                    read_notes: kept,
+                    ..Default::default()
+                },
                 ..Board::default()
             },
             notes,
