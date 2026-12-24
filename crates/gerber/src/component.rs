@@ -704,7 +704,7 @@ mod tests {
         }
         text.push_str("M02*\n");
         let mut tally = Tally::default();
-        let parts = read("pos.gbr", Side::Top, &layer(&text), &mut tally);
+        let parts = read("pos.gbr", Side::Top, &layer(&text), &mut tally, false);
         assert_eq!(parts.len(), 100);
         assert_eq!(
             (tally.unread.len(), tally.unread_more),
@@ -732,7 +732,7 @@ mod tests {
              %TO.C,R1*%\n%TO.CRot,0*%\n%TO.CHgt,0.05*%\nX10000Y20000D03*\nM02*\n",
         );
         let mut tally = Tally::default();
-        let parts = read("pos.gbr", Side::Top, &f, &mut tally);
+        let parts = read("pos.gbr", Side::Top, &f, &mut tally, false);
         assert_eq!(parts.len(), 1);
         let h = parts[0].height.unwrap_or_default();
         assert!((h - 1.27).abs() < 1e-9, "{h}");
