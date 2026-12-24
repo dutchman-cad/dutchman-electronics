@@ -2356,6 +2356,11 @@ class UnseenLossTests(unittest.TestCase):
             return (f'(zone (layer "{layer}") (keepout (tracks {tracks}) (vias allowed))'
                     f' (polygon (pts (xy 1 -1) (xy {right} -1) (xy {right} -4) (xy 1 -4))))')
         self.assertEqual(self.keepout(area())['result'], 'right')
+        # The area of a part stands in its footprint, in board coordinates too.
+        def held(zone):
+            return f'(footprint "F" (layer "F.Cu") (at 5 -5 90) {zone})'
+        self.assertEqual(self.keepout(held(area()))['result'], 'right')
+        self.assertEqual(self.keepout(held(area('allowed')))['result'], 'wrong')
         for areas in ((), (area('allowed'),), (area(layer='B.Cu'),), (area(right=4.05),),
                       (area(), area())):
             self.assertEqual(self.keepout(*areas)['result'], 'wrong', areas)
