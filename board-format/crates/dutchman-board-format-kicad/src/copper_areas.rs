@@ -1040,6 +1040,12 @@ impl Writer<'_> {
         let mut layers: Vec<String> = layers.into_iter().collect();
         layers.sort_by_key(|name| rank(name));
         let on = layer_token(&layers);
+        // The name of a rule area is in the form of a zone's name, as k10-zone-layers has it.
+        let named = keepout
+            .name
+            .as_ref()
+            .map(|name| format!(" (name {})", quoted(name)))
+            .unwrap_or_default();
         // The rule areas written so far.
         let mut areas = 0_usize;
         for (i, region) in keepout.regions.iter().enumerate() {
@@ -1063,7 +1069,7 @@ impl Writer<'_> {
             }
             for piece in &boundary.rings {
                 self.output.push_str(&format!(
-                    "(zone {on} {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
+                    "(zone {on}{named} {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
                     points(&piece.corners)
                 ));
                 areas = areas.saturating_add(1);
@@ -1083,13 +1089,7 @@ impl Writer<'_> {
         if !keepout.rule_overrides.is_empty() {
             self.left_out(&format!("{path}/rule_overrides"));
         }
-        self.metadata(
-            path,
-            &keepout.name,
-            &keepout.attributes,
-            &keepout.source_ref,
-            None,
-        );
+        self.metadata(path, &None, &keepout.attributes, &keepout.source_ref, None);
         Ok(())
     }
 }

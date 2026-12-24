@@ -45,6 +45,7 @@ fn keepout(settings: [Option<bool>; 5], layers: Vec<usize>) -> Keepout {
         pours,
         parts,
         owner: None,
+        name: None,
     }
 }
 

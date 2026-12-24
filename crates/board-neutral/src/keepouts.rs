@@ -86,7 +86,7 @@ pub(crate) fn write(
     out.keepouts.insert(
         id,
         n::Keepout {
-            name: None,
+            name: keepout.name.clone(),
             attributes: Default::default(),
             source_ref: None,
             locked: None,

@@ -56,10 +56,19 @@ fn a_keepout_keeps_its_area_layers_and_rules() {
     assert_eq!(settings(0), [true, true, false, true, false]);
     assert_eq!(settings(1), [false, true, true, true, true]);
     assert_eq!(read[0].owner, None);
-    assert!(out.noted("keepout description(s), omitted"));
+    // A description is the name of the area, also in KiCad.
+    for board in [&out.board, &out.back] {
+        assert!(board
+            .keepouts
+            .iter()
+            .any(|k| k.name.as_deref() == Some("antenna")));
+        assert!(board.keepouts.iter().any(|k| k.name.is_none()));
+    }
     let zones: Vec<_> = out.tree.children("zone").collect();
     assert_eq!(zones.len(), 2);
     assert_eq!(word(zones[0], "layer"), Some("F.Cu"));
+    assert_eq!(word(zones[0], "name"), Some("antenna"));
+    assert!(zones[1].child("name").is_none());
     let area = bounds(&corners(zones[0].child("polygon").unwrap()));
     assert!(support::all_near(&area, &[-1.0, 1.0, 3.0, 3.0]), "{area:?}");
     let [yes, no] = ["not_allowed", "allowed"];
@@ -77,7 +86,7 @@ fn a_keepout_of_a_part_goes_with_it_both_ways() {
     let out = through(
         2,
         with_part(json!([
-            {"type":"pcb_keepout","pcb_keepout_id":"k","pcb_component_id":"c","shape":"rect","center":{"x":3,"y":4},"width":2,"height":1,"layers":["top"]}
+            {"type":"pcb_keepout","pcb_keepout_id":"k","pcb_component_id":"c","shape":"rect","center":{"x":3,"y":4},"width":2,"height":1,"layers":["top"],"description":"under U1"}
         ])),
     );
     assert_eq!(out.board.keepouts[0].owner.as_deref(), Some("U1"));
@@ -105,6 +114,7 @@ fn a_keepout_of_a_part_goes_with_it_both_ways() {
     let again = tscircuit_json::CircuitJson.read(&written.bytes).unwrap();
     let keepout = &again.board.keepouts[0];
     assert_eq!(keepout.owner.as_deref(), Some("U1"));
+    assert_eq!(keepout.name.as_deref(), Some("under U1"));
     let ends = keepout.contour.segments.iter().map(|s| match *s {
         Segment::Line { from, .. } => (from.x, from.y),
         Segment::Arc { .. } => panic!("a line"),
@@ -135,6 +145,11 @@ fn what_a_keepout_loses_is_named() {
             json!({"shape":"circle","center":{"x":0,"y":0},"radius":1,"layers":["top"],"pcb_component_id":"gone"}),
             1,
             "names no part with a name: read without a part",
+        ),
+        (
+            json!({"shape":"circle","center":{"x":0,"y":0},"radius":1,"layers":["top"],"description":5}),
+            1,
+            "description(s) that are not text, omitted",
         ),
         // A keepout that only warns keeps nothing out, so KiCad gets none.
         (

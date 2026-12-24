@@ -1509,6 +1509,8 @@ pub struct Keepout {
     pub parts: Option<bool>,
     /// The designator of the component whose footprint the area is part of, if any.
     pub owner: Option<String>,
+    /// The name or description that the file gives it. `None` when it gives none.
+    pub name: Option<String>,
 }
 
 impl Board {

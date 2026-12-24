@@ -36,7 +36,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone layer(s) that are not copper layers of the board left out |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone placement setting(s) (only what is kept out is read) |
 | `crates/kicad-pcb/src/reader.rs` | keep-out zone setting(s) that are neither allowed nor not_allowed; read  as not stated |
-| `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) with a name or another setting that is not kept |
+| `crates/kicad-pcb/src/reader.rs` | keep-out zone(s) with another setting that is not kept |
 | `crates/altium-pcbdoc/src/board.rs:478` | /Regions6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
 | `crates/altium-pcbdoc/src/copper.rs` | /Regions6/Data: {count} region(s) could not be read and are omitted: region {n} ({layer}, {net}, byte {at}) {why} |
 | `crates/altium-pcbdoc/src/fonts.rs` | /EmbeddedFonts6/Data: {count} embedded font(s) could not be read and are omitted: font {n} at byte {at}: {why} |
