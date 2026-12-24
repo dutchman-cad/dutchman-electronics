@@ -455,6 +455,9 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 
 ## What this does not check
 
+A pad's paste margin is its own, else its footprint's, else the board's. A 3D body that the source
+only draws has a STEP file that we make, and it is compared like any other model.
+
 - [Shorts](#shorts) of copper texts beyond what KiCad reports.
 - The thermal and connection settings of pads, the hatch and island removal of zones, and whether
   anything is locked.

@@ -352,12 +352,23 @@ def full_circle(arcs):
     return (*middle, size) if once else None
 
 
+def as_drawn(kind, g):
+    """A drawing or track as what it draws: a line without a length is a dot, a filled circle as
+    wide as its pen."""
+    if kind not in ('Line', 'Track') or g['from'] != g['to'] or not g['width']:
+        return kind, g
+    halves = [{'Arc': {'center': g['from'], 'radius': g['width'] / 2, 'start_deg': start,
+                       'end_deg': start + 180.0, 'clockwise': False}} for start in (0.0, 180.0)]
+    rest = {name: said for name, said in g.items() if name not in ('from', 'to', 'width')}
+    return 'Area', {**rest, 'contour': {'segments': halves}, 'holes': []}
+
+
 def source_copper(graphics, layers, names):
     """The drawings on copper, which are on no net: each piece of a line or arc as a track, and
     each filled shape as an area."""
     tracks, areas = [], []
     for i, graphic in enumerate(graphics):
-        kind, g = variant(graphic)
+        kind, g = as_drawn(*variant(graphic))
         if layers[g['layer']]['kind'] not in ('Copper', 'Plane'):
             continue
         item = {'key': f'/graphics/{i}', 'layer': names.get(g['layer']), 'net': None,
@@ -384,7 +395,7 @@ def source_silk(graphics, layers):
     the fields that the neutral document gives it."""
     drawings = []
     for i, graphic in enumerate(graphics):
-        kind, g = variant(graphic)
+        kind, g = as_drawn(*variant(graphic))
         layer = layers[g['layer']]
         if layer['kind'] != 'Silkscreen':
             continue
@@ -432,7 +443,7 @@ def source_drawings(graphics, layers):
     """The courtyard, fabrication, and mechanical drawings, each as the pieces of its edge."""
     drawings = []
     for i, graphic in enumerate(graphics):
-        kind, g = variant(graphic)
+        kind, g = as_drawn(*variant(graphic))
         sheet = sheet_of(layers[g['layer']])
         if not sheet:
             continue
@@ -842,7 +853,10 @@ def source_board(source):
         kind, c = variant(item)
         key = f'/copper/{i}'
         net = {'net': c['net'], 'known': stated or c['net'] is not None}
-        if kind in ('Track', 'TrackArc'):
+        if kind == 'Track' and as_drawn(kind, c)[0] == 'Area':
+            areas.append({'key': key, 'layer': names.get(c['layer']),
+                          'contours': [contour_of(as_drawn(kind, c)[1]['contour'])], **net})
+        elif kind in ('Track', 'TrackArc'):
             points = ([xy(c['from']), xy(c['to'])] if kind == 'Track' else
                       arc(*xy(c['center']), c['radius'], c['start_deg'],
                           (c['end_deg'] - c['start_deg']) % 360 or 360))
@@ -946,9 +960,14 @@ def source_parts(board):
              'at': xy(c['at']) if c.get('at') else None, 'side': c.get('side', '').lower(),
              'fitted': c.get('fitted'), 'turn': c.get('rotation_deg'),
              'value': c.get('comment') or None, 'footprint': c.get('footprint') or None,
-             'part number': None,
+             'part number': stated_part_number(c.get('properties') or {}),
              'kind': c.get('source_kind') or None}
-            for i, c in enumerate(board['components'])]
+            for i, c in enumerate(board['components'])] + [
+        # The 3D bodies of no part are on parts that only hold them, 64 on each.
+        {'key': f'/boards/board/components/free-component-{i}', 'ref': f'free-bodies-{i}',
+         'at': (0.0, 0.0), 'side': 'top', 'value': None, 'footprint': None, 'part number': None,
+         'kind': None, 'holds bodies': True}
+        for i in range(math.ceil(len(board.get('free_models') or []) / 64))]
 
 
 def fits(shape, hole):
@@ -3339,6 +3358,9 @@ def compare_parts(source, written, notes):
         key, label = part['key'], f'part {part["ref"] or "without a designator"}'
         near_it = [p for p in left if p['side'] == part['side'] and p['at'] and part['at']
                    and math.dist(p['at'], part['at']) <= TOLERANCE]
+        if part.get('holds bodies') and part['ref'] not in (p['ref'] for p in near_it):
+            # It is there only when a body is. We do not compare 3D models here.
+            continue
         cell.compared += 1
         if not near_it:
             cell.differ(notes.left_out(key, ''), f'{label}: missing')
