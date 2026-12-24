@@ -47,6 +47,9 @@ pub struct Trip {
     generated: BTreeSet<String>,
     /// Every note of the reader, the adapter, and the writer.
     pub notes: Vec<Note>,
+    /// The written file.
+    #[allow(dead_code)]
+    bytes: Vec<u8>,
     /// The copper items that are the saved fill of a pour, by index. The document holds them in
     /// a zone.
     poured: BTreeSet<usize>,
@@ -189,7 +192,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     let mut notes = doc.notes.clone();
     let mut written_texts = BTreeSet::new();
     let mut in_file = BTreeSet::new();
-    let (back, nets) = match target {
+    let (back, nets, bytes) = match target {
         Target::Kicad => {
             let written = dutchman_board_format_kicad::encode(&doc, &budget, false)
                 .unwrap_or_else(|e| panic!("{label}: write: {e}"));
@@ -200,7 +203,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             net_names(&tree, &mut nets);
             let back = kicad_pcb::read_with(&written.bytes, &Default::default())
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
-            (back.board, nets)
+            (back.board, nets, written.bytes)
         }
         Target::Circuit => {
             let written = dutchman_board_format_tscircuit::encode(&doc, &budget, false)
@@ -230,7 +233,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             let back = tscircuit_json::CircuitJson
                 .read(&written.bytes)
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
-            (back.board, nets)
+            (back.board, nets, written.bytes)
         }
     };
     let unlisted = match target {
@@ -279,6 +282,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             .collect(),
         poured,
         joined: BTreeSet::new(),
+        bytes,
         source: read.board,
         back,
         label,
@@ -775,6 +779,25 @@ fn drawn_as(wanted: &[Contour], drawn: &[Contour]) -> bool {
 }
 
 impl Trip {
+    /// Reads the written file as the `convert` command reads a board that it converts again: with
+    /// all that the design says, also what a finished board does not show.
+    #[allow(dead_code)]
+    pub fn reread(&self) -> ReadOutcome {
+        match self.target {
+            Target::Kicad => kicad_pcb::read_for_design(&self.bytes, &Default::default()),
+            Target::Circuit => tscircuit_json::CircuitJson.read_design(&self.bytes, None),
+        }
+        .unwrap_or_else(|e| panic!("{}: read again: {e}", self.label))
+    }
+
+    /// Converts the written file to another target, or to the same one a second time.
+    #[allow(dead_code)]
+    pub fn onward(&self, target: Target) -> Trip {
+        let mut read = self.reread();
+        read.keep_zone_notes(target == Target::Kicad);
+        trip(&self.label, read, target)
+    }
+
     pub fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
     }
