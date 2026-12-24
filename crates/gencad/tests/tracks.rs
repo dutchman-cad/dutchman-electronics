@@ -82,11 +82,12 @@ fn drawn(board: &Board) -> Vec<(String, Vec<i64>)> {
     all
 }
 
-/// The two lists agree, with a last digit of 0.001 mm that rounding may move.
-fn agree(name: &str, cad: &str, board: &str) -> usize {
+/// The two lists agree, with a last digit of 0.001 mm that rounding may move. The board also has
+/// `drawings`: lines drawn on its copper, which the export leaves out.
+fn agree(name: &str, cad: &str, board: &str, drawings: usize) -> usize {
     let ours = drawn(&read(cad).board);
     let theirs = drawn(&KiCad.read(board.as_bytes()).unwrap().board);
-    assert_eq!(ours.len(), theirs.len(), "{name}");
+    assert_eq!(ours.len() + drawings, theirs.len(), "{name}");
     let mut left = theirs;
     for (what, sizes) in &ours {
         let at = left.iter().position(|(other, others)| {
@@ -101,7 +102,7 @@ fn agree(name: &str, cad: &str, board: &str) -> usize {
 }
 
 macro_rules! pair {
-    ($name:literal) => {
+    ($name:literal, $drawings:literal) => {
         agree(
             $name,
             include_str!(concat!("boards/", $name, ".cad")),
@@ -110,16 +111,17 @@ macro_rules! pair {
                 $name,
                 ".kicad_pcb"
             )),
+            $drawings,
         )
     };
 }
 
 #[test]
 fn tracks_arcs_and_vias_are_those_of_the_boards() {
-    assert_eq!(pair!("k10-one-track-arc-via"), 4);
-    assert_eq!(pair!("k10-copper-nets"), 4);
-    assert_eq!(pair!("k10-buried-via"), 4);
-    assert!(pair!("k10-all-features") > 5);
+    assert_eq!(pair!("k10-one-track-arc-via", 0), 4);
+    assert_eq!(pair!("k10-copper-nets", 1), 4);
+    assert_eq!(pair!("k10-buried-via", 0), 4);
+    assert!(pair!("k10-all-features", 0) > 5);
 }
 
 #[test]
