@@ -427,6 +427,9 @@ than 20,000,000 pairs of edges near each other keeps its holes as they were read
 `crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
 takes them through both writers. It checks counts, work, and refusals, never time.
 
+To find what a file cannot hold, neither writer turns the whole document or board into JSON. Each
+names the fields it does not write, and notes those that say something.
+
 ## Objects that are not valid
 
 A board file can hold an object that the neutral document does not allow. We keep the rest of the
