@@ -167,7 +167,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `page` | Skipped | `kicad5::upgrade`: page size in KiCad 4 and 5. |
 | `net_class` | Read in part | `kicad5::upgrade`: names, nets, and values. Microvia sizes and descriptions are not read. |
 | `target` | Read in part | `Reader::target`: a circle and two lines on silkscreen, paste, mask, and copper. One on `Edge.Cuts`, and every one in a read for STEP, is left out with a note. |
-| `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Drawings on other layers are noted unless mapped. |
+| `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` | Read | `Reader::graphic_item`: outline, silkscreen, copper with its net, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Drawings on other layers are noted unless mapped. |
 | `gr_curve` | Read | `Reader::graphic_item`: the same layers, with the curve approximated by chords. |
 | `gr_text` | Read | `Reader::text`: silkscreen, copper, solder mask, and paste (in a read for a package or a picture, paste only when mapped). Texts on other layers are noted. |
 | `gr_text_box` | Read | `Reader::read_text_box`. Patterned borders are drawn solid with a note. |
