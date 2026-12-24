@@ -107,9 +107,9 @@ pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
         let count = folded.entry(net.net_name.to_lowercase()).or_default();
         *count = count.saturating_add(1);
     }
-    // The nets of the rules that are left out, and the targets whose nets were looked at.
+    // The nets of the rules that are left out, and the classes that hold one of them.
     let mut blocked: BTreeSet<(Family, &str)> = BTreeSet::new();
-    let mut seen: BTreeMap<(Family, &Selector), bool> = BTreeMap::new();
+    let mut touched: BTreeSet<(Family, &str)> = BTreeSet::new();
     let mut added: BTreeSet<(Family, &Selector)> = BTreeSet::new();
     let mut planned = Vec::new();
     for (id, rule, family, selector) in own {
@@ -145,11 +145,13 @@ pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
             .and_then(|w| w.rank)
             .zip(rule.priority)
             .is_some_and(|(whole, own)| own <= whole);
-        // The nets of one target are walked once.
+        // A rule that is left out after a higher one for the same class still blocks those below.
         let touches_left = added.contains(&(family, selector))
-            || *seen
-                .entry((family, selector))
-                .or_insert_with(|| nets.iter().any(|net| blocked.contains(&(family, *net))));
+            || match selector {
+                Selector::Net { id } => blocked.contains(&(family, id.as_str())),
+                Selector::NetClass { id } => touched.contains(&(family, id.as_str())),
+                _ => false,
+            };
         let least = whole.and_then(|w| w.least);
         let below = stated(&rule.constraint)
             .and_then(|(_, min)| min)
@@ -181,7 +183,13 @@ pub(crate) fn plan(board: &Board) -> Vec<(&str, Planned)> {
             (Some(why), ..) => {
                 // A rule that the whole board's rule outranks takes nothing from those below.
                 if !outranked_by_board && added.insert((family, selector)) {
-                    blocked.extend(nets.iter().map(|net| (family, *net)));
+                    for &net in nets {
+                        // Each net is walked once for each family.
+                        if blocked.insert((family, net)) {
+                            let classes = board.nets.get(net).into_iter().flat_map(|n| &n.classes);
+                            touched.extend(classes.map(|class| (family, class.as_str())));
+                        }
+                    }
                 }
                 Planned::Left(why)
             }
