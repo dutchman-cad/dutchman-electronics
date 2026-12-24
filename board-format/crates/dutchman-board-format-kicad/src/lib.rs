@@ -1442,7 +1442,17 @@ fn write_board(
                 if place == 0 && matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
                     c.interval = Some([0.0, 1.0]);
                 }
-                match curve(&c) {
+                // A reversed piece is written the way the outline goes. A reader that follows
+                // the first line of the file then gets the same outline, and writes it the same.
+                let parts = if c.reversed {
+                    curve_with_ends(&c, &mut |a, b| (b, a)).map(|mut parts| {
+                        parts.reverse();
+                        parts
+                    })
+                } else {
+                    curve(&c)
+                };
+                match parts {
                     Some(parts) => geometry.extend(parts.into_iter().map(|part| (part, width))),
                     None => supported = false,
                 }
