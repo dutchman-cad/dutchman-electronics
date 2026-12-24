@@ -16,6 +16,7 @@ mod gerber_set;
 mod kicad_project;
 pub mod linked;
 mod model_format;
+mod model_names;
 pub mod module;
 #[cfg(feature = "odbpp")]
 mod odb_job;
