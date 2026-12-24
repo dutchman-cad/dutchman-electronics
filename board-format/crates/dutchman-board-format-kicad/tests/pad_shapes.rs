@@ -534,7 +534,8 @@ fn the_number_of_an_unplated_pad_gets_a_note() {
 fn standalone_holes_are_drilled_and_their_footprint_is_declared() {
     let mut doc: Value =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
-    // The example has a 3.2 mm unplated hole at (4, 26).
+    // The example has a 3.2 mm unplated hole at (4, 26). It states no mask margin, so it must not
+    // take the 0.05 mm of the board.
     let drills = doc["boards"]["b1"]["drills"].as_array_mut().unwrap();
     drills.push(
         json!({"id": "plated", "profile": {"type": "round", "diameter": 1},
@@ -545,7 +546,7 @@ fn standalone_holes_are_drilled_and_their_footprint_is_declared() {
     assert_eq!(text.matches("neutral:board_drill").count(), 1);
     assert_has(
         &text,
-        "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at 4 -26)\n(property \"Reference\" \"\")\n(attr board_only exclude_from_pos_files exclude_from_bom)\n(pad \"\" np_thru_hole circle (size 3.2 3.2) (layers \"*.Cu\" \"F.Mask\") (drill 3.2) (at 0 0 0))\n)",
+        "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at 4 -26)\n(property \"Reference\" \"\")\n(attr board_only exclude_from_pos_files exclude_from_bom)\n(pad \"\" np_thru_hole circle (size 3.2 3.2) (layers \"*.Cu\" \"F.Mask\") (drill 3.2) (solder_mask_margin 0) (at 0 0 0))\n)",
     );
     // No cut-out stands in for the hole.
     assert!(!text.contains("(center 4 -26)"));

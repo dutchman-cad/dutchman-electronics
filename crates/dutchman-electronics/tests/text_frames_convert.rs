@@ -18,6 +18,7 @@ use board_model::{Graphic, InputFormat};
 use dutchman_electronics::convert::{self, Request, Target};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TOLERANCE: f64 = 0.001;
 
@@ -26,9 +27,14 @@ fn converted(board: &str, to: &str) -> String {
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../altium-pcbdoc/tests/boards")
         .join(board);
-    // Its own folder: a project file and 3D models can go beside the board.
-    let folder: PathBuf =
-        std::env::temp_dir().join(format!("de-frames-{board}-{to}-{}", std::process::id()));
+    // Its own folder: a project file and 3D models can go beside the board. Two tests convert
+    // the same board at the same time, so each call has one of its own.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let folder: PathBuf = std::env::temp_dir().join(format!(
+        "de-frames-{board}-{to}-{}-{call}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&folder).unwrap();
     let out = folder.join(match to {
         "kicad" => "board.kicad_pcb",
