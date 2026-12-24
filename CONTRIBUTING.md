@@ -24,6 +24,11 @@ You are the one who can make the test boards and say what they should look like.
 
 ## Build and test
 
+Our checks and releases run on one named Rust version (`rust-toolchain@` in `.github/workflows`), so a
+new release of Rust can't turn every pull request red. Raise it in all workflows in a pull request of its
+own; `scripts/tests/test_rust_version.py` checks that they agree. If a newer `clippy` on your computer
+reports something our checks don't, you can leave it.
+
 In the project folder:
 
 Check local documentation links with `cargo test -p dutchman-electronics --test doc_links`.
