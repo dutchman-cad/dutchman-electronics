@@ -1,0 +1,12 @@
+[package]
+name = "kicad-sexpr"
+description = "The bounded parser of the s-expression text that KiCad files are written in, shared by the readers of KiCad boards and schematics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

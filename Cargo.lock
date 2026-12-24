@@ -704,10 +704,15 @@ version = "0.4.0"
 dependencies = [
  "board-model",
  "geo",
+ "kicad-sexpr",
  "qrcodegen",
  "ruzstd",
  "serde_json",
 ]
+
+[[package]]
+name = "kicad-sexpr"
+version = "0.4.0"
 
 [[package]]
 name = "libc"
