@@ -89,6 +89,25 @@ At this base, moire generation still uses its existing `MAX_MOIRE_RINGS` clamp.
 Gerber job JSON remains dependent on the first-pass preflight change for its
 nesting bound; the byte cap alone does not provide that protection.
 
+## KiCad schematics
+
+The schematic reader came after this review. Paths are relative to `crates/kicad-sch/src/`; the
+text itself has the limits of `kicad-sexpr` (`MAX_NODES`, `MAX_DEPTH`, and `MAX_TOKEN_BYTES`).
+
+| Resource | Guard and failure behavior | Regression input |
+|---|---|---|
+| Bytes of the first file and all sheet files | `MAX_INPUT_BYTES` over their sum (`design.rs`); `ReadError` | None |
+| Bytes of the project file | `MAX_PROJECT_BYTES` (`folder.rs`); its variables are left out with a note | A project file that is not JSON (the byte limit has none) |
+| Uses of sheets, which double when each sheet holds two | `MAX_SHEETS` (`design.rs`); `ReadError` | 20 files that each hold the next one twice |
+| Sheets inside sheets | `MAX_SHEET_DEPTH`, and no file inside itself (`design.rs`); the sheet is left out with a note | A file that names itself, and two that name each other |
+| Symbols, lines, and labels over all uses of sheets | `MAX_ITEMS` (`design.rs`); `ReadError` | None |
+| Places compared with wires and buses | Lines found by their row or column, then `MAX_CHECKS` (`nets.rs`); `ReadError` | None |
+| Nets of bus labels | `MAX_MEMBERS` for a label and `MAX_ALIASES` for aliases in a row (`bus.rs`), and `MAX_BUS_NETS` over all (`nets.rs`); the rest is left out with a note, or `ReadError` | `D[0..4000000000]`, and an alias that lists itself twice |
+| Text variables | `MAX_DEPTH`, `MAX_LEN`, and `MAX_STEPS` (`vars.rs`); the variable stays as written, with a counted note | A variable that names itself twice |
+| References that lead from symbol to symbol inside one variable | One `:` at most (`design.rs`); the variable stays as written | `${R1:R1:...}` with 100,000 references |
+| Symbols that extend one another | `MAX_EXTENDS` (`place.rs`); the part is left out with a note | A symbol that extends itself |
+| Pins of one stacked number | `MAX_STACKED` (`place.rs`); the number is taken as written | `[0-4000000000]` |
+
 ## Altium work bounded by the size of the file
 
 We reviewed the Altium reader again for work and memory that grow faster than the
