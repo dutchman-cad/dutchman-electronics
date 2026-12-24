@@ -825,7 +825,9 @@ We can keep the rings of a pad with a round drill in its middle and circular, ov
 rounded copper. Another pad that needs them gets a `target.feature_dropped` note.
 
 KiCad also draws a ring on a layer that has none in the document where a track or zone of the same
-net joins the hole. A `target.intent_flattened` note reports that.
+net joins the hole. A `target.intent_flattened` note reports that. A line or filled shape of a
+footprint brings no ring back: on a board of our own, KiCad 10.0.9 drew the inner ring of a via for
+a track that reached its hole, and for no footprint line or filled rectangle that did.
 
 We measured the forms on boards made by hand with KiCad 10.0.9. It saved a via's `padstack` with an
 entry for every copper layer but `F.Cu`, for through, blind, and buried vias, and joined copper on

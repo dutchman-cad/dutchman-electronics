@@ -5,12 +5,12 @@
 //! The first two tokens remove a ring by connection, not by layer. The third names the layers
 //! that keep their ring until KiCad fills zones, so we name every ring that the first two do not
 //! keep on their own.
-use super::quoted;
+use super::{annotations, quoted};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::{Board, NetRef};
 use std::collections::BTreeSet;
 
-/// The nets that have a route or a zone on each layer, by layer ID and net ID. KiCad puts a ring
+/// The nets that have a track or a zone on each layer, by layer ID and net ID. KiCad puts a ring
 /// back where one of them joins the hole.
 pub(super) struct Joins<'a>(BTreeSet<(&'a str, &'a str)>);
 
@@ -18,6 +18,10 @@ impl<'a> Joins<'a> {
     pub(super) fn new(board: &'a Board) -> Joins<'a> {
         let mut joins = BTreeSet::new();
         for route in board.routes.values() {
+            // A part's line is a shape of its footprint, which joins nothing in KiCad.
+            if annotations::owner(board, route.owner.as_ref()).is_some() {
+                continue;
+            }
             if let NetRef::Net { id } = &route.net {
                 joins.insert((route.layer.as_str(), id.as_str()));
             }
