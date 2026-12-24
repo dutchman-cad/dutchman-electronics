@@ -316,6 +316,12 @@ impl ColorWords {
     }
 }
 
+/// Keeps the finish names out of the JSON of a board whose file names none.
+#[cfg(feature = "serde")]
+fn no_finish_names(names: &[Option<String>; 2]) -> bool {
+    names.iter().all(Option::is_none)
+}
+
 /// How the board's faces look, as the file records it. `None` where the file says nothing.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -336,7 +342,10 @@ pub struct Appearance {
     pub bottom_finish: Option<SurfaceFinish>,
     /// The name the file gives the top and the bottom finish; `None` where it names none and
     /// the finish above is only the reader's own picture.
-    #[cfg_attr(feature = "serde", serde(skip))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "no_finish_names")
+    )]
     pub finish_names: [Option<String>; 2],
     /// The solder mask's color where it lies over copper, when the file's own view draws it
     /// apart from the rest of the mask (tscircuit draws masked traces a lighter green).

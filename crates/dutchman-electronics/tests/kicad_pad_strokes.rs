@@ -42,7 +42,8 @@ fn kicad() -> BTreeMap<Key, Measure> {
             ))
         })
         .collect();
-    assert_eq!(pads.len(), 36);
+    // 18 pads of U1 and 8 each of U2 and U3.
+    assert_eq!(pads.len(), 34);
     pads
 }
 

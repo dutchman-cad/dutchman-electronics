@@ -153,6 +153,12 @@ fn resaved_stacks_match_original_probes() {
         // number whose meaning no board of ours shows.
         assert!(saved.nets_stated && !original.nets_stated, "{name}");
         saved.nets_stated = false;
+        // The originals mark castellated pads; the files KiCad 10 saved from them do not.
+        assert!(
+            original.fabrication.castellated_pads && !saved.fabrication.castellated_pads,
+            "{name}"
+        );
+        saved.fabrication.castellated_pads = true;
         assert_eq!(saved, original, "{name}");
     }
 }

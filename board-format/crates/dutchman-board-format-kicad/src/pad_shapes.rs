@@ -1682,7 +1682,14 @@ fn custom(
     let (anchor, room) = inside(&paths, wanted)
         .ok_or("This pad shape is too thin for KiCad, so it is missing from the new file")?;
     let mut extra = String::from(" (options (clearance outline) (anchor circle)) (primitives");
+    // A contour that is the anchor's own circle is there already. As a primitive too, it would
+    // be in the pad twice after a read, and once more after each further trip. A pad of nothing
+    // else keeps it, so that its list of primitives is not empty.
+    let more = paths.iter().any(|p| !is_circle(p, anchor, room / 2.0));
     for path in &paths {
+        if more && is_circle(path, anchor, room / 2.0) {
+            continue;
+        }
         let points = corners(path, |p| flip.apply(turned(sub(p, anchor), turn))).ok_or(CURVES)?;
         extra.push_str(&format!(" (gr_poly {points} (width 0) (fill yes))"));
     }
@@ -1846,6 +1853,19 @@ fn circular(used: &CurveUse) -> Option<(Point, f64, f64, f64)> {
         Curve::Circle { center, radius } => Some((*center, *radius, 360.0 * a, 360.0 * (b - a))),
         _ => None,
     }
+}
+
+/// Whether a closed contour is the circle of this radius about this point, to a nanometer.
+fn is_circle(path: &[CurveUse], center: Point, radius: f64) -> bool {
+    const UNIT: f64 = 1e-6;
+    let mut around = 0.0;
+    let on_it = path.iter().all(|used| {
+        circular(used).is_some_and(|(c, r, _, sweep)| {
+            around += sweep.abs();
+            length(sub(c, center)) <= UNIT && (r - radius).abs() <= UNIT
+        })
+    });
+    on_it && around >= 360.0 - UNIT
 }
 
 /// A closed contour as a KiCad `pts` list with every corner moved by `map`, which must not bend

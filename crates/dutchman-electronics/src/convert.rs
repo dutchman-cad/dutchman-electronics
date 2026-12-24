@@ -342,11 +342,8 @@ fn convert(
         // its own setting, and the purpose of a layer that it keeps.
         // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none.
         let kept = dutchman_board_format_kicad::SharedSettings::new(&document);
-        notes.retain(|n| {
-            !kept.keeps(n)
-                && !board_neutral::kicad_keeps_purpose(&outcome.board, n)
-                && !(own_rules && is_pad_net(n))
-        });
+        notes.retain(|n| !kept.keeps(n) && !(own_rules && is_pad_net(n)));
+        board_neutral::leave_out_kept_purposes(&outcome.board, &mut notes);
     }
     *losses = summary(&document, &notes, request);
     // Shorts that the source has itself are reported apart: nothing is lost, so `--strict` does

@@ -66,18 +66,25 @@ fn layer_note(lost: &str) -> String {
     format!("The new file loses this about the layer: {lost}. Check the layer there.")
 }
 
-/// Whether a KiCad board made from `board` loses nothing that this note names: a note that only
-/// the purpose of a layer is lost, where the layer holds nothing, where it is KiCad's own layer of
-/// that purpose, or where the purpose is the centers of parts, which KiCad takes from the position
-/// of each footprint. A caller leaves such a note out of the report of the KiCad board.
-pub fn kicad_keeps_purpose(board: &b::Board, note: &Note) -> bool {
-    !note.field_paths.is_empty()
-        && note.field_paths.iter().all(|path| {
+/// Takes out of `notes` what is not true of a KiCad board made from `board`: that the purpose of
+/// a layer is lost, where the layer holds nothing, where it is KiCad's own layer of that purpose,
+/// or where the purpose is the centers of parts, which KiCad takes from the position of each
+/// footprint. One note may count several layers: it keeps those that lose their purpose, and goes
+/// when none is left.
+pub fn leave_out_kept_purposes(board: &b::Board, notes: &mut Vec<Note>) {
+    notes.retain_mut(|note| {
+        let before = note.field_paths.len();
+        let message = &note.message;
+        note.field_paths.retain(|path| {
             let index = path
                 .strip_prefix("/layers/")
                 .and_then(|i| i.parse::<usize>().ok());
-            index.is_some_and(|i| keeps(board, i, &note.message))
-        })
+            !index.is_some_and(|i| keeps(board, i, message))
+        });
+        let gone = before.saturating_sub(note.field_paths.len());
+        note.count = note.count.saturating_sub(gone as u64);
+        gone == 0 || !note.field_paths.is_empty()
+    });
 }
 
 fn keeps(board: &b::Board, index: usize, message: &str) -> bool {

@@ -1,7 +1,7 @@
 //! We compare saved fills directly with our CC0 board files, without recalculating pours.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use board_model::{Contour, CopperItem, InputFormat, Segment};
+use board_model::{Board, Contour, CopperItem, Graphic, InputFormat, Segment, Side};
 use kicad_pcb::{sexpr::Node, KiCad};
 use std::{fs, path::Path};
 
@@ -69,6 +69,46 @@ fn matches(c: &Contour, p: &[(f64, f64)]) -> bool {
                 _ => false,
             })
         })
+}
+
+/// Every area a zone's saved fill became, as its layer's name, contour, and holes: copper, an
+/// opening of the solder mask, or a drawn area of the silkscreen.
+fn areas(board: &Board) -> Vec<(&str, &Contour, &[Contour])> {
+    let copper = board.copper.iter().filter_map(|item| match item {
+        CopperItem::Region {
+            layer,
+            contour,
+            holes,
+            ..
+        } => Some((
+            board.layers[*layer].name.as_str(),
+            contour,
+            holes.as_slice(),
+        )),
+        _ => None,
+    });
+    let openings = board.mask_openings.iter().map(|m| {
+        let layer = if m.side == Side::Top {
+            "F.Mask"
+        } else {
+            "B.Mask"
+        };
+        (layer, &m.contour, m.holes.as_slice())
+    });
+    let drawn = board.graphics.iter().filter_map(|g| match g {
+        Graphic::Area {
+            layer,
+            contour,
+            holes,
+            ..
+        } => Some((
+            board.layers[*layer].name.as_str(),
+            contour,
+            holes.as_slice(),
+        )),
+        _ => None,
+    });
+    copper.chain(openings).chain(drawn).collect()
 }
 
 fn audit(kind: &str) {
@@ -160,18 +200,16 @@ fn audit(kind: &str) {
                     ));
                 }
             }
+            // An isolated zone holds no other copper, so all its copper is its fill's.
+            assert!(
+                read.board
+                    .copper
+                    .iter()
+                    .all(|item| matches!(item, CopperItem::Region { .. })),
+                "zone copper must be a region"
+            );
             let mut actual = Vec::new();
-            for item in &read.board.copper {
-                let CopperItem::Region {
-                    layer,
-                    contour,
-                    holes,
-                    ..
-                } = item
-                else {
-                    panic!("zone copper must be a region")
-                };
-                let name = read.board.layers[*layer].name.as_str();
+            for (name, contour, holes) in areas(&read.board) {
                 actual.push((name, false, contour));
                 actual.extend(holes.iter().map(|h| (name, true, h)));
             }
@@ -192,21 +230,16 @@ fn audit(kind: &str) {
                 // Also verify the ordinary whole-board path, including
                 // footprint-owned fills, without confusing graphic regions.
                 assert!(
-                    full.board.copper.iter().any(|item| match item {
-                        CopperItem::Region {
-                            layer: l,
-                            contour,
-                            holes,
-                            ..
-                        } if full.board.layers[*l].name == layer => {
-                            if hole {
-                                holes.iter().any(|h| matches(h, &ring))
-                            } else {
-                                matches(contour, &ring)
-                            }
-                        }
-                        _ => false,
-                    }),
+                    areas(&full.board)
+                        .into_iter()
+                        .any(|(name, contour, holes)| {
+                            name == layer
+                                && if hole {
+                                    holes.iter().any(|h| matches(h, &ring))
+                                } else {
+                                    matches(contour, &ring)
+                                }
+                        }),
                     "{}",
                     path.display()
                 );

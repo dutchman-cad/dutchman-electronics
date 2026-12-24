@@ -324,10 +324,13 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     // fact is in the document are gone, and the one about the text names what is lost. And again
     // when a TrueType text got its font's name and the em as its size: only that text, with its
     // place at the bottom anchor, and its note differ. And again when the notes got plain words:
-    // only the messages of four notes differ.
+    // only the messages of four notes differ. And again when colors and more rules were read: the
+    // faces have Altium's 3D view colors, with a note that says so in place of the one that they
+    // are lost, the distance between holes is a rule, and the note about the 26 rules left names
+    // their kinds.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "a5c55921cbe31cd78ee45f8ef4ffc4b8f02b8e9e52d4dc2cad25eafda6459d26"
+        "55e69f4d76741991ea44951d8c9ec300ad435da2b9a312d235c7509239e56053"
     );
     // Without the font file, `convert` differs only for a TrueType text's size.
     read.fonts.clear();

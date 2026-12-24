@@ -12,7 +12,7 @@ mod classes;
 mod copper;
 mod dimensions;
 mod drawings;
-pub use drawings::{kicad_keeps_purpose, PLACED_BY_BASELINE};
+pub use drawings::{leave_out_kept_purposes, PLACED_BY_BASELINE};
 mod drawn;
 mod fit;
 mod keepouts;

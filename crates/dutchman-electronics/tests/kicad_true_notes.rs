@@ -75,7 +75,8 @@ fn a_kicad_board_gets_no_note_of_what_it_keeps() {
 /// A pad whose net the board does not list does lose it, and a note says so.
 #[test]
 fn a_net_that_cannot_be_found_is_still_noted() {
-    let text = BOARD.replace(r#""F.Paste")))"#, r#""F.Paste") (net 7)))"#);
+    let text = BOARD.replace(r#""F.Paste"))"#, r#""F.Paste") (net 7))"#);
+    assert_ne!(text, BOARD);
     let found = notes(&text, "lost");
     assert!(
         found.iter().any(|n| n.message.contains("net number(s)")),

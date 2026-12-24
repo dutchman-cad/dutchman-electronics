@@ -206,7 +206,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `fp_curve` | Read | `Reader::graphic_item`, as for `gr_curve`. |
 | `component_classes` | Read | `Reader::footprint_classes`: the classes of the part by name. A name we cannot read is noted. A footprint with classes is always read as a part. |
 | `net_tie_pad_groups` | Read | `marks.rs`: kept by a conversion; another read counts it (`audit_metadata`). |
-| `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting. |
+| `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting, unless it says `no`. |
 | `embedded_fonts` | Skipped | `Reader::footprint`: a yes/no setting. |
 | `embedded_files` | Read | `embedded_models.rs`: the footprint's list of its 3D models. Other files are noted. |
 | `sheetfile` | Skipped | `Reader::footprint`: the schematic sheet's file name. |
