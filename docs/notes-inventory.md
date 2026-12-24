@@ -105,6 +105,10 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
 | `crates/eagle-brd/src/copper.rs` | {} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more} |
+| `crates/eagle-brd/src/copper.rs` | {count} pad(s) saved with a first mark: the mark was omitted |
+| `crates/eagle-brd/src/copper.rs` | {count} pad(s) with a thermal setting of their own: the setting was omitted |
+| `crates/eagle-brd/src/copper.rs` | {count} text(s) with a saved line distance: the distance was omitted |
+| `crates/eagle-brd/src/copper.rs` | {} signal(s) omitted, because no copper that we read is on them: {}{more} |
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
