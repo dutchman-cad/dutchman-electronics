@@ -432,6 +432,7 @@ fn convert(
     for (path, _) in &files {
         read.check(path)?;
     }
+    read.check_models(&files)?;
     let made = make_folder(models.folder.as_deref())?;
     if let Err(error) = publish(&files, request.force) {
         if let Some(folder) = made {
@@ -754,8 +755,8 @@ fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Res
 #[derive(Default)]
 struct ReadFiles<'a> {
     files: Vec<PathBuf>,
-    /// The board's folder and the board itself, for a format that names 3D model files.
-    models: Option<(PathBuf, &'a [u8])>,
+    /// The board's path and its content, for a format that names 3D model files.
+    models: Option<(&'a Path, &'a [u8])>,
     /// The folder whose Gerber and drill files are one set.
     gerber: Option<PathBuf>,
     /// The folder of an ODB++ job: everything in its subfolders is the job's.
@@ -800,7 +801,7 @@ impl<'a> ReadFiles<'a> {
         #[cfg(not(feature = "tscircuit"))]
         let links = kicad;
         if links {
-            read.models = folder.canonicalize().ok().map(|f| (f, &input.bytes[..]));
+            read.models = Some((input.path.as_path(), &input.bytes[..]));
         }
         #[cfg(feature = "tscircuit")]
         if has_extension(&request.input, "tsx") {
@@ -848,12 +849,6 @@ impl<'a> ReadFiles<'a> {
                     .is_ok_and(|rest| rest.components().count() > 1)
             });
         let held = held
-            || self.models.as_ref().is_some_and(|(folder, board)| {
-                target
-                    .strip_prefix(folder)
-                    .is_ok_and(|rest| names_model(board, rest))
-            });
-        let held = held
             || self.code.as_ref().is_some_and(|root| {
                 target.starts_with(root)
                     && ["ts", "tsx", "js", "jsx"]
@@ -868,35 +863,22 @@ impl<'a> ReadFiles<'a> {
         }
         Ok(())
     }
-}
 
-/// Whether `board` names the 3D model file at `rest` below its folder, whatever the model's
-/// ending: by its path, or by its name alone where a model is looked for so.
-fn names_model(board: &[u8], rest: &Path) -> bool {
-    if !["step", "stp", "wrl"]
-        .iter()
-        .any(|e| has_extension(rest, e))
-    {
-        return false;
+    /// Refuses to replace a 3D model file that the board names.
+    fn check_models(&self, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+        let Some((board, bytes)) = self.models else {
+            return Ok(());
+        };
+        let paths: Vec<&Path> = files.iter().map(|(path, _)| path.as_path()).collect();
+        match crate::model_names::named_model(board, bytes, &paths) {
+            Some(model) => Err(format!(
+                "{} may be a 3D model file that the board to convert names, so it is not \
+                 replaced; choose an --out file in another folder",
+                model.display()
+            )),
+            None => Ok(()),
+        }
     }
-    let stem = rest.with_extension("");
-    let mut parts: Vec<_> = stem.iter().map(|p| p.to_string_lossy()).collect();
-    let searched = parts.len() == 1
-        || (parts.len() == 2
-            && parts
-                .first()
-                .is_some_and(|p| p.eq_ignore_ascii_case("models")));
-    if searched {
-        parts = parts.split_off(parts.len().saturating_sub(1));
-    }
-    let named = format!("{}.", parts.join("/"));
-    // The name starts after a quote, a separator, or the colon of a link.
-    board
-        .windows(named.len().saturating_add(1))
-        .any(|found| match found.split_first() {
-            Some((before, found)) => b"\"/\\:".contains(before) && found == named.as_bytes(),
-            None => false,
-        })
 }
 
 /// With `--force`, a project or rules file beside `--out` is replaced only together with its board:
@@ -1838,29 +1820,29 @@ mod tests {
 
     #[test]
     fn a_model_file_that_the_board_names_is_one_that_is_read() {
-        let board = br#"(model "${KIPRJMOD}/3dmodels/x.wrl") (model "lib:y.step")"#;
-        for read in ["3dmodels/x.step", "y.step", "Models/y.step"] {
-            assert!(names_model(board, Path::new(read)), "{read}");
-        }
-        for other in [
-            "out/3dmodels/x.step",
-            "x.kicad_pcb",
-            "z.step",
-            "3dmodels/y.step",
-        ] {
-            assert!(!names_model(board, Path::new(other)), "{other}");
-        }
         let dir = std::env::temp_dir().join(format!("dutchman-models-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("3dmodels")).unwrap();
-        let model = dir.join("3dmodels/x.step");
-        std::fs::write(&model, b"mine").unwrap();
-        let read = ReadFiles {
-            models: Some((dir.canonicalize().unwrap(), &board[..])),
-            ..ReadFiles::default()
+        let path = dir.join("a.kicad_pcb");
+        let files = ["x.step", "y.step", "new.step"]
+            .map(|name| (dir.join("3dmodels").join(name), b"ours".to_vec()));
+        for (model, _) in files.iter().take(2) {
+            std::fs::write(model, b"mine").unwrap();
+        }
+        let check = |board: &str| {
+            let read = ReadFiles {
+                models: Some((path.as_path(), board.as_bytes())),
+                ..ReadFiles::default()
+            };
+            read.check_models(&files)
         };
-        let checked = read.check(&model);
+        let named = check(r#"(model "a.step") (model "3DModels\\Y.wrl")"#);
+        // A file that is not there yet replaces nothing.
+        let other = check(r#"(model "3dmodels/new.step") (model "3dmodels/xx.step")"#);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(checked.is_err());
+        let said = named.unwrap_err();
+        assert!(said.contains("y.step"), "{said}");
+        assert!(said.contains("choose an --out file in another folder"));
+        assert_eq!(other, Ok(()));
     }
 
     #[test]

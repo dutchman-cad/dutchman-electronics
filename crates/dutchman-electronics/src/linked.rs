@@ -543,7 +543,7 @@ fn strip_verbatim(path: &str) -> String {
 }
 
 /// The nearest same-stem project, in the board folder or at most two parents above it.
-fn project_root(board: &Path, folder: &Path) -> PathBuf {
+pub(crate) fn project_root(board: &Path, folder: &Path) -> PathBuf {
     let Some(stem) = board.file_stem() else {
         return folder.to_path_buf();
     };

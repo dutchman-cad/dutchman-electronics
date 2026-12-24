@@ -880,3 +880,67 @@ fn force_writes_over_no_project_beside_the_board() {
         assert_eq!(std::fs::read(&kept).unwrap(), b"{}");
     }
 }
+
+/// The model that the board names is a person's own, whichever way the board writes its path.
+#[test]
+fn force_writes_over_no_model_that_the_board_names() {
+    let scratch = Scratch::new("named-model");
+    let folder = scratch.0.join("board");
+    for made in ["board/shapes", "lib"] {
+        std::fs::create_dir_all(scratch.0.join(made)).unwrap();
+    }
+    let source = std::fs::read_to_string(kicad("k10-one-resistor.kicad_pcb")).unwrap();
+    let (before, link) = source.split_once("(model \"").unwrap();
+    let (_, after) = link.split_once('"').unwrap();
+    let board = folder.join("a.kicad_pcb");
+    let inner = folder.join("shapes").join("part.step");
+    let outer = scratch.0.join("lib").join("part.step");
+    let full = outer.display().to_string().replace('\\', "\\\\");
+    for (name, model, kept) in [
+        ("shapes/part.step", &inner, true),
+        (r"shapes\\part.step", &inner, true),
+        ("Shapes/PART.STEP", &inner, true),
+        ("../board/shapes/part.step", &inner, true),
+        (r"D:\\old\\shapes\\part.step", &inner, true),
+        ("../lib/part.step", &outer, true),
+        (full.as_str(), &outer, true),
+        ("shapes/xpart.step", &inner, false),
+    ] {
+        std::fs::write(&board, format!("{before}(model \"{name}\"{after}")).unwrap();
+        std::fs::write(model, b"mine").unwrap();
+        let done = convert(&board, "neutral", model, &["--force"]);
+        let said = text(&done.stderr);
+        assert_eq!(done.status.success(), !kept, "{name}: {said}");
+        let mine = std::fs::read(model).unwrap() == b"mine";
+        assert_eq!(mine, kept, "{name}");
+        if kept {
+            assert!(said.contains("part.step"), "{name}: {said}");
+            assert!(said.contains("in another folder"), "{name}: {said}");
+        }
+    }
+}
+
+/// Our own output is replaced as asked, also when the board converted is one we wrote, and a
+/// model of ours that was changed comes back.
+#[test]
+fn a_second_forced_run_replaces_our_own_output() {
+    let scratch = Scratch::new("again");
+    let first = scratch.0.join("a.kicad_pcb");
+    let second = scratch.0.join("next").join("b.kicad_pcb");
+    std::fs::create_dir_all(scratch.0.join("next")).unwrap();
+    for (board, out) in [
+        (altium("one-step-resistor.PcbDoc"), &first),
+        (first.clone(), &second),
+    ] {
+        let done = convert(&board, "kicad", out, &[]);
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        let model = the_model(&out.parent().unwrap().join("3dmodels"));
+        let held = std::fs::read(&model).unwrap();
+        std::fs::write(&model, b"changed").unwrap();
+        for _ in 0..2 {
+            let done = convert(&board, "kicad", out, &["--force"]);
+            assert!(done.status.success(), "{}", text(&done.stderr));
+            assert_eq!(std::fs::read(&model).unwrap(), held);
+        }
+    }
+}
