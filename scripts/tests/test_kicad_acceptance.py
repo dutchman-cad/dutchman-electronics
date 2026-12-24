@@ -281,6 +281,11 @@ class CompareTests(unittest.TestCase):
         for net in ('OTHER', None):
             found = [record(net, 'VIA', '', 10, 20), records[1]]
             self.assertEqual(compare(self.VIA, self.PAD, found=found)['result'], 'wrong', net)
+        # Two notes do not make one: the via's note must name the other copper itself.
+        notes = [{'message': words, 'paths': [path]} for path in (self.VIA, self.PAD)]
+        apart = check.compare_nets(points, records, check.Losses(notes),
+                                   check.short_nets('b', data, notes))
+        self.assertEqual(apart.result()['result'], 'wrong')
         # We never saw KiCad give a pad another net.
         found = [record('SIG', 'VIA', '', 10, 20), record('SIG', 'R1', '2', 30, 21)]
         self.assertEqual(compare(self.VIA, self.PAD, found=found)['result'], 'wrong')
@@ -640,47 +645,118 @@ class CompareTests(unittest.TestCase):
         lost = parsed(zone(0, '(fill yes)', piece(0, 5)), zone(20, '(fill yes)', piece(20)))
         self.assertEqual(check.compare_refill(written, lost).result()['result'], 'wrong')
 
+    @staticmethod
+    def filled_zone(*outlines, width=0.2):
+        """A zone of GND with these saved fills, each as its corners, and this minimum width."""
+        fills = ''.join(
+            f'(filled_polygon (layer "F.Cu") (pts {" ".join(f"(xy {x} {y})" for x, y in points)}))'
+            for points in outlines)
+        least = '' if width is None else f'(min_thickness {width})'
+        return check.parse_board(f'(kicad_pcb (zone (net "GND") (layer "F.Cu") {least} {fills}))')
+
+    def fingered(self, length, at=5.0, width=0.2):
+        """A square of 10 mm with a finger of copper 0.05 mm wide on its right side."""
+        finger = [(10, at), (10 + length, at), (10 + length, at + 0.05), (10, at + 0.05)]
+        return self.filled_zone([(0, 0), (10, 0), *(finger if length else []), (10, 10), (0, 10)],
+                                width=width)
+
     def test_refill_probe(self):
-        def filled(width, net='GND'):
-            return check.parse_board(
-                f'(kicad_pcb (zone (net "{net}") (layer "F.Cu") (filled_polygon (layer "F.Cu") '
-                f'(pts (xy 0 0) (xy {width} 0) (xy {width} 10) (xy 0 10)))))')
+        filled = self.fingered
 
         def compare(again, finer):
             return check.compare_refill(filled(10), again, lambda: finer,
                                         named={('F.Cu', 'GND'): ['z']}).result()
 
         # The copper that a refill loses is back with a finer width and arc: a note.
-        noted = compare(filled(9), filled(9.999))
+        noted = compare(filled(0), filled(9.999))
         self.assertEqual((noted['result'], noted['wrong']), ('noted', []))
-        self.assertIn('90.000 mm2 in 1 piece(s), saved 100.000', noted['noted'][0])
+        self.assertIn('100.000 mm2 in 1 piece(s), saved 100.500', noted['noted'][0])
         self.assertIn('minimum width', noted['noted'][0])
         self.assertTrue(noted['noted'][0].endswith('a note names z'))
         # Copper that stays lost, or a probe with copper to spare, has another cause.
-        self.assertEqual(compare(filled(9), filled(9.5))['result'], 'wrong')
-        self.assertEqual(compare(filled(9), filled(11))['result'], 'wrong')
+        self.assertEqual(compare(filled(0), filled(5))['result'], 'wrong')
+        self.assertEqual(compare(filled(0), filled(15))['result'], 'wrong')
         # A whole fill that is gone, also from the probe.
-        self.assertEqual(compare(filled(9), check.parse_board('(kicad_pcb)'))['result'], 'wrong')
+        self.assertEqual(compare(filled(0), check.parse_board('(kicad_pcb)'))['result'], 'wrong')
         # A refill that adds copper is wrong, and no probe is asked.
         def unasked():
             self.fail('the probe was asked')
         # The source's own board, filled again, explains a saved fill that is out of date.
-        old = check.compare_refill(filled(10), filled(11), None, lambda: filled(11)).result()
+        old = check.compare_refill(filled(10), filled(15), None, lambda: filled(15)).result()
         self.assertEqual(old['wrong'], [])
         self.assertIn('out of date', old['noted'][0])
-        other = check.compare_refill(filled(10), filled(11), None, lambda: filled(12)).result()
+        other = check.compare_refill(filled(10), filled(15), None, lambda: filled(25)).result()
         self.assertEqual(len(other['wrong']), 1)
-        added = check.compare_refill(filled(10), filled(11), unasked).result()
+        added = check.compare_refill(filled(10), filled(15), unasked).result()
         self.assertEqual(added['result'], 'wrong')
         # Nothing differs, so nothing is asked.
         same = check.compare_refill(filled(10), filled(10), unasked).result()
         self.assertEqual(same['result'], 'right')
 
+    def test_only_narrow_copper_may_go(self):
+        square = [(0, 0), (10, 0), (10, 10), (0, 10)]
+        # A second square of 3 mm that hangs on a neck 0.05 mm wide.
+        hung = [(0, 0), (10, 0), (10, 5), (12, 5), (12, 4), (15, 4), (15, 7), (12, 7), (12, 5.05),
+                (10, 5.05), (10, 10), (0, 10)]
+
+        def compare(saved, again, width=0.2):
+            # The finer fill has all the saved copper, so only the shapes can tell.
+            written = self.filled_zone(saved, width=width)
+            return check.compare_refill(written, self.filled_zone(again), lambda: written,
+                                        named={('F.Cu', 'GND'): ['z']}).result()
+
+        # KiCad cuts the neck and removes what it cut off: that copper was wide.
+        gone = compare(hung, square)
+        self.assertEqual((gone['result'], gone['noted']), ('wrong', []))
+        self.assertIn('copper at least 0.2 mm wide, the minimum width, is gone at', gone['wrong'][0])
+        # The neck goes, and what hung on it stays.
+        cut = self.filled_zone(square, [(12, 4), (15, 4), (15, 7), (12, 7)])
+        self.assertEqual(check.compare_refill(
+            self.filled_zone(hung), cut, lambda: self.filled_zone(hung),
+            named={('F.Cu', 'GND'): ['z']}).result()['result'], 'noted')
+        # A corner of a wide area goes, however small the area is.
+        bitten = [(0, 0), (10, 0), (10, 9.5), (9.5, 10), (0, 10)]
+        self.assertIn('is gone at', compare(square, bitten)['wrong'][0])
+        # The same piece is narrow for a minimum width of 3.2 mm, but the square it hung on is not.
+        self.assertEqual(compare(hung, square, width=3.2)['result'], 'noted')
+        # A zone that states no minimum width has no narrow copper.
+        self.assertEqual(compare(hung, square, width=None)['result'], 'wrong')
+
+    def test_a_refill_adds_no_copper_in_place_of_what_it_leaves_out(self):
+        def compare(again):
+            written = self.fingered(10)
+            return check.compare_refill(written, again, lambda: written,
+                                        named={('F.Cu', 'GND'): ['z']}).result()
+
+        self.assertEqual(compare(self.fingered(0))['result'], 'noted')
+        # Less copper in all, but some of it where none was saved.
+        moved = compare(self.fingered(5, at=8))
+        self.assertEqual((moved['result'], moved['noted']), ('wrong', []))
+        self.assertIn('the refill adds copper at', moved['wrong'][0])
+
+    def test_narrow_copper_beside_a_hole_and_an_edge_that_moves(self):
+        def shape(finger, left=0.0, hole=4.0):
+            # A square of 10 mm with a hole, joined to the outline by a slit as KiCad writes it.
+            ring = [(left, 0), (10, 0)]
+            ring += [(10, 5), (11, 5), (11, 5.05), (10, 5.05)] if finger else []
+            ring += [(10, 10), (left, 10), (left, 5), (3, 5), (3, 7), (3 + hole, 7),
+                     (3 + hole, 3), (3, 3), (3, 5), (left, 5)]
+            return ring
+
+        def beyond(again):
+            fills = check.zone_fills(self.filled_zone(shape(True)))
+            found = check.zone_fills(self.filled_zone(again))
+            return check.beyond_narrow([(f['width'], f['outline']) for f in fills],
+                                       [f['outline'] for f in found])
+
+        self.assertIsNone(beyond(shape(False)))
+        self.assertIsNone(beyond(shape(False, left=0.008)))
+        self.assertIn('is gone', beyond(shape(False, left=0.03)))
+        self.assertIn('adds copper', beyond(shape(False, hole=3.9)))
+        self.assertIn('is gone', beyond(shape(False, hole=4.1)))
+
     def test_a_refill_needs_a_note_that_names_the_zones(self):
-        def filled(width):
-            return check.parse_board(
-                f'(kicad_pcb (zone (net "GND") (layer "F.Cu") (filled_polygon (layer "F.Cu") '
-                f'(pts (xy 0 0) (xy {width} 0) (xy {width} 10) (xy 0 10)))))')
+        filled = self.fingered
 
         def zone(net, layer, **more):
             return {'net': {'state': 'net', 'id': net}, 'layers': [layer], 'fill': {}, **more}
@@ -693,7 +769,7 @@ class CompareTests(unittest.TestCase):
         def note(*zones):
             return {'message': words, 'paths': [f'/boards/b/zones/{zone}' for zone in zones]}
 
-        def compare(*notes, again=9, opened=frozenset()):
+        def compare(*notes, again=0, opened=frozenset()):
             return check.compare_refill(
                 filled(10), filled(again), lambda: filled(10), None,
                 check.refill_zones('b', data, notes), lambda: opened).result()
@@ -713,7 +789,7 @@ class CompareTests(unittest.TestCase):
         self.assertIn('loses a connection', cut['wrong'][0])
         self.assertEqual(compare(note('z'), opened={'sig'})['result'], 'noted')
         # The note explains no copper that a refill adds.
-        self.assertEqual(compare(note('z'), again=11)['result'], 'wrong')
+        self.assertEqual(compare(note('z'), again=15)['result'], 'wrong')
         # Every filled zone of the net on the layer needs its name.
         data['zones'].update(y=zone('n2', 'top'), x=zone('n2', 'bottom'), w=zone('n1', 'top'))
         self.assertEqual(compare(note('z'))['result'], 'wrong')

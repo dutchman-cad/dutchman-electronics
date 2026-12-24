@@ -562,10 +562,16 @@ Keeping small islands is not a cause: the zones already say which to keep
 
 We write neither a smaller minimum width than the source states nor a `max_error`, which no source
 states. [The acceptance check](kicad-acceptance.md) takes a difference as `noted` for this reason
-only: the refill adds no copper, a second refill with the minimum width and `max_error` at
-0.001 mm has the saved area within the same 0.1 percent, a note of the reader names every filled
-zone of that net on that layer, and the net loses no connection. Lost connections are a column of
-their own too, and stay `wrong` there.
+only: a note of the reader names every filled zone of that net on that layer, the net loses no
+connection, the refill leaves out only narrow copper and adds none, and a second refill with the
+minimum width and `max_error` at 0.001 mm has the saved area within the same 0.1 percent. Lost
+connections are a column of their own too, and stay `wrong` there.
+
+Narrow is what no disc as wide as the zone's minimum width covers within the saved fill. The check
+lays both fills on a grid of points 0.005 mm apart and lets an edge lie 0.01 mm off, since KiCad
+draws round clearances as chords. All that such discs cover must still be there: a wide area that
+KiCad removes because it cut off a narrow neck to it is `wrong`. So is copper where none was
+saved, even when the refill has less copper in all.
 
 Some differences stay `wrong`, because neither setting explains them. Among them:
 
