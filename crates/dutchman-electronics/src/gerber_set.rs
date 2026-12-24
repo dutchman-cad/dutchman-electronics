@@ -33,6 +33,9 @@ const HEAD: usize = 4096;
 
 /// The most names an error or note lists.
 const MAX_LISTED: usize = 20;
+/// The most entries that may turn out larger than the archive says and than the room left. Each is
+/// inflated until that room is full, so the files after them are not tried.
+const MAX_UNDERSTATED: usize = 4;
 
 /// Reads the set `entry` belongs to; `bytes` are the entry's own, already read. When the bytes
 /// are a ZIP, the set is read from it, and `zip_entry` may name its entry.
@@ -503,11 +506,20 @@ fn read_zip_with(
     let mut used = survey.used;
     let mut files: Vec<SetFile> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
+    let mut understated = 0usize;
     for f in members {
         let Some(e) = survey.archive.entries.get(f.index) else {
             continue;
         };
-        match survey.archive.read(e, limit.saturating_sub(used)) {
+        if understated >= MAX_UNDERSTATED {
+            skipped.push(format!(
+                "{} (files before it hold more than the archive says)",
+                f.path
+            ));
+            continue;
+        }
+        let left = limit.saturating_sub(used);
+        match survey.archive.read(e, left) {
             Ok(data) => {
                 used = used.saturating_add(data.len());
                 files.push(SetFile {
@@ -521,10 +533,15 @@ fn read_zip_with(
                     f.path
                 ));
             }
-            Err(Fail::TooLarge) => skipped.push(format!(
-                "{} (the set would pass {limit} bytes uncompressed)",
-                f.path
-            )),
+            Err(Fail::TooLarge) => {
+                if e.size <= u64::try_from(left).unwrap_or(u64::MAX) {
+                    understated = understated.saturating_add(1);
+                }
+                skipped.push(format!(
+                    "{} (the set would pass {limit} bytes uncompressed)",
+                    f.path
+                ));
+            }
             Err(Fail::Damaged(why)) => {
                 return Err(format!("{shown} is damaged: {}: {why}", f.path));
             }
@@ -819,6 +836,42 @@ mod tests {
         assert_eq!(zipped, folder);
         let e = read_zip("fab.zip", &bytes, Some("zz-bomb.gbr"), limit).unwrap_err();
         assert!(e.contains("zz-bomb.gbr inflates to more than"), "{e}");
+    }
+
+    #[test]
+    fn many_bombs_are_not_all_inflated() {
+        let mut files = entries("altium-all-features", "", true);
+        let mut data = b"%TF.FileFunction,Other,Comment*%\n%FSLAX46Y46*%\n%MOMM*%\n".to_vec();
+        data.resize(2 << 20, b'\n');
+        for i in 0..8 {
+            let mut bomb = File::new(&format!("zz-bomb-{i}.gbr"), &data);
+            bomb.stated_size = Some(100);
+            files.push(bomb);
+        }
+        let set: usize = files_of("altium-all-features")
+            .iter()
+            .map(|(_, b)| b.len())
+            .sum();
+        let limit = set + (1 << 20);
+        let mut read = read_zip("fab.zip", &zip(&files), None, limit).unwrap();
+        let note = read.notes.pop().unwrap().message;
+        assert_eq!(note.matches("(the set would pass").count(), 4, "{note}");
+        assert_eq!(note.matches("(files before it hold").count(), 4, "{note}");
+    }
+
+    #[test]
+    fn a_small_tar_gz_that_unpacks_past_the_limit_is_refused() {
+        let files = files_of("altium-all-features");
+        let filler = vec![b'\n'; 8 << 20];
+        let mut refs: Vec<_> = files
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.as_slice(), b'0'))
+            .collect();
+        refs.push(("zz-filler.gbr", &filler, b'0'));
+        let bytes = crate::tar::tests::gzip(&crate::tar::tests::tar(&refs));
+        assert!(bytes.len() < 1 << 20);
+        let e = read_zip("fab.tgz", &bytes, None, 4 << 20).unwrap_err();
+        assert!(e.contains("inflated size limit"), "{e}");
     }
 
     #[test]

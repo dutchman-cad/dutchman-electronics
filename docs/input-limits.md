@@ -120,6 +120,9 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | The net of a Circuit JSON trace, looked up in its list of ports for each via of its route | Looked up once for a trace | 60,000 ports and 60,000 route vias (`tscircuit-json/src/tests.rs`) |
 | Circuit JSON element types and field names in notes | `lib.rs:MAX_KINDS` (1,000) names of `MAX_NOTE_NAME` (200 characters), then one count | A type of 100,000 characters with 50,000 fields; 3,000 types (`tscircuit-json/src/tests.rs`) |
 | Circuit JSON texts past the stroke budget, drawn before they were dropped | `lib.rs:MAX_TEXT_BYTES` (4,000,000) of text for each board, checked first | 60 texts of 80,000 characters (`tscircuit-json/src/tests.rs`) |
+| Unpacking ZIP entries of a Gerber set that hold more than the archive says | `gerber_set.rs:MAX_UNDERSTATED` (4), each stopped at the room left of `MAX_INPUT_BYTES`; later files are not tried | 8 entries of 2 MiB that claim 100 bytes (`dutchman-electronics/src/gerber_set.rs`) |
+| Bytes a tar.gz unpacks to, whatever its trailer says | `tar.rs:gunzip` measures its output in pieces of 8 KiB against `MAX_INPUT_BYTES` | 1 MiB that claims 10 bytes; a set with an 8 MiB filler (`dutchman-electronics/src/tar.rs`, `gerber_set.rs`) |
+| Notes about the records of a pax header, and copies of a global tar path | `tar.rs:pax` gives one for each header; `PATHS_LIMIT` (64 MiB) for all paths | 50,000 records of four bytes; one path for 20,000 entries (`dutchman-electronics/src/tar.rs`) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON
