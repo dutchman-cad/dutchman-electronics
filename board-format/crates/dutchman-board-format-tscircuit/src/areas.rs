@@ -4,8 +4,8 @@ use super::beyond::{Lost, Tally};
 use super::growth::Growth;
 use super::shapes::chords_within;
 use super::{
-    extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side, transform,
-    SAME_POINT,
+    bare_graphic, extras, full_circle, loose, loss, mask, one_turn, polygon, serialized, side,
+    transform, SAME_POINT,
 };
 use dutchman_board_core::{Disposition, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
@@ -743,7 +743,7 @@ pub(super) fn pours<'a>(
                 if exposed.insert(*graphic) {
                     let path = format!("/boards/{bid}/graphics/{graphic}");
                     extras(
-                        &serialized(g),
+                        &bare_graphic(g),
                         &["layer", "geometry", "filled"],
                         &path,
                         notes,

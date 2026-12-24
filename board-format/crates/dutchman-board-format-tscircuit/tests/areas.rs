@@ -678,3 +678,27 @@ fn a_drawing_on_a_negative_plane_is_no_copper() {
     assert!(pour(&elements, "graphics/gap").is_none());
     assert!(lost(&notes, "graphics/gap"));
 }
+
+/// What a drawing says beside its shape is noted for a trace, a paste shape, and a mask opening.
+#[test]
+fn a_drawing_that_is_written_names_what_it_loses() {
+    let (_, notes) = written(|board| {
+        board["layers"]["mt"] = json!({"kind":"solder_mask","side":"top"});
+        board["layers"]["pt"] = json!({"kind":"paste","side":"top"});
+        let same = board["copper_regions"]["rounded"]["regions"][0].clone();
+        let square = json!({"outer":rectangle(2.0, -16.0, 4.0, -14.0, false)});
+        board["graphics"] = json!({
+            "trace": {"layer":"top","attributes":{"a":"1"},"stroke":{"width":0.3},"filled":false,
+                "geometry":{"type":"path","path":[line((9.0, -16.0), (10.0, -16.0))]}},
+            "paste": {"layer":"pt","attributes":{"a":"1"},"filled":true,
+                "geometry":{"type":"area","region":square}},
+            "opening": {"layer":"mt","attributes":{"a":"1"},"filled":true,
+                "geometry":{"type":"area","region":same}},
+        });
+    });
+    for id in ["trace", "paste", "opening"] {
+        assert!(lost(&notes, &format!("graphics/{id}/attributes")), "{id}");
+        assert!(!lost(&notes, &format!("graphics/{id}")), "{id}");
+        assert!(!lost(&notes, &format!("graphics/{id}/geometry")), "{id}");
+    }
+}
