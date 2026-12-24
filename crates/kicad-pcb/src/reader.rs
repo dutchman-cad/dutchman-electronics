@@ -180,8 +180,10 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
                 )
             }
             Some("duplicate_pad_numbers_are_jumpers")
-                if matches!(node.head(), Some("footprint" | "module")) =>
+                if matches!(node.head(), Some("footprint" | "module"))
+                    && item.str_at(0) != Some("no") =>
             {
+                // "no" is what a footprint without the setting has, so nothing is lost.
                 tally.add(
                     Severity::Info,
                     format!(
