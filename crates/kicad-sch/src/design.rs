@@ -432,7 +432,7 @@ impl Design {
     }
 
     /// What a variable means on a sheet. Every name was tried in a field and a label of our own
-    /// (the test schematics `text-variables` and `sheet-variables`).
+    /// (the test schematic `text-variables` and its lower sheet).
     fn sheet_value(&self, index: usize, name: &str) -> Option<String> {
         let sheet = self.sheets.get(index)?;
         let (_, file) = self.files.get(sheet.file)?;
