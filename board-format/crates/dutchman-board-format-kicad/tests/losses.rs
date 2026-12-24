@@ -420,6 +420,20 @@ fn a_stack_without_sheets_is_one_note() {
 }
 
 #[test]
+fn a_sheet_with_only_a_name_and_a_setting_is_noted() {
+    // Numbers: three sheets with no thickness; the middle one has a name and one setting.
+    let (text, notes) = changed(|board| {
+        board["stackup"] = json!({"strata":[
+            {"id":"s1","layer":"top"},
+            {"id":"s2","name":"Core","attributes":{"supplier":"any"}},
+            {"id":"s3","layer":"bot"}
+        ]});
+    });
+    assert!(!text.contains("(stackup"));
+    assert!(message(&notes, "stackup").contains("with their names and other settings,"));
+}
+
+#[test]
 fn a_stated_order_of_a_paste_margin_and_its_ratio_is_noted() {
     let path = "/boards/b/footprints/f/pads/p/padstack/margins/paste/order";
     for (ratio, noted) in [(-0.1, true), (0.0, false)] {
