@@ -81,6 +81,10 @@ Pads come only from the drawing that the sketch carries.
 | Drawings without a unit in their size | To confirm: we leave their pads out | 5 of 71 drawings |
 | A one-sided pad of a part on the bottom | To confirm: we leave it out | No sketch shows one with a trace |
 
+## Silkscreen of parts
+
+The part's drawing holds it in a group `silkscreen`. Observed: 71 of 71 carried parts with a board drawing have that group, and 69 of their part files also name the layer `silkscreen` under `views/pcbView/layers`. We read it when both name it, for parts on the top. One drawing also has a group `silkscreen0`, which we read as the bottom under the same rule (to confirm).
+
 ## Copper fills
 
 A `GroundPlaneModuleID` instance on `groundplane` (bottom) or `groundplane1` (top) has the finished copper as SVG in its property `svg`, seen from the top on both sides. Observed: in `controller-small`, 19 percent of the points on bottom traces lie on bottom fills as saved (traces of the filled net), against 64 percent when mirrored.
@@ -115,7 +119,7 @@ We have no proof for these, so nothing is read, and a note names what is there:
 
 - Curved wires. No sketch has one. An unknown element inside a wire gets a warning, and the wire is drawn straight.
 - The place of the parts' labels (`titleGeometry`).
-- The silkscreen drawings of parts. They are in the part's drawing, but the sketches that we have seen don't show which of it is printed.
+- The silkscreen of a carried part on the bottom: no sketch shows where it is printed then.
 - A picture or text of the top silkscreen that is marked as on the bottom.
 - Areas that keep copper out (`Copper0BlockerModuleID`, `Copper1BlockerModuleID`).
 - Solder mask, solder paste, and board thickness: the sketches state none.
@@ -125,4 +129,4 @@ We have no proof for these, so nothing is read, and a note names what is there:
 
 1. Container, outline, traces, vias, holes, parts, fills, texts, pads, and nets, with tests on sketches written by hand: this change.
 2. A sketch saved from Fritzing by us, with a curved wire, a one-sided part on the bottom, and a part whose hole size we set, to settle the "to confirm" rows.
-3. Silkscreen of carried parts, and keepout areas.
+3. Areas that keep copper out, and the silkscreen of parts on the bottom.

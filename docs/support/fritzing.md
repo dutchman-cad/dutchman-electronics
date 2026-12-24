@@ -23,7 +23,8 @@ We learned the format from published sketches with open licenses ([sources](../f
 | Pads that are skewed, clipped, painted by a style sheet, or in a drawing without a unit | Noted and left out | The note gives the reason |
 | Texts on the board | Approximated | Drawn in our own letters |
 | Pictures on silkscreen or copper | Approximated | Filled areas and lines. Curves become short straight lines |
-| Silkscreen drawings and printed names of parts | Noted and left out | |
+| Silkscreen drawings of parts that the file carries | Approximated | Lines, filled areas, and texts, for parts on the top. Texts are drawn in our own letters |
+| Silkscreen drawings of parts on the bottom, and the printed names of all parts | Noted and left out | |
 | Areas that keep copper out | Noted and left out | |
 | Nets | Approximated | Made from the stated connections, with the names of net labels and voltages. A library part can join pins in a way that the file does not say, and a note counts those parts |
 | Board thickness | Approximated | Not in the file: 1.6 mm is assumed, with a note |

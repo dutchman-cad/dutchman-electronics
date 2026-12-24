@@ -136,7 +136,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the ring around {count} hole(s): no sketch shows whether it is copper |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the pads of {count} part(s): they come from Fritzing's parts library, and the file does not hold their drawings |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} copper shape(s) in the drawings of parts that belong to no pin |
-| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the silkscreen drawing of {count} part(s) |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the silkscreen drawing of {count} part(s) on the bottom: no sketch shows where it is printed then |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} silkscreen shape(s) in the drawings of parts, on a layer that the part file does not name |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} shape(s) in the drawings of parts, on no layer that we know |
 | `crates/fritzing/src/sketch.rs` | Fritzing: omitted the printed name of {count} part(s): no sketch shows where it stands |
 | `crates/fritzing/src/sketch.rs` | Fritzing: {count} pad(s) have copper on the bottom only, because the board has one copper layer: the copper on the top is omitted, and the holes are not plated |
 

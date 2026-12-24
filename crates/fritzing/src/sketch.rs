@@ -14,7 +14,7 @@ use crate::invalid;
 use crate::nets::{self, Group, Joined};
 use crate::notes::{counted, Kind, Notes};
 use crate::parts::{self, Pad, Part, PartFile, Piece};
-use crate::svg::{Picture, Shape, UNITS_PER_INCH};
+use crate::svg::{Label, Picture, Shape, UNITS_PER_INCH};
 use crate::xml::{Node, Tree};
 use crate::zip::Archive;
 
@@ -57,6 +57,7 @@ const PIN: Kind = ("pin's pad", "pins' pads");
 const FILL: Kind = ("piece of a copper fill", "pieces of copper fills");
 const DRAWING: Kind = ("text or picture", "texts or pictures");
 const SHAPE: Kind = ("shape of a picture", "shapes of pictures");
+const PART_SHAPE: Kind = ("silkscreen shape of a part", "silkscreen shapes of parts");
 const LABEL: Kind = ("text", "texts");
 const EDGE: Kind = ("piece of the outline", "pieces of the outline");
 const OTHER: Kind = ("item", "items");
@@ -936,7 +937,9 @@ impl<'t> Reader<'t> {
         let mut one_sided = 0_usize;
         let mut differ = 0_usize;
         let mut loose = 0_usize;
-        let mut silk = 0_usize;
+        let mut low_silk = 0_usize;
+        let mut loose_silk = 0_usize;
+        let mut elsewhere = 0_usize;
         // Taken out for the time that the pads are made, and not needed afterward.
         let parts = std::mem::take(&mut self.parts);
         for item in items.iter().filter(|item| item.is_part()) {
@@ -987,7 +990,15 @@ impl<'t> Reader<'t> {
             if let Some(part) = parts.get(item.module) {
                 is_outside = false;
                 loose = loose.saturating_add(part.loose_copper);
-                silk = silk.saturating_add(usize::from(part.has_silkscreen));
+                loose_silk = loose_silk.saturating_add(part.loose_silkscreen);
+                elsewhere = elsewhere.saturating_add(part.elsewhere);
+                if part.silkscreen.iter().any(|silk| !silk.is_empty()) {
+                    if item.on_bottom {
+                        low_silk = low_silk.saturating_add(1);
+                    } else {
+                        self.silkscreen(part, &total, &designator);
+                    }
+                }
                 self.curved = self.curved || part.curved;
                 for pin in &part.pins {
                     if !self.budget.take(1) {
@@ -1045,10 +1056,23 @@ impl<'t> Reader<'t> {
             "omitted {} in the drawings of parts that belong to no pin",
         );
         say(
-            silk,
+            low_silk,
             Severity::Dropped,
             PART,
-            "omitted the silkscreen drawing of {}",
+            "omitted the silkscreen drawing of {} on the bottom: no sketch shows where it is \
+             printed then",
+        );
+        say(
+            loose_silk,
+            Severity::Dropped,
+            ("silkscreen shape", "silkscreen shapes"),
+            "omitted {} in the drawings of parts, on a layer that the part file does not name",
+        );
+        say(
+            elsewhere,
+            Severity::Dropped,
+            ("shape", "shapes"),
+            "omitted {} in the drawings of parts, on no layer that we know",
         );
         say(
             one_sided,
@@ -1228,56 +1252,99 @@ impl<'t> Reader<'t> {
             }
         };
         for shape in &picture.shapes {
-            self.curved = self.curved || shape.is_curved();
-            match ink(shape, &matrix, &mut self.budget) {
-                Ok(all) => all.into_iter().for_each(|ink| self.add_ink(layer, ink)),
-                Err(why) => self.notes.omit(kind, why),
-            }
+            self.add_shape(shape, &matrix, layer, kind, None);
         }
-        for label in picture.labels {
-            let total = matrix.after(&label.matrix);
-            let why = label
-                .flaw
-                .or_else(|| label.content.is_empty().then_some("it is empty"));
-            let scale = match (why, total.even_scale()) {
-                (None, Some(scale)) => scale,
-                (why, _) => {
-                    self.notes.omit(LABEL, why.unwrap_or("it is skewed"));
-                    continue;
-                }
-            };
-            // The board's Y points up and the drawing's down, so a text that reads normally has a
-            // matrix that turns over.
-            let mirrored = total.determinant() > 0.0;
-            let turned = if mirrored { 180.0 } else { 0.0 };
-            self.board.texts.push(Text {
-                knockout: false,
-                knockout_margin: None,
-                knockout_shape: None,
-                knockout_frame: None,
-                layer,
-                at: total.apply(label.at),
-                content: label.content,
-                height: CAPITAL * label.size * scale,
-                width: None,
-                rotation_deg: tidy_turn(total.b.atan2(total.a).to_degrees() + turned),
-                mirrored,
-                anchor: TextAnchor {
-                    horizontal: label.anchor,
-                    vertical: VerticalAnchor::Baseline,
-                },
-                line_pitch: None,
-                wrap_width: None,
-                font: TextFont::Stroke {
-                    width: 0.0,
-                    font: StrokeFont::Default,
-                },
-                component: None,
-            });
+        for label in &picture.labels {
+            self.add_label(label, &matrix, layer, None);
         }
     }
 
-    fn add_ink(&mut self, layer: usize, ink: Ink) {
+    /// The silkscreen of a part on the top. `total` leads from the drawing to the board.
+    fn silkscreen(&mut self, part: &Part, total: &Matrix, designator: &str) {
+        // The part was just placed, so it is the last one.
+        let component = self.board.components.len().checked_sub(1);
+        let owner = Some(designator).filter(|name| !name.is_empty());
+        for (silk, layer) in part.silkscreen.iter().zip([TOP_SILK, BOTTOM_SILK]) {
+            for shape in &silk.shapes {
+                self.add_shape(shape, total, layer, PART_SHAPE, owner);
+            }
+            for label in &silk.labels {
+                if !self.budget.take(1) {
+                    return;
+                }
+                self.add_label(label, total, layer, component);
+            }
+        }
+    }
+
+    fn add_shape(
+        &mut self,
+        shape: &Shape,
+        matrix: &Matrix,
+        layer: usize,
+        kind: Kind,
+        owner: Option<&str>,
+    ) {
+        self.curved = self.curved || shape.is_curved();
+        match ink(shape, matrix, &mut self.budget) {
+            Ok(all) => {
+                for one in all {
+                    self.add_ink(layer, one, owner.map(str::to_owned));
+                }
+            }
+            Err(why) => self.notes.omit(kind, why),
+        }
+    }
+
+    fn add_label(
+        &mut self,
+        label: &Label,
+        matrix: &Matrix,
+        layer: usize,
+        component: Option<usize>,
+    ) {
+        let total = matrix.after(&label.matrix);
+        let why = label
+            .flaw
+            .or_else(|| label.content.is_empty().then_some("it is empty"));
+        let scale = match (why, total.even_scale()) {
+            (None, Some(scale)) => scale,
+            (why, _) => {
+                self.notes.omit(LABEL, why.unwrap_or("it is skewed"));
+                return;
+            }
+        };
+        // The board's Y points up and the drawing's down, so a text that reads normally has a
+        // matrix that turns over.
+        let mirrored = total.determinant() > 0.0;
+        let turned = if mirrored { 180.0 } else { 0.0 };
+        self.board.texts.push(Text {
+            knockout: false,
+            knockout_margin: None,
+            knockout_shape: None,
+            knockout_frame: None,
+            layer,
+            at: total.apply(label.at),
+            content: label.content.clone(),
+            height: CAPITAL * label.size * scale,
+            width: None,
+            rotation_deg: tidy_turn(total.b.atan2(total.a).to_degrees() + turned),
+            mirrored,
+            anchor: TextAnchor {
+                horizontal: label.anchor,
+                vertical: VerticalAnchor::Baseline,
+            },
+            line_pitch: None,
+            wrap_width: None,
+            font: TextFont::Stroke {
+                width: 0.0,
+                font: StrokeFont::Default,
+            },
+            component,
+        });
+    }
+
+    fn add_ink(&mut self, layer: usize, ink: Ink, owner: Option<String>) {
         let is_copper = matches!(layer, TOP | BOTTOM);
         self.unnamed_copper = self.unnamed_copper || is_copper;
         match ink {
@@ -1291,7 +1358,7 @@ impl<'t> Reader<'t> {
                 layer,
                 contour: outer,
                 holes,
-                owner: None,
+                owner,
             }),
             Ink::Line { segments, width } if is_copper => {
                 for segment in segments {
@@ -1310,7 +1377,7 @@ impl<'t> Reader<'t> {
                 layer,
                 contour: Contour { segments },
                 width,
-                owner: None,
+                owner,
             }),
         }
     }

@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use board_model::Point;
 
 use crate::geom::{self, Budget};
-use crate::svg::{Geometry, Picture, Shape};
+use crate::svg::{Geometry, Label, Picture, Shape};
 use crate::xml::{Node, Tree};
 
 /// The most elements in one part file.
 const MAX_ELEMENTS: usize = 200_000;
 /// The groups with the copper of the top and of the bottom, in this order.
 pub(crate) const COPPER: [&str; 2] = ["copper1", "copper0"];
+/// The groups with the silkscreen of the top and of the bottom, in this order.
+const SILKSCREEN: [&str; 2] = ["silkscreen", "silkscreen0"];
 /// How far two sizes that mean the same may be apart, as a part of the size.
 const SAME_WITHIN: f64 = 0.01;
 
@@ -99,6 +101,19 @@ pub(crate) struct Pin {
     pub sides_differ: bool,
 }
 
+/// What a part's drawing has on one silkscreen.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Silkscreen {
+    pub shapes: Vec<Shape>,
+    pub labels: Vec<Label>,
+}
+
+impl Silkscreen {
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty() && self.labels.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Part {
     /// The width of the drawing, which a part on the bottom is mirrored in.
@@ -110,8 +125,12 @@ pub(crate) struct Part {
     pub loose_copper: usize,
     /// A pad has an edge with curves that are now short straight pieces.
     pub curved: bool,
-    /// Whether the drawing shows silkscreen, which we don't read.
-    pub has_silkscreen: bool,
+    /// The silkscreen of the top and of the bottom, in this order.
+    pub silkscreen: [Silkscreen; 2],
+    /// Silkscreen in the drawing on a layer that the part file does not name.
+    pub loose_silkscreen: usize,
+    /// Shapes and texts of the drawing that are on no layer we know.
+    pub elsewhere: usize,
     /// Why the drawing can't be read, when it can't.
     pub trouble: Option<&'static str>,
 }
@@ -122,6 +141,8 @@ pub(crate) struct PartFile {
     pub module: String,
     /// The drawing's name in the archive.
     pub drawing: Option<String>,
+    /// Whether the part is on the silkscreen of the top and of the bottom.
+    silkscreen: [bool; 2],
     pins: Vec<PinFile>,
     buses: Vec<Vec<String>>,
 }
@@ -146,8 +167,14 @@ impl PartFile {
         let tree = Tree::parse(bytes, MAX_ELEMENTS).ok()?;
         let root = tree.root().filter(|root| root.name == "module")?;
         let module = root.attribute("moduleId")?.to_owned();
-        let drawing = tree
-            .find(root, &["views", "pcbView", "layers"])
+        let layers = tree.find(root, &["views", "pcbView", "layers"]);
+        let silkscreen = SILKSCREEN.map(|name| {
+            layers.is_some_and(|layers| {
+                tree.all(layers, "layer")
+                    .any(|layer| layer.attribute("layerId") == Some(name))
+            })
+        });
+        let drawing = layers
             .and_then(|layers| layers.attribute("image"))
             .map(|image| format!("svg.{}", image.replacen('/', ".", 1)));
         let pins = tree
@@ -174,6 +201,7 @@ impl PartFile {
         Some(Self {
             module,
             drawing,
+            silkscreen,
             pins,
             buses,
         })
@@ -195,7 +223,9 @@ impl PartFile {
             .collect();
         let mut found: BTreeMap<&str, Vec<(&Shape, [bool; 2])>> = BTreeMap::new();
         let mut loose_copper = 0_usize;
-        let mut has_silkscreen = false;
+        let mut silkscreen = [Silkscreen::default(), Silkscreen::default()];
+        let mut loose_silkscreen = 0_usize;
+        let mut elsewhere = 0_usize;
         for shape in shapes {
             let sides = COPPER.map(|layer| shape.ids().any(|id| is_layer(id, layer)));
             let mut is_pin = false;
@@ -206,7 +236,35 @@ impl PartFile {
             if !is_pin && sides.contains(&true) && (shape.filled || shape.line.is_some()) {
                 loose_copper = loose_copper.saturating_add(1);
             }
-            has_silkscreen = has_silkscreen || shape.ids().any(|id| id.starts_with("silkscreen"));
+            if is_pin || sides.contains(&true) {
+                continue;
+            }
+            match self.silkscreen_side(shape.ids()) {
+                Some(Some(side)) => {
+                    if let Some(silk) = silkscreen.get_mut(side) {
+                        silk.shapes.push(shape.clone());
+                    }
+                }
+                Some(None) => loose_silkscreen = loose_silkscreen.saturating_add(1),
+                None => elsewhere = elsewhere.saturating_add(1),
+            }
+        }
+        for label in picture.iter().flat_map(|p| &p.labels) {
+            match self.silkscreen_side(label.ids()) {
+                Some(Some(side)) => {
+                    if let Some(silk) = silkscreen.get_mut(side) {
+                        silk.labels.push(label.clone());
+                    }
+                }
+                Some(None) => loose_silkscreen = loose_silkscreen.saturating_add(1),
+                None if label
+                    .ids()
+                    .any(|id| COPPER.iter().any(|name| is_layer(id, name))) =>
+                {
+                    loose_copper = loose_copper.saturating_add(1);
+                }
+                None => elsewhere = elsewhere.saturating_add(1),
+            }
         }
         let mut curved = false;
         let pins = self
@@ -272,9 +330,21 @@ impl PartFile {
             buses: self.buses,
             loose_copper,
             curved,
-            has_silkscreen,
+            silkscreen,
+            loose_silkscreen,
+            elsewhere,
             trouble,
         }
+    }
+}
+
+impl PartFile {
+    /// The silkscreen that something with these ids is on: 0 for the top and 1 for the bottom,
+    /// or nothing when the part file does not name that layer. `None` for other things.
+    fn silkscreen_side<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Option<Option<usize>> {
+        let mut ids = ids;
+        let side = ids.find_map(|id| SILKSCREEN.iter().position(|name| is_layer(id, name)))?;
+        Some(Some(side).filter(|side| self.silkscreen.get(*side) == Some(&true)))
     }
 }
 
@@ -508,7 +578,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
     use super::*;
 
-    const FILE: &str = "<module moduleId='m1'><views><pcbView><layers image='pcb/m.svg'/>\
+    const FILE: &str = "<module moduleId='m1'><views><pcbView><layers image='pcb/m.svg'>\
+        <layer layerId='silkscreen'/></layers>\
         </pcbView></views><connectors><connector id='c0' name='A'><views><pcbView>\
         <p layer='copper0' svgId='pin'/><p layer='copper1' svgId='pin'/></pcbView></views>\
         </connector></connectors><buses><bus id='b'><nodeMember connectorId='c0'/>\
@@ -559,7 +630,23 @@ mod tests {
         for face in &pad.faces {
             assert!(matches!(face[..], [Piece::Round { diameter, .. }] if near(diameter, 8.0)));
         }
-        assert!(part.has_silkscreen && !part.pins[0].sides_differ && part.loose_copper == 0);
+        assert!(
+            part.silkscreen[0].shapes.len() == 1
+                && !part.pins[0].sides_differ
+                && part.loose_copper == 0
+        );
+    }
+
+    #[test]
+    fn silkscreen_counts_only_where_the_part_file_names_it() {
+        let part = part(
+            "<g id='silkscreen_1_'><path d='M0 0H9' stroke='#f'/><text font-size='2'>A</text></g>\
+             <g id='silkscreen0'><circle r='1'/></g>",
+        );
+        let [top, bottom] = &part.silkscreen;
+        assert_eq!((top.shapes.len(), top.labels.len()), (1, 1));
+        assert!(bottom.is_empty());
+        assert_eq!((part.loose_silkscreen, part.elsewhere), (1, 0));
     }
 
     #[test]

@@ -128,6 +128,14 @@ pub(crate) struct Label {
     pub anchor: HorizontalAnchor,
     pub matrix: Matrix,
     pub flaw: Option<&'static str>,
+    inside: Option<Rc<Group>>,
+}
+
+impl Label {
+    /// The ids of the text and of the groups around it, from the inside out.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        ids(self.inside.as_deref())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -510,6 +518,7 @@ impl Reading<'_, '_> {
             anchor: state.anchor,
             matrix: state.matrix,
             flaw,
+            inside: state.inside.clone(),
         });
     }
 

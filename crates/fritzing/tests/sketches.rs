@@ -261,11 +261,39 @@ fn texts_and_pictures_lie_on_the_silkscreen() {
         assert_eq!(text.anchor.horizontal, HorizontalAnchor::Center);
     }
     assert_eq!(out.board.layers[low.layer].side, Some(Side::Bottom));
-    let [Graphic::Area { layer, contour, .. }] = &out.board.graphics[..] else {
-        panic!("{:?}", out.board.graphics)
-    };
+    let area = out.board.graphics.iter().find_map(|item| match item {
+        Graphic::Area { layer, contour, .. } => Some((layer, contour)),
+        _ => None,
+    });
+    let (layer, contour) = area.unwrap();
     assert_eq!(out.board.layers[*layer].side, Some(Side::Top));
     assert!(is_at(corners(&contour.segments)[0], 20.32, 12.7));
+}
+
+#[test]
+fn a_carried_part_shows_its_silkscreen() {
+    let out = demo();
+    let frames: Vec<_> = out
+        .board
+        .graphics
+        .iter()
+        .filter_map(|item| match item {
+            Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner,
+            } => Some((*layer, corners(&contour.segments), *width, owner.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(frames.len(), 2, "U1 and U3 are on the top: {frames:?}");
+    let (layer, edge, width, owner) = &frames[0];
+    assert_eq!(out.board.layers[*layer].side, Some(Side::Top));
+    assert_eq!((edge.len(), *owner), (4, Some("U1")));
+    assert!(near(*width, 0.2032));
+    // The frame starts 5 mil from the corner of the drawing.
+    assert!(is_at(edge[0], 5.207, 10.033), "{edge:?}");
 }
 
 #[test]
@@ -274,7 +302,7 @@ fn whatever_is_left_out_has_a_note() {
     for words in [
         "omitted the pads of 1 part: they come from Fritzing's parts library",
         "omitted 1 area that keeps copper out",
-        "omitted the silkscreen drawing of 3 parts",
+        "omitted the silkscreen drawing of 1 part on the bottom",
         "omitted the printed name of 1 part",
         "1 wire belongs to the breadboard or schematic view",
         "states no board thickness",
