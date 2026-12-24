@@ -265,11 +265,38 @@ pub(crate) fn note(model: &b::ModelRef, lost: Option<&Lost>, whose: &str) -> Str
         Some(Lost::Broken(why)) => format!(" that makes no solid ({why})"),
         Some(Lost::Bound) => format!(
             ", and more than we make model files for (at most {MAX_SHAPES} different shapes \
-             of {MAX_BYTES} bytes, outlines of at most {MAX_SEGMENTS} pieces)"
+             of {MAX_BYTES} bytes, outlines of at most {MAX_SEGMENTS} pieces, and \
+             {MAX_POINTS} outline points in all, where an arc counts {ARC_POINTS})"
         ),
     };
     format!(
         "A 3D shape {whose} is only {what}{why}, so it is missing from the new file. Add a \
          3D model there if you need it."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Outlines of arcs reach the point bound long before those of shapes and bytes.
+    #[test]
+    fn the_note_of_a_bound_names_the_point_bound() {
+        let ball = b::ModelRef {
+            scale: [1.0; 3],
+            name: String::new(),
+            source: b::ModelSource::Sphere {
+                center: b::Point { x: 0.0, y: 0.0 },
+                z: 0.0,
+                radius: 1.0,
+            },
+            offset: [0.0; 3],
+            rotation_deg: [0.0; 3],
+            color: None,
+            opacity: None,
+        };
+        let said = note(&ball, Some(&Lost::Bound), "of this part");
+        assert!(said.contains("500000 outline points in all"), "{said}");
+        assert!(said.contains("an arc counts 72"), "{said}");
+    }
 }
