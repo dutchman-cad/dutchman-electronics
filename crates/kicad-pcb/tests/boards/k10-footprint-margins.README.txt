@@ -1,0 +1,29 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written as text after KiCad's published file-format documentation, then loaded and saved by KiCad
+10.0.9 (pcbnew LoadBoard and SaveBoard), by fixtures/kicad/build_k10_saved_facts.py. The committed
+file is KiCad's saved version. Coordinates are millimeters from the board's top left corner at page
+(100, 100), with Y down as KiCad shows it.
+
+Outline 30 x 25 mm. The board's pad_to_mask_clearance is 0.04 and its pad_to_paste_clearance -0.03.
+Four footprints, each with four 2 x 1 rectangular surface pads on F.Cu, F.Mask, and F.Paste, at
+x 5, 10, 15, and 20. Footprint margins (mask, paste): U1 at y 5 (0.1, -0.1), U2 at y 10 (0, 0),
+U3 at y 15 (-0.06, 0.07), U4 at y 20 (none). Pad margins (mask, paste): pad 1 none, pad 2
+(0.25, -0.2), pad 3 (0, 0), pad 4 (-0.08, 0.12).
+
+Openings in KiCad 10.0.9's Gerber export of F.Mask and F.Paste (tests/gerber/saved-facts), overall
+width x height. A positive margin rounds the corners with the margin as radius.
+
+| footprint | layer | pad 1 | pad 2 | pad 3 | pad 4 |
+|---|---|---|---|---|---|
+| U1 | mask | 2.2 x 1.2 | 2.5 x 1.5 | 2 x 1 | 1.84 x 0.84 |
+| U1 | paste | 1.8 x 0.8 | 1.6 x 0.6 | 2 x 1 | 2.24 x 1.24 |
+| U2 | mask | 2 x 1 | 2.5 x 1.5 | 2 x 1 | 1.84 x 0.84 |
+| U2 | paste | 2 x 1 | 1.6 x 0.6 | 2 x 1 | 2.24 x 1.24 |
+| U3 | mask | 1.88 x 0.88 | 2.5 x 1.5 | 2 x 1 | 1.84 x 0.84 |
+| U3 | paste | 2.14 x 1.14 | 1.6 x 0.6 | 2 x 1 | 2.24 x 1.24 |
+| U4 | mask | 2.08 x 1.08 | 2.5 x 1.5 | 2 x 1 | 1.84 x 0.84 |
+| U4 | paste | 1.94 x 0.94 | 1.6 x 0.6 | 2 x 1 | 2.24 x 1.24 |
+
+So a pad's own margin wins over its footprint's, also when it is 0 or negative, and a footprint's
+wins over the board's, also when it is 0.
