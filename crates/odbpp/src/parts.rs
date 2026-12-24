@@ -89,6 +89,10 @@ pub(super) fn read(
         "the pins repeat too many bytes of part names",
     );
     let mut lost = BTreeMap::<&'static str, usize>::new();
+    // The component files, and every reference written in them: a number added to tell two parts
+    // apart must not spell a third.
+    let mut files = Vec::new();
+    let mut written = BTreeSet::<String>::new();
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "COMPONENT") {
         let (side, code, mirror) = match layer.name.as_str() {
             "COMP_+_TOP" => (Side::Top, "T", "N"),
@@ -104,9 +108,22 @@ pub(super) fn read(
         let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
             continue;
         };
+        for line in text_lines(&bytes, MAX_FEATURE_BYTES, "components")? {
+            let mut words = line.split_whitespace();
+            if words.next() == Some("CMP") && written.len() < LIMIT {
+                // The sixth word after `CMP` is the reference.
+                if let Some(reference) = words.nth(5) {
+                    written.insert(reference.to_string());
+                }
+            }
+        }
+        files.push((side, code, mirror, bytes));
+    }
+    for (side, code, mirror, bytes) in &files {
+        let (side, code, mirror) = (*side, *code, *mirror);
         let mut current = None;
         let mut count = 0usize;
-        for line in text_lines(&bytes, MAX_FEATURE_BYTES, "components")? {
+        for line in text_lines(bytes, MAX_FEATURE_BYTES, "components")? {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
                 Some(s) if s.starts_with("UNITS=") => {
@@ -135,7 +152,9 @@ pub(super) fn read(
                                     if tries > LIMIT {
                                         return Err(bad("component reference limit"));
                                     }
-                                    if references.insert(candidate.clone()) {
+                                    if !written.contains(&candidate)
+                                        && references.insert(candidate.clone())
+                                    {
                                         break candidate;
                                     }
                                 };
@@ -248,7 +267,13 @@ pub(super) fn read(
                         if key.is_none() {
                             lose(&mut lost, "pin link records that cannot be read");
                         }
-                        key.and_then(|key| pins.get(&key))
+                        key.and_then(|key| {
+                            let pin = pins.get(&key);
+                            if pin.is_none() && !files.iter().any(|f| f.1 == key.0) {
+                                lose(&mut lost, "pin links to a side without a components file");
+                            }
+                            pin
+                        })
                     } else {
                         None
                     };
@@ -406,6 +431,70 @@ mod tests {
         ] {
             assert!(noted(run(good.clone(), bytes.to_vec()), what), "{what}");
         }
+    }
+
+    /// Component files of the top side and, when given, the bottom side; and `eda/data`.
+    fn two_sides(
+        top: &str,
+        bottom: Option<&str>,
+        eda: &str,
+    ) -> Result<(Board, Vec<Note>), ReadError> {
+        struct Sides<'a>(&'a str, Option<&'a str>, &'a str);
+        impl Tree for Sides<'_> {
+            fn file(&self, path: &str, _: usize) -> Result<Option<Vec<u8>>, ReadError> {
+                let text = if path.ends_with("comp_+_top/components") {
+                    Some(self.0)
+                } else if path.ends_with("comp_+_bot/components") {
+                    self.1
+                } else {
+                    Some(self.2)
+                };
+                Ok(text.map(|t| t.as_bytes().to_vec()))
+            }
+            fn head(&self, _: &str, _: usize) -> Result<Option<Vec<u8>>, ReadError> {
+                Ok(None)
+            }
+        }
+        const MATRIX: &str = "STEP {\nCOL=1\nNAME=PCB\n}\n\
+LAYER {\nROW=1\nCONTEXT=BOARD\nTYPE=COMPONENT\nNAME=COMP_+_TOP\nPOLARITY=POSITIVE\n}\n\
+LAYER {\nROW=2\nCONTEXT=BOARD\nTYPE=COMPONENT\nNAME=COMP_+_BOT\nPOLARITY=POSITIVE\n}\n";
+        let job = read_job(
+            include_bytes!("../tests/boards/k10-one-resistor/misc/info"),
+            MATRIX.as_bytes(),
+        )?;
+        let mut board = Board::default();
+        let (_, notes) = read(&job, &Sides(top, bottom, eda), "pcb", &mut board)?;
+        Ok((board, notes))
+    }
+
+    #[test]
+    fn an_added_number_never_takes_a_written_reference() -> Result<(), ReadError> {
+        let (board, _) = two_sides(
+            "CMP 0 1 1 0 N R1 P\n",
+            Some("CMP 0 2 2 0 M R1 P\nCMP 0 3 3 0 M R1_1 P\n"),
+            "",
+        )?;
+        let names: Vec<&str> = board
+            .components
+            .iter()
+            .map(|c| c.designator.as_str())
+            .collect();
+        assert_eq!(names, ["R1", "R1_2", "R1_1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_links_to_a_side_without_its_file_are_counted() -> Result<(), ReadError> {
+        let top = "CMP 0 1 1 0 N R1 P\nTOP 0 1 1 0 N 0 0 1\n";
+        // One link to the top pin, two to the bottom side, whose file is missing.
+        let eda = "SNT TOP T 0 0\nSNT TOP B 0 0\nSNT TOP B 0 1\n";
+        let (_, notes) = two_sides(top, None, eda)?;
+        assert!(
+            notes.iter().any(|n| n.message
+                == "ODB++: 2 pin links to a side without a components file are omitted"),
+            "{notes:?}"
+        );
+        Ok(())
     }
 
     #[test]

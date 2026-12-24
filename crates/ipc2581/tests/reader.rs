@@ -892,7 +892,7 @@ fn placement_join_errors_and_losses() {
         ),
         (
             source.replace(place, &format!("<Xform mirror=\"true\"/>{place}")),
-            "1 components with an unsupported Xform mirror, scale, or rotation omitted",
+            "1 components with an unsupported Xform mirror, rotation, or other setting omitted",
         ),
         (
             source.replace(place, "<Location x=\"?\" y=\"-115.0\"/>"),
@@ -1699,7 +1699,7 @@ fn a_shape_drawn_outside_a_pad_is_read_with_its_turn() {
     let mirrored = "<Xform mirror=\"true\"/><StandardPrimitiveRef id=\"DOT\"/>";
     assert!(says(
         &with_shapes("F.Silkscreen", mirrored),
-        "1 mirrors, scales, or offsets of drawn features omitted"
+        "1 mirrors and other unread Xform settings of drawn features omitted"
     ));
     let line = format!("<Xform rotation=\"90.0\"/>{TRACK}");
     assert!(says(

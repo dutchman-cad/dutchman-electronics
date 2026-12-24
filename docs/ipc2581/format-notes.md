@@ -143,7 +143,7 @@ records seen elsewhere in them: a StandardPrimitiveRef outside a pad resolves in
 dictionary as in a pad; an Xform rotation turns the shape as it turns a pad; and a polyline may
 carry its own LineDesc, as F3's Line does. A standard shape on a copper layer is copper of its
 Set's net. A PolyStepCurve in a polyline keeps a straight line to its end, as on a pour's edge,
-because no export gives its bulge. Mirrors, scales, and offsets of an Xform here, turns of lines and
+because no export gives its bulge. Mirrors and other Xform settings here, turns of lines and
 fills, and standard shapes of other kinds are counted in notes.
 
 ## Step 5: measured placement and BOM joins
@@ -280,5 +280,10 @@ boards agree for the first three.
   layer can hold a `Line` whose ends are equal.
 - A `RectRound` with a radius has all four corner settings true, one without has all four false,
   and a pad's `Xform` holds only `rotation` (our boards and openly licensed boards). Square
-  corners beside a radius, and a mirror, offset, or scale on a pad, are counted in notes: nothing
-  we have shows what they draw.
+  corners beside a radius, and a mirror or any other Xform setting on a pad, are counted in notes:
+  nothing we have shows what they draw.
+- Not seen in any of these, so left out or counted: a `Cutout` in a dictionary shape (the whole
+  shape is left out), and a `LineDesc` written inside an `Outline` (no stroke is drawn from it). A
+  `HOLLOW` fill there is read as it is in the dictionaries: the outline is not filled.
+- A via's center inside the box of an area or line drawn on a mask layer may be open there, so
+  that side is not said to be tented.
