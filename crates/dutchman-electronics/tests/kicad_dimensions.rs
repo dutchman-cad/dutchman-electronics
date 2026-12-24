@@ -73,6 +73,9 @@ fn every_dimension_is_written_again() {
         assert!(dutchman_board_format_kicad::keeps_shared_setting(
             &document, note
         ));
+        // Asked again and again, the settings are read once and the answer stays.
+        let kept = dutchman_board_format_kicad::SharedSettings::new(&document);
+        assert!(kept.keeps(note) && kept.keeps(note));
     }
     let (_, third) = write(&back);
     assert_eq!(write(&design(third.as_bytes())).1, third);

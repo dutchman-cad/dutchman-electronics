@@ -4,6 +4,7 @@ use dutchman_board_model::{
     check, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing, Point,
 };
 use serde_json::Value;
+use std::cell::OnceCell;
 
 mod annotations;
 mod colors;
@@ -1082,10 +1083,45 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     write_board(document, budget, strict, false).map(|(encoded, _, _)| encoded)
 }
 
-/// Whether the KiCad board of `document` keeps the shared setting that this note of the document
-/// calls applied to each pad. A caller leaves such a note out of the report of that board.
+/// The settings that a document calls applied to each object and its KiCad board keeps as its own.
+/// What the document says is read once, at the first note that asks, however many notes there are.
+pub struct SharedSettings<'a> {
+    document: &'a Document,
+    /// Whether every board keeps the mask expansion and the paste margin of its rule.
+    rules: OnceCell<(bool, bool)>,
+    /// How many dimensions are written, and how many of them point at their text.
+    dimensions: OnceCell<(usize, usize)>,
+}
+
+impl<'a> SharedSettings<'a> {
+    pub fn new(document: &'a Document) -> SharedSettings<'a> {
+        SharedSettings {
+            document,
+            rules: OnceCell::new(),
+            dimensions: OnceCell::new(),
+        }
+    }
+
+    /// Whether the KiCad board keeps the setting that this note of the document calls applied or
+    /// flattened. A caller leaves such a note out of the report of that board.
+    pub fn keeps(&self, note: &Note) -> bool {
+        let rules = || {
+            *self
+                .rules
+                .get_or_init(|| pad_shapes::board_rules(self.document))
+        };
+        let drawn = || {
+            *self
+                .dimensions
+                .get_or_init(|| dimensions::counts(self.document))
+        };
+        pad_shapes::keeps_the_rule(note, rules) || dimensions::keeps_the_link(note, drawn)
+    }
+}
+
+/// [`SharedSettings::keeps`] for one note.
 pub fn keeps_shared_setting(document: &Document, note: &Note) -> bool {
-    pad_shapes::keeps_the_rule(document, note) || dimensions::keeps_the_link(document, note)
+    SharedSettings::new(document).keeps(note)
 }
 
 /// The board of [`encode`] with its parts' 3D models, and the STEP files it links. The caller

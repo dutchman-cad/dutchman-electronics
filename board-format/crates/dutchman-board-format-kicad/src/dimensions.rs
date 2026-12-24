@@ -232,9 +232,18 @@ pub(super) fn dimensions(document: &Document, board: &Board) -> Vec<Dimension> {
         .collect()
 }
 
+/// How many dimensions of the document are written, and how many of those point at their text.
+pub(super) fn counts(document: &Document) -> (usize, usize) {
+    document.boards.values().next().map_or((0, 0), |board| {
+        let written = dimensions(document, board);
+        let pointing = written.iter().filter(|d| d.points_at_text).count();
+        (written.len(), pointing)
+    })
+}
+
 /// Whether a note of the source, that dimensions are only drawings now, is not true of the KiCad
-/// board: every dimension it counts is written as a dimension.
-pub(super) fn keeps_the_link(document: &Document, note: &Note) -> bool {
+/// board: every dimension it counts is written as a dimension. `written` gives [`counts`].
+pub(super) fn keeps_the_link(note: &Note, written: impl FnOnce() -> (usize, usize)) -> bool {
     let all = note
         .message
         .contains("dimension(s) are drawn as lines, arrows, and text that do not follow");
@@ -252,11 +261,6 @@ pub(super) fn keeps_the_link(document: &Document, note: &Note) -> bool {
     else {
         return false;
     };
-    let written = document.boards.values().next().map_or(0, |board| {
-        dimensions(document, board)
-            .iter()
-            .filter(|d| all || d.points_at_text)
-            .count()
-    });
-    written >= counted
+    let (every, with_line) = written();
+    (if all { every } else { with_line }) >= counted
 }
