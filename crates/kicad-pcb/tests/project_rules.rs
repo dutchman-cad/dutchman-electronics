@@ -176,3 +176,41 @@ fn a_project_says_whether_fillets_may_leave_a_zone() {
     assert!(project_rules(fillets, &nets).unwrap().external_fillets);
     assert!(!project_rules(PROJECT, &nets).unwrap().external_fillets);
 }
+
+#[test]
+fn a_class_whose_pattern_we_did_not_evaluate_is_not_said_to_hold_no_net() {
+    let long = "?".repeat(513);
+    let project = format!(
+        r#"{{"net_settings":{{"classes":[],"netclass_patterns":[
+            {{"pattern":"(?:GND|VCC)","netclass":"Choice"}},
+            {{"pattern":"{long}","netclass":"Long"}}]}}}}"#
+    );
+    let rules = project_rules(project.as_bytes(), &BTreeSet::from(NETS)).unwrap();
+    for name in ["Choice", "Long"] {
+        let note = rules
+            .problems
+            .iter()
+            .find(|p| p.contains(&format!("\"{name}\"")))
+            .unwrap();
+        assert!(note.contains("We matched no net to it"), "{note}");
+        assert!(!note.contains("No net of this board"), "{note}");
+    }
+}
+
+/// 1,025 classes: the last one is past the 1,024 read, so the project does hold its settings.
+#[test]
+fn a_class_past_the_limit_is_not_said_to_have_no_settings() {
+    let classes: Vec<String> = (0..1025).map(|i| format!(r#"{{"name":"C{i}"}}"#)).collect();
+    let project = format!(
+        r#"{{"net_settings":{{"classes":[{}],"netclass_assignments":{{"SIG":["C1024"]}}}}}}"#,
+        classes.join(",")
+    );
+    let rules = project_rules(project.as_bytes(), &BTreeSet::from(NETS)).unwrap();
+    let note = rules
+        .problems
+        .iter()
+        .find(|p| p.contains("\"C1024\""))
+        .unwrap();
+    assert!(note.contains("past the 1024 net classes"), "{note}");
+    assert!(!note.contains("holds no settings"), "{note}");
+}
