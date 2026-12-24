@@ -1230,7 +1230,9 @@ These stay outside the envelope, each with a note:
   breaks the lines of a text frame before this writer, where it knows the letters' widths.)
 - Line spacing other than KiCad's own 1.61 text heights on a stroke text, the name of a stroke
   font other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left
-  out, with no note for a TrueType font, whose letters have no pen.
+  out. A text in a named TrueType font always gets a `thickness`, an eighth of its size and a fifth
+  for bold when none is known: its letters have no pen, so there is no note, but KiCad 10.0.9
+  crashes when it saves a bar (`~{CS}`) without one (`k10-font-overbar`).
 - The document's size of a TrueType text is its em. We write it divided by 1.4 x 358 / 358.25,
   rounded to the nanometer, which is the size KiCad states.
 - A TrueType font is named, not embedded, so its letters look right only where it is installed.

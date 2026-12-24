@@ -139,6 +139,34 @@ fn an_altium_truetype_text_keeps_its_font_style_and_ink() {
     }
 }
 
+/// KiCad 10.0.9 crashes when it saves a bar over letters of an outline font and the text states no
+/// thickness (README.txt of `k10-font-overbar`).
+#[test]
+fn a_text_in_a_named_font_always_states_a_thickness() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
+    let bytes = std::fs::read(root.join("k10-font-overbar.kicad_pcb")).unwrap();
+    let w = written(&kicad_pcb::read_for_design(&bytes, &Default::default()).unwrap());
+    let texts: Vec<_> = w
+        .text
+        .lines()
+        .filter(|line| line.contains("(face \"DejaVu Sans\")"))
+        .collect();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    // The size, and an eighth of it or a fifth for bold.
+    for (content, pen) in [
+        ("QSPI_~{CS}", "(size 1.6 1.6) (thickness 0.2)"),
+        ("~{RST}", "(size 1 1) (thickness 0.2) (bold yes)"),
+        ("~{EN}", "(size 1 1) (thickness 0.125)"),
+    ] {
+        assert!(
+            texts
+                .iter()
+                .any(|line| line.contains(content) && line.contains(pen)),
+            "{content}: {texts:?}"
+        );
+    }
+}
+
 #[test]
 fn a_turned_text_moves_down_in_its_own_frame() {
     let mut read = altium("one-dejavu-text");
