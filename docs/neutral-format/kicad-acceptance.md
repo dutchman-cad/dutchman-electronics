@@ -458,6 +458,10 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 A pad's paste margin is its own, else its footprint's, else the board's. A 3D body that the source
 only draws has a STEP file that we make, and it is compared like any other model.
 
+Arcs that go once around are one circle. A line of a part on copper is compared once, as a drawing or
+as a track. A dimension that the file holds as a KiCad dimension is compared by its kind, layer, two
+points, height, and text, and stands for the lines and text that draw it in the document.
+
 - [Shorts](#shorts) of copper texts beyond what KiCad reports.
 - The thermal and connection settings of pads, the hatch and island removal of zones, and whether
   anything is locked.
