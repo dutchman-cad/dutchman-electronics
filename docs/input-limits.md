@@ -49,6 +49,8 @@ README files and the Altium package checksum manifest are unchanged.
 | ODB++ notes for unread attributes | `SHOWN_NAMES` notes for each file, then one note that counts the others; names cut at `SHOWN_CHARS` | A layer with 70 attribute names, one of them 4,000 characters long |
 | IPC-2581 dictionary polygons copied for each pad and graphic | `MAX_COPIED_SEGMENTS` over all copies, spent before each copy; `ReadError` | Three copies of a triangle with a budget of seven segments |
 | IPC-2581 polygons of one dictionary shape, walked at each use | `MAX_PARTS` (256); `ReadError`. Outlines with no stroke beside a filled area are dropped once | 20,000 pads and slots at one point, 20,000 dictionary shapes, and a shape of 257 polygons |
+| Boxes of solder mask drawings compared with each via side (ODB++ and IPC-2581) | `MAX_MASK_REACH_TESTS`; past it the sides left are not said to be tented, with a note | One line and two vias, and a budget of no comparisons |
+| IPC-2581 vendor field names stored for each part | Spent from `MAX_COPIED_VALUE_BYTES` with the values; `ReadError` | An empty part number and a budget one byte short of its field's name |
 | IPC-2581 layers looked up for each feature group, via, and hole | One index of the layers by name; no new limit | 300 added layers with features in two places of the file |
 | STEP names and descriptions | `MAX_STEP_TEXT_BYTES` before geometry at every public writer entry; `StepError::TooLarge` | Oversized quoted name through all writer entry points; oversized descriptions; exact-limit accepted sphere name |
 | STEP profile cutout and extrusion opening lists | `MAX_OPENINGS` before constructing geometry; `StepError::TooLarge` | Inline neutral models with excessive empty cutouts/openings |

@@ -8,6 +8,20 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/ipc2581/src/copper.rs` | {count} dictionary shapes with a cutout omitted |
+| `crates/ipc2581/src/copper.rs` | {count} slot cavity Xform settings other than rotation omitted |
+| `crates/ipc2581/src/copper.rs` | {count} repeated slot cavities (the first is kept) omitted |
+| `crates/ipc2581/src/copper.rs` | {count} slot cavities at the center of another one (the first is kept; a slot is  missing, which can open a net) omitted |
+| `crates/ipc2581/src/copper.rs` | {count} pad Xform settings other than rotation and mirror omitted |
+| `crates/ipc2581/src/copper.rs` | {count} mirrors and other unread Xform settings of drawn features omitted |
+| `crates/ipc2581/src/copper.rs` | {count} strokes around filled pad shapes (each such pad, opening, or paste area  is smaller by half the line width) omitted |
+| `crates/ipc2581/src/copper.rs` | {count} line descriptions written inside filled outlines (no stroke is drawn  from them) omitted |
+| `crates/ipc2581/src/copper.rs` | {count} hollow outlines without a width we can draw omitted |
+| `crates/ipc2581/src/copper.rs` | {count} nets of drawn outlines and polylines on copper omitted |
+| `crates/ipc2581/src/copper.rs` | {unsaid} via tenting side(s) omitted: a drawn area or line on the solder mask may  lie over the via |
+| `crates/ipc2581/src/parts.rs` | {count} components with an unsupported Xform mirror, rotation, or other setting omitted |
+| `crates/odbpp/src/mask.rs` | {NOTE} {unsaid} via tenting side(s) omitted: a drawn area or line on the solder  mask may lie over the via |
+| `crates/odbpp/src/parts.rs` | ODB++: {n} pin links to a side without a components file are omitted |
 | `crates/kicad-pcb/src/reader.rs` | net number(s) that the board does not list: the nets of that copper were omitted |
 | `crates/kicad-pcb/src/reader.rs` | footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them |
 | `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of  the board now, so moving the part does not move them. |
