@@ -11,6 +11,7 @@ that the step does not happen.
 | D | `crates/tscircuit-json/src/design.rs` |
 | O | `crates/tscircuit-json/src/courtyard.rs` |
 | KO | `crates/tscircuit-json/src/keepout.rs` |
+| LA | `crates/tscircuit-json/src/layered.rs` |
 | NE | `crates/tscircuit-json/src/nets.rs` |
 | L | `crates/tscircuit-json/src/loss.rs` |
 | V | `crates/tscircuit-json/src/via_span.rs` |
@@ -77,6 +78,9 @@ that the step does not happen.
 | `shape`, hole, and pad sizes, `x`, `y`, offsets, rotations, `pad_outline` | R | N | P | Oval shapes are pill contours, with a note |
 | `layers` | R | N | Every copper layer | A list without an outer layer gets a note |
 | `is_covered_with_solder_mask`, `soldermask_margin` | R | N | P | - |
+| `pcb_smtpad` elements over the hole, with its `pcb_port_id` and part | LA | N | One pad with a shape for each layer, P | Design read only. Only where each surface pad holds all the copper of the hole's pad. A surface pad with paste, or whose mask covers what the hole leaves open, stays apart, with a note that names the pad |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_layered_pads.rs`.
 
 ## pcb_hole
 
@@ -134,7 +138,11 @@ that the step does not happen.
 | Fields | Read | Neutral document | KiCad | Noted or not read |
 |---|---|---|---|---|
 | `text`, `anchor_position`, `anchor_alignment`, `font_size`, `ccw_rotation`, `is_mirrored`, `layer` | R | N | Pen strokes on silkscreen, A | A character without a glyph is noted |
-| `is_knockout`, `knockout_padding` | R | - | - | A knockout text is noted and left out |
+| `is_knockout` | D | N | A text with `knockout`, A | Design read only. The text stays a text, so KiCad draws it in its own letters, with a note. A plain read draws the letters as plain ink, with a note, R |
+| `knockout_padding` | - | - | - | Noted as omitted: the board model has no padding for each side, and KiCad makes the box itself |
+
+Tests, with the lines, paths, rectangles, and circles above:
+`crates/dutchman-electronics/tests/circuit_json_silkscreen.rs`.
 
 ## pcb_courtyard_rect, circle, outline, polygon
 

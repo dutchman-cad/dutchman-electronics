@@ -2,7 +2,10 @@
 //! and other notes, solder paste, copper text, and drilled holes without plating. The element
 //! and field names are those of `third_party/circuit-json`.
 use super::*;
-use board_model::{LayerPurpose, PadPaste};
+use board_model::{
+    HorizontalAnchor, LayerPurpose, PadPaste, StrokeFont, Text, TextAnchor, TextFont,
+    VerticalAnchor,
+};
 
 /// The pen of a note or fabrication drawing that states none, in mm: the definitions' default.
 const PEN: f64 = 0.1;
@@ -10,6 +13,62 @@ const PEN: f64 = 0.1;
 const TEXT_SIZE: f64 = 1.0;
 /// Millimeters and degrees: how close a paste opening must be to its pad to be that pad's own.
 const SAME: f64 = 1e-6;
+
+/// The note for each text of [`knockout`].
+pub(super) const KNOCKOUT: &str = "knockout silkscreen text(s) kept as texts: another program draws them in its own letters, which can be larger, and their knockout_padding is omitted";
+
+/// A silkscreen text cut out of a filled box, from a `pcb_silkscreen_text` that [`silk_text`] can
+/// read: `is_knockout`, `font_size`, `anchor_position`, `anchor_alignment`, `ccw_rotation`, and
+/// `is_mirrored` of `pcb_silkscreen_text.ts`. The board model has no box with a padding of its own
+/// on each side.
+pub(super) fn knockout(e: &Value, layer: usize, bottom: bool) -> Text {
+    let height = length(e, "font_size").unwrap_or(0.2);
+    let align = text(e, "anchor_alignment")
+        .filter(|a| ANCHORS.contains(a))
+        .unwrap_or("center");
+    let horizontal = if align.ends_with("left") {
+        HorizontalAnchor::Left
+    } else if align.ends_with("right") {
+        HorizontalAnchor::Right
+    } else {
+        HorizontalAnchor::Center
+    };
+    let vertical = if align.starts_with("top") {
+        VerticalAnchor::Top
+    } else if align.starts_with("bottom") {
+        VerticalAnchor::Bottom
+    } else {
+        VerticalAnchor::Center
+    };
+    let content = text(e, "text").unwrap_or_default();
+    Text {
+        knockout: true,
+        knockout_margin: None,
+        knockout_shape: None,
+        knockout_frame: None,
+        layer,
+        at: point(e, "anchor_position").unwrap_or_default(),
+        content: content.replace("\\n", "\n").replace("\r\n", "\n"),
+        height,
+        width: None,
+        rotation_deg: angle(e, "ccw_rotation").unwrap_or(0.0),
+        mirrored: e
+            .get("is_mirrored")
+            .and_then(Value::as_bool)
+            .unwrap_or(bottom),
+        anchor: TextAnchor {
+            horizontal,
+            vertical,
+        },
+        line_pitch: None,
+        wrap_width: None,
+        font: TextFont::Stroke {
+            width: height * alphabet::STROKE_WIDTH_RATIO,
+            font: StrokeFont::Default,
+        },
+        component: None,
+    }
+}
 
 /// Whether [`add`] reads elements of this type.
 pub(super) fn takes(kind: &str) -> bool {
