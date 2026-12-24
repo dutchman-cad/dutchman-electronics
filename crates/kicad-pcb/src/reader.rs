@@ -3086,12 +3086,6 @@ impl Reader {
         if holds_pads_of_no_part(fp) {
             // The footprint is there only to hold its pads, so they have no part.
             self.fields.pop();
-            if (fp.children("component_classes")).any(|c| c.child("class").is_some()) {
-                self.tally.add(
-                    Severity::Dropped,
-                    "component classes of a footprint that is no part are omitted",
-                );
-            }
             for pad in fp.children("pad") {
                 self.pad(pad, &frame, None, (footprint_margin, footprint_paste));
             }
