@@ -280,9 +280,10 @@ fn line_style(word: &str) -> Option<LineStyle> {
     }
 }
 
-/// Notes the board's `generated` items, which the published format does not describe. KiCad 10
-/// boards hold one for each length-tuned track, naming the segments and arcs it is made of as
-/// its `members`; those are ordinary tracks of the board and are read as such.
+/// Notes the board's `generated` items, which the published format does not describe. In openly
+/// licensed boards we measured, one of type `tuning_pattern` names segments and arcs of the board
+/// as its `members`. Those are read as ordinary tracks, and the note says the copper is kept only
+/// when every member of the item at hand is a track of its board.
 fn generated_notes(root: &Node, generated: &[&Node], tally: &mut Tally) {
     if generated.is_empty() {
         return;
@@ -380,6 +381,12 @@ const PAD_PIECES_FULL: &str =
 const MAX_CURVE_PIECES: usize = 4_000_000;
 const CURVES_FULL: &str =
     "curve(s) past the 4,000,000 straight pieces we draw for one board (omitted)";
+/// The most straight pieces that the curves of all custom pads of one board may become. Each is
+/// kept as a contour of its own, on every layer the pad's shape is read for.
+const MAX_PAD_CURVE_PIECES: usize = 500_000;
+const PAD_CURVES_FULL: &str =
+    "custom pad curve(s) past the 500,000 straight pieces we draw in the pads of one board \
+     (omitted)";
 
 /// The curve that `draw` makes, its pieces taken from `left`. `None` when they do not fit; after
 /// that nothing more is drawn, so that a file full of curves costs no more work.
@@ -418,6 +425,8 @@ struct Reader {
     dimensions: Vec<Dimension>,
     /// What is left of [`MAX_CURVE_PIECES`].
     curve_budget: usize,
+    /// What is left of [`MAX_PAD_CURVE_PIECES`].
+    pad_curve_budget: usize,
     /// Whether the file says of every piece of copper read so far which net it is on.
     nets_stated: bool,
     layers: Vec<Layer>,
@@ -497,7 +506,7 @@ struct Reader {
     /// Zones that could not be kept whole, by why, and the kept zones of footprints.
     zones_left: zones::Left,
     /// Copper zones without copper, by what and where they are and whether they are kept.
-    unfilled: BTreeMap<(String, bool), usize>,
+    unfilled: BTreeMap<(String, bool, bool), usize>,
     footprint_pours: usize,
 }
 
@@ -2746,6 +2755,8 @@ impl Reader {
         // file may name any number of others.
         let mut with_fill: BTreeSet<&str> = BTreeSet::new();
         let first = self.copper.len();
+        // A saved fill that could be copper and that we could not read.
+        let mut lost_fill = false;
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
                 .child("layer")
@@ -2754,6 +2765,7 @@ impl Reader {
             else {
                 self.tally
                     .add(Severity::Dropped, "zone fill(s) without a layer");
+                lost_fill = true;
                 continue;
             };
             let Some(layer) = self.layer_index(layer_name) else {
@@ -2761,6 +2773,7 @@ impl Reader {
                     Severity::Dropped,
                     "zone fill(s) on a layer the board does not list",
                 );
+                lost_fill = true;
                 continue;
             };
             with_fill.insert(layer_name);
@@ -2790,6 +2803,7 @@ impl Reader {
                     Severity::Dropped,
                     "zone fill piece(s) with unreadable points",
                 );
+                lost_fill |= kind == Some(LayerKind::Copper);
                 continue;
             };
             if let Some(why) = split.kept_whole {
@@ -2860,23 +2874,36 @@ impl Reader {
             .into_iter()
             .filter_map(|i| self.layers.get(i).map(|l| l.name.clone()))
             .collect();
+        // A zone on a mask or silkscreen layer has its note above.
+        if filled == 0
+            && copper.is_empty()
+            && n.child("filled_polygon").is_none()
+            && names.iter().all(|name| name.ends_with(".Cu"))
+        {
+            self.tally.add(
+                Severity::Dropped,
+                "zone(s) on no copper layer of the board were omitted",
+            );
+        }
         if filled == 0 && !copper.is_empty() {
             // KiCad 10.0.9 saves a zone it never filled as `(fill …)`, and a zone it filled as
             // `(fill yes …)`, also when nothing was left (`k10-zone-unfilled`).
-            let why = if self.old {
-                "saved without a fill"
+            let why = if lost_fill {
+                ""
+            } else if self.old {
+                ", saved without a fill"
             } else if n.child("fill").is_some_and(|f| f.has_flag("yes")) {
-                "left empty by KiCad's fill, for lack of room or of anything of the net to reach"
+                ", left empty by KiCad's fill, for lack of room or of anything of the net to reach"
             } else {
-                "never filled"
+                ", never filled"
             };
             let what = format!(
-                "on {}, layer {}, {why}",
+                "on {}, layer {}{why}",
                 net.as_ref()
                     .map_or_else(|| "no net".to_string(), |net| format!("net {net}")),
                 copper.join(" and ")
             );
-            let count = self.unfilled.entry((what, kept)).or_default();
+            let count = self.unfilled.entry((what, kept, lost_fill)).or_default();
             *count = count.saturating_add(1);
         }
     }
@@ -3370,7 +3397,7 @@ impl Reader {
             if !hidden && !plain && !value.is_empty() {
                 self.tally.add(
                     Severity::Dropped,
-                    "shown footprint field(s) besides Reference and Value drawn as plain text: the link between the field and the text is omitted",
+                    "shown footprint field(s) besides Reference and Value are kept as fields: where one is drawn, it is plain text, and its link to the field is omitted",
                 );
             }
             self.part_fields.add(&mut fields, name, value);
@@ -3718,7 +3745,22 @@ impl Reader {
                     .filter_map(local)
                     .collect();
                 match points.as_slice() {
-                    [a, b, c, d] => self.curve(|| crate::geom::bezier_bounded(*a, *b, *c, *d)),
+                    [a, b, c, d] => {
+                        let mut left = self.pad_curve_budget;
+                        let drawn = with_room(&mut left, || {
+                            self.curve(|| crate::geom::bezier_bounded(*a, *b, *c, *d))
+                        });
+                        self.pad_curve_budget = left;
+                        let Some(drawn) = drawn else {
+                            self.tally.add(Severity::Dropped, PAD_CURVES_FULL);
+                            return Some(Vec::new());
+                        };
+                        // The board's own room for curves ran out; that has its note.
+                        if drawn.is_none() && self.curve_budget == 0 {
+                            return Some(Vec::new());
+                        }
+                        drawn
+                    }
                     _ => None,
                 }
             }
@@ -5105,6 +5147,7 @@ pub(crate) fn read(
         widening: Default::default(),
         barcode_budget: Default::default(),
         curve_budget: MAX_CURVE_PIECES,
+        pad_curve_budget: MAX_PAD_CURVE_PIECES,
         // Copper mapped from another layer (artwork) has no net of its own.
         nets_stated: mapping.0.is_empty()
             && root.child("version").and_then(|v| v.str_at(0)) == Some(STATED_NETS_VERSION),
@@ -5466,16 +5509,24 @@ pub(crate) fn read(
     let mut unfilled_read = BTreeSet::new();
     let mut unfilled_kept = BTreeSet::new();
     let mut unfilled_notes = Vec::new();
-    for ((what, kept), count) in std::mem::take(&mut r.unfilled) {
+    for ((what, kept, lost_fill), count) in std::mem::take(&mut r.unfilled) {
+        let (read_as, kept_as) = if lost_fill {
+            (
+                "whose saved fill we could not read",
+                ", saved fill not read",
+            )
+        } else {
+            ("with no filled copper in the file", "")
+        };
         let read = format!(
-            "{count} zone(s) with no filled copper in the file ({what}): no copper is made up, so \
-             it is omitted; fill them in KiCad and save"
+            "{count} zone(s) {read_as} ({what}): no copper is made up, so it is omitted; fill \
+             them in KiCad and save"
         );
         // With a layer mapping no zone is kept (below).
         if kept && mapping.0.is_empty() {
             let message = format!(
-                "{count} zone(s) {what}: kept without copper; they have none until you fill them \
-                 in KiCad"
+                "{count} zone(s) {what}{kept_as}: kept without copper; they have none until you \
+                 fill them in KiCad"
             );
             unfilled_read.insert(read.clone());
             unfilled_kept.insert(message.clone());

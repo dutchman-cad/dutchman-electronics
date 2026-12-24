@@ -121,6 +121,10 @@ We group omissions by their meaning, rather than their severity. Informational m
 |---|---|
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's |
 | `crates/kicad-pcb/src/reader.rs` | curve(s) past the 4,000,000 straight pieces we draw for one board (omitted) |
+| `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) past the 500,000 straight pieces we draw in the pads of one board (omitted) |
+| `crates/kicad-pcb/src/reader.rs` | zone(s) on no copper layer of the board were omitted |
+| `crates/kicad-pcb/src/reader.rs` | zone(s) whose saved fill we could not read |
+| `crates/kicad-pcb/src/marks.rs` | net-tie pad group(s) past the 256 of a footprint, or pad(s) of a group past its 1024, omitted |
 | `crates/board-neutral/src/widths.rs` | {count} drawing(s) on silkscreen or documentation layers have a width of zero in  the original. The new file draws them 0.1 mm wide, so you can still see them.  Nothing on copper, solder mask, paste, or the board outline changed. |
 | `crates/altium-pcbdoc/src/copper.rs:1110` | {middle_own} pad(s) have a middle size or shape of their own; inner layers are  drawn with the top size and shape |
 | `crates/altium-pcbdoc/src/copper.rs:1119` | {bottom_unread} pad(s) have a bottom shape of their own that is not read yet;  the bottom is drawn with the top size and shape |
