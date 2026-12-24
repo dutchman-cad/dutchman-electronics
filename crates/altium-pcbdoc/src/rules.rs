@@ -340,8 +340,15 @@ mod tests {
             assert_ne!(changed, text, "{from}");
             assert_eq!(parsed(&changed).constraint, None, "{to}");
         }
-        let long = EDGE.replace(":300000;", &":300000;x".repeat(100_000));
-        assert_eq!(parsed(&long).constraint, None);
+        // A long table is read to its end: pairs without an edge never matter, and one edge
+        // pair below the gap still counts when it is the last.
+        let long = format!("{EDGE};{}", "a-b:300000;".repeat(100_000));
+        assert!(matches!(
+            parsed(&long).constraint,
+            Some(RuleConstraint::EdgeClearance { .. })
+        ));
+        let low = format!("{long}ClearanceObj_Via-ClearanceObj_OutlineEdge:0");
+        assert_eq!(parsed(&low).constraint, None);
     }
 
     /// The rule on a board with these mid layers.
