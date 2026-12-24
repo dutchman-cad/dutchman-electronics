@@ -1,0 +1,15 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Three resistors with one 3D model, held in the board file, at three opacities. We made it from k10-embedded-models: R1's footprint three times, without box-offset.step. KiCad 10.0.9's Python module then set the opacity of R2 and R3 and saved the board (file version 20260206).
+
+- Outline: 50 x 30 mm, from (123.5011, 90.0036) to (173.5011, 120.0036). Thickness 1.6.
+- R1 at (138.5011, 105.0036): no opacity stated. The file has no opacity token.
+- R2 at (148.5011, 105.0036): opacity 0.5, saved as (opacity 0.5000).
+- R3 at (158.5011, 105.0036): opacity 0, saved as (opacity 0.0000).
+- Each model is kicad-embed://box-1608.step (6493 bytes, see k10-embedded-models.README.txt). KiCad shows Y down; the reader gives model y = -105.0036.
+
+Saving the board again with `kicad-cli pcb upgrade --force` kept the three values.
+
+What KiCad 10.0.9 did with them
+- `kicad-cli pcb render -w 800 -h 500`, top view: between the pads, R1's box was (197, 197, 197), R2's (145, 150, 147), and at R3 the board's own green showed, (30, 69, 49). So 0.5 draws the body half see-through, and 0 does not draw it.
+- `kicad-cli pcb export glb`: all three bodies are in the file, with no material of their own (the box has no color), so the file does not show the opacity.

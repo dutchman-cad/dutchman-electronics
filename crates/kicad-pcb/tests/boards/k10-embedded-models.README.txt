@@ -1,0 +1,22 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Two resistors whose 3D models are held inside the board file. KiCad 10.0.9, run as a program, made the file (file version 20260206): `kicad-cli pcb import --format altium` of our own CC0 board crates/altium-pcbdoc/tests/boards/two-step-models.PcbDoc. We did not edit it. The two STEP files are boxes written by this repository's board-step crate.
+
+KiCad shows coordinates in millimeters with Y pointing down. The reader gives Y up: model y = -(KiCad y).
+
+- Outline: 50 x 30 mm, from (123.5011, 90.0036) to (173.5011, 120.0036). Thickness 1.6.
+- R1 at (148.5011, 105.0036), top side. Model kicad-embed://box-1608.step: 6493 bytes unpacked, x -0.8 to 0.8, y -0.4 to 0.4, z 0 to 0.45.
+- R2 at (158.5011, 105.0036), top side. Model kicad-embed://box-offset.step: 6477 bytes unpacked, x 0 to 1.6, y -0.4 to 0.4, z 0 to 0.45.
+
+How the file holds them
+- The board's (embedded_files) list has one (file (name ..) (type model) (data |..|) (checksum ..)) per model. The data is base64, 76 characters to a line, of a zstd frame.
+- Each footprint's (embedded_files) list names its model with (name), (type model), and (checksum), and no data.
+- checksum is 32 hexadecimal digits: box-1608.step 20CCA3EA47F93D910453D8225C7F13EB, box-offset.step 5917B84172F4EC41B96F18DE46087DA0. No hash in Python's hashlib, over the file, the packed bytes, or the base64 text, gave either number.
+
+What KiCad 10.0.9 did with copies we changed by hand (none of them is kept here)
+- R2's data moved from the board's list to the footprint's own: KiCad loaded it, and saved a file identical to this board.
+- A footprint's own file with the board holding another file under the same name: the STEP export used the board's file, with the board's list after or before the footprints.
+- Two footprints with their own files under one name and none in the board's list: the STEP export gave each its own. The saved board kept one of the two.
+- A wrong checksum, or none, on the footprint's data: "Warning: Checksum error in embedded file", and no model for that part.
+- A wrong checksum, or none, on the last file of the board's list: the same warning; the STEP export of the changed file still had the model, and the saved board no longer had it.
+- A wrong checksum, none, or other data under the old checksum, on the first of the two files of the board's list: KiCad did not load the board ("Failed to load board: Unknown token 'name'").
