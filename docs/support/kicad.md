@@ -208,6 +208,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `net_tie_pad_groups` | Read | `marks.rs`: kept by a conversion; another read counts it (`audit_metadata`). |
 | `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting, unless it says `no`. |
 | `embedded_fonts` | Skipped | `Reader::footprint`: a yes/no setting. |
+| `dimension` | Read in part | `Reader::footprint`: a dimension of the board when converting, with a note; omitted, with a note, in a read for a package. |
 
 [boards]: ../../crates/kicad-pcb/tests/boards
 [audit]: ../../crates/kicad-pcb/tests/token_audit.rs
