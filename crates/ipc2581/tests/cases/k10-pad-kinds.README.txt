@@ -1,0 +1,30 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+IPC-2581 exports, revisions B and C, of our own CC0 test board
+../../../kicad-pcb/tests/boards/k10-pad-kinds.kicad_pcb.
+
+The source is a 50 x 50 mm two-layer board with every pad shape on every kind of hole, pads on the
+back only, and a part on the back.
+
+What the exports say, beside the numbers of the board's README.txt (Y is written negated):
+  - Every pad is written once for each copper layer it is on: 37 on F.Cu, 41 on B.Cu.
+  - The rounded rectangle with two cut corners is a RectCham of 3 x 2 with chamfer 0.4 and upperLeft
+    and lowerRight. The rounding of its other two corners (0.2) is not in the file.
+  - The trapezoid and the custom pad are Contours in the dictionary, in the pad's own frame.
+  - Pads turned on the board have an Xform with their turn (30 and 20), and no mirror, also those of
+    U3 on the bottom: the shape is written as it lies on the board.
+  - Pads without a number are named NPTH0 to NPTH13.
+  - Round holes are Hole records, slots are SlotCavity records with an Oval of 1.2 x 0.6. In revision C
+    each has a Location. In revision B none of the 14 has one, so the file does not say where they are.
+  - Else the two revisions say the same of the copper.
+
+Source:   ../../../kicad-pcb/tests/boards/k10-pad-kinds.kicad_pcb
+Source SHA-256: d043a0a8f650765d982638410e285cd619206dac9dea08ae133622a916cdf8d3
+Output:   k10-pad-kinds-b.xml (110555 bytes)
+Output SHA-256: 34a295e79adc339647baa60ed436334af12f4dd4c9eee4dc019c1191dd0289d4
+Output:   k10-pad-kinds-c.xml (111285 bytes)
+Output SHA-256: e0552a02995a5c2e9d596c5ff902d97d6e9b8e713776642732a589bd81ca22ed
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export ipc2581 --version B --units mm --precision 6 -o k10-pad-kinds-b.xml k10-pad-kinds.kicad_pcb
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-pad-kinds-c.xml k10-pad-kinds.kicad_pcb
