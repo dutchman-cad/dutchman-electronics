@@ -31,8 +31,8 @@ line says otherwise. Notes for later steps are added when those steps measure th
   The job name is `job` in every export, so it says nothing about the board; we name the board
   after the matrix step.
 - `UNITS=MM` in all eleven, written by a command that asked for `--units mm`
-  (`README.txt`). We read only `MM`; any other value is refused as not yet supported, since
-  we have not measured one.
+  (`README.txt`), and `UNITS=INCH` with `--units in` (`tests/inches/`). Any other value is refused as
+  not yet supported, since we have not measured one. See [Units](#units).
 - `CREATION_DATE` and `SAVE_DATE` read like `20261208.071427`; we do not use them.
 
 ## `matrix/matrix`
@@ -84,8 +84,36 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
 - The neutral model takes the numbers as written, no shift: the IPC-2581 reader's tests use
   the same corners (100,-100), (150,-100), (150,-130), (100,-130) for the same board, so both
   readers give the same board.
-- Each `features` and `profile` file starts with `UNITS=MM`, then `#` comment lines. We read
-  only `MM` there too.
+- Each `features` and `profile` file starts with `UNITS=MM`, then `#` comment lines.
+
+## Units
+
+We exported 24 of our boards twice with KiCad 10.0.9, `--units mm` and `--units in`, and compared the two
+jobs number by number: the files, lines, and words are the same, and every number that differs is a
+scaled one. Nine pairs are fixtures (`crates/odbpp/tests/inches/README.txt`).
+
+| Number | In a job in inches |
+|---|---|
+| Coordinates in `profile`, `features`, `components`, and `eda/data` | inches |
+| Package pitch and box, pin places (`PKG`, `PIN`) | inches |
+| `.layer_dielectric`, `FINISH_SIZE`, `DRILL_SIZE` | inches |
+| Sizes and positions in the cadnet netlist | inches |
+| Every size in a symbol's name (`r`, `rect`, `oval`, `donut_r`, and the `xr` and `xc` parts) | thousandths of an inch, as micrometers are thousandths of a millimeter |
+| `.copper_weight` | another measure: `35.0` in millimeters (the thickness in micrometers) is `1.0` in inches |
+| Angles, orientation words, attribute numbers, counts, feature positions | the same |
+| `.geometry` texts (`VIA_ROUNDD800000`), `.dielectric_constant`, `.loss_tangent` | the same |
+
+- `misc/info` and each `features`, `profile`, `components`, `tools`, `stephdr`, and `eda/data` file state the
+  unit on a `UNITS=` line. `attrlist` and netlist files state none and follow the job. We take a file's
+  own unit first, then the job's. In our exports the two always agree; a file whose unit differs from
+  its job's is only tested by hand-changed files.
+- We scale each number once, where it is read (`info::Units`), and check the limits after that, in
+  millimeters.
+- Six decimals of an inch are 0.000025 mm. A drill tool has the file's decimals and its hits three more
+  digits (`0.015748` and `r15.748031` for 0.4 mm), so a hit takes the tool whose size is nearest, within
+  half the last digit the tool shows and never more than 0.005 mm.
+- Six decimals write two points less than 0.00003 mm apart as one, so a pour in inches can lack some
+  corners that lie on top of each other.
 
 ## The outline (`steps/pcb/profile`, `steps/pcb/layers/edge.cuts/features`)
 
@@ -164,8 +192,8 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
 
 ## Copper (`steps/pcb/layers/<layer>/features` of each `SIGNAL` layer, `steps/pcb/eda/data`)
 
-Every statement names the export it was read in. Units of every number are mm, except in
-symbol names (below).
+Every statement names the export it was read in. Units of every number are the file's (mm here),
+except in symbol names (below).
 
 ### The file
 
@@ -184,7 +212,8 @@ symbol names (below).
 
 ### Symbols (width and pad shape)
 
-Names seen on copper layers, and what each one measures, always in micrometers:
+Names seen on copper layers, and what each one measures, in micrometers (in thousandths of an inch
+in a job in inches):
 
 - `r<d>`: a round symbol of diameter d. `r500.0` is the 0.5 mm top track, `r300.0` the 0.3 mm arc,
   `r400.0` the 0.4 mm bottom track, `r800.0` the 0.8 mm via pad (`k10-one-track-arc-via/` `f.cu`
@@ -291,7 +320,7 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
   has `$0 r400.0` and a positive pad at (140,-120), matching the source's 0.4 mm drill.
 - That layer's `tools` has a `TOOLS` block with `NUM=1`, `TYPE=VIA`, `TYPE2=STANDARD`,
   zero tolerances, empty BIT, and equal `FINISH_SIZE=0.40`, `DRILL_SIZE=0.40`.
-  We match round symbol diameter (in thousandths of mm) to a unique finished tool size;
+  We match round symbol diameter (in thousandths of the unit) to the nearest finished tool size;
   we do not infer a symbol-to-tool index relationship. We use finished sizes, which equal
   the hole diameters our IPC-2581 reader reads for these boards; unequal sizes are
   unmeasured. Such a hole gets the size the file calls finished, and a note says so.

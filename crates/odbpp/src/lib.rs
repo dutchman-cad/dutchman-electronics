@@ -326,7 +326,7 @@ impl Job {
         for (l, m) in listing.iter_mut().zip(&self.matrix.layers) {
             let found = match m.kind.as_str() {
                 "DRILL" => {
-                    if drills::all_unplated(tree, &step, &m.name) {
+                    if drills::all_unplated(tree, &step, &m.name, self.info.units) {
                         l.drawn_as = DrawnAs::UnplatedHoles;
                     }
                     drills::counts(tree, &step, &m.name)
@@ -336,6 +336,7 @@ impl Job {
                     tree,
                     &step,
                     &m.name,
+                    self.info.units,
                     kind == "SILK_SCREEN" || kind == "DOCUMENT",
                     kind == "SOLDER_MASK",
                 ),
@@ -366,7 +367,7 @@ impl Job {
         let profile = tree
             .file(&profile_path, MAX_FEATURE_BYTES)?
             .ok_or_else(|| bad(format!("the job has no {profile_path}")))?;
-        let profile = outline::parse_profile(&profile)?;
+        let profile = outline::parse_profile(&profile, self.info.units)?;
         let outline_layer = self
             .matrix
             .layers
@@ -375,7 +376,7 @@ impl Job {
         let edges = match outline_layer.and_then(|l| layer_path(&step, &l.name, "features")) {
             Some(path) => tree
                 .file(&path, MAX_FEATURE_BYTES)?
-                .map(|bytes| outline::parse_edges(&bytes))
+                .map(|bytes| outline::parse_edges(&bytes, self.info.units))
                 .transpose()?,
             None => None,
         };
@@ -417,7 +418,7 @@ impl Job {
             }
         }
 
-        let built = stack::read(tree, &step, &self.matrix);
+        let built = stack::read(self, tree, &step);
         board.thickness = Some(built.thickness);
         board.stack = Some(built.stack);
         board.layers = self.board_layers(built.copper, outline_layer);
@@ -426,7 +427,7 @@ impl Job {
         notes.extend(part_notes);
         let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
-        drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
+        drills::read(self, tree, &step, &mut board, &via_pads, &mut notes)?;
         protection::read(self, tree, &step, &mut board, &mut notes)?;
         mask::read(self, tree, &step, &mut board, &mut notes)?;
         notes.extend(silk::read(self, tree, &step, &mut board)?);
