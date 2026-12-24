@@ -31,11 +31,23 @@ fn areas(parts: &[Part]) -> impl Iterator<Item = &Contour> {
         .filter(move |p| !filled || !p.hollow)
         .map(|p| &p.contour)
 }
+const DRAWN_NET: &str = "nets of drawn outlines and polylines on copper";
+const UNREAD_SLOT: &str =
+    "slot cavities that cannot be read (a slot is missing, which can open a net)";
+/// Whether a shape has a stroke beside its filled area, which [`areas`] leaves out.
+fn stroke_left(parts: &[Part]) -> bool {
+    parts.iter().any(|p| !p.hollow) && parts.iter().any(|p| p.hollow && p.width > 0.0)
+}
+const STROKE_LEFT: &str =
+    "strokes around filled pad shapes (each such pad, opening, or paste area \
+     is smaller by half the line width)";
 /// A routed slot (`SlotCavity` on a `ROUT` layer, `k10-fab-cases`): `length` end to end along x
 /// and `width` across, turned `turn` degrees counter-clockwise.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Slot {
     at: Point,
+    /// A `Location` was read: without one the slot has no place.
+    located: bool,
     turn: f64,
     length: f64,
     width: f64,
@@ -190,7 +202,10 @@ pub(super) fn read(
     let mut part_style = (0.0, false);
     // The width of the stroke around an `Outline` polygon.
     let mut outline_width = 0.0;
+    let mut outline_hollow = false;
     let mut primitive_bad = false;
+    // The open dictionary entry holds a cutout, which no shape here can take out.
+    let mut primitive_cutout = false;
     let mut polyline_bad = false;
     let mut contour_bad = false;
     // Dictionary entries whose outline width or fill cannot be read.
@@ -303,6 +318,13 @@ pub(super) fn read(
                                 "dictionary shapes with a size that cannot be used",
                             );
                         }
+                    }
+                    "Cutout"
+                        if path
+                            .iter()
+                            .any(|p| p == "EntryUser" || p == "EntryStandard") =>
+                    {
+                        primitive_cutout = true;
                     }
                     "PolyBegin" | "PolyStepSegment"
                         if path
@@ -466,7 +488,8 @@ pub(super) fn read(
                             bad_fills.insert(entry.clone());
                         }
                     }
-                    "SlotCavity" if !empty => {
+                    "SlotCavity" if empty => lose(&mut losses, false, UNREAD_SLOT),
+                    "SlotCavity" => {
                         slot = Some(Slot {
                             plated: a.get("platingStatus").is_some_and(|p| p == "PLATED"),
                             broken: !a.contains_key("platingStatus"),
@@ -476,12 +499,19 @@ pub(super) fn read(
                     "Location" if slot.is_some() => {
                         if let Some(s) = slot.as_mut() {
                             match point(&a, "x", "y") {
-                                Ok(at) => s.at = at,
+                                Ok(at) => (s.at, s.located) = (at, true),
                                 Err(_) => s.broken = true,
                             }
                         }
                     }
                     "Xform" if slot.is_some() => {
+                        if a.keys().any(|k| k != "rotation") {
+                            lose(
+                                &mut losses,
+                                false,
+                                "slot cavity Xform settings other than rotation",
+                            );
+                        }
                         if let (Some(s), Some(turn)) = (slot.as_mut(), a.get("rotation")) {
                             match num(turn) {
                                 Ok(turn) => s.turn = turn,
@@ -515,12 +545,14 @@ pub(super) fn read(
                         let plain = a.iter().all(|(key, value)| match key.as_str() {
                             "rotation" => true,
                             "mirror" => value == "false",
-                            "scale" => num(value).is_ok_and(|s| s == 1.0),
                             _ => false,
                         });
                         if !plain {
                             *losses
-                                .entry("mirrors, scales, or offsets of drawn features".into())
+                                .entry(
+                                    "mirrors and other unread Xform settings of drawn features"
+                                        .into(),
+                                )
                                 .or_default() += 1;
                         }
                     }
@@ -685,6 +717,18 @@ pub(super) fn read(
                             }
                         }
                     }
+                    "LineDesc" if layer.is_some() && path.iter().any(|p| p == "Outline") => {
+                        // Only a LineDescRef was seen to give an outline its stroke.
+                        lose(
+                            &mut losses,
+                            false,
+                            "line descriptions written inside filled outlines (no stroke is drawn \
+                             from them)",
+                        );
+                    }
+                    "FillDesc" if layer.is_some() && path.iter().any(|p| p == "Outline") => {
+                        outline_hollow |= a.get("fillProperty").is_some_and(|p| p == "HOLLOW");
+                    }
                     "LineDesc" if layer.is_some() && !polyline.is_empty() => {
                         if let Some(end) = a.get("lineEnd").filter(|s| *s != "ROUND") {
                             lose(
@@ -693,6 +737,9 @@ pub(super) fn read(
                                 &format!("line ends ({end})"),
                             );
                         } else if let Ok(width) = size(&a, "lineWidth") {
+                            if net.is_some() && is_copper(out, layer) {
+                                lose(&mut losses, false, DRAWN_NET);
+                            }
                             out.board.graphics.push(Graphic::Path {
                                 layer: layer.ok_or_else(|| bad("polyline layer"))?,
                                 contour: joined(&polyline),
@@ -754,6 +801,9 @@ pub(super) fn read(
                                         );
                                     }
                                 } else if !polyline.is_empty() {
+                                    if net.is_some() && is_copper(out, layer) {
+                                        lose(&mut losses, false, DRAWN_NET);
+                                    }
                                     out.board.graphics.push(Graphic::Path {
                                         layer: layer.ok_or_else(|| bad("polyline layer"))?,
                                         contour: joined(&polyline),
@@ -854,14 +904,16 @@ pub(super) fn read(
                                 Err(_) => p.broken = true,
                             }
                             p.mirrored = a.get("mirror").is_some_and(|m| m == "true");
-                            // Our exports write neither on a pad, so what they mean is not read.
-                            for (key, none) in [("xOffset", 0.0), ("yOffset", 0.0), ("scale", 1.0)]
+                            // Our exports write nothing else on a pad's Xform, so what another
+                            // setting means is not read.
+                            if a.keys()
+                                .any(|k| !matches!(k.as_str(), "rotation" | "mirror"))
                             {
-                                if a.get(key).is_some_and(|v| !num(v).is_ok_and(|v| v == none)) {
-                                    *losses
-                                        .entry("pad offset or scale setting(s)".into())
-                                        .or_default() += 1;
-                                }
+                                *losses
+                                    .entry(
+                                        "pad Xform settings other than rotation and mirror".into(),
+                                    )
+                                    .or_default() += 1;
                             }
                         }
                     }
@@ -1024,7 +1076,23 @@ pub(super) fn read(
                         }
                         part_style = (0.0, false);
                     }
+                    b"Cutout"
+                        if path
+                            .iter()
+                            .any(|p| p == "EntryUser" || p == "EntryStandard") =>
+                    {
+                        primitive_points.clear();
+                        primitive_bad = false;
+                    }
                     b"EntryUser" | b"EntryStandard" => {
+                        if primitive_cutout {
+                            lose(&mut losses, false, "dictionary shapes with a cutout");
+                            primitive_cutout = false;
+                            primitive_points.clear();
+                            primitive_bad = false;
+                            parts.clear();
+                            shapes.remove(&entry);
+                        }
                         if primitive_bad || !primitive_points.is_empty() {
                             match polygon(&primitive_points) {
                                 Ok(contour) if !primitive_bad => parts.push(Part {
@@ -1080,6 +1148,9 @@ pub(super) fn read(
                                 );
                                 continue;
                             };
+                            if net.is_some() && is_copper(out, layer) {
+                                lose(&mut losses, false, DRAWN_NET);
+                            }
                             if outline_width > 0.0 {
                                 out.board.graphics.push(Graphic::Path {
                                     layer: l,
@@ -1087,15 +1158,24 @@ pub(super) fn read(
                                     width: outline_width,
                                     owner: names.copy_some(owner.as_ref())?,
                                 });
+                            } else if outline_hollow {
+                                lose(
+                                    &mut losses,
+                                    is_copper(out, layer),
+                                    "hollow outlines without a width we can draw",
+                                );
                             }
-                            out.board.graphics.push(Graphic::Area {
-                                layer: l,
-                                contour,
-                                holes: vec![],
-                                owner: names.copy_some(owner.as_ref())?,
-                            });
+                            if !outline_hollow {
+                                out.board.graphics.push(Graphic::Area {
+                                    layer: l,
+                                    contour,
+                                    holes: vec![],
+                                    owner: names.copy_some(owner.as_ref())?,
+                                });
+                            }
                         }
                         outline_width = 0.0;
+                        outline_hollow = false;
                     }
                     b"Polyline" if !polyline.is_empty() => {
                         polyline.clear();
@@ -1160,19 +1240,27 @@ pub(super) fn read(
                     }
                     b"SlotCavity" => {
                         if let Some(s) = slot.take() {
-                            if s.broken {
-                                lose(
-                                    &mut losses,
-                                    false,
-                                    "slot cavities that cannot be read (a slot is missing, which \
-                                     can open a net)",
-                                );
+                            if s.broken || !s.located {
+                                lose(&mut losses, false, UNREAD_SLOT);
                             } else if s.length <= 0.0 {
                                 *losses.entry("slot cavity shapes".into()).or_default() += 1;
                             } else if slots.len() >= MAX_HOLES {
                                 return Err(bad("drill matching limit"));
                             } else {
-                                slots.insert(s.key(), s);
+                                match slots.entry(s.key()) {
+                                    std::collections::btree_map::Entry::Vacant(place) => {
+                                        place.insert(s);
+                                    }
+                                    std::collections::btree_map::Entry::Occupied(first) => {
+                                        let what = if *first.get() == s {
+                                            "repeated slot cavities (the first is kept)"
+                                        } else {
+                                            "slot cavities at the center of another one (the first \
+                                             is kept; a slot is missing, which can open a net)"
+                                        };
+                                        lose(&mut losses, false, what);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1227,6 +1315,9 @@ pub(super) fn read(
             .is_some_and(|l| l.kind == LayerKind::Paste)
         {
             if let Some(parts) = polygons.get(&p.shape) {
+                if stroke_left(parts) {
+                    lose(&mut losses, false, STROKE_LEFT);
+                }
                 for contour in areas(parts) {
                     out.board.graphics.push(Graphic::Area {
                         layer,
@@ -1299,10 +1390,10 @@ pub(super) fn read(
         } else {
             slots.get(&position).copied()
         };
-        if slot.is_some() {
-            slotted.insert(position);
-        }
         if let Some(parts) = polygons.get(&p.shape) {
+            if stroke_left(parts) {
+                lose(&mut losses, false, STROKE_LEFT);
+            }
             let shapes = areas(parts)
                 .map(|c| placed(c, p.at, p.rotation, &mut copied))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1324,6 +1415,9 @@ pub(super) fn read(
                     });
                 }
                 continue;
+            }
+            if slot.is_some() {
+                slotted.insert(position);
             }
             out.board.copper.push(CopperItem::PolygonPad {
                 number: p.number.clone(),
@@ -1434,6 +1528,9 @@ pub(super) fn read(
         } else {
             if !noncopper {
                 emitted.insert(key);
+            }
+            if slot.is_some() {
+                slotted.insert(position);
             }
             out.board.copper.push(CopperItem::Pad {
                 number: p.number.clone(),
@@ -1604,6 +1701,8 @@ pub(super) fn read(
             message: format!("{count} {kind} omitted"),
         });
     }
+    // What is drawn on the mask besides pads, taken before the areas move to the openings.
+    let reaches = mask_reaches(&out.board);
     let mut silk = Vec::new();
     let mut sideless = 0usize;
     for g in std::mem::take(&mut out.board.graphics) {
@@ -1679,7 +1778,76 @@ pub(super) fn read(
             message: format!("{unknown} via tenting sides unavailable without a solder-mask layer"),
         });
     }
+    let unsaid = unsay_tenting(&mut out.board.copper, &reaches, MAX_MASK_REACH_TESTS);
+    if unsaid > 0 {
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unsaid} via tenting side(s) omitted: a drawn area or line on the solder mask may \
+                 lie over the via"
+            ),
+        });
+    }
     Ok(())
+}
+
+/// The boxes around the areas and strokes drawn on the solder mask.
+fn mask_reaches(board: &board_model::Board) -> Vec<MaskReach> {
+    let mut reaches = Vec::new();
+    for graphic in &board.graphics {
+        let layer = match graphic {
+            Graphic::Area { layer, .. }
+            | Graphic::Path { layer, .. }
+            | Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. } => *layer,
+        };
+        let Some(side) = board
+            .layers
+            .get(layer)
+            .filter(|l| l.kind == LayerKind::SolderMask)
+            .and_then(|l| l.side)
+        else {
+            continue;
+        };
+        let mut add = |segments: &[Segment], half: f64| {
+            reaches.extend(MaskReach::of(side, segments, half));
+        };
+        match graphic {
+            Graphic::Area { contour, .. } => add(&contour.segments, 0.0),
+            Graphic::Path { contour, width, .. } => {
+                for segment in &contour.segments {
+                    add(std::slice::from_ref(segment), width / 2.0);
+                }
+            }
+            Graphic::Line {
+                from, to, width, ..
+            } => add(
+                &[Segment::Line {
+                    from: *from,
+                    to: *to,
+                }],
+                width / 2.0,
+            ),
+            Graphic::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                width,
+                ..
+            } => add(
+                &[Segment::Arc {
+                    center: *center,
+                    radius: *radius,
+                    start_deg: *start_deg,
+                    end_deg: *end_deg,
+                    clockwise: false,
+                }],
+                width / 2.0,
+            ),
+        }
+    }
+    reaches
 }
 
 /// Validate even references in geometry that is not emitted. Definitions and uses

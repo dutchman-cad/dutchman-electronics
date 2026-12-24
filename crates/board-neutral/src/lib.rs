@@ -1246,6 +1246,7 @@ fn build(
     }
     let mut named = BTreeSet::new();
     let mut models = models::Models::new(files, budget, options.make_bodies, options.keep_links);
+    models.look(board);
     for (i, c) in board.components.iter().enumerate() {
         // A designator names one component of the document, and the first part keeps it.
         let repeated = !c.designator.is_empty() && !named.insert(c.designator.as_str());

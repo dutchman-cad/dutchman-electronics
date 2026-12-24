@@ -62,13 +62,18 @@ pub(crate) fn read(
         Some(n) => format!("{n} differential pairs"),
         None => "an unknown number of differential pairs".to_string(),
     };
+    let why = if pairs.len() >= MAX_PAIRS {
+        format!("we read at most {MAX_PAIRS} from one board")
+    } else {
+        format!(
+            "/DifferentialPairs6/Data ({} bytes) does not give a name and two nets of the board \
+             for each",
+            data.len()
+        )
+    };
     notes.push(Note {
         severity: Severity::Dropped,
-        message: format!(
-            "{what} omitted: /DifferentialPairs6/Data ({} bytes) does not give a name and two \
-             nets of the board for each",
-            data.len()
-        ),
+        message: format!("{what} omitted: {why}"),
     });
     pairs
 }
@@ -126,6 +131,16 @@ mod tests {
         assert!(
             notes[0].starts_with("4 differential pairs omitted"),
             "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn pairs_past_the_limit_are_counted_with_the_limit() {
+        let (pairs, notes) = read_all(0, &vec![USB; MAX_PAIRS + 2]);
+        assert_eq!(pairs.len(), MAX_PAIRS);
+        assert_eq!(
+            notes,
+            ["2 differential pairs omitted: we read at most 10000 from one board"]
         );
     }
 

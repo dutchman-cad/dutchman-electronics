@@ -61,7 +61,7 @@ were accepted without a limit.
 | notes for people, for a design file only | with `read_for_design`, which `convert` uses: the same drawings, texts, text boxes, tables, dimensions, and targets on `F.Fab`, `B.Fab`, `F.CrtYd`, `B.CrtYd`, `Cmts.User`, `Dwgs.User`, `Eco1.User`, `Eco2.User`, `Margin`, `F.Adhes`, `B.Adhes`, and `User.N`, each on its own layer of kind `Other`, with the name the layer shows ([probe](tests/boards/fab-layers.README.txt)). A plain read and a read for a package leave them out |
 | targets | `target` `plus` and `x` on silkscreen, paste, mask, and copper layers, as the circle and two lines KiCad plots ([probe](tests/boards/k10-targets.README.txt)). A read for a package leaves them out, as KiCad's STEP export does |
 
-Rule areas are read as keepouts, except in a package read, which notes them. A filled zone on a mask or silkscreen layer is read as a filled area of that layer (a mask opening on a mask). A copper zone without copper is kept with its settings for a KiCad or neutral output, unfilled, and its note says whether KiCad never filled it (`fill`) or a fill left nothing (`fill yes`, `k10-zone-unfilled`). Everything else is a note: zones without a saved fill on other outputs, unsupported dimension styles, text boxes,
+Rule areas are read as keepouts, except in a package read, which notes them. A filled zone on a mask or silkscreen layer is read as a filled area of that layer (a mask opening on a mask). A copper zone without copper is kept with its settings for a KiCad or neutral output, unfilled, and its note says whether KiCad never filled it (`fill`) or a fill left nothing (`fill yes`, `k10-zone-unfilled`), or that we could not read its saved fill. Everything else is a note: zones without a saved fill on other outputs, unsupported dimension styles, text boxes,
 drawings on layers other than silkscreen, mask, paste, copper, and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
@@ -173,8 +173,9 @@ a picture are solid, with a Warning.
 
 A footprint's `units`, `group`, `dimension`, and `image` items and the board's `image` and
 `generated` items get a note that says what each is. The published format does not describe
-`generated`: in real boards, a `tuning_pattern` names tracks that the board holds anyway, so its
-copper is kept, and the note says so only when every member is a track of the board. A filled
+`generated`: in openly licensed boards we measured, the `members` of a `tuning_pattern` are
+segments and arcs that the board holds anyway, so its copper is kept. We check this in every file,
+and the note says so only when every member is a track of the board. A filled
 shape whose line width is below zero by no more than 0.00001 mm, as real boards have it, is its
 area with no border.
 

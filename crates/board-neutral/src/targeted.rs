@@ -3,7 +3,8 @@
 //! In the source the highest ranked rule that takes an object decides alone. A rule for one net or
 //! class is carried only when a neutral rule with its rank gives the same answer: it ranks above
 //! every rule of its kind for every object, and no rule of its kind above it, for one of the same
-//! nets, is left behind.
+//! nets, is left behind. A rule with a scope that is not understood, or with a class that the board
+//! does not tell, may take any net, so it keeps out every rule of its kind that ranks below it.
 use board_model as b;
 use dutchman_board_model as n;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,9 +71,18 @@ pub(crate) fn targeted(board: &b::Board, out: &n::Board) -> Targeted {
     order.sort_by_key(|(_, rule)| std::cmp::Reverse(rule.priority.map_or(i64::MAX, i64::from)));
     let mut seen: BTreeSet<(&str, &b::RuleTarget)> = BTreeSet::new();
     let mut blocked: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    // The kinds with a higher ranked rule whose objects we do not know.
+    let mut unknown: BTreeSet<&str> = BTreeSet::new();
     for (i, rule) in order {
-        let Some(target) = &rule.target else { continue };
         let kind = rule.kind.as_str();
+        let Some(target) = &rule.target else {
+            // One that a rule for every object ranks above takes nothing from those below it,
+            // and they are below that rule too.
+            if !rule.board_wide {
+                unknown.insert(kind);
+            }
+            continue;
+        };
         let (selector, nets): (n::Selector, Vec<&str>) = match target {
             b::RuleTarget::Net(name) => {
                 let id = format!("net-{name}");
@@ -89,6 +99,7 @@ pub(crate) fn targeted(board: &b::Board, out: &n::Board) -> Targeted {
             }
             b::RuleTarget::NetClass(name) => {
                 let Some(&Some(at)) = classes.get(name.as_str()) else {
+                    unknown.insert(kind);
                     continue;
                 };
                 // Also keeps the nets of a class from being walked twice.
@@ -113,7 +124,10 @@ pub(crate) fn targeted(board: &b::Board, out: &n::Board) -> Targeted {
                 .is_none_or(|(whole, own)| own <= whole)
         });
         let blocked = blocked.entry(kind).or_default();
-        let kept_out = below || rule.priority.is_none() || nets.iter().any(|n| blocked.contains(n));
+        let kept_out = below
+            || rule.priority.is_none()
+            || unknown.contains(kind)
+            || nets.iter().any(|n| blocked.contains(n));
         if readable(rule) && !kept_out {
             found.carried.insert(i, selector);
             continue;

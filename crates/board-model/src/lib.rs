@@ -26,6 +26,7 @@ pub mod source_shorts;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use marks::{ItemGroup, MarkedItem, Marks, PartMarks};
+pub use mask_opening::{unsay_tenting, MaskReach, MAX_MASK_REACH_TESTS};
 pub use pad_mapping::{
     map_pad_roles, map_pad_roles_tracked, map_pad_roles_tracked_with_unplaced,
     map_pad_roles_with_unplaced, outline as pad_outline, MappedItems,

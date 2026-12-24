@@ -341,8 +341,9 @@ fn convert(
         // Notes of the document that are not true of a KiCad board: a board rule that it holds as
         // its own setting, and the purpose of a layer that it keeps.
         // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none.
+        let kept = dutchman_board_format_kicad::SharedSettings::new(&document);
         notes.retain(|n| {
-            !dutchman_board_format_kicad::keeps_shared_setting(&document, n)
+            !kept.keeps(n)
                 && !board_neutral::kicad_keeps_purpose(&outcome.board, n)
                 && !(own_rules && is_pad_net(n))
         });

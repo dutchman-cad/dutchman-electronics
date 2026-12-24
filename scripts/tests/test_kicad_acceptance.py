@@ -902,6 +902,23 @@ class CompareTests(unittest.TestCase):
             check.compare_copper_drawings(cell, 'b', data, tree, [], losses())
             self.assertEqual(cell.result()['text'], expected)
 
+    def test_other_filled_copper_of_a_part_is_extra(self):
+        saved = parsed('(footprint "f" (layer "F.Cu") (at 5 -5) (property "Reference" "R1") '
+                       '(fp_circle (center 0 0) (end 1 0) '
+                       '(stroke (width 0)) (fill yes) (layer "F.Cu") (net "A")))')
+        data = {**board(), 'components': {'c': {'designator': 'R1'}}}
+        cell = check.Cell()
+        check.compare_copper_drawings(cell, 'b', data, saved, check.filled_copper(saved), losses())
+        self.assertEqual(cell.result()['text'], 'wrong: copper on F.Cu of part R1 at (4, 4) is extra')
+        # The drawing of the document that the shape is does account for it.
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 5.0}, 'radius': 1.0}}
+        data['graphics'] = {'g': {'layer': 'top', 'filled': True,
+                                  'owner': {'kind': 'component', 'id': 'c'},
+                                  'geometry': {'type': 'area', 'region': {'outer': [disc]}}}}
+        cell = check.Cell()
+        check.compare_copper_drawings(cell, 'b', data, saved, check.filled_copper(saved), losses())
+        self.assertEqual(cell.result()['text'], 'right')
+
     def test_copper_in_a_footprint_is_found_as_a_part_s_tracks_and_areas(self):
         owner = {'kind': 'component', 'id': 'c'}
         line = {'curve': {'type': 'line', 'start': {'x': 5.0, 'y': 5.0},
@@ -2754,6 +2771,24 @@ class SharperTests(unittest.TestCase):
                 return cell.result()['text']
             self.assertEqual(judged(-90), 'right')
             self.assertIn('stands elsewhere', judged(90))
+
+            # A linked model that keeps its link is held to its place and whether it shows.
+            def link(rotate, hide='', visible=None, key='models'):
+                node = check.parse_board(
+                    f'(kicad_pcb (model "x.step" {hide} (offset (xyz 1 2 3)) '
+                    f'(scale (xyz 1 1 1)) (rotate (xyz 0 0 {rotate}))))')[1]
+                linked = {key: [{'source': {'External': {'file': 'x.step'}}}]}
+                there = model if visible is None else {**model, 'visible': visible}
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', linked, ['x.step'],
+                                     folder, {}, ([node], [there], resources))
+                return cell.result()['text']
+            self.assertEqual(link(-90), 'right')
+            self.assertIn('stands elsewhere', link(90))
+            self.assertIn('is hidden', link(-90, '(hide yes)'))
+            self.assertIn('is shown', link(-90, visible=False))
+            self.assertEqual(link(-90, '(hide yes)', visible=False), 'right')
+            self.assertIn('is shown', link(-90, key='hidden_models'))
             self.assertIn('holds another model', judged(-90, step + b'other'))
 
     def zone(self, thermal):

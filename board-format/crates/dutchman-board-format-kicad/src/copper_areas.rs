@@ -1109,7 +1109,7 @@ pub(super) fn has_kicad_settings(zone: &Zone) -> bool {
 }
 
 /// The attribute that holds the ID of a KiCad zone.
-const UUID: &str = "kicad.uuid";
+pub(super) const UUID: &str = "kicad.uuid";
 
 const TEARDROP: &str = "A teardrop becomes an ordinary zone, so that KiCad keeps it when you fill \
      the zones. KiCad's teardrop tool does not change it any more";

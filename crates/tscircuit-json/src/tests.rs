@@ -1734,3 +1734,40 @@ fn one_long_name_is_not_copied_without_end() {
     let dot = silk.replace(&letters, "I");
     assert!(read(&long, &long, &dot, false).is_ok());
 }
+
+#[test]
+fn a_cad_model_goes_by_the_part_it_names_whatever_source_it_states() {
+    // It names the second part of the source `s`, and another source component.
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":1,"y":2},"rotation":0,"layer":"top"},
+        {"type":"pcb_component","pcb_component_id":"q","source_component_id":"s","center":{"x":5,"y":2},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"other","pcb_component_id":"q","model_step_url":"q.step","position":{"x":5,"y":2,"z":0.8}}
+    "#,
+    );
+    let models: Vec<usize> = o.board.components.iter().map(|p| p.models.len()).collect();
+    assert_eq!(models, [0, 1]);
+    assert!(!has_note(&o, "belong to no placed part"), "{:?}", o.notes);
+}
+
+#[test]
+fn models_past_the_first_64_of_a_part_are_counted() {
+    let cad = |link: &str| {
+        format!(
+            r#"{{"type":"cad_component","pcb_component_id":"p",{link}"position":{{"x":1,"y":2,"z":0.8}}}}"#
+        )
+    };
+    let mut elements = vec![
+        r#"{"type":"source_component","source_component_id":"s","name":"U1"}"#.to_string(),
+        r#"{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":1,"y":2},"layer":"top"}"#
+            .to_string(),
+    ];
+    // Components without a model link take none of the 64 places.
+    elements.extend((0..70).map(|_| cad("")));
+    elements.extend((0..66).map(|n| cad(&format!(r#""model_step_url":"{n}.step","#))));
+    let o = with(&elements.join(","));
+    assert_eq!(o.board.components[0].models.len(), 64);
+    let note = "2 3D models past the first 64 of a part omitted";
+    assert!(o.notes.iter().any(|n| n.message == note), "{:?}", o.notes);
+}

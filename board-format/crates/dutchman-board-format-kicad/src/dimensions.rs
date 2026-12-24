@@ -4,7 +4,9 @@
 //! not used, and the lines and text are written as they are.
 use super::{point, quoted};
 use dutchman_board_core::Note;
-use dutchman_board_model::{Board, Curve, Document, GraphicGeometry, LayerKind, Point};
+use dutchman_board_model::{
+    Board, Curve, Document, GraphicGeometry, LayerKind, Point, StrokeStyle,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -48,10 +50,17 @@ fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6
 }
 
-/// Whether the graphic still is the one line the record saw.
-fn unchanged(board: &Board, id: &str, layer: &str, line: &Value) -> Option<()> {
+/// Whether the graphic still is the one line the record saw: at its place, solid, unlocked, and
+/// as wide as the dimension, whose own width KiCad draws it with.
+fn unchanged(board: &Board, id: &str, layer: &str, line: &Value, width: f64) -> Option<()> {
     let graphic = board.graphics.get(id)?;
-    if graphic.layer != layer || graphic.owner.is_some() {
+    if graphic.layer != layer || graphic.owner.is_some() || graphic.locked == Some(true) {
+        return None;
+    }
+    let stroke = graphic.stroke.as_ref()?;
+    if (stroke.width - width).abs() >= 1e-6
+        || !matches!(stroke.style, None | Some(StrokeStyle::Solid))
+    {
         return None;
     }
     let GraphicGeometry::Path { path } = &graphic.geometry else {
@@ -109,10 +118,11 @@ fn read(board: &Board, record: &Value) -> Option<Dimension> {
     if ids.is_empty() || ids.len() != lines.len() || ids.len() > MAX_LINES {
         return None;
     }
+    let width = number(record, "line_width")?;
     let mut graphics = Vec::new();
     for (id, line) in ids.iter().zip(lines) {
         let id = id.as_str()?;
-        unchanged(board, id, layer, line)?;
+        unchanged(board, id, layer, line, width)?;
         graphics.push(id.to_string());
     }
     let text = match record.get("text")? {
@@ -158,7 +168,7 @@ fn read(board: &Board, record: &Value) -> Option<Dimension> {
     }
     head.push_str(&format!(
         " (style (thickness {}) (arrow_length {}) (text_position_mode {})",
-        number(record, "line_width")?,
+        width,
         number(record, "arrow_length")?,
         record.get("text_position_mode")?.as_u64()?
     ));
@@ -222,9 +232,18 @@ pub(super) fn dimensions(document: &Document, board: &Board) -> Vec<Dimension> {
         .collect()
 }
 
+/// How many dimensions of the document are written, and how many of those point at their text.
+pub(super) fn counts(document: &Document) -> (usize, usize) {
+    document.boards.values().next().map_or((0, 0), |board| {
+        let written = dimensions(document, board);
+        let pointing = written.iter().filter(|d| d.points_at_text).count();
+        (written.len(), pointing)
+    })
+}
+
 /// Whether a note of the source, that dimensions are only drawings now, is not true of the KiCad
-/// board: every dimension it counts is written as a dimension.
-pub(super) fn keeps_the_link(document: &Document, note: &Note) -> bool {
+/// board: every dimension it counts is written as a dimension. `written` gives [`counts`].
+pub(super) fn keeps_the_link(note: &Note, written: impl FnOnce() -> (usize, usize)) -> bool {
     let all = note
         .message
         .contains("dimension(s) are drawn as lines, arrows, and text that do not follow");
@@ -242,11 +261,6 @@ pub(super) fn keeps_the_link(document: &Document, note: &Note) -> bool {
     else {
         return false;
     };
-    let written = document.boards.values().next().map_or(0, |board| {
-        dimensions(document, board)
-            .iter()
-            .filter(|d| all || d.points_at_text)
-            .count()
-    });
-    written >= counted
+    let (every, with_line) = written();
+    (if all { every } else { with_line }) >= counted
 }

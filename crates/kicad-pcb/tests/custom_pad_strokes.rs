@@ -172,3 +172,44 @@ fn very_many_primitives_and_corners_are_bounded_and_said() {
         "{notes:?}"
     );
 }
+
+/// 600 pads with one wide Bezier curve each, far more straight pieces than the 500,000 that the
+/// pads of one board may take.
+#[test]
+fn the_curves_of_all_pads_share_one_limit() {
+    let pads: String = (0..600)
+        .map(|i| {
+            format!(
+                "(pad \"{i}\" smd custom (at 0 0) (size 0.2 0.2) (layers \"F.Cu\") \
+                 (options (clearance outline) (anchor circle)) (primitives (gr_curve \
+                 (pts (xy 0 0) (xy 0 4000) (xy 4000 4000) (xy 4000 0)) (width 0.3))))"
+            )
+        })
+        .collect();
+    let text = format!(
+        "(kicad_pcb (version 20241229) (generator \"test\") (general (thickness 1.6)) \
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) \
+         (footprint \"a:b\" (layer \"F.Cu\") (at 110 110) {pads}))"
+    );
+    let outcome = KiCad.read(text.as_bytes()).unwrap();
+    let contours: usize = outcome
+        .board
+        .copper
+        .iter()
+        .map(|c| match c {
+            CopperItem::PolygonPad { shapes, .. } => shapes.len(),
+            _ => 0,
+        })
+        .sum();
+    // The anchors are 600 of them.
+    assert!(contours > 600 && contours <= 500_600, "{contours}");
+    assert!(outcome
+        .notes
+        .iter()
+        .any(|n| n.message.contains("past the 500,000 straight pieces")));
+    // A curve left out for the limit is not also called unreadable.
+    assert!(!outcome
+        .notes
+        .iter()
+        .any(|n| n.message.contains("unreadable or no copper shape")));
+}

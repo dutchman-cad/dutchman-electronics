@@ -1,4 +1,4 @@
-use crate::{Contour, Hole, MaskOpening, Point, ReadError, Segment, Side};
+use crate::{Contour, CopperItem, Hole, MaskOpening, Point, ReadError, Segment, Side};
 
 impl MaskOpening {
     /// Opens a round-ended stroke. The returned areas are united by the drawing code.
@@ -120,9 +120,135 @@ impl MaskOpening {
     }
 }
 
+/// The most boxes of mask drawings compared with vias; past it, tenting is left unsaid.
+pub const MAX_MASK_REACH_TESTS: usize = 40_000_000;
+
+/// The box around one drawing on the solder mask, which may open the mask over a via.
+#[derive(Clone, Copy, Debug)]
+pub struct MaskReach {
+    side: Side,
+    min: Point,
+    max: Point,
+}
+
+impl MaskReach {
+    /// The box around `segments`, grown by `half_width`. An arc counts as its whole circle.
+    /// `None` when there is no segment.
+    pub fn of(side: Side, segments: &[Segment], half_width: f64) -> Option<Self> {
+        let mut min = Point {
+            x: f64::INFINITY,
+            y: f64::INFINITY,
+        };
+        let mut max = Point {
+            x: f64::NEG_INFINITY,
+            y: f64::NEG_INFINITY,
+        };
+        for segment in segments {
+            let (low, high) = match *segment {
+                Segment::Line { from, to } => (
+                    Point {
+                        x: from.x.min(to.x),
+                        y: from.y.min(to.y),
+                    },
+                    Point {
+                        x: from.x.max(to.x),
+                        y: from.y.max(to.y),
+                    },
+                ),
+                Segment::Arc { center, radius, .. } => (
+                    Point {
+                        x: center.x - radius,
+                        y: center.y - radius,
+                    },
+                    Point {
+                        x: center.x + radius,
+                        y: center.y + radius,
+                    },
+                ),
+            };
+            min.x = min.x.min(low.x - half_width);
+            min.y = min.y.min(low.y - half_width);
+            max.x = max.x.max(high.x + half_width);
+            max.y = max.y.max(high.y + half_width);
+        }
+        (min.x <= max.x && min.y <= max.y).then_some(Self { side, min, max })
+    }
+
+    fn holds(&self, p: Point) -> bool {
+        (self.min.x..=self.max.x).contains(&p.x) && (self.min.y..=self.max.y).contains(&p.y)
+    }
+}
+
+/// Takes back "tented" for each side of a via whose center lies in the box of a drawing on that
+/// side's mask: the drawing may open the mask over it. Once `most_tests` boxes have been compared,
+/// the sides left are taken back too. Returns how many sides were.
+pub fn unsay_tenting(copper: &mut [CopperItem], reaches: &[MaskReach], most_tests: usize) -> usize {
+    let mut left = most_tests;
+    let mut unsaid = 0usize;
+    for item in copper {
+        let CopperItem::Via { at, tented, .. } = item else {
+            continue;
+        };
+        for (state, side) in tented.iter_mut().zip([Side::Top, Side::Bottom]) {
+            if *state != Some(true) {
+                continue;
+            }
+            let over = reaches.iter().any(|reach| {
+                let spent = left == 0;
+                left = left.saturating_sub(1);
+                spent || (reach.side == side && reach.holds(*at))
+            });
+            if over {
+                *state = None;
+                unsaid = unsaid.saturating_add(1);
+            }
+        }
+    }
+    unsaid
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawing_over_a_via_takes_back_that_its_side_is_tented() {
+        // A line from (0, 0) to (10, 0), 1 wide, on the top mask; vias at y = 0.4 and y = 0.6.
+        let line = Segment::Line {
+            from: Point { x: 0.0, y: 0.0 },
+            to: Point { x: 10.0, y: 0.0 },
+        };
+        let reaches: Vec<_> = MaskReach::of(Side::Top, &[line], 0.5).into_iter().collect();
+        let via = |y| CopperItem::Via {
+            protection: Default::default(),
+            net: None,
+            at: Point { x: 5.0, y },
+            diameter: 0.3,
+            drill: 0.2,
+            tented: [Some(true); 2],
+            mask_expansion: [None; 2],
+            layers: None,
+        };
+        let sides = |copper: &[CopperItem]| -> Vec<[Option<bool>; 2]> {
+            copper
+                .iter()
+                .filter_map(|c| match c {
+                    CopperItem::Via { tented, .. } => Some(*tented),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut copper = vec![via(0.4), via(0.6)];
+        assert_eq!(unsay_tenting(&mut copper, &reaches, 100), 1);
+        assert_eq!(
+            sides(&copper),
+            [[None, Some(true)], [Some(true), Some(true)]]
+        );
+        // With no comparisons left, no side is said to be tented.
+        let mut copper = vec![via(0.6)];
+        assert_eq!(unsay_tenting(&mut copper, &reaches, 0), 2);
+        assert_eq!(sides(&copper), [[None, None]]);
+    }
 
     #[test]
     fn a_line_has_its_width_and_round_ends() {

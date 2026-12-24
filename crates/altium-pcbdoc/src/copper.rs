@@ -1139,8 +1139,8 @@ impl Skipped {
             notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "{count} {what} on {layer} have a width of zero and are omitted: they open \
-                     nothing in the solder mask. One is at ({:.3}, {:.3}) mm.",
+                    "{count} {what} on {layer} have a width of zero and are omitted: a line \
+                     of no width states no opening of the solder mask. One is at ({:.3}, {:.3}) mm.",
                     at.x, at.y
                 ),
             });
@@ -1468,7 +1468,11 @@ pub(crate) fn pads(
             if layers.draws_pads(layer_number) && length(g, 45).is_ok_and(|hole| hole <= 0.0) {
                 let own = regions_of.get(&(count, layer_number));
                 let areas = match own {
-                    Some(own) => Some(own.iter().map(|(_, r)| r.contour.clone()).collect()),
+                    Some(own) => Some(
+                        own.iter()
+                            .map(|(_, r)| (r.contour.clone(), r.holes.clone()))
+                            .collect(),
+                    ),
                     None => drawn_pad(g, layer_table),
                 };
                 if let Some(areas) = areas {
@@ -1807,12 +1811,15 @@ pub(crate) struct Pads {
     pub drawings: Vec<PadDrawing>,
 }
 
+/// The outer edge of a filled area, and its holes.
+type Filled = (Contour, Vec<Contour>);
+
 /// A pad without a hole on a silkscreen, mechanical, or drill layer: no copper, but filled areas.
 #[derive(Debug)]
 pub(crate) struct PadDrawing {
     /// The layer byte.
     layer: u8,
-    areas: Vec<Contour>,
+    areas: Vec<Filled>,
     owner: Option<String>,
 }
 
@@ -1834,10 +1841,10 @@ pub(crate) fn draw_pads(
             continue;
         };
         *drawn.entry(label).or_default() += 1;
-        graphics.extend(pad.areas.into_iter().map(|contour| Graphic::Area {
+        graphics.extend(pad.areas.into_iter().map(|(contour, holes)| Graphic::Area {
             layer,
             contour,
-            holes: Vec::new(),
+            holes,
             owner: pad.owner.clone(),
         }));
     }
@@ -1883,7 +1890,7 @@ fn plain_shape(code: Option<&u8>, rounded: Option<u8>, size: (f64, f64)) -> Opti
 
 /// The outline of a pad on one layer, from its blocks 4 and 5. `None` when they are cut short, or
 /// the pad has no size, or its angle or its shape is not one we can read.
-fn drawn_pad(g: &[u8], layer_table: &[u8]) -> Option<Vec<Contour>> {
+fn drawn_pad(g: &[u8], layer_table: &[u8]) -> Option<Vec<Filled>> {
     let at = point(g, 13).ok()?;
     let size = (length(g, 21).ok()?, length(g, 25).ok()?);
     let rotation = angle(g, 52).ok()??;
@@ -1892,10 +1899,11 @@ fn drawn_pad(g: &[u8], layer_table: &[u8]) -> Option<Vec<Contour>> {
     }
     let code = g.get(49);
     match plain_shape(code, top_corner(layer_table), size) {
-        Some(shape) => Some(vec![board_model::pad_outline(
-            shape, size.0, size.1, at, rotation,
+        Some(shape) => Some(vec![(
+            board_model::pad_outline(shape, size.0, size.1, at, rotation),
+            Vec::new(),
         )]),
-        None if code == Some(&3) => Some(vec![octagon(at, size.0, size.1, rotation)]),
+        None if code == Some(&3) => Some(vec![(octagon(at, size.0, size.1, rotation), Vec::new())]),
         None => None,
     }
 }
@@ -3674,6 +3682,54 @@ mod tests {
         assert_eq!(pad_mask(&g).expansion, Some([0.0, 0.0]));
         g.truncate(PAD_MASK_TOP_AT + 2);
         assert_eq!(pad_mask(&g), PadMask::default());
+    }
+
+    /// A pad on Top Overlay whose shape is a region with a hole is drawn with that hole.
+    #[test]
+    fn a_pad_that_is_a_drawing_keeps_the_holes_of_its_regions() {
+        let square = |from: f64, to: f64| {
+            closed(&[
+                Point { x: from, y: from },
+                Point { x: to, y: from },
+                Point { x: to, y: to },
+                Point { x: from, y: to },
+            ])
+        };
+        let mut data = turned_slot_pad(5.0, 1, 0.0, 0.0);
+        let geometry = 1 + 4 * PAD_GEOMETRY_BLOCK + 4;
+        data[geometry] = 33;
+        data[geometry + 45..geometry + 49].fill(0);
+        let regions = [OtherRegion {
+            layer: 33,
+            net_index: None,
+            polygon_index: None,
+            kind: Some("0".into()),
+            poured: false,
+            contour: square(0.0, 9.0),
+            holes: vec![square(3.0, 6.0)],
+            keepout: false,
+            pad_index: Some(0),
+        }];
+        let mut layers = top_only();
+        layers.mechanical = true;
+        let read = pads(
+            &data,
+            &layers,
+            &Components::default(),
+            &regions,
+            &mut std::collections::BTreeSet::new(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let mut graphics = Vec::new();
+        draw_pads(read.drawings, &mut layers, &mut graphics, &mut Vec::new());
+        assert_eq!(graphics.len(), 1, "{graphics:?}");
+        let Graphic::Area { contour, holes, .. } = &graphics[0] else {
+            panic!("{graphics:?}");
+        };
+        assert_eq!(*contour, square(0.0, 9.0));
+        assert_eq!(*holes, [square(3.0, 6.0)]);
     }
 
     /// Each pad gets the regions that name it on its own layer, in the file's order.
