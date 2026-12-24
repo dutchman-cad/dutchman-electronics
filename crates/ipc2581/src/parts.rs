@@ -430,7 +430,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
     if unnamed > 0 {
         out.notes.push(Note {
             severity: Severity::Info,
-            message: format!("No 3D body available for {unnamed} more package(s)"),
+            message: format!(
+                "No 3D body available for {unnamed} more package(s), whose names are omitted"
+            ),
         });
     }
     for kind in kinds.into_iter().take(MAX_NAMED) {
