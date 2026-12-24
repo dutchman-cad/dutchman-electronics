@@ -664,6 +664,33 @@ they are not independent evidence of Eagle's rendered geometry. A measured
 Fusion export with a connected pad/via and a hatch variant is needed before
 these fallbacks can be replaced.
 
+### Hatched copper of no signal
+
+A `polygon` in a `package` or in `plain`, on a copper layer, can save `pour="hatch"` too. Openly
+licensed boards hold such polygons inside packages, with `width` and `spacing` and no other
+attribute about the grid. None of our own boards has one. The file therefore gives two numbers
+and leaves open:
+
+- the angle of the lines, and whether they turn and mirror with the part;
+- where the grid starts: the board's origin, the part's origin, or a corner of the polygon;
+- whether `spacing` is measured between the middles of two lines or is the gap between them;
+- whether a line runs along the polygon's edge.
+
+So we draw no grid. The polygon stays solid, and one Warning says what the design asks for and, for
+the first ten, the part or the board, the layer, the range of the corners on the board, the line
+width, and the spacing. A polygon that is not drawn (its layer is not in the stack, or its shape is
+broken) is not counted there; it has its own note.
+
+One more Fusion board would settle this, `f14-hatch`, with its Gerber files and STEP export:
+
+1. In `plain` on the top layer, two hatched 10 x 10 mm squares with width 0.2 and spacing 1. The
+   first has its corner at (5, 5) mm and the second at (20.3, 5.4) mm: the grid's offset in each
+   shows where it starts.
+2. The same square in a package, placed four times: turned by 0 and by 30 degrees on the top, and
+   by 0 and by 30 degrees on the bottom.
+3. A square with width 0.3 and spacing 1: the step between the lines shows what `spacing` measures.
+4. The first square again as a signal's polygon, for the pours above.
+
 ## Additional Fusion exports f08–f12
 
 Source: the contributor's original CC0 boards and numeric design records in
@@ -773,4 +800,12 @@ field of the part (`Placement::properties`), and `display` rules its silkscreen 
 have seen no name twice on one part; a second value under a name takes a number. Attributes of
 a library's device sets are not in a board file, and `variant` children of an `element` are not
 read.
+
+## Locked parts
+
+An `element` can save `locked="yes"`. An openly licensed board outside the pinned set has it on
+some parts and no `locked` at all on the others; our Fusion boards have it nowhere. We take `yes`
+as the lock of the part (`Marks::locked`), and `no` and an absent attribute as no lock. Any other
+value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
+meaning rests on the attribute's name and value.
 

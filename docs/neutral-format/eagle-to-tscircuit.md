@@ -68,6 +68,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `element` `x`, `y`, `rot` | C | Placement and side | `pcb_component` `center`, `rotation`, `layer`, W | - |
 | `element` `package`; `package` `name` | C | Footprint name | `metadata.kicad_footprint.footprintName`, WPA | Over 256 bytes: writer note |
 | `element` `library`, `library_urn`; `library` `name` | C | - | - | Used to find the package. No note |
+| `element` `locked` | C | The part's lock | - | Writer note. A value other than `yes` and `no`: "attributes not interpreted" |
 | Other `element` fields | C | - | - | "attributes not interpreted" |
 | `attribute` `NAME`, `VALUE` of a part | C, S | Text | `pcb_silkscreen_text`, W | - |
 | Other `attribute` `name` and `value` of a part | C, S | A data field of the part (`properties`), and text where shown | `manufacturer_part_number` from `MANUFACTURER_PART_NUMBER` or `MPN`; the text where shown | Writer note for every other field |
