@@ -426,7 +426,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
             unplaced_vendor_entries = unplaced_vendor_entries.saturating_add(list.len());
         }
     }
-    for kind in kinds {
+    let unnamed = kinds.len().saturating_sub(MAX_NAMED);
+    if unnamed > 0 {
+        out.notes.push(Note {
+            severity: Severity::Info,
+            message: format!("No 3D body available for {unnamed} more package(s)"),
+        });
+    }
+    for kind in kinds.into_iter().take(MAX_NAMED) {
         out.notes.push(Note {
             severity: Severity::Info,
             message: format!("No 3D body available for package {kind}"),

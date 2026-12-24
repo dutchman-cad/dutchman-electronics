@@ -110,6 +110,11 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Copies of a Gerber step and repeat that holds nothing | `layer.rs:close_sr` skips it: no copy can add an object | Repeat of nothing with the largest counts (`gerber/tests/hostile.rs`) |
 | Search of up to 4,096 ODB++ drill tools for each drill hit | `drills.rs:tool_for`, asked once for each symbol and use of a layer | Tools that share a size (`odbpp/src/drills.rs`) |
 | Notes about ODB++ feature attributes on many layers | `attributes.rs:SHOWN_IN_JOB` (2,000) beside 64 for each file; one note counts the rest of a file | 40 layers with 64 attributes each (`odbpp/src/tests.rs`) |
+| IPC-2581 line descriptions of up to 1 MiB, read or copied for each line that uses them | `lib.rs:MAX_NUMBER_BYTES` (1,024) for a number, `Named::shown` (200 characters) for a line end in a note | 20,000 lines with a line end or width of 1,000,000 characters (`ipc2581/tests/limits.rs`) |
+| Different IPC-2581 element, shape, line end, and package names, each with a note of its own | `lib.rs:MAX_NAMED` (1,000) for each pass, then one note for the others | 1,500 unknown elements (`ipc2581/tests/limits.rs`) |
+| Copies of an IPC-2581 geometry and layer name onto each drill record | `copper.rs:MAX_COPIED_NAME_BYTES` (256 MiB, shared with net and part names) | 70,000 holes in a set with a name of 4,096 bytes (`ipc2581/tests/limits.rs`) |
+| Copies of a layer name onto the IPC-2581 layers that pair with it | `layers.rs:MAX_COPIED_PAIR_BYTES` (64 MiB) | 17,000 layers that pair with one of a long name (`ipc2581/tests/limits.rs`) |
+| Layer name formatted for each IPC-2581 line of zero width | Counted by layer, written once at the end | `ipc2581/tests/reader.rs` (the note is unchanged) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON

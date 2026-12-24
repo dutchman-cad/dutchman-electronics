@@ -1,6 +1,9 @@
 //! Inventory measured from our eleven CC0 exports, after the reader validates the XML.
 use super::*;
 
+/// The most bytes of layer names copied onto the layers that pair with them.
+const MAX_COPIED_PAIR_BYTES: usize = 64 * 1024 * 1024;
+
 pub(super) fn inventory(
     bytes: &[u8],
     out: &mut ReadOutcome,
@@ -151,6 +154,8 @@ pub(super) fn inventory(
         .map(|(i, l)| (l.name.clone(), i.saturating_add(1)))
         .collect();
     let mut listed = Vec::new();
+    // Many layers of one side can all pair with one layer of the other side.
+    let mut names = Budget::new(MAX_COPIED_PAIR_BYTES, "copied layer name limit");
     for name in declarations {
         let function = functions.get(&name).cloned().unwrap_or_default();
         let layer = model.get(&name).and_then(|i| out.board.layers.get(*i));
@@ -165,9 +170,8 @@ pub(super) fn inventory(
             _ if function == "DRILL" => DrawnAs::PlatedHoles,
             _ => DrawnAs::LeftOut,
         };
-        let pair = side
-            .and_then(|s| pairs.get(&(function.clone(), s != Side::Top)))
-            .cloned();
+        let pair =
+            names.copy_some(side.and_then(|s| pairs.get(&(function.clone(), s != Side::Top))))?;
         let purpose = layer.and_then(|l| l.purpose.clone());
         let count = places
             .get(&name)
