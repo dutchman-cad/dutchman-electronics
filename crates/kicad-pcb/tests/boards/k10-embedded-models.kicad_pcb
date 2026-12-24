@@ -1,0 +1,420 @@
+(kicad_pcb
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(general
+		(thickness 1.6)
+		(legacy_teardrops no)
+	)
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal "Top Layer")
+		(2 "B.Cu" signal "Bottom Layer")
+		(9 "F.Adhes" user "F.Adhesive")
+		(11 "B.Adhes" user "B.Adhesive")
+		(13 "F.Paste" user "Top Paste")
+		(15 "B.Paste" user "Bottom Paste")
+		(5 "F.SilkS" user "Top Overlay")
+		(7 "B.SilkS" user "Bottom Overlay")
+		(1 "F.Mask" user "Top Solder")
+		(3 "B.Mask" user "Bottom Solder")
+		(17 "Dwgs.User" user "User.Drawings")
+		(19 "Cmts.User" user "User.Comments")
+		(21 "Eco1.User" user "User.Eco1")
+		(23 "Eco2.User" user "User.Eco2")
+		(25 "Edge.Cuts" user)
+		(27 "Margin" user)
+		(31 "F.CrtYd" user "F.Courtyard")
+		(29 "B.CrtYd" user "B.Courtyard")
+		(35 "F.Fab" user)
+		(33 "B.Fab" user)
+		(39 "User.1" user "Mechanical 1")
+		(41 "User.2" user "Top 3D Body")
+		(43 "User.3" user "Bottom 3D Body")
+		(45 "User.4" user)
+	)
+	(setup
+		(stackup
+			(layer "F.SilkS"
+				(type "Top Silk Screen")
+			)
+			(layer "F.Paste"
+				(type "Top Solder Paste")
+			)
+			(layer "F.Mask"
+				(type "Top Solder Mask")
+				(thickness 0.01)
+			)
+			(layer "F.Cu"
+				(type "copper")
+				(thickness 0.035)
+			)
+			(layer "dielectric 1"
+				(type "core")
+				(thickness 1.51)
+				(material "FR-4")
+				(epsilon_r 4.8)
+				(loss_tangent 0.02)
+			)
+			(layer "B.Cu"
+				(type "copper")
+				(thickness 0.035)
+			)
+			(layer "B.Mask"
+				(type "Bottom Solder Mask")
+				(thickness 0.01)
+			)
+			(layer "B.Paste"
+				(type "Bottom Solder Paste")
+			)
+			(layer "B.SilkS"
+				(type "Bottom Silk Screen")
+			)
+			(copper_finish "None")
+			(dielectric_constraints no)
+		)
+		(pad_to_mask_clearance 0.1)
+		(allow_soldermask_bridges_in_footprints no)
+		(tenting
+			(front yes)
+			(back yes)
+		)
+		(covering
+			(front no)
+			(back no)
+		)
+		(plugging
+			(front no)
+			(back no)
+		)
+		(capping no)
+		(filling no)
+		(aux_axis_origin 123.5011 120.0036)
+		(grid_origin 123.5011 120.0036)
+		(pcbplotparams
+			(layerselection 0x00000000_00000000_55555555_5755f5ff)
+			(plot_on_all_layers_selection 0x00000000_00000000_00000000_00000000)
+			(disableapertmacros no)
+			(usegerberextensions no)
+			(usegerberattributes yes)
+			(usegerberadvancedattributes yes)
+			(creategerberjobfile yes)
+			(dashed_line_dash_ratio 12)
+			(dashed_line_gap_ratio 3)
+			(svgprecision 4)
+			(plotframeref no)
+			(mode 1)
+			(useauxorigin no)
+			(pdf_front_fp_property_popups yes)
+			(pdf_back_fp_property_popups yes)
+			(pdf_metadata yes)
+			(pdf_single_document no)
+			(dxfpolygonmode yes)
+			(dxfimperialunits yes)
+			(dxfusepcbnewfont yes)
+			(psnegative no)
+			(psa4output no)
+			(plot_black_and_white yes)
+			(sketchpadsonfab no)
+			(plotpadnumbers no)
+			(hidednponfab no)
+			(sketchdnponfab yes)
+			(crossoutdnponfab yes)
+			(subtractmaskfromsilk no)
+			(outputformat 1)
+			(mirror no)
+			(drillshape 1)
+			(scaleselection 1)
+			(outputdirectory "")
+		)
+	)
+	(footprint "R0603-TEST"
+		(layer "F.Cu")
+		(uuid "7c3f043c-8a95-4335-b71b-a109630f901f")
+		(at 158.5011 105.0036)
+		(property "Reference" "R2"
+			(at 0.135194 -1.963898 0)
+			(unlocked yes)
+			(layer "F.SilkS")
+			(uuid "8ad6372e-2d94-4874-84db-da885ee92c49")
+			(effects
+				(font
+					(size 1.524 1.524)
+					(thickness 0.254)
+				)
+			)
+		)
+		(property "Value" "10k"
+			(at 4.962906 -0.707898 0)
+			(unlocked yes)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "911ae694-41b8-4b78-88c1-0d7dfbe519ff")
+			(effects
+				(font
+					(size 1.524 1.524)
+					(thickness 0.254)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b4a7f0b1-c3a6-4dad-a8fc-0bcfe4d86f68")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2359ab1e-fff5-4618-b45d-d405a675b378")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(path "/31a7b42b-c0f2-452e-8a9f-b4bac078ed98/1dbf2424-98aa-5333-bd59-28d4021b7b29")
+		(sheetfile ".kicad_sch")
+		(attr smd)
+		(duplicate_pad_numbers_are_jumpers no)
+		(pad "1" smd rect
+			(at -0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(uuid "32eadfa6-952c-43b5-981e-b7e0e0c691df")
+		)
+		(pad "2" smd rect
+			(at 0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(uuid "64fccddf-814c-44ae-94ca-2b23eaf0db7e")
+		)
+		(embedded_fonts no)
+		(embedded_files
+			(file
+				(name "box-offset.step")
+				(type model)
+				(checksum "5917B84172F4EC41B96F18DE46087DA0")
+			)
+		)
+		(model "kicad-embed://box-offset.step"
+			(offset
+				(xyz 0 -0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz -0 -0 0)
+			)
+		)
+	)
+	(footprint "R0603-TEST"
+		(layer "F.Cu")
+		(uuid "c138c713-ac97-44c0-a2b7-68a48d738fbd")
+		(at 148.5011 105.0036)
+		(property "Reference" "R1"
+			(at 0.389114 -1.963898 0)
+			(unlocked yes)
+			(layer "F.SilkS")
+			(uuid "3dfae4fd-aa7e-41a8-ba7d-35d216262719")
+			(effects
+				(font
+					(size 1.524 1.524)
+					(thickness 0.254)
+				)
+			)
+		)
+		(property "Value" "10k"
+			(at 4.962906 -0.707898 0)
+			(unlocked yes)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "fb3a2b14-313c-4365-9da9-f74041e9474e")
+			(effects
+				(font
+					(size 1.524 1.524)
+					(thickness 0.254)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e991c48d-3e3b-4902-8b17-fb4f611b701b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bc97b4c6-cbbc-406b-b51e-5a5f081cccfc")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(path "/ed205c1d-52fd-4dcc-b279-374f9972b2a6/1dbf2424-98aa-5333-bd59-28d4021b7b29")
+		(sheetfile ".kicad_sch")
+		(attr smd)
+		(duplicate_pad_numbers_are_jumpers no)
+		(pad "1" smd rect
+			(at -0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(uuid "fae91e69-273e-400d-87f4-9d04aa4bca13")
+		)
+		(pad "2" smd rect
+			(at 0.8 0)
+			(size 0.8 1)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(uuid "4b922684-5c12-4edc-8729-6c221b0e182b")
+		)
+		(embedded_fonts no)
+		(embedded_files
+			(file
+				(name "box-1608.step")
+				(type model)
+				(checksum "20CCA3EA47F93D910453D8225C7F13EB")
+			)
+		)
+		(model "kicad-embed://box-1608.step"
+			(offset
+				(xyz 0 -0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz -0 -0 0)
+			)
+		)
+	)
+	(gr_line
+		(start 123.5011 90.0036)
+		(end 173.5011 90.0036)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "Edge.Cuts")
+		(uuid "f139ba56-9e88-4612-ab76-1b52637537e7")
+	)
+	(gr_line
+		(start 123.5011 120.0036)
+		(end 123.5011 90.0036)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "Edge.Cuts")
+		(uuid "58bfbf5e-2ad0-4aeb-a2c2-2b1f927cd5ea")
+	)
+	(gr_line
+		(start 173.5011 90.0036)
+		(end 173.5011 120.0036)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "Edge.Cuts")
+		(uuid "6376bd17-d8b4-4040-bb66-3e82e4b62f8b")
+	)
+	(gr_line
+		(start 173.5011 120.0036)
+		(end 123.5011 120.0036)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "Edge.Cuts")
+		(uuid "9124e1e5-e922-4ed1-8392-2e491bc2aad6")
+	)
+	(embedded_fonts no)
+	(embedded_files
+		(file
+			(name "box-1608.step")
+			(type model)
+			(data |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|
+			)
+			(checksum "20CCA3EA47F93D910453D8225C7F13EB")
+		)
+		(file
+			(name "box-offset.step")
+			(type model)
+			(data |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|
+			)
+			(checksum "5917B84172F4EC41B96F18DE46087DA0")
+		)
+	)
+)

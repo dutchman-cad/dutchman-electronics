@@ -1,5 +1,6 @@
-//! 3D models held inside a board or one of its footprints (`kicad-embed://name` links), on boards
-//! written by hand from KiCad's published file-format documentation.
+//! 3D models held inside a board or one of its footprints (`kicad-embed://name` links), on
+//! boards KiCad 10.0.9 saved (`boards/k10-embedded-models`, `boards/k10-model-opacity`, see their
+//! README.txt) and on boards written by hand in that form.
 
 #![allow(
     clippy::unwrap_used,
@@ -9,8 +10,89 @@
     clippy::indexing_slicing
 )]
 
-use board_model::{InputFormat, ModelSource, Severity};
+use board_model::{InputFormat, ModelSource, ReadOutcome, Severity};
 use kicad_pcb::KiCad;
+
+const SAVED: &str = include_str!("boards/k10-embedded-models.kicad_pcb");
+const OPACITY: &str = include_str!("boards/k10-model-opacity.kicad_pcb");
+
+/// The unpacked file that the first model of the part `designator` names.
+fn body<'a>(o: &'a ReadOutcome, designator: &str) -> &'a [u8] {
+    let c = o
+        .board
+        .components
+        .iter()
+        .find(|c| c.designator == designator)
+        .unwrap();
+    let id = embedded_id(&c.models[0].source);
+    &o.models.iter().find(|m| m.id == id).unwrap().step
+}
+
+/// Whether `bytes` is the STEP file that board-step wrote under `name`.
+fn is_step_of(bytes: &[u8], name: &str) -> bool {
+    let text = std::str::from_utf8(bytes).unwrap();
+    text.starts_with("ISO-10303-21;") && text.contains(&format!("FILE_NAME('{name}'"))
+}
+
+#[test]
+fn the_models_of_a_board_kicad_saved_are_unpacked() {
+    let o = KiCad.read(SAVED.as_bytes()).unwrap();
+    assert_eq!(o.models.len(), 2);
+    // README.txt: R1 holds box-1608.step (6493 bytes), R2 box-offset.step (6477 bytes).
+    for (designator, x, name, length) in [
+        ("R1", 148.5011, "box-1608", 6493),
+        ("R2", 158.5011, "box-offset", 6477),
+    ] {
+        let step = body(&o, designator);
+        assert_eq!(step.len(), length, "{designator}");
+        assert!(is_step_of(step, name), "{designator}");
+        let c = o
+            .board
+            .components
+            .iter()
+            .find(|c| c.designator == designator)
+            .unwrap();
+        assert!((c.at.x - x).abs() < 0.001, "{}", c.at.x);
+        assert!((c.at.y + 105.0036).abs() < 0.001, "{}", c.at.y);
+    }
+    assert!(o.notes.iter().any(|n| n.severity == Severity::Info
+        && n.message == "2 embedded 3D model checksum(s) were not checked"));
+    assert!(!o.notes.iter().any(|n| n.message.contains("has no data")
+        || n.message.contains("no checksum")
+        || n.message.contains("same name")));
+}
+
+#[test]
+fn a_models_opacity_is_read_as_kicad_saved_it() {
+    let o = KiCad.read(OPACITY.as_bytes()).unwrap();
+    // README.txt: R1 states none, R2 0.5, R3 0.
+    for (designator, opacity) in [("R1", None), ("R2", Some(0.5)), ("R3", Some(0.0))] {
+        let c = o
+            .board
+            .components
+            .iter()
+            .find(|c| c.designator == designator)
+            .unwrap();
+        assert_eq!(c.models.len(), 1, "{designator}");
+        assert_eq!(c.models[0].opacity, opacity, "{designator}");
+        assert!(is_step_of(body(&o, designator), "box-1608"));
+    }
+    assert!(!o.notes.iter().any(|n| n.message.contains("opacity")));
+}
+
+#[test]
+fn a_model_without_a_checksum_is_read_with_a_warning() {
+    let top = format!(
+        "(embedded_files {})",
+        file_entry("box.step", "model", BOX_A)
+    );
+    let text = board(&top, &[footprint("R1", 10.0, "kicad-embed://box.step", "")]);
+    let o = KiCad.read(text.as_bytes()).unwrap();
+    assert_eq!(o.models[0].step, BOX_A);
+    assert!(o.notes.iter().any(|n| n.severity == Severity::Warning
+        && n.message
+            .contains("no checksum, which KiCad 10 reports as an error")));
+}
 
 fn base64_of(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -109,7 +191,7 @@ fn a_board_level_embedded_model_is_read_once_and_shared() {
 }
 
 #[test]
-fn a_footprint_own_embedded_model_wins_over_the_board_one_of_the_same_name() {
+fn the_boards_model_wins_over_a_footprints_of_the_same_name() {
     let top = format!(
         "(embedded_files {})",
         file_entry("box.step", "model", BOX_A)
@@ -126,19 +208,28 @@ fn a_footprint_own_embedded_model_wins_over_the_board_one_of_the_same_name() {
         ],
     );
     let o = KiCad.read(text.as_bytes()).unwrap();
+    assert_eq!(o.models.len(), 1);
+    assert_eq!(body(&o, "R1"), BOX_A);
+    assert_eq!(body(&o, "R2"), BOX_A);
+    assert!(o.notes.iter().any(|n| n.severity == Severity::Dropped
+        && n.message.contains("omitted")
+        && n.message.contains("another file of the same name")));
+}
+
+#[test]
+fn footprints_keep_their_own_models_when_the_board_holds_none() {
+    let local = |data| format!("(embedded_files {})", file_entry("box.step", "model", data));
+    let text = board(
+        "",
+        &[
+            footprint("R1", 10.0, "kicad-embed://box.step", &local(BOX_A)),
+            footprint("R2", 20.0, "kicad-embed://box.step", &local(BOX_B)),
+        ],
+    );
+    let o = KiCad.read(text.as_bytes()).unwrap();
     assert_eq!(o.models.len(), 2);
-    let body = |designator: &str| {
-        let c = o
-            .board
-            .components
-            .iter()
-            .find(|c| c.designator == designator)
-            .unwrap();
-        let id = embedded_id(&c.models[0].source);
-        o.models.iter().find(|m| m.id == id).unwrap().step.clone()
-    };
-    assert_eq!(body("R1"), BOX_B);
-    assert_eq!(body("R2"), BOX_A);
+    assert_eq!(body(&o, "R1"), BOX_A);
+    assert_eq!(body(&o, "R2"), BOX_B);
 }
 
 #[test]

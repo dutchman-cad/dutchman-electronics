@@ -43,10 +43,22 @@ can share `3dmodels/Connector.3dshapes/socket.step` beside
 `controller.kicad_pro` in the parent folder.
 
 A link that starts with `kicad-embed://` names a model the board holds. We look in
-the footprint's own `embedded_files` list first, then the board's, and use the
-unpacked file as the body (`model_source` `embedded`) with no search. A name that is in
-neither list stays an unresolved link with a warning; data that cannot be unpacked gets a
-warning and the link is searched like any other. All embedded files share a 256 MiB unpacking limit.
+the board's `embedded_files` list first, then the footprint's own, and use the
+unpacked file as the body (`model_source` `embedded`) with no search. When both lists hold
+different files under the name, the board's is used and a note says that the footprint's is
+omitted. A name that is in neither list stays an unresolved link with a warning; data that
+cannot be unpacked gets a warning and the link is searched like any other. All embedded files
+share a 256 MiB unpacking limit.
+
+We do not check a model's checksum, because we have not worked out how it is made, and a note
+says so. A file with no checksum is read with a warning. So we can read a model that KiCad
+refuses. What KiCad 10.0.9 does with a wrong or a missing checksum, and how it saves a model
+that a footprint holds, is in the
+[test board's notes](../crates/kicad-pcb/tests/boards/k10-embedded-models.README.txt).
+
+A model's `opacity` is read as KiCad saves it: none when the file states none, and 0 for a body
+that KiCad does not draw
+([test board](../crates/kicad-pcb/tests/boards/k10-model-opacity.README.txt)).
 
 A `.wrl`, `.wrz` or `.stl` link uses a same-name `.step` or `.stp` file; meshes are not
 imported. Each candidate must start with `ISO-10303-21` after an optional UTF-8
