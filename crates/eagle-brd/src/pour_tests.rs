@@ -92,3 +92,33 @@ fn a_grown_shape_is_made_once_for_each_distance() {
     }
     assert_eq!(made, 4);
 }
+
+#[test]
+fn looking_for_necks_ends_at_its_limit() {
+    // Two 4 mm squares joined by a neck 2 mm long and 0.2 mm wide.
+    let dumbbell = MultiPolygon(vec![Polygon::new(
+        LineString::from(vec![
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 1.9),
+            (6.0, 1.9),
+            (6.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 4.0),
+            (6.0, 4.0),
+            (6.0, 2.1),
+            (4.0, 2.1),
+            (4.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 0.0),
+        ]),
+        vec![],
+    )]);
+    let work = Work::new();
+    // 0.01 mm under the neck of 0.2 mm.
+    let least = zone_width(&dumbbell, 1.0, 0.1, &work).unwrap();
+    assert!((0.18..=0.19).contains(&least), "{least}");
+    // Two wide parts and one piece are two comparisons.
+    work.comparisons.set(1);
+    assert!(zone_width(&dumbbell, 1.0, 0.1, &work).is_err());
+}

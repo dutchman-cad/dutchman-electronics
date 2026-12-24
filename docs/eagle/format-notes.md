@@ -552,7 +552,9 @@ What a zone says, and where each value comes from:
   neck narrower than it. KiCad 10.0.9 cuts such a neck when it fills the zone again,
   and on openly licensed boards it also left out wide copper that only the neck joined.
   Where our fill has such a neck, the zone takes 0.01 mm less than the narrowest one,
-  but no less than `msWidth`, or without that rule the narrowest track. Such a zone's
+  but no less than `msWidth`, or without that rule, or when we cannot read it, the narrowest
+  track. That `msWidth` is the board's smallest copper width is an assumption from its name: no
+  test board of ours shows what it does, and the zone's note says that we assume it. Such a zone's
   boundary is the pen's rounded edge, so that the smaller width adds no copper at the
   corners. The zone's note says both widths.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,

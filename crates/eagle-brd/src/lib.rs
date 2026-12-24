@@ -494,8 +494,9 @@ fn read_with_map(
                         used = true;
                     } else {
                         // Not written as a rule, but the least width of a pour's zone.
-                        if key == "msWidth" {
-                            rules.insert(key.to_string(), get("value")?.to_string());
+                        // One without a value is not used.
+                        if let (true, Some(value)) = (key == "msWidth", a.get("value")) {
+                            rules.insert(key.to_string(), value.to_string());
                         }
                         unused_rules.insert(key.to_string());
                         used = true;

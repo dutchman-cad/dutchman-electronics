@@ -270,10 +270,15 @@ fn a_polygon_closer_to_another_than_its_clearance_stays_fixed_copper() {
 /// between tracks of another net, on a board whose design rules state `least` as the smallest
 /// width.
 fn necked(least: &str) -> ReadOutcome {
+    neck_under(&format!(r#"<param name="msWidth" value="{least}"/>"#))
+}
+
+/// The board of `necked` with these design rules.
+fn neck_under(rules: &str) -> ReadOutcome {
     // Each track keeps 0.5 + 0.3 mm from its round end, so the neck is 0.3 mm.
     let pour = square(0.0, r#"width="0.4" isolate="0.3" thermals="no""#);
     let xml = format!(
-        r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules><param name="msWidth" value="{least}"/></designrules><signals><signal name="GND">{pour}</signal><signal name="SIG"><wire x1="5" y1="-2" x2="5" y2="4.05" width="1" layer="1"/><wire x1="5" y1="12" x2="5" y2="5.95" width="1" layer="1"/></signal></signals></board></drawing></eagle>"#
+        r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules>{rules}</designrules><signals><signal name="GND">{pour}</signal><signal name="SIG"><wire x1="5" y1="-2" x2="5" y2="4.05" width="1" layer="1"/><wire x1="5" y1="12" x2="5" y2="5.95" width="1" layer="1"/></signal></signals></board></drawing></eagle>"#
     );
     Eagle.read(xml.as_bytes()).unwrap()
 }
@@ -296,10 +301,30 @@ fn a_zone_takes_a_smaller_minimum_width_to_keep_wide_copper_together() {
             .contains("less than the polygon's edge width of 0.400 mm"),
         "{notes:?}"
     );
+    assert!(
+        notes[0].message.contains("msWidth, which we assume"),
+        "{notes:?}"
+    );
     // A board whose smallest width is the pen's keeps it.
     for out in [necked("0.4mm"), necked("0.5mm")] {
         for pour in &out.board.pours {
             assert!(near(pour.min_width.unwrap(), 0.4));
+        }
+    }
+}
+
+#[test]
+fn a_smallest_width_that_we_cannot_read_is_not_used() {
+    // No unit that we know, and no value: the board still reads, and its narrowest track, 1 mm,
+    // is wider than the pen, so a zone keeps the pen's 0.4 mm.
+    for rules in [
+        r#"<param name="msWidth" value="6"/>"#,
+        r#"<param name="msWidth"/>"#,
+    ] {
+        let out = neck_under(rules);
+        assert!(!out.board.copper.is_empty(), "{rules}");
+        for pour in &out.board.pours {
+            assert!(near(pour.min_width.unwrap(), 0.4), "{rules}");
         }
     }
 }
