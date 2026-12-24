@@ -129,6 +129,28 @@ fn counted(count: usize, one: &str, several: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { several })
 }
 
+/// Notes what we read and only a conversion to another board format keeps. Every other output, such
+/// as the package for SolidCraft, has no place for it, so its report says that it is left out. The
+/// message also goes to `kept`, and a conversion takes the note out.
+pub(crate) fn only_converted(
+    (count, one, several): (usize, &str, &str),
+    notes: &mut Vec<Note>,
+    kept: &mut BTreeSet<String>,
+) {
+    if count == 0 {
+        return;
+    }
+    let message = format!(
+        "{} omitted (not supported yet)",
+        counted(count, one, several)
+    );
+    kept.insert(message.clone());
+    notes.push(Note {
+        severity: Severity::Dropped,
+        message,
+    });
+}
+
 /// The note about members of `what` that `stream` does not have.
 struct Unknown {
     count: usize,

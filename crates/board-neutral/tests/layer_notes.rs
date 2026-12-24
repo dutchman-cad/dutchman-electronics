@@ -9,6 +9,7 @@
 use board_model::{
     Board, Contour, Graphic, InputFormat, Layer, LayerKind, LayerPurpose, Outline, Point, Segment,
 };
+use dutchman_board_core::Note;
 
 fn layer(name: &str, kind: LayerKind, purpose: LayerPurpose) -> Layer {
     Layer {
@@ -55,18 +56,19 @@ fn line(layer: usize) -> Graphic {
 /// whose note stays in the report of a KiCad board.
 fn noted(board: &Board) -> (Vec<String>, Vec<String>) {
     let document = board_neutral::convert(board, &[]).unwrap();
-    let notes = document
-        .notes
-        .iter()
-        .filter(|n| n.message.contains("its purpose ("));
-    let paths = |all: bool| {
+    let paths = |notes: &[Note]| {
         notes
-            .clone()
-            .filter(|n| all || !board_neutral::kicad_keeps_purpose(board, n))
-            .flat_map(|n| n.field_paths.clone())
+            .iter()
+            .filter(|n| n.message.contains("its purpose ("))
+            .flat_map(|n| {
+                assert_eq!(n.count, n.field_paths.len() as u64, "{n:?}");
+                n.field_paths.clone()
+            })
             .collect()
     };
-    (paths(true), paths(false))
+    let mut kept = document.notes.clone();
+    board_neutral::leave_out_kept_purposes(board, &mut kept);
+    (paths(&document.notes), paths(&kept))
 }
 
 /// KiCad's layers of notes keep their purpose, as they stay the same layers, drawn on or not.

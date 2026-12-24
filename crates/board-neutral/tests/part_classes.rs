@@ -77,12 +77,13 @@ fn an_altium_class_reaches_the_kicad_board() {
     let ours = expected(&[("variants", &["R1", "R2"])]);
     let read = altium_pcbdoc::Altium.read(ALTIUM).unwrap();
     assert_eq!(classes(&read.board), ours);
-    assert!(
-        read.notes.iter().all(|n| !n.message.contains("class")),
-        "{:?}",
-        read.notes
-    );
     let doc = board_neutral::convert_read(&read).unwrap();
+    // The reader's note about outputs without classes is not true of this one.
+    assert!(
+        doc.notes.iter().all(|n| !n.message.contains("class")),
+        "{:?}",
+        doc.notes
+    );
     let (again, notes) = write_and_read(&doc);
     assert_eq!(classes(&again), ours);
     assert!(about_groups(&notes).is_empty(), "{notes:?}");

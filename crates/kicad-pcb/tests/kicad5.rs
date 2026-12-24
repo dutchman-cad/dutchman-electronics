@@ -161,7 +161,22 @@ fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
     assert_eq!(sorted(&old.graphics), sorted(&new.graphics));
     assert_eq!(texts(&old), texts(&new));
     assert_eq!(sorted(&old.mask_openings), sorted(&new.mask_openings));
-    assert_eq!(sorted(&old.components), sorted(&new.components));
+    // KiCad 10 saves every part with a `Datasheet` and a `Description` field, both empty, and R1's
+    // hidden `user` text as the field `Field4`. The old file states none of these as a field.
+    let mut saved_parts = new.components.clone();
+    for part in &mut saved_parts {
+        let mut added = vec![("Datasheet", ""), ("Description", "")];
+        if part.designator == "R1" {
+            added.push(("Field4", "hidden"));
+        }
+        let fields: Vec<_> = std::mem::take(&mut part.properties).into_iter().collect();
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(fields, added, "{}", part.designator);
+    }
+    assert_eq!(sorted(&old.components), sorted(&saved_parts));
     assert_eq!(sorted(&old.keepouts), sorted(&new.keepouts));
     assert_eq!(old.outline.outer.segments.len(), 5);
     assert_eq!(

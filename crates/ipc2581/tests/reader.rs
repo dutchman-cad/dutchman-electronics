@@ -895,7 +895,8 @@ fn placement_join_errors_and_losses() {
             "1 components with an unsupported Xform mirror, rotation, or other setting omitted",
         ),
         (
-            source.replace(place, "<Location x=\"?\" y=\"-115.0\"/>"),
+            // The first place only, the part's: the outline layer has the same one.
+            source.replacen(place, "<Location x=\"?\" y=\"-115.0\"/>", 1),
             "1 components without a readable Location omitted",
         ),
     ] {
@@ -1534,15 +1535,18 @@ fn an_outline_line_of_no_length_is_passed_over() {
     assert_eq!(with.outline, without.outline);
 }
 
-/// A filled area on a solder mask layer is a drawing there, not copper on a layer that has none.
+/// A filled area on a solder mask layer is an opening of that side, not copper on a layer that has
+/// none.
 #[test]
-fn a_filled_area_on_a_mask_layer_is_a_drawing() {
+fn a_filled_area_on_a_mask_layer_is_an_opening() {
+    use board_model::Side;
     let source = include_str!("boards/k10-one-zone.xml");
     let xml = source.replace(
         "<LayerFeature layerRef=\"F.Cu\">",
         "<LayerFeature layerRef=\"F.Mask\">",
     );
     assert_ne!(xml, source);
+    let before = Ipc2581.read(source.as_bytes()).unwrap().board;
     let board = Ipc2581.read(xml.as_bytes()).unwrap().board;
     let mask = board
         .layers
@@ -1551,8 +1555,15 @@ fn a_filled_area_on_a_mask_layer_is_a_drawing() {
         .unwrap();
     assert!(!board.copper.iter().any(|item| matches!(item,
         CopperItem::Region { layer, .. } if *layer == mask)));
-    assert!(board.graphics.iter().any(|g| matches!(g,
-        board_model::Graphic::Area { layer, .. } if *layer == mask)));
+    // The export's one pour, on top.
+    let top = |board: &board_model::Board| {
+        board
+            .mask_openings
+            .iter()
+            .filter(|m| m.side == Side::Top)
+            .count()
+    };
+    assert_eq!(top(&board), top(&before) + 1);
 }
 
 /// Lines of zero width draw nothing: the note says so, and on which layer.

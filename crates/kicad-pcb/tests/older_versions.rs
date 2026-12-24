@@ -64,11 +64,18 @@ fn older_probes_match_their_kicad_10_upgrades() {
                 }
                 _ => unreachable!(),
             }
-            assert_eq!(
-                canonical(board),
-                canonical(read(&format!("{name}-upgraded"))),
-                "{name}"
-            );
+            let mut upgraded = read(&format!("{name}-upgraded"));
+            // KiCad 10 saves every part with a `Datasheet` and a `Description` field, both empty,
+            // which the older files do not have.
+            for part in &mut upgraded.components {
+                let fields = std::mem::take(&mut part.properties);
+                let fields: Vec<_> = fields
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_str()))
+                    .collect();
+                assert_eq!(fields, [("Datasheet", ""), ("Description", "")], "{name}");
+            }
+            assert_eq!(canonical(board), canonical(upgraded), "{name}");
         }
     }
 }
