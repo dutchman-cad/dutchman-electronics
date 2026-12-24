@@ -790,6 +790,11 @@ impl Trip {
         .unwrap_or_else(|e| panic!("{}: read again: {e}", self.label))
     }
 
+    #[allow(dead_code)]
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
     /// Converts the written file to another target, or to the same one a second time.
     #[allow(dead_code)]
     pub fn onward(&self, target: Target) -> Trip {

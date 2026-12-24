@@ -26,7 +26,7 @@ mod neutral_round_trip;
 use neutral_round_trip::{area_and_edge, close, near, same_angle, Target, Trip};
 #[path = "support/board_difference.rs"]
 mod board_difference;
-use board_difference::{extent, unexplained, written_a_second_time};
+use board_difference::{check_the_rest, extent, written_a_second_time};
 
 /// The saved pads are 0.015 to 0.13 mm across, so they need a finer comparison.
 const PAD_TOLERANCE: f64 = 0.00001;
@@ -110,27 +110,7 @@ fn every_board_survives_circuit_json_or_says_what_it_lost() {
 fn what_the_shared_checks_leave_out_is_kept_or_named_too() {
     every_board(|name| {
         for target in [Target::Kicad, Target::Circuit] {
-            let there = trip(name, target);
-            let found = unexplained(
-                &there.source,
-                &there.reread().board,
-                &there.notes,
-                &[
-                    "part fields",
-                    "stack sheets",
-                    "via rings",
-                    "zones",
-                    "zone clearances",
-                    "zone widths",
-                    "design rules",
-                    "classes",
-                    "dimensions",
-                    "locks",
-                    "groups",
-                    "keepouts",
-                ],
-            );
-            assert!(found.is_empty(), "{}: {found:#?}", there.label);
+            check_the_rest(&trip(name, target));
         }
     });
 }

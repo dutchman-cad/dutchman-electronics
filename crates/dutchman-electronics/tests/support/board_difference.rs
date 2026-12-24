@@ -372,10 +372,9 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
                         .number(*diameter)
                         .number(*drill),
                 );
-                say(
-                    "via protection",
-                    Fact::new("").at(*at).word(protection),
-                );
+                if !protection.is_unknown() {
+                    say("via protection", Fact::new("").at(*at).word(protection));
+                }
                 say(
                     "via mask",
                     Fact::new("")
@@ -608,8 +607,12 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
         let on: Vec<_> = pour.layers.iter().map(|l| layer(*l)).collect();
         let named = |what: &str| Fact::new(what).word(&on).word(&pour.net).contour(&pour.outline);
         say("zones", named("").word(pour.fill));
-        say("zone clearances", named("").maybe(pour.clearance));
-        say("zone widths", named("").maybe(pour.min_width));
+        if let Some(clearance) = pour.clearance {
+            say("zone clearances", named("").number(clearance));
+        }
+        if let Some(width) = pour.min_width {
+            say("zone widths", named("").number(width));
+        }
         say(
             "zone fills",
             named("").word(pour.copper.len()).word(pour.priority),
@@ -714,10 +717,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
             .map(|p| part_name(board, Some(*p)))
             .collect();
         parts.sort();
-        say(
-            "classes",
-            Fact::new("parts").word(&class.name).word(parts),
-        );
+        say("classes", Fact::new("parts").word(&class.name).word(parts));
     }
     all
 }
@@ -821,10 +821,10 @@ fn places(what: &str) -> &'static [(&'static str, &'static str)] {
             ("/extensions/board_neutral.source_rules", ""),
         ],
         "classes" => &[
-            ("/boards/board/net_classes", ""),
+            ("/boards/board/netclasses", ""),
             ("/boards/board/groups", ""),
             ("/boards/board/differential_pairs", ""),
-            ("/net_classes", ""),
+            ("/part_classes/", ""),
         ],
         _ => &[],
     }
@@ -877,6 +877,48 @@ pub fn unexplained(from: &Board, to: &Board, notes: &[Note], only: &[&str]) -> V
         compare(what, Vec::new(), left);
     }
     found
+}
+
+/// What the shared checks do not compare, and every target either holds or names.
+const BESIDE_THE_SHARED_CHECKS: [&str; 13] = [
+    "part fields",
+    "stack sheets",
+    "via protection",
+    "via rings",
+    "zones",
+    "zone clearances",
+    "zone widths",
+    "design rules",
+    "classes",
+    "dimensions",
+    "locks",
+    "groups",
+    "keepouts",
+];
+
+/// Checks what the shared checks leave out: the part fields, stack sheets, zones, rules, and the
+/// others of the list above came back, or a note names what did not.
+pub fn check_the_rest(there: &Trip) {
+    let mut kinds = BESIDE_THE_SHARED_CHECKS.to_vec();
+    // The KiCad reader names no path when it says that a dimension is now only lines and a text.
+    let drawn = |n: &Note| n.message.contains("dimension(s)");
+    if there.notes.iter().any(drawn) {
+        kinds.retain(|kind| *kind != "dimensions");
+    }
+    let found = unexplained(&there.source, &there.reread().board, &there.notes, &kinds);
+    assert!(found.is_empty(), "{}: {found:#?}", there.label);
+}
+
+/// Checks that a board that comes back from Circuit JSON goes on to KiCad with every object, and
+/// one that comes back from KiCad says the same when KiCad gets it again.
+pub fn check_the_next_trip(there: &Trip) {
+    match there.target() {
+        Target::Circuit => there.onward(Target::Kicad).check(),
+        Target::Kicad => {
+            there.onward(Target::Circuit).check();
+            written_a_second_time(there);
+        }
+    }
 }
 
 /// Reads the KiCad board of a trip as the `convert` command does, writes it a second time, and
