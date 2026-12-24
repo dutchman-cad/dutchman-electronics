@@ -8,6 +8,9 @@ folder under `crates/eagle-brd/tests/boards/fusion/` and compares the model with
 that folder's `expected.json` within 0.001 mm. Features we do not read yet are
 recorded, not failed; the test lists the features that must be complete.
 
+What becomes of these boards in KiCad and in Circuit JSON is on its own page:
+[Fusion boards end to end](../neutral-format/fusion-end-to-end.md).
+
 ## What we read, per feature
 
 Designs present: f01-outline, f02-track-via, f03-smd, f04-tht,

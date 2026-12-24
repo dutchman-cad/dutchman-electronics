@@ -37,12 +37,20 @@ texts, pours, and mask settings are only drawn.
 | Oval plated pads with a round hole | One pad with one hole | The same. The oval is written as a rectangle with corners of half its shorter side |
 | Holes without copper | A pad of the hole's own size, without copper | A `pcb_hole`, which our reader gives back as a cutout |
 | Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
-| Pours and planes | Filled shapes on every layer. Our KiCad reader does not read the net back | Kept with their net |
-| Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
+| Pours and planes | Filled shapes on every layer, with their net | Kept with their net |
+| Parts | Designator, footprint name, value, place, turn, and side | The same. A footprint name of more than 256 bytes gets a note |
 | Silkscreen | Kept as strokes | Written as strokes, with arcs as chords. The owner of a drawing gets a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Solder paste | Kept as filled shapes. Our KiCad reader does not read them back, so the test looks at the written file | A note for each |
 | Via protection | A note at each via | The same |
+
+## The second trip
+
+What comes back is converted again: a board from Circuit JSON goes on to KiCad, and a board from
+KiCad goes on to Circuit JSON and to KiCad a second time. The same checks hold for the second trip.
+A KiCad board that is written again must say the same as the first one, or a note must name what
+differs: also part fields, locks, groups, mask and paste settings, zone settings, stack sheets, and
+drawings on other layers (`crates/dutchman-electronics/tests/support/board_difference.rs`).
 
 ## Drilled pads
 

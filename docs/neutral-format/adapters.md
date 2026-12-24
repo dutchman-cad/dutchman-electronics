@@ -819,3 +819,5 @@ Gerber sets have their own page: [Gerber sets end to end](gerber-end-to-end.md).
 ODB++ jobs have their own page: [ODB++ jobs end to end](odbpp-end-to-end.md).
 
 IPC-2581 files have their own page: [IPC-2581 files end to end](ipc2581-end-to-end.md).
+
+Fusion Electronics boards have their own page: [Fusion boards end to end](fusion-end-to-end.md).
