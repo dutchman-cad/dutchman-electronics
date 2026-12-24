@@ -1690,6 +1690,32 @@ fn build(
         note.field_paths = merged;
         doc.notes.push(note);
     }
+    // The pads of these that have a hole say it in an attribute.
+    let apart: Vec<String> = board
+        .outer_pads
+        .iter()
+        .filter(|i| {
+            matches!(
+                board.copper.get(**i),
+                Some(
+                    b::CopperItem::Pad { hole: None, .. }
+                        | b::CopperItem::PolygonPad { hole: None, .. }
+                )
+            )
+        })
+        .map(|i| format!("/copper/{i}"))
+        .collect();
+    if !apart.is_empty() {
+        let count = apart.len();
+        let message = format!(
+            "{count} pad(s) without a hole lie on both outer copper layers. The new file holds \
+             each as two pads with the same number and net, one on each face."
+        );
+        let mut note = Note::new("target.intent_flattened", Stage::Encode, message);
+        note.count = count as u64;
+        note.field_paths = apart;
+        doc.notes.push(note);
+    }
     for (i, m) in board.mask_openings.iter().enumerate() {
         limits.check(lookup.masks.len(), &doc)?;
         let lid = if let Some((j, _)) = lookup.masks.iter().find(|(_, side)| *side == m.side) {
