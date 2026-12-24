@@ -93,6 +93,16 @@ A `GroundPlaneModuleID` instance on `groundplane` (bottom) or `groundplane1` (to
 
 `LogoTextModuleID` (top) and `Silkscreen0LogoTextModuleID` (bottom) hold SVG with one `text`. On the bottom, the SVG's own transform mirrors it. Observed: `driver-board`. The letters' font is not in the file, so we draw our stroke letters, with a capital 0.7 times as high as the font size. That ratio is to confirm.
 
+## Pictures
+
+| Fact | Status | Where |
+|---|---|---|
+| A picture has its drawing in the property `shape`, with a size in inches, like a text. Its layer is `silkscreen`, `silkscreen0`, or `copper0` | Observed | `controller-small`, `driver-board` |
+| The drawings for the bottom hold their own mirroring, `matrix(-1, 0, 0, 1, width, 0)` | Observed | The same sketches |
+| Its place and turn work as for parts and texts | To confirm | The pictures then lie inside their boards |
+
+A picture on copper states no net.
+
 ## Nets
 
 A `connector` of an instance lists `connect` entries with the `modelIndex` and `connectorId` of what it touches. We join all of them, the two ends of each wire, and the pins of each carried `<bus>`. Net labels (`NetLabelModuleID`, property `label`) name the net. Observed: in `controller-small` each label is on one net. The other names are ours.
@@ -105,7 +115,8 @@ We have no proof for these, so nothing is read, and a note names what is there:
 
 - Curved wires. No sketch has one. An unknown element inside a wire gets a warning, and the wire is drawn straight.
 - The place of the parts' labels (`titleGeometry`).
-- Pictures on copper and silkscreen, and the silkscreen drawings of parts.
+- The silkscreen drawings of parts. They are in the part's drawing, but the sketches that we have seen don't show which of it is printed.
+- A picture or text of the top silkscreen that is marked as on the bottom.
 - Areas that keep copper out (`Copper0BlockerModuleID`, `Copper1BlockerModuleID`).
 - Solder mask, solder paste, and board thickness: the sketches state none.
 - The breadboard and schematic views.

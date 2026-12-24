@@ -9,6 +9,7 @@ We make a mechanical view of your board. Choose your file format:
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
 - [Gerber](gerber.md): a folder, ZIP, tar, or gzip-compressed tar archive of Gerber X2 and X3 fab outputs (`.gbrjob`, `.gbr`) with Excellon drill files.
 - [Eagle / Fusion Electronics](eagle.md): Eagle 6–9 XML `.brd`: outline; copper stack; copper; drills; vias; placed parts; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets).
+- [Fritzing](fritzing.md): `.fzz` and `.fz` sketches: outline; copper; vias; holes; saved fills; silkscreen texts and pictures; parts; nets; pads of the parts that the file carries.
 
 We compare their neutral-model items in the [reader coverage table](coverage.md).
 

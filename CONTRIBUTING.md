@@ -124,6 +124,7 @@ Every reader keeps its test boards in its own crate. Each folder's README says h
 | Gerber | `crates/gerber/tests/boards/`, one folder per set with its own `README.txt` (the fab outputs of our KiCad and Altium boards) |
 | tscircuit | `crates/tscircuit-json/tests/boards/` and its [README.txt](crates/tscircuit-json/tests/boards/README.txt): our `.tsx` sources and the Circuit JSON compiled from them |
 | Eagle XML | no boards of our own: [docs/eagle/fixtures.md](docs/eagle/fixtures.md) and `fixtures/eagle/` (pinned downloads of openly licensed boards, attribution in `fixtures/eagle/ATTRIBUTION.md`) |
+| Fritzing | `crates/fritzing/tests/boards/`: sketches written by hand, one folder each, which the tests pack into a `.fzz` archive |
 
 Original boards of every format carry the same CC0 line at the top of their README.
 
