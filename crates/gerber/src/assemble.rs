@@ -394,33 +394,57 @@ pub(crate) fn read_set(
 
     // Read every layer and drill file, by its content. A layer file's attributes come first: one
     // the board does not use is not drawn, so it costs neither time nor memory.
-    let mut read: Vec<Read> = Vec::new();
     let mut set_budget = layer::SetBudget::default();
-    for f in files {
+    // Each file with its place among `files`. A design read's paste and drawing files are read
+    // after all others, so that they never use up the set's limits before a copper file.
+    let mut kinds: Vec<(usize, &str, Result<Kind, String>)> = Vec::new();
+    let mut later: Vec<(usize, &SetFile)> = Vec::new();
+    for (at, f) in files.iter().enumerate() {
         let kind = match looks(f.bytes.get(..65536).unwrap_or(&f.bytes)) {
             Looks::Layer => layer::attributes(&f.bytes)
                 .and_then(|own| {
-                    let unused = function_of(&own, &f.name, job_function(&f.name))
-                        .is_none_or(|(f, _)| matches!(role(&f), Some(Role::Unused(_))));
-                    if unused || another_board(entry_project.as_ref(), own.project.as_ref()) {
-                        Ok(own)
-                    } else {
-                        layer::read_in_set(&f.bytes, &mut set_budget)
+                    if another_board(entry_project.as_ref(), own.project.as_ref()) {
+                        return Ok(Some(own));
                     }
+                    let function =
+                        function_of(&own, &f.name, job_function(&f.name)).map(|(f, _)| f);
+                    // A design file keeps some layers that the solid of a board does not use.
+                    if design && function.as_deref().and_then(design::meaning).is_some() {
+                        return Ok(None);
+                    }
+                    if function
+                        .as_deref()
+                        .is_none_or(|f| matches!(role(f), Some(Role::Unused(_))))
+                    {
+                        return Ok(Some(own));
+                    }
+                    layer::read_in_set(&f.bytes, &mut set_budget).map(Some)
                 })
-                .map(|l| Kind::Layer(Box::new(l))),
-            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
+                .map(|l| l.map(|l| Kind::Layer(Box::new(l)))),
+            Looks::Drill => drill::read(&f.bytes).map(|d| Some(Kind::Drill(d))),
             Looks::Job | Looks::Other => continue,
         };
+        match kind.transpose() {
+            Some(kind) => kinds.push((at, f.name.as_str(), kind)),
+            None => later.push((at, f)),
+        }
+    }
+    for (at, f) in later {
+        let kind = layer::read_in_set(&f.bytes, &mut set_budget).map(|l| Kind::Layer(Box::new(l)));
+        kinds.push((at, f.name.as_str(), kind));
+    }
+    kinds.sort_by_key(|(at, _, _)| *at);
+    let mut read: Vec<Read> = Vec::new();
+    for (_, name, kind) in kinds {
         match kind {
             Ok(kind) => read.push(Read {
-                name: f.name.clone(),
+                name: name.to_string(),
                 kind,
             }),
-            Err(e) if f.name == entry => {
-                return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
+            Err(e) if name == entry => {
+                return Err(ReadError::Invalid(format!("{name}: {e}")));
             }
-            Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
+            Err(e) => notes.add(Severity::Warning, format!("{name} was omitted: {e}")),
         }
     }
 
