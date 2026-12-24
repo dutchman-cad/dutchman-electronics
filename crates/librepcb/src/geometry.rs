@@ -342,7 +342,7 @@ mod tests {
     fn an_octagon_is_closed_with_and_without_a_radius() {
         let sharp = octagon(2.0, 1.0, 0.0);
         assert_eq!(sharp.len(), 8);
-        assert!(near(sharp[2].at.x, 0.707_107) && near(sharp[2].at.y, 0.5));
+        assert!(near(sharp[2].at.x, std::f64::consts::FRAC_1_SQRT_2) && near(sharp[2].at.y, 0.5));
         for radius in [0.0, 0.5, 1.0] {
             let c = closed(&octagon(2.5, 1.3, radius));
             for (a, b) in c.segments.iter().zip(c.segments.iter().cycle().skip(1)) {

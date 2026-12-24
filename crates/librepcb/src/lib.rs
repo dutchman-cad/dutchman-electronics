@@ -179,7 +179,13 @@ pub fn read_project(tree: &dyn Tree, wanted: Option<&str>) -> Result<ReadOutcome
     let (mut name, mut revision) = (None, None);
     if let Some(bytes) = tree.file("project/metadata.lp", MAX_FILE_BYTES)? {
         let root = parse(&bytes, "librepcb_project_metadata", "metadata.lp")?;
-        // The author, the date, and the like are no part of the board.
+        tally.others(&root, &["name", "author", "version", "created"]);
+        tally.dropped(
+            root.all("author")
+                .count()
+                .saturating_add(root.all("created").count()),
+            "fact(s) about the project (author and date): omitted",
+        );
         name = root.get("name").map(circuit::short).transpose()?;
         revision = root.get("version").map(circuit::short).transpose()?;
     }

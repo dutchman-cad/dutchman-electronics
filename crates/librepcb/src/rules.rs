@@ -1,6 +1,6 @@
 //! The design rules that shape mask, paste, and vias. Proof: `docs/librepcb/plan.md`, "Rules".
 
-use crate::{bad, sexpr::Node, Version};
+use crate::{bad, notes::Tally, sexpr::Node, Version};
 use board_model::ReadError;
 
 /// A share of a size, kept between two lengths.
@@ -46,10 +46,53 @@ pub struct Rules {
     pub inner_auto: bool,
 }
 
-pub fn read(root: &Node, version: Version) -> Result<Rules, ReadError> {
+pub fn read(root: &Node, version: Version, tally: &mut Tally) -> Result<Rules, ReadError> {
     let rules = root
         .child("design_rules")
         .ok_or_else(|| bad("the board has no design rules"))?;
+    if version == Version::V0_1 {
+        tally.others(
+            rules,
+            &[
+                "name",
+                "description",
+                "stopmask_clearance_ratio",
+                "stopmask_clearance_min",
+                "stopmask_clearance_max",
+                "stopmask_max_via_drill_diameter",
+                "creammask_clearance_ratio",
+                "creammask_clearance_min",
+                "creammask_clearance_max",
+                "restring_pad_ratio",
+                "restring_pad_min",
+                "restring_pad_max",
+                "restring_via_ratio",
+                "restring_via_min",
+                "restring_via_max",
+            ],
+        );
+    } else {
+        tally.others(
+            rules,
+            &[
+                "default_trace_width",
+                "default_via_drill_diameter",
+                "stopmask_max_via_drill_diameter",
+                "stopmask_clearance",
+                "solderpaste_clearance",
+                "pad_annular_ring",
+                "via_annular_ring",
+            ],
+        );
+    }
+    let ring = |place: &str| rules.child("pad_annular_ring").and_then(|r| r.get(place));
+    // Every published board says `full`: a pad has its own shape on the outer layers.
+    if !matches!(ring("outer"), None | Some("full")) {
+        tally.assumed(
+            1,
+            "rule for pads on outer layers that no file explains: each pad keeps its own shape",
+        );
+    }
     let ratio = |new: &str, old: &str| {
         if version == Version::V0_1 {
             Ratio::new(
@@ -77,6 +120,6 @@ pub fn read(root: &Node, version: Version) -> Result<Rules, ReadError> {
             Some(_) => Some(rules.positive("default_via_drill_diameter")?),
             None => None,
         },
-        inner_auto: rules.child("pad_annular_ring").and_then(|r| r.get("inner")) != Some("full"),
+        inner_auto: ring("inner") != Some("full"),
     })
 }

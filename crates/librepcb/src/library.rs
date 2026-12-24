@@ -271,8 +271,27 @@ pub fn bare_hole(node: &Node, version: Version, tally: &mut Tally) -> Result<Bar
     })
 }
 
+/// Counts a drawing that says where a click selects its part; the drawing itself is read.
+fn grab_area(node: &Node, tally: &mut Tally) -> Result<(), ReadError> {
+    if node.flag("grab_area")?.unwrap_or(false) {
+        tally.dropped(
+            1,
+            "drawing(s) marked as a place to click on in the editor: the mark is omitted",
+        );
+    }
+    Ok(())
+}
+
+/// What a library item says about itself, such as its description, is no part of a board.
+fn about(tally: &mut Tally) {
+    tally.dropped(
+        1,
+        "library item(s) with facts about themselves (description, keywords, author, parts to order): omitted",
+    );
+}
+
 pub fn polygon(node: &Node, tally: &mut Tally) -> Result<Drawing, ReadError> {
-    // `grab_area` only says where a click selects it.
+    grab_area(node, tally)?;
     tally.others(
         node,
         &["layer", "width", "fill", "grab_area", "lock", "vertex"],
@@ -287,6 +306,7 @@ pub fn polygon(node: &Node, tally: &mut Tally) -> Result<Drawing, ReadError> {
 }
 
 pub fn circle_of(node: &Node, tally: &mut Tally) -> Result<Drawing, ReadError> {
+    grab_area(node, tally)?;
     tally.others(
         node,
         &[
@@ -343,7 +363,7 @@ pub fn zone(node: &Node, tally: &mut Tally) -> Result<Zone, ReadError> {
 /// Reads `library/pkg/<id>/package.lp`.
 pub fn package(bytes: &[u8], version: Version, tally: &mut Tally) -> Result<Package, ReadError> {
     let root = parse(bytes, "librepcb_package", "a package.lp")?;
-    // What a package says about itself in the library is no part of a board.
+    about(tally);
     tally.others(
         &root,
         &[
@@ -418,8 +438,29 @@ pub fn package(bytes: &[u8], version: Version, tally: &mut Tally) -> Result<Pack
 }
 
 /// Reads `library/dev/<id>/device.lp`.
-pub fn device(bytes: &[u8]) -> Result<Device, ReadError> {
+pub fn device(bytes: &[u8], tally: &mut Tally) -> Result<Device, ReadError> {
     let root = parse(bytes, "librepcb_device", "a device.lp")?;
+    about(tally);
+    tally.others(
+        &root,
+        &[
+            "name",
+            "description",
+            "keywords",
+            "author",
+            "version",
+            "created",
+            "deprecated",
+            "generated_by",
+            "category",
+            "resource",
+            "approved",
+            "component",
+            "package",
+            "pad",
+            "part",
+        ],
+    );
     let package = root.need("package")?;
     if !is_id(package) {
         return Err(bad("a device names no package"));

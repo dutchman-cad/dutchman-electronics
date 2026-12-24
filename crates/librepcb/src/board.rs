@@ -94,7 +94,7 @@ pub fn read(
     bytes: &[u8],
     tree: &dyn Tree,
     project: &Project<'_>,
-    tally: Tally,
+    mut tally: Tally,
 ) -> Result<ReadOutcome, ReadError> {
     let root = parse(bytes, "librepcb_board", "board.lp")?;
     let thickness = match root.child("thickness") {
@@ -107,7 +107,7 @@ pub fn read(
     let mut r = Reader {
         tree,
         project,
-        rules: rules::read(&root, project.version)?,
+        rules: rules::read(&root, project.version, &mut tally)?,
         layers: Layers::new(&root, project.version, thickness)?,
         out: ReadOutcome::default(),
         tally,
@@ -186,6 +186,17 @@ impl<'a> Reader<'a> {
                 "stroke_text",
             ],
         );
+        let editor = ["grid", "default_font", "preferred_footprint_tags"]
+            .into_iter()
+            .filter(|name| root.child(name).is_some())
+            .count();
+        let width = root
+            .child("design_rules")
+            .is_some_and(|rules| rules.child("default_trace_width").is_some());
+        self.tally.dropped(
+            editor.saturating_add(usize::from(width)),
+            "setting(s) of the editor (grid, font, preferred footprints, width of new traces): omitted",
+        );
         self.tally.dropped(
             root.all("fabrication_output_settings").count(),
             "group(s) of export settings: omitted",
@@ -261,7 +272,7 @@ impl<'a> Reader<'a> {
             return Ok(None);
         };
         self.library.spend(bytes.len())?;
-        let device = library::device(&bytes)?;
+        let device = library::device(&bytes, &mut self.tally)?;
         let package = match self.packages.get(&device.package) {
             Some(known) => known.clone(),
             None => {
@@ -1404,10 +1415,7 @@ fn drilled(spec: &HoleSpec, frame: &Frame) -> Option<(Point, Hole)> {
                 x: (a.at.x + b.at.x) / 2.0,
                 y: (a.at.y + b.at.y) / 2.0,
             };
-            let turn = (b.at.y - a.at.y)
-                .atan2(b.at.x - a.at.x)
-                .to_degrees()
-                .rem_euclid(180.0);
+            let turn = slot_turn((b.at.y - a.at.y).atan2(b.at.x - a.at.x).to_degrees());
             Some((
                 middle,
                 Hole::slot(spec.diameter, spec.diameter + length, turn).0,
@@ -1417,14 +1425,24 @@ fn drilled(spec: &HoleSpec, frame: &Frame) -> Option<(Point, Hole)> {
     }
 }
 
+/// The turn of a slot, from 0 up to 180: a slot is the same after half a turn.
+fn slot_turn(deg: f64) -> f64 {
+    let turn = deg.rem_euclid(180.0);
+    // A hair below zero is zero, not a hair below 180.
+    if 180.0 - turn < 1e-9 {
+        0.0
+    } else {
+        turn
+    }
+}
+
 /// The same hole with another turn. A round one has none.
 fn with_turn(hole: Hole, turn: f64) -> Hole {
     match hole {
         Hole::Slot { width, length, .. } => Hole::Slot {
             width,
             length,
-            // A slot is the same after half a turn.
-            rotation_deg: turn.rem_euclid(180.0),
+            rotation_deg: slot_turn(turn),
         },
         other => other,
     }
