@@ -188,6 +188,9 @@ fn first_difference(a: &str, b: &str) -> String {
 fn written(outcome: &ReadOutcome) -> ReadOutcome {
     let mut out = outcome.clone();
     let board = &mut out.board;
+    if let Some(stack) = &mut board.stack {
+        stack.assumed = false;
+    }
     board.keepouts.clear();
     board.unplaced_copper.clear();
     board.net_classes.clear();

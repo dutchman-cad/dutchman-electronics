@@ -3708,7 +3708,8 @@ mod tests {
             contour: square(0.0, 9.0),
             holes: vec![square(3.0, 6.0)],
             keepout: false,
-            pad_index: Some(0),
+            // Pads count from 1.
+            pad_index: Some(1),
         }];
         let mut layers = top_only();
         layers.mechanical = true;
