@@ -31,7 +31,7 @@ pub struct Piece {
 }
 
 impl Piece {
-    fn fits(&self, other: &Piece) -> bool {
+    pub fn fits(&self, other: &Piece) -> bool {
         self.sizes.len() == other.sizes.len()
             && self
                 .sizes
@@ -364,7 +364,8 @@ fn optional(value: Option<f64>) -> Size {
     value.map_or((f64::NAN, 0.0), length)
 }
 
-fn copper(board: &Board, inner_layers: &[usize], item: &CopperItem) -> Vec<Piece> {
+/// One item of copper; a pad is a piece on each layer, and its hole is one more.
+pub fn copper(board: &Board, inner_layers: &[usize], item: &CopperItem) -> Vec<Piece> {
     let net = net_label(match item {
         CopperItem::Track { net, .. }
         | CopperItem::TrackArc { net, .. }
@@ -536,7 +537,7 @@ impl Pad<'_> {
     }
 }
 
-fn graphic(board: &Board, item: &Graphic) -> Piece {
+pub fn graphic(board: &Board, item: &Graphic) -> Piece {
     let on = |layer: usize, owner: &Option<String>| {
         format!("on {}, of {owner:?}", layer_label(board, layer))
     };
