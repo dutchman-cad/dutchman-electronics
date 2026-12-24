@@ -493,6 +493,10 @@ fn read_with_map(
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
                     } else {
+                        // Not written as a rule, but the least width of a pour's zone.
+                        if key == "msWidth" {
+                            rules.insert(key.to_string(), get("value")?.to_string());
+                        }
                         unused_rules.insert(key.to_string());
                         used = true;
                     }
@@ -908,6 +912,7 @@ fn read_with_map(
         if before != out.board.copper && !out.board.pours.is_empty() {
             let lost = std::mem::take(&mut out.board.pours).len();
             out.board.pour_notes.clear();
+            out.board.zone_settings.notes.clear();
             note(
                 &mut out.notes,
                 Severity::Info,

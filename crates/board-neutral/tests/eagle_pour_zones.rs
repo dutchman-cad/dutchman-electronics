@@ -7,7 +7,8 @@
     clippy::panic,
     clippy::unreachable
 )]
-use board_model::InputFormat;
+use board_model::source_shorts::{check, Filled};
+use board_model::{InputFormat, MarkedItem};
 use dutchman_board_core::Budget;
 
 #[test]
@@ -25,6 +26,14 @@ fn the_fusion_pour_is_a_kicad_zone_with_its_fill() {
     assert_eq!(zone.priority, Some(0));
     assert!((zone.min_width.unwrap() - 0.2).abs() <= 0.001);
     assert!((zone.clearance.unwrap() - 0.5).abs() <= 0.001);
+    let notes: Vec<_> = (doc.notes.iter())
+        .filter(|n| n.message.contains("KiCad leaves out copper narrower"))
+        .collect();
+    let [note] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
+    assert_eq!(note.field_paths, ["/boards/board/zones/pour-0"]);
+    assert!(note.message.contains("net GND on Top"), "{}", note.message);
     let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
     let text = String::from_utf8(written.bytes).unwrap();
     let count = |start: &str| text.lines().filter(|l| l.starts_with(start)).count();
@@ -65,6 +74,37 @@ fn poured(extra_plain: &str, extra_signals: &str) -> Option<String> {
     dutchman_board_format_kicad::encode_zone_rules(&doc, &board, &project, &budget)
         .unwrap()
         .map(|rules| String::from_utf8(rules.bytes).unwrap())
+}
+
+/// A track of SIG that ends on a via of GND, and a pour of GND. Written by hand.
+#[test]
+fn copper_of_the_source_is_found_in_the_document() {
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><signals><signal name="GND"><via x="30" y="5" drill="0.3" diameter="1" extent="1-16"/><polygon width="0.2" layer="1" isolate="0.6"><vertex x="0" y="0"/><vertex x="20" y="0"/><vertex x="20" y="20"/><vertex x="0" y="20"/></polygon></signal><signal name="SIG"><wire x1="30" y1="5" x2="40" y2="5" width="0.2" layer="1"/></signal></signals></board></drawing></eagle>"#;
+    let source = eagle_brd::Eagle.read(xml.as_bytes()).unwrap().board;
+    let doc = board_neutral::convert(&source, &[]).unwrap();
+    let paths = board_neutral::CopperPaths::new(&source, &doc);
+    let found = check(&source, Filled::Regions, false);
+    let [short] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    let mut named: Vec<String> = (short.copper.iter())
+        .map(|&item| paths.of(item).unwrap())
+        .collect();
+    named.sort();
+    let board = &doc.boards["board"];
+    let route = board.routes.keys().next().unwrap();
+    let via = board.vias.keys().next().unwrap();
+    assert_eq!(
+        named,
+        [
+            format!("/boards/board/routes/{route}"),
+            format!("/boards/board/vias/{via}")
+        ]
+    );
+    // The saved fill of a pour is in its zone.
+    let fill = MarkedItem::Copper(source.pours[0].copper[0]);
+    assert_eq!(paths.of(fill).unwrap(), "/boards/board/zones/pour-0");
+    assert_eq!(paths.of(MarkedItem::Copper(source.copper.len())), None);
 }
 
 /// The distance that the rule of this constraint asks for.

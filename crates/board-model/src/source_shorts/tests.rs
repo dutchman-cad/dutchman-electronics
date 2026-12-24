@@ -104,9 +104,9 @@ fn drawing(from: (f64, f64), to: (f64, f64)) -> Graphic {
 fn said(board: &Board) -> Vec<String> {
     check(board, Filled::Nothing, false)
         .into_iter()
-        .map(|note| {
-            assert_eq!(note.severity, Severity::Warning);
-            note.message
+        .map(|found| {
+            assert_eq!(found.note.severity, Severity::Warning);
+            found.note.message
         })
         .collect()
 }
@@ -127,7 +127,7 @@ fn crossing_tracks_are_named_with_layer_and_place() {
     let down = check(&board, Filled::Nothing, true);
     assert!(down
         .iter()
-        .any(|n| n.message.contains("(1.000, -3.000) mm")));
+        .any(|n| n.note.message.contains("(1.000, -3.000) mm")));
 }
 
 #[test]
@@ -321,6 +321,54 @@ fn an_inner_ring_counts_only_where_a_track_joins_it() {
 }
 
 #[test]
+fn a_short_points_at_its_copper_at_every_place() {
+    let copper = |board: &Board| -> Vec<MarkedItem> {
+        let found = check(board, Filled::Nothing, false);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].more, 0);
+        found[0].copper.clone()
+    };
+    let two_places = board(vec![
+        track(0, "A", (0.0, 0.0), (6.0, 0.0)),
+        track(0, "A", (0.0, 5.0), (6.0, 5.0)),
+        via("B", 1.0, 0.0),
+        track(0, "B", (3.0, -1.0), (3.0, 1.0)),
+    ]);
+    // The second track of A touches nothing.
+    assert_eq!(copper(&two_places), [0, 2, 3].map(MarkedItem::Copper));
+    // A drawing without a net joins two pads, and is named with them.
+    let mut joined = board(vec![
+        pad("A", 0.0, "1"),
+        pad("A", 9.0, "3"),
+        pad("B", 3.0, "2"),
+    ]);
+    joined.graphics = vec![drawing((0.0, 0.0), (3.0, 0.0))];
+    assert_eq!(
+        copper(&joined),
+        [
+            MarkedItem::Copper(0),
+            MarkedItem::Copper(2),
+            MarkedItem::Graphic(0)
+        ]
+    );
+    // A note about a part points at no copper.
+    let twins = board(vec![pad("A", 0.0, "2"), pad("B", 3.0, "2")]);
+    assert!(copper(&twins).is_empty());
+}
+
+#[test]
+fn a_note_points_at_a_bounded_number_of_items() {
+    let mut items = vec![track(0, "A", (0.0, 0.0), (200.0, 0.0))];
+    items.extend((0..150).map(|i| {
+        let x = f64::from(i) + 0.5;
+        track(0, "B", (x, -1.0), (x, 1.0))
+    }));
+    let found = check(&board(items), Filled::Nothing, false);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].copper.len(), found[0].more), (MOST_COPPER, 51));
+}
+
+#[test]
 fn only_the_first_pairs_are_named() {
     let copper = (0..25)
         .flat_map(|i| {
@@ -384,6 +432,7 @@ fn a_used_up_budget_is_said() {
     let notes = check_within(&crossing, Filled::Nothing, false, 0);
     assert_eq!(notes.len(), 1);
     assert!(notes[0]
+        .note
         .message
         .starts_with("Shorts in the source file itself were not checked completely"));
 }

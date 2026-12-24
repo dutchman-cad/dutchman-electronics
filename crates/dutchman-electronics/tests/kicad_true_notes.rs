@@ -82,3 +82,45 @@ fn a_net_that_cannot_be_found_is_still_noted() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_short_of_the_source_names_its_track_via_and_pad() {
+    // A via of B and a pad of C on a track of A; the last track of A touches neither.
+    let text = r#"(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0")
+(general (thickness 1.6))
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user)
+  (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+(net 0 "") (net 1 "A") (net 2 "B") (net 3 "C")
+(footprint "t:one" (layer "F.Cu") (at 20 10)
+  (property "Reference" "R1" (at 0 -3) (layer "F.SilkS"))
+  (pad "1" smd rect (at 0 0) (size 2 1) (layers "F.Cu" "F.Mask") (net 3 "C")))
+(segment (start 5 10) (end 20 10) (width 0.2) (layer "F.Cu") (net 1))
+(segment (start 5 20) (end 20 20) (width 0.2) (layer "F.Cu") (net 1))
+(via (at 10 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2))
+(gr_rect (start 0 0) (end 30 30) (stroke (width 0.1) (type default)) (fill no)
+  (layer "Edge.Cuts")))
+"#;
+    let found = notes(text, "short");
+    let paths = |start: &str| -> Vec<String> {
+        let mut of = found.iter().filter(|n| n.message.starts_with(start));
+        let note = of.next().unwrap_or_else(|| panic!("{start}: {found:?}"));
+        assert!(of.next().is_none(), "{start}: {found:?}");
+        assert!(note.message.contains(" on F.Cu at ("), "{}", note.message);
+        note.field_paths.clone()
+    };
+    let with_via = paths("Nets A and B touch");
+    let [route, via] = with_via.as_slice() else {
+        panic!("{with_via:?}");
+    };
+    assert!(route.starts_with("/boards/board/routes/"), "{route}");
+    assert!(via.starts_with("/boards/board/vias/"), "{via}");
+    let with_pad = paths("Nets A and C touch");
+    let [pad, same_route] = with_pad.as_slice() else {
+        panic!("{with_pad:?}");
+    };
+    assert!(
+        pad.starts_with("/boards/board/components/component-0/pads/"),
+        "{pad}"
+    );
+    assert_eq!(same_route, route);
+}

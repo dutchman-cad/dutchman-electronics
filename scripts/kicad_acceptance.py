@@ -44,6 +44,13 @@ REFILL_SHARE = 0.001
 # The minimum width of zones, and the largest distance of a chord from its arc, in millimeters,
 # with which we fill again to see why a saved fill lost copper. See `compare_refill`.
 PROBE = 0.001
+# Where we ask whether a refill lost only narrow copper, we lay both fills on a grid of points
+# this far apart, and forgive an edge that lies up to `REFILL_EDGE` from the other fill's edge:
+# KiCad draws round clearances as chords. In millimeters. See `beyond_narrow`.
+REFILL_GRID = 0.005
+REFILL_EDGE = 0.01
+# The most grid points along one side, so that the check ends.
+MOST_GRID_POINTS = 100_000
 # The most edges of one layer and net whose union we work out, so that the check ends.
 MOST_FILL_EDGES = 200_000
 # One step of the netlist's coordinates, 0.0001 inch, in millimeters.
@@ -539,6 +546,7 @@ def zone_fills(board):
         for shape in children(zone, 'filled_polygon'):
             layer = children(shape, 'layer') or children(zone, 'layer')
             found.append({'layer': layer[0][1], 'net': net[0][-1] if net else '',
+                          'width': float(value(zone, 'min_thickness', 0)),
                           'outline': file_outline(shape)})
     return found
 
@@ -1704,6 +1712,11 @@ IN_PIECES = 'pieces that share their edges'
 
 
 SEPARATE_ZONES = re.compile(r'written as ([0-9]+) separate zones')
+# Words of a reader's note on the zones that lose narrow copper when KiCad fills them again.
+REFILL_NOTE = 'KiCad leaves out copper narrower than that when it fills them again'
+# What the notes start with that name copper of two nets that touches in the source file itself.
+SOURCE_SHORT = re.compile(r'Nets .+ and .+ touch on |Copper without a net joins nets |'
+                          r'The source file joins nets ')
 
 
 class Losses:
@@ -1720,10 +1733,14 @@ class Losses:
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
     def __init__(self, notes):
-        # A note on lone copper says how KiCad checks it, and no difference.
+        # A note on lone copper says how KiCad checks it, and no difference. One on a refill or on
+        # a short of the source explains one kind of difference only: see `refill_zones` and
+        # `short_nets`.
         self.paths = {path for note in notes for path in note['paths']
                       if not (LONE_NOTE.match(note.get('message', ''))
                               or IN_PIECES in note.get('message', '')
+                              or REFILL_NOTE in note.get('message', '')
+                              or SOURCE_SHORT.match(note.get('message', ''))
                               or self.EVERY_VIA.fullmatch(path))}
         # Large copper areas that were written as several shapes. That explains no difference of
         # their union.
@@ -1835,7 +1852,30 @@ def where(x, y):
     return f'({round(x, 3) + 0.0:g}, {round(y, 3) + 0.0:g})'
 
 
-def compare_nets(expected, actual, losses):
+def short_nets(board_id, board, notes):
+    """For each path that a note on a short of the source itself names, the nets of the other
+    copper that the same note names, as `net_key` has them."""
+    def net_at(path):
+        parts = path.split('/')
+        if parts[:3] != ['', 'boards', board_id] or len(parts) not in (5, 7):
+            return None
+        item = board.get(parts[3], {}).get(parts[4], {})
+        if len(parts) == 7:
+            return net_of(board, item.get('pad_nets', {}).get(parts[6]))[1]
+        return net_of(board, item.get('net'))[1]
+
+    found = {}
+    for note in notes:
+        if SOURCE_SHORT.match(note.get('message', '')):
+            nets = {path: net_at(path) for path in note['paths']}
+            for path, own in nets.items():
+                found.setdefault(path, set()).update(set(nets.values()) - {own, None})
+    return found
+
+
+def compare_nets(expected, actual, losses, shorted=None):
+    """`shorted` is what `short_nets` gives. KiCad gives a via the net of other copper that
+    it touches, so that net is noted where a note names both, and any other net is wrong."""
     cell = Cell(len(expected))
 
     def same(point, record):
@@ -1860,8 +1900,11 @@ def compare_nets(expected, actual, losses):
             cell.differ(losses, point['path'] + '/net',
                         f'{label}: unknown net became {record["net"] or "no net"}')
         elif not net:
-            cell.differ(losses, point['path'] + '/net',
-                        f'{label}: net {record["net"] or "none"}, expected {point["net"] or "none"}')
+            text = f'{label}: net {record["net"] or "none"}, expected {point["net"] or "none"}'
+            if point['ref'] == 'VIA' and record['net'] in (shorted or {}).get(point['path'], ()):
+                cell.noted.append(f'{text}; a note says that the two touch in the source')
+            else:
+                cell.differ(losses, point['path'] + '/net', text)
     for point in missing:
         cell.differ(losses, point['path'],
                     f'{point["label"]} at {where(point["x"], point["y"])} is missing')
@@ -3728,6 +3771,131 @@ def union_of(outlines):
     return area, len({root(i) for i in range(len(parent))})
 
 
+def raster(outlines, left, bottom, step, rows):
+    """The union of filled outlines on a grid: one number for each row, with a bit for each point
+    inside. A point counts as inside by the nonzero winding rule, so the two sides of a slit
+    that joins a hole to its outline cancel."""
+    grid = [0] * rows
+    for outline in outlines:
+        crossings = {}
+        for a, b in outline.chords:
+            if a[1] == b[1]:
+                continue
+            low, high = sorted((a, b), key=lambda point: point[1])
+            first = max(0, math.ceil((low[1] - bottom) / step - 0.5))
+            end = min(rows, math.ceil((high[1] - bottom) / step - 0.5))
+            slope = (high[0] - low[0]) / (high[1] - low[1])
+            turn = 1 if b[1] > a[1] else -1
+            for row in range(first, end):
+                x = low[0] + slope * (bottom + (row + 0.5) * step - low[1])
+                crossings.setdefault(row, []).append((x, turn))
+        for row, found in crossings.items():
+            winding, start, inside = 0, 0.0, 0
+            for x, turn in sorted(found):
+                if winding == 0:
+                    start = x
+                winding += turn
+                if winding == 0:
+                    first, end = (math.ceil((v - left) / step - 0.5) for v in (start, x))
+                    inside |= ((1 << (end - first)) - 1) << first
+            grid[row] |= inside
+    return grid
+
+
+def smear(row, reach, shrink=False):
+    """A row of a grid grown, or shrunk, by `reach` points to each side."""
+    done = 0
+    while done < reach and row:
+        step = min(2 * done + 1, reach - done)
+        row = row & (row << step) & (row >> step) if shrink else row | row << step | row >> step
+        done += step
+    return row
+
+
+def disc(radius):
+    """The rows of a disc of this many grid points, each as its offset and half width."""
+    return [(dy, math.isqrt(radius * radius - dy * dy)) for dy in range(-radius, radius + 1)]
+
+
+def grown(grid, row, shape):
+    """One row of `grid` grown by the disc `shape`."""
+    found = 0
+    for dy, half in shape:
+        if 0 <= row + dy < len(grid):
+            found |= smear(grid[row + dy], half)
+    return found
+
+
+def shrunk(grid, row, shape):
+    """One row of `grid` shrunk by the disc `shape`."""
+    found = -1
+    for dy, half in shape:
+        if not found or not 0 <= row + dy < len(grid):
+            return 0
+        found &= smear(grid[row + dy], half, shrink=True)
+    return found
+
+
+def beyond_narrow(saved, again):
+    """What a refill changed beyond leaving out narrow copper, as text, or None.
+
+    `saved` holds each saved fill as its zone's minimum width and its outline, `again` the
+    outlines that KiCad filled. Narrow is what no disc as wide as the minimum width covers
+    within the saved fill. So all that such discs cover must still be there, also when it was
+    cut off at a narrow place, and there must be no copper that was not saved. An edge may lie
+    `REFILL_EDGE` off."""
+    outlines = [outline for _, outline in saved] + again
+    if not outlines:
+        return None
+    boxes = [outline.bounds() for outline in outlines]
+    widest = max(width for width, _ in saved) if saved else 0.0
+    step = REFILL_GRID
+    margin = widest / 2 + REFILL_EDGE + 2 * step
+    left, bottom = (min(box[i] for box in boxes) - margin for i in (0, 1))
+    right, top = (max(box[i] for box in boxes) + margin for i in (2, 3))
+    if max(right - left, top - bottom) / step > MOST_GRID_POINTS:
+        return 'not measured, too large an area'
+    rows = math.ceil((top - bottom) / step)
+    old = raster([outline for _, outline in saved], left, bottom, step, rows)
+    new = raster(again, left, bottom, step, rows)
+    slack = disc(round(REFILL_EDGE / step))
+
+    def place(row, bits):
+        column = (bits & -bits).bit_length() - 1
+        return where(left + (column + 0.5) * step, bottom + (row + 0.5) * step)
+
+    for row in range(rows):
+        extra = new[row] & ~old[row]
+        if extra:
+            extra &= ~grown(old, row, slack)
+        if extra:
+            return f'the refill adds copper at {place(row, extra)}'
+    gone = {}
+    for row in range(rows):
+        lost = old[row] & ~new[row]
+        if lost:
+            lost &= ~grown(new, row, slack)
+        if lost:
+            gone[row] = lost
+    for width in sorted({width for width, _ in saved}):
+        fills = raster([o for w, o in saved if w == width], left, bottom, step, rows)
+        # Rounded up: copper less than two grid steps wider than the minimum width counts as
+        # narrow, which is within `REFILL_EDGE`.
+        wide = disc(math.ceil(width / 2 / step - ROUNDING))
+        cores = {}
+        for row, lost in gone.items():
+            covered = 0
+            for dy, half in wide:
+                other = row + dy
+                if other not in cores:
+                    cores[other] = shrunk(fills, other, wide) if 0 <= other < rows else 0
+                covered |= smear(cores[other], half)
+            if lost & covered:
+                return (f'copper at least {width:g} mm wide, the minimum width, is gone at '
+                        f'{place(row, lost & covered)}')
+    return None
+
+
 def probe_files(board, project):
     """The texts of a board file and its project file, changed so that filling again keeps
     copper down to the width `PROBE` and follows round clearances that closely. All else stays."""
@@ -3746,23 +3914,52 @@ def fills_by_net(board):
     return groups
 
 
-def compare_refill(written, refilled, probe=None, original=None):
+def refill_zones(board_id, board, notes):
+    """The zones that a note says a refill changes, by layer and net name: only where such a note
+    names every filled zone of that net on that layer, since their fills are compared as one."""
+    named = {path for note in notes if REFILL_NOTE in note.get('message', '')
+             for path in note['paths']}
+    groups = {}
+    for zone_id, zone in board.get('zones', {}).items():
+        if 'fill' not in zone:
+            continue
+        for layer in zone.get('layers', []):
+            key = copper_name(board, layer), net_name(board, zone.get('net')) or ''
+            groups.setdefault(key, []).append(zone_id)
+    return {key: zones for key, zones in groups.items()
+            if all(f'/boards/{board_id}/zones/{zone}' in named for zone in zones)}
+
+
+def opened_nets(written, refilled):
+    """The nets with more open connections after a refill than before, by KiCad's two counts."""
+    return {net for net, count in refilled['nets'].items()
+            if count > written['nets'].get(net, 0)}
+
+
+def compare_refill(written, refilled, probe=None, original=None, named=None, opened=None):
     """The copper of each net on each layer as we saved it, and as KiCad fills it again.
 
     A difference is a note, not a fault, for one reason only: KiCad leaves out copper narrower
-    than a zone's minimum width, and cuts round clearances as chords. `probe` gives the board
-    filled again with both set to `PROBE`, and is asked only when something differs. The
-    difference then needs a fill that adds no copper, and a probe that has the saved area.
-    Connections are a column of their own, which this does not change.
+    than a zone's minimum width, and cuts round clearances as chords. The difference then needs a
+    note that names the zones (`named`, from `refill_zones`), and a fill that leaves out only
+    narrow copper and adds none (`beyond_narrow`). `probe` gives the board filled again with the
+    minimum width and the arc error set to `PROBE`, which must have the saved area; it is asked
+    only when something differs. `opened` gives the nets that lost a connection (`opened_nets`),
+    and a difference on one of them stays wrong.
 
     A zone saved without a fill has no saved area, so what KiCad fills there is left out.
 
     `original` gives the source's own board filled again, or None without one. Where KiCad fills
     it as it fills ours, the difference is that the source's saved fill is out of date."""
+    named = named or {}
     never = never_filled(written)
     saved, filled = fills_by_net(written), fills_by_net(without_zones(refilled, never))
+    widths = {}
+    for fill in zone_fills(written):
+        widths.setdefault((fill['layer'], fill['net']), []).append(
+            (fill['width'], fill['outline']))
     cell = Cell(len(saved))
-    probed, source_fills = None, None
+    probed, source_fills, lost = None, None, None
     for (layer, net), outlines in sorted(saved.items()):
         again = filled.get((layer, net), [])
         label = f'{net or "no net"} on {layer}'
@@ -3786,8 +3983,21 @@ def compare_refill(written, refilled, probe=None, original=None):
                                   'saved fill is out of date')
                 continue
         # A fill that adds copper has another cause, and needs no probe to say so.
-        if probe is None or new_area > area + allowed:
+        if probe is None or new_area > area + AREA_TOLERANCE:
             cell.wrong.append(text)
+            continue
+        zones = named.get((layer, net))
+        if not zones:
+            cell.wrong.append(f'{text}; no note names this area')
+            continue
+        if lost is None:
+            lost = opened() if opened is not None else set()
+        if net in lost:
+            cell.wrong.append(f'{text}; the net loses a connection')
+            continue
+        other = beyond_narrow(widths[layer, net], again)
+        if other:
+            cell.wrong.append(f'{text}; {other}')
             continue
         if probed is None:
             probed = fills_by_net(without_zones(probe(), never))
@@ -3795,7 +4005,8 @@ def compare_refill(written, refilled, probe=None, original=None):
         if (sum(len(o.chords) for o in fine) <= MOST_FILL_EDGES
                 and abs(union_of(fine)[0] - area) <= allowed):
             cell.noted.append(f'{text}; KiCad leaves out copper narrower than the minimum width, '
-                              f'and has the saved area with a width and arc error of {PROBE} mm')
+                              f'and has the saved area with a width and arc error of {PROBE} mm; '
+                              f'a note names {", ".join(zones)}')
         else:
             cell.wrong.append(text)
     return cell
@@ -5003,6 +5214,13 @@ def check_board(kicad, name, source, work):
     kept = parse_board(saved.read_text(encoding='utf-8'))
 
     refilled_originals = []
+    counted = {}
+
+    def count(path):
+        """KiCad's count of the open connections of a board, asked once for each."""
+        if path not in counted:
+            counted[path] = kicad.count(path)
+        return counted[path]
 
     def original_refilled():
         """KiCad's copy of the source's own board with its zones filled again, or None where
@@ -5035,7 +5253,8 @@ def check_board(kicad, name, source, work):
         output = work / 'netlist.d356'
         kicad.make(output, 'pcb', 'export', 'ipcd356', '-o', str(output), str(pcb))
         points = whole_names(parse_ipcd356(output.read_text(encoding='utf-8')), kept)
-        cell = compare_nets(neutral_points(board_id, board, apart()), points, losses)
+        cell = compare_nets(neutral_points(board_id, board, apart()), points, losses,
+                            short_nets(board_id, board, notes['kicad']))
         cell.wrong += misnamed
         return cell
 
@@ -5143,7 +5362,10 @@ def check_board(kicad, name, source, work):
             again = parse_board(found.read_text(encoding='utf-8'))
             return without_zones(again, never_filled(parse_board(saved)))
 
-        return compare_refill(written, kept, refill_finer, original)
+        # The reader's notes are among those of the document.
+        named = refill_zones(board_id, board, notes.get('kicad_document', []) + notes['kicad'])
+        return compare_refill(written, kept, refill_finer, original, named,
+                              lambda: opened_nets(count(pcb), count(saved)))
 
     def texts():
         wanted = neutral_texts(board_id, board, user_layers(kept, board))
@@ -5163,9 +5385,9 @@ def check_board(kicad, name, source, work):
         wanted = source_connections(board_id, board, fills, apart=apart())
         def original():
             found = original_refilled()
-            return None if found is None else kicad.count(found)
+            return None if found is None else count(found)
 
-        return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
+        return compare_connections(wanted, count(pcb), count(saved),
                                    source_lone(board_id, board, fills), notes['kicad'],
                                    unfilled_nets(board), original)
 

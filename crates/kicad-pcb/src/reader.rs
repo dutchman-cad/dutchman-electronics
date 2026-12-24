@@ -5616,6 +5616,7 @@ pub(crate) fn read(
                 pads: r.pad_zones,
                 unfilled_read_notes: unfilled_read,
                 unfilled_kept_notes: unfilled_kept,
+                notes: BTreeMap::new(),
             },
             shown_names,
             dimensions: r.dimensions,

@@ -549,7 +549,12 @@ What a zone says, and where each value comes from:
   Fusion's STEP solid.
 - Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
   with a round pen of that width. No test board shows what Eagle or Fusion does with a
-  neck narrower than it.
+  neck narrower than it. KiCad 10.0.9 cuts such a neck when it fills the zone again,
+  and on openly licensed boards it also left out wide copper that only the neck joined.
+  Where our fill has such a neck, the zone takes 0.01 mm less than the narrowest one,
+  but no less than `msWidth`, or without that rule the narrowest track. Such a zone's
+  boundary is the pen's rounded edge, so that the smaller width adds no copper at the
+  corners. The zone's note says both widths.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
 - Pad connections: solid, as in our fill, also when the polygon asks for thermal
@@ -561,6 +566,12 @@ What a zone says, and where each value comes from:
 A polygon stays fixed copper when it asks for a hatch, its width is under 0.0254 mm,
 no clearance is saved for it, its moved-out edge is not one boundary without holes, or
 it overlaps a polygon of another net with the same rank.
+
+It also stays fixed copper when our fill of it lies closer to a polygon of another net
+than its own clearance. KiCad 10.0.9 keeps a zone's clearance from fixed copper, and the
+larger clearance of two zones from the one of lower priority, so a refill would cut one
+of them back. Our fill can lie that close where two polygons of one rank do not
+overlap, or where the one of the smaller rank states the larger clearance.
 
 It also stays fixed copper when filling it again could lose a connection. A refill in
 KiCad 10.0.9 keeps at least 0.2 mm from other copper (its default net class clearance,
@@ -579,7 +590,9 @@ custom rules file written beside the board (see
 [Zones that are filled again](../neutral-format/kicad-writer.md#zones-that-are-filled-again)).
 It still leaves out copper narrower than the minimum width, which our fill keeps: our fill is the
 polygon less its obstacles, with no least width. None of our test boards shows what Fusion does with
-such a neck, so we keep both and the zones' note says so.
+such a neck, so we keep both and say so: one note for each net and layer, with the width, and with
+the path of each zone in the `--notes` file. The note names every zone that a refill may change this
+way; it does not work out which of them have such a neck.
 
 ### Thermal and hatch evidence audit
 

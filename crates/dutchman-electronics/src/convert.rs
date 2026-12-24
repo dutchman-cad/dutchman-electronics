@@ -350,7 +350,7 @@ fn convert(
     *losses = summary(&document, &notes, request);
     // Shorts that the source has itself are reported apart: nothing is lost, so `--strict` does
     // not refuse them, and they are in the report alone, never in a written board.
-    let shorts = own_shorts(&format, &outcome.board);
+    let shorts = own_shorts(&format, &outcome.board, &document);
     if !shorts.is_empty() {
         losses.push_str("\nIn the source file itself:");
         for short in &shorts {
@@ -455,8 +455,9 @@ fn is_pad_net(note: &Note) -> bool {
             .all(|path| path.contains("/pads/") && path.ends_with("/net"))
 }
 
-/// The shorts of the source's own copper, as notes of the report.
-fn own_shorts(format: &str, board: &board_model::Board) -> Vec<Note> {
+/// The shorts of the source's own copper, as notes of the report, with the paths of the copper in
+/// the document.
+fn own_shorts(format: &str, board: &board_model::Board, document: &Document) -> Vec<Note> {
     #[cfg(feature = "altium")]
     let altium = format == board_model::InputFormat::name(&altium_pcbdoc::Altium);
     #[cfg(not(feature = "altium"))]
@@ -477,10 +478,21 @@ fn own_shorts(format: &str, board: &board_model::Board) -> Vec<Note> {
     } else {
         Filled::Nothing
     };
-    source_shorts::check(board, filled, y_down)
+    let shorts = source_shorts::check(board, filled, y_down);
+    if shorts.is_empty() {
+        return Vec::new();
+    }
+    let paths = board_neutral::CopperPaths::new(board, document);
+    shorts
         .into_iter()
         .map(|short| {
-            let mut note = Note::new("legacy.unclassified", Stage::Decode, short.message);
+            let mut note = Note::new("legacy.unclassified", Stage::Decode, short.note.message);
+            // Several items can be one object, such as the pieces of a zone's fill.
+            let places: BTreeSet<String> = (short.copper.iter())
+                .filter_map(|&item| paths.of(item))
+                .collect();
+            note.field_paths = places.into_iter().collect();
+            note.omitted_examples = short.more as u64;
             note.severity = Severity::Degraded;
             note.disposition = Disposition::Unresolved;
             note
