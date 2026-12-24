@@ -1473,6 +1473,67 @@ class ObjectTests(unittest.TestCase):
                                  '/boards/b/graphics/a2', '/boards/b/graphics/l',
                                  '/boards/b/graphics/l2').startswith('noted'))
 
+    def test_arcs_around_a_circle_are_one_circle(self):
+        def arc(start, sweep, x=9):
+            return {'curve': {'type': 'arc', 'center': {'x': x, 'y': 9}, 'radius': 1,
+                              'start_angle': start, 'sweep': sweep}}
+
+        def drawn(path, width=0.15):
+            data = {**board(), 'graphics': {'g': {
+                'layer': 'silk', 'stroke': {'width': width},
+                'geometry': {'type': 'path', 'path': path}}}}
+            text = (f'(gr_circle (center 9 -9) (end 10 -9) (stroke (width {width})) (fill no) '
+                    '(layer "F.SilkS"))')
+            filed = check.file_drawings(parsed(text))
+            found = check.compare_drawings(check.neutral_drawings('b', data), filed, losses())
+            return found.result()['result'], 'disc' in filed[0][0]
+        quarters = [arc(45 + turn, 90) for turn in (0, 90, 180, 270)]
+        self.assertEqual(drawn(quarters), ('right', False))
+        self.assertEqual(drawn([arc(30, 180), arc(210, 180)], 2), ('right', True))
+        backward = [{**arc(45 + turn, 90), 'reversed': True} for turn in (270, 180, 90, 0)]
+        self.assertEqual(drawn(backward), ('right', False))
+        self.assertEqual(drawn(quarters[:3]), ('wrong', False))
+        self.assertEqual(drawn([*quarters[:3], arc(315, 90, x=9.01)]), ('wrong', False))
+
+    def test_a_copper_line_of_a_part_is_no_extra_track(self):
+        data = {**board(), 'routes': {}, 'graphics': {'g': {
+            'layer': 'top', 'stroke': {'width': 0.2}, 'owner': {'kind': 'component', 'id': 'c'},
+            'geometry': {'type': 'path', 'path': [line((1, 5), (3, 5))]}}}}
+        ref = data['components']['c']['designator']
+        text = (f'(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" "{ref}") '
+                '(fp_line (start 1 -5) (end 3 -5) (stroke (width 0.2)) (layer "F.Cu")) {more})')
+
+        def tracks(more=''):
+            found = check.file_tracks(parsed(text.replace('{more}', more)))
+            alone = check.tracks_alone(found, check.neutral_drawings('b', data, ('.Cu',))[0])
+            return check.compare_tracks([], alone, losses()).result()
+        self.assertEqual(tracks()['result'], 'right', tracks())
+        # A second line that the document does not have is extra.
+        other = '(fp_line (start 1 -7) (end 3 -7) (stroke (width 0.2)) (layer "F.Cu"))'
+        self.assertEqual(tracks(other)['wrong'], ['track on F.Cu at (2, 7) is extra'])
+
+    def test_a_dimension_stands_for_its_lines_and_text(self):
+        data = {**board(), 'texts': {'t': {'text': '57.15'}, 'u': {'text': 'other'}},
+                'graphics': {'a': {}, 'b': {}, 'c': {}}}
+        record = {'kind': 'aligned', 'layer': 'silk', 'from': [1, 2], 'to': [5, 2], 'height': -3,
+                  'graphics': ['a', 'b'], 'text': 't'}
+        document = {'extensions': {'board_neutral.dimensions': {'value': {
+            'dimensions': [record]}}}}
+        text = ('(dimension (type aligned) (pts (xy 1 -2) (xy 5 -2)) (height -3) '
+                '(layer "F.SilkS") (gr_text "57.15" (at 3 -5 0) (layer "F.SilkS")))')
+
+        def found(written):
+            rest, cell = check.compare_dimensions(document, data, parsed(written), {})
+            return sorted(rest['graphics']), sorted(rest['texts']), cell.wrong
+        self.assertEqual(found(text), (['c'], ['u'], []))
+        # Without a dimension in the file, its lines and text are still compared.
+        self.assertEqual(found(''), (['a', 'b', 'c'], ['t', 'u'], []))
+        self.assertEqual(found(text.replace('57.15', '58'))[2],
+                         ["dimension at (1, 2): shows ['58'], expected '57.15'"])
+        self.assertEqual(found(text.replace('height -3', 'height -4'))[2],
+                         ['dimension at (1, 2): height -4, expected -3 mm'])
+        self.assertEqual(found(text + text)[2], ['dimension at (1, 2) is extra'])
+
     def test_an_area_that_its_hole_cuts_apart(self):
         def ring(*corners):
             return [line(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
