@@ -191,7 +191,16 @@ fn written(outcome: &ReadOutcome) -> ReadOutcome {
     board.keepouts.clear();
     board.unplaced_copper.clear();
     board.net_classes.clear();
+    board.differential_pairs.clear();
+    board.part_classes.clear();
     board.nets_stated = false;
+    board.fabrication = Default::default();
+    board.dimensions.clear();
+    board.marks = Default::default();
+    board.appearance.color_words.names_only = Default::default();
+    board.appearance.line_styles.clear();
+    board.appearance.default_colors = false;
+    board.appearance.view_colors = false;
     board.strata.clear();
     board.pad_paste.clear();
     board.hole_paste.clear();
