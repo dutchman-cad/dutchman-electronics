@@ -164,10 +164,26 @@ fn a_written_board_states_the_zones_again() {
 
 /// The zones and rule areas of a written board, each as its own text.
 fn zone_forms(text: &str) -> Vec<&str> {
-    text.split("\n(zone ")
-        .skip(1)
-        .map(|part| part.split("\n)\n").next().unwrap())
-        .collect()
+    text.split("\n(zone ").skip(1).map(until_closed).collect()
+}
+
+/// The text up to the parenthesis that closes the form it stands in.
+fn until_closed(rest: &str) -> &str {
+    let (mut open, mut quoted, mut escaped) = (0_usize, false, false);
+    for (at, c) in rest.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '(' if !quoted => open += 1,
+            ')' if !quoted => match open.checked_sub(1) {
+                Some(left) => open = left,
+                None => return &rest[..at],
+            },
+            _ => {}
+        }
+    }
+    panic!("a form that never closes: {rest}")
 }
 
 #[test]

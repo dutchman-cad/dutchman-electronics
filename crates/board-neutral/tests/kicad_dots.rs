@@ -32,7 +32,8 @@ fn circle(contour: &Contour) -> Option<(f64, f64, f64)> {
 
 #[test]
 fn every_dot_of_ink_and_copper_reaches_the_new_board() {
-    let source = kicad_pcb::KiCad.read(DOTS).unwrap();
+    // The read of the `convert` command, which alone keeps the drawings on F.Fab.
+    let source = kicad_pcb::read_for_design(DOTS, &Default::default()).unwrap();
     let doc = convert_read(&source).unwrap();
     let findings = validate(&doc, &Budget::default()).unwrap();
     assert!(findings.is_empty(), "{findings:?}");

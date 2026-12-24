@@ -111,10 +111,14 @@ fn net_classes_are_read_with_their_nets() {
             class("EMPTY", &[]),
         ]
     );
-    assert!(notes(&out).is_empty(), "{:?}", notes(&out));
+    // The package has no place for a class. A conversion keeps it, and takes the note out.
+    let left = "3 net classes omitted (not supported yet)";
+    assert_eq!(notes(&out), [left]);
+    assert!(out.board.marks.read_notes.contains(left));
     // The classes change nothing else on the board. README.txt: GND has one track, 0.250 wide.
     let mut same = out.board.clone();
     same.net_classes.clear();
+    same.marks.read_notes.clear();
     assert_eq!(same, read("small-board.PcbDoc").board);
     let widths: Vec<f64> = (out.board.copper.iter())
         .filter_map(|item| match item {
@@ -144,6 +148,7 @@ fn what_is_not_read_is_counted() {
             "1 pad class omitted (not supported yet)",
             "1 net class omitted: the record has a form that is not supported yet",
             "1 member of a net class omitted: /Nets6/Data does not have the net: \"VCC\" in \"A\"",
+            "1 net class omitted (not supported yet)",
         ]
     );
 }
@@ -169,7 +174,9 @@ fn only_the_designers_classes_are_read() {
     let variants = part_class(&out, "variants", &["R1", "R2"]);
     assert_eq!(variants.parts.len(), 2);
     assert_eq!(out.board.part_classes, [variants]);
-    assert!(notes(&out).is_empty(), "{:?}", notes(&out));
+    let left = "1 component class omitted (not supported yet)";
+    assert_eq!(notes(&out), [left]);
+    assert!(out.board.marks.read_notes.contains(left));
     let mut boards = 0;
     for entry in std::fs::read_dir(root()).unwrap() {
         let path = entry.unwrap().path();
