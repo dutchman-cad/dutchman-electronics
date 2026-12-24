@@ -695,7 +695,7 @@ The selection note appears once when something leaves; hidden or empty texts do 
 | `crates/tscircuit-json/src/lib.rs:1130` | {modelled} component(s) have no 3D model in the Circuit JSON (tscircuit  builds them only when it exports); placed without models |
 | `crates/tscircuit-json/src/lib.rs:1138` | {count} {what} |
 | `crates/tscircuit-json/src/loss.rs:55` | {n} {what} |
-| `crates/tscircuit-json/src/nets.rs:55` | A copper pour's net link could not be resolved to one named source net; its net was left unset. |
+| `crates/tscircuit-json/src/nets.rs:55` | copper item(s) whose net link could not be resolved to one named source net: the net is omitted |
 | `crates/eagle-brd/src/copper.rs:231` | content |
 | `crates/eagle-brd/src/copper.rs:282` | {count} {message} |
 | `crates/eagle-brd/src/copper.rs:373` | {count} signal wires on unstacked/noncopper layer {id} |

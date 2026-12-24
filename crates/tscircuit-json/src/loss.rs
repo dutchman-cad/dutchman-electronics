@@ -4,18 +4,31 @@ use std::collections::BTreeMap;
 use board_model::{Note, Severity};
 use serde_json::Value;
 
+use crate::{brief, MAX_KINDS, MAX_NOTE_NAME};
+
+/// Counts one element or field. The file names both, so only so many of them get their own note.
+fn count(counts: &mut BTreeMap<String, usize>, what: String) {
+    let what = if counts.len() < MAX_KINDS || counts.contains_key(&what) {
+        what
+    } else {
+        "other element(s) or field(s), omitted".into()
+    };
+    let n = counts.entry(what).or_default();
+    *n = n.saturating_add(1);
+}
+
 pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
     let mut counts = BTreeMap::<String, usize>::new();
     for e in elements {
         let Some(kind) = e.get("type").and_then(Value::as_str) else {
             continue;
         };
+        let name = brief(kind, MAX_NOTE_NAME);
         if (kind.starts_with("source_") || kind.starts_with("schematic_"))
             && kind != "source_component"
             && !kind.ends_with("_error")
         {
-            let n = counts.entry(format!("{kind} element(s) (source or schematic data is not retained in the board model)")).or_default();
-            *n = n.saturating_add(1);
+            count(&mut counts, format!("{name} element(s) (source or schematic data is not retained in the board model)"));
             continue;
         }
         // Identifiers and lookup fields are bookkeeping. Only report known design intent.
@@ -60,12 +73,11 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 {
                     continue;
                 }
-                let n = counts
-                    .entry(format!(
-                        "{kind} field(s) {key} (not retained in the board model)"
-                    ))
-                    .or_default();
-                *n = n.saturating_add(1);
+                let key = brief(key, MAX_NOTE_NAME);
+                count(
+                    &mut counts,
+                    format!("{name} field(s) {key} (not retained in the board model)"),
+                );
             }
             // Of a part's KiCad footprint metadata we read its name only.
             let footprint = e.pointer("/metadata/kicad_footprint");
@@ -73,12 +85,12 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 .and_then(Value::as_object)
                 .is_some_and(|f| f.keys().any(|key| key != "footprintName"))
             {
-                let n = counts
-                    .entry(format!(
-                        "{kind} field(s) metadata.kicad_footprint (only its name is retained in the board model)"
-                    ))
-                    .or_default();
-                *n = n.saturating_add(1);
+                count(
+                    &mut counts,
+                    format!(
+                        "{name} field(s) metadata.kicad_footprint (only its name is retained in the board model)"
+                    ),
+                );
             }
         }
     }

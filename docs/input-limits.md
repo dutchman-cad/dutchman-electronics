@@ -115,6 +115,11 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Copies of an IPC-2581 geometry and layer name onto each drill record | `copper.rs:MAX_COPIED_NAME_BYTES` (256 MiB, shared with net and part names) | 70,000 holes in a set with a name of 4,096 bytes (`ipc2581/tests/limits.rs`) |
 | Copies of a layer name onto the IPC-2581 layers that pair with it | `layers.rs:MAX_COPIED_PAIR_BYTES` (64 MiB) | 17,000 layers that pair with one of a long name (`ipc2581/tests/limits.rs`) |
 | Layer name formatted for each IPC-2581 line of zero width | Counted by layer, written once at the end | `ipc2581/tests/reader.rs` (the note is unchanged) |
+| Notes of a Circuit JSON read, looked through again for each reported error | `lib.rs:listed_errors` counts them; `MAX_NOTE_TEXT` (2,000 characters) of each error's text | 50,000 errors and 50,000 pads without a net (`tscircuit-json/src/tests.rs`) |
+| One note for each Circuit JSON copper item without a net | One note with their count | As above |
+| The net of a Circuit JSON trace, looked up in its list of ports for each via of its route | Looked up once for a trace | 60,000 ports and 60,000 route vias (`tscircuit-json/src/tests.rs`) |
+| Circuit JSON element types and field names in notes | `lib.rs:MAX_KINDS` (1,000) names of `MAX_NOTE_NAME` (200 characters), then one count | A type of 100,000 characters with 50,000 fields; 3,000 types (`tscircuit-json/src/tests.rs`) |
+| Circuit JSON texts past the stroke budget, drawn before they were dropped | `lib.rs:MAX_TEXT_BYTES` (4,000,000) of text for each board, checked first | 60 texts of 80,000 characters (`tscircuit-json/src/tests.rs`) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON
