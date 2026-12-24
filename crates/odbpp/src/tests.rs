@@ -1148,6 +1148,32 @@ fn attributes_past_the_first_64_of_a_file_share_one_note() {
     assert!(notes.iter().all(|n| n.len() < 400));
 }
 
+#[test]
+fn the_attributes_of_many_layers_share_a_limit_of_notes() {
+    const LAYERS: usize = 40;
+    let mut matrix = STACK_MATRIX.to_string();
+    for i in 0..LAYERS {
+        matrix.push_str(&with_layer(20 + i, "DOCUMENT", &format!("DOC_{i}"), ""));
+    }
+    let mut text = String::from("UNITS=MM\n$0 r500.0\n");
+    for i in 0..64 {
+        text.push_str(&format!("@{i} .name_{i}\nL 0 0 1 1 0 P 0 ;{i}\n"));
+    }
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    for i in 0..LAYERS {
+        t.0.insert(
+            format!("steps/pcb/layers/doc_{i}/features"),
+            text.clone().into_bytes(),
+        );
+    }
+    let notes = notes_of(&job, &t);
+    let of = |what: &str| notes.iter().filter(|n| n.contains(what)).count();
+    assert_eq!(of("1 occurrence(s) of feature attribute "), 2000);
+    // 31 layers of 64 are 1,984. The next has 16 of its own, and one note counts each layer's rest.
+    assert_eq!(of("48 occurrence(s) of 48 other feature attribute(s)"), 1);
+    assert_eq!(of("64 occurrence(s) of 64 other feature attribute(s)"), 8);
+}
+
 /// A job with the part `name` on the top, and silkscreen above and below the copper.
 fn part_job(name: &str) -> (Job, MemTree) {
     let parts = with_layer(7, "COMPONENT", "COMP_+_TOP", "");

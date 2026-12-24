@@ -164,6 +164,23 @@ fn nearest(tools: &[Tool], size: f64) -> Vec<&Tool> {
         .collect()
 }
 
+/// The size of the hole and the kind of the tool that a hit of size `d` was drilled with, when
+/// the file leaves no choice. A via and a pad may be drilled with one size, each by its own tool:
+/// the hit then says which it is, `meant`.
+fn tool_for<'a>(tools: &'a [Tool], d: f64, meant: Option<&str>) -> Option<(f64, &'a str)> {
+    let mut matches = nearest(tools, d);
+    let agree = |found: &[&Tool]| {
+        found
+            .windows(2)
+            .all(|pair| matches!(pair, [a, b] if a.kind == b.kind && a.finish.mm == b.finish.mm))
+    };
+    if !agree(&matches) {
+        matches.retain(|tool| tool.kind.as_deref() == meant);
+    }
+    let known = matches.first().copied().filter(|_| agree(&matches))?;
+    Some((known.hole(d), known.kind.as_deref()?))
+}
+
 /// A drill layer's tools.
 #[derive(Default)]
 struct Tools {
@@ -422,6 +439,9 @@ pub(super) fn read(
         let mut no_tool = 0usize;
         let all = text_lines(&bytes, MAX_FEATURE_BYTES, "drill features")?;
         let units = Units::of_file(&all, job.info.units, "a drill layer's features file")?;
+        // The size and kind of the tool for each symbol name and stated kind: 100,000 hits have a
+        // few of these, and looking through 4,096 tools for each hit would take seconds.
+        let mut chosen: BTreeMap<(&str, Option<&str>), Option<(f64, &str)>> = BTreeMap::new();
         for line in all {
             if line.starts_with("UNITS=") {
                 // Read above.
@@ -494,21 +514,10 @@ pub(super) fn read(
                         dropped = dropped.saturating_add(1);
                         continue;
                     };
-                    let mut matches = nearest(&tools, d);
-                    let agree = |found: &[&Tool]| {
-                        found.windows(2).all(|pair| {
-                            matches!(pair, [a, b] if a.kind == b.kind && a.finish.mm == b.finish.mm)
-                        })
-                    };
-                    // A via and a pad may be drilled with one size, each by its own tool: the
-                    // hit then says which it is.
-                    if !agree(&matches) {
-                        matches.retain(|tool| tool.kind.as_deref() == meant);
-                    }
-                    let known = matches.first().copied().filter(|_| agree(&matches));
-                    let Some((diameter, kind)) =
-                        known.and_then(|tool| Some((tool.hole(d), tool.kind.as_deref()?)))
-                    else {
+                    let found = *chosen
+                        .entry((name, meant))
+                        .or_insert_with(|| tool_for(&tools, d, meant));
+                    let Some((diameter, kind)) = found else {
                         no_tool = no_tool.saturating_add(1);
                         continue;
                     };
@@ -788,5 +797,24 @@ mod tests {
         }
         // 0.32 mm is neither.
         assert!(nearest(&found.tools, 0.32).is_empty());
+    }
+
+    #[test]
+    fn a_size_that_several_tools_share_is_settled_by_the_hit_or_not_at_all() {
+        let size = |mm| Size { mm, rounding: 0.0 };
+        let tool = |finish, kind: &str| Tool {
+            finish: size(finish),
+            drill: Some(size(0.5)),
+            kind: Some(kind.into()),
+        };
+        // Tools that agree are one answer.
+        let same = [tool(0.4, "VIA"), tool(0.4, "VIA")];
+        assert_eq!(tool_for(&same, 0.5, None), Some((0.4, "VIA")));
+        // A via and a pad of one size: the hit says which it is.
+        let two = [tool(0.4, "VIA"), tool(0.45, "PLATED")];
+        assert_eq!(tool_for(&two, 0.5, Some("VIA")), Some((0.4, "VIA")));
+        assert_eq!(tool_for(&two, 0.5, Some("PLATED")), Some((0.45, "PLATED")));
+        assert_eq!(tool_for(&two, 0.5, None), None);
+        assert_eq!(tool_for(&two, 0.7, Some("VIA")), None);
     }
 }

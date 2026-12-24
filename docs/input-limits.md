@@ -108,6 +108,8 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Lands of Gerber holes, looked for on every copper layer the job file claims | Each layer looked at counts toward `MAX_PAD_CHECKS`, and the worked points toward `lands.rs:MAX_FACE_POINTS` (100,000,000); a warning says that the holes left stay bare | 10,100 pads through 1,000 layers (`gerber/tests/hostile.rs`) |
 | Notes about unmatched rectangles and unknown colors of a Gerber set, each compared with all notes before it | `assemble.rs:MAX_NAMED` (20) of each kind, then one count | 50 of each (`gerber/tests/hostile.rs`) |
 | Copies of a Gerber step and repeat that holds nothing | `layer.rs:close_sr` skips it: no copy can add an object | Repeat of nothing with the largest counts (`gerber/tests/hostile.rs`) |
+| Search of up to 4,096 ODB++ drill tools for each drill hit | `drills.rs:tool_for`, asked once for each symbol and use of a layer | Tools that share a size (`odbpp/src/drills.rs`) |
+| Notes about ODB++ feature attributes on many layers | `attributes.rs:SHOWN_IN_JOB` (2,000) beside 64 for each file; one note counts the rest of a file | 40 layers with 64 attributes each (`odbpp/src/tests.rs`) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON
