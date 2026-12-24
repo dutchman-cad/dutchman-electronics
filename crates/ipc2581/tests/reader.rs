@@ -1555,7 +1555,7 @@ fn a_filled_area_on_a_mask_layer_is_an_opening() {
         .unwrap();
     assert!(!board.copper.iter().any(|item| matches!(item,
         CopperItem::Region { layer, .. } if *layer == mask)));
-    // The export's one pour, on top.
+    // The export's one pour, and the pad of its via: the change above moves both to the mask.
     let top = |board: &board_model::Board| {
         board
             .mask_openings
@@ -1563,7 +1563,7 @@ fn a_filled_area_on_a_mask_layer_is_an_opening() {
             .filter(|m| m.side == Side::Top)
             .count()
     };
-    assert_eq!(top(&board), top(&before) + 1);
+    assert_eq!(top(&board), top(&before) + 2);
 }
 
 /// Lines of zero width draw nothing: the note says so, and on which layer.

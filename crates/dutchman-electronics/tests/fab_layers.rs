@@ -132,19 +132,9 @@ fn every_layer_of_notes_survives_two_trips() {
     assert_eq!(counts(&source.board), COUNTS);
     let (first_text, first) = again(&source);
     let (_, second) = again(&first);
-    // Our KiCad writer writes a circle's stroke as two half circles, which are one circle here.
-    let once = |board: &Board| {
-        let mut found = items(board);
-        found.dedup();
-        found
-    };
-    assert_eq!(once(&source.board), once(&first.board));
-    // One more drawing for each of the three circles with a stroke.
-    let halves = COUNTS.map(|(name, drawings, texts)| {
-        let circle = matches!(name, "B.Fab" | "Cmts.User" | "F.Fab");
-        (name, drawings + usize::from(circle), texts)
-    });
-    assert_eq!(counts(&first.board), halves);
+    // A circle stays one circle, so the numbers stay the same too.
+    assert_eq!(items(&source.board), items(&first.board));
+    assert_eq!(counts(&first.board), COUNTS);
     assert_eq!(items(&first.board), items(&second.board));
     // The names that the layers show stay.
     for entry in [
