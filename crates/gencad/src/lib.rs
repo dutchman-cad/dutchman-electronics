@@ -5,12 +5,17 @@
 //! `docs/gencad/format-notes.md`. What no export of ours shows stays unread, with a counted note.
 mod geometry;
 mod header;
+mod layers;
 mod outline;
 mod pads;
 mod text;
+mod tracks;
 
-use board_model::{Detection, InputFormat, ReadError, ReadOutcome, Severity, MAX_INPUT_BYTES};
+use board_model::{
+    Detection, InputFormat, LayerListing, ReadError, ReadOutcome, Severity, MAX_INPUT_BYTES,
+};
 use header::Header;
+use layers::Layers;
 use std::borrow::Cow;
 use text::{each_record, Line, Tally};
 
@@ -19,6 +24,9 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// The most pieces of drawings looked at while they are joined into contours.
 const MAX_JOIN_TESTS: usize = 50_000_000;
+
+/// The most bytes of names that are copied to the copper and the parts.
+const MAX_COPIED_BYTES: usize = 64 * 1024 * 1024;
 
 /// The GenCAD 1.4 format.
 #[derive(Clone, Copy, Debug, Default)]
@@ -44,6 +52,12 @@ impl Budget {
     fn spend(&mut self, n: usize) -> Result<(), ReadError> {
         self.left = self.left.checked_sub(n).ok_or_else(|| bad(self.over))?;
         Ok(())
+    }
+
+    /// A copy of a name, which spends its bytes.
+    fn copy(&mut self, name: &str) -> Result<String, ReadError> {
+        self.spend(name.len())?;
+        Ok(name.to_string())
     }
 }
 
@@ -85,7 +99,15 @@ impl InputFormat for Gencad {
     }
 
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
-        read(bytes)
+        read(bytes).map(|(out, _)| out)
+    }
+
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
+        read(bytes).map(|(_, layers)| layers)
     }
 }
 
@@ -95,6 +117,7 @@ struct File {
     header: Header,
     outline: outline::Drawing,
     pads: pads::Records,
+    tracks: tracks::Records,
 }
 
 impl File {
@@ -104,6 +127,8 @@ impl File {
             "BOARD" => self.outline.record(&self.header, line, tally),
             "PADS" => self.pads.pad(&self.header, line, tally),
             "PADSTACKS" => self.pads.padstack(&self.header, line, tally),
+            "TRACKS" => self.tracks.track(&self.header, line, tally),
+            "ROUTES" => self.tracks.route(&self.header, line, tally),
             other => {
                 tally.unread(line.keyword(), other);
                 Ok(())
@@ -112,7 +137,7 @@ impl File {
     }
 }
 
-fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+fn read(bytes: &[u8]) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
     if bytes.len() > MAX_BYTES.min(MAX_INPUT_BYTES) {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -140,6 +165,21 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     );
     out.board.outline = file.outline.finish(&mut joins, &mut tally)?;
     let pads = file.pads.finish(&file.header, &mut joins, &mut tally)?;
+    let names = pads
+        .stacks()
+        .flat_map(|s| s.layers.iter().map(String::as_str))
+        .chain(file.tracks.layers());
+    let layers = Layers::new(&file.header, names, &mut out.board, &mut tally);
+    let mut names = Budget::new(MAX_COPIED_BYTES, "names are copied too many times");
+    file.tracks.finish(
+        &file.header,
+        &pads,
+        &layers,
+        &mut out.board,
+        &mut names,
+        &mut tally,
+    )?;
+    let listed = layers::listing(&mut out.board);
     out.notes.extend(tally.into_notes());
-    Ok(out)
+    Ok((out, listed))
 }
