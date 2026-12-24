@@ -22,6 +22,8 @@ pub mod module;
 mod odb_job;
 pub mod overlay;
 pub mod package;
+#[cfg(feature = "kicad")]
+pub mod schematic;
 #[cfg(feature = "tscircuit")]
 mod source_inputs;
 pub mod standard;

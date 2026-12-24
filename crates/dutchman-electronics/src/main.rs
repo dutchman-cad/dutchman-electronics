@@ -20,6 +20,8 @@
 //! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
 //! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
 //! pair, and how many lines, arcs, areas, texts and pads lie on it.
+//! `schematic <file.kicad_sch> [--json]` lists the parts and nets of a KiCad schematic, with the
+//! sheets below it (`src/schematic.rs`).
 //! `convert <file> --to kicad|tscircuit|neutral --out FILE` writes the board as another
 //! program's design file; `convert --help` explains its options (`src/convert.rs`).
 //! For people: `formats`, `streams <file>` and
@@ -51,6 +53,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
+       dutchman-electronics schematic <schematic.kicad_sch> [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
@@ -614,6 +617,29 @@ fn layers(args: &LayersArgs) -> ExitCode {
     }
 }
 
+/// Lists the parts and nets of a KiCad schematic.
+#[cfg(feature = "kicad")]
+fn schematic(path: &str, json: bool) -> ExitCode {
+    use dutchman_electronics::schematic;
+    match (schematic::read(path), json) {
+        (Ok(read), true) => print_json(&schematic::reply(&read)),
+        (Ok(read), false) => {
+            for line in schematic::lines(&read) {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        (Err(e), true) => {
+            let _ = print_json(&module::error(schematic::SCHEMA, &e));
+            ExitCode::FAILURE
+        }
+        (Err(e), false) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Converts a board into another program's file. The files written go to stdout, one line each;
 /// what did not carry over goes to stderr.
 fn convert(request: &dutchman_electronics::convert::Request) -> ExitCode {
@@ -661,6 +687,10 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        #[cfg(feature = "kicad")]
+        ["schematic", path, "--json"] | ["schematic", "--json", path] => schematic(path, true),
+        #[cfg(feature = "kicad")]
+        ["schematic", path] if !path.starts_with("--") => schematic(path, false),
         ["convert", rest @ ..] if rest.contains(&"--help") => {
             println!("{}", dutchman_electronics::convert::HELP);
             ExitCode::SUCCESS
