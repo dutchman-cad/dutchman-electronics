@@ -306,6 +306,7 @@ dependencies = [
  "image",
  "ipc2581",
  "kicad-pcb",
+ "kicad-sch",
  "librepcb",
  "miniz_oxide 0.9.1",
  "odbpp",
