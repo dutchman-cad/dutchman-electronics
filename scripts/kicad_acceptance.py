@@ -3176,6 +3176,20 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
     cell.noted += found.noted
     cell.wrong += [f'copper on {shape["layer"]} at {where(*shape["outline"].bounds()[:2])} is extra'
                    for shape in shapes if shape['net'] and not shape.get('part')]
+    # Filled copper in a footprint is one of the document's areas or drawings. A footprint's own
+    # drawings are not compared.
+    if own_items(board, 'graphics'):
+        return
+    spare = [shape for shape in shapes if shape.get('part')]
+    for area in fills:
+        if not area['part'] or area['outline'] is None:
+            continue
+        found = next((shape for shape in spare if shape['layer'] == area['layer']
+                      and outline_difference(area['outline'], shape['outline']) is None), None)
+        claimed = [found] if found else (pieces_of(area, spare) if area.get('holed') else [])
+        spare = [shape for shape in spare if all(shape is not other for other in claimed)]
+    cell.wrong += [f'copper on {shape["layer"]} of part {shape["part"]} at '
+                   f'{where(*shape["outline"].bounds()[:2])} is extra' for shape in spare]
 
 
 def compare_zones(board_id, board, written, shapes, losses, saved=None):
@@ -3498,10 +3512,11 @@ def compare_outline(board_id, board, saved, losses):
 
 def take_link(model, lines, nodes):
     """Takes the `model` line that keeps this source model's link out of `lines`: the link as the
-    source has it, or its file name in the project's folder. False when there is none."""
+    source has it, or its file name in the project's folder. None when there is none, and else the
+    line's node in a list, which is empty when no nodes are given."""
     source = model['source']
     if not isinstance(source, dict) or 'External' not in source:
-        return False
+        return None
     file = source['External']['file']
     name = re.split(r'[/\\]', file)[-1]
     for link in (file, '${KIPRJMOD}/' + name):
@@ -3509,9 +3524,10 @@ def take_link(model, lines, nodes):
             # `nodes` are the `model` lines of `lines`, in the same order, when they are given.
             at = lines.index(link)
             del lines[at]
+            found = nodes[at:at + 1]
             del nodes[at:at + 1]
-            return True
-    return False
+            return found
+    return None
 
 
 def model_matrix(node):
@@ -3529,6 +3545,19 @@ def model_matrix(node):
             (-sy, cy * sx, cy * cx))
     return [v for row, move in zip(turn, offset)
             for v in (*(r * s for r, s in zip(row, scale)), move)]
+
+
+def compare_linked(cell, what, found, models, index, hidden):
+    """The `model` line that keeps a link, against the model of the document: its place, size, and
+    turn, and whether it is hidden. `found` is what `take_link` gave."""
+    model = models[index] if index < len(models) else {}
+    hidden = hidden or model.get('visible') is False
+    for node in found:
+        want = (model.get('transform') or {}).get('matrix')
+        if want and not all(near(a, b) for a, b in zip(want, model_matrix(node))):
+            cell.wrong.append(f'{what} stands elsewhere')
+        if is_yes(node, 'hide') != hidden:
+            cell.wrong.append(f'{what} is {"shown" if hidden else "hidden"}')
 
 
 def compare_placed(cell, what, node, model, folder, resources):
@@ -3566,7 +3595,8 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
             (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is hidden')
         elif f'{source_path}/models/{i}' in adapter:
             cell.noted.append(f'{what} is left out')
-        elif take_link(model, lines, nodes):
+        elif (found := take_link(model, lines, nodes)) is not None:
+            compare_linked(cell, what, found, placed[1] if placed else [], document_index, False)
             document_index += 1
         elif kind != 'Embedded':
             # A body without a file has its note on the part.
@@ -3580,9 +3610,13 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
             document_index += 1
     for i, model in enumerate(part.get('hidden_models', [])):
         cell.compared += 1
-        if not take_link(model, lines, nodes):
+        what = f'{label}: hidden 3D model {i + 1}'
+        found = take_link(model, lines, nodes)
+        if found is None:
             noted_here = f'{path}/models/{document_index}' in writer
-            (cell.noted if noted_here else cell.wrong).append(f'{label}: hidden 3D model {i + 1}')
+            (cell.noted if noted_here else cell.wrong).append(what)
+        else:
+            compare_linked(cell, what, found, placed[1] if placed else [], document_index, True)
         document_index += 1
     if len(lines) != expected:
         cell.wrong.append(f'{label}: {len(lines)} model lines, expected {expected}')

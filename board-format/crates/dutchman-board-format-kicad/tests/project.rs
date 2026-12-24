@@ -1058,3 +1058,26 @@ fn a_default_class_without_a_clearance_gets_one() {
         assert!(messages(&notes, "/boards/b1/netclasses").is_empty());
     }
 }
+
+#[test]
+fn a_rule_left_out_later_still_blocks_the_rules_below_it() {
+    // Numbers: rank 5 for the class is written, rank 4 for a net of the class cannot be named,
+    // so rank 3 for the class is left out too.
+    let mut value = example();
+    value["boards"]["b1"]["nets"]["n2"]["net_name"] = json!("USB'P");
+    let rule = |scope: Value, rank: i32, min: f64| {
+        json!({ "scope": [scope], "priority": rank,
+            "constraint": { "type": "clearance", "min": min } })
+    };
+    let class = json!({ "type": "net_class", "id": "usb" });
+    value["boards"]["b1"]["rules"] = json!({
+        "high": rule(class.clone(), 5, 0.3),
+        "mid": rule(json!({ "type": "net", "id": "n2" }), 4, 0.25),
+        "low": rule(class, 3, 0.2)
+    });
+    let notes = project(&document(value)).notes;
+    let found = |id: &str| messages(&notes, &format!("/boards/b1/rules/{id}")).join(" ");
+    assert!(found("high").contains("custom rules file"));
+    assert!(found("mid").contains("cannot name"));
+    assert!(found("low").contains("is left out too"));
+}

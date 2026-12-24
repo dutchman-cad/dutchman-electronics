@@ -35,9 +35,11 @@ pub(super) fn net_ties(
     }
 }
 
-/// Where each form in a piece of output closes: the byte of its last parenthesis.
-fn closes(text: &str) -> Vec<usize> {
+/// Where each form in a piece of output closes, as the byte of its last parenthesis, with the ID
+/// that the form already states for itself.
+fn closes(text: &str) -> Vec<(usize, Option<&str>)> {
     let mut found = Vec::new();
+    let mut own = None;
     let (mut depth, mut string, mut escaped) = (0usize, false, false);
     for (at, byte) in text.bytes().enumerate() {
         if string {
@@ -51,10 +53,19 @@ fn closes(text: &str) -> Vec<usize> {
         }
         match byte {
             b'"' => string = true,
-            b'(' => depth = depth.saturating_add(1),
+            b'(' => {
+                if depth == 1 {
+                    let id = text.get(at..).and_then(|f| f.strip_prefix("(uuid \""));
+                    own = id
+                        .and_then(|rest| rest.split_once('"'))
+                        .map(|p| p.0)
+                        .or(own);
+                }
+                depth = depth.saturating_add(1);
+            }
             b')' => {
                 if depth == 1 {
-                    found.push(at);
+                    found.push((at, own.take()));
                 }
                 depth = depth.saturating_sub(1);
             }
@@ -63,6 +74,26 @@ fn closes(text: &str) -> Vec<usize> {
     }
     found
 }
+
+/// The last number that we have to skip so that no new ID repeats one that a zone keeps: a board
+/// we wrote, read and written again keeps our own numbers. The copies of a zone in pieces differ
+/// in the last two digits, so the whole block of 256 is skipped.
+fn taken_numbers(board: &Board) -> u64 {
+    let kept = board.zones.values().filter_map(|zone| {
+        let id = zone.attributes.get(super::copper_areas::UUID)?;
+        let number = id.strip_prefix(ISSUED)?;
+        let number = u64::from_str_radix(number, 16).ok()?;
+        // We never issue as many, so a higher one is not in the way, and the ID keeps its length.
+        (number < MOST_ISSUED).then_some(number)
+    });
+    kept.map(|number| number | 0xff).max().unwrap_or(0)
+}
+
+/// Far more IDs than a board of the size we read can need.
+const MOST_ISSUED: u64 = 1 << 40;
+
+/// The start of every ID that we issue.
+const ISSUED: &str = "00000000-0000-4000-8000-";
 
 /// The groups that are no component classes: the footprints hold those.
 fn ordinary(board: &Board) -> impl Iterator<Item = (&Id, &Group)> {
@@ -86,7 +117,7 @@ impl Marks {
         let mut marks = Marks {
             members: BTreeMap::new(),
             groups: BTreeMap::new(),
-            issued: 0,
+            issued: taken_numbers(board),
         };
         for (id, group) in ordinary(board) {
             let written = marks.issue();
@@ -103,11 +134,11 @@ impl Marks {
     /// A new ID. The same board gets the same IDs.
     fn issue(&mut self) -> String {
         self.issued = self.issued.saturating_add(1);
-        format!("00000000-0000-4000-8000-{:012x}", self.issued)
+        format!("{ISSUED}{:012x}", self.issued)
     }
 
     /// Gives each form written since `from`, which stands for one object, its lock, and its ID
-    /// when a group names the object.
+    /// when a group names the object. A form that states its own ID keeps that one only.
     pub(super) fn stamp(
         &mut self,
         output: &mut String,
@@ -127,15 +158,19 @@ impl Marks {
         let tail = output.split_off(from);
         let mut copied = 0usize;
         let mut ids = Vec::new();
-        for at in closes(&tail) {
+        for (at, own) in closes(&tail) {
             output.push_str(tail.get(copied..at).unwrap_or_default());
             if locked {
                 output.push_str(" (locked yes)");
             }
-            if grouped {
-                let written = self.issue();
-                output.push_str(&format!(" (uuid \"{written}\")"));
-                ids.push(written);
+            match own {
+                _ if !grouped => {}
+                Some(own) => ids.push(own.to_string()),
+                None => {
+                    let written = self.issue();
+                    output.push_str(&format!(" (uuid \"{written}\")"));
+                    ids.push(written);
+                }
             }
             copied = at;
         }
