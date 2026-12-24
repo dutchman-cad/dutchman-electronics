@@ -275,7 +275,7 @@ are read structurally; that does not imply support for their children.
 | `contactref` (Public) | `element`, `pad` | — | Read: `copper.rs`: `Saved::capture` → `Saved::draw`. |
 | `description` (Fusion, Public) | — | `language` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
 | `designrules` (Fusion, Public) | — | `name` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
-| `dimension` (Public) | `dtype`, `layer`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3` | `textratio`, `textsize`, `unit`, `visible`, `width` | Read in part: `lib.rs::read_with_map` (reference-point loss note); annotation drawing and style are explicitly noted as omitted. |
+| `dimension` (Public) | `dtype`, `layer`, `textratio`, `textsize`, `unit`, `width`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3` | `visible` | Read in part: `dimensions.rs::Saved::{capture,draw}`; one with a `dtype`, slanted ends, or a layer we do not draw is noted as omitted, and so are other settings. |
 | `drawing` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
 | `drill` (Fusion) | — | `diameter` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
 | `drillsymbolsettings` (Fusion) | — | `symboldiameter`, `symbolwidth` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |

@@ -94,6 +94,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs` | {unframed} solder paste opening(s) are drawn at the size of their pads, and the paste of those pads is unknown: a cream frame rule that is missing or not zero is omitted |
 | `crates/eagle-brd/src/mapping.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was omitted |
 | `crates/eagle-brd/src/lib.rs` | Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made |
+| `crates/eagle-brd/src/dimensions.rs` | 1 dimension annotation on layer {layer}: reference points {points} mm; type {dtype}; omitted: {why} |
+| `crates/eagle-brd/src/dimensions.rs` | {more} dimension(s) have settings that our sources do not explain, which are omitted: {names} |
+| `crates/eagle-brd/src/dimensions.rs` | dimension(s) omitted: the board has more than we keep |
 | `crates/ipc2581/src/copper.rs:489` | unsupported {} shape ({}) |
 | `crates/odbpp/src/copper.rs:758` | ODB++: {unplaced} copper record(s) are on layers that have no place in the  stack, and are not read |
 | `crates/odbpp/src/copper.rs:776` | ODB++: {n} copper record(s) are not read: {why}{shown} |
@@ -371,6 +374,11 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | KiCad 5 net class(es) (the board keeps their names and nets; only a conversion reads their widths, clearances, and via sizes) |
 | `crates/kicad-pcb/src/reader.rs` | KiCad 5 dimension(s) drawn from their saved lines and text; KiCad 6 and newer compute a dimension again and may draw or word it otherwise |
 | `crates/kicad-pcb/src/reader.rs` | dimension(s) are drawn as lines, arrows, and text that do not follow the board when it changes |
+| `crates/eagle-brd/src/dimensions.rs` | dimension(s) are drawn as lines, arrows, and text that do not follow the board when it changes |
+| `crates/eagle-brd/src/dimensions.rs` | dimension(s) have arrows, extension lines, letters, and a number of decimals that we chose; the number is computed from the saved points |
+| `crates/eagle-brd/src/dimensions.rs` | dimension(s) state no line width: their lines are as wide as the strokes of their text |
+| `crates/eagle-brd/src/dimensions.rs` | dimension(s) state no text ratio: the strokes are 8 percent of the text size, which we have not verified |
+| `crates/eagle-brd/src/dimensions.rs` | dimension(s) state no unit: the number is in millimeters |
 | `crates/kicad-pcb/src/reader.rs` | dimension(s) of footprints are now of the board: moving a footprint does not move them |
 | `crates/kicad-pcb/src/reader.rs` | dimension(s) on copper, mask, or other layers are now fixed shapes that do not follow the board when it changes |
 | `crates/kicad-pcb/src/reader.rs:842` | empty text(s) were not drawn |

@@ -348,6 +348,38 @@ Not read, each left out with its note:
 - A text with an empty value holds nothing to draw. The openly licensed boards save such texts
   as `VALUE` attributes, or `>VALUE` placeholders, of parts with an empty `value`.
 
+## Dimensions
+
+A `<dimension>` is a child of the board's `plain`. No board of ours has one, so this is what
+openly licensed boards that agree show:
+
+- The first point (`x1`/`y1`) and the second (`x2`/`y2`) are the two ends: they lie on corners,
+  holes, and edges of the board. The third (`x3`/`y3`) lies to one side, at the middle between the two ends as measured along them. We take
+  it as the place of the dimension line. This is what the points show; we have not seen the
+  program draw one.
+- Most have no `dtype`. The same bare element stands over level pairs of ends and beside upright
+  ones, so without a `dtype` the distance between the two ends is measured. We have seen only
+  level and upright ends, so one with slanted ends is left out with a note.
+- `textsize` is always there. `textratio` and `width` are there on some boards only, and mean what
+  they mean for a text and a wire. `unit="inch"` stands on boards whose distances are round in
+  inches.
+
+We compute the length from the two ends. The file states no arrowheads, extension lines, or
+decimals that we know of, so those are our own: arrowheads and extension lines of half the text
+size, and at most four decimals without zeros at the end.
+
+These stay unread, with a note that gives the points and the reason:
+
+- **`dtype`.** Only one board has the values `horizontal` and `vertical`, and there each of them
+  stands on level and on upright pairs alike. A `horizontal` one that measured the horizontal
+  distance would then say zero. We have seen no other value.
+- **`visible`.** The dimension is kept, and the setting is named in a note.
+- **A third point that is not beside the middle.**
+
+One Fusion board of ours would settle all of this: each type of dimension once, on ends that are
+neither level nor upright and lie on a circle for the types that need one, with one text moved by
+hand, a README.txt that gives each number the program shows, and an image of the drawing.
+
 ## Layer declarations and listing (step 8)
 
 We compared the saved `drawing/layers/layer` declarations in all ten pinned

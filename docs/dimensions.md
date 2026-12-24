@@ -12,7 +12,8 @@ Eagle dimension elements. We use only the evidence linked below.
 | KiCad radial | Center cross, leader, arrowhead, and saved text in ordinary display; the line to the text omitted with a Dropped note; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`radial_radius_extension_arrow_tip_and_saved_text`](../crates/kicad-pcb/tests/dimensions.rs) |
 | KiCad leader | Leader line, arrowhead, and saved text in ordinary display; the line to the text and the frame omitted with a Dropped note; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`leader_reference_line_arrow_tip_and_saved_text`](../crates/kicad-pcb/tests/dimensions.rs) |
 | KiCad center | Center cross in ordinary display, with no arrows or text; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`center_cross_has_no_arrows_or_text`](../crates/kicad-pcb/tests/dimensions.rs) |
-| Eagle dimension element (`dtype` values not established by our local evidence) | None; generic unsupported-element Dropped note | None; note retains the supplied layer number | None: no dimension-element regression yet |
+| Eagle dimension without a `dtype`, with level or upright ends | Two extension lines, the dimension line, two arrowheads, and the computed length; the arrows and extension lines are our own choice | The dimension's saved layer, when it is silkscreen or a documentation layer | [`ends_place_and_length_are_kept`](../crates/eagle-brd/tests/dimensions.rs) |
+| Other Eagle dimensions (any `dtype`, slanted ends, or a third point that is not beside the middle) | None; a Dropped note with the points, the type, and the reason | None; the note names the layer | None: our sources do not show what they measure |
 | Altium `/Dimensions6/Data` (record kinds not characterized) | None; populated stream receives a Dropped note | None; stream contents and layers are not decoded | None: no characterized CC0 dimension record regression |
 | Gerber: no dimension object as such | No semantic dimension rendering; exported artwork follows ordinary graphic handling | Artwork file's mapped layer, if supported | None: no semantic dimension object to test |
 | ODB++: no dimension object as such in our observed exports | No semantic dimension rendering; exported artwork follows ordinary feature handling | Feature file's mapped layer, if supported | None: no semantic dimension object to test |
@@ -22,12 +23,11 @@ and [STEP observations](kicad-dimensions-tables.md) establish the five KiCad kin
 and their omission. The linked test checks the aggregate dimension note, table
 text, and neighboring artwork; it is not an independent per-kind arrow test.
 
-The [Eagle reader](../crates/eagle-brd/src/lib.rs) has no dimension-element
-handler: it reports unhandled elements, including their supplied layer number.
-We have no local saved `dtype` examples or accepted public description of its
-value inventory. We leave that inventory unestablished rather than infer enum
-values or semantics from an installation DTD. Completing one row per Eagle
-`dtype` requires an allowed source with that inventory.
+The [Eagle reader](../crates/eagle-brd/src/dimensions.rs) keeps the dimensions
+whose three points our sources explain. [What they show](eagle/format-notes.md#dimensions)
+covers dimensions without a `dtype`. We leave the `dtype` values unread rather
+than infer their meaning from their names or from an installation DTD. One test
+board would show them: see the same section.
 
 The [Altium reader](../crates/altium-pcbdoc/src/lib.rs) lists the dimensions
 stream as unread. Our CC0 fixture README files do not characterize dimension

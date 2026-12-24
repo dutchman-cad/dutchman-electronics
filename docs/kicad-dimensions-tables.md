@@ -129,7 +129,8 @@ and the frame around that text: they follow the text's extent in KiCad's font.
 A dimension line with its text in it (text position mode 1) is drawn whole.
 
 A converted KiCad board gets real dimensions again, with the tokens of KiCad's
-published format, for dimensions on silkscreen and note layers. The neutral
+published format, for dimensions on silkscreen and note layers. So does an Eagle
+board, for the dimensions that [its reader keeps](dimensions.md). The neutral
 document keeps each one in the `board_neutral.dimensions` extension beside its
 lines and text; a record whose lines were changed is not used. Dimensions on
 copper and mask layers, and every dimension in other formats, are fixed lines
