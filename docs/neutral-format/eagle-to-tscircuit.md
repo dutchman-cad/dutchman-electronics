@@ -11,6 +11,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | C | `crates/eagle-brd/src/copper.rs` |
 | P | `crates/eagle-brd/src/pour.rs` |
 | R | `crates/eagle-brd/src/rules.rs` |
+| D | `crates/eagle-brd/src/dimensions.rs` |
 | M | `crates/eagle-brd/src/mask.rs` |
 | S | `crates/eagle-brd/src/silk.rs` |
 | LA | `crates/eagle-brd/src/layers.rs` |
@@ -87,7 +88,8 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | Shapes on 31, 32 | S | Paste drawing | - | Writer note |
 | Drawings and texts on 47 to 49 and above 52 | S, LA | Mechanical layer of the same name | `pcb_note_*` with the layer's name, top or bottom | A layer without a side: writer note |
 | Keepout and restrict layers (39 to 43), Milling, and other layers | S | - | - | Reader notes |
-| `dimension` | L | - | - | Reader note with the reference points; no line, arrow, or label is kept |
+| `dimension` without `dtype` on level or upright ends | D | Lines and text on its layer, and the record that KiCad's writer reads | `pcb_note_*` or `pcb_silkscreen_*`, as other drawings of the layer | Reader notes: no longer follows the board; arrows and decimals are ours |
+| Other `dimension` | D | - | - | Reader note with the reference points and the reason; no line, arrow, or label is kept |
 
 ## Layers, stack, and rules
 
