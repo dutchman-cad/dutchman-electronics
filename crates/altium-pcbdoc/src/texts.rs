@@ -84,6 +84,10 @@ const INVERTED_AT: usize = 110;
 const INVERT_MARGIN_AT: usize = 111;
 const INVERT_OFFSET_AT: usize = 133;
 const INVERT_BY_OFFSET_AT: usize = 231;
+/// The most inverted texts without a box that are named one by one in the notes, and the most
+/// characters of each that a note repeats: many texts can share one long string.
+const MAX_NAMED_INVERTED: usize = 20;
+const MAX_NAMED_CHARS: usize = 100;
 /// The widest inverted-text margin taken as real, in mm.
 const MAX_MARGIN: f64 = 100.0;
 /// `text-kinds`: byte 230 is 1 on a text frame, whose width and height are at bytes 124..128 and
@@ -120,6 +124,7 @@ pub(crate) fn read(
     let mut used_strings = BTreeSet::new();
     let mut other_layers: BTreeMap<String, usize> = BTreeMap::new();
     let mut inverted: Vec<String> = Vec::new();
+    let mut more_inverted = 0usize;
     let mut unreadable = 0usize;
     let mut unknown_fonts = 0usize;
     let mut unknown_kinds = 0usize;
@@ -220,9 +225,15 @@ pub(crate) fn read(
                     );
                     knockout_margin = border
                         .filter(|m| !by_offset && m.is_finite() && (0.0..=MAX_MARGIN).contains(m));
-                    if knockout_margin.is_none() {
+                    if knockout_margin.is_none() && inverted.len() >= MAX_NAMED_INVERTED {
+                        more_inverted = more_inverted.saturating_add(1);
+                    } else if knockout_margin.is_none() {
+                        let mut shown: String = content.chars().take(MAX_NAMED_CHARS).collect();
+                        if shown.len() < content.len() {
+                            shown.push('…');
+                        }
                         inverted.push(format!(
-                            "\"{content}\" at ({:.3}, {:.3}), {} {:.3}",
+                            "\"{shown}\" at ({:.3}, {:.3}), {} {:.3}",
                             at_point.x,
                             at_point.y,
                             if by_offset { "offset" } else { "margin" },
@@ -273,6 +284,15 @@ pub(crate) fn read(
             message: format!(
                 "the inverted text {what} is drawn as plain letters: the box of an inverted \
                  text with a border offset (or an unusable margin) is not drawn yet"
+            ),
+        });
+    }
+    if more_inverted > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "and {more_inverted} more inverted text(s) are drawn as plain letters; their \
+                 boxes are omitted"
             ),
         });
     }
@@ -555,6 +575,43 @@ mod tests {
             .unwrap()
             .texts
             .is_empty());
+    }
+
+    /// Many inverted texts that share one long stored string: the notes repeat neither all of
+    /// them nor all of it.
+    #[test]
+    fn notes_of_many_inverted_texts_stay_short() {
+        let mut body = [0u8; 232];
+        body[0] = 33;
+        body[COMPONENT_AT..COMPONENT_AT + 2].copy_from_slice(&NO_COMPONENT.to_le_bytes());
+        body[STROKE_FONT_AT] = 1;
+        body[21..25].copy_from_slice(&500_000i32.to_le_bytes());
+        body[INVERTED_AT] = 1;
+        body[INVERT_BY_OFFSET_AT] = 1;
+        let mut record = vec![TEXT_RECORD];
+        record.extend_from_slice(&232u32.to_le_bytes());
+        record.extend_from_slice(&body);
+        record.extend_from_slice(&0u32.to_le_bytes());
+        let wide = BTreeMap::from([(0usize, "W".repeat(5_000))]);
+        let mut layers = CopperLayers::new(&crate::board::Properties::parse(
+            b"|LAYER33NAME=Top Overlay",
+        ));
+        let mut notes = Vec::new();
+        let texts = read(
+            &record.repeat(MAX_NAMED_INVERTED + 3),
+            &wide,
+            &Components::default(),
+            &mut layers,
+            &mut notes,
+        )
+        .unwrap()
+        .texts;
+        assert_eq!(texts.len(), MAX_NAMED_INVERTED + 3);
+        let said: usize = notes.iter().map(|n| n.message.len()).sum();
+        assert!(said < 20_000, "{said}");
+        assert!(notes
+            .iter()
+            .any(|n| n.message.starts_with("and 3 more inverted text(s)")));
     }
 
     /// Two texts that refer to one stored string of four characters, with room for one copy.
