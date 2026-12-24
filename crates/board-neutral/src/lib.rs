@@ -274,15 +274,19 @@ fn graphic_of(
 /// Whether every number of the lines and arcs of a drawing is finite. Other curves answer `false`.
 fn finite(geometry: &n::GraphicGeometry) -> bool {
     let point = |p: n::Point| p.x.is_finite() && p.y.is_finite();
-    let curve = |u: &n::CurveUse| match u.curve {
-        n::Curve::Line { start, end } => point(start) && point(end),
-        n::Curve::Arc {
-            center,
-            radius,
-            start_angle,
-            sweep,
-        } => point(center) && [radius, start_angle, sweep].iter().all(|v| v.is_finite()),
-        _ => false,
+    let curve = |u: &n::CurveUse| {
+        let trimmed = u.interval.iter().flatten().all(|t| t.is_finite());
+        trimmed
+            && match u.curve {
+                n::Curve::Line { start, end } => point(start) && point(end),
+                n::Curve::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep,
+                } => point(center) && [radius, start_angle, sweep].iter().all(|v| v.is_finite()),
+                _ => false,
+            }
     };
     match geometry {
         n::GraphicGeometry::Path { path } => path.iter().all(curve),
@@ -1926,5 +1930,17 @@ mod graphic_tests {
             path: path(&square(), None),
         };
         assert!(graphic_of(3, line, Some(f64::NAN)).is_err());
+    }
+
+    #[test]
+    fn the_interval_of_a_curve_is_one_of_its_numbers() {
+        let trimmed = |end: f64| {
+            let mut path = path(&square(), None);
+            path.first_mut().unwrap().interval = Some([0.0, end]);
+            n::GraphicGeometry::Path { path }
+        };
+        let built = graphic_of(3, trimmed(0.5), Some(0.15)).unwrap();
+        assert_eq!(Some(built), through_json(&trimmed(0.5), Some(0.15)));
+        assert!(graphic_of(3, trimmed(f64::NAN), Some(0.15)).is_err());
     }
 }
