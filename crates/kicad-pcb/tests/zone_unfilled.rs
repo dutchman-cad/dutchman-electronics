@@ -158,7 +158,8 @@ fn a_zone_on_no_copper_layer_of_the_board_is_named() {
 #[test]
 fn a_saved_fill_we_cannot_read_is_not_called_empty() {
     let out = small(
-        "(zone (net \"A\") (layer \"F.Cu\") (fill yes) \
+        "(zone (net \"A\") (layer \"F.Cu\") (connect_pads (clearance 0.3)) (min_thickness 0.2) \
+         (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5) (island_removal_mode 0)) \
          (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))) \
          (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy oops 0))))",
     );

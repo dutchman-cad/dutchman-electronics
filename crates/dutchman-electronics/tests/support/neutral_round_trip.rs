@@ -664,6 +664,36 @@ impl Filled<'_> {
 #[allow(dead_code)]
 type Stroke = (Option<Side>, f64, Segment);
 
+/// The one circle that the arcs of a drawing go around. A new board has one circle for it.
+#[allow(dead_code)]
+fn one_circle(segments: &[Segment]) -> Option<Segment> {
+    let [Segment::Arc { center, radius, .. }, _, ..] = segments else {
+        return None;
+    };
+    let mut around = 0.0;
+    for segment in segments {
+        let Segment::Arc {
+            center: c,
+            radius: r,
+            ..
+        } = segment
+        else {
+            return None;
+        };
+        if !close(*c, *center) || !near(*r, *radius) {
+            return None;
+        }
+        around += turn_of(segment).1;
+    }
+    near(around.abs(), 360.0).then_some(Segment::Arc {
+        center: *center,
+        radius: *radius,
+        start_deg: 0.0,
+        end_deg: 360.0,
+        clockwise: false,
+    })
+}
+
 /// Removes the line, or the arcs that follow each other along the whole sweep of the arc.
 #[allow(dead_code)]
 fn take_stroke((side, width, segment): &Stroke, left: &mut Vec<Stroke>) -> bool {
@@ -685,6 +715,19 @@ fn take_stroke((side, width, segment): &Stroke, left: &mut Vec<Stroke>) -> bool 
         (if sweep < 0.0 { start + sweep } else { start }, sweep.abs())
     };
     let (start, whole) = run(segment);
+    // A whole circle is the same one wherever it starts.
+    if near(whole, 360.0)
+        && take(left, |(s, w, b)| {
+            matches!(b, Segment::Arc { center: c, radius: r, .. }
+                if s == side
+                    && near(*w, *width)
+                    && close(*c, center)
+                    && near(*r, radius)
+                    && near(run(b).1, 360.0))
+        })
+    {
+        return true;
+    }
     let mut done = 0.0;
     while !near((whole - done).to_radians() * radius, 0.0) {
         let from = on_circle(center, radius, start + done);
@@ -2633,6 +2676,7 @@ impl Trip {
             if on.kind != LayerKind::Silkscreen {
                 return Vec::new();
             }
+            let segments = one_circle(&segments).map_or(segments, |circle| vec![circle]);
             let stroke = |s| (on.side, width, s);
             segments.into_iter().map(stroke).collect()
         }
