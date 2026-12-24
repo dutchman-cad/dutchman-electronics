@@ -4,6 +4,7 @@ We make a mechanical view of your board. Choose your file format:
 
 - [IPC-2581](ipc2581.md): revision C millimeter exports: outline, cutouts, stack, copper, drills, placements, silkscreen, and mask.
 - [ODB++](odbpp.md): a folder, ZIP, tar, or gzip-compressed tar export: outline, stack, copper, drills, placements, silkscreen, mask, and retained paste openings.
+- [GenCAD](gencad.md): GenCAD 1.4 `.cad`, as KiCad 10 exports it: outline, cutouts, pads, holes, tracks, vias, parts, and nets.
 - [KiCad](kicad.md): `.kicad_pcb`, KiCad 4 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.

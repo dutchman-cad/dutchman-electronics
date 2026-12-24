@@ -1,6 +1,8 @@
 # GenCAD reader plan
 
-We plan a reader for GenCAD 1.4 (`.cad`, ASCII), which many layout tools can export, so it reaches boards from tools we cannot read directly. It will be a new crate, `crates/gencad`, that depends only on `board-model`. This lane writes the plan only; there is no reader code yet.
+We plan a reader for GenCAD 1.4 (`.cad`, ASCII), which many layout tools can export, so it reaches boards from tools we cannot read directly. The crate is `crates/gencad`, which depends only on `board-model`.
+
+**Status, December 24, 2026:** steps 0 to 5 are written. Every point marked **to confirm** below was then settled with exports of our own boards, or is listed as unsourced: [format-notes.md](format-notes.md) has the answers and their proof, and goes before this page where the two differ. Step 6 is open. [What we read](../support/gencad.md) is the summary for users.
 
 ## Sources and rules
 

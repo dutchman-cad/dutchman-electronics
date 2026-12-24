@@ -299,6 +299,7 @@ dependencies = [
  "dutchman-board-model",
  "eagle-brd",
  "easyeda",
+ "gencad",
  "geo",
  "gerber",
  "image",

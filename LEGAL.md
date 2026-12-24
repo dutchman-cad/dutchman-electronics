@@ -32,6 +32,10 @@ The planned Eagle XML reader (`.brd`) is derived only from openly licensed open-
 
 The planned ODB++ reader is derived only from ODB++ exports we make ourselves from our own CC0 test boards, with KiCad used as a program. The ODB++ specification is offered by Siemens under terms that limit its use, so we do not use it; [docs/odbpp/sources.md](docs/odbpp/sources.md) records what we checked. Never from KiCad's ODB++ exporter source or any other ODB++ reader's or writer's code.
 
+### GenCAD
+
+The GenCAD reader (`crates/gencad`) is derived only from GenCAD exports we make ourselves from our own CC0 test boards, with KiCad used as a program. We found no published specification with terms that allow its use ([docs/gencad/sources.md](docs/gencad/sources.md)), so we use none. Never from KiCad's GenCAD exporter source or any other GenCAD reader's or writer's code.
+
 ### Gerber and XNC
 
 The Gerber reader (`crates/gerber`) is derived only from three documents Ucamco publishes on ucamco.com, and from Gerber, job, and drill files we exported ourselves from our own CC0 test boards:

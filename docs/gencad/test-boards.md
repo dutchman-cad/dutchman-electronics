@@ -1,5 +1,7 @@
 # GenCAD test boards
 
+**Status, December 24, 2026:** the exports are made. We used the command line of KiCad 10.0.9 in place of its dialog; the files lie in one folder, and [its README.txt](../../crates/gencad/tests/boards/README.txt) has the command, the options, and the SHA-256 of each. `fixtures/gencad/export.sh` makes them again. What follows is the plan as it was.
+
 A later step needs paired files: a KiCad board with numbers its maker wrote down, and the GenCAD export of that same board. We export from our own CC0 boards so the files are ours to share under CC0. Nothing here changes a board or its README.txt.
 
 ## Boards to export

@@ -110,6 +110,13 @@ fn easyeda() -> Option<Box<dyn InputFormat>> {
     None
 }
 
+fn gencad() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "gencad")]
+    return Some(Box::new(::gencad::Gencad));
+    #[cfg(not(feature = "gencad"))]
+    None
+}
+
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
     [
         altium(),
@@ -120,6 +127,7 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         ipc2581(),
         odbpp(),
         easyeda(),
+        gencad(),
     ]
     .into_iter()
     .flatten()
@@ -216,7 +224,8 @@ mod tests {
         feature = "eagle",
         feature = "ipc2581",
         feature = "odbpp",
-        feature = "easyeda"
+        feature = "easyeda",
+        feature = "gencad"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -231,7 +240,8 @@ mod tests {
                 "eagle_brd",
                 "ipc2581",
                 "odbpp",
-                "easyeda_std"
+                "easyeda_std",
+                "gencad"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());

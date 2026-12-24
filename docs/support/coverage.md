@@ -23,26 +23,26 @@ The compact inventories on the linked pages are checked against this table.
 The detailed support descriptions qualify every read cell; none promises full
 format compliance or exact rendered output.
 
-| Neutral-model item | [Altium](altium.md) | [KiCad](kicad.md) | [Gerber](gerber.md) | [tscircuit](tscircuit.md) | [Eagle](eagle.md) | [IPC-2581](ipc2581.md) | [ODB++](odbpp.md) |
-|---|---|---|---|---|---|---|---|
-| Outline | read | read | read | read | read | read | read |
-| Cutouts | read | read | read | read | read | read | read |
-| Thickness | read | read | read | read | read | read | read |
-| Stack | read | read | read | read | read | read | read |
-| Track | read | read | read | read | read | read | read |
-| TrackArc | read | read | read | noted | read | read | read |
-| Via | read | read | read | read | read | read | read |
-| Pad | read | read | read | read | read | read | read |
-| PolygonPad | read | read | read | read | read | read | read |
-| Region | read | read | read | read | read | read | read |
-| Pours | read | read | read | read | noted | read | read |
-| Holes | read | read | read | read | read | read | read |
-| Slots | read | read | read | read | noted | read | read |
-| Mask | read | read | read | read | read | read | read |
-| Paste | noted | read | read | noted | noted | noted | read |
-| Silkscreen | read | read | read | read | read | read | read |
-| Courtyards | noted | noted | not in the format | noted | noted | noted | noted |
-| Components | read | read | read | read | read | read | read |
-| Nets | read | read | read | read | read | read | read |
-| Text | read | read | not in the format | read | read | noted | noted |
-| Dimensions | noted | noted | not in the format | noted | noted | noted | noted |
+| Neutral-model item | [Altium](altium.md) | [KiCad](kicad.md) | [Gerber](gerber.md) | [tscircuit](tscircuit.md) | [Eagle](eagle.md) | [IPC-2581](ipc2581.md) | [ODB++](odbpp.md) | [GenCAD](gencad.md) |
+|---|---|---|---|---|---|---|---|---|
+| Outline | read | read | read | read | read | read | read | read |
+| Cutouts | read | read | read | read | read | read | read | read |
+| Thickness | read | read | read | read | read | read | read | not in the format |
+| Stack | read | read | read | read | read | read | read | not in the format |
+| Track | read | read | read | read | read | read | read | read |
+| TrackArc | read | read | read | noted | read | read | read | read |
+| Via | read | read | read | read | read | read | read | read |
+| Pad | read | read | read | read | read | read | read | read |
+| PolygonPad | read | read | read | read | read | read | read | read |
+| Region | read | read | read | read | read | read | read | noted |
+| Pours | read | read | read | read | noted | read | read | noted |
+| Holes | read | read | read | read | read | read | read | read |
+| Slots | read | read | read | read | noted | read | read | noted |
+| Mask | read | read | read | read | read | read | read | noted |
+| Paste | noted | read | read | noted | noted | noted | read | noted |
+| Silkscreen | read | read | read | read | read | read | read | noted |
+| Courtyards | noted | noted | not in the format | noted | noted | noted | noted | noted |
+| Components | read | read | read | read | read | read | read | read |
+| Nets | read | read | read | read | read | read | read | read |
+| Text | read | read | not in the format | read | read | noted | noted | noted |
+| Dimensions | noted | noted | not in the format | noted | noted | noted | noted | noted |

@@ -264,6 +264,7 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "tscircuit_circuit_json",
             "eagle_brd",
             "ipc2581",
+            "gencad",
             "gerber_x2",
             "odbpp",
             "altium_prjpcb"

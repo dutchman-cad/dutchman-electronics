@@ -22,6 +22,7 @@ const READERS: &[(&str, &str)] = &[
     ("Eagle", "eagle"),
     ("IPC-2581", "ipc2581"),
     ("ODB++", "odbpp"),
+    ("GenCAD", "gencad"),
 ];
 
 fn table(document: &str) -> Result<Table> {

@@ -39,6 +39,7 @@ fn expected_format(path: &Path) -> Option<&'static str> {
         Some("circuit.json" | "tsx") => Some("tscircuit_circuit_json"),
         Some("brd") => Some("eagle_brd"),
         Some("xml") => Some("ipc2581"),
+        Some("cad") => Some("gencad"),
         Some(
             "gbrjob" | "gbr" | "gto" | "gtp" | "gts" | "gtl" | "gm1" | "gbo" | "gbp" | "gbs"
             | "gbl" | "g1" | "g2" | "gta" | "gba",
