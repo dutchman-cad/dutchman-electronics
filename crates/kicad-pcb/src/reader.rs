@@ -3260,9 +3260,13 @@ impl Reader {
                 );
             }
             if hidden(m) {
-                let link = self.hidden_model(m, &local_models, footprint_index);
-                if hidden_models.len() < 64 {
-                    hidden_models.extend(link);
+                match self.hidden_model(m, &local_models, footprint_index) {
+                    Some(link) if hidden_models.len() < 64 => hidden_models.push(link),
+                    Some(_) => self.tally.add(
+                        Severity::Dropped,
+                        "3D model reference(s) past the 64 read for each footprint",
+                    ),
+                    None => {}
                 }
             } else if models.len() < 64 {
                 if let Some(model) = self.model(m, &local_models, footprint_index) {

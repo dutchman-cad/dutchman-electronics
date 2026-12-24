@@ -224,6 +224,29 @@ fn a_rule_that_is_outranked_or_shares_nets_with_an_unread_one_is_left_out() {
     assert_eq!(noted(&doc, OUTRANKED).len(), 1);
 }
 
+/// A rule whose objects are not known may take any net of those ranked below it.
+#[test]
+fn a_rule_with_an_unread_scope_or_class_keeps_out_those_below() {
+    for unread_class in [false, true] {
+        let mut board = dense_board();
+        add(&mut board, "low", of_net("SCL"), 1, clearance(0.1));
+        add(&mut board, "width", of_net("SCL"), 1, width(0.2, 0.2, 0.2));
+        if unread_class {
+            add(&mut board, "high", of_class("NOWHERE"), 2, clearance(0.5));
+        } else {
+            add(&mut board, "high", of_net("VIN"), 2, clearance(0.5));
+            let high = board.design_rules.last_mut().unwrap();
+            high.scopes = vec!["InNet('VIN') And OnLayer('Top')".into(), "All".into()];
+            high.target = None;
+        }
+        add(&mut board, "above", of_net("VIN"), 3, clearance(0.3));
+        let doc = convert(&board);
+        // The other kind, and the rule that ranks above the unknown one, stay.
+        assert_eq!(carried(&doc), ["above", "width"], "{unread_class}");
+        assert_eq!(noted(&doc, OUTRANKED).len(), 1, "{unread_class}");
+    }
+}
+
 #[test]
 fn kicad_leaves_out_what_it_would_get_wrong() {
     // Looser than the board's rule, which a custom rule would replace.

@@ -14,6 +14,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
 | `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
+| `crates/board-neutral/src/models/links.rs` | A link to the 3D model file {name:?} is omitted: the board has a different  link that ends in the same name, and without its folder, which can name a  person or a computer, the two would be one. Add the right model here. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width of zero, so it is omitted from  the new file. Draw it there by hand if the board needs it. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width that is not a number, so it is  omitted from the new file. Draw it there by hand if the board needs it. |
 | `crates/board-neutral/src/widths.rs` | A track on the copper layer {name}{near} has a width of zero, so it is omitted  from the new file. If two points should be joined there, draw the track by hand. |
