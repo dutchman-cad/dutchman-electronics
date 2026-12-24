@@ -215,6 +215,8 @@ it, without reporting the change.
 Keepouts and rule areas are spatial regions with layer scope, affected object
 classes (tracks, vias, pads, pours, components), allowed/prohibited operations,
 and optional rule overrides. They hold no copper unless separately specified.
+A keepout of the board can name the component whose footprint it is part of in `owner`. It keeps
+its board coordinates, and a writer puts it in that footprint where the target can.
 
 ## Documentation and electrical intent
 

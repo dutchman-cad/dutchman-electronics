@@ -173,7 +173,10 @@ that the step does not happen.
 | `shape` rect, circle; `center`, `width`, `height`, `radius`, `layers` | KO | NK | Rule area, C | - |
 | `warning_only`, `allow_traces`, `allow_placements` | KO | NK | Rules of the area, C | - |
 | `shape` outline; `outline`, `stroke_width` | - | - | - | Omitted with a note: see Unsourced |
-| `excluded_pcb_component_ids` | KO | - | - | Noted as omitted |
+| `pcb_component_id` | KO | NK | Rule area inside the footprint of the part, C | An ID that names no part with a name is noted |
+| `excluded_pcb_component_ids`, `description` | KO | - | - | Noted as omitted |
+
+Tests: `crates/dutchman-electronics/tests/circuit_json_keepouts.rs`.
 
 ## Other elements
 

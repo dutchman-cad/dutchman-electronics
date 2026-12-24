@@ -184,6 +184,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs` | plated hole(s) whose layers leave out an outer layer: drawn on every copper layer |
 | `crates/tscircuit-json/src/lib.rs` | tapered trace segment(s): drawn at their start width |
 | `crates/tscircuit-json/src/lib.rs` | {count} copper pour(s) are fixed copper: Circuit JSON gives no fill settings |
+| `crates/tscircuit-json/src/lib.rs` | keepout(s) whose pcb_component_id names no part with a name: read without a part |
 | `crates/tscircuit-json/src/design.rs` | {count} courtyard outline(s) read, drawn with a 0.1 mm line |
 | `crates/tscircuit-json/src/design.rs` | oval solder paste opening(s): approximated by pill contours |
 | `crates/tscircuit-json/src/design.rs` | text(s) on copper or in notes with an unusable field: drawn with the default |

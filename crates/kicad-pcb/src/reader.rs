@@ -2621,8 +2621,9 @@ impl Reader {
         }
     }
 
-    /// A rule area: its outline, its layers, and its five settings, as the file says.
-    fn keepout(&mut self, zone: &Node, rules: &Node) {
+    /// A rule area: its outline, its layers, and its five settings, as the file says. `owner` is
+    /// the part whose footprint holds it.
+    fn keepout(&mut self, zone: &Node, rules: &Node, owner: Option<&str>) {
         let mut outlines = zone.children("polygon");
         let (first, more) = (outlines.next(), outlines.next());
         let contour = first
@@ -2698,6 +2699,7 @@ impl Reader {
             contour,
             holes: Vec::new(),
             layers: layers.into_iter().collect(),
+            owner: owner.map(str::to_string),
         };
         let unread = zone.args().iter().filter_map(Node::head).any(|head| {
             !matches!(
@@ -2747,7 +2749,7 @@ impl Reader {
                 self.tally
                     .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
             } else {
-                self.keepout(n, rules);
+                self.keepout(n, rules, owner);
             }
             return;
         }

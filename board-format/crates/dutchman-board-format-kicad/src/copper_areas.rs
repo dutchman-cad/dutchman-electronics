@@ -84,6 +84,10 @@ pub(super) fn write(
     writer.unordered_zones()?;
     for (id, keepout) in &board.keepouts {
         writer.check()?;
+        // A keepout of a part is in its footprint.
+        if part_of(board, keepout.owner.as_ref()).is_some() {
+            continue;
+        }
         let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
         let locked = keepout.locked == Some(true);
@@ -92,8 +96,10 @@ pub(super) fn write(
     Ok(writer.shapes)
 }
 
-/// The copper shapes of each part that owns some, as they stand in its footprint: in its frame,
-/// with the net of each. KiCad keeps the net that a shape of a footprint states.
+/// The copper shapes and keepouts of each part that owns some, as they stand in its footprint. A
+/// shape is in the frame of the part, with its net: KiCad keeps the net that a shape of a footprint
+/// states. A keepout keeps its board coordinates, as KiCad 10.0.9 saved one inside a footprint of
+/// our CC0 board `k10-footprint-zone`.
 pub(super) fn footprint_shapes(
     board: &Board,
     copper: &[(String, String)],
@@ -146,6 +152,19 @@ pub(super) fn footprint_shapes(
         writer.copper_region(&path, &local, false)?;
         spans.push((part, from..writer.output.len()));
         if region.locked == Some(true) {
+            writer.left_out(&format!("{path}/locked"));
+        }
+    }
+    for (id, keepout) in &board.keepouts {
+        let Some(part) = part_of(board, keepout.owner.as_ref()) else {
+            continue;
+        };
+        writer.check()?;
+        let path = format!("{path}/keepouts/{id}");
+        let from = writer.output.len();
+        writer.keepout(&path, keepout)?;
+        spans.push((part, from..writer.output.len()));
+        if keepout.locked == Some(true) {
             writer.left_out(&format!("{path}/locked"));
         }
     }

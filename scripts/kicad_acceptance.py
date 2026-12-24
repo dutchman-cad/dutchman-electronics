@@ -3481,7 +3481,10 @@ KEEPOUT_WORDS = (('tracks', 'track'), ('vias', 'via'), ('pads', 'pad'), ('copper
 def compare_keepouts(cell, board_id, board, saved, losses):
     """Each prohibiting keepout against the rule areas of the file, layer by layer."""
     areas = []
-    for zone in children(saved, 'zone'):
+    # A keepout of a part stands inside its footprint, in board coordinates too.
+    zones = [zone for holder in [saved, *children(saved, 'footprint')]
+             for zone in children(holder, 'zone')]
+    for zone in zones:
         for rules in children(zone, 'keepout'):
             kept = frozenset(name for word, name in KEEPOUT_WORDS
                              if value(rules, word) == 'not_allowed')

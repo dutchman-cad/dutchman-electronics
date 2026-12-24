@@ -1869,6 +1869,9 @@ impl V<'_> {
 
     fn keepout(&mut self, path: &str, b: &Board, id: &str, k: &Keepout) {
         self.id(path, id);
+        if let Some(o) = &k.owner {
+            self.object_ref(&j(path, "owner"), b, o);
+        }
         for l in &k.layers {
             self.layer_ref(&j(path, "layers"), b, l, None);
         }

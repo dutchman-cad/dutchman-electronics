@@ -9,12 +9,14 @@ use dutchman_board_core::{Note, Stage};
 use dutchman_board_model as n;
 use std::collections::BTreeSet;
 
-use crate::{dropped, region};
+use crate::{drawings::part as part_of, dropped, region};
 
 /// Adds keepout `i` of `board`, or says why it is left out.
 pub(crate) fn write(
     board: &b::Board,
     (i, keepout): (usize, &b::Keepout),
+    // The part whose footprint the area is in, or why it has none although the source names one.
+    part: Option<Result<usize, String>>,
     out: &mut n::Board,
     doc: &mut n::Document,
 ) {
@@ -73,6 +75,14 @@ pub(crate) fn write(
                 .with_path(format!("/boards/board/keepouts/{id}")),
         );
     }
+    let owner = match part {
+        Some(Ok(part)) => Some(part_of(part)),
+        Some(Err(reason)) => {
+            dropped(doc, &format!("/keepouts/{i}/owner"), reason);
+            None
+        }
+        None => None,
+    };
     out.keepouts.insert(
         id,
         n::Keepout {
@@ -85,6 +95,7 @@ pub(crate) fn write(
             affects,
             restriction: n::Restriction::Prohibit,
             rule_overrides: Default::default(),
+            owner,
         },
     );
 }

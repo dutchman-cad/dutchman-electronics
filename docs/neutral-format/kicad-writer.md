@@ -352,7 +352,7 @@ end of a line shares that corner.
 | Thermal relief | `thermal_gap` and `thermal_bridge_width` in `fill` | `k10-zone-thermal` |
 | Hatched fill | `mode hatch`, `hatch_thickness`, `hatch_gap`, and `hatch_orientation` in `fill` | `k10-feature-sweep` |
 | Saved fill | `filled_polygon` | `k10-one-zone` and `k10-zone-cutout` |
-| Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
+| Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints`. A keepout with an `owner` stands in the footprint of that part, still in board coordinates | `k10-footprint-zone` and `k10-feature-sweep` |
 
 Two things of a zone that came from KiCad decide what a refill there gives:
 

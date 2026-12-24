@@ -746,6 +746,11 @@ to mean; the definitions name routing and copper, not vias.
 | Any other shape, a turned rectangle, or an area with holes | Nothing, with a note. The definitions do not say whether an `outline` keepout is the area inside or its stroked line |
 | A layer that the file cannot name | The keepout on its other layers, with a note at `layers`; nothing, with a note, when no layer is left |
 | Rule overrides inside the area | A note at `rule_overrides` |
+| A keepout that belongs to a part (`owner`) | The same element, with `pcb_component_id` of the part. A note at `owner` when the part is not in the file |
+| A keepout that a footprint holds (`rule_areas`) | One keepout for each part that uses the footprint, moved, turned, and mirrored with the part, with its `pcb_component_id`. A rectangle must stand upright on the board after the turn |
+
+The note of a keepout that we leave out gives its name and the designator of its part, if it has
+them.
 
 We never write a keepout that keeps out more or less than the source, and never only some of its
 areas. The document holds no Altium keepout, because we do not read what one keeps out: see
@@ -766,7 +771,7 @@ The document holds these, and we write no element or field for them. Each has a 
 | Plugging of single vias, filling, and capping | `pcb_via.ts` has no field. `default_via_plugged` of `pcb_board.ts` is true only when every via of the board is plugged |
 | Netclasses, and clearance, hole, and via size rules | A class or rule value may be a default or a limit, and no vendored field says the same. `pcb_board.ts` takes its other limits from `manufacturing_drc_properties`, which is not vendored |
 | Tracks of changing width | The wire points of `pcb_trace.ts` have `start_width`, `end_width`, and `width_interpolation_mode`; we have not established how our width stations map to them |
-| Keepouts, drawings, and texts that a footprint holds | Not written yet. Our conversions put these on the board |
+| Drawings and texts that a footprint holds | Not written yet. Our conversions put these on the board |
 | Courtyard texts, areas with holes, splines, and ellipses | No element: see [Other drawings](#other-drawings) |
 | Height of a part | No field takes a height |
 | A 3D model that the board only links to, is not STEP, is bent or stretched, or is hidden | See [3D models](#3d-models) |

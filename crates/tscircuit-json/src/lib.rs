@@ -1202,10 +1202,18 @@ impl Reader {
                     }
                 }
                 "pcb_keepout" => match keepout::read(e, &copper_layer) {
-                    Some(read) => {
+                    Some(mut read) => {
                         for what in read.lost {
                             self.skip(what);
                         }
+                        let part = owner_of(e);
+                        if part.is_none()
+                            && given(e, "pcb_component_id").is_some_and(|id| id.as_str() != Some(""))
+                        {
+                            self.assume("keepout(s) whose pcb_component_id names no part with a name: read without a part");
+                        }
+                        self.copied.add(part.unwrap_or_default(), 1)?;
+                        read.keepout.owner = part.map(str::to_owned);
                         keepouts.push(read.keepout);
                     }
                     None => self.skip("pcb_keepout element(s) of a shape or layers we cannot read, omitted"),
