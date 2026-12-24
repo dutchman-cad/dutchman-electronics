@@ -47,6 +47,8 @@ struct Group<'a> {
     listed: usize,
     found: usize,
     parent: Option<usize>,
+    /// A group further up its chain of parents, or itself when it has none: a short way to the top.
+    above: usize,
     members: BTreeSet<MarkedItem>,
 }
 
@@ -60,6 +62,8 @@ pub(crate) struct Collector<'a> {
     locks: usize,
     /// Groups and members past the limits, listed twice, or in a cycle.
     left: usize,
+    /// Net-tie pad groups of a part, and pads of one, past the limits.
+    ties_left: usize,
 }
 
 fn id_of(node: &Node) -> Option<&str> {
@@ -83,6 +87,7 @@ impl<'a> Collector<'a> {
             group_of: BTreeMap::new(),
             locks: 0,
             left: 0,
+            ties_left: 0,
         };
         let mut ids: BTreeMap<&str, usize> = BTreeMap::new();
         for node in root.children("group") {
@@ -99,6 +104,7 @@ impl<'a> Collector<'a> {
                 listed: 0,
                 found: 0,
                 parent: None,
+                above: found.groups.len(),
                 members: BTreeSet::new(),
             });
         }
@@ -128,19 +134,38 @@ impl<'a> Collector<'a> {
 
     /// Puts the group `child` in the group `parent`, unless it has one or that makes a cycle.
     fn nest(&mut self, child: usize, parent: usize) {
-        let mut at = Some(parent);
-        // No chain of parents is longer than the list of groups.
-        for _ in 0..=self.groups.len() {
-            match at {
-                Some(found) if found == child => break,
-                Some(found) => at = self.groups.get(found).and_then(|g| g.parent),
-                None => break,
+        // A group without a parent is the top of its own chain, so it makes a cycle only when it
+        // is also the top of the new parent's.
+        let free = self.groups.get(child).is_some_and(|g| g.parent.is_none());
+        if !free || self.top(parent) == child {
+            self.left = self.left.saturating_add(1);
+            return;
+        }
+        if let Some(group) = self.groups.get_mut(child) {
+            group.parent = Some(parent);
+            group.above = parent;
+        }
+    }
+
+    /// The group at the top of the chain of parents of `at`. Each step shortens the way for the
+    /// next call, so that a file of deeply nested groups listed many times costs little.
+    fn top(&mut self, mut at: usize) -> usize {
+        for _ in 0..self.groups.len() {
+            let Some(next) = self.groups.get(at).map(|g| g.above) else {
+                break;
+            };
+            let Some(after) = self.groups.get(next).map(|g| g.above) else {
+                break;
+            };
+            if next == at {
+                break;
             }
+            if let Some(group) = self.groups.get_mut(at) {
+                group.above = after;
+            }
+            at = after;
         }
-        match self.groups.get_mut(child) {
-            Some(group) if at.is_none() && group.parent.is_none() => group.parent = Some(parent),
-            _ => self.left = self.left.saturating_add(1),
-        }
+        at
     }
 
     /// Takes what the reader made of one item of the board: the lists were `before` long, and
@@ -169,7 +194,11 @@ impl<'a> Collector<'a> {
         }
         if locked(node) {
             self.marks.locked.extend(items.iter().copied());
-            self.locks = self.locks.saturating_add(1);
+            // The reader does not count a copper zone's lock as lost, so it is not one of those
+            // that are kept either.
+            if !(zone && node.child("keepout").is_none()) {
+                self.locks = self.locks.saturating_add(1);
+            }
         }
         let group = id_of(node).and_then(|id| self.group_of.remove(id));
         if let Some(group) = group.and_then(|g| self.groups.get_mut(g)) {
@@ -193,23 +222,31 @@ impl<'a> Collector<'a> {
             node.child("attr")
                 .is_some_and(|a| a.args().iter().any(|k| k.text() == Some(word)))
         };
-        let ties: Vec<Vec<String>> = node
+        let mut ties: Vec<Vec<String>> = Vec::new();
+        let listed = node
             .child("net_tie_pad_groups")
             .map_or(&[][..], Node::args)
             .iter()
-            .filter_map(Node::text)
-            .take(MAX_TIES)
-            .map(|group| {
-                group
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|number| !number.is_empty())
-                    .take(MAX_TIE_PADS)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .filter(|group| !group.is_empty())
-            .collect();
+            .filter_map(Node::text);
+        for (nth, group) in listed.enumerate() {
+            if nth >= MAX_TIES {
+                self.ties_left = self.ties_left.saturating_add(1);
+                continue;
+            }
+            let mut numbers = group
+                .split(',')
+                .map(str::trim)
+                .filter(|number| !number.is_empty());
+            let pads: Vec<String> = numbers
+                .by_ref()
+                .take(MAX_TIE_PADS)
+                .map(str::to_string)
+                .collect();
+            self.ties_left = self.ties_left.saturating_add(numbers.count());
+            if !pads.is_empty() {
+                ties.push(pads);
+            }
+        }
         let marks = PartMarks {
             exclude_from_bom: said("exclude_from_bom"),
             exclude_from_position_files: said("exclude_from_pos_files"),
@@ -343,6 +380,12 @@ impl<'a> Collector<'a> {
                 Severity::Info,
                 "editor group(s) or member(s) listed twice, in a cycle, or past the limit \
                  omitted",
+            ),
+            (
+                self.ties_left,
+                Severity::Dropped,
+                "net-tie pad group(s) past the 256 of a footprint, or pad(s) of a group past its \
+                 1024, omitted",
             ),
             (
                 flags.saturating_sub(self.locks),

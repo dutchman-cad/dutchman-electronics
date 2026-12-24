@@ -155,3 +155,82 @@ fn a_footprint_opening_keeps_its_part_when_a_via_takes_an_earlier_one() {
         [(&0, &part(&read, "U1"))]
     );
 }
+
+fn kept(read: &ReadOutcome) -> Vec<&str> {
+    read.board
+        .marks
+        .kept_notes
+        .iter()
+        .map(|n| n.message.as_str())
+        .collect()
+}
+
+/// A board with the given items, on two copper layers.
+fn small(items: &str) -> String {
+    format!(
+        "(kicad_pcb (version 20260206) \
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) {items})"
+    )
+}
+
+#[test]
+fn a_locked_zone_does_not_stand_for_a_lost_pad_lock() {
+    let read = design(&small(
+        "(zone (net \"A\") (layer \"F.Cu\") (locked yes) (fill yes) \
+           (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))) \
+           (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 5 0) (xy 5 5)))) \
+         (footprint \"a:b\" (layer \"F.Cu\") (at 10 10) \
+           (property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") (hide yes)) \
+           (pad \"1\" smd rect (locked yes) (at 0 0) (size 1 1) (layers \"F.Cu\")))",
+    ));
+    assert!(
+        kept(&read)
+            .iter()
+            .any(|n| n.starts_with("1 locked flag(s) of pads")),
+        "{:?}",
+        kept(&read)
+    );
+}
+
+/// 10,000 groups, each in the one before it, and the deepest listing the first one 990,000 times:
+/// each listing would make a cycle. Walking the whole chain for each takes about 1e10 steps.
+#[test]
+fn deeply_nested_groups_listed_many_times_are_read_at_once() {
+    let mut items = String::new();
+    for i in 0..9_999 {
+        items.push_str(&format!(
+            "(group \"\" (uuid \"g{i}\") (members \"g{}\"))",
+            i + 1
+        ));
+    }
+    let many = "\"g0\" ".repeat(990_000);
+    items.push_str(&format!("(group \"\" (uuid \"g9999\") (members {many}))"));
+    let read = design(&small(&items));
+    assert!(
+        kept(&read)
+            .iter()
+            .any(|n| n.starts_with("990000 editor group(s) or member(s)")),
+        "{:?}",
+        kept(&read)
+    );
+}
+
+/// 258 pad groups, two past the 256 kept, the first with 1,027 pads, three past the 1,024.
+#[test]
+fn net_ties_past_the_limits_are_counted() {
+    let long = vec!["1"; 1_027].join(",");
+    let others = "\"1,2\" ".repeat(257);
+    let read = design(&small(&format!(
+        "(footprint \"a:b\" (layer \"F.Cu\") (at 10 10) \
+           (property \"Reference\" \"NT1\" (at 0 0 0) (layer \"F.SilkS\") (hide yes)) \
+           (net_tie_pad_groups \"{long}\" {others}) \
+           (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\")))"
+    )));
+    assert!(
+        kept(&read)
+            .iter()
+            .any(|n| n.starts_with("5 net-tie pad group(s)")),
+        "{:?}",
+        kept(&read)
+    );
+}
