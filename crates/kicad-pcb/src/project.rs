@@ -195,14 +195,22 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
         .get("meta")
         .and_then(|meta| meta.get("version"))
         .and_then(Value::as_i64);
-    let stated = list(settings, "classes", &mut rules.problems);
+    let stated = list(settings, "classes", &mut rules.problems).map_or(&[][..], Vec::as_slice);
     let mut unkept: u64 = 0;
+    // The names of the classes past the most we read.
+    let mut cut: BTreeSet<&str> = BTreeSet::new();
     let mut index: BTreeMap<&str, usize> = BTreeMap::new();
-    for (position, class) in stated.into_iter().flatten().enumerate() {
+    for (position, class) in stated.iter().enumerate() {
         if rules.classes.len() >= MAX_CLASSES {
             rules.problems.push(format!(
                 "The project has more than {MAX_CLASSES} net classes; the rest are left out"
             ));
+            cut.extend(
+                stated
+                    .iter()
+                    .skip(position)
+                    .filter_map(|class| class.get("name").and_then(Value::as_str)),
+            );
             break;
         }
         let Some((class, name)) = class.as_object().and_then(|class| {
@@ -310,14 +318,20 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     // `None` once the steps are used up.
     let mut work = Some(MAX_MATCH_WORK);
     let mut unevaluated: u64 = 0;
+    // The classes with a pattern we did not match against every net as written, and whether some
+    // assignment or pattern was not read at all, of whichever class.
+    let mut unsure: BTreeSet<&str> = BTreeSet::new();
+    let mut unread = assigned.is_none() && stated.is_some_and(|v| !v.is_null());
     for (i, entry) in patterns.into_iter().flatten().enumerate() {
         if i >= MAX_PATTERNS {
             rules.problems.push(format!(
                 "The project has more than {MAX_PATTERNS} net class patterns; the rest are left out"
             ));
+            unread = true;
             break;
         }
         if work.is_none() {
+            unread = true;
             break;
         }
         let text = |key: &str| entry.get(key).and_then(Value::as_str);
@@ -335,11 +349,13 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
             rules.problems.push(format!(
                 "A net class pattern longer than {MAX_PATTERN} bytes is left out"
             ));
+            unsure.insert(name);
             continue;
         }
         let matcher = Pattern::new(pattern);
         if matcher.unevaluated {
             unevaluated = unevaluated.saturating_add(1);
+            unsure.insert(name);
         }
         for net in nets {
             work = work.and_then(|left| left.checked_sub(matcher.cost(net)));
@@ -357,6 +373,9 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
                 }
             }
         }
+        if work.is_none() {
+            unsure.insert(name);
+        }
     }
     if work.is_none() {
         rules.problems.push(
@@ -373,7 +392,19 @@ fn net_settings(settings: &Map<String, Value>, nets: &BTreeSet<&str>, rules: &mu
     }
     for (name, members) in unknown {
         let count = members.len();
-        rules.problems.push(if count == 0 {
+        rules.problems.push(if cut.contains(name) {
+            format!(
+                "The settings of the net class {name:?} are past the {MAX_CLASSES} net classes we \
+                 read, so they are omitted, with the {count} net assignment(s) to it that we read: \
+                 those nets have the values of their other net classes, or of Default"
+            )
+        } else if count == 0 && (unread || unsure.contains(name)) {
+            format!(
+                "The project names the net class {name:?}, which it holds no settings for. We \
+                 matched no net to it, but did not read or evaluate everything that could put one \
+                 there, so its name and any such assignment are omitted"
+            )
+        } else if count == 0 {
             format!(
                 "The project names the net class {name:?}, which it holds no settings for. No net \
                  of this board is in it, so only the name is omitted"
