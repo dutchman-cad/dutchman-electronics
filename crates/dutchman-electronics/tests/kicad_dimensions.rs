@@ -102,3 +102,27 @@ fn a_changed_line_is_written_as_it_is() {
         &document, note
     ));
 }
+
+#[test]
+fn a_line_with_another_width_or_style_is_written_as_it_is() {
+    // Numbers: the board has 13 dimensions; one of them has one changed line, so 12 are left.
+    let (document, _) = write(&design(SOURCE));
+    let id = document.extensions[board_neutral::DIMENSIONS].value["dimensions"][0]["graphics"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let changes: [fn(&mut dutchman_board_model::Graphic); 3] = [
+        |g| g.stroke.as_mut().unwrap().width += 0.05,
+        |g| g.stroke.as_mut().unwrap().style = Some(dutchman_board_model::StrokeStyle::Dashed),
+        |g| g.locked = Some(true),
+    ];
+    for change in changes {
+        let mut changed = document.clone();
+        let board = changed.boards.values_mut().next().unwrap();
+        change(board.graphics.get_mut(&id).unwrap());
+        let written =
+            dutchman_board_format_kicad::encode(&changed, &Default::default(), false).unwrap();
+        let text = String::from_utf8(written.bytes).unwrap();
+        assert_eq!(text.matches("(dimension (type ").count(), 12);
+    }
+}
