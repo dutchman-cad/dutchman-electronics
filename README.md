@@ -12,6 +12,7 @@ We record large-board conversion time and peak memory in [the performance measur
 | Altium project (`.PrjPcb`) | Supported: reads the project's board and fills in the texts that refer to project parameters |
 | tscircuit (`.circuit.json`, `.tsx`) | Supported: Circuit JSON directly, or a `.tsx` board through the tscircuit CLI ([tscircuit boards](#tscircuit-boards)) |
 | KiCad (`.kicad_pcb`, KiCad 4 through 10) | Supported (reader in `crates/kicad-pcb`, scope: issue 75); more scope depends on the SolidCraft maintainers' answer on [tangency-labs/solidcraft#21320](https://github.com/tangency-labs/solidcraft/issues/21320) |
+| KiCad schematic (`.kicad_sch`, KiCad 6 through 10) | The `schematic` command lists its parts and nets, with every sheet below it ([what we read](docs/support/kicad-schematic.md)). No board comes from it |
 | Gerber X2 (`.gbrjob`, `.gbr`) | Supported from 0.2.0: reader in `crates/gerber` (issue 198). Reads a board's fab outputs from one folder or from a ZIP, tar, or gzip-compressed tar archive of them (issue 309): the Gerber X2 layers, the Gerber job file when there is one, and the Excellon (XNC) drill files; a square hole from the X2 drill file's square flash over the drill file's round tool. Gerber X3 component layers (`.FileFunction` `Component`, issue 316) place the parts: designator, footprint, value, side, place, and rotation from each `ComponentMain` flash, a part's height from `.CHgt` for its standard body, and its SMD pads (`.P` on its copper layer) so the package can recognize it; no 3D models. A plated through hole with flashed lands on both outer layers is one through-hole pad, and a via takes the ring its layers flash. A plain set, with no X2 attributes and no job file, is read too: each layer file's role comes from its name (KiCad's default names, Protel-style extensions such as `.gtl`, and the observed Altium X2 mask, legend, paste, profile, and drill names), with a note listing them. Drills of unknown plating take it from a KiCad `-PTH` / `-NPTH` file name, or else are read as unplated, with a warning; layer mappings override this. `convert` also keeps the solder paste (on pads where an opening is the pad's shape), the assembly and fabrication drawings, and the parts' data fields (manufacturer, part number, mount type, and the like). Sources and terms: [docs/gerber-sources.md](docs/gerber-sources.md). Altium copper without layer attributes uses its physical-order comment, including negative planes, with a note. A set where no copper file can be told is refused, with the file endings to rename to. Where the copper states no nets, copper that touches is one net (`Net-1` and on), and a flash under a solder mask opening is a pad. |
 | IPC-2581 | In progress: measured revision C millimeter exports: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
@@ -72,6 +73,8 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 | `crates/board-text` | Turns text in an embedded TrueType font into the filled outlines of its letters, for the overlays and for text on copper in the neutral document |
 | `crates/altium-pcbdoc` | Reads `.PcbDoc` into the board model. No Dutchman dependencies |
 | `crates/kicad-pcb` | Reads KiCad `.kicad_pcb` into the board model. No Dutchman dependencies |
+| `crates/kicad-sch` | Reads KiCad `.kicad_sch` schematics into parts and nets, with a small model of its own |
+| `crates/kicad-sexpr` | The bounded parser of the text that KiCad files are written in, shared by both KiCad readers |
 | `crates/gerber` | Reads a Gerber X2 set (layers, job file, Excellon drills, and X3 component layers for the parts) into the board model. No Dutchman dependencies and no file access: the command gathers the folder or archive |
 | `crates/dutchman-electronics` | The `dutchman-electronics` command; gathers the formats |
 | `board-format/` | The neutral PCB design format (specification: [docs/neutral-format](docs/neutral-format/README.md)): model, validator, canonical JSON with a generated schema, and the `dutchman-board` command. It depends on none of the crates above |
@@ -251,6 +254,18 @@ the new file. A very long list of messages is cut short and says how many more t
 A file appears only once it is complete. The exit code is 0 when the board was converted, 1 when
 it could not be, and 2 for a mistake in the command. `dutchman-electronics convert --help` prints
 all of this. What each target carries is in [the reader adapter](docs/neutral-format/adapters.md).
+
+## List the parts and nets of a schematic
+
+```sh
+dutchman-electronics schematic amplifier.kicad_sch
+dutchman-electronics schematic amplifier.kicad_sch --json
+```
+
+We read the KiCad schematic with the sheets below it and list each part with its value and
+footprint, each net with its pins (`/OUT: R3.1 U1.6 U1.7`), and a note for whatever was left out.
+Nets have the names KiCad's own netlist gives them. With `--json` the reply also holds every
+field. See [what we read](docs/support/kicad-schematic.md).
 
 ## Map artwork layers
 
