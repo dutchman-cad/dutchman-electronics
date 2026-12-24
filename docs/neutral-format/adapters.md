@@ -124,7 +124,10 @@ and other sources leave links out with a note.
 - A link through a variable, or a relative path, stays as the source has it.
 - An absolute path, or one through a folder named `home` or `Users`, can name a person or a
   computer, which `privacy-check` counts as a personal trace. Only its file name stays, after
-  `${KIPRJMOD}/`.
+  `${KIPRJMOD}/`. When that would give two different links one name (two folders with a file of
+  that name, or one such folder beside a link that the source has to that name in the project's
+  folder; names compared without case), each link that would lose its folder is omitted with a
+  note that names the file. No part gets the model of another.
 - A link that is longer than 1024 bytes, holds control characters, or names no file is left out.
 - One note names the files to copy along, and the variables of the designer's own. A link through
   KiCad's library variables (`${KICAD10_3DMODEL_DIR}`, older names, and `${KISYS3DMOD}`) needs

@@ -124,3 +124,71 @@ fn hostile_links_and_personal_folders_do_not_reach_the_new_board() {
     assert_eq!(said(&notes, "The folders of 2 of these links").len(), 1);
     assert!(!said(&notes, "holds control characters").is_empty());
 }
+
+/// The links of the new board after the first shown ones of the source's part, and its hidden one,
+/// are replaced, and the notes of omitted links.
+fn relinked(shown: [&str; 4], hidden: &str) -> (Vec<String>, Vec<String>) {
+    let mut read = source(BOARD);
+    let part = &mut read.board.components[0];
+    let models = part.models.iter_mut().chain(&mut part.hidden_models);
+    for (model, link) in models.zip(shown.into_iter().chain([hidden])) {
+        model.source = b::ModelSource::External {
+            file: link.into(),
+            checksum: None,
+        };
+    }
+    let (text, notes) = written(&read);
+    assert!(!text.contains("somebody"), "{text}");
+    assert!(notes.iter().all(|n| !n.message.contains("somebody")));
+    let kept = lines(&text)
+        .iter()
+        .filter_map(|line| line.split('"').nth(1))
+        .map(String::from)
+        .collect();
+    let omitted = said(&notes, "a different link that ends in the same name")
+        .iter()
+        .map(|n| n.message.clone())
+        .collect();
+    (kept, omitted)
+}
+
+#[test]
+fn two_different_links_never_become_one() {
+    // Two folders hold an R.step, and a third S.step stands where a moved s.step would go. The
+    // link that the source has in the project's folder stays, and so does the only one.step.
+    let (kept, omitted) = relinked(
+        [
+            "/home/somebody/first/R.step",
+            "/home/somebody/second/r.step",
+            "${KIPRJMOD}/S.step",
+            "/home/somebody/first/s.step",
+        ],
+        "/home/somebody/first/one.step",
+    );
+    assert_eq!(kept, ["${KIPRJMOD}/S.step", "${KIPRJMOD}/one.step"]);
+    assert_eq!(omitted.len(), 3, "{omitted:?}");
+    for name in ["\"R.step\"", "\"r.step\"", "\"s.step\""] {
+        assert_eq!(omitted.iter().filter(|m| m.contains(name)).count(), 1);
+    }
+    // One link at two places is still one, also with the other separator.
+    let (kept, omitted) = relinked(
+        [
+            "C:\\Users\\somebody\\R.step",
+            "C:/Users/somebody/R.step",
+            "shapes/R.step",
+            "${MY_SHAPES}/R.step",
+        ],
+        "C:/Users/somebody/R.step",
+    );
+    assert_eq!(
+        kept,
+        [
+            "${KIPRJMOD}/R.step",
+            "${KIPRJMOD}/R.step",
+            "shapes/R.step",
+            "${MY_SHAPES}/R.step",
+            "${KIPRJMOD}/R.step",
+        ]
+    );
+    assert!(omitted.is_empty(), "{omitted:?}");
+}
