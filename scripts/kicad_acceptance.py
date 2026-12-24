@@ -611,6 +611,20 @@ def file_tracks(board):
     return found
 
 
+def tracks_alone(tracks, strokes):
+    """The tracks of a board file without the lines of footprints that are `strokes`, drawings of
+    the document on copper. The zones column compares those."""
+    left = list(tracks)
+    for stroke in strokes:
+        same = next((t for t in left if t['part'] and stroke['ends']
+                     and t['part'] == stroke['part'] and t['layer'] == stroke['layer']
+                     and near(t['width'], stroke['width'])
+                     and all(near(a, b) for a, b in zip(t['middle'], stroke['middle']))), None)
+        if same is not None:
+            left = [t for t in left if t is not same]
+    return left
+
+
 def rings(node, layers):
     """The layers of a hole that have a ring. KiCad can leave out those that nothing joins."""
     if value(node, 'remove_unused_layers', 'no') != 'yes':
@@ -923,6 +937,10 @@ def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
             (x, y), edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
             r = math.dist((x, y), edge)
             x, y = place(x, y)
+            if r <= width / 2 + ROUNDING:
+                # The pen covers the middle, so KiCad plots a disc.
+                item['disc'] = Outline()
+                item['disc'].disc((x, y), r + width / 2)
             pieces = [((x + r, y), (x, y + r), (x - r, y)), ((x - r, y), (x, y - r), (x + r, y))]
         elif shape[0] in ('gr_line', 'gr_arc'):
             start, end = (place(*xy(children(shape, name)[0])) for name in ('start', 'end'))
@@ -1353,6 +1371,29 @@ def curve_pieces(used):
     return [tuple(at(t) for t in stops[i:i + 3]) for i in range(0, 2 * parts, 2)]
 
 
+def whole_circle(path):
+    """The path as one circle when it is arcs that go once around: KiCad has one drawing for it."""
+    curves = [used['curve'] for used in path]
+    if len(curves) < 2 or any(c['type'] != 'arc' for c in curves):
+        return path
+    first, around, end = curves[0], 0.0, None
+    for used, c in zip(path, curves):
+        a, b = used.get('interval') or (0.0, 1.0)
+        if used.get('reversed'):
+            a, b = b, a
+        sweep = c['sweep'] * (b - a)
+        start, stop = (turned(c['radius'], 0.0, c['start_angle'] + c['sweep'] * t) for t in (a, b))
+        if (math.dist((c['center']['x'], c['center']['y']),
+                      (first['center']['x'], first['center']['y'])) > ROUNDING
+                or abs(c['radius'] - first['radius']) > ROUNDING or sweep * around < 0
+                or end is not None and math.dist(start, end) > ROUNDING):
+            return path
+        around, end = around + sweep, stop
+    if abs(abs(around) - 360) > ROUNDING:
+        return path
+    return [{'curve': {'type': 'circle', 'center': first['center'], 'radius': first['radius']}}]
+
+
 def neutral_tracks(board_id, board):
     """What a board file should hold for each curve of each route. An arc of more than 180
     degrees is two arcs there. A route we cannot compare has no ends."""
@@ -1425,7 +1466,7 @@ def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask'), user=None):
                           'holed': bool(region.get('holes'))})
             if width is None or not region.get('holes'):
                 continue
-        pieces = [curve_pieces(used) for contour in contours for used in contour]
+        pieces = [curve_pieces(used) for contour in contours for used in whole_circle(contour)]
         if None in pieces or width is None:
             strokes.append({**item, 'ends': None})
             continue
@@ -1465,6 +1506,45 @@ def neutral_texts(board_id, board, user=None):
                                == 'true_type' else None),
                       'justify': words | ({'mirror'} if text.get('mirror') else set())})
     return found
+
+
+def compare_dimensions(document, board, board_file, user):
+    """The dimensions of the document that the file holds as KiCad dimensions, and what is
+    different about them: the board without the lines and texts that draw them, and a cell. A
+    dimension that the file does not hold as one leaves its lines and text to be compared."""
+    records = ((document.get('extensions') or {}).get('board_neutral.dimensions') or {}).get(
+        'value', {}).get('dimensions', [])
+    cell, left = Cell(), children(board_file, 'dimension')
+    lines, texts = set(), set()
+    for record in records:
+        ends = [tuple(record[name]) for name in ('from', 'to')]
+        layer = drawing_layer(board, record['layer'], user)
+        found = next((d for d in left if value(d, 'type') == record['kind']
+                      and value(d, 'layer') == layer
+                      and all(math.dist(a, xy(b)) <= TOLERANCE for a, b in zip(
+                          ends, children(children(d, 'pts')[0], 'xy')))), None)
+        if found is None:
+            continue
+        left = [d for d in left if d is not found]
+        cell.compared += 1
+        lines.update(record['graphics'])
+        label = f'dimension at {where(*ends[0])}'
+        if record['kind'] in ('aligned', 'orthogonal') and not near(
+                float(value(found, 'height')), record['height']):
+            cell.wrong.append(f'{label}: height {value(found, "height")}, expected '
+                              f'{record["height"]:g} mm')
+        if record.get('text'):
+            texts.add(record['text'])
+            wanted = board['texts'][record['text']]['text']
+            shown = [text[1] for text in children(found, 'gr_text')]
+            if shown != [wanted]:
+                cell.wrong.append(f'{label}: shows {shown}, expected {wanted!r}')
+    for extra in left:
+        at = xy(children(children(extra, 'pts')[0], 'xy')[0])
+        cell.wrong.append(f'dimension at {where(*at)} is extra')
+    rest = {**board, **{kind: {i: item for i, item in board.get(kind, {}).items() if i not in out}
+                        for kind, out in (('graphics', lines), ('texts', texts))}}
+    return rest, cell
 
 
 def user_layers(board_file, board):
@@ -5101,7 +5181,9 @@ def check_board(kicad, name, source, work):
         return compare_drills(neutral_holes(board_id, board), holes, losses)
 
     def tracks():
-        return compare_tracks(neutral_tracks(board_id, board), file_tracks(kept), losses)
+        strokes = neutral_drawings(board_id, board, ('.Cu',))[0]
+        return compare_tracks(neutral_tracks(board_id, board),
+                              tracks_alone(file_tracks(kept), strokes), losses)
 
     def vias():
         return compare_vias(neutral_vias(board_id, board), file_vias(kept), losses)
@@ -5130,6 +5212,11 @@ def check_board(kicad, name, source, work):
         filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,), wanted[1])
         drawings = compare_drawings(wanted, filed, losses)
         excused = drawn_openings(wanted[1], filed[1])
+        excused += [(stroke['layer'], stroke['disc']) for stroke in filed[0] if 'disc' in stroke
+                    and (not stroke['part'] or any(
+                        item['ends'] and item['layer'] == stroke['layer']
+                        and math.dist(item['middle'], stroke['middle']) <= TOLERANCE
+                        for item in wanted[0]))]
         texts = {}
         for text in neutral_texts(board_id, board):
             reach = (len(text['text']) + 2) * text['height'] * 1.5
@@ -5189,7 +5276,9 @@ def check_board(kicad, name, source, work):
         return compare_refill(written, kept, refill_finer, original)
 
     def texts():
-        wanted = neutral_texts(board_id, board, user_layers(kept, board))
+        user = user_layers(kept, board)
+        rest, _ = compare_dimensions(document, board, kept, user)
+        wanted = neutral_texts(board_id, rest, user)
         ink = kicad.ink(pcb) if original and wanted else None
         filed = file_texts(kept, own_items(board, 'texts'))
         faces = {item['face'] for item in filed if item['face']} if ink is not None else ()
@@ -5197,9 +5286,14 @@ def check_board(kicad, name, source, work):
         return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking)
 
     def drawings():
-        wanted = neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board))
+        user = user_layers(kept, board)
+        rest, dimensions = compare_dimensions(document, board, kept, user)
+        wanted = neutral_drawings(board_id, rest, DRAWING_LAYERS, user)
         filed = file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS, wanted[1])
-        return compare_drawings(wanted, filed, losses)
+        cell = compare_drawings(wanted, filed, losses)
+        cell.compared += dimensions.compared
+        cell.wrong += dimensions.wrong
+        return cell
 
     def connections():
         fills = zone_fills(written)
