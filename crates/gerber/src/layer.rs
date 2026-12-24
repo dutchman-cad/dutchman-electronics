@@ -1068,7 +1068,8 @@ impl Reader {
         else {
             return Ok(());
         };
-        if self.attributes_only {
+        // Nothing to repeat: a file of a few kilobytes could step billions of times over nothing.
+        if self.attributes_only || objects.is_empty() {
             return Ok(());
         }
         // The objects are already counted once; count the copies.

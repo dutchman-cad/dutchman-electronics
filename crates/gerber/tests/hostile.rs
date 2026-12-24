@@ -827,3 +827,13 @@ fn notes_of_unmatched_squares_and_unknown_colors_are_counted() {
     assert_eq!(with("is not one the Job Format names"), 20);
     assert_eq!(with("30 more color(s)"), 1);
 }
+
+#[test]
+fn repeating_nothing_very_often_costs_nothing() {
+    // 20,000 commands that each repeat an empty statement 2,000,000 times.
+    let text = format!(
+        "%TF.FileFunction,Copper,L1,Top*%\n{MM}%ADD10C,1*%\nD10*\nX0Y0D03*\n{}M02*\n",
+        "%SRX2000Y1000I1J1*%\n%SR*%\n".repeat(20_000)
+    );
+    layer("empty step and repeat", text.as_bytes());
+}

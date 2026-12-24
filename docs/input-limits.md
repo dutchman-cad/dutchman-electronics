@@ -107,6 +107,7 @@ whose edges pile up, run `scripts/art-budget-board.py`.
 | Attribute values of a Gerber component layer, given once for many parts | `component.rs:MAX_COPIED_VALUES` (`MAX_INPUT_BYTES`); `ReadError::Invalid` | 10,000 parts with 40 long attributes (`gerber/tests/hostile.rs`) |
 | Lands of Gerber holes, looked for on every copper layer the job file claims | Each layer looked at counts toward `MAX_PAD_CHECKS`, and the worked points toward `lands.rs:MAX_FACE_POINTS` (100,000,000); a warning says that the holes left stay bare | 10,100 pads through 1,000 layers (`gerber/tests/hostile.rs`) |
 | Notes about unmatched rectangles and unknown colors of a Gerber set, each compared with all notes before it | `assemble.rs:MAX_NAMED` (20) of each kind, then one count | 50 of each (`gerber/tests/hostile.rs`) |
+| Copies of a Gerber step and repeat that holds nothing | `layer.rs:close_sr` skips it: no copy can add an object | Repeat of nothing with the largest counts (`gerber/tests/hostile.rs`) |
 
 We preserve all preexisting Altium note strings. A new warning reports the new
 substitution-limit case. The separate first-pass branch owns Gerber job JSON
