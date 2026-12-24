@@ -13,6 +13,9 @@ odbpp = { path = "../crates/odbpp" }
 librepcb = { path = "../crates/librepcb" }
 gencad = { path = "../crates/gencad" }
 libfuzzer-sys = "0.4"
+# Builds the container around the streams of `altium_records`. The same version as the Altium reader
+# uses, which holds it already. MIT licensed.
+cfb = "0.10"
 board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
@@ -38,6 +41,20 @@ debug = 1
 [[bin]]
 name = "altium_pcbdoc"
 path = "fuzz_targets/altium_pcbdoc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "altium_records"
+path = "fuzz_targets/altium_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "design_archive"
+path = "fuzz_targets/design_archive.rs"
 test = false
 doc = false
 bench = false
