@@ -584,6 +584,8 @@ pad lies on one layer (`pcb_smtpad.ts`, `layer`), inner ones included, and has t
 and net of the plated hole, and on an outer layer the mask settings of that face. The other shapes
 must be circles, ovals, rectangles, or rounded rectangles with one corner radius. A
 reader that does not put the two together sees more than one pad with that number.
+Our design read makes one pad of the hole and its surface pads again, so such a pad survives the
+way from KiCad to Circuit JSON and back.
 
 **What the note says.** At each layer whose copper differs, the note says why, and names the shape
 and size that the source has there and those that the file has.

@@ -29,6 +29,7 @@ mod courtyard;
 mod design;
 mod keepout;
 mod layer_list;
+mod layered;
 mod loss;
 mod mapping;
 mod nets;
@@ -832,6 +833,8 @@ impl Reader {
         };
         // The SMT pads by their element's ID, for the solder paste of a design read.
         let mut smt_pads: Vec<(Option<&str>, usize)> = Vec::new();
+        // The pads that a design read may join into one (see [`layered`]).
+        let mut stacked: Vec<layered::Drawn> = Vec::new();
         let mut keepouts = Vec::new();
         let mut pours = 0usize;
         let copper_nets = nets::CopperNets::new(elements);
@@ -953,6 +956,11 @@ impl Reader {
                         {
                             self.assume("plated hole(s) whose layers leave out an outer layer: drawn on every copper layer");
                         }
+                        stacked.push(layered::Drawn {
+                            element: e,
+                            index: copper.len(),
+                            surface: false,
+                        });
                         copper.push(pad);
                     }
                     None => self.bad(kind),
@@ -978,6 +986,11 @@ impl Reader {
                 "pcb_smtpad" => match smt_pad(e, copper_layer(layer_name(e))) {
                     Some((pad, opening)) => {
                         smt_pads.push((text(e, "pcb_smtpad_id"), copper.len()));
+                        stacked.push(layered::Drawn {
+                            element: e,
+                            index: copper.len(),
+                            surface: true,
+                        });
                         copper.push(pad);
                         let side = match layer_name(e) {
                             Some("top") => Some(Side::Top),
@@ -1304,6 +1317,14 @@ impl Reader {
         }
         let mut pad_paste = BTreeMap::new();
         if self.design {
+            let count = usize::try_from(copper_count).unwrap_or(0);
+            layered::merge(
+                &mut self,
+                elements,
+                (&stacked, count),
+                &mut copper,
+                &mut smt_pads,
+            );
             design::add(
                 &mut self,
                 elements,
