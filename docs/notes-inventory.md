@@ -12,7 +12,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them |
 | `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of  the board now, so moving the part does not move them. |
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
-| `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: they open  nothing in the solder mask. One is at ({x}, {y}) mm. |
+| `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
 | `crates/kicad-pcb/src/reader.rs` | drawing item(s) of zero width on the {side} solder mask omitted |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width of zero, so it is omitted from  the new file. Draw it there by hand if the board needs it. |
 | `crates/board-neutral/src/widths.rs` | A drawing on the layer {name}{near} has a width that is not a number, so it is  omitted from the new file. Draw it there by hand if the board needs it. |

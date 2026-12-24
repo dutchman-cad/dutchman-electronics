@@ -219,7 +219,8 @@ fn edge_clearance(record: &Properties) -> Option<RuleConstraint> {
             let Some((pair, value)) = entry.rsplit_once(':') else {
                 return false;
             };
-            !pair.ends_with("Edge")
+            // Every file we have names the edge second; an entry the other way round counts too.
+            !pair.contains("Edge")
                 || value
                     .parse::<u32>()
                     .is_ok_and(|value| f64::from(value) * MM_PER_UNIT >= min - SAME_LENGTH)
@@ -322,6 +323,11 @@ mod tests {
             (EDGE, "GAP=10mil", "GAP=8mil"),
             (EDGE, "OutlineEdge:300000", "OutlineEdge:0"),
             (EDGE, "OutlineEdge:300000", "CutoutEdge:99999"),
+            (
+                EDGE,
+                "ClearanceObj_Poly-ClearanceObj_OutlineEdge:300000",
+                "ClearanceObj_OutlineEdge-ClearanceObj_Poly:0",
+            ),
             (
                 EDGE,
                 "OutlineEdge:300000",
