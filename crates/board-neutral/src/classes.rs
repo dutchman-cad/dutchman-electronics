@@ -1,7 +1,7 @@
 //! The designer's net and component classes and differential pairs. A net class has its name and
 //! its nets. It gets a clearance and a track width only from a design rule for it that became a
 //! neutral rule; we never guess a value.
-use crate::{Limits, MAX_NAMED_RULES};
+use crate::{dropped, Limits, MAX_NAMED_RULES};
 use board_model as b;
 use dutchman_board_core::{BudgetExceeded, Note, Severity, Stage};
 use dutchman_board_model as n;
@@ -92,6 +92,15 @@ pub(crate) fn part_classes(
             })
             .collect();
         if class.name.is_empty() {
+            dropped(
+                doc,
+                &format!("/part_classes/{i}"),
+                format!(
+                    "A component class without a name is omitted, so its {} part(s) are in no \
+                     such class in the new file. Give the class a name there if you need it.",
+                    members.len()
+                ),
+            );
             continue;
         }
         let kind = (

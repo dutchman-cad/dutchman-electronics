@@ -24,6 +24,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/parts.rs` | ODB++: {n} pin links to a side without a components file are omitted |
 | `crates/kicad-pcb/src/reader.rs` | net number(s) that the board does not list: the nets of that copper were omitted |
 | `crates/kicad-pcb/src/reader.rs` | footprint shape(s) on copper or the solder mask are shapes of the board now: their tie to the part is omitted, so moving the part does not move them |
+| `crates/board-neutral/src/classes.rs` | A component class without a name is omitted, so its {} part(s) are in no such class in the new file. Give the class a name there if you need it. |
 | `crates/board-neutral/src/lib.rs` | This copper text was part of a footprint. Its letters are copper of  the board now, so moving the part does not move them. |
 | `crates/altium-pcbdoc/src/copper.rs` | {} keepout {what} left out: not a closed area that we can give exactly |
 | `crates/altium-pcbdoc/src/copper.rs` | {count} {what} on {layer} have a width of zero and are omitted: a line  of no width states no opening of the solder mask. One is at ({x}, {y}) mm. |
