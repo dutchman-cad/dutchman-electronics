@@ -90,7 +90,7 @@ pub fn read(root: &Node, version: Version, tally: &mut Tally) -> Result<Rules, R
     if !matches!(ring("outer"), None | Some("full")) {
         tally.assumed(
             1,
-            "rule for pads on outer layers that no file explains: each pad keeps its own shape",
+            "rule(s) for pads on outer layers that no file explains: each pad keeps its own shape",
         );
     }
     let ratio = |new: &str, old: &str| {

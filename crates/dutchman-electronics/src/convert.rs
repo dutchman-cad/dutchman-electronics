@@ -68,7 +68,7 @@ options:
   --strict         write nothing if anything would be lost
   --force          replace FILE, its KiCad project and custom rules files, its 3D model
                    files, and with --notes FILE.notes.json, if they already exist
-  --board NAME     which board of an Altium project or tscircuit panel to convert
+  --board NAME     which board of an Altium or LibrePCB project or tscircuit panel to convert
   --project FILE   the project whose parameters the board's texts use; for a KiCad board,
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
@@ -769,7 +769,7 @@ struct ReadFiles<'a> {
     models: Option<(&'a Path, &'a [u8])>,
     /// The folder whose Gerber and drill files are one set.
     gerber: Option<PathBuf>,
-    /// The folder of an ODB++ job: everything in its subfolders is the job's.
+    /// The folder of an ODB++ job or a LibrePCB project: everything in its subfolders is its own.
     job: Option<PathBuf>,
     /// A tscircuit project whose imports could not be listed: no source file there is replaced.
     code: Option<PathBuf>,
@@ -790,6 +790,10 @@ impl<'a> ReadFiles<'a> {
         }
         #[cfg(feature = "odbpp")]
         if let Ok(Some(root)) = crate::odb_job::locate_dir(&input.path) {
+            read.job = root.canonicalize().ok();
+        }
+        #[cfg(feature = "librepcb")]
+        if let Some(root) = crate::librepcb_project::root_of(&input.path) {
             read.job = root.canonicalize().ok();
         }
         // A KiCad board's project and rules, whatever the board's name, and the Altium projects
