@@ -486,7 +486,8 @@ LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}
     let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
     t.0.insert(
         "steps/pcb/layers/f.paste/features".into(),
-        b"UNITS=MM\n#\nF 2\n$0 r500.0\nP 1 1 0 P 0 8 0.0\nL 0 0 1 1 0 P 0\n".to_vec(),
+        b"UNITS=MM\n#\nF 2\n$0 r500.0\nP 1 1 0 P 0 8 0.0\nL 0 0 1 1 0 P 0\nL 0 0 1 1 0 N 0\n"
+            .to_vec(),
     );
     t.0.insert(
         "steps/pcb/layers/f.mask/features".into(),
@@ -505,11 +506,11 @@ LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}
             .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are omitted")),
         "{notes:?}"
     );
-    // Paste is read: only the line, which is not an opening, is left out.
+    // Paste is read, its pad and line both: only the negative line is left out.
     assert!(
-        notes
-            .iter()
-            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are omitted")),
+        notes.iter().any(|n| n.starts_with(
+            "Dropped: ODB++: 1 solder paste record(s) are omitted: negative polarity"
+        )),
         "{notes:?}"
     );
     assert!(!notes.iter().any(|n| n.contains("solder paste feature(s)")));
