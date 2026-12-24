@@ -4,6 +4,7 @@ use crate::{
     geometry::{distance, Motion, JOIN},
     header::Header,
     layers::Layers,
+    nets::Nets,
     pads::{Copper, Pads, Stack},
     text::{Line, Tally},
     tracks::MAX_COPPER,
@@ -190,10 +191,12 @@ impl Records {
     }
 
     /// Puts the parts and their pads on the board.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish(
         self,
         header: &Header,
         pads: &Pads,
+        nets: &mut Nets,
         layers: &mut Layers,
         board: &mut Board,
         names: &mut Budget,
@@ -202,6 +205,7 @@ impl Records {
         let mut writer = Writer {
             kicad: header.kicad,
             pads,
+            nets,
             layers,
             board,
             names,
@@ -259,6 +263,7 @@ impl Records {
 struct Writer<'a> {
     kicad: bool,
     pads: &'a Pads,
+    nets: &'a mut Nets,
     layers: &'a mut Layers,
     board: &'a mut Board,
     names: &'a mut Budget,
@@ -388,6 +393,8 @@ impl Writer<'_> {
         } else {
             pin.name.as_str()
         };
+        let net = self.nets.of(&part.name, &pin.name);
+        let net = net.as_deref();
         let place = frame.after(pin.at, pin.turn_deg);
         let bottom = self.layers.bottom();
         if drill <= 0.0 {
@@ -399,7 +406,7 @@ impl Writer<'_> {
                 );
             }
             for layer in found {
-                self.push(part, number, copper, place, layer, Vec::new(), None)?;
+                self.push(part, number, net, copper, place, layer, Vec::new(), None)?;
             }
             return Ok(());
         }
@@ -431,7 +438,7 @@ impl Writer<'_> {
             );
             (found.first().copied().unwrap_or(0), Vec::new())
         };
-        self.push(part, number, copper, place, layer, inner, hole)
+        self.push(part, number, net, copper, place, layer, inner, hole)
     }
 
     /// Adds one pad. `hole` is its diameter, and whether it is plated.
@@ -440,6 +447,7 @@ impl Writer<'_> {
         &mut self,
         part: &Component,
         number: &str,
+        net: Option<&str>,
         copper: &Copper,
         place: Motion,
         layer: usize,
@@ -450,6 +458,7 @@ impl Writer<'_> {
             return Err(bad(format!("more than {MAX_COPPER} pieces of copper")));
         }
         let number = Some(self.names.copy(number)?);
+        let net = net.map(|net| self.names.copy(net)).transpose()?;
         let owner = match part.name.as_str() {
             "" => None,
             name => Some(self.names.copy(name)?),
@@ -467,7 +476,7 @@ impl Writer<'_> {
                 if hole.is_none() || distance(*center, Point::default()) <= JOIN {
                     self.board.copper.push(CopperItem::Pad {
                         number,
-                        net: None,
+                        net,
                         inner,
                         layer,
                         at: place.point(*center),
@@ -504,7 +513,7 @@ impl Writer<'_> {
         };
         self.board.copper.push(CopperItem::PolygonPad {
             number,
-            net: None,
+            net,
             inner,
             layer,
             at,

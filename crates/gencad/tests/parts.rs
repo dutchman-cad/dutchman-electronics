@@ -59,6 +59,7 @@ fn same_pads(name: &str, ours: &Board, theirs: &Board) {
             };
             pad.owner == other.owner
                 && pad.number == other.number
+                && pad.net == other.net
                 && pad.faces == other.faces
                 && hole
                 && (skip || same_box(&pad, other))

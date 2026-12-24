@@ -6,6 +6,7 @@
 mod geometry;
 mod header;
 mod layers;
+mod nets;
 mod outline;
 mod pads;
 mod parts;
@@ -118,6 +119,7 @@ struct File {
     header: Header,
     outline: outline::Drawing,
     pads: pads::Records,
+    nets: nets::Nets,
     parts: parts::Records,
     tracks: tracks::Records,
 }
@@ -132,6 +134,7 @@ impl File {
             "SHAPES" => self.parts.shape(&self.header, line, tally),
             "COMPONENTS" => self.parts.component(&self.header, line, tally),
             "DEVICES" => self.parts.device(line, tally),
+            "SIGNALS" => self.nets.record(line, tally),
             "TRACKS" => self.tracks.track(&self.header, line, tally),
             "ROUTES" => self.tracks.route(&self.header, line, tally),
             other => {
@@ -176,6 +179,8 @@ fn read(bytes: &[u8]) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
         .chain(file.tracks.layers());
     let mut layers = Layers::new(&file.header, names, &mut out.board, &mut tally);
     let mut names = Budget::new(MAX_COPIED_BYTES, "names are copied too many times");
+    // Copper before the first `ROUTE` has no net that we know.
+    let unnamed = file.tracks.unnamed;
     file.tracks.finish(
         &file.header,
         &pads,
@@ -187,11 +192,22 @@ fn read(bytes: &[u8]) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
     file.parts.finish(
         &file.header,
         &pads,
+        &mut file.nets,
         &mut layers,
         &mut out.board,
         &mut names,
         &mut tally,
     )?;
+    let nets_known = file.nets.finish(&out.board, &mut tally);
+    // KiCad 10.0.9 names each pin and route that is on a net, and says of the routes that are on
+    // none (`k10-copper-nets`). Of another program we do not know that.
+    out.board.nets_stated = file.header.kicad && nets_known && !unnamed;
+    tally.add(
+        Severity::Info,
+        "GenCAD file(s): copper pours, silkscreen, solder mask, paste, and the thickness are not \
+         in the file, so they are omitted",
+        1,
+    );
     let listed = layers::listing(&mut out.board);
     out.notes.extend(tally.into_notes());
     Ok((out, listed))
