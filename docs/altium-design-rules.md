@@ -137,6 +137,8 @@ gives:
   applies in Altium.
 - No rule of its kind that ranks higher, for one of the same nets or a class that holds one, is left
   behind, for example because its values are not read.
+- No rule of its kind that ranks higher has a scope that we do not read, or a class that the board
+  does not tell (none or two of that name): it may take any net.
 - It is the highest ranked rule of its kind for that net or class.
 - Two net classes of one name name neither.
 
