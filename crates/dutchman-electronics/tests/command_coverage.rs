@@ -151,8 +151,8 @@ fn info_json_lists_every_format() -> Result<()> {
     assert_eq!(ids, built_ids());
     for format in v["formats"].as_array().ok_or("no formats")? {
         let extensions = format["extensions"].as_array().ok_or("no extensions")?;
-        // An ODB++ job is a folder or ZIP, so it names no file extension.
-        if format["id"] == "odbpp" {
+        // An ODB++ job and a LibrePCB project are a folder or ZIP, so they name no file extension.
+        if format["id"] == "odbpp" || format["id"] == "librepcb" {
             assert!(extensions.is_empty(), "{format}");
             assert_eq!(format["extension"], "", "{format}");
         } else {
