@@ -1,5 +1,6 @@
 //! A locked Eagle part arrives in a KiCad board as a locked footprint. The board is our CC0
-//! `f04-tht`, whose parts are R1 and J1, with a lock put on J1.
+//! `f04-tht`, whose parts are R1 and J1, with a lock put on J1. Its one hole of no part stands in
+//! a footprint of its own.
 #![allow(clippy::unwrap_used)]
 use board_model::InputFormat;
 use dutchman_board_core::Budget;
@@ -39,7 +40,8 @@ fn a_locked_eagle_part_is_a_locked_kicad_footprint() {
         let text = String::from_utf8(written.bytes).unwrap();
         assert_eq!(
             footprints(&text),
-            [("J1".to_string(), j1), ("R1".to_string(), false)]
+            [("J1", j1), ("R1", false), ("loose-pad-4", false)]
+                .map(|(name, locked)| (name.to_string(), locked))
         );
         // Nothing is lost, so no note says so.
         assert!(!doc.notes.iter().any(|n| n.message.contains("locked")));
