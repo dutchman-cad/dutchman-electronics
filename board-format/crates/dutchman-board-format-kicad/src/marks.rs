@@ -82,10 +82,15 @@ fn taken_numbers(board: &Board) -> u64 {
     let kept = board.zones.values().filter_map(|zone| {
         let id = zone.attributes.get(super::copper_areas::UUID)?;
         let number = id.strip_prefix(ISSUED)?;
-        u64::from_str_radix(number, 16).ok()
+        let number = u64::from_str_radix(number, 16).ok()?;
+        // We never issue as many, so a higher one is not in the way, and the ID keeps its length.
+        (number < MOST_ISSUED).then_some(number)
     });
     kept.map(|number| number | 0xff).max().unwrap_or(0)
 }
+
+/// Far more IDs than a board of the size we read can need.
+const MOST_ISSUED: u64 = 1 << 40;
 
 /// The start of every ID that we issue.
 const ISSUED: &str = "00000000-0000-4000-8000-";
