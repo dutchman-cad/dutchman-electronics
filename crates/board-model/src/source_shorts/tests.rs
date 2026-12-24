@@ -342,6 +342,39 @@ fn only_the_first_pairs_are_named() {
     );
 }
 
+/// A mechanical layer has no side and no position, as the layer that stands for all copper has.
+#[test]
+fn a_drawing_on_a_mechanical_layer_joins_no_nets() {
+    let mut board = board(vec![
+        track(0, "A", (0.0, 0.0), (0.0, 2.0)),
+        track(0, "B", (1.0, 0.0), (1.0, 2.0)),
+        track(2, "C", (2.0, 0.0), (2.0, 2.0)),
+    ]);
+    for (name, kind) in [
+        ("Mechanical 1", LayerKind::Other),
+        ("Multi-Layer", LayerKind::Copper),
+    ] {
+        board.layers.push(Layer {
+            kind,
+            side: None,
+            position: None,
+            ..layer(name, None, 0.0)
+        });
+    }
+    let line = |on: usize| Graphic::Line {
+        layer: on,
+        from: at(-1.0, 1.0),
+        to: at(3.0, 1.0),
+        width: 0.2,
+        owner: None,
+    };
+    board.graphics = vec![line(3)];
+    assert_eq!(said(&board), Vec::<String>::new());
+    // The same line on all copper joins the nets of both faces.
+    board.graphics = vec![line(4)];
+    assert_eq!(said(&board).len(), 3);
+}
+
 #[test]
 fn a_used_up_budget_is_said() {
     let crossing = board(vec![

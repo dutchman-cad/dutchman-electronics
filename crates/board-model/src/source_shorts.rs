@@ -338,20 +338,20 @@ impl<'a> Copper<'a> {
         }
     }
 
-    /// The layers that copper named on `layer` is on.
+    /// The layers that copper named on `layer` is on: none for a layer that is no copper. A
+    /// mechanical layer has no side and no position either, so its kind comes first.
     fn targets(&self, layer: usize) -> Vec<usize> {
-        if self.board.is_all_copper(layer) {
-            return self.through.clone();
-        }
         let copper = self
             .board
             .layers
             .get(layer)
             .is_some_and(|l| matches!(l.kind, LayerKind::Copper | LayerKind::Plane));
-        if copper {
-            vec![layer]
-        } else {
+        if !copper {
             Vec::new()
+        } else if self.board.is_all_copper(layer) {
+            self.through.clone()
+        } else {
+            vec![layer]
         }
     }
 
