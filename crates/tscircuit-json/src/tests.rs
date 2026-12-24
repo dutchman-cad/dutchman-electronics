@@ -1831,27 +1831,25 @@ fn names_of_unknown_elements_and_fields_are_short_and_few_in_notes() {
 
 #[test]
 fn texts_past_the_limit_are_counted_and_not_drawn() {
-    let words = "A ".repeat(40_000);
+    let words = format!("A{}", " ".repeat(79_999));
     let text = |kind: &str| {
         format!(
             r#"{{"type":"{kind}","text":"{words}","layer":"top","anchor_position":{{"x":0,"y":0}}}}"#
         )
     };
-    // 80,000 bytes each: 50 fit in 4,000,000. An A has a few strokes, so all of those fit too.
+    // 80,000 bytes each: 50 fit in 4,000,000. Their few strokes stay below the stroke budget.
     let read = with(&many(60, |_| text("pcb_silkscreen_text")));
-    assert!(
-        read.notes.iter().any(|n| n
-            .message
-            .ends_with("silkscreen texts past the stroke budget")),
-        "{:?}",
-        read.notes
-    );
+    assert!(has_note(
+        &read,
+        "10 silkscreen texts past the stroke budget"
+    ));
     let json = format!(
         r#"[{{"type":"pcb_board","pcb_board_id":"b","center":{{"x":0,"y":0}},"width":10,"height":10,"num_layers":2}},{}]"#,
         many(60, |_| text("pcb_note_text"))
     );
     let read = CircuitJson.read_design(json.as_bytes(), None).unwrap();
-    assert!(read.notes.iter().any(|n| n
-        .message
-        .ends_with("texts on copper or in notes past the stroke budget, omitted")));
+    assert!(has_note(
+        &read,
+        "10 texts on copper or in notes past the stroke budget, omitted"
+    ));
 }
