@@ -72,7 +72,8 @@ fn id_of(node: &Node) -> Option<&str> {
         .find_map(|name| node.child(name)?.str_at(0))
 }
 
-fn locked(node: &Node) -> bool {
+/// Whether an item is locked: `locked` or `(locked yes)`, but not `(locked no)`.
+pub(crate) fn locked(node: &Node) -> bool {
     node.has_flag("locked")
         || node
             .child("locked")

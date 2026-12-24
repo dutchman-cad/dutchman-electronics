@@ -234,3 +234,21 @@ fn net_ties_past_the_limits_are_counted() {
         kept(&read)
     );
 }
+
+#[test]
+fn an_item_that_says_it_is_not_locked_has_no_lock_to_lose() {
+    let pad = |lock: &str| {
+        small(&format!(
+            "(footprint \"a:b\" (layer \"F.Cu\") (at 10 10) \
+               (property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") (hide yes)) \
+               (pad \"1\" smd rect {lock} (at 0 0) (size 1 1) (layers \"F.Cu\")))"
+        ))
+    };
+    let said = |lock: &str| {
+        let read = design(&pad(lock));
+        let kept = kept(&read).iter().any(|n| n.contains("locked flag"));
+        kept || read.notes.iter().any(|n| n.message.contains("locked flag"))
+    };
+    assert!(said("(locked yes)"));
+    assert!(!said("(locked no)"));
+}

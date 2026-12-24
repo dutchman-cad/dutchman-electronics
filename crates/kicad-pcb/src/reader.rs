@@ -106,7 +106,7 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
     let zone = node.head() == Some("zone") && node.child("keepout").is_none();
     // A locked sheet thickness of the stack is read with the stack.
     let sheet = node.head() == Some("thickness");
-    if !zone && !sheet && (node.has_flag("locked") || node.child("locked").is_some()) {
+    if !zone && !sheet && crate::marks::locked(node) {
         tally.add(
             Severity::Info,
             "locked flag(s) (editor state is not retained)",
