@@ -1,0 +1,13 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written as text after KiCad's published file-format documentation, then loaded and saved by KiCad
+10.0.9 (pcbnew LoadBoard and SaveBoard), by fixtures/kicad/build_k10_saved_facts.py. The committed
+file is KiCad's saved version. Coordinates are millimeters from the board's top left corner at page
+(100, 100), with Y down as KiCad shows it.
+
+Outline 30 x 20 mm, two copper layers. The general (thickness) is 1.6. The stack-up is 0.01 mask,
+0.035 copper, 1.11 dielectric, 0.035 copper, 0.01 mask: 1.2 mm, less than the general thickness.
+KiCad saved both numbers as they were.
+
+Measured with KiCad 10.0.9 (kicad-cli pcb export step, and pcb export glb): the board body runs from
+z 0 to 1.11 in both. The general thickness has no effect.

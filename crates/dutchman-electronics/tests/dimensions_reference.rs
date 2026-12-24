@@ -46,7 +46,7 @@ fn check_references(document: &str, docs: &Path) -> Result<usize, String> {
 fn dimension_rows_name_existing_tests() {
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     let document = std::fs::read_to_string(docs.join("dimensions.md")).unwrap();
-    assert_eq!(check_references(&document, &docs).unwrap(), 6);
+    assert_eq!(check_references(&document, &docs).unwrap(), 7);
     let broken = document.replacen(
         "center_cross_has_no_arrows_or_text",
         "dimension_test_that_does_not_exist",

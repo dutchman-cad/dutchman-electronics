@@ -1,0 +1,29 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written as text after KiCad's published file-format documentation, then loaded and saved by KiCad
+10.0.9 (pcbnew LoadBoard and SaveBoard), by fixtures/kicad/build_k10_saved_facts.py. The committed
+file is KiCad's saved version. Coordinates are millimeters from the board's top left corner at page
+(100, 100), with Y down as KiCad shows it.
+KiCad's scripting then flipped U3 and turned U2 and U3, and saved the board again.
+
+Outline 30 x 40 mm. U1 at (8, 6), U2 at (8, 16) turned 30, U3 at (8, 30) flipped to the bottom and
+turned 30. Each has three through-hole pads with a round drill of 0.8 and copper set off from it:
+1 rectangle 3 x 2, offset (0.5, 0.3), at x 0; 2 circle 2, offset (0.4, 0), at x 6; 3 oval 3 x 1.8,
+turned 90, offset (0, -0.4), at x 12. On the flipped U3, KiCad saves the offsets mirrored: (0.5, -0.3),
+(0.4, 0), and (0, 0.4).
+
+KiCad 10.0.9's drill file and copper Gerbers (tests/gerber/saved-facts), page coordinates:
+
+| pad | hole | copper center |
+|---|---|---|
+| U1 1 | (108, 106) | (108.5, 106.3) |
+| U1 2 | (114, 106) | (114.4, 106) |
+| U1 3 | (120, 106) | (119.6, 106) |
+| U2 1 | (108, 116) | (108.583013, 116.009808) |
+| U2 2 | (113.196, 113) | (113.542562, 112.8) |
+| U2 3 | (118.392, 110) | (118.045895, 110.2) |
+| U3 1 | (108, 130) | (108.283013, 129.490192) |
+| U3 2 | (113.196, 127) | (113.542562, 126.8) |
+| U3 3 | (118.392, 124) | (118.045895, 124.2) |
+
+B.Cu has the same nine flashes as F.Cu.

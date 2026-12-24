@@ -276,6 +276,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-footprint-margins.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-footprint-zone.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -453,6 +459,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-round-drill-offset.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-silk-filled.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -460,6 +472,18 @@
     "shorts": []
   },
   "k10-silkscreen.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-stack-over.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-stack-under.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -516,6 +540,14 @@
   "k10-windows-stock.kicad_pcb": {
     "complete": true,
     "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zone-arcs.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 3
+    },
     "notes": [],
     "shorts": []
   },

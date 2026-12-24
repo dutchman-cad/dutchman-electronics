@@ -49,7 +49,7 @@
 //! component has `NAMEON=TRUE`, its comment text only with `COMMENTON=TRUE` (`one-resistor`
 //! shows "R1" and hides "10k").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{
     HorizontalAnchor, Note, Point, Severity, StrokeFont, Text, TextAnchor, TextFont, VerticalAnchor,
@@ -102,6 +102,8 @@ pub(crate) struct Texts {
     /// (index into the placements, comment): the string of each component's comment text, also
     /// when the component hides it (`COMMENTON=FALSE`), for `.Comment` (`special_strings.rs`).
     pub comments: Vec<(usize, String)>,
+    /// The entries of `/WideStrings6/Data` that a text record points to.
+    pub used_strings: BTreeSet<usize>,
 }
 
 /// Reads the visible texts of `/Texts6/Data` on copper and overlay layers. A text that cannot be
@@ -115,6 +117,7 @@ pub(crate) fn read(
 ) -> Result<Texts, String> {
     let mut texts = Vec::new();
     let mut comments = Vec::new();
+    let mut used_strings = BTreeSet::new();
     let mut other_layers: BTreeMap<String, usize> = BTreeMap::new();
     let mut inverted: Vec<String> = Vec::new();
     let mut unreadable = 0usize;
@@ -151,7 +154,9 @@ pub(crate) fn read(
             .ok_or("/Texts6/Data: text out of range")?;
         at = text_end;
 
-        let content = read_u32(body, WIDE_STRING_AT)
+        let string = read_u32(body, WIDE_STRING_AT);
+        used_strings.extend(string);
+        let content = string
             .and_then(|i| wide.get(&i))
             .map(|text| components.copies.copy(text))
             .or_else(|| short_string(block));
@@ -289,7 +294,11 @@ pub(crate) fn read(
             ),
         });
     }
-    Ok(Texts { texts, comments })
+    Ok(Texts {
+        texts,
+        comments,
+        used_strings,
+    })
 }
 
 /// The stroke font byte 25 names: 1 Default, 2 Sans Serif, 3 Serif. Any other value (or none)
