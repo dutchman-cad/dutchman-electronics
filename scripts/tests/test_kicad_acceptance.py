@@ -2615,6 +2615,24 @@ class SharperTests(unittest.TestCase):
                 return cell.result()['text']
             self.assertEqual(judged(-90), 'right')
             self.assertIn('stands elsewhere', judged(90))
+
+            # A linked model that keeps its link is held to its place and whether it shows.
+            def link(rotate, hide='', visible=None, key='models'):
+                node = check.parse_board(
+                    f'(kicad_pcb (model "x.step" {hide} (offset (xyz 1 2 3)) '
+                    f'(scale (xyz 1 1 1)) (rotate (xyz 0 0 {rotate}))))')[1]
+                linked = {key: [{'source': {'External': {'file': 'x.step'}}}]}
+                there = model if visible is None else {**model, 'visible': visible}
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', linked, ['x.step'],
+                                     folder, {}, ([node], [there], resources))
+                return cell.result()['text']
+            self.assertEqual(link(-90), 'right')
+            self.assertIn('stands elsewhere', link(90))
+            self.assertIn('is hidden', link(-90, '(hide yes)'))
+            self.assertIn('is shown', link(-90, visible=False))
+            self.assertEqual(link(-90, '(hide yes)', visible=False), 'right')
+            self.assertIn('is shown', link(-90, key='hidden_models'))
             self.assertIn('holds another model', judged(-90, step + b'other'))
 
     def zone(self, thermal):
