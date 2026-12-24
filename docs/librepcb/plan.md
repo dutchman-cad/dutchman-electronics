@@ -81,7 +81,7 @@ Proof: the unplated hole at `(2.54, 2.54)` of the part at `(76, 60)`, turned 120
 |---|---|---|
 | `top_cu`, `inN_cu`, `bot_cu` | the same | Copper |
 | `top_legend`, `bot_legend` | `top_placement`, `bot_placement` | Silkscreen |
-| `top_names`, `top_values` and `bot_` | the same | Silkscreen when the board prints them, else a mechanical layer |
+| `top_names`, `top_values`, `bot_names`, and `bot_values` | the same | Silkscreen when the board prints them, else a mechanical layer |
 | `top_stop_mask`, `bot_stop_mask` | the same | Mask openings |
 | `top_solder_paste`, `bot_solder_paste` | to confirm | Solder paste |
 | `brd_outlines`, `brd_cutouts`, `brd_plated_cutouts` | `brd_outlines` | Outline and cutouts |
