@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Released under CC0 1.0. See README.txt. -->
+<module fritzingVersion="0.9.10">
+  <instances>
+    <instance moduleIdRef="BoardLogoImageModuleID" modelIndex="1">
+      <property name="layers" value="1"/>
+      <property name="shape" value='&lt;svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 200 100">&lt;g id="board">&lt;path fill="#338040" stroke="none" d="m 0,20 0,60 c 0,11 9,20 20,20 l 180,0 0,-100 -180,0 c -11,0 -20,9 -20,20 z"/>&lt;rect x="100" y="30" width="50" height="40"/>&lt;/g>&lt;g id="silkscreen">&lt;path fill="none" stroke="#ffffff" d="M0 0H200"/>&lt;/g>&lt;/svg>'/>
+      <title>PCB1</title>
+      <views><pcbView layer="board"><geometry z="1" x="-30" y="45"/></pcbView></views>
+    </instance>
+    <instance moduleIdRef="WireModuleID" modelIndex="2">
+      <title>Wire1</title>
+      <views><pcbView layer="copper0trace" bottom="true">
+        <geometry z="3" x="-12" y="54" x1="0" y1="0" x2="9" y2="9" wireFlags="4"/>
+        <wireExtras mils="24"/></pcbView></views>
+    </instance>
+  </instances>
+</module>
