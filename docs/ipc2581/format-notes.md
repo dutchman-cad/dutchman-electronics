@@ -301,3 +301,22 @@ the same `PinRef`:
   turn of 180 degrees less the rotation. The first back parts we measured were at 90 and 270 degrees,
   where both numbers agree, so this was read wrong for every other turn.
 - Two pads of `k10-oval-drills` meet no pin by either rule. We have no explanation, and read no pad from a pin.
+
+## Units: millimeters and inches
+
+Read from 38 pairs of exports of 19 of our boards (KiCad 10.0.9, `--units mm` and `--units in`, both
+revisions), six boards of which are in `crates/ipc2581/tests/twins`. The two files of a pair have the
+same elements and attributes. They differ in the word (`MILLIMETER`, `INCH`) and in these numbers, each
+the one in mm divided by 25.4 and rounded to six decimals (0.000013 mm at most): `x`, `y`, `startX`,
+`startY`, `endX`, `endY`, `centerX`, `centerY`, `diameter`, `width`, `height`, `radius`, `chamfer`,
+`lineWidth`, `thickness`, and `overallThickness`. Rotations, sequence numbers, counts, and the values of
+material properties are the same text.
+
+- `CadHeader`, `DictionaryStandard`, `DictionaryUser`, and `DictionaryLineDesc` each state `units`, always
+  the same one in a file of ours. We take each at its word, so a dictionary in inches in a file in
+  millimeters is read as it says. A dictionary with content, or a header, that states none is refused.
+- We have seen no other unit, so any other one is refused by name.
+- Hole tolerances (`plusTol`, `minusTol`) are zero in all of them. Whether they follow the unit is not known.
+- A corner radius of half the shorter side is rounded on its own: 0.035433 inch wide and 0.017717 round.
+  A radius within 0.0001 mm of the half counts as the half.
+- One position is the same text wherever it is written, in inches too, so holes, slots, and pads still meet.
