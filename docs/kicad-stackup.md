@@ -6,6 +6,8 @@ We observed these measurements only from kicad-cli 10.0.8 STEP exports of our ow
 
 **Which numbers KiCad uses.** If the file has a `(stackup ...)`, KiCad uses ONLY the stack-up and ignores the general `(thickness)` completely (cases 4a and 4b: sum 1.6 with general 2.0, and sum 1.2 with general 1.6, both follow the sum). If there is no stack-up, it behaves as if the file had its default stack-up: outer copper 0.035, mask 0.01, inner copper 0.035, and one dielectric that takes up the rest of the general thickness T.
 
+**Checked again with KiCad 10.0.9**, on boards KiCad itself saved (`k10-stack-over` and `k10-stack-under`): with a general thickness of 1.6 and a stack-up of 2.0 or 1.2, KiCad keeps both numbers in the file, and the STEP and GLB bodies are 1.91 and 1.11 high, as the stack-up says.
+
 **Definitions.** cuF, cuB = outer copper thicknesses (F.Cu, B.Cu). Dielectrics and inner coppers are stacked from the BOTTOM up. Mask and silkscreen/paste layers in the stack-up are not part of the body.
 
 1. **Board body:** z from 0 to D, where

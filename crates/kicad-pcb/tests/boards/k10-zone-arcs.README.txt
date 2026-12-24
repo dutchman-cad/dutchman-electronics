@@ -1,0 +1,17 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written as text after KiCad's published file-format documentation, then loaded and saved by KiCad
+10.0.9 (pcbnew LoadBoard and SaveBoard), by fixtures/kicad/build_k10_saved_facts.py. The committed
+file is KiCad's saved version. Coordinates are millimeters from the board's top left corner at page
+(100, 100), with Y down as KiCad shows it.
+KiCad filled the zones (ZONE_FILLER) after the save, and saved the board again.
+
+Outline 52 x 20 mm, three zones of net GND on F.Cu, clearance 0.3, minimum width 0.2:
+- "round": a circle of radius 6 about (10, 10), its outline written as two arcs;
+- "fillet": the rectangle (20, 4) to (32, 16) with corners rounded at radius 3;
+- "hole": the rectangle (36, 4) to (48, 16) around pad P1 at (42, 10), round, 3 across, net A.
+
+The saved file keeps the two arcs in the outline of "round", but every filled_polygon holds only
+(xy) points. KiCad 10.0.9's Gerber of F.Cu (tests/gerber/saved-facts) holds the same points, with no
+arc commands. Areas of the three Gerber regions: round 113.091145 mm2, fillet 136.214957 mm2,
+hole 133.790914 mm2.
