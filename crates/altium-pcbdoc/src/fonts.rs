@@ -402,7 +402,7 @@ fn sized(data: &[u8], at: usize) -> Option<(&[u8], usize)> {
 
 /// The text of a UTF-16 string ending in a 0 (the 0 and anything after it are dropped).
 fn utf16_text(bytes: &[u8]) -> Option<String> {
-    if bytes.len() > MAX_NAME_BYTES || bytes.len() % 2 != 0 {
+    if bytes.len() > MAX_NAME_BYTES || !bytes.len().is_multiple_of(2) {
         return None;
     }
     let units: Vec<u16> = bytes

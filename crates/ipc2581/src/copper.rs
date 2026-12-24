@@ -469,7 +469,7 @@ pub(super) fn read(
                     "SlotCavity" if !empty => {
                         slot = Some(Slot {
                             plated: a.get("platingStatus").is_some_and(|p| p == "PLATED"),
-                            broken: a.get("platingStatus").is_none(),
+                            broken: !a.contains_key("platingStatus"),
                             ..Slot::default()
                         });
                     }

@@ -190,7 +190,7 @@ fn stands(component: &Component, model: &ModelInstance, half: f64) -> Option<Sta
         let (b, c) = (face * b, face * c);
         [cos * a - sin * b, sin * a + cos * b, c]
     };
-    let [ax, ay, az] = board(x);
+    let [ax, _, az] = board(x);
     let [bx, by, bz] = board(y);
     let [cx, cy, cz] = board(z);
     // The angles of Rx Ry Rz, whose columns are those three.

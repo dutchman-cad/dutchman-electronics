@@ -65,7 +65,7 @@ impl Written {
             .find(|p| p.str_at(0) == Some(number))
             .unwrap();
         let layers = token.child("layers").unwrap().args().iter();
-        let paste = layers
+        let paste: Vec<String> = layers
             .filter_map(Node::text)
             .filter(|l| l.ends_with(".Paste"))
             .map(str::to_string)
@@ -92,7 +92,7 @@ impl Written {
             .find(|p| p.str_at(0) == Some(number))
             .unwrap();
         let layers = token.child("layers").unwrap().args().iter();
-        let masks = layers
+        let masks: Vec<String> = layers
             .filter_map(Node::text)
             .filter(|l| l.ends_with(".Mask"))
             .map(str::to_string)
