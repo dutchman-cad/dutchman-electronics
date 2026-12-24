@@ -81,9 +81,9 @@ def merged_gaps():
 def written():
     """The Circuit JSON of that board, by hand."""
     return [
-        {'type': 'pcb_board', 'shape': 'polygon', 'outline': points(corners(0, 0, 40, 20)),
-         'width': 40, 'height': 20, 'center': {'x': 20, 'y': 10}, 'thickness': 1.6,
-         'num_layers': 3},
+        {'type': 'pcb_board', 'pcb_board_id': 'b', 'shape': 'polygon',
+         'outline': points(corners(0, 0, 40, 20)), 'width': 40, 'height': 20,
+         'center': {'x': 20, 'y': 10}, 'thickness': 1.6, 'num_layers': 3},
         {'type': 'pcb_cutout', 'pcb_cutout_id': 'c', 'shape': 'circle',
          'center': {'x': 35, 'y': 15}, 'radius': 2},
         {'type': 'source_net', 'source_net_id': 'n', 'name': 'GND'},
@@ -197,7 +197,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
                           'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0, 'mask': 0,
-                          'connections': 0, 'shorts': 0, 'keepouts': 0})
+                          'connections': 0, 'shorts': 0, 'keepouts': 0, 'references': 12})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -209,7 +209,8 @@ class ComparisonTests(unittest.TestCase):
             'drawings': 'nothing to compare', 'paste': 'nothing to compare',
             'parts': 'nothing to compare',
             'mask': 'nothing to compare', 'connections': 'nothing to compare',
-            'shorts': 'nothing to compare', 'keepouts': 'nothing to compare'})
+            'shorts': 'nothing to compare', 'keepouts': 'nothing to compare',
+            'references': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -616,8 +617,120 @@ class ComparisonTests(unittest.TestCase):
             by_type(elements, kind).update(fields)
             with self.subTest(kind), self.assertRaises(check.ParseError):
                 cells(source(), elements)
-        with self.assertRaisesRegex(check.ParseError, 'two elements'):
-            cells(source(), written() + [by_type(written(), 'pcb_via')])
+
+
+class ReferenceTests(unittest.TestCase):
+    """The elements of `written`, with ports that name their part, their layers, and their number
+    as our writer states them, and one fault at a time."""
+
+    def elements(self):
+        elements = written()
+        for e in elements:
+            if e['type'] == 'source_port':
+                e.update(source_component_id='s', name=e['source_port_id'][1:])
+            if e['type'] == 'pcb_port':
+                first = e['pcb_port_id'] == 'p1'
+                e.update(pcb_component_id='p', layers=['top'] if first else ['top', 'bottom'],
+                         x=5 if first else 8, y=10)
+        return elements
+
+    def wrong(self, elements):
+        return check.compare_references(elements).wrong
+
+    def test_a_file_that_agrees_with_itself(self):
+        cell = check.compare_references(self.elements())
+        self.assertEqual((cell.wrong, cell.compared), ([], 16))
+
+    def test_each_fault_is_named(self):
+        def change(kind, at=0, **fields):
+            return lambda elements: [e for e in elements if e['type'] == kind][at].update(fields)
+
+        def add(**fields):
+            return lambda elements: elements.append(fields)
+
+        def second_part(elements):
+            elements += [{'type': 'source_component', 'source_component_id': 's9', 'name': 'R9'},
+                         {'type': 'pcb_component', 'pcb_component_id': 'p9',
+                          'source_component_id': 's9', 'center': {'x': 1, 'y': 1},
+                          'layer': 'top'}]
+
+        def other_part(kind, **fields):
+            def fault(elements):
+                second_part(elements)
+                change(kind, **fields)(elements)
+            return fault
+
+        for name, fault, words in [
+            ('a port that is not there', change('pcb_smtpad', pcb_port_id='p7'),
+             "pcb_smtpad 1 at (5, 10) on top: pcb_port_id is 'p7', and no pcb_port has that ID"),
+            ('a net that is not there', change('pcb_via', source_net_id='m'),
+             "source_net_id is 'm', and no source_net has that ID"),
+            ('a part that is not there', change('pcb_component', source_component_id='x'),
+             "source_component_id is 'x', and no source_component has that ID"),
+            ('a port of a trace that is not there',
+             change('source_trace', connected_source_port_ids=['s1', 's2', 's3']),
+             "connected_source_port_ids is 's3', and no source_port has that ID"),
+            ('a pad on an empty part', change('pcb_smtpad', pcb_component_id=''),
+             "pcb_component_id is '', and no pcb_component has that ID"),
+            ('one ID twice', add(type='pcb_hole', pcb_hole_id='h', hole_shape='circle', x=1, y=2,
+                                 hole_diameter=1),
+             '2 elements have the pcb_hole_id h: at (30, 5) and at (1, 2)'),
+            ('a net without an ID', add(type='source_net', name='VCC'),
+             'source_net VCC: no source_net_id'),
+            ('a pad on another part than its port', other_part('pcb_smtpad',
+                                                              pcb_component_id='p9'),
+             'pcb_smtpad 1 at (5, 10) on top: on part R9, and its port on part R1'),
+            ('a port on another part than its source_port',
+             other_part('source_port', source_component_id='s9'),
+             'pcb_port p1 at (5, 10) on top: on part R1, and its source_port on part R9'),
+            ('a pad of another number than its port', change('source_port', name='7'),
+             'number 1, and its port is named 7'),
+            ('a port on another layer than its pad', change('pcb_port', layers=['bottom']),
+             'pcb_port p1 at (5, 10) on bottom: its pad is on top'),
+            ('a port without a pad', change('pcb_smtpad', pcb_port_id=None),
+             'pcb_port p1 at (5, 10) on top: no pad names it'),
+            ('two ports of one source_port', change('pcb_port', at=1, source_port_id='s1'),
+             '2 pcb_port elements have the source_port s1: at (5, 10) on top and at (8, 10)'),
+            ('a part placed twice', add(type='pcb_component', pcb_component_id='p2',
+                                        source_component_id='s', center={'x': 1, 'y': 2},
+                                        layer='bottom'),
+             'source_component R1: placed 2 times, expected once'),
+            ('a part placed nowhere', add(type='source_component', source_component_id='s9',
+                                          name='R9'),
+             'source_component R9: placed 0 times, expected once'),
+            ('a body of two parts', add(type='cad_component', cad_component_id='c',
+                                        pcb_component_id='p', source_component_id='x'),
+             'its pcb_component and its source_component are two parts'),
+            ('a port listed twice', change('source_trace',
+                                           connected_source_port_ids=['s1', 's2', 's2']),
+             'lists the port s2 twice'),
+            ('a trace on no net', change('source_trace', connected_source_net_ids=[]),
+             'source_trace t: on 0 nets, expected 1'),
+        ]:
+            with self.subTest(name):
+                elements = self.elements()
+                fault(elements)
+                found = self.wrong(elements)
+                self.assertTrue(any(words in text for text in found), (words, found))
+
+    def test_a_drawing_of_the_board_names_an_empty_part(self):
+        line = {'type': 'pcb_silkscreen_line', 'pcb_component_id': '', 'layer': 'top', 'x1': 0,
+                'y1': 0, 'x2': 1, 'y2': 0, 'stroke_width': 0.1}
+        self.assertEqual(self.wrong(self.elements() + [line]), [])
+        self.assertEqual(len(self.wrong(self.elements() + [{**line, 'pcb_component_id': 'q'}])), 1)
+
+    def test_the_other_columns_are_still_compared(self):
+        elements = self.elements()
+        by_type(elements, 'pcb_smtpad')['pcb_port_id'] = 'p7'
+        by_type(elements, 'pcb_copper_pour')['source_net_id'] = 'm'
+        found = cells(source(), elements)
+        self.assertEqual({name for name, cell in found.items() if cell['result'] == 'wrong'},
+                         {'nets', 'areas', 'references'}, found)
+        # Two elements of one ID are both compared.
+        found = cells(source(), written() + [by_type(written(), 'pcb_via')])
+        self.assertEqual({name for name, cell in found.items() if cell['result'] == 'wrong'},
+                         {'nets', 'drills', 'pads', 'references'}, found)
+
 
 class OutlineTests(unittest.TestCase):
     def test_the_note_on_a_cutout_of_the_document_explains_that_of_the_source(self):

@@ -29,7 +29,7 @@ from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Sha
                               source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
-           'paste', 'parts', 'mask', 'connections', 'shorts', 'keepouts')
+           'paste', 'parts', 'mask', 'connections', 'shorts', 'keepouts', 'references')
 # The layers whose drawings are not silkscreen, and the elements that hold them.
 SHEETS = ('courtyard', 'fabrication', 'mechanical')
 ELEMENTS = {'courtyard': 'pcb_courtyard_', 'fabrication': 'pcb_fabrication_note_',
@@ -1510,16 +1510,18 @@ def written_board(elements):
         by_type.setdefault(e['type'], []).append(e)
 
     def by_id(kind):
+        # `compare_references` says when two elements have one ID. We compare both.
         found = {}
         for e in by_type.get(kind, []):
-            if found.setdefault(e[f'{kind}_id'], e) is not e:
-                raise ParseError(f'two elements have the {kind}_id {e[f"{kind}_id"]}')
+            found.setdefault(e.get(f'{kind}_id'), e)
         return found
+
+    def every(kind):
+        return by_type.get(kind, [])
     nets, ports = by_id('source_net'), by_id('pcb_port')
     parts, components = by_id('source_component'), by_id('pcb_component')
     traces, on_port = by_id('source_trace'), {}
-    by_id('source_port')
-    for trace in traces.values():
+    for trace in every('source_trace'):
         for port in trace['connected_source_port_ids']:
             on_port.setdefault(port, set()).update(trace['connected_source_net_ids'])
 
@@ -1530,18 +1532,18 @@ def written_board(elements):
 
     lands, holes = [], []
     for kind in ('pcb_smtpad', 'pcb_plated_hole'):
-        for e in by_id(kind).values():
+        for e in every(kind):
             port = e.get('pcb_port_id')
             net_ids = on_port.get(ports[port]['source_port_id'], set()) if port else set()
             shape, drilled = written_copper(e), kind == 'pcb_plated_hole'
             part = components.get(e.get('pcb_component_id'))
-            part = parts[part['source_component_id']]['name'] if part else None
+            part = parts.get(part.get('source_component_id'), {}).get('name') if part else None
             lands.append({'via': False, 'drilled': drilled, 'shape': shape, 'ref': part or None,
                           'layers': e['layers'] if drilled else [e['layer']], 'port': port,
                           'pin': (e.get('port_hints') or [None])[0], **on(net_ids)})
             if drilled:
                 holes.append({'shape': written_hole(e), 'plated': True, 'span': None})
-    for e in by_id('pcb_via').values():
+    for e in every('pcb_via'):
         net_ids = {e['source_net_id']} if e.get('source_net_id') else set()
         if e.get('source_trace_id'):
             net_ids |= set(traces[e['source_trace_id']]['connected_source_net_ids'])
@@ -1556,18 +1558,18 @@ def written_board(elements):
             raise ParseError(f'a via from {ends[0]} to {ends[1]} that is drilled otherwise')
         holes.append({'shape': circle(e['x'], e['y'], e['hole_diameter']), 'plated': True,
                       'span': span})
-    for e in by_id('pcb_hole').values():
+    for e in every('pcb_hole'):
         holes.append({'shape': written_hole(e), 'plated': False, 'span': None})
 
     areas = []
-    for e in by_id('pcb_copper_pour').values():
+    for e in every('pcb_copper_pour'):
         contours, backward = pour_contours(e)
         areas.append({'layer': e['layer'], 'contours': contours, 'backward': backward,
                       **on({e['source_net_id']} if e.get('source_net_id') else set())})
     boards, cutouts = by_type.get('pcb_board', []), []
     if len(boards) > 1:
         raise ParseError(f'{len(boards)} boards')
-    for e in by_id('pcb_cutout').values():
+    for e in every('pcb_cutout'):
         if e['shape'] == 'circle':
             cutouts.append(drawing(circle(*xy(e['center']), 2 * e['radius']))[0])
         elif e['shape'] == 'polygon':
@@ -1585,8 +1587,8 @@ def written_parts(elements):
     """What the file says of each placed part."""
     sources = {e['source_component_id']: e for e in elements
                if e['type'] == 'source_component'}
-    generated = {e['pcb_component_id']: e.get('footprinter_string') for e in elements
-                 if e['type'] == 'cad_component'}
+    generated = {e.get('pcb_component_id'): e['footprinter_string'] for e in elements
+                 if e['type'] == 'cad_component' and e.get('footprinter_string') is not None}
     parts = []
     for e in elements:
         if e['type'] != 'pcb_component':
@@ -3325,6 +3327,176 @@ def compare_keepouts(document, elements, notes):
     return cell
 
 
+# --- References inside the file -------------------------------------------------------------
+
+# The elements that others name. Their definitions either ask for an ID, or make one up that
+# nothing else in the file can name.
+NAMED = ('source_component', 'source_port', 'source_net', 'source_trace', 'pcb_component',
+         'pcb_port')
+# A field that names an element, or a list of them, of the kind in the group.
+REFERENCE = re.compile(r'(?:start_|end_|connected_|excluded_|member_)?((?:source|pcb)_[a-z_]+?)_ids?')
+
+
+def spot_of(e):
+    """Where an element is, as ` at (x, y) on layer`, or an empty text for one without a place."""
+    ends = e.get('route') or e.get('points') or e.get('outline') or [None]
+    if e.get('brep_shape'):
+        ends = e['brep_shape']['outer_ring']['vertices'] or [None]
+    place = next((p for p in (e.get('center'), e.get('anchor_position'), e.get('position'), ends[0])
+                  if p), None)
+    if 'x' in e and 'y' in e:
+        place = e
+    elif 'x1' in e and 'y1' in e:
+        place = {'x': e['x1'], 'y': e['y1']}
+    layers = e.get('layers') or [e.get('layer') or (place or {}).get('layer')]
+    at = f' at {where(*xy(place))}' if place and 'x' in place and 'y' in place else ''
+    return at + (f' on {", ".join(map(str, layers))}' if layers[0] else '')
+
+
+def element_name(e):
+    """What an element is, for a report: its type, its ID or name, and its place."""
+    own, name = e.get(f'{e["type"]}_id'), e.get('name')
+    called = (name or own) if e['type'] == 'source_component' else (own or name)
+    return e['type'] + (f' {called}' if called else '') + spot_of(e)
+
+
+def references_of(e):
+    """Each reference of an element: the field, the kind of element it names, and its ID. A
+    drawing or text of the board has an empty part, as its definition asks for the field."""
+    for item in (e, *(p for p in e.get('route') or () if isinstance(p, dict))):
+        for field, value in item.items():
+            match = REFERENCE.fullmatch(field)
+            if not match or value is None or item is e and field == f'{e["type"]}_id':
+                continue
+            if value == '' and field == 'pcb_component_id' and e['type'] not in (
+                    'pcb_smtpad', 'pcb_plated_hole', 'pcb_hole', 'pcb_port', 'cad_component'):
+                continue
+            for name in value if isinstance(value, list) else [value]:
+                yield field, match[1], name
+
+
+def compare_references(elements):
+    """Whether every ID that an element names is there, whether no two elements of a kind share
+    one, and whether the parts, ports, nets, and traces that belong together agree. This looks
+    at the file alone, so no note explains anything here."""
+    cell = Cell()
+    by_type, by_id = {}, {}
+    for e in elements:
+        by_type.setdefault(e['type'], []).append(e)
+        own = e.get(f'{e["type"]}_id')
+        if own:
+            by_id.setdefault((e['type'], own), []).append(e)
+        elif e['type'] in NAMED:
+            cell.wrong.append(f'{element_name(e)}: no {e["type"]}_id')
+    for (kind, own), same in by_id.items():
+        if len(same) > 1:
+            places = ' and'.join(spot_of(e) or ' somewhere' for e in same[:3])
+            cell.wrong.append(f'{len(same)} elements have the {kind}_id {own}:{places}')
+
+    def the(kind, name):
+        """The element of a kind with this ID; an empty one when there is none."""
+        return by_id.get((kind, name), [{}])[0]
+
+    def called(component):
+        """The name of the part of a `pcb_component_id`, for a report."""
+        source = the('pcb_component', component).get('source_component_id')
+        return the('source_component', source).get('name') or component or 'none'
+
+    for e in elements:
+        for field, kind, name in references_of(e):
+            cell.compared += 1
+            if (kind, name) not in by_id:
+                cell.wrong.append(f'{element_name(e)}: {field} is {name!r}, and no {kind} has '
+                                  'that ID')
+
+    # The pads of each port. A pad in pieces has several elements with one port.
+    at_port = {}
+    for e in (*by_type.get('pcb_smtpad', ()), *by_type.get('pcb_plated_hole', ())):
+        if e.get('pcb_port_id'):
+            at_port.setdefault(e['pcb_port_id'], []).append(e)
+    sides = {}
+    for port in by_type.get('pcb_port', ()):
+        label = element_name(port)
+        source = the('source_port', port.get('source_port_id'))
+        sides.setdefault(port.get('source_port_id'), []).append(port)
+        pads_here = at_port.get(port.get('pcb_port_id'), [])
+        if not pads_here:
+            cell.wrong.append(f'{label}: no pad names it')
+        for e in pads_here:
+            if port.get('pcb_component_id') not in (None, e.get('pcb_component_id')):
+                cell.wrong.append(f'{element_name(e)}: on part {called(e.get("pcb_component_id"))}, '
+                                  f'and its port on part {called(port["pcb_component_id"])}')
+            number = (e.get('port_hints') or [None])[0]
+            if (number and number.strip()
+                    and source.get('name') not in (None, number)):
+                cell.wrong.append(f'{element_name(e)}: number {number}, and its port is named '
+                                  f'{source["name"]}')
+        layers = {n for e in pads_here for n in e.get('layers') or [e.get('layer')]}
+        if pads_here and port.get('layers') and set(port['layers']) != layers:
+            cell.wrong.append(f'{label}: its pad is on {listed(layers)}')
+        part = the('pcb_component', port.get('pcb_component_id')).get('source_component_id')
+        if None not in (part, source.get('source_component_id')) \
+                and part != source['source_component_id']:
+            cell.wrong.append(
+                f'{label}: on part {called(port["pcb_component_id"])}, and its source_port on part '
+                f'{the("source_component", source["source_component_id"]).get("name") or "none"}')
+    for name, ports in sides.items():
+        if len(ports) > 1:
+            cell.wrong.append(f'{len(ports)} pcb_port elements have the source_port {name}:'
+                              + ' and'.join(map(spot_of, ports[:3])))
+
+    placed_parts = {}
+    for e in by_type.get('pcb_component', ()):
+        placed_parts.setdefault(e.get('source_component_id'), []).append(e)
+    for e in by_type.get('source_component', ()):
+        own = placed_parts.get(e.get('source_component_id'), [])
+        if len(own) != 1:
+            places = ' and'.join(map(spot_of, own[:3]))
+            cell.wrong.append(f'{element_name(e)}: placed {len(own)} times, expected once'
+                              + (f':{places}' if own else ''))
+    for e in by_type.get('cad_component', ()):
+        part = the('pcb_component', e.get('pcb_component_id')).get('source_component_id')
+        if None not in (part, e.get('source_component_id')) and part != e['source_component_id']:
+            cell.wrong.append(f'{element_name(e)}: its pcb_component and its source_component '
+                              'are two parts')
+    for e in by_type.get('source_trace', ()):
+        for field, what in (('connected_source_port_ids', 'port'),
+                            ('connected_source_net_ids', 'net')):
+            names = e.get(field) or []
+            seen = set()
+            for name in names:
+                if name in seen:
+                    cell.wrong.append(f'{element_name(e)}: lists the {what} {name} twice')
+                seen.add(name)
+            if what == 'net' and len(seen) != 1:
+                cell.wrong.append(f'{element_name(e)}: on {len(seen)} nets, expected 1')
+    return cell
+
+
+def mended(elements):
+    """The elements without the references that lead nowhere, so that the other columns can
+    still be compared: a pad whose port is not there has none, and a port on a net that is not
+    there is on none."""
+    known = {(e['type'], e.get(f'{e["type"]}_id')) for e in elements}
+    found = []
+    for e in elements:
+        changes = {}
+        if e['type'] in NAMED and f'{e["type"]}_id' not in e:
+            changes[f'{e["type"]}_id'] = None
+        for field, value in e.items():
+            match = REFERENCE.fullmatch(field)
+            if not match or not value or field == f'{e["type"]}_id' or field == 'source_port_id':
+                continue
+            if isinstance(value, list):
+                kept = [name for name in value if (match[1], name) in known]
+                if len(kept) != len(value):
+                    changes[field] = kept
+            elif (match[1], value) not in known:
+                changes[field] = None
+        found.append({**e, **changes} if changes else e)
+    return found
+
+
 # --- Running --------------------------------------------------------------------------------
 
 def load(path):
@@ -3441,6 +3613,9 @@ def with_dropped_names(source, elements, notes):
 
 def compare(source, elements, notes, misnamed=()):
     """The cells of one board: its source, the elements of its file, and the notes."""
+    references = compare_references(elements)
+    if references.wrong:
+        elements = mended(elements)
     written = written_board(elements)
     lands = pair_lands(source['lands'], written['lands'])
     notes.budget({item['key']: item['group']
@@ -3468,6 +3643,7 @@ def compare(source, elements, notes, misnamed=()):
         cells[name] = column(document, elements, notes) if document else Cell()
     cells['shorts'] = (compare_shorts(source.get('raw'), document, elements,
                                       source.get('renamed', {})) if document else Cell())
+    cells['references'] = references
     return {name: cell.result() for name, cell in cells.items()}
 
 
