@@ -1050,6 +1050,10 @@ def file_pads(board):
     joining = joining_copper(board)
     general = next((float(value(setup, 'pad_to_mask_clearance', 0))
                     for setup in children(board, 'setup')), 0.0)
+    # A pad's own paste margin counts before its footprint's, and that before the board's.
+    paste = {name: next((float(value(setup, stated, 0)) for setup in children(board, 'setup')), 0.0)
+             for name, stated in (('margin', 'pad_to_paste_clearance'),
+                                  ('ratio', 'pad_to_paste_clearance_ratio'))}
     for part in children(board, 'footprint'):
         reference, _, on_board = part_frame(part)
         drawn = {'F.Mask': [], 'B.Mask': []}
@@ -1060,6 +1064,11 @@ def file_pads(board):
             read = file_pad(pad, stack, on_board, joining)
             margin = value(pad, 'solder_mask_margin', value(part, 'solder_mask_margin', general))
             read.update(ref=reference, drawn=drawn, mask_margin=float(margin))
+            read['paste_margin'] = float(value(pad, 'solder_paste_margin', value(
+                part, 'solder_paste_margin', paste['margin'])))
+            read['paste_ratio'] = float(value(pad, 'solder_paste_margin_ratio', value(
+                part, 'solder_paste_margin_ratio', value(
+                    part, 'solder_paste_ratio', paste['ratio']))))
             found.extend(by_face(read) if pad[2] == 'smd' else [read])
     return found
 
@@ -3641,8 +3650,8 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
         elif (found := take_link(model, lines, nodes)) is not None:
             compare_linked(cell, what, found, placed[1] if placed else [], document_index, False)
             document_index += 1
-        elif kind != 'Embedded':
-            # A body without a file has its note on the part.
+        elif kind != 'Embedded' and not (placed and document_index < len(placed[1])):
+            # A body that the document has no file for has its note on the part.
             (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is left out')
         else:
             if f'{path}/models/{document_index}' in writer:

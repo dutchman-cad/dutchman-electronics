@@ -722,7 +722,8 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(left, [])
 
     def test_tracks_shorter_than_the_tolerance_keep_their_own_edges(self):
-        # At (4, 2), where two tracks meet: one of 0.0008 mm, and one without a length.
+        # At (4, 2), where two tracks meet: one of 0.0008 mm, and one of nearly no
+        # length. (One of no length at all is a dot, not a track.)
         def add(board, elements, end):
             board['board']['copper'].append({'Track': {
                 'from': {'x': 4, 'y': 2}, 'to': {'x': end, 'y': 2},
@@ -733,7 +734,7 @@ class TrackTests(unittest.TestCase):
         for first in (False, True):
             board, elements = self.fixture()
             add(board, elements, 4.0008)
-            add(board, elements, 4)
+            add(board, elements, 4.0000001)
             if first:
                 board['board']['copper'].reverse()
                 elements[-3:] = elements[-3:][::-1]
@@ -746,7 +747,7 @@ class TrackTests(unittest.TestCase):
     def test_a_track_that_a_note_leaves_out_takes_no_edge_first(self):
         board, elements = self.fixture()
         at = len(board['board']['copper'])
-        for end in (4, 4.000001):
+        for end in (4.0000001, 4.000001):
             board['board']['copper'].append({'Track': {
                 'from': {'x': 4, 'y': 2}, 'to': {'x': end, 'y': 2},
                 'layer': 1, 'width': 0.5, 'net': 'GND'}})
@@ -2002,6 +2003,40 @@ class PartTests(unittest.TestCase):
     def test_a_chip_with_a_wrong_value(self):
         cell = self.chip('TL074', '/value')
         self.assertEqual(cell.wrong, ["part U1: value 'TL074', expected 'TL072'"])
+
+    def test_the_part_number_of_the_source_and_the_holder_of_loose_bodies(self):
+        board = {'components': [{'designator': 'U1', 'side': 'Top', 'at': {'x': 0, 'y': 5},
+                                 'properties': {'MPN': 'ABC-123'}}], 'free_models': [{}]}
+
+        def judged(number, holder='free-bodies-0', bodies=1):
+            elements = []
+            for i, (name, y) in enumerate((('U1', 5), (holder, 0))):
+                elements += [{'type': 'source_component', 'source_component_id': f's{i}',
+                              'name': name, 'ftype': 'simple_chip'},
+                             {'type': 'pcb_component', 'pcb_component_id': f'p{i}',
+                              'source_component_id': f's{i}', 'center': {'x': 0, 'y': y},
+                              'layer': 'top'}]
+            if number:
+                elements[0]['manufacturer_part_number'] = number
+            source = check.source_parts({**board, 'free_models': [{}] * bodies})
+            return check.compare_parts(source, check.written_parts(elements),
+                                       check.Notes([], False)).wrong
+        self.assertEqual(judged('ABC-123'), [])
+        self.assertEqual(judged(None),
+                         ["part U1: manufacturer part number None, expected 'ABC-123'"])
+        self.assertEqual(judged('ABC-123', holder='U2'), ['part U2: not in the source'])
+        self.assertEqual(judged('ABC-123', bodies=0), ['part free-bodies-0: not in the source'])
+
+    def test_a_line_without_a_length_is_a_dot(self):
+        dot = {'from': {'x': 1, 'y': 2}, 'to': {'x': 1, 'y': 2}, 'width': 0.4, 'layer': 0,
+               'owner': None}
+        kind, drawn = check.as_drawn('Line', dot)
+        x0, y0, x1, y1 = check.bounds([check.contour_of(drawn['contour'])])
+        for got, want in zip((x0, y0, x1, y1), (0.8, 1.8, 1.2, 2.2)):
+            self.assertAlmostEqual(got, want)
+        self.assertEqual(kind, 'Area')
+        for other in ({**dot, 'to': {'x': 1, 'y': 3}}, {**dot, 'width': 0}):
+            self.assertEqual(check.as_drawn('Line', other), ('Line', other))
 
     def test_a_missing_part_is_wrong(self):
         source = [{'key': self.KEY, 'ref': 'R1', 'at': (0, 0), 'side': 'top', 'value': None,

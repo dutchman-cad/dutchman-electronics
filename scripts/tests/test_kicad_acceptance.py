@@ -2791,6 +2791,26 @@ class SharperTests(unittest.TestCase):
             self.assertIn('is shown', link(-90, key='hidden_models'))
             self.assertIn('holds another model', judged(-90, step + b'other'))
 
+            # A body that the source only draws has a file that we make, held to the same.
+            part['models'] = [{'source': {'Extruded': {}}}]
+            self.assertEqual(judged(-90), 'right')
+            self.assertIn('stands elsewhere', judged(90))
+
+    def test_the_paste_margin_of_the_board_counts_last(self):
+        def margins(board, part, pad):
+            [read] = check.file_pads(check.parse_board(
+                f'(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) (setup {board}) '
+                f'(footprint "R" (layer "F.Cu") (at 0 0) {part} (pad "1" smd rect (at 0 0) '
+                f'(size 1 1) (layers "F.Cu" "F.Paste") {pad})))'))
+            return read['paste_margin'], read['paste_ratio']
+        board = '(pad_to_paste_clearance -0.05) (pad_to_paste_clearance_ratio -0.1)'
+        part = '(solder_paste_margin -0.02) (solder_paste_ratio -0.2)'
+        pad = '(solder_paste_margin 0) (solder_paste_margin_ratio 0)'
+        self.assertEqual(margins('', '', ''), (0, 0))
+        self.assertEqual(margins(board, '', ''), (-0.05, -0.1))
+        self.assertEqual(margins(board, part, ''), (-0.02, -0.2))
+        self.assertEqual(margins(board, part, pad), (0, 0))
+
     def zone(self, thermal):
         square = {'outer': [line((0, 0), (4, 0)), line((4, 0), (4, 2)),
                             line((4, 2), (0, 2)), line((0, 2), (0, 0))]}
