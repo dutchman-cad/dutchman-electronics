@@ -60,7 +60,10 @@ fn vendor_fields(
         };
         for (name, text) in [("AVL part number", number), ("AVL vendor", company)] {
             if let Some(text) = text {
-                added.push((format!("{name}{ending}"), budget.copy(text)?));
+                // The field's name is stored for each part too.
+                let name = format!("{name}{ending}");
+                budget.spend(name.len())?;
+                added.push((name, budget.copy(text)?));
             }
         }
     }
@@ -78,7 +81,7 @@ fn lose(lost: &mut BTreeMap<&'static str, usize>, kind: &'static str) {
 }
 
 const BAD_LOCATION: &str = "components without a readable Location";
-const BAD_XFORM: &str = "components with an unsupported Xform mirror, scale, or rotation";
+const BAD_XFORM: &str = "components with an unsupported Xform mirror, rotation, or other setting";
 
 /// Reads the parts and returns the designators of those that are left out.
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<String>, ReadError> {
@@ -185,9 +188,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
                                     .is_some_and(|s| *s == Some(Side::Bottom));
                             let mirror = a.get("mirror").map(String::as_str).unwrap_or("false");
                             if mirror != if bottom { "true" } else { "false" }
-                                || a.get("scale").is_some_and(|s| s != "1" && s != "1.0")
                                 || a.keys()
-                                    .any(|k| !matches!(k.as_str(), "rotation" | "mirror" | "scale"))
+                                    .any(|k| !matches!(k.as_str(), "rotation" | "mirror"))
                             {
                                 spoiled.insert(id.clone(), BAD_XFORM);
                             }
@@ -469,5 +471,25 @@ mod tests {
         )?;
         assert_eq!((fields.len(), tally.omitted), (MAX_PART_FIELDS, 3));
         Ok(())
+    }
+
+    /// An empty part number still costs its field's name: "AVL part number" is 15 bytes.
+    #[test]
+    fn the_names_of_vendor_fields_are_budgeted() {
+        let vendors = [Vendor {
+            number: Some(String::new()),
+            company: None,
+        }];
+        let run = |most| {
+            vendor_fields(
+                &vendors,
+                &BTreeMap::new(),
+                &mut BTreeMap::new(),
+                &mut PartFields::default(),
+                &mut Budget::new(most, "limit"),
+            )
+        };
+        assert!(run(14).is_err());
+        assert!(run(15).is_ok());
     }
 }

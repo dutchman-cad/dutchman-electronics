@@ -1764,3 +1764,29 @@ fn a_zone_on_two_layers_gets_the_fill_rules_of_each() {
         assert!(rules.contains(&rule), "{rules}");
     }
 }
+
+#[test]
+fn a_zone_in_a_group_states_one_id_and_the_group_lists_it() {
+    // Numbers: one `uuid` for each of the two zones; the first keeps an ID of our own form with
+    // number 1, so the new group ID starts after the block of 256 numbers that holds it.
+    let first = "00000000-0000-4000-8000-000000000001";
+    let second = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let mut value = only("zones");
+    value["boards"]["b1"]["zones"]["plain"]["attributes"] =
+        json!({"kicad.zone": "yes", "kicad.uuid": first});
+    value["boards"]["b1"]["zones"]["with_hole"]["attributes"] =
+        json!({"kicad.zone": "yes", "kicad.uuid": second});
+    value["boards"]["b1"]["groups"] = json!({"g": {"name": "pair", "members": [
+        {"kind": "zone", "id": "plain"},
+        {"kind": "zone", "id": "with_hole"}
+    ]}});
+    let (text, encoded) = write(&value);
+    assert_eq!(text.matches("(uuid ").count(), 3);
+    assert_eq!(text.matches(&format!("(uuid \"{first}\")")).count(), 1);
+    assert_eq!(text.matches(&format!("(uuid \"{second}\")")).count(), 1);
+    assert!(text.contains(&format!(
+        "(group \"pair\" (uuid \"00000000-0000-4000-8000-000000000100\") \
+         (members \"{first}\" \"{second}\"))"
+    )));
+    assert!(!dropped(&encoded, "groups/g/members"));
+}

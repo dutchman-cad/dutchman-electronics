@@ -73,8 +73,9 @@ without them.
 We read the solder mask layers' pads as the mask's openings, kept as drawn (the board's expansion rule is set to the measured one when it is the same everywhere; none is
 added otherwise), and tent a via on each side where no opening lies at its center. A note gives the
 number of openings per side and how much larger each is than the copper pad or via under it (our
-exports: exactly as large). A mask line, arc, or surface, a mask layer between copper layers, and
-a side with no mask layer (its vias' tenting is unknown) are counted in notes.
+exports: exactly as large). Lines, arcs, rings, and surfaces on a mask layer are openings too; a via
+in the box of one is not said to be tented on that side. A mask layer between copper layers, a side
+with no mask layer (its vias' tenting is unknown), and a via in such a box are counted in notes.
 
 The reader reads the pads of the solder paste layers as the stencil's openings, on a paste layer of
 the board for each side. A conversion to KiCad, Circuit JSON, or the neutral document keeps them.

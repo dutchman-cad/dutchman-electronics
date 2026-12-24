@@ -221,6 +221,10 @@ fn notes_say_where_kicad_goes_by_connection() {
         }});
         let (_, notes) = write(&value);
         assert_eq!(flattened(&notes, "vias/named"), 1 + count, "{layer} {net}");
+        // As a line of a part's footprint, it brings no ring back: KiCad 10.0.9 does not count it.
+        value["boards"]["b"]["routes"]["r"]["owner"] = json!({"kind": "component", "id": "c"});
+        let (_, notes) = write(&value);
+        assert_eq!(flattened(&notes, "vias/named"), 1, "{layer} {net}");
     }
 }
 

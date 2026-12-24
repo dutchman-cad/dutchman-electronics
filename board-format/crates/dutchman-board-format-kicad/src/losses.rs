@@ -972,6 +972,14 @@ fn said(stack: &Stackup) -> Vec<&'static str> {
         ),
         (any(|s| s.loss_tangent.is_some()), "loss tangents"),
         (any(|s| s.attributes.contains_key("color")), "colors"),
+        (
+            any(|s| s.name.as_ref().is_some_and(|n| !n.is_empty())),
+            "names",
+        ),
+        (
+            any(|s| s.attributes.keys().any(|k| k != "color") || s.source_ref.is_some()),
+            "other settings",
+        ),
         (any(|s| s.locked == Some(true)), "thickness locks"),
         (any(|s| s.copper_weight_oz.is_some()), "copper weights"),
         (any(|s| s.finish.is_some()), "copper finish"),

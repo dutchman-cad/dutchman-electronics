@@ -223,19 +223,31 @@ pub(super) struct Shared {
     paste: Option<(f64, f64)>,
 }
 
+/// Whether every board of the document has the mask expansion and the paste margin of its rule as
+/// settings of its own.
+pub(super) fn board_rules(document: &Document) -> (bool, bool) {
+    document
+        .boards
+        .values()
+        .map(Shared::of_board_rule)
+        .fold((true, true), |(mask, paste), rule| {
+            (mask && rule.mask.is_some(), paste && rule.paste.is_some())
+        })
+}
+
 /// Whether a note of the document says that a board rule was applied to each pad, and the KiCad
-/// board has that rule as its own setting, so that nothing of it is flattened there.
-pub(super) fn keeps_the_rule(document: &Document, note: &Note) -> bool {
+/// board has that rule as its own setting, so that nothing of it is flattened there. `rules` gives
+/// [`board_rules`].
+pub(super) fn keeps_the_rule(note: &Note, rules: impl FnOnce() -> (bool, bool)) -> bool {
     if note.code != "target.intent_flattened" {
         return false;
     }
     let [path] = note.field_paths.as_slice() else {
         return false;
     };
-    let mut rules = document.boards.values().map(Shared::of_board_rule);
     match path.as_str() {
-        "/solder_mask_expansion" => rules.all(|rule| rule.mask.is_some()),
-        "/pad_paste" => rules.all(|rule| rule.paste.is_some()),
+        "/solder_mask_expansion" => rules().0,
+        "/pad_paste" => rules().1,
         _ => false,
     }
 }

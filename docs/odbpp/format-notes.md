@@ -371,9 +371,10 @@ multiple of 90 degrees, surfaces with an arc or open contour. A matrix with a la
   symbols and orientation words of copper (`k10-one-resistor/steps/pcb/layers/f.mask/features`:
   `rect900.0x950.0` at (124.20,-115.0) and (125.80,-115.0), orientation `8`; `k10-one-thru-hole-pads/`
   `f.mask`: `r2000.0`, `r1800.0`, `oval2000.0x1400.0`). A pad there is an opening of the mask: it
-  is the place where the mask is absent. A line, arc, or surface on a mask layer is in no export,
-  so what it means is not established; they are counted, not read, as are the other records
-  copper does not read (negative polarity, unknown symbols, mirrored turns that are not a multiple of 90).
+  is the place where the mask is absent. A line, arc, ring, or surface on a mask layer is drawn
+  as an opening with the records copper uses. The records copper does not read (negative polarity,
+  unknown symbols, mirrored turns that are not a multiple of 90) are counted. A via whose center
+  lies in the box of a drawn opening may be open there, so that side is not said to be tented.
 - A via's pad on the mask (`@0 .pad_usage`, `;0=1`, `&0 VIA_ROUNDD800000`) is an opening
   like any other pad (`k10-via-tenting-spans/steps/pcb/layers/f.mask/features`: `r800.0` at
   (115,-115) and (125,-115)). Mask layers have no other attribute we use.

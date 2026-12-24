@@ -39,7 +39,7 @@ not see them. This is a limited milestone 2 envelope.
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
 | Free models | For KiCad and Circuit JSON, model instances on a [stand-in component](#bodies-of-no-part), with `target.intent_flattened`; for other targets `target.feature_dropped` |
-| Appearance | Outside this initial envelope: `target.feature_dropped` |
+| Appearance | Solder mask and silkscreen colors and copper finishes that the source states are kept (see [The sheets of the stack](#the-sheets-of-the-stack)); what else of the look is not kept gets `target.feature_dropped` |
 | Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance`, `edge_clearance`, `track_width`, `hole_size`, or [a smallest size](#design-rules-that-state-a-smallest-size)), with its source kind and scope as attributes. A width that differs by layer is left out of the neutral rule. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. A clearance or width rule for exactly one net or net class also becomes a neutral rule, with that selector, when the [priorities can be kept](../altium-design-rules.md#rules-for-one-net-or-net-class). When no clearance rule becomes a neutral rule and every one that is on states a least clearance, the rule `clearance-least` holds the smallest of them for every object, with a `target.intent_flattened` note ([how](../altium-design-rules.md#what-we-read)). Only the [Altium reader](../altium-design-rules.md) supplies rules |
 | Net classes | Net classes with their names, and the class of each net. A net that has a class but no copper is added. A class gets a clearance and a track width only from a design rule for it that became a neutral rule; when a design rule that is on names it in its scope and did not, one `Degraded` `rule.opaque_retained` note at `/boards/board/netclasses` counts and names such classes. Only the [Altium reader](../altium-design-rules.md#net-and-component-classes) supplies classes |
 | Differential pairs | Each pair with its name and its two nets, also those without copper. Pairs are never worked out from net names. Only the [Altium reader](../altium-design-rules.md#differential-pairs) supplies pairs; the KiCad writer notes those that KiCad will not find by their names |
@@ -124,7 +124,10 @@ and other sources leave links out with a note.
 - A link through a variable, or a relative path, stays as the source has it.
 - An absolute path, or one through a folder named `home` or `Users`, can name a person or a
   computer, which `privacy-check` counts as a personal trace. Only its file name stays, after
-  `${KIPRJMOD}/`.
+  `${KIPRJMOD}/`. When that would give two different links one name (two folders with a file of
+  that name, or one such folder beside a link that the source has to that name in the project's
+  folder; names compared without case), each link that would lose its folder is omitted with a
+  note that names the file. No part gets the model of another.
 - A link that is longer than 1024 bytes, holds control characters, or names no file is left out.
 - One note names the files to copy along, and the variables of the designer's own. A link through
   KiCad's library variables (`${KICAD10_3DMODEL_DIR}`, older names, and `${KISYS3DMOD}`) needs

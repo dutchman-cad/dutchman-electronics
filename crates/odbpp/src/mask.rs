@@ -9,7 +9,10 @@
 //! every opening on copper is larger by the same amount, that is the board's expansion rule.
 use super::*;
 use crate::copper::{contour, parse_as, Shape};
-use board_model::{Contour, CopperItem, MaskOpening, PadShape, Point, Segment};
+use board_model::{
+    unsay_tenting, Contour, CopperItem, MaskOpening, MaskReach, PadShape, Point, Segment,
+    MAX_MASK_REACH_TESTS,
+};
 
 /// Positions this close, in mm, are the same position.
 const TOLERANCE: f64 = 0.001;
@@ -332,6 +335,10 @@ pub(super) fn read(
         });
     }
 
+    let reaches: Vec<MaskReach> = drawn
+        .iter()
+        .filter_map(|m| MaskReach::of(m.side, &m.contour.segments, 0.0))
+        .collect();
     board.mask_openings.append(&mut drawn);
 
     // A via is tented on a side where the mask has no opening at its center.
@@ -356,6 +363,17 @@ pub(super) fn read(
         notes.push(note(
             Severity::Dropped,
             format!("{NOTE} {unknown} via tenting sides unavailable without a solder-mask layer"),
+        ));
+    }
+
+    let unsaid = unsay_tenting(&mut board.copper, &reaches, MAX_MASK_REACH_TESTS);
+    if unsaid > 0 {
+        notes.push(note(
+            Severity::Dropped,
+            format!(
+                "{NOTE} {unsaid} via tenting side(s) omitted: a drawn area or line on the solder \
+                 mask may lie over the via"
+            ),
         ));
     }
 
@@ -590,6 +608,25 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
             .filter(|m| m.side == Side::Top)
             .collect();
         assert_eq!(top.len(), 2);
+    }
+
+    #[test]
+    fn a_surface_over_a_via_takes_back_that_it_is_tented() {
+        // A 2 x 2 surface on the top mask around the via at (5, 5); the other via is at (10, 5).
+        let surface = "S P 0\nOB 4 4 I\nOS 6 4\nOS 6 6\nOS 4 6\nOS 4 4\nOE\nSE\n";
+        let (board, notes, result) = run(MATRIX, Some(surface), Some(""));
+        assert!(result.is_ok());
+        assert_eq!(board.mask_openings.len(), 1);
+        assert_eq!(
+            tented(&board),
+            vec![[None, Some(true)], [Some(true), Some(true)]]
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.message.contains("1 via tenting side(s) omitted")),
+            "{notes:?}"
+        );
     }
 
     #[test]

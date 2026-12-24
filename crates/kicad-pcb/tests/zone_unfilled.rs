@@ -131,3 +131,52 @@ fn a_zone_on_the_mask_or_the_silkscreen_is_a_drawn_area() {
     assert!(read_notes(&out).is_empty(), "{:?}", out.notes);
     assert!(out.board.pours.is_empty());
 }
+
+fn small(zone: &str) -> ReadOutcome {
+    read(&format!(
+        "(kicad_pcb (version 20260206) \
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) {zone})"
+    ))
+}
+
+#[test]
+fn a_zone_on_no_copper_layer_of_the_board_is_named() {
+    for layer in ["(layer \"In5.Cu\")", ""] {
+        let out = small(&format!(
+            "(zone (net \"A\") {layer} (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))"
+        ));
+        assert!(
+            out.notes
+                .iter()
+                .any(|n| n.message == "1 zone(s) on no copper layer of the board were omitted"),
+            "{layer}: {:?}",
+            out.notes
+        );
+    }
+}
+
+#[test]
+fn a_saved_fill_we_cannot_read_is_not_called_empty() {
+    let out = small(
+        "(zone (net \"A\") (layer \"F.Cu\") (fill yes) \
+         (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))) \
+         (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy oops 0))))",
+    );
+    assert!(
+        !out.notes
+            .iter()
+            .any(|n| n.message.contains("left empty") || n.message.contains("never filled")),
+        "{:?}",
+        out.notes
+    );
+    let mut lost = out.clone();
+    lost.keep_zone_notes(false);
+    assert!(lost.notes.iter().any(|n| n
+        .message
+        .starts_with("1 zone(s) whose saved fill we could not read (on net A, layer F.Cu)")));
+    let mut kept = out;
+    kept.keep_zone_notes(true);
+    assert!(kept.board.pour_notes.iter().any(|n| n
+        .message
+        .starts_with("1 zone(s) on net A, layer F.Cu, saved fill not read: kept without copper")));
+}

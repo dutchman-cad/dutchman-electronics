@@ -1312,24 +1312,31 @@ impl Reader {
         }
 
         // A part may have several CAD components, one for each of its models. Each goes to one
-        // part only: the one it names, or else the first of its source component.
+        // part only: the one it names, or else the first of its source component. A CAD
+        // component without a model link has no model to give away.
         let placed: std::collections::BTreeSet<&str> =
             cad_owners.iter().filter_map(|(_, pcb)| *pcb).collect();
-        let mut cads: BTreeMap<(&str, Option<&str>), Vec<&Value>> = BTreeMap::new();
+        let mut by_part: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        let mut by_source: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
         for cad in of("cad_component") {
+            if model_link(cad).is_none() {
+                continue;
+            }
             let source = text(cad, "source_component_id").unwrap_or_default();
-            let pcb = text(cad, "pcb_component_id").filter(|id| placed.contains(id));
-            cads.entry((source, pcb)).or_default().push(cad);
+            match text(cad, "pcb_component_id").filter(|id| placed.contains(id)) {
+                Some(pcb) => by_part.entry(pcb).or_default().push(cad),
+                None if !source.is_empty() => by_source.entry(source).or_default().push(cad),
+                None => self.skip("3D models that belong to no placed part omitted"),
+            }
         }
         for (part, (source, pcb)) in components.iter_mut().zip(cad_owners) {
-            let mut own = cads.remove(&(source, pcb)).unwrap_or_default();
-            if pcb.is_some() {
-                own.extend(cads.remove(&(source, None)).unwrap_or_default());
+            let mut own = pcb.and_then(|id| by_part.remove(id)).unwrap_or_default();
+            // Only parts and CAD components that name a source component meet by it.
+            own.extend(by_source.remove(source).unwrap_or_default());
+            for _ in MAX_PART_MODELS..own.len() {
+                self.skip("3D models past the first 64 of a part omitted");
             }
-            if own.len() > MAX_PART_MODELS {
-                self.skip("3D models of parts that have more than 64 omitted");
-                own.truncate(MAX_PART_MODELS);
-            }
+            own.truncate(MAX_PART_MODELS);
             for cad in own {
                 // Preserve OBJ then STEP preference; new mesh formats follow.
                 // Empty optional fields must not hide a later usable mesh URL.
@@ -1436,10 +1443,12 @@ impl Reader {
                 }
             }
         }
-        for cad in cads.into_values().flatten() {
-            if model_link(cad).is_some() {
-                self.skip("3D models that belong to no placed part omitted");
-            }
+        for _ in by_part
+            .into_values()
+            .chain(by_source.into_values())
+            .flatten()
+        {
+            self.skip("3D models that belong to no placed part omitted");
         }
         if reused_vias > 0 {
             self.notes.push(Note {

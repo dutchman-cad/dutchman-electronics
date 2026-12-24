@@ -79,6 +79,28 @@ impl<'a> Models<'a> {
         }
     }
 
+    /// Looks at every link that may be kept, before the first part.
+    pub(crate) fn look(&mut self, board: &b::Board) {
+        let Some(links) = self.links.as_mut() else {
+            return;
+        };
+        let of_parts = board.components.iter().flat_map(|part| {
+            let shown: &[b::ModelRef] = if part.models_hidden {
+                &[]
+            } else {
+                &part.models
+            };
+            shown.iter().chain(&part.hidden_models)
+        });
+        for model in of_parts.chain(&board.free_models) {
+            if let b::ModelSource::External { file, .. } = &model.source {
+                if links::is_path(file) && transform(model).is_some() {
+                    links.see(file);
+                }
+            }
+        }
+    }
+
     fn keep(&mut self, id: &'a str, doc: &mut n::Document) -> Option<Kept> {
         if let Some(kept) = self.by_id.get(id) {
             return Some(kept.clone());

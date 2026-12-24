@@ -32,6 +32,24 @@ enum Place {
     Moved,
 }
 
+/// The links that end in one file name in the project's folder.
+#[derive(Default)]
+struct Name {
+    /// The first link whose folder is left out, with `/` for each `\`.
+    moved: Option<String>,
+    /// Whether a different link also loses its folder.
+    others: bool,
+    /// Whether a link of the source already leads to this name in the project's folder.
+    stays: bool,
+}
+
+impl Name {
+    /// Whether a moved link would become one with a different link.
+    fn shared(&self) -> bool {
+        self.moved.is_some() && (self.others || self.stays)
+    }
+}
+
 /// The links of one conversion.
 #[derive(Default)]
 pub(super) struct Links {
@@ -42,9 +60,36 @@ pub(super) struct Links {
     /// Those of them whose folder was left out.
     moved: BTreeSet<String>,
     variables: BTreeSet<String>,
+    /// The file names in the project's folder, in lower case, since not every computer tells
+    /// two cases apart.
+    names: BTreeMap<String, Name>,
 }
 
 impl Links {
+    /// Looks at one link of the source before any is kept, so that two different links never
+    /// become one.
+    pub(super) fn see(&mut self, file: &str) {
+        let Some((uri, place)) = portable(file) else {
+            return;
+        };
+        match place {
+            Place::Moved => {
+                let name = self.names.entry(last(&uri).to_lowercase()).or_default();
+                let source = file.replace('\\', "/");
+                match &name.moved {
+                    None => name.moved = Some(source),
+                    Some(first) => name.others |= *first != source,
+                }
+            }
+            Place::Beside => {
+                if let Some(top) = at_top(&uri) {
+                    self.names.entry(top.to_lowercase()).or_default().stays = true;
+                }
+            }
+            Place::Library | Place::Own(_) => {}
+        }
+    }
+
     /// Gives the part an instance of the linked file, or says why not in a note.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn keep(
@@ -68,6 +113,24 @@ impl Links {
             );
             return;
         };
+        let name = last(&uri);
+        if place == Place::Moved
+            && self
+                .names
+                .get(&name.to_lowercase())
+                .is_some_and(Name::shared)
+        {
+            dropped(
+                doc,
+                field,
+                format!(
+                    "A link to the 3D model file {name:?} is omitted: the board has a different \
+                     link that ends in the same name, and without its folder, which can name a \
+                     person or a computer, the two would be one. Add the right model here."
+                ),
+            );
+            return;
+        }
         match place {
             Place::Library => {}
             Place::Own(variable) => {
@@ -171,7 +234,7 @@ pub(super) fn opacity_appearance(opacity: f64) -> n::Color {
 /// A resource for a link. We hold no bytes of it, so it states the length and the digest of no
 /// bytes.
 fn linked(uri: &str) -> n::Resource {
-    let name = uri.rsplit(['/', '\\']).next().unwrap_or(uri);
+    let name = last(uri);
     let lower = name.to_ascii_lowercase();
     let media = if lower.ends_with(".step") || lower.ends_with(".stp") {
         STEP_TYPE
@@ -191,6 +254,30 @@ fn linked(uri: &str) -> n::Resource {
         },
         native_checksum: None,
         license: None,
+    }
+}
+
+/// What follows the last separator of a path.
+fn last(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// The name of the file that a link to a file beside the board leads to, when that file stands
+/// in the project's folder itself.
+fn at_top(uri: &str) -> Option<&str> {
+    let mut at: Vec<&str> = Vec::new();
+    for part in variable(uri).1.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                at.pop()?;
+            }
+            _ => at.push(part),
+        }
+    }
+    match at.as_slice() {
+        [name] => Some(*name),
+        _ => None,
     }
 }
 

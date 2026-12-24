@@ -14,7 +14,9 @@ const MAX_OUTLINE_WORK: usize = 50_000_000;
 /// one would be copied and compared for each of them.
 const MAX_NAME_BYTES: usize = 4096;
 /// The attributes that hold such names.
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 20] = [
+    "OEMDesignNumber",
+    "OEMDesignNumberRef",
     "componentRef",
     "fromLayer",
     "geometry",
@@ -518,7 +520,18 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                             | "Cutout"
                             | "PolyBegin"
                             | "PolyStepSegment"
+                            | "Polyline"
+                            | "Outline"
+                            | "LineDescRef"
                     )
+                {
+                    used = true;
+                }
+                // A fill is read in an outline only.
+                if feature_kind == "CONDUCTOR"
+                    && name == "FillDesc"
+                    && path.iter().any(|p| p == "LayerFeature")
+                    && path.iter().any(|p| p == "Outline")
                 {
                     used = true;
                 }

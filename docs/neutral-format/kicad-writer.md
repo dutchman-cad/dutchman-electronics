@@ -825,7 +825,9 @@ We can keep the rings of a pad with a round drill in its middle and circular, ov
 rounded copper. Another pad that needs them gets a `target.feature_dropped` note.
 
 KiCad also draws a ring on a layer that has none in the document where a track or zone of the same
-net joins the hole. A `target.intent_flattened` note reports that.
+net joins the hole. A `target.intent_flattened` note reports that. A line or filled shape of a
+footprint brings no ring back: on a board of our own, KiCad 10.0.9 drew the inner ring of a via for
+a track that reached its hole, and for no footprint line or filled rectangle that did.
 
 We measured the forms on boards made by hand with KiCad 10.0.9. It saved a via's `padstack` with an
 entry for every copper layer but `F.Cu`, for through, blind, and buried vias, and joined copper on
@@ -1083,8 +1085,9 @@ list the other two `attr` words.
 | A group | `(group "NAME" (uuid ...) (locked yes) (members ...))` |
 
 A copper shape of a net tie has to be in the footprint: as a drawing of the board, KiCad 10.0.9
-reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`; the IDs
-are numbers of ours, so the same document gives the same file. KiCad keeps one group for each
+reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`, and
+the group lists it; the IDs are numbers of ours, so the same document gives the same file. A KiCad
+zone keeps its own ID (`kicad.uuid`): it gets no second one, and its group lists that ID. KiCad keeps one group for each
 item. A locked pad, or a locked drawing or text inside a footprint, is not locked in the new
 file, and a note says so.
 
