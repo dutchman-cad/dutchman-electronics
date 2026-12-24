@@ -196,13 +196,12 @@ fn a_kicad_5_board_reads_as_kicad_10_saves_it() {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                short((
-                    &p.outline,
-                    &p.net,
-                    p.clearance,
-                    p.thermal,
-                    b.zone_settings.pours.get(&i),
-                ))
+                // KiCad 10 makes an ID from the zone's old time stamp. We keep only real IDs.
+                let mut own = b.zone_settings.pours.get(&i).cloned();
+                if let Some(own) = &mut own {
+                    own.own.remove("kicad.uuid");
+                }
+                short((&p.outline, &p.net, p.clearance, p.thermal, own))
             })
             .collect();
         all.sort();
