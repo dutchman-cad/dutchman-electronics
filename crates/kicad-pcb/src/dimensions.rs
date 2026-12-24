@@ -17,6 +17,27 @@ fn size(n: &Node, key: &str) -> Option<f64> {
         .filter(|v| (0.0..=MAX_SIZE).contains(v))
 }
 
+/// The lines a dimension of KiCad 4 or 5 saved: its extension lines, its crossbar, and its
+/// arrowheads, each drawn with the dimension's width. KiCad 10.0.9 plots exactly these for our
+/// hand-written `k5-text`. `None` when one is missing or unreadable.
+pub(crate) fn saved_lines(node: &Node) -> Option<Vec<Line>> {
+    let width = size(node, "width")?;
+    [
+        "feature1", "feature2", "crossbar", "arrow1a", "arrow1b", "arrow2a", "arrow2b",
+    ]
+    .iter()
+    .map(|name| {
+        let mut points = node.child(name)?.child("pts")?.children("xy");
+        let a = points.next()?.pair()?;
+        let b = points.next()?.pair()?;
+        [a.0, a.1, b.0, b.1]
+            .iter()
+            .all(|v| v.abs() <= MAX_COORDINATE)
+            .then_some((a, b, width))
+    })
+    .collect()
+}
+
 /// Returns no strokes for unknown kinds, unsupported orientation, or invalid numbers.
 /// The output is bounded to three strokes per dimension.
 pub(crate) fn lines(node: &Node) -> Option<Vec<Line>> {

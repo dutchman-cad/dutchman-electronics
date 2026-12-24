@@ -1582,15 +1582,15 @@
   },
   "pour-modes.PcbDoc/default": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
-    "manifest.json": "724dd10d75a8cd4416f02bdc02173f6ba0ce62e70378b009bef5ad1b6454c368"
+    "manifest.json": "cab51c4ea837d1cbf7b3ce9a6c50348b268bd46cd69a8c0be11889fb469c528f"
   },
   "pour-modes.PcbDoc/laminate-all-conformal": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
-    "manifest.json": "5dd184a0e97b6ef9ada5bd10cf497fdb670f01f3470099ae9c15f8c0db598f5e"
+    "manifest.json": "b2cb1ae4013ad9e15eaeadab479fccec30c767132fb664d0618d63c379a8d927"
   },
   "pour-modes.PcbDoc/laminate-all-flat": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
-    "manifest.json": "36add3cfc414524f3e6c3720345c16bf099b687fe61af8f36b7c1dcdde6af47f"
+    "manifest.json": "d3b882430d61456f2193142dc44100a82c677cecb0a34c04f18f9492dcfaa603"
   },
   "quoted-component-strings.PcbDoc/default": {
     "board.step": "ee2ef97a472eaa3d48aa8bfe32473dd346af919678c4674af6f5c76b32967a92",
@@ -1795,19 +1795,19 @@
   },
   "variants-project/variants-board.PcbDoc/default": {
     "board.step": "f222ebd313e2c37a57bdfedd8ba09ac6d6adf744400a9b82526e53d21c5823e9",
-    "manifest.json": "5b51ad09901c096d6160018e61f6039974ec3095a71ff31fd9030a45bbdc476e",
+    "manifest.json": "cbff54804a976afe2dacd4a14081afb42c28d17739a16062ece4249bd23db812",
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
     "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
   },
   "variants-project/variants-board.PcbDoc/laminate-all-conformal": {
     "board.step": "f222ebd313e2c37a57bdfedd8ba09ac6d6adf744400a9b82526e53d21c5823e9",
-    "manifest.json": "1e78f97b7a4f8f23a14438cb3d2737c80a4e8312a149d7e032a2304362d5391e",
+    "manifest.json": "c1e146623d4b3a1c67c8a64059e4851dea67fa8d92f62297785cf27e0546777c",
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
     "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
   },
   "variants-project/variants-board.PcbDoc/laminate-all-flat": {
     "board.step": "f222ebd313e2c37a57bdfedd8ba09ac6d6adf744400a9b82526e53d21c5823e9",
-    "manifest.json": "64d710b8dcea457479c86a04871ac7ecd1e5435fe170dcdf1308cf2b18c819fc",
+    "manifest.json": "b47675d08d1b9759b0acdfd29f042bd3ced0005b567b26d725f40c651798c1e9",
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
     "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
   },

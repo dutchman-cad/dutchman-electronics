@@ -96,6 +96,8 @@ fn only_the_known_gaps_are_warned_about() {
     let known = [
         "6 text(s) on layer F.Fab (only silkscreen and copper texts are read)",
         "1 text(s) on layer B.Fab (only silkscreen and copper texts are read)",
+        "1 title block company field(s) (omitted)",
+        "1 title block revision field(s) (omitted)",
     ];
     let unexpected: Vec<&str> = o
         .notes

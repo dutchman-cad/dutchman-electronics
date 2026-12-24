@@ -103,6 +103,8 @@ struct Left {
     strokes: usize,
     texts: BTreeSet<String>,
     unsided: usize,
+    /// Layers without a features file.
+    missing: usize,
 }
 
 /// Reads the silkscreen of every silkscreen layer into `board`: a layer each, then its graphics.
@@ -115,12 +117,25 @@ pub(super) fn read(
 ) -> Result<Vec<Note>, ReadError> {
     let mut left = Left::default();
     let mut indexes: Vec<(usize, Option<Side>)> = Vec::new();
+    // Each part's designator and whether it is on top, so that a stroke of text finds its part
+    // without a walk over all parts.
+    let parts: BTreeSet<(&str, bool)> = board
+        .components
+        .iter()
+        .map(|c| (c.designator.as_str(), c.side == Side::Top))
+        .collect();
+    let mut names = Budget::new(
+        MAX_PART_NAME_BYTES,
+        "the silkscreen repeats too many bytes of part names",
+    );
     for matrix_layer in layers(job) {
         let side = side_of(job, matrix_layer);
-        let Some(path) = layer_path(step, &matrix_layer.name, "features") else {
-            continue;
+        let bytes = match layer_path(step, &matrix_layer.name, "features") {
+            Some(path) => tree.file(&path, MAX_FEATURE_BYTES)?,
+            None => None,
         };
-        let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
+        let Some(bytes) = bytes else {
+            left.missing = left.missing.saturating_add(1);
             continue;
         };
         let parsed = copper::parse_as(&bytes, true, false).map_err(|e| match e {
@@ -151,11 +166,9 @@ pub(super) fn read(
                         .insert(string.chars().take(SHOWN_CHARS).collect());
                 }
                 // A text that spells the designator of a part on this side is that part's.
-                owner = board
-                    .components
-                    .iter()
-                    .find(|c| c.designator == string && Some(c.side) == side)
-                    .map(|c| c.designator.clone());
+                if side.is_some_and(|s| parts.contains(&(string, s == Side::Top))) {
+                    owner = Some(names.copy(string)?);
+                }
             }
             board.graphics.push(graphic(index, shape, owner));
         }
@@ -284,6 +297,16 @@ fn notes(left: Left) -> Vec<Note> {
         out.push(note(
             Severity::Dropped,
             format!("ODB++: {n} silkscreen record(s) are omitted: {why}{shown}"),
+        ));
+    }
+    if left.missing > 0 {
+        out.push(note(
+            Severity::Dropped,
+            format!(
+                "ODB++: {} silkscreen layer(s) have no features file that we \
+                 read; any printing on them is omitted",
+                left.missing
+            ),
         ));
     }
     if left.unsided > 0 {

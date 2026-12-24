@@ -311,7 +311,8 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   at those centers. The 2.0 mm non-plated hit at (130,-115) has no pad on any signal layer; it
   is a round pad of its own size on the first copper layer. A via hit takes its ring from the
   round `.pad_usage` 1 pad at the same position (`r800.0` in `k10-one-track-arc-via`, at
-  (140,-120), on `f.cu` and `b.cu`). Tenting remains unknown. Unsupported drill feature records,
+  (140,-120), on `f.cu` and `b.cu`), from the topmost layer the drill reaches that has one. Rings
+  of other sizes on its other layers are counted in a note. Tenting remains unknown. Unsupported drill feature records,
   via pads with no hit and hits with no pad receive counted notes.
 
 ## Parts (step 5)
@@ -332,6 +333,8 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   their pin coordinates are already in the board frame and are not mirrored again.
 - `TOP` fields are pin index, board X/Y, angle, mirror marker, net index, subnet
   index, and pin name (`k10-one-resistor/.../components`: two pins, indices 0/1).
+  The pin name is the pad number. `k10-one-thru-hole-pads` writes `NPTH0` for the pad its
+  board leaves unnumbered, so `NPTH` and a count is read as no number.
   Component indices are zero-based CMP order separately on each side: in
   `k10-model-placements/.../comp_+_top/components`, U4 is 0 and U3 is 1;
   bottom U1 is 0 and U2 is 1.

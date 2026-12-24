@@ -36,6 +36,9 @@ pub(crate) struct Job {
     /// `GeneralSpecs` flags set to true that describe the board's manufacture: impedance control,
     /// castellated holes, edge plating, edge connector.
     pub flags: Vec<String>,
+    /// `ViaProtection`: the IPC-4761 types the job says the board's vias have, `None` left out. It
+    /// does not say which vias.
+    pub via_protection: Vec<String>,
     /// Material properties some `MaterialStackup` entry gives beyond type, thickness and color.
     pub material_properties: Vec<String>,
 }
@@ -126,6 +129,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
         .filter(|f| at(f) == Some(&Value::Bool(true)))
         .map(|f| (*f).to_string())
         .collect();
+    let via_protection = at("ViaProtection")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(text)
+        .filter(|t| t != "None")
+        .collect();
     let materials = v.get("MaterialStackup").and_then(Value::as_array);
     let given = |property: &str| {
         let present = |x: &Value| x.get(property).is_some_and(|y| !y.is_null());
@@ -139,6 +149,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
     Ok(Job {
         design_rules,
         flags,
+        via_protection,
         material_properties,
         project,
         name,

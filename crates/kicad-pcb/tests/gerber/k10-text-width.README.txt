@@ -1,0 +1,16 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-text-width: 20 silkscreen texts whose width differs from their height, and square ones to compare, one per cell of a grid 20 mm apart (4 across). Cell i (counting from 0, left to right then down) is at (110 + 20 * (i mod 4), 110 + 20 * (i div 4)) on KiCad's page. We hand-wrote the board and ran KiCad 10.0.9 on it as a program: `kicad-cli pcb upgrade --force` saved the file that is here. KiCad writes a text's size as (size HEIGHT WIDTH).
+
+Every text is "HIH" with a 0.25 mm pen, on the top silkscreen, centered, unless noted. Sizes are height by width in mm.
+
+- 0: 2 x 2. 1: 2 x 1. 2: 1 x 2.
+- 3: 2 x 1, left bottom. 4: 2 x 1, right top. 5: 3 x 1.5, pen 0.15, left.
+- 6: 2 x 1, left top, turned 30 degrees. 7: 2 x 1, left, mirrored, on the bottom silkscreen.
+- 8: 2 x 1, "HIH" over "HIH". 9: 2 x 0.8, pen 0.4.
+- 10: 2 x 1, italic. 11: 2 x 2, italic. 12: 1 x 2, italic.
+- 13: 2 x 1, no pen stated.
+- 14: 2 x 1, knockout. 15: 2 x 2, knockout. 16: 1 x 2, knockout.
+- 17: 1 x 2, no pen stated. 18: 1 x 2, pen 0.4. 19: 2 x 1, bold, no pen stated.
+
+`kicad-cli pcb export gerbers --layers F.SilkS,B.SilkS --no-protel-ext` gave the Gerber files from which fixtures/kicad/gerber_text_extents.py made the two k10-text-width extents files here: one line for each text, the box of its pen strokes; for a knockout text, the box around its letters.

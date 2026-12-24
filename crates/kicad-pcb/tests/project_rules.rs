@@ -1,0 +1,147 @@
+//! The design rules of a KiCad project file, against `k10-project-rules.README.txt`: KiCad 10.0.9
+//! saved that file and printed the class of each net.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use std::collections::BTreeSet;
+
+use kicad_pcb::{project_rules, ProjectClass};
+
+const PROJECT: &[u8] = include_bytes!("boards/k10-project-rules.kicad_pro");
+const NETS: [&str; 5] = ["USB_P", "USB_N", "+3V3", "SIG", "MIX"];
+
+fn near(value: Option<f64>, expected: f64) -> bool {
+    value.is_some_and(|v| (v - expected).abs() <= 0.001)
+}
+
+/// A class's name, priority, values, and nets.
+type Expected = (&'static str, Option<i32>, [f64; 6], &'static [&'static str]);
+
+/// clearance, track, via, via drill, pair width, pair gap
+fn values(class: &ProjectClass) -> [Option<f64>; 6] {
+    [
+        class.clearance,
+        class.track_width,
+        class.via_diameter,
+        class.via_drill,
+        class.diff_pair_width,
+        class.diff_pair_gap,
+    ]
+}
+
+#[test]
+fn the_classes_their_values_and_their_nets_are_those_kicad_shows() {
+    let rules = project_rules(PROJECT, &BTreeSet::from(NETS)).unwrap();
+    let expected: [Expected; 3] = [
+        ("Default", None, [0.15, 0.13, 0.45, 0.2, 0.14, 0.16], &[]),
+        (
+            "Fast",
+            Some(0),
+            [0.1, 0.12, 0.5, 0.25, 0.12, 0.17],
+            &["MIX", "USB_N", "USB_P"],
+        ),
+        (
+            "Power",
+            Some(1),
+            [0.3, 0.5, 0.8, 0.4, 0.18, 0.19],
+            &["+3V3", "MIX"],
+        ),
+    ];
+    assert_eq!(rules.classes.len(), 3);
+    for (class, (name, priority, numbers, nets)) in rules.classes.iter().zip(expected) {
+        assert_eq!(class.name, name);
+        assert_eq!(class.priority, priority, "{name}");
+        for (value, expected) in values(class).into_iter().zip(numbers) {
+            assert!(near(value, expected), "{name}: {value:?} {expected}");
+        }
+        assert!(
+            class.nets.iter().eq(nets.iter()),
+            "{name}: {:?}",
+            class.nets
+        );
+    }
+    assert_eq!(
+        rules.problems,
+        ["The microvia sizes and differential pair via gap of 3 net class(es) are left out"]
+    );
+    assert!(!rules.exclusions);
+}
+
+#[test]
+fn the_board_minimums_are_those_saved() {
+    let rules = project_rules(PROJECT, &BTreeSet::new()).unwrap();
+    for (key, expected) in [
+        ("min_clearance", 0.09),
+        ("min_track_width", 0.1),
+        ("min_via_diameter", 0.4),
+        ("min_through_hole_diameter", 0.2),
+        ("min_via_annular_width", 0.05),
+        ("min_hole_to_hole", 0.21),
+        ("min_hole_clearance", 0.22),
+        ("min_copper_edge_clearance", 0.23),
+    ] {
+        let value = rules.minimums.get(key).and_then(|v| v.as_f64());
+        assert!(near(value, expected), "{key}: {value:?}");
+    }
+    assert_eq!(rules.minimums.len(), 17);
+    for (check, severity) in [("clearance", "error"), ("hole_to_hole", "warning")] {
+        assert_eq!(
+            rules.severities.get(check).map(String::as_str),
+            Some(severity)
+        );
+    }
+    assert!(!rules.minimums.contains_key("max_error"));
+}
+
+/// A class lists its nets itself only in net settings of version 2, and before version 4 the order
+/// of the classes is their priority. Both as KiCad 10.0.9 read hand-made projects.
+#[test]
+fn older_net_settings_list_nets_in_the_class_and_rank_classes_by_their_order() {
+    let project = |version: u8| {
+        format!(
+            r#"{{"net_settings":{{"meta":{{"version":{version}}},"classes":[
+                {{"name":"Default"}},
+                {{"name":"Zed","priority":5,"nets":["A","GONE"]}},
+                {{"name":"Abe","priority":0}}],
+                "netclass_assignments":{{"B":"Abe"}}}}}}"#
+        )
+    };
+    let nets = BTreeSet::from(["A", "B"]);
+    let read = |version| project_rules(project(version).as_bytes(), &nets).unwrap();
+    let priorities = |version| {
+        let classes = read(version).classes;
+        classes.iter().map(|c| c.priority).collect::<Vec<_>>()
+    };
+    assert_eq!(priorities(2), [None, Some(1), Some(2)]);
+    assert_eq!(priorities(4), [None, Some(5), Some(0)]);
+    assert!(read(2).classes[1].nets.iter().eq(["A"].iter()));
+    assert!(read(3).classes[1].nets.is_empty());
+    // One name as well as a list of names.
+    assert!(read(4).classes[2].nets.iter().eq(["B"].iter()));
+}
+
+#[test]
+fn a_value_we_cannot_take_is_named() {
+    let project = br#"{"board":{"design_settings":{"rules":{"min_clearance":"0.2"},
+        "rule_severities":{"clearance":2}}},
+        "net_settings":{"meta":{"version":4},"classes":{},"netclass_patterns":{},
+        "netclass_assignments":[["A","P"]]}}"#;
+    let rules = project_rules(project, &BTreeSet::from(["A"])).unwrap();
+    for word in [
+        "min_clearance",
+        "severity",
+        "classes",
+        "netclass_patterns",
+        "netclass_assignments",
+    ] {
+        assert!(
+            rules.problems.iter().any(|p| p.contains(word)),
+            "{word}: {:?}",
+            rules.problems
+        );
+    }
+}

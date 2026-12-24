@@ -1,0 +1,12 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by hand in the form KiCad 5 saves (version 20171130), with renamed copper layers:
+layer 0 is Top, 1 is GND.Cu, 2 is VCC_plane, 31 is Bot. KiCad 10.0.9 names them F.Cu, In1.Cu,
+In2.Cu, and B.Cu, and keeps the old names as user names. All copper is on the net GND.
+
+- Board 9 x 9 from (0,0).
+- Four tracks 0.3 wide from x 1 to x 5: at y 1 on Top, 2 on GND.Cu, 3 on VCC_plane, 4 on Bot.
+- A blind via at (5,2) from Top to GND.Cu, size 0.6, drill 0.3.
+- One zone on GND.Cu, minimum width 0.25, whose saved fill is the triangle (1,1), (8,1), (8,8):
+  the copper reaches 0.125 further, so it spans x 0.875 to 8.125 and y 0.875 to 8.125.
+- Two footprints, one on Top and one on Bot.

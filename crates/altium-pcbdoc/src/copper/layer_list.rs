@@ -14,10 +14,13 @@ use board_model::{
 };
 
 use super::{
-    is_overlay, read_u32, solder_mask_side, CopperLayers, INTERNAL_PLANES, KEEPOUT_LAYER,
-    MAX_RECORDS, PAD_BLOCKS, PAD_GEOMETRY_BLOCK, PAD_RECORD,
+    read_u32, CopperLayers, INTERNAL_PLANES, MAX_LAYER_NUMBER, MAX_RECORDS, PAD_BLOCKS,
+    PAD_GEOMETRY_BLOCK, PAD_RECORD,
 };
 use crate::board::Properties;
+use crate::layer_number::{
+    of_stack_record, overlay_side, paste_side, solder_mask_side, KEEPOUT_NUMBER, MULTI_LAYER,
+};
 
 /// The layer byte of each pad of `/Pads6/Data` (its geometry block's byte 0), framed as
 /// [`super::pads`] frames them. Stops at an unknown record type, as that does.
@@ -66,15 +69,11 @@ impl Tally {
         let vias = super::vias(data, layers, &mut Vec::new(), &mut notes)?;
         for via in vias {
             if let board_model::CopperItem::Via { layers: span, .. } = via {
-                for (number, name) in layers.names.iter().enumerate() {
-                    let Ok(number) = u8::try_from(number) else {
+                for number in 0..=MAX_LAYER_NUMBER {
+                    let Some(index) = layers.stack_index(number) else {
                         continue;
                     };
-                    let Some(index) = layers.by_number.get(usize::from(number)).copied().flatten()
-                    else {
-                        continue;
-                    };
-                    if name.as_deref() != Some("Multi-Layer")
+                    if number != MULTI_LAYER
                         && layers
                             .layers
                             .get(index)
@@ -87,8 +86,8 @@ impl Tally {
             }
         }
         for body in super::records(data, 0x03, "/Vias6/Data", &mut notes)? {
-            if body.first() == Some(&74) {
-                self.add(74, |c| &mut c.vias);
+            if body.first() == Some(&MULTI_LAYER) {
+                self.add(MULTI_LAYER, |c| &mut c.vias);
             }
         }
         Ok(())
@@ -107,7 +106,8 @@ impl Tally {
     }
 }
 
-/// A side from a layer name that starts with `Top` or `Bottom`.
+/// A side for the listing of a layer that is no copper, overlay, paste, or solder layer, from a
+/// name that starts with `Top` or `Bottom`.
 fn side_by_name(name: &str) -> Option<Side> {
     if name.starts_with("Top") {
         Some(Side::Top)
@@ -121,30 +121,26 @@ fn side_by_name(name: &str) -> Option<Side> {
 impl CopperLayers {
     /// What the reader draws layer byte `number` as with no mapping, and the side it has.
     fn drawn_as(&self, number: u8, name: &str) -> (DrawnAs, Option<Side>) {
-        if name == KEEPOUT_LAYER {
+        if number == KEEPOUT_NUMBER {
             return (DrawnAs::LeftOut, None);
         }
-        if let Some(layer) = self
-            .by_number
-            .get(usize::from(number))
-            .copied()
-            .flatten()
-            .and_then(|i| self.layers.get(i))
-        {
-            if name == "Multi-Layer" {
+        if let Some(index) = self.stack_index(number) {
+            if number == MULTI_LAYER {
                 return (DrawnAs::AllCopper, None);
             }
             return (
-                DrawnAs::Copper(copper_number(&self.layers, name)),
-                layer.side,
+                DrawnAs::Copper(copper_number(&self.layers, index)),
+                self.layers.get(index).and_then(|l| l.side),
             );
         }
-        if let Some(side) = solder_mask_side(name) {
+        if let Some(side) = solder_mask_side(number) {
             return (DrawnAs::Mask(side), Some(side));
         }
-        if is_overlay(name) {
-            let side = side_by_name(name);
-            return (DrawnAs::Silkscreen(side), side);
+        if let Some(side) = overlay_side(number) {
+            return (DrawnAs::Silkscreen(Some(side)), Some(side));
+        }
+        if let Some(side) = paste_side(number) {
+            return (DrawnAs::LeftOut, Some(side));
         }
         let side = self
             .mech(number)
@@ -153,43 +149,52 @@ impl CopperLayers {
     }
 
     /// Every layer the board uses, stack layers first in stack order, then the others by layer
-    /// byte. Each name once.
+    /// byte. Two layers with one name are both listed.
     pub(crate) fn listing(&self, board: &Properties, tally: &Tally) -> Vec<LayerListing> {
-        let mut stack: Vec<&str> = Vec::new();
+        self.listed(board, tally)
+            .into_iter()
+            .map(|(_, listing)| listing)
+            .collect()
+    }
+
+    /// [`Self::listing`] with the layer byte of each layer.
+    fn listed(&self, board: &Properties, tally: &Tally) -> Vec<(u8, LayerListing)> {
+        let mut stack: Vec<Option<u8>> = Vec::new();
         for n in 0..10_000usize {
-            let Some(name) = board.get(&format!("V9_STACK_LAYER{n}_NAME")) else {
+            if board.get(&format!("V9_STACK_LAYER{n}_NAME")).is_none() {
                 break;
-            };
-            stack.push(name);
+            }
+            stack.push(of_stack_record(board, n));
         }
-        let mut chosen: Vec<(usize, u8, &str)> = Vec::new();
-        for (number, name) in self.names.iter().enumerate() {
-            let (Ok(number), Some(name)) = (u8::try_from(number), name.as_deref()) else {
+        let mut chosen: Vec<(usize, u8)> = Vec::new();
+        for number in 0..=MAX_LAYER_NUMBER {
+            if !matches!(self.names.get(usize::from(number)), Some(Some(_))) {
                 continue;
-            };
-            let in_stack = stack.iter().position(|s| *s == name);
+            }
+            let in_stack = stack.iter().position(|s| *s == Some(number));
             let enabled = board
                 .get(&format!("LAYER{number}MECHENABLED"))
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("TRUE"));
             let used = in_stack.is_some()
-                || name == "Multi-Layer"
+                || number == MULTI_LAYER
                 || enabled
                 || self.mech(number).is_some()
                 || tally.get(number).total() > 0;
-            if used && !chosen.iter().any(|(_, _, n)| *n == name) {
-                chosen.push((in_stack.unwrap_or(usize::MAX), number, name));
+            if used {
+                chosen.push((in_stack.unwrap_or(usize::MAX), number));
             }
         }
-        chosen.sort_by_key(|(order, number, _)| (*order, *number));
+        chosen.sort_unstable();
         chosen
             .into_iter()
-            .map(|(_, number, name)| {
-                let (drawn_as, side) = self.drawn_as(number, name);
+            .map(|(_, number)| {
+                let name = self.name(number);
+                let (drawn_as, side) = self.drawn_as(number, &name);
                 let mech = self.mech(number);
                 let plane =
                     INTERNAL_PLANES.contains(&number) && matches!(drawn_as, DrawnAs::Copper(_));
-                LayerListing {
-                    name: name.to_string(),
+                let listing = LayerListing {
+                    name,
                     drawn_as,
                     side,
                     kind: mech
@@ -200,7 +205,8 @@ impl CopperLayers {
                     purpose: mech.map(|m| LayerPurpose::from_words(&m.kind)),
                     role_source: None,
                     counts: tally.get(number),
-                }
+                };
+                (number, listing)
             })
             .collect()
     }
@@ -212,9 +218,9 @@ impl CopperLayers {
     /// pair.
     pub(crate) fn complete(&mut self, board: &Properties, tally: Option<&Tally>) {
         let none = Tally::default();
-        for listed in self.listing(board, tally.unwrap_or(&none)) {
-            if !self.layers.iter().any(|l| l.name == listed.name) {
-                self.layers.push(Layer {
+        for (number, listed) in self.listed(board, tally.unwrap_or(&none)) {
+            if self.index_of(number).is_none() {
+                let layer = Layer {
                     name: listed.name,
                     kind: LayerKind::Other,
                     side: listed.side,
@@ -222,36 +228,23 @@ impl CopperLayers {
                     purpose: None,
                     pair: None,
                     counts: None,
-                });
+                };
+                self.add(number, layer);
             }
         }
-        let number_of = |names: &[Option<String>], name: &str| {
-            names
-                .iter()
-                .position(|n| n.as_deref() == Some(name))
-                .and_then(|n| u8::try_from(n).ok())
-        };
-        let mut pairs = Vec::new();
-        for index in 0..self.layers.len() {
-            let Some(name) = self.layers.get(index).map(|l| l.name.clone()) else {
+        for number in 0..=MAX_LAYER_NUMBER {
+            let Some(index) = self.index_of(number) else {
                 continue;
             };
-            let Some(number) = number_of(&self.names, &name) else {
-                continue;
-            };
-            if let Some(other) = self.mech_pairs.get(usize::from(number)).copied().flatten() {
-                pairs.push((index, self.name(other)));
-            }
+            let other = self.mech_pairs.get(usize::from(number)).copied().flatten();
+            let pair = other.and_then(|other| self.index_of(other));
             let purpose = self.mech(number).map(|m| LayerPurpose::from_words(&m.kind));
             if let Some(layer) = self.layers.get_mut(index) {
                 layer.counts = tally.map(|t| t.get(number));
                 layer.purpose = purpose;
-            }
-        }
-        for (index, other) in pairs {
-            let pair = self.layers.iter().position(|l| l.name == other);
-            if let Some(layer) = self.layers.get_mut(index) {
-                layer.pair = pair;
+                if other.is_some() {
+                    layer.pair = pair;
+                }
             }
         }
     }

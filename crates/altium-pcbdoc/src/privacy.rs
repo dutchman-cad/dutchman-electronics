@@ -137,6 +137,7 @@ fn check_within(bytes: &[u8], options: &Options, stream_limit: u64) -> Result<Re
         if seen >= MAX_ENTRIES {
             return Err(ReadError::Invalid("too many entries".into()));
         }
+        crate::check_path_length(entry.path())?;
         if entry.is_stream() {
             stream_bytes = stream_bytes
                 .checked_add(entry.len())
@@ -264,6 +265,10 @@ fn check_fonts(
         let name = format!("{stream} font {i} unpacked");
         match truetype_names(&file) {
             Some(texts) => {
+                // The records of a small font can all point at one long string, so what they
+                // expand to is charged like unpacked data.
+                let text_bytes: usize = texts.iter().map(|(_, text)| text.len()).sum();
+                *budget = budget.saturating_sub(text_bytes);
                 check_texts(&name, texts, options, report);
                 check_watched(&name, &file, options, report);
             }
@@ -495,8 +500,7 @@ fn decode_references(text: &str) -> Option<String> {
         out.push_str(before);
         let decoded = from_amp
             .get(1..)
-            .and_then(|r| r.split_once(';'))
-            .filter(|(body, _)| body.len() <= 10)
+            .and_then(split_reference)
             .and_then(|(body, after)| reference(body).map(|c| (c, after)));
         match decoded {
             Some((c, after)) => {
@@ -512,6 +516,20 @@ fn decode_references(text: &str) -> Option<String> {
     }
     out.push_str(rest);
     changed.then_some(out)
+}
+
+/// The longest body of a reference that is decoded, in bytes.
+const MAX_REFERENCE: usize = 10;
+
+/// Splits what follows an `&` at its `;`, or `None` when no `;` ends a body of at most
+/// [`MAX_REFERENCE`] bytes. Only those bytes are looked at, so text with many `&` and no `;`
+/// takes work in proportion to its length.
+fn split_reference(text: &str) -> Option<(&str, &str)> {
+    let end = text
+        .bytes()
+        .take(MAX_REFERENCE + 1)
+        .position(|b| b == b';')?;
+    Some((text.get(..end)?, text.get(end + 1..)?))
 }
 
 /// The character a reference body (between `&` and `;`) stands for.
@@ -1275,5 +1293,59 @@ mod tests {
         let report = check_project(&std::fs::read(file)?, &Options::default())?;
         assert!(report.is_clean(), "{:?}", report.findings);
         Ok(())
+    }
+
+    #[test]
+    fn a_reference_s_end_is_looked_for_in_its_longest_length_only() {
+        assert_eq!(split_reference("1234567890;x"), Some(("1234567890", "x")));
+        assert_eq!(split_reference("12345678901;x"), None);
+        assert_eq!(
+            split_reference("\u{fc}\u{fc}\u{fc}\u{fc}\u{fc}\u{fc};"),
+            None
+        );
+        assert_eq!(decode_references(&"&".repeat(5_000)), None);
+        assert_eq!(
+            decode_references("&&amp;x&#xFC;").as_deref(),
+            Some("&&x\u{fc}")
+        );
+    }
+
+    /// A font whose two name records point at the same 20 bytes costs its file and 40 bytes.
+    #[test]
+    fn the_names_of_a_font_are_charged_to_the_shared_budget() {
+        let mut file = vec![0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        file.extend_from_slice(b"name");
+        for value in [0u32, 28, 50] {
+            file.extend_from_slice(&value.to_be_bytes());
+        }
+        // The table's format, its number of records, and where its strings start.
+        for value in [0u16, 2, 30] {
+            file.extend_from_slice(&value.to_be_bytes());
+        }
+        for _ in 0..2 {
+            for value in [1u16, 0, 0, 1, 20, 0] {
+                file.extend_from_slice(&value.to_be_bytes());
+            }
+        }
+        file.extend_from_slice(&[b'a'; 20]);
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(&file, 6);
+        let mut data = Vec::new();
+        for _ in 0..3 {
+            data.extend_from_slice(&4u32.to_le_bytes());
+            data.extend_from_slice(b"A\0\0\0");
+        }
+        data.extend_from_slice(&[0, 0, 1]);
+        data.extend_from_slice(&u32::try_from(packed.len()).unwrap().to_le_bytes());
+        data.extend_from_slice(&packed);
+        let mut budget = 1_000;
+        let mut report = Report::default();
+        check_fonts(
+            FONTS_STREAM,
+            &data,
+            &Options::default(),
+            &mut budget,
+            &mut report,
+        );
+        assert_eq!(budget, 1_000 - file.len() - 40);
     }
 }

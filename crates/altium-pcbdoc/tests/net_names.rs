@@ -56,10 +56,8 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
             ("track", &[Some("SIG")]),
             ("region", &[Some("SIG")]),
         ],
-        // Known gap: the tracks poured for the hatched and outline-only GND pours have no
-        // net of their own, and we have not yet found how a track names its pour (bytes 5..7
-        // are not `ff ff` on tracks outside pours), so they are read without a net.
-        "pour-modes.PcbDoc" => &[("region", &[Some("GND")]), ("track", &[None])],
+        // The tracks of the hatched and outline-only pours take the net of their polygon.
+        "pour-modes.PcbDoc" => &[("region", &[Some("GND")]), ("track", &[Some("GND")])],
         "small-board.PcbDoc" => &[
             ("pad", &[None, Some("GND"), Some("SIG"), Some("N2")]),
             ("track", &[Some("GND"), Some("SIG"), Some("N2")]),
@@ -98,8 +96,8 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn check_dense(items: &[CopperItem], all_features: bool) {
-    // README.txt, dense-board, "Nets (pins as designator.pad)". Keep the
-    // expected pad counts by component and net; the neutral pad has no pin name.
+    // README.txt, dense-board, "Nets (pins as designator.pad)". Every pin
+    // is there once, on its net.
     let pins = [
         (
             "+3V3",
@@ -129,8 +127,8 @@ fn check_dense(items: &[CopperItem], all_features: bool) {
     let mut expected = BTreeMap::new();
     for (net, pads) in pins {
         for pin in pads.split_whitespace() {
-            let (owner, _) = pin.split_once('.').expect("documented pin");
-            *expected.entry((owner, net)).or_insert(0usize) += 1;
+            let (owner, number) = pin.split_once('.').expect("documented pin");
+            *expected.entry((owner, number, net)).or_insert(0usize) += 1;
         }
     }
     let mut actual = BTreeMap::new();
@@ -144,7 +142,10 @@ fn check_dense(items: &[CopperItem], all_features: bool) {
                 owner: Some(owner), ..
             } => {
                 if let Some(net) = net {
-                    *actual.entry((owner.as_str(), net)).or_insert(0usize) += 1;
+                    let number = item.pad_number().expect("a pad number");
+                    *actual
+                        .entry((owner.as_str(), number, net))
+                        .or_insert(0usize) += 1;
                 }
             }
             CopperItem::Region { .. } => {
@@ -169,7 +170,7 @@ fn check_dense(items: &[CopperItem], all_features: bool) {
             }
         }
     }
-    assert_eq!(actual, expected, "component pads by owner and net");
+    assert_eq!(actual, expected, "component pads by owner, number, and net");
 }
 
 macro_rules! board_tests {

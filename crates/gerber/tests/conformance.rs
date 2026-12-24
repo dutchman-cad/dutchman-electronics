@@ -942,13 +942,25 @@ fn a_bottom_legend_and_a_bottom_mask_belong_to_the_bottom() {
 #[test]
 fn a_file_without_a_file_function_has_no_role() {
     // Neither the attribute, a job file nor the name says what this is, so it is left out.
-    let out = read_files(&[("plain.gbr", format!("{MM}{BLOCK}M02*\n"))]);
-    assert!(regions(&out).is_empty());
+    let plain = format!("{MM}{BLOCK}M02*\n");
+    let top = ("top.gbr", layer_file("Copper,L1,Top", MM, BLOCK));
+    let out = read_files(&[top, ("plain.gbr", plain.clone())]);
+    assert_eq!(regions(&out).len(), 1);
     assert!(has_note(
         &out,
         Severity::Warning,
         "neither they nor the job file say what they are for"
     ));
+    // Without any file known to be copper, this could be the copper, so the set is refused.
+    let alone = [SetFile {
+        name: "plain.gbr".into(),
+        bytes: plain.into_bytes(),
+    }];
+    let refused = read_set("plain.gbr", &alone).map(|_| ());
+    assert!(
+        matches!(&refused, Err(e) if e.to_string().contains("cannot tell which layers")),
+        "{refused:?}"
+    );
 }
 
 #[test]
@@ -1021,6 +1033,8 @@ fn the_polarity_of_a_solder_mask_file_says_what_its_dark_is() {
         edge(),
     ]);
     check(&openings(&positive), 192.0, [0.0, 0.0, 20.0, 10.0]);
+    let says = "mask.gbr states no polarity (.FilePolarity): it was read as positive";
+    assert!(has_note(&positive, Severity::Warning, says));
     // Negative: dark is the openings: the 4 by 2 rectangle, 8 mm².
     let negative = read_files(&[
         (
@@ -1034,5 +1048,6 @@ fn the_polarity_of_a_solder_mask_file_says_what_its_dark_is() {
         edge(),
     ]);
     check(&openings(&negative), 8.0, [8.0, 4.0, 12.0, 6.0]);
+    assert!(!has_note(&negative, Severity::Warning, says));
     assert_eq!(negative.board.mask_openings[0].side, Side::Top);
 }

@@ -20,9 +20,13 @@ mod layer_list;
 mod layer_mapping;
 mod mask_opening;
 mod pad_mapping;
+pub mod source_shorts;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
-pub use pad_mapping::map_pad_roles;
+pub use pad_mapping::{
+    map_pad_roles, map_pad_roles_tracked, map_pad_roles_tracked_with_unplaced,
+    map_pad_roles_with_unplaced,
+};
 
 /// Resource checks for untrusted serialized input.
 pub mod input_limits;
@@ -284,10 +288,34 @@ pub struct Color {
     pub opacity: Option<f64>,
 }
 
+/// The color words of the solder mask and silkscreen, exactly as the file writes them.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColorWords {
+    pub top_solder_mask: Option<String>,
+    pub bottom_solder_mask: Option<String>,
+    pub top_silkscreen: Option<String>,
+    pub bottom_silkscreen: Option<String>,
+}
+
+impl ColorWords {
+    /// Whether the file names no color at all.
+    pub fn is_empty(&self) -> bool {
+        *self == ColorWords::default()
+    }
+}
+
 /// How the board's faces look, as the file records it. `None` where the file says nothing.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Appearance {
+    /// The words behind the colors below, for a file that names them. A color without a word
+    /// here may be the reader's own default.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "ColorWords::is_empty")
+    )]
+    pub color_words: ColorWords,
     pub top_solder_mask: Option<Color>,
     pub bottom_solder_mask: Option<Color>,
     pub top_silkscreen: Option<Color>,
@@ -547,7 +575,8 @@ impl ViaProtection {
 }
 
 /// A piece of copper. `layer` is an index into [`Board::layers`].
-/// Every item keeps its net name when the file says; `None` means it does not.
+/// Every item keeps its net name when the file says. `None` means the file does not say, or, when
+/// [`Board::nets_stated`] is true, that the copper is on no net.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CopperItem {
@@ -593,6 +622,12 @@ pub enum CopperItem {
         layers: Option<(usize, usize)>,
     },
     Pad {
+        /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
+        /// component may share it. An empty string means the file states that the pad has no
+        /// number. `None` means the number is unknown: the file does not say, or the reader
+        /// could not read it.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+        number: Option<String>,
         net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
@@ -629,6 +664,12 @@ pub enum CopperItem {
     /// coordinates that may overlap (an anchor plus drawn pieces). `at` is the pad's center: the
     /// hole, when there is one, is drilled there.
     PolygonPad {
+        /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
+        /// component may share it. An empty string means the file states that the pad has no
+        /// number. `None` means the number is unknown: the file does not say, or the reader
+        /// could not read it.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+        number: Option<String>,
         net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
@@ -660,7 +701,7 @@ pub enum CopperItem {
     /// A filled copper area (a pour or polygon). Each hole is a closed contour inside `contour`,
     /// in any winding (clearances around other copper, thermal-relief gaps); the copper is the
     /// outline minus the holes. `net` is the name of the net the copper belongs to, when the file
-    /// says; `None` means the file does not say.
+    /// says; `None` means what it means for every [`CopperItem`].
     Region {
         layer: usize,
         contour: Contour,
@@ -679,6 +720,16 @@ impl CopperItem {
             | Self::Pad { net, .. }
             | Self::PolygonPad { net, .. }
             | Self::Region { net, .. } => net.as_deref(),
+        }
+    }
+
+    /// A pad's number or pin name, when the source file gives one. `None` for other copper.
+    pub fn pad_number(&self) -> Option<&str> {
+        match self {
+            Self::Pad { number, .. } | Self::PolygonPad { number, .. } => number.as_deref(),
+            Self::Track { .. } | Self::TrackArc { .. } | Self::Via { .. } | Self::Region { .. } => {
+                None
+            }
         }
     }
 }
@@ -751,6 +802,10 @@ pub struct Text {
     pub at: Point,
     pub content: String,
     pub height: f64,
+    /// The width of the letters' cell, in mm, when the file states one apart from the height, as
+    /// KiCad does; `None` draws the letters in their font's own proportion. The letters are
+    /// stretched along the line by [`Text::stretch`]; the pen is not.
+    pub width: Option<f64>,
     pub rotation_deg: f64,
     /// Reads mirrored (text on the bottom side).
     pub mirrored: bool,
@@ -771,6 +826,26 @@ pub struct Text {
     /// The component it belongs to, as an index into [`Board::components`], for a text that is
     /// part of a component (such as one drawn in its footprint); `None` for a free text.
     pub component: Option<usize>,
+}
+
+impl Text {
+    /// [`Text::width`], or the height when the text states no usable width.
+    pub fn cell_width(&self) -> f64 {
+        self.width
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(self.height)
+    }
+
+    /// How far the letters are stretched along the line: the width over the height, and 1 when
+    /// either is not usable.
+    pub fn stretch(&self) -> f64 {
+        let stretch = self.cell_width() / self.height;
+        if stretch.is_finite() && stretch > 0.0 {
+            stretch
+        } else {
+            1.0
+        }
+    }
 }
 
 /// Which point of a [`Text`] its position names: a horizontal part (resolved per line, from the
@@ -1039,6 +1114,277 @@ pub struct Stack {
     pub part_plane: [f64; 2],
 }
 
+/// What a [`Stratum`] is made of, as far as the board needs to know.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StratumKind {
+    Copper,
+    /// A core, a prepreg, or any other insulating sheet.
+    Dielectric,
+    SolderMask,
+}
+
+/// One material sheet of the board, as the file states it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stratum {
+    pub kind: StratumKind,
+    /// The name the source file uses, e.g. "Dielectric 1".
+    pub name: String,
+    /// In mm, always more than zero.
+    pub thickness: f64,
+    /// The index in [`Board::layers`] of the copper layer that this sheet is. `None` for every
+    /// other kind.
+    pub layer: Option<usize>,
+    /// The material's name, when the file gives one.
+    pub material: Option<String>,
+    /// Whether a dielectric is a core or a prepreg, in the file's own word.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub dielectric_type: Option<String>,
+    /// The relative permittivity (Dk), a number without a unit, when the file gives one.
+    pub dielectric_constant: Option<f64>,
+    /// The loss tangent (Df), a number without a unit, when the file gives one.
+    pub loss_tangent: Option<f64>,
+    /// The finish on this copper sheet, in the file's own words, when the file gives one.
+    pub finish: Option<String>,
+}
+
+/// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RuleConstraint {
+    /// The least distance between copper of different nets on one layer.
+    Clearance { min: f64 },
+    /// The least distance from copper to the edge of the board.
+    EdgeClearance { min: f64 },
+    /// The widths a track may have, on every copper layer the board has. `None` for a value the
+    /// file does not state for all of them.
+    TrackWidth {
+        min: Option<f64>,
+        preferred: Option<f64>,
+        max: Option<f64>,
+    },
+    /// The size a hole may have: the diameter of a round one, or the width of a slot.
+    HoleSize { min: f64, max: f64 },
+}
+
+/// What a clearance rule asks of every pair of different nets that it takes, also when
+/// exceptions keep the reader from handing over its [`RuleConstraint`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LeastClearance {
+    /// The general clearance the rule states, in millimeters, above zero.
+    Stated(f64),
+    /// The rule leaves some pairs unchecked, or its number cannot be read.
+    Unknown,
+}
+
+/// A design rule as the file states it. Storing a rule does not check the board against it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DesignRule {
+    pub name: String,
+    /// The source's own name for the kind of rule.
+    pub kind: String,
+    /// What the rule applies to, as the source writes it. A rule between two objects has two.
+    pub scopes: Vec<String>,
+    /// Whether the reader understands `scopes` as every object. `false` also covers a scope it
+    /// does not understand, so such a rule must not be applied to the whole board.
+    pub board_wide: bool,
+    /// Whether the source says that the rule is switched on.
+    pub enabled: bool,
+    /// The rank among the rules of one kind: the higher one wins. `None` when not known.
+    pub priority: Option<i32>,
+    /// The values, when the reader understands all of them.
+    pub constraint: Option<RuleConstraint>,
+    /// For a clearance rule between different nets; `None` for every other rule. It is read
+    /// from `fields`, so it is not serialized.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub least_clearance: Option<LeastClearance>,
+    /// Every field of the source's record, by its own name.
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
+/// Nets that the designer grouped under one name. The class itself has no width or clearance here:
+/// a reader that knows of a rule for it hands that over as a [`DesignRule`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetClass {
+    pub name: String,
+    /// The names of its nets, also of those without copper.
+    pub nets: std::collections::BTreeSet<String>,
+}
+
+/// A designed copper pour: the boundary the designer drew, and the copper saved for it.
+///
+/// The copper stays in [`Board::copper`], so everything that draws or checks copper sees the same
+/// items with or without a pour. The pour only points at them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pour {
+    /// The boundary as designed, not the edge of the saved copper.
+    pub outline: Contour,
+    /// The copper layers of the pour, as indexes into [`Board::layers`].
+    pub layers: std::collections::BTreeSet<usize>,
+    /// `None` as for copper: see [`Board::nets_stated`].
+    pub net: Option<String>,
+    pub fill: PourFill,
+    /// The saved fill, as indexes into [`Board::copper`]. Each is a [`CopperItem::Region`].
+    /// Empty for a pour of [`ZoneSettings`] that was saved without one.
+    pub copper: Vec<usize>,
+    /// The distance a rule of the board keeps between this pour and other nets, in mm; `None`
+    /// when the reader cannot tell which rule holds for the pour.
+    pub clearance: Option<f64>,
+    /// How a rule of the board joins pads of the pour's net; `None` as for `clearance`.
+    pub thermal: Option<PourThermal>,
+    /// The narrowest copper the fill keeps, in mm; `None` when the reader does not know it.
+    pub min_width: Option<f64>,
+    /// What filling does with copper that reaches nothing of the pour's net; `None` when the
+    /// reader does not know it.
+    pub islands: Option<PourIslands>,
+    /// Which of two overlapping pours is filled first: the higher number. `None` when the reader
+    /// does not know it; a conversion may then work it out from the saved copper.
+    pub priority: Option<i32>,
+}
+
+/// The zone settings a source states beyond what [`Pour`] holds. A pour listed here came with
+/// all the settings a refill follows, so a writer may write it as a zone to fill again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZoneSettings {
+    /// By index into [`Board::pours`].
+    pub pours: std::collections::BTreeMap<usize, PourSettings>,
+    /// Pads with zone settings of their own, by index into [`Board::copper`].
+    pub pads: std::collections::BTreeMap<usize, PadZone>,
+}
+
+/// More of one pour's settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PourSettings {
+    pub name: Option<String>,
+    pub locked: bool,
+    /// The holes of the designed outline.
+    pub holes: Vec<Contour>,
+    /// The gap and spoke width of thermal reliefs, also of a pour that does not relieve pads
+    /// itself: a pad may ask for a relief.
+    pub thermal_gap: Option<f64>,
+    pub spoke_width: Option<f64>,
+    /// The grid of a hatched pour: line width, open gap, and angle in degrees. `None` is solid.
+    pub hatch: Option<[f64; 3]>,
+    /// Settings that only the source's own program knows, by its name for each.
+    pub own: std::collections::BTreeMap<String, String>,
+}
+
+/// What a pad says about the pours around it. `None` leaves it to the pour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PadZone {
+    pub clearance: Option<f64>,
+    pub connection: Option<PadConnection>,
+    pub thermal_gap: Option<f64>,
+    pub spoke_width: Option<f64>,
+    /// Degrees.
+    pub spoke_angle: Option<f64>,
+}
+
+/// How a pad asks a pour to join it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadConnection {
+    Isolated,
+    Relief,
+    Solid,
+    /// A relief on a pad with a plated hole, and solid on another pad.
+    ReliefThroughHoles,
+}
+
+/// What filling a pour does with a piece of copper that reaches nothing of the pour's net.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PourIslands {
+    /// Every such piece stays.
+    Keep,
+    /// Every such piece is removed.
+    Remove,
+    /// Such a piece is removed when its area is under this, in square millimeters.
+    RemoveSmaller(f64),
+}
+
+/// How the inside of a pour is filled. A reader lists only solid pours so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PourFill {
+    Solid,
+}
+
+/// How a pour joins the pads of its own net.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PourThermal {
+    /// Spokes of `spoke_width` mm across an air gap of `gap` mm.
+    Relief {
+        gap: f64,
+        spoke_width: f64,
+        spoke_count: u32,
+    },
+    /// Spokes across a gap, where the source states no number of spokes.
+    Spokes { gap: f64, spoke_width: f64 },
+    /// The pour runs into the pad.
+    Solid,
+    /// The pour does not join the pad.
+    Isolated,
+}
+
+/// The solder paste on a pad, by how far its opening extends beyond the pad's edge, in mm.
+/// Negative shrinks the opening; one that shrinks to nothing is no paste.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PadPaste {
+    /// The pad follows the board's rule, which gives this expansion.
+    Rule(f64),
+    /// The pad has an expansion of its own.
+    Own(f64),
+    /// The opening extends by `expansion` plus `ratio` of the pad's size along each of its axes,
+    /// as KiCad's paste margin ratio does. `ruled` when both come from the board's rule.
+    Scaled {
+        expansion: f64,
+        ratio: f64,
+        ruled: bool,
+    },
+    /// The pad gets no paste.
+    Off,
+}
+
+/// An area where the designer keeps things out. It holds no copper, and nothing is made there.
+///
+/// Each of the five settings says whether that kind of thing is kept out: `Some(true)` kept out,
+/// `Some(false)` allowed, and `None` when the file does not say or the reader does not know.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keepout {
+    /// The closed outline of the area.
+    pub contour: Contour,
+    /// Closed contours inside `contour` that are not part of the area.
+    pub holes: Vec<Contour>,
+    /// The layers the area is on, as indexes into [`Board::layers`]. Empty when the file does not
+    /// say which; it does not mean every layer.
+    pub layers: Vec<usize>,
+    pub tracks: Option<bool>,
+    pub vias: Option<bool>,
+    pub pads: Option<bool>,
+    /// Copper poured by a zone or a polygon pour.
+    pub pours: Option<bool>,
+    /// Components.
+    pub parts: Option<bool>,
+}
+
+impl Board {
+    /// Whether the layer at this index stands for all copper at once (Altium's Multi-Layer,
+    /// KiCad's `*.Cu`): it has no side and no position, and the reader does not name it as a
+    /// layer it could not place.
+    pub fn is_all_copper(&self, layer: usize) -> bool {
+        all_copper(&self.layers, &self.unplaced_copper, layer)
+    }
+}
+
+/// [`Board::is_all_copper`] for code that has the board's layers but not the board.
+pub(crate) fn all_copper(layers: &[Layer], unplaced: &[usize], layer: usize) -> bool {
+    layers
+        .get(layer)
+        .is_some_and(|l| l.side.is_none() && l.position.is_none())
+        && !unplaced.contains(&layer)
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1058,6 +1404,15 @@ pub struct Board {
     pub graphics: Vec<Graphic>,
     pub texts: Vec<Text>,
     pub components: Vec<Placement>,
+    /// The keepout areas. Only a read that keeps a design (not a package or a picture) gives
+    /// them. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub keepouts: Vec<Keepout>,
+    /// The copper layers whose place in the stack the reader could not tell, as indexes into
+    /// `layers`. Such a layer has no side and no position, like the layer that stands for all
+    /// copper, but its copper is on that layer only. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub unplaced_copper: Vec<usize>,
     /// The assembly variants of the board's project, in the project's order; empty when the
     /// board was read without its project or the project has none.
     pub variants: Vec<Variant>,
@@ -1071,6 +1426,67 @@ pub struct Board {
     /// `None` means the file does not say; readers of the board then use
     /// [`DEFAULT_SOLDER_MASK_EXPANSION`]. Per-pad overrides take precedence.
     pub solder_mask_expansion: Option<f64>,
+    /// The design rules the file states, in its order; empty when the reader reads none.
+    pub design_rules: Vec<DesignRule>,
+    /// The designer's net classes, in the file's order; empty when the reader reads none. A class
+    /// the source program makes itself, such as one of all nets, is not among them. It is not
+    /// written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub net_classes: Vec<NetClass>,
+    /// True when the file says of every piece of copper which net it is on, so that a net of
+    /// `None` means no net. False (the default) when the net of at least one piece is not known;
+    /// `None` then means only that the file does not say. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub nets_stated: bool,
+    /// Every sheet the board is made of, from the top face down, with nothing left out between
+    /// two of them. Empty (the default) when the reader does not know all of them; a list with a
+    /// gap is never given. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub strata: Vec<Stratum>,
+    /// The solder paste on pads without a hole and with copper on one face, by index into
+    /// `copper`. The paste is on that face. A pad that is not in it gets paste or not: the file
+    /// does not say, or the reader does not know. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pad_paste: std::collections::BTreeMap<usize, PadPaste>,
+    /// The solder paste on pads with a hole (pin in paste), by index into `copper`: what the file
+    /// says of the top, then of the bottom. The opening is that face's copper with the expansion.
+    /// A face that is `None`, or a pad that is not in it, gets paste or not: the file does not
+    /// say, or the reader does not know. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub hole_paste: std::collections::BTreeMap<usize, [Option<PadPaste>; 2]>,
+    /// The designed pours whose saved copper is all in `copper`. A reader that does not know a
+    /// pour whole leaves it out, so this may hold some pours of a board and not others. It is not
+    /// written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pours: Vec<Pour>,
+    /// What the reader left out about pours. Only a conversion that keeps designed pours reports
+    /// these, so they are not among the notes of the read. They are not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub pour_notes: Vec<Note>,
+    /// Zone settings beyond `pours`, of pours and of pads. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub zone_settings: ZoneSettings,
+    /// The names the source shows for layers, by the layer's own name, when they differ: KiCad's
+    /// user names of copper layers. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub shown_names: std::collections::BTreeMap<String, String>,
+    /// The width of the line the source draws the outline with, in mm, when the reader knows it.
+    /// It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub outline_width: Option<f64>,
+    /// The line width of each outline segment, in mm, when the source draws them with more than
+    /// one: the outer contour's in the order of its segments, then each cutout's. Empty otherwise.
+    /// It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub outline_segment_widths: Vec<Vec<f64>>,
+    /// The vias whose ring is not of the via's own size on every copper layer, by index into
+    /// `copper`: each such layer (an index into `layers`) with its ring's diameter. A diameter no
+    /// larger than the drill means the via has no ring on that layer.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")
+    )]
+    pub via_rings: std::collections::BTreeMap<usize, Vec<(usize, f64)>>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

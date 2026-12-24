@@ -7,8 +7,9 @@
 //! full, at most [`gerber::MAX_SET_FILES`] of them and [`MAX_INPUT_BYTES`] together.
 //!
 //! **A ZIP** (read from memory, nothing is written to disk) has no file the user named, so the
-//! entry is picked by content: the one Gerber job file; with none, the X2 layer files (stating
-//! their `.FileFunction`) of one board, told apart by folder and `.ProjectId`. Anything else is
+//! entry is picked by content: the one Gerber job file; with none, the layer files of one
+//! board, told apart by folder and `.ProjectId`. A plain set, whose files state no
+//! `.FileFunction`, gets its roles from their names, as in a folder. Anything else is
 //! an error that lists what was found, and `--entry NAME` (a path inside the ZIP, or a file name
 //! found once) picks the entry by hand. The set is then the fab files in the entry's folder, as on
 //! disk; other folders holding fab files are left out with an Info note naming them. At most
@@ -218,7 +219,7 @@ fn listed<S: AsRef<str>>(names: &[S]) -> String {
 pub(crate) enum NoEntry {
     /// The ZIP does not hold together.
     Broken(String),
-    /// It holds no job file and no X2 layer file to enter by: not a Gerber set.
+    /// It holds no job file and no layer file to enter by: not a Gerber set.
     NotASet(String),
     /// It holds more than one candidate; `--entry` must pick one.
     Choose(String),
@@ -312,7 +313,7 @@ fn survey<'a>(shown: &str, bytes: &'a [u8], limit: usize) -> Result<Survey<'a>, 
 }
 
 /// Picks the entry of the set in a surveyed ZIP: `wanted` when given, else the one job file,
-/// else the one board's X2 layer files. Returns its index in `found`.
+/// else the one board's layer files. Returns its index in `found`.
 fn pick(shown: &str, survey: &Survey<'_>, wanted: Option<&str>) -> Result<usize, NoEntry> {
     let found = &survey.found;
     if let Some(wanted) = wanted {
@@ -373,7 +374,7 @@ fn pick(shown: &str, survey: &Survey<'_>, wanted: Option<&str>) -> Result<usize,
             )));
         }
     }
-    // No job file: the X2 layer files that can enter a set, one board per folder and
+    // No job file: the layer files that can enter a set, one board per folder and
     // `.ProjectId`. In a folder where some files state a `.ProjectId`, those without one are
     // read with whichever board is entered, as `gerber::read_set` does, so they make no board
     // of their own.
@@ -422,8 +423,8 @@ fn pick(shown: &str, survey: &Survey<'_>, wanted: Option<&str>) -> Result<usize,
                 format!("; not read: {}", listed(&survey.refused))
             };
             Err(NoEntry::NotASet(format!(
-                "{shown} is not a Gerber set: it holds no Gerber job file and no Gerber X2 \
-                 layer file that states its .FileFunction; it holds {what}{refused}"
+                "{shown} is not a Gerber set: it holds no Gerber job file and no Gerber \
+                 layer file; it holds {what}{refused}"
             )))
         }
         many => {
@@ -447,7 +448,7 @@ fn pick(shown: &str, survey: &Survey<'_>, wanted: Option<&str>) -> Result<usize,
                 })
                 .collect();
             Err(NoEntry::Choose(format!(
-                "{shown} holds no Gerber job file and the X2 layer files of {} boards: {}; \
+                "{shown} holds no Gerber job file and the layer files of {} boards: {}; \
                  choose one with --entry NAME",
                 many.len(),
                 listed(&described)
@@ -671,6 +672,21 @@ mod tests {
     }
 
     #[test]
+    fn a_zip_of_plain_files_reads_as_its_folder() {
+        // KiCad's plain export: no X2 attributes and no job file, roles from the file names.
+        let bytes = zip(&entries("kicad-all-features-plain", "fab/", true));
+        let entry = zip_entry(&bytes).unwrap();
+        let folder = from_folder("kicad-all-features-plain", file_name(&entry));
+        let zipped = from_zip(&bytes, None).unwrap();
+        assert!(!zipped.board.copper.is_empty());
+        assert!(zipped
+            .notes
+            .iter()
+            .any(|n| n.message.contains("role from file name")));
+        assert_eq!(zipped, folder);
+    }
+
+    #[test]
     fn a_job_file_in_a_top_folder_wins_and_other_folders_are_named() {
         let mut files = entries("kicad-all-features", "Project Outputs/", true);
         // A second folder with an old copy of a layer, and a text at the top.
@@ -732,7 +748,7 @@ mod tests {
         files.extend(no_job("kicad-oval-drills"));
         let bytes = zip(&files);
         let e = from_zip(&bytes, None).unwrap_err();
-        assert!(e.contains("the X2 layer files of 2 boards"), "{e}");
+        assert!(e.contains("the layer files of 2 boards"), "{e}");
         assert!(e.contains(".ProjectId k10-oval-drills"), "{e}");
         let zipped = from_zip(&bytes, Some("k10-oval-drills-F_Cu.gtl")).unwrap();
         assert!(zipped
@@ -755,8 +771,8 @@ mod tests {
         let e = from_zip(&bytes, None).unwrap_err();
         assert_eq!(
             e,
-            "fab.zip is not a Gerber set: it holds no Gerber job file and no Gerber X2 layer \
-             file that states its .FileFunction; it holds README.txt and board.pdf"
+            "fab.zip is not a Gerber set: it holds no Gerber job file and no Gerber layer \
+             file; it holds README.txt and board.pdf"
         );
         let e = from_zip(&zip(&[]), None).unwrap_err();
         assert!(e.contains("it holds no file that can be read"), "{e}");
@@ -874,11 +890,17 @@ mod tests {
 
 pub(crate) fn layers(path: &Path, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, String> {
     let listed = std::cell::RefCell::new(Vec::new());
-    read_with(path, bytes, None, &|entry, files| {
+    let read = read_with(path, bytes, None, &|entry, files| {
         *listed.borrow_mut() = gerber::set_layers(files)?;
         gerber::read_set(entry, files)
-    })?;
-    Ok(listed.into_inner())
+    });
+    let listed = listed.into_inner();
+    match read {
+        // A set whose layers cannot be told is refused, but its files are still listed: the
+        // list is what a `--layer` mapping is written from.
+        Err(e) if listed.is_empty() || !e.contains("cannot tell which layers") => Err(e),
+        _ => Ok(listed),
+    }
 }
 
 #[cfg(test)]

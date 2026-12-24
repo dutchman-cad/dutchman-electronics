@@ -37,6 +37,7 @@
 //!   half circles of radius 2 (centers (10, 15) and (16, 15)) there, so its outline is read from
 //!   there too. Its holes stay as they are here.
 
+use crate::legacy_stack;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -84,6 +85,16 @@ impl Properties {
         self.0.get(key).map(String::as_str)
     }
 
+    /// Every field, by key.
+    pub(crate) fn fields(&self) -> &BTreeMap<String, String> {
+        &self.0
+    }
+
+    /// Every field, by key, without a copy.
+    pub(crate) fn into_fields(self) -> BTreeMap<String, String> {
+        self.0
+    }
+
     /// A length such as `1181.1024mil`, in millimeters.
     pub(crate) fn length_mm(&self, key: &str) -> Result<Option<f64>, String> {
         self.get(key).map(|v| parse_length_mm(key, v)).transpose()
@@ -108,6 +119,10 @@ fn parse_length_mm(key: &str, value: &str) -> Result<f64, String> {
     }
 }
 
+/// The longest name of a layer, a part, or a linked model, in bytes. Names like these are repeated
+/// in the board and in notes for the objects that use them, so a huge one would multiply.
+pub(crate) const MAX_NAME_BYTES: usize = 1_024;
+
 /// Reads the one record in `/Board6/Data`.
 pub(crate) fn board_record(data: &[u8]) -> Result<Properties, String> {
     let len_bytes: [u8; 4] = data
@@ -119,7 +134,22 @@ pub(crate) fn board_record(data: &[u8]) -> Result<Properties, String> {
         .checked_add(len)
         .and_then(|end| data.get(4..end))
         .ok_or("/Board6/Data is shorter than its record says")?;
-    Ok(Properties::parse(text))
+    let mut record = Properties::parse(text);
+    for (key, value) in record.fields() {
+        let names_layer = ["LAYER", "V9_STACK_LAYER", "V9_SUBSTACK"]
+            .iter()
+            .any(|p| key.starts_with(p))
+            && (key.ends_with("NAME") || key.ends_with("MECHKIND"));
+        if names_layer && value.len() > MAX_NAME_BYTES {
+            return Err(format!(
+                "/Board6/Data: a layer or stack name is {} bytes long; the most read is \
+                 {MAX_NAME_BYTES}",
+                value.len()
+            ));
+        }
+    }
+    legacy_stack::add_v9_keys(&mut record.0);
+    Ok(record)
 }
 
 /// One vertex of an outline that may have arcs: the edge from it to the next vertex is straight
@@ -357,6 +387,38 @@ fn closed_polygon(points: &[Point]) -> Contour {
         }
     }
     Contour { segments }
+}
+
+/// A Dropped note for the stack layers numbered past a gap: the stack is walked from 0 up to the
+/// first number without a name, here as for the thickness, the copper, and the sheets.
+pub(crate) fn note_stack_gap(board: &Properties, notes: &mut Vec<Note>) {
+    let number = |key: &str| {
+        key.strip_prefix("V9_STACK_LAYER")?
+            .strip_suffix("_NAME")?
+            .parse::<usize>()
+            .ok()
+    };
+    let numbers: std::collections::BTreeSet<usize> = board
+        .fields()
+        .keys()
+        .filter_map(|key| number(key))
+        .collect();
+    // The first number that is not at its own place is past the gap.
+    let walked = numbers
+        .iter()
+        .enumerate()
+        .take_while(|&(place, &n)| place == n)
+        .count();
+    let past = numbers.len().saturating_sub(walked);
+    if past > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{past} layer(s) of the layer stack are omitted: their numbers come after a gap \
+                 in the file's numbering, which starts at layer {walked}"
+            ),
+        });
+    }
 }
 
 /// The thickness of one stack: every `DIELHEIGHT` and `COPTHICK` of the `V9_STACK_LAYERn`
@@ -971,5 +1033,15 @@ mod tests {
         .unwrap();
         assert_eq!(t, None);
         assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn a_layer_name_over_the_cap_is_refused_without_repeating_it() {
+        for key in ["LAYER57NAME", "LAYER57MECHKIND", "V9_STACK_LAYER0_NAME"] {
+            let name = "x".repeat(MAX_NAME_BYTES);
+            assert!(board_record(&record(&format!("|{key}={name}"))).is_ok());
+            let why = board_record(&record(&format!("|{key}={name}x"))).unwrap_err();
+            assert!(why.contains("1025 bytes") && why.len() < 200, "{why}");
+        }
     }
 }

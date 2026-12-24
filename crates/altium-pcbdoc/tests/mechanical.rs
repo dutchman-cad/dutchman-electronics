@@ -1,7 +1,6 @@
-//! The mechanical-layer boards (tests/boards/README.txt, "objects on mechanical layers"). The
-//! reader does not read mechanical layers yet: these tests pin what it does today, that each
-//! object on one is left out with a note naming the layer, and that the rest of the board is
-//! unchanged. When mechanical layers are read, these tests change with it.
+//! The mechanical-layer boards (tests/boards/README.txt, "objects on mechanical layers"). A plain
+//! read shows the finished board: each object on a mechanical layer is left out with a note naming
+//! the layer, and the rest of the board is unchanged. `read_with_mechanical` reads them too.
 
 use altium_pcbdoc::Altium;
 use board_model::{InputFormat, ReadOutcome, Severity, Side};
@@ -213,5 +212,99 @@ fn mapped_courtyard_keeps_its_rectangle() -> Result<(), Box<dyn std::error::Erro
     assert!(!dropped(&out)
         .iter()
         .any(|note| note.contains("Top Courtyard")));
+    Ok(())
+}
+
+#[test]
+fn a_design_read_keeps_the_mechanical_layers() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{Graphic, LayerKind};
+    // tests/boards/README.txt, mechanical-layers: the same objects as in the first test.
+    let out = Altium.read_with_mechanical(include_bytes!("boards/mechanical-layers.PcbDoc"))?;
+    assert!(out.board.copper.is_empty() && dropped(&out).is_empty());
+    let layer = |i: usize| out.board.layers.get(i);
+    let [text] = out.board.texts.as_slice() else {
+        return Err(format!("{:?}", out.board.texts).into());
+    };
+    assert_eq!(text.content, "MECH");
+    assert!(near(text.at.x, 20.0) && near(text.at.y, 10.0) && near(text.height, 1.5));
+    assert_eq!(
+        layer(text.layer).map(|l| l.name.as_str()),
+        Some("Mechanical 2")
+    );
+    let mut found: Vec<(&str, &str)> = Vec::new();
+    for graphic in &out.board.graphics {
+        let (index, what) = match graphic {
+            Graphic::Line { layer, .. } => (layer, "line"),
+            Graphic::Arc { layer, .. } => (layer, "arc"),
+            Graphic::Area { layer, .. } => (layer, "area"),
+            Graphic::Path { layer, .. } => (layer, "path"),
+        };
+        let layer = layer(*index).ok_or("no layer")?;
+        assert_eq!((layer.kind, layer.side), (LayerKind::Other, None));
+        found.push((&layer.name, what));
+    }
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            ("Mechanical 1", "arc"),
+            ("Mechanical 1", "arc"),
+            ("Mechanical 1", "line"),
+            ("Mechanical 13", "area"),
+            ("Mechanical 2", "area"),
+        ]
+    );
+    // The layers a plain read gives are the same ones, and none is there twice.
+    let plain = read("mechanical-layers.PcbDoc")?;
+    let names = |o: &ReadOutcome| {
+        let mut names: Vec<_> = o.board.layers.iter().map(|l| l.name.clone()).collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(names(&out), names(&plain));
+    Ok(())
+}
+
+#[test]
+fn a_design_read_knows_the_part_and_the_purpose_of_a_drawing(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{Graphic, LayerPurpose};
+    // tests/boards/README.txt, mech-layer-kinds: four tracks of R1 on each of three layers, one
+    // free track on Bottom Courtyard, and two texts of R1 on Top Designator.
+    let out = Altium.read_with_mechanical(include_bytes!("boards/mech-layer-kinds.PcbDoc"))?;
+    for (purpose, side, width, count, owner) in [
+        (LayerPurpose::Courtyard, Side::Top, 0.05, 4, Some("R1")),
+        (LayerPurpose::Assembly, Side::Top, 0.1, 4, Some("R1")),
+        (
+            LayerPurpose::ComponentOutline,
+            Side::Top,
+            0.1,
+            4,
+            Some("R1"),
+        ),
+        (LayerPurpose::Courtyard, Side::Bottom, 0.05, 1, None),
+    ] {
+        let lines = out.board.graphics.iter().filter(|g| {
+            matches!(g, Graphic::Line { layer, width: w, owner: o, .. }
+            if near(*w, width) && o.as_deref() == owner
+                && out.board.layers.get(*layer).is_some_and(|l| {
+                    l.purpose.as_ref() == Some(&purpose) && l.side == Some(side)
+                }))
+        });
+        assert_eq!(lines.count(), count, "{purpose:?} {side:?}");
+    }
+    let mut heights = Vec::new();
+    for text in &out.board.texts {
+        let layer = out.board.layers.get(text.layer).ok_or("no layer")?;
+        if layer.purpose == Some(LayerPurpose::Designator) {
+            assert_eq!(text.component, Some(0));
+            heights.push(text.height);
+        }
+    }
+    heights.sort_by(f64::total_cmp);
+    assert!(
+        matches!(heights.as_slice(), [a, b] if near(*a, 0.5) && near(*b, 1.524)),
+        "{heights:?}"
+    );
     Ok(())
 }

@@ -7,10 +7,13 @@
 pub use board_model;
 
 pub mod colors;
+pub mod convert;
 #[cfg(feature = "tscircuit")]
 pub mod download;
 #[cfg(feature = "gerber")]
 mod gerber_set;
+#[cfg(feature = "kicad")]
+mod kicad_project;
 pub mod linked;
 mod model_format;
 pub mod module;

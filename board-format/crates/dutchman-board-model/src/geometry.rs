@@ -1,5 +1,6 @@
 //! Exact curves, paths, and regions. Units are millimeters and degrees, Y up, counterclockwise.
 
+use dutchman_board_core::{Budget, BudgetExceeded, WorkMeter};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -408,17 +409,17 @@ pub fn signed_area(points: &[Point]) -> f64 {
     sum / 2.0
 }
 
+/// Whether the edge from `a` to `b` crosses the ray that runs to the right from `p`.
+pub(crate) fn crosses_ray(p: Point, a: Point, b: Point) -> bool {
+    (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+}
+
 /// Even-odd point-in-polygon test.
 pub fn point_in_polygon(p: Point, poly: &[Point]) -> bool {
     let mut inside = false;
     for (i, a) in poly.iter().enumerate() {
         let b = poly.get((i + 1) % poly.len().max(1)).unwrap_or(a);
-        if (a.y > p.y) != (b.y > p.y) {
-            let x = (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x;
-            if p.x < x {
-                inside = !inside;
-            }
-        }
+        inside ^= crosses_ray(p, *a, *b);
     }
     inside
 }
@@ -428,7 +429,7 @@ fn cross(o: Point, a: Point, b: Point) -> f64 {
 }
 
 /// Whether two segments properly cross (touching at shared endpoints does not count).
-fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
+pub(crate) fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
     let d1 = cross(a, b, c);
     let d2 = cross(a, b, d);
     let d3 = cross(c, d, a);
@@ -437,25 +438,91 @@ fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
         && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
-/// Whether a closed polygon crosses itself. Quadratic in `points.len()`; the caller bounds the
-/// size and meters the work (`points.len()` squared).
+/// Whether a closed polygon crosses itself. This call has no work limit; validation has one.
 pub fn polygon_self_intersects(points: &[Point]) -> bool {
+    let mut meter = WorkMeter::new(&Budget {
+        max_work_units: u64::MAX,
+        ..Budget::default()
+    });
+    crosses_itself(points, &mut meter).unwrap_or(true)
+}
+
+/// Where the segments `a` to `b` and `c` to `d`, which cross, meet.
+fn meeting_point(a: Point, b: Point, c: Point, d: Point) -> Point {
+    let (before, after) = (cross(c, d, a), cross(c, d, b));
+    let t = before / (before - after);
+    Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+}
+
+/// Whether the closed contour of these sampled points crosses itself.
+///
+/// The samples end where the last curve ends, which is the first point again. Rounding or a gap
+/// within `tolerance` can move that repeated point a little, and the short edge between the two
+/// then seems to cross its neighbors. So a crossing counts only when it is there without the
+/// repeated point too.
+pub(crate) fn contour_crosses_itself(
+    points: &[Point],
+    tolerance: f64,
+    meter: &mut WorkMeter,
+) -> Result<bool, BudgetExceeded> {
+    if !crosses_itself(points, meter)? {
+        return Ok(false);
+    }
+    match (points.first(), points.split_last()) {
+        (Some(first), Some((last, open))) if first.distance(*last) <= tolerance => {
+            crosses_itself(open, meter)
+        }
+        _ => Ok(true),
+    }
+}
+
+fn crosses_itself(points: &[Point], meter: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
+    Ok(crossing_place(points, meter)?.is_some())
+}
+
+/// A place where a closed polygon crosses itself. Edges are compared in order of their left ends,
+/// so only edges that share a range of X are compared, and each comparison is metered.
+pub fn crossing_place(
+    points: &[Point],
+    meter: &mut WorkMeter,
+) -> Result<Option<Point>, BudgetExceeded> {
+    struct Edge {
+        number: usize,
+        a: Point,
+        b: Point,
+    }
+    impl Edge {
+        fn left(&self) -> f64 {
+            self.a.x.min(self.b.x)
+        }
+    }
     let n = points.len();
-    for i in 0..n {
-        let (Some(&a), Some(&b)) = (points.get(i), points.get((i + 1) % n)) else {
-            continue;
-        };
-        for j in (i + 2)..n {
-            if i == 0 && j == n - 1 {
-                continue;
+    meter.spend(n as u64)?;
+    let ends = points.iter().cycle().skip(1);
+    let mut edges: Vec<Edge> = points
+        .iter()
+        .zip(ends)
+        .enumerate()
+        .map(|(number, (a, b))| Edge {
+            number,
+            a: *a,
+            b: *b,
+        })
+        .collect();
+    edges.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    for (i, one) in edges.iter().enumerate() {
+        let right = one.a.x.max(one.b.x);
+        for other in edges.iter().skip(i + 1) {
+            if other.left() > right {
+                break;
             }
-            let (Some(&c), Some(&d)) = (points.get(j), points.get((j + 1) % n)) else {
-                continue;
-            };
-            if segments_cross(a, b, c, d) {
-                return true;
+            meter.spend(1)?;
+            // Neighbors share a corner, and so do the last edge and the first.
+            let apart = one.number.abs_diff(other.number);
+            if apart > 1 && apart + 1 < n && segments_cross(one.a, one.b, other.a, other.b) {
+                return Ok(Some(meeting_point(one.a, one.b, other.a, other.b)));
             }
         }
     }
-    false
+    Ok(None)
 }

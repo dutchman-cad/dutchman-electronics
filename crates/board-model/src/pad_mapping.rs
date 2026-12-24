@@ -66,6 +66,54 @@ pub fn map_pad_roles(
     layers: &[Layer],
     notes: &mut Vec<Note>,
 ) -> Result<(), ReadError> {
+    map_pad_roles_with_unplaced(items, graphics, original, layers, &[], notes)
+}
+
+/// [`map_pad_roles`] for a board with [`crate::Board::unplaced_copper`] layers, given as `unplaced`:
+/// a pad on one of them is on that layer only.
+pub fn map_pad_roles_with_unplaced(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    unplaced: &[usize],
+    notes: &mut Vec<Note>,
+) -> Result<(), ReadError> {
+    mapped(items, graphics, original, layers, unplaced, notes).map(|_| ())
+}
+
+/// [`map_pad_roles`] that also says which items it left as they were: the index each had, and the
+/// index it has now, so that what a reader keeps by index can follow.
+pub fn map_pad_roles_tracked(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    notes: &mut Vec<Note>,
+) -> Result<Vec<(usize, usize)>, ReadError> {
+    mapped(items, graphics, original, layers, &[], notes)
+}
+
+/// [`map_pad_roles_tracked`] for a board with [`crate::Board::unplaced_copper`] layers.
+pub fn map_pad_roles_tracked_with_unplaced(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    unplaced: &[usize],
+    notes: &mut Vec<Note>,
+) -> Result<Vec<(usize, usize)>, ReadError> {
+    mapped(items, graphics, original, layers, unplaced, notes)
+}
+
+fn mapped(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    unplaced: &[usize],
+    notes: &mut Vec<Note>,
+) -> Result<Vec<(usize, usize)>, ReadError> {
     if items
         .len()
         .checked_mul(original.len().max(1))
@@ -76,11 +124,13 @@ pub fn map_pad_roles(
         ));
     }
     let mut result = Vec::new();
+    let mut kept = Vec::new();
     let mut changed = 0usize;
-    for item in std::mem::take(items) {
-        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net) =
+    for (from, item) in std::mem::take(items).into_iter().enumerate() {
+        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net, number) =
             match &item {
                 CopperItem::Pad {
+                    number,
                     net,
                     layer,
                     at,
@@ -107,8 +157,10 @@ pub fn map_pad_roles(
                     *tented,
                     *mask_expansion,
                     net,
+                    number,
                 ),
                 CopperItem::PolygonPad {
+                    number,
                     net,
                     layer,
                     at,
@@ -132,17 +184,20 @@ pub fn map_pad_roles(
                     *tented,
                     *mask_expansion,
                     net,
+                    number,
                 ),
                 _ => {
+                    kept.push((from, result.len()));
                     result.push(item);
                     continue;
                 }
             };
-        let source = original.get(layer).or_else(|| layers.get(layer));
+        // A layer the mapping added has no original; `layers` holds every unchanged one.
         let all = original
             .get(layer)
             .is_none_or(|l| Some(l) == layers.get(layer))
-            && source.is_some_and(|l| copper(l) && l.position.is_none() && l.side.is_none());
+            && layers.get(layer).is_some_and(copper)
+            && crate::all_copper(layers, unplaced, layer);
         let targets: Vec<_> = if all {
             original
                 .iter()
@@ -156,6 +211,7 @@ pub fn map_pad_roles(
             vec![layer]
         };
         if !targets.iter().any(|i| original.get(*i) != layers.get(*i)) {
+            kept.push((from, result.len()));
             result.push(item);
             continue;
         }
@@ -198,6 +254,7 @@ pub fn map_pad_roles(
                             (*shape, *size_x, *size_y)
                         };
                         result.push(CopperItem::Pad {
+                            number: number.clone(),
                             net: net.clone(),
                             layer: index,
                             at,
@@ -217,6 +274,7 @@ pub fn map_pad_roles(
                     }
                 }
                 result.push(CopperItem::PolygonPad {
+                    number: number.clone(),
                     net: net.clone(),
                     layer: index,
                     at,
@@ -248,6 +306,7 @@ pub fn map_pad_roles(
         }
         if let Some(hole) = hole {
             result.push(CopperItem::PolygonPad {
+                number: number.clone(),
                 net: net.clone(),
                 layer,
                 at,
@@ -266,7 +325,7 @@ pub fn map_pad_roles(
         notes.push(Note { severity: Severity::Info, message: format!("{changed} pad(s) follow layer roles; physical drills and their plating retained independently (mapping)") });
     }
     *items = result;
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -289,6 +348,7 @@ mod tests {
         layers[0].kind = LayerKind::Other;
         layers[0].side = None;
         let mut items = vec![CopperItem::Pad {
+            number: Some("7".into()),
             net: Some("GND".into()),
             layer: 1,
             at: Point::default(),
@@ -308,11 +368,61 @@ mod tests {
         let mut notes = vec![];
         map_pad_roles(&mut items, &mut graphics, &original, &layers, &mut notes).unwrap();
         assert_eq!(items.first().and_then(CopperItem::net), Some("GND"));
+        assert_eq!(items.first().and_then(CopperItem::pad_number), Some("7"));
         assert!(
             matches!(items.as_slice(),[CopperItem::PolygonPad { hole: Some(_), plated: true, shapes, .. }] if shapes.is_empty())
         );
         assert!(
             matches!(graphics.as_slice(),[Graphic::Area { layer: 0, contour, .. }] if contour.segments.len() == 4)
         );
+    }
+
+    #[test]
+    fn a_pad_on_a_layer_with_no_known_place_stays_on_it() {
+        let layer = |name: &str, side| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side,
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        let original = vec![layer("top", Some(Side::Top)), layer("signal", None)];
+        let mut layers = original.clone();
+        layers[0].kind = LayerKind::Other;
+        layers[0].side = None;
+        let pad = CopperItem::Pad {
+            number: None,
+            net: None,
+            layer: 1,
+            at: Point::default(),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 1.0,
+            rotation_deg: 0.0,
+            bottom: None,
+            inner: vec![],
+            hole: Some(crate::Hole::Round { diameter: 0.8 }),
+            plated: true,
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        };
+        let mut items = vec![pad.clone()];
+        let mut graphics = vec![];
+        let mut notes = vec![];
+        map_pad_roles_with_unplaced(
+            &mut items,
+            &mut graphics,
+            &original,
+            &layers,
+            &[1],
+            &mut notes,
+        )
+        .unwrap();
+        // Not spread over the stack, so the mapping of the top layer does not touch it.
+        assert_eq!(items, [pad]);
+        assert!(graphics.is_empty() && notes.is_empty());
     }
 }

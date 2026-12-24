@@ -14,18 +14,25 @@ use std::io::{Cursor, Read};
 
 mod appearance;
 mod board;
+mod classes;
 mod components;
 mod container;
 mod copper;
 mod flex;
 mod fonts;
+mod keepouts;
+mod layer_number;
+mod legacy_stack;
 mod mask;
 mod models;
 mod planes;
+mod pours;
 pub mod privacy;
 pub mod project;
+mod rules;
 mod shape_based;
 pub mod special_strings;
+mod strata;
 mod texts;
 
 /// Altium's checksum of a model file (also [`InputFormat::model_checksum`]).
@@ -44,6 +51,22 @@ pub const OLE_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// The most streams and folders a file may hold before it is refused as hostile.
 const MAX_ENTRIES: usize = 100_000;
+
+/// The longest path of a stream or folder, in bytes. The container's own names are at most 31
+/// characters and a board nests them two or three deep; folders nested without end would make
+/// the paths together grow with the square of their number.
+const MAX_PATH_BYTES: usize = 1_024;
+
+/// Refuses a path longer than [`MAX_PATH_BYTES`].
+pub(crate) fn check_path_length(path: &std::path::Path) -> Result<(), ReadError> {
+    let bytes = path.as_os_str().len();
+    if bytes > MAX_PATH_BYTES {
+        return Err(ReadError::Invalid(format!(
+            "a path in the container is {bytes} bytes long; the most read is {MAX_PATH_BYTES}"
+        )));
+    }
+    Ok(())
+}
 
 /// One stream inside the container.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,6 +91,7 @@ pub fn list_streams(bytes: &[u8]) -> Result<Vec<StreamInfo>, ReadError> {
         if seen >= MAX_ENTRIES {
             return Err(ReadError::Invalid("too many entries".into()));
         }
+        check_path_length(entry.path())?;
         if entry.is_stream() {
             total = total
                 .checked_add(entry.len())
@@ -185,6 +209,25 @@ impl InputFormat for Altium {
         bytes: &[u8],
         mapping: &board_model::LayerMap,
     ) -> Result<ReadOutcome, ReadError> {
+        self.read_board(bytes, mapping, false)
+    }
+}
+
+impl Altium {
+    /// Reads a board as [`InputFormat::read`] does, and also the drawings and texts on its
+    /// mechanical layers: courtyards, assembly drawings, and whatever else the designer drew
+    /// there. Each is on its own layer of kind [`board_model::LayerKind::Other`]. A design file
+    /// keeps them; the solid of a board does not show them.
+    pub fn read_with_mechanical(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        self.read_board(bytes, &board_model::LayerMap::default(), true)
+    }
+
+    fn read_board(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+        mechanical: bool,
+    ) -> Result<ReadOutcome, ReadError> {
         let streams = list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
         let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
@@ -247,6 +290,7 @@ impl InputFormat for Altium {
             }
         }
         let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
+        board::note_stack_gap(&record, &mut notes);
         let appearance = appearance::read(&record, &mut notes);
         let board_regions = board_regions
             .map(|data| flex::read(&data, &mut notes))
@@ -300,7 +344,18 @@ impl InputFormat for Altium {
                 .map(|r| r.get("NAME").unwrap_or_default().trim().to_string())
                 .collect();
         }
+        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
+        if let Some(data) = &polygons6 {
+            let polygons =
+                components::text_records(data, "/Polygons6/Data").map_err(ReadError::Invalid)?;
+            layers.set_polygons(&polygons);
+        }
+        layers.note_unnumbered(&mut notes);
+        let mid_layers = layers.mid_layers();
         layers.apply_mapping(mapping, &mut notes)?;
+        if mechanical {
+            layers.draw_mechanical();
+        }
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
         let mut drills = Vec::new();
@@ -332,19 +387,21 @@ impl InputFormat for Altium {
             );
         }
         let mut pad_regions = std::collections::BTreeSet::new();
+        let mut pad_paste = std::collections::BTreeMap::new();
         if let Some(data) = &pads6 {
-            copper.extend(
-                copper::pads(
-                    data,
-                    &layers,
-                    &components,
-                    &shape.other_regions,
-                    &mut pad_regions,
-                    &mut drills,
-                    &mut notes,
-                )
-                .map_err(ReadError::Invalid)?,
-            );
+            let pads = copper::pads(
+                data,
+                &layers,
+                &components,
+                &shape.other_regions,
+                &mut pad_regions,
+                &mut drills,
+                &mut notes,
+            )
+            .map_err(ReadError::Invalid)?;
+            let first = copper.len();
+            pad_paste.extend(pads.paste.into_iter().map(|(i, p)| (first + i, p)));
+            copper.extend(pads.items);
         }
         if let Some(data) = &vias6 {
             copper.extend(
@@ -364,33 +421,64 @@ impl InputFormat for Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
-        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
-        let polygons = polygons6
-            .as_deref()
-            .map(|data| components::text_records(data, "/Polygons6/Data"))
-            .transpose()
-            .map_err(ReadError::Invalid)?
-            .unwrap_or_default();
+        // Each saved piece of a pour: its polygon record and its place in `copper`.
+        let mut poured_pieces = Vec::new();
+        let first_region = copper.len();
         copper.extend(copper::regions(
             &shape.other_regions,
             &pad_regions,
-            &polygons,
             &mut layers,
             &mut graphics,
             &mut mask_openings,
+            &mut poured_pieces,
             &mut notes,
         ));
+        for (_, item) in &mut poured_pieces {
+            *item += first_region;
+        }
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
-        let mut pours = 0usize;
+        // Paste is what the file says of a pad on its own layer, before any mapping.
+        let file_layers = if mapping.0.is_empty() {
+            &layers.layers
+        } else {
+            &layers.original_layers
+        };
+        let rules = rules6.as_deref();
+        let mut pad_paste = mask::pad_paste(pad_paste, rules, &copper, file_layers, &mut notes)
+            .map_err(ReadError::Invalid)?;
+        let design_rules =
+            rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
+        let classes6 = read_stream(&mut container, "/Classes6/Data")?;
+        let net_classes = classes::read(classes6.as_deref(), &layers.nets, &mut notes);
+        // A layer mapping reorders and splits the copper, so no pour can point at it then.
+        let pours = pours::read(
+            &pours::Streams {
+                polygons: polygons6.as_deref(),
+                tracks: tracks6.as_deref(),
+                arcs: arcs6.as_deref(),
+                fills: fills6.as_deref(),
+                regions: regions6.as_deref(),
+            },
+            &copper,
+            &poured_pieces,
+            &layers,
+            &design_rules,
+            !mapping.0.is_empty(),
+        )
+        .map_err(ReadError::Invalid)?;
+        let mut polygon_pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();
             let rules =
                 planes::rules(rules6.as_deref(), &mut rule_notes).map_err(ReadError::Invalid)?;
+            let lines = copper::plane_lines(tracks6.as_deref(), arcs6.as_deref(), &layers)
+                .map_err(ReadError::Invalid)?;
             let planes = planes::read(
                 data,
                 &layers,
+                &lines,
                 &drills,
                 &shape.outline.cutouts,
                 &rules,
@@ -401,9 +489,13 @@ impl InputFormat for Altium {
                 notes.extend(rule_notes);
             }
             copper.extend(planes.copper);
-            pours = planes.others;
+            polygon_pours = planes.others;
         }
-        if pours > 0 {
+        planes::note_bare(&layers, &copper, &mut notes);
+        // Past the limit the copies are empty, so nothing made from them may be handed over.
+        layers.net_copies.check().map_err(ReadError::Invalid)?;
+        components.copies.check().map_err(ReadError::Invalid)?;
+        if polygon_pours > 0 {
             notes.push(Note {
                 severity: Severity::Info,
                 message: "polygon pour settings (/Polygons6/Data) are not read; the copper each \
@@ -429,13 +521,31 @@ impl InputFormat for Altium {
             None => Vec::new(),
         };
         if !mapping.0.is_empty() {
-            board_model::map_pad_roles(
+            // A mapping may split a pad or move it off its layer, and then we do not know where
+            // its paste belongs. Pads that stay as they are keep it.
+            let kept = board_model::map_pad_roles_tracked_with_unplaced(
                 &mut copper,
                 &mut graphics,
                 &layers.original_layers,
                 &layers.layers,
+                &layers.unplaced,
                 &mut notes,
             )?;
+            let had = pad_paste.len();
+            pad_paste = kept
+                .into_iter()
+                .filter_map(|(from, to)| pad_paste.remove(&from).map(|paste| (to, paste)))
+                .collect();
+            let lost = had.saturating_sub(pad_paste.len());
+            if lost > 0 {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!(
+                        "{lost} pad(s) that the layer mapping changes: their solder paste was \
+                         omitted"
+                    ),
+                });
+            }
         }
         let fonts_header = read_stream(&mut container, "/EmbeddedFonts6/Header")?;
         let fonts6 = read_stream(&mut container, "/EmbeddedFonts6/Data")?;
@@ -465,6 +575,7 @@ impl InputFormat for Altium {
         )
         .ok();
         layers.complete(&record, tally.as_ref());
+        let strata = strata::read(&record, stack_id, &layers, &mut notes);
         for (path, what) in NOT_READ_YET {
             if let Some(s) = streams.iter().find(|s| s.path == *path && s.len > 0) {
                 notes.push(Note {
@@ -473,6 +584,14 @@ impl InputFormat for Altium {
                 });
             }
         }
+        let pairs_header = read_stream(&mut container, "/DifferentialPairs6/Header")?;
+        let pairs_len = streams
+            .iter()
+            .find(|s| s.path == "/DifferentialPairs6/Data")
+            .map_or(0, |s| s.len);
+        notes.extend(rules::pairs_note(pairs_header.as_deref(), pairs_len));
+        // Copper mapped from another layer (artwork) has no net of its own.
+        let nets_stated = mapping.0.is_empty() && layers.nets_stated();
         Ok(ReadOutcome {
             board: Board {
                 outline: shape.outline,
@@ -482,10 +601,22 @@ impl InputFormat for Altium {
                 graphics,
                 mask_openings,
                 texts,
+                keepouts: layers.keepouts,
+                unplaced_copper: layers.unplaced,
                 components: components.placements,
                 free_models: components.free_models,
                 appearance,
                 solder_mask_expansion,
+                design_rules,
+                net_classes,
+                nets_stated,
+                strata,
+                pad_paste,
+                pours: pours.pours,
+                pour_notes: pours.notes,
+                shown_names: Default::default(),
+                outline_width: None,
+                outline_segment_widths: Vec::new(),
                 ..Board::default()
             },
             notes,
@@ -695,5 +826,30 @@ mod tests {
         let top = std::path::PathBuf::from("/").join("FileHeader");
         assert_eq!(container_path(&top), "/FileHeader");
         assert_eq!(container_path(std::path::Path::new("/")), "/");
+    }
+
+    /// Folders nested without end are refused by the length of their path, by the reader and by
+    /// the privacy check, although none of them holds a stream.
+    #[test]
+    fn folders_nested_too_deep_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let nested = |depth: usize| -> std::io::Result<Vec<u8>> {
+            let mut cf = cfb::CompoundFile::create(Cursor::new(Vec::new()))?;
+            let mut path = String::new();
+            for _ in 0..depth {
+                path.push('/');
+                path.push_str(&"n".repeat(31));
+                cf.create_storage(&path)?;
+            }
+            cf.flush()?;
+            Ok(cf.into_inner().into_inner())
+        };
+        // 32 folders of 32 bytes each make exactly the longest path.
+        let longest = nested(32)?;
+        assert!(list_streams(&longest)?.is_empty());
+        assert!(privacy::check(&longest, &Default::default()).is_ok());
+        let over = nested(33)?;
+        assert!(list_streams(&over).is_err());
+        assert!(privacy::check(&over, &Default::default()).is_err());
+        Ok(())
     }
 }

@@ -1,0 +1,205 @@
+//! Solder paste of pads: the settings of the board `paste` against its README.txt, and the pads of
+//! `all-features` against the paste Gerbers Altium wrote for it.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use altium_pcbdoc::Altium;
+use board_model::{
+    Board, CopperItem, InputFormat, LayerMap, PadPaste, Point, ReadOutcome, Severity, Side,
+};
+use std::path::{Path, PathBuf};
+
+fn boards() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards")
+}
+
+fn read(name: &str) -> Board {
+    let bytes = std::fs::read(boards().join(name)).unwrap();
+    Altium.read(&bytes).unwrap().board
+}
+
+/// The number, place, side, and hole of a pad.
+fn pad(board: &Board, item: &CopperItem) -> Option<(Option<String>, Point, Option<Side>, bool)> {
+    let (CopperItem::Pad {
+        number,
+        at,
+        layer,
+        hole,
+        ..
+    }
+    | CopperItem::PolygonPad {
+        number,
+        at,
+        layer,
+        hole,
+        ..
+    }) = item
+    else {
+        return None;
+    };
+    Some((
+        number.clone(),
+        *at,
+        board.layers[*layer].side,
+        hole.is_some(),
+    ))
+}
+
+fn near(a: PadPaste, b: PadPaste) -> bool {
+    match (a, b) {
+        (PadPaste::Rule(a), PadPaste::Rule(b)) | (PadPaste::Own(a), PadPaste::Own(b)) => {
+            (a - b).abs() <= 0.001
+        }
+        (PadPaste::Off, PadPaste::Off) => true,
+        _ => false,
+    }
+}
+
+#[test]
+fn each_pad_has_the_paste_its_readme_gives() {
+    let board = read("paste.PcbDoc");
+    let mut found = 0;
+    for (i, item) in board.copper.iter().enumerate() {
+        let Some((number, ..)) = pad(&board, item) else {
+            continue;
+        };
+        let number = number.unwrap();
+        let wanted = match number.as_str() {
+            "1" | "2" | "A" => PadPaste::Rule(-0.05),
+            "B" => PadPaste::Own(0.1),
+            "C" => PadPaste::Off,
+            other => panic!("{other}"),
+        };
+        let got = board.pad_paste[&i];
+        assert!(near(got, wanted), "{number}: {got:?}");
+        found += 1;
+    }
+    assert_eq!((found, board.pad_paste.len()), (5, 5));
+    // README.txt, "Pad mask overrides": P7 has 0.05, the other surface pads follow the rule, 0,
+    // and the paste of the three pads with a hole (P5, P6, and P8) is not read.
+    let board = read("pad-mask-overrides.PcbDoc");
+    let mut found = Vec::new();
+    for (i, paste) in &board.pad_paste {
+        let (number, ..) = pad(&board, &board.copper[*i]).unwrap();
+        let number = number.unwrap();
+        let wanted = if number == "P7" {
+            PadPaste::Own(0.05)
+        } else {
+            PadPaste::Rule(0.0)
+        };
+        assert!(near(*paste, wanted), "{number}: {paste:?}");
+        found.push(number);
+    }
+    found.sort();
+    assert_eq!(found, ["P1", "P2", "P3", "P4", "P7"]);
+}
+
+#[test]
+fn a_layer_mapping_keeps_the_paste_of_the_pads_it_leaves_alone() {
+    let bytes = std::fs::read(boards().join("paste.PcbDoc")).unwrap();
+    let mapped = |text: &str| {
+        let mapping = LayerMap::parse(text).unwrap();
+        Altium.read_mapped(&bytes, &mapping).unwrap()
+    };
+    let lost = |out: &ReadOutcome| {
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("their solder paste was omitted"))
+            .map(|n| (n.severity, n.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    // The number and paste of each pad that has a setting.
+    let paste = |board: &Board| {
+        let mut found: Vec<String> = board
+            .pad_paste
+            .iter()
+            .map(|(i, paste)| {
+                let (number, ..) = pad(board, &board.copper[*i]).unwrap();
+                format!("{} {paste:?}", number.unwrap())
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let plain = paste(&read("paste.PcbDoc"));
+
+    // README.txt, paste: the pads A, B, and C and both pads of R1 are surface pads on the top.
+    let drawing = mapped("Top Overlay = silkscreen-top");
+    assert_eq!(paste(&drawing.board), plain);
+    assert!(lost(&drawing).is_empty());
+
+    let moved = mapped("Top Layer = silkscreen-top");
+    assert!(moved.board.pad_paste.is_empty());
+    assert_eq!(
+        lost(&moved),
+        [(
+            Severity::Dropped,
+            "5 pad(s) that the layer mapping changes: their solder paste was omitted".to_string()
+        )]
+    );
+}
+
+/// The places where a Gerber file flashes an aperture. Altium writes these files in millimeters
+/// with five decimals (`%FSLAX45Y45*%`, `%MOMM*%`), and a coordinate that stays is left out.
+fn flashes(name: &str) -> Vec<Point> {
+    let folder = boards().join("../../../gerber/tests/boards/altium-all-features");
+    let text = std::fs::read_to_string(folder.join(name)).unwrap();
+    assert!(text.contains("%FSLAX45Y45*%") && text.contains("%MOMM*%"));
+    let mut at = Point { x: 0.0, y: 0.0 };
+    let mut found = Vec::new();
+    for line in text.lines().filter(|l| l.starts_with(['X', 'Y', 'D'])) {
+        let line = line.trim_end_matches('*');
+        let (place, code) = line.split_once('D').unwrap_or((line, ""));
+        let (x, y) = place.split_once('Y').unwrap_or((place, ""));
+        if let Some(x) = x.strip_prefix('X') {
+            at.x = x.parse::<f64>().unwrap() / 1e5;
+        }
+        if !y.is_empty() {
+            at.y = y.parse::<f64>().unwrap() / 1e5;
+        }
+        if code == "03" {
+            found.push(at);
+        }
+    }
+    found
+}
+
+#[test]
+fn altium_opens_the_paste_over_every_pad_without_a_hole() {
+    let board = read("all-features.PcbDoc");
+    // On the top, Altium draws its two custom pads as regions and flashes the others.
+    for (side, name, count, drawn) in [
+        (Side::Top, "all-features_Paste_Top.gbr", 87, 2),
+        (Side::Bottom, "all-features_Paste_Bot.gbr", 20, 0),
+    ] {
+        let mut left = flashes(name);
+        assert_eq!(left.len(), count - drawn, "{name}");
+        let mut pads = 0;
+        let mut others = 0;
+        for (i, item) in board.copper.iter().enumerate() {
+            let Some((_, at, on, drilled)) = pad(&board, item) else {
+                continue;
+            };
+            if drilled || on != Some(side) {
+                assert!(!drilled || !board.pad_paste.contains_key(&i));
+                continue;
+            }
+            assert!(near(board.pad_paste[&i], PadPaste::Rule(0.0)), "{item:?}");
+            pads += 1;
+            let flash = left
+                .iter()
+                .position(|p| (p.x - at.x).abs() <= 0.001 && (p.y - at.y).abs() <= 0.001);
+            match flash {
+                Some(flash) => {
+                    left.remove(flash);
+                }
+                None => others += 1,
+            }
+        }
+        assert_eq!((pads, others, left.len()), (count, drawn, 0), "{name}");
+    }
+}

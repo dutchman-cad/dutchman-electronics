@@ -324,3 +324,28 @@ fn fusion_smashed_texts_use_saved_board_positions() {
         .message
         .contains("element smashed attributes not interpreted")));
 }
+
+/// The model draws every line solid with round ends and every area full. What a file saves
+/// otherwise is counted, for the shapes of the board, of its parts, and of its signals.
+#[test]
+fn lost_line_ends_dashes_and_hatches_are_counted() {
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><plain><wire x1="0" y1="0" x2="2" y2="0" width="0.2" layer="21" style="longdash"/><wire x1="0" y1="1" x2="2" y2="1" width="0.2" layer="21"/><wire x1="0" y1="2" x2="2" y2="2" width="0.2" layer="51" style="longdash"/><polygon layer="21" width="0.1" pour="hatch"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="0" y="1"/></polygon></plain><libraries><library name="L"><packages><package name="P"><wire x1="1" y1="2" x2="3" y2="2" width="0.2" layer="21" cap="flat"/><wire x1="1" y1="3" x2="3" y2="3" width="0.2" layer="1" style="longdash"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="10" y="20"/><element name="U2" library="L" package="P" x="20" y="20"/></elements><signals><signal name="N"><wire x1="5" y1="5" x2="6" y2="6" width="0.2" layer="1" curve="90" cap="flat"/></signal></signals></board></drawing></eagle>"#;
+    let out = Eagle.read(xml.as_bytes()).unwrap();
+    let mut lost: Vec<_> = out
+        .notes
+        .iter()
+        .map(|n| n.message.as_str())
+        .filter(|m| m.contains("drawn"))
+        .collect();
+    lost.sort_unstable();
+    assert_eq!(
+        lost,
+        [
+            "1 hatched drawing polygon(s) drawn solid: their hatch was omitted",
+            // Two parts and the signal; two parts and the board. The line on layer 51 is not
+            // drawn at all, and has its own note.
+            "3 line(s) with a saved end style (cap) drawn with round ends: the end style was omitted",
+            "3 line(s) with a saved line style drawn solid: the line style was omitted",
+        ]
+    );
+}

@@ -129,11 +129,13 @@ pub fn copper_stack(layers: &[Layer]) -> Vec<&Layer> {
     candidates
 }
 
-/// A copper layer's `copper-N` number (from 1), if it has one.
-pub fn copper_number(layers: &[Layer], name: &str) -> Option<usize> {
+/// The `copper-N` number (from 1) of the copper layer at `index` in `layers`, if it has one. Two
+/// layers may have one name, so a name does not tell which layer is meant.
+pub fn copper_number(layers: &[Layer], index: usize) -> Option<usize> {
+    let layer = layers.get(index)?;
     copper_stack(layers)
         .iter()
-        .position(|l| l.name == name)
+        .position(|l| std::ptr::eq(*l, layer))
         .map(|i| i.saturating_add(1))
 }
 
@@ -161,9 +163,14 @@ mod tests {
             layer("Top", Some(0.0)),
             layer("All", None),
         ];
-        assert_eq!(copper_number(&layers, "Top"), Some(1));
-        assert_eq!(copper_number(&layers, "Bottom"), Some(2));
-        assert_eq!(copper_number(&layers, "All"), None);
+        assert_eq!(copper_number(&layers, 0), Some(2));
+        assert_eq!(copper_number(&layers, 1), Some(1));
+        assert_eq!(copper_number(&layers, 2), None);
+        assert_eq!(copper_number(&layers, 3), None);
+        // Two layers with one name keep a number each.
+        let twins = [layer("Copper", Some(1.5)), layer("Copper", Some(0.0))];
+        assert_eq!(copper_number(&twins, 0), Some(2));
+        assert_eq!(copper_number(&twins, 1), Some(1));
         assert_eq!(DrawnAs::Copper(Some(2)).name(), "copper-2");
         assert_eq!(DrawnAs::Mask(Side::Bottom).name(), "mask-bottom");
         assert_eq!(

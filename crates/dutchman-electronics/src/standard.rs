@@ -2364,6 +2364,7 @@ pub(crate) mod tests {
             }],
             copper: (0..20_000)
                 .map(|i| CopperItem::Pad {
+                    number: None,
                     net: None,
                     inner: Vec::new(),
                     bottom: None,

@@ -75,6 +75,11 @@ fn resolve_within(
     parameters: &[(String, String)],
     mut budget: usize,
 ) -> Vec<Note> {
+    // The value of each name, any case; the first of a repeated name wins.
+    let mut values: BTreeMap<String, &str> = BTreeMap::new();
+    for (name, value) in parameters.iter().filter(|(name, _)| !name.is_empty()) {
+        values.entry(name.to_ascii_lowercase()).or_insert(value);
+    }
     let mut limited = 0usize;
     let mut replaced = 0usize;
     // Name as first written (any case folded) -> (as written, texts).
@@ -84,7 +89,7 @@ fn resolve_within(
         let Some(text) = board.texts.get(i) else {
             continue;
         };
-        match substitute(text, board, parameters, budget.min(MAX_EXPANDED_TEXT)) {
+        match substitute(text, board, &values, budget.min(MAX_EXPANDED_TEXT)) {
             Ok(Some(value)) => {
                 budget = budget.saturating_sub(value.len());
                 if let Some(t) = board.texts.get_mut(i) {
@@ -176,16 +181,11 @@ fn resolve_within(
 fn substitute(
     text: &Text,
     board: &Board,
-    parameters: &[(String, String)],
+    parameters: &BTreeMap<String, &str>,
     limit: usize,
 ) -> Result<Option<String>, ReadError> {
     let lookup = |name: &str| {
-        special(text, board, name).or_else(|| {
-            parameters
-                .iter()
-                .find(|(n, _)| !n.is_empty() && n.eq_ignore_ascii_case(name))
-                .map(|(_, v)| v.as_str())
-        })
+        special(text, board, name).or_else(|| parameters.get(&name.to_ascii_lowercase()).copied())
     };
     match quoted(&text.content, &lookup, limit)? {
         Some(value) => Ok(Some(value)),
@@ -324,6 +324,7 @@ mod tests {
             at: Point { x: 0.0, y: 0.0 },
             content: content.into(),
             height: 1.5,
+            width: None,
             rotation_deg: 0.0,
             mirrored: false,
             anchor: board_model::TextAnchor::default(),
@@ -561,5 +562,16 @@ mod tests {
         resolve_texts(&mut b, &empty);
         let got: Vec<_> = b.texts.iter().map(|t| t.content.as_str()).collect();
         assert_eq!(got, ["ends with a dot.", "."]);
+    }
+
+    #[test]
+    fn the_first_of_a_repeated_name_wins_in_any_case() {
+        let twice = vec![
+            ("Rev".to_string(), "A".to_string()),
+            ("REV".to_string(), "B".to_string()),
+        ];
+        let mut b = board(vec![text(".rev", 1, None)]);
+        resolve_texts(&mut b, &twice);
+        assert_eq!(b.texts[0].content, "A");
     }
 }

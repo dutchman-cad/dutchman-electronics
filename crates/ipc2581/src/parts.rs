@@ -2,6 +2,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// The most bytes of BOM values copied onto the parts of their BOM items.
+const MAX_COPIED_VALUE_BYTES: usize = 64 * 1024 * 1024;
+
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError> {
     let mut r = Reader::from_reader(bytes);
     let layers: BTreeMap<_, _> = out
@@ -19,6 +22,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut bom = BTreeMap::<String, (String, bool)>::new();
     let mut refs = Vec::<(String, bool)>::new();
     let mut value = String::new();
+    let mut values = Budget::new(MAX_COPIED_VALUE_BYTES, "copied BOM value limit");
     let mut quantity = 0usize;
     let mut in_bom = false;
     // BOM entries that disagree with themselves are counted and the read goes on.
@@ -135,7 +139,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 duplicate_bom = duplicate_bom.saturating_add(1);
                             }
                             std::collections::btree_map::Entry::Vacant(v) => {
-                                v.insert((value.clone(), fitted));
+                                v.insert((values.copy(&value)?, fitted));
                             }
                         }
                     }

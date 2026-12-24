@@ -39,6 +39,25 @@ Artemis uses GND and VDD on its inner layers. In all ten files the layers marked
 `layerSetup` and add an Info note. Without `layerSetup`, we use the active
 layers. We do not force RedBot or Edge to two layers.
 
+When the design rules give both arrays, the reader lists the sheets of the
+stack: each copper layer, and below it, except for the last, a dielectric with
+that layer's `mtIsolate` entry. A written board then has a physical stack. The
+files name no material here, so none is given. A sheet of no thickness, or a
+layer map, leaves the sheets out. Our `f03-smd` and `f08-4layer` boards test
+this.
+
+### Core or prepreg
+
+`layerSetup` joins the copper layers with `*` and `+`. Our Fusion boards read `*`
+as a core and `+` as a prepreg: `f03-smd` saves `(1*16)` for its one 1.5 mm core,
+and `f08-4layer` and `f09-blind-buried` save `(1+2*15+16)` and
+`([2:1+(2*15)+16])`, for which their design tables give a prepreg, a core, and a
+prepreg. We give each dielectric of the stack that type when the rule joins
+exactly the layers of the stack one by one. A rule with two cores around one
+copper layer, such as `(1*2*15*16)`, is no build that can be made, so we leave
+every type out and give a note. Parentheses and brackets say how vias are built
+and do not change the type.
+
 All ten include mtCopper (16 mm-valued entries) and mtIsolate (15 entries).
 We select copper by layer number; the dielectric after a stacked copper layer
 uses that layer's entry. For example MicroMod uses three 0.47751875 mm gaps
@@ -67,6 +86,38 @@ wire endpoints only.
 MicroMod ESP32 saves one Dimension arc twice: (16.75,22) to (13.25,22),
 curve -180. We read a wire that repeats another exactly, in either direction,
 once and add an Info note; a closed loop of zero area is never a contour.
+
+## Pad rings
+
+A through pad saves one `diameter` and one shape. On inner layers, its copper is not
+that: it is a circle by the inner rule, drill + 2 x clamp(drill x `rvPadInner`,
+`rlMinPadInner`, `rlMaxPadInner`), whatever is saved.
+
+We measured this on the published Gerbers of SparkFun Edge (CC BY-SA 4.0, saved by
+Eagle 9.2.2; commit and hashes in `fixtures/eagle/boards.tsv` and `gerbers.tsv`). Its
+rules are 0.25, 3mil, and 20mil. All its 180 through pads are round.
+
+| Drill, mm | Saved, mm | Flashed on GTL and GBL, mm | Flashed on GL2 and GL3, mm |
+|---|---|---|---|
+| 0.508 | 1.0 | 1.0 | 0.762 |
+| 1.016 | 1.8796 | 1.8796 | 1.524 |
+
+Each pad is flashed once, at its drill, on each of the two inner layers. This includes
+the 18 pads that no signal names, and the pads that no track or pour of their net
+reaches on that layer. So a pad keeps its ring where nothing connects to it.
+
+We give every through pad of a board with inner layers this circle around its drill on
+each inner layer, and our own fill clears or joins that circle there. When a rule is
+missing or unreadable, the pad keeps its outer shape on the inner layers, and a
+warning counts the pads. Two-layer boards are not affected.
+
+Not measured, so an assumption until a test board shows it:
+
+- Square, octagon, and long pads are also round inside, with the same diameter rule.
+  We requested a test board. An offset pad is not read yet; its ring, too, would lie
+  around the drill, not around the middle of its outer shape.
+- A saved diameter below the inner rule also takes the rule, as vias do.
+- Fusion and Eagle 9.7 do the same as 9.2.2. They do for vias.
 
 ## Signal copper and placed pads
 
@@ -116,6 +167,10 @@ text, masks, and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
 
+A signal lists each pad that it joins as a `contactref`, so a pad that no
+signal names is on no net. When two signals name one pad, its net is not known,
+and the reader does not claim to know the nets of the board's copper.
+
 ## Drills, vias, and free holes
 
 All ten boards save signal-local vias with x/y, drill, and extent. The aggregate
@@ -134,7 +189,7 @@ twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
 by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
 Artemis drill 0.15 and minimum 3mil give 0.3024 mm. See "Via rings" for saved
 diameters. Missing/invalid rules omit only affected vias. No via in the set
-has shape or alwaysstop attributes; tenting and expansion stay unspecified.
+has shape or alwaysstop attributes.
 Nonround shapes, if encountered, receive a counted approximation note.
 
 Free hole definitions occur only inside packages: RedBot 9, Edge 3, Tiny AVR
@@ -226,12 +281,37 @@ Artemis, and Edge save 25mil (0.635 mm). We interpret drills at or below it
 as covered, larger drills as open. This is a saved-rule interpretation,
 not an independently measured manufactured opening.
 
+No board we read saves a `cap` or `style` on a wire, and no source we may use
+lists their values. We draw every wire solid with round ends, and a counted
+Warning says how many saved one of the two.
+
+A via with `alwaysstop="yes"` is open at any drill: our own Fusion boards save
+that switch on their vias next to a 32mil `mlViaStopLimit`, which alone would
+cover them. This reads the saved switch as `stop="no"` is read on a pad; no
+manufactured opening was measured.
+
 Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
-through pads). Cream switches describe paste; they do not change mask. We retain SMD
-pad-sized openings on the corresponding Paste layer unless cream="no".
-We use the copper pad shape and placement, without CAM cream-frame expansion. No thermals, first, or alwaysstop attributes occur
-on these pads.
+through pads). Cream switches describe paste; they do not change mask. No thermals,
+first, or alwaysstop attributes occur on these pads.
+
+### Paste of each pad
+
+A surface pad has its paste on the face of its copper, and we say so on the pad
+itself, without a drawing. A pad with `cream="no"` gets none. When the rules
+save a minimum and a maximum cream frame of zero, as our Fusion test boards do
+(`mlMinCreamFrame` and `mlMaxCreamFrame`, both `0mil`), the opening is the pad,
+whatever `mvCreamFrame` multiplies. `crates/eagle-brd/tests/paste.rs` checks
+this on `f03-smd`.
+
+With any other frame, or none, we do not know how far the opening extends, or in
+which direction. We then draw each opening at the size of its pad, say nothing
+about the paste on the pad itself, and give a Dropped note. A test board with a
+frame other than zero and its CAM paste files would settle it.
+
+Whether a pad with a hole gets paste is not read: no test board of ours shows
+it. Such pads get no opening, and an Info note says so. Shapes on layers 31 and
+32 belong to no pad and stay drawings.
 
 Stop artwork occurs as Artemis wires and a circle, Edge a circle; LiPo
 Fuel Gauge polygons and rectangles, MicroMod polygons on both faces,
@@ -306,6 +386,11 @@ the two Fusion exports; we have not checked the public boards for Dimension circ
 
 ## Computed signal polygon copper
 
+The fill is saved copper in the board model. A polygon whose zone we can state also
+becomes a designed pour, so a written KiCad board has a zone with that copper as its
+saved fill (see [Pour zones](#pour-zones)). Every other polygon stays fixed copper,
+with an Info note that says why.
+
 The reader now computes a polygon fill rather than drawing a saved boundary as
 copper. Evidence for the edge rule is our original CC0
 `tests/boards/fusion/f06-polygon` in `crates/eagle-brd`: its saved width is
@@ -337,8 +422,10 @@ Attribute handling and the limits of this reconstruction:
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
   identifying the missing grid orientation and origin evidence. The spacing
-  attribute alone does not settle those choices. Other pour styles are omitted
-  with a Dropped note.
+  attribute alone does not settle those choices. A `cutout` polygon is not
+  applied: none of our test boards shows what Fusion removes for one, so a
+  Dropped note says that a pour may cover the area that it should leave free. Other
+  pour styles are omitted with a Dropped note.
 - `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
   establish any spoke geometry (see the fixture audit below). We connect
   same-net pads and vias solidly and warn only when such a shape intersects
@@ -351,7 +438,17 @@ Attribute handling and the limits of this reconstruction:
   islands without a same-net copper intersection only for explicit
   `orphans="no"`. These policies are covered by synthetic XML tests; the
   existing Fusion boards do not independently measure either attribute.
-  Equal ranks retain their boundaries; no tie-breaking clearance is invented.
+  Equal ranks retain their boundaries; no tie-breaking order is invented.
+  Where the fills of two such polygons overlap or touch, the copper would short the two
+  nets, so each fill loses everything within the larger of the two clearances of the
+  other, both measured before either is cut. Neither gives way to the other. A Warning
+  names the nets, the layer, the place, the gap, and the copper taken out, and asks to
+  check the place before making the board. Where the gap cuts a net's tracks, vias, or
+  pads apart, a second Warning names the net and a place. An island that the cut leaves
+  without a connection is dropped when the polygon says `orphans="no"`. Such polygons are
+  fixed copper, not zones, as their outlines meet, so a refill in KiCad does not change
+  them. Fills that only come closer than the clearance keep their copper, with a Warning.
+  None of our test boards shows which of the two Fusion lets give way.
 
 These are reconstruction policies with the observations identified above,
 not a claim of complete Eagle rule-engine equivalence. No installation DTD,
@@ -360,7 +457,8 @@ we do not claim a published DTD establishes defaults absent from the fixtures.
 The polygon Boolean and offset operations use the existing `geo` 0.33 library
 (MIT or Apache-2.0), as Gerber already does; no new package is introduced.
 
-The reader attempts up to 256 pours (over five times Edge's 45). Each pour
+The reader attempts up to 256 pours (over five times Edge's 45); polygons left
+out by their style do not count. Each pour
 has its own budget of 40,000 items reaching geometry construction. We first
 filter by layer and conservative bounding boxes. Bounds are reused across pours.
 Edge has 7,695 wires and vias and 2,700 contacts (10,395 combined), giving
@@ -386,6 +484,48 @@ rest of the board remain readable. Pours beyond the count budget are also
 individually noted. Malformed attributes and invalid saved design rules may
 still return ReadError. Computed regions retain the signal name and no
 longer receive the unresolved-pour note.
+
+### Pour zones
+
+What a zone says, and where each value comes from:
+
+- Boundary: the saved vertices moved out by half the saved `width`, with sharp
+  corners. On f06-polygon this is (28, 16) to (40, 26). KiCad 10.0.9 refills that
+  boundary with a minimum width of 0.2 mm to 119.990 mm², against 119.991 mm² in
+  Fusion's STEP solid.
+- Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
+  with a round pen of that width. No test board shows what Eagle or Fusion does with a
+  neck narrower than it.
+- Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
+  as in our fill.
+- Pad connections: solid, as in our fill, also when the polygon asks for thermal
+  reliefs, whose gap and spokes are not established (a Warning says so).
+- Islands: removed only for `orphans="no"`, as in our fill.
+- Priority: the smaller rank first, as in our fill. No test board shows the order of
+  ranks.
+
+A polygon stays fixed copper when it asks for a hatch, its width is under 0.0254 mm,
+no clearance is saved for it, its moved-out edge is not one boundary without holes, or
+it overlaps a polygon of another net with the same rank.
+
+It also stays fixed copper when filling it again could lose a connection. A refill in
+KiCad 10.0.9 keeps at least 0.2 mm from other copper (its default net class clearance,
+also when the zone states less), 0.25 mm from an unplated hole, and 0.5 mm from the
+board's edge; we measured all three by filling zones again with `kicad-cli` under a
+project that states no smaller value. We take those distances and the minimum width
+from our fill, keep clear of copper text generously, and count how many separate
+groups the net's tracks, vias, and pads form with the saved fill and with the reduced
+one. A polygon whose reduced fill gives more groups is not a zone. This is a careful
+estimate, not KiCad's own fill: it can keep copper fixed that KiCad would fill well.
+
+A layer mapping that changes the copper also leaves every polygon as fixed copper.
+
+A refill in KiCad keeps the edge distance and the distance from unplated holes of our fill by the
+custom rules file written beside the board (see
+[Zones that are filled again](../neutral-format/kicad-writer.md#zones-that-are-filled-again)).
+It still leaves out copper narrower than the minimum width, which our fill keeps: our fill is the
+polygon less its obstacles, with no least width. None of our test boards shows what Fusion does with
+such a neck, so we keep both and the zones' note says so.
 
 ### Thermal and hatch evidence audit
 
@@ -501,11 +641,39 @@ the same small scale as R0603 and TH2, already documented above; we retain them.
 f12 saves all sixteen rule keys from its expected.json in board designrules
 and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
 annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
-0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
+0.2mm, and copper-to-Dimension 0.5mm. The clearances and that distance are
+[carried as rules](#design-rules-and-net-classes). We measure the existing mask clamp and
 via-ring behavior. Other rules now receive a Note naming each unrepresented
 parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
 sidecar reader or guessed pad-annulus behavior. The schematic remains
 a separate file. See [the measurement report](fusion.md) for numeric gaps.
+
+## Design rules and net classes
+
+What we carry from `designrules` and `classes`, and why we take each to mean what it does:
+
+| Saved | Carried as | Evidence |
+|---|---|---|
+| `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`, `mdPadVia`, `mdViaVia`, `mdSmdPad`, `mdSmdVia`, `mdSmdSmd` | Copper clearance between the two kinds of object in the name. When all nine are one value, one rule for the whole board | f12's README.txt lists all nine, at 0.2 mm, in a rule set it calls "clearances" |
+| `mdCopperDimension` | Distance from copper to the board's edge | f12's README.txt, 0.5 mm in the same list |
+| `class` with its `name` and `number`, and `class` on a `signal` | A net class and its nets. Class 0, which holds every other net, is left out | The file itself: the signal names the class by its number. Our boards have only class 0, so a small hand-made board tests the others |
+
+When the clearances differ or some are zero, each stays a rule for its two kinds of object, and
+the board-wide clearance of the converted board is the least of those above zero, with a note
+(as for [Altium](../altium-design-rules.md)). A zero is left in the note of rules that are not
+represented: no test board shows what Eagle does with it. A pair that asks for more than the
+least is not held by KiCad's design rule check. Pours carry their own clearance in each zone.
+
+Not carried, because no test board of ours confirms what they do:
+
+- `msWidth`, `msDrill`, `mdDrill`, `mdViaViaSameLayer`, and every other parameter in the note.
+  The KiCad project file gets the smallest track and hole measured on the board where they are
+  below KiCad's own minimums.
+- A class's `width`, `drill`, and `clearance` values. A note names the classes that save one that
+  is not zero.
+
+The pour guard (see [Pour zones](#pour-zones)) still assumes KiCad's 0.2 mm and 0.5 mm: a
+`.kicad_pcb` can be opened without its project file, and then KiCad uses those.
 
 ## Via rings
 

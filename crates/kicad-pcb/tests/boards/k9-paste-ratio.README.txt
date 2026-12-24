@@ -1,0 +1,14 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the KiCad 9 header 20241229 and plotted it with KiCad 10.0.9, run as a
+program.
+
+Numbers written by us (mm): the board's pad_to_paste_clearance is -0.02 and its ratio -0.08. Six
+surface pads on F.Cu: 6, a rounded rectangle 2 by 1 with a corner ratio of 0.25; 1, a rectangle
+2 by 1; 2, a circle 1 across; 3, a rectangle 2 by 1 with its own margin of -0.1; 4, a rectangle
+2 by 1 with its own ratio of -0.1; and 5, an oval 2 by 1.
+
+KiCad's F.Paste plot: pads 1 and 5 are 1.64 by 0.80, pad 2 is 0.80 across, pad 3 is 1.48 by 0.64,
+pad 4 is 1.56 by 0.76, and pad 6 is 1.64 by 0.80 with corners of radius 0.2. So each axis grows by
+the margin plus the ratio times the pad's size along it, the pad's margin and ratio are each used
+before the board's, and a rounded rectangle keeps its corner ratio.

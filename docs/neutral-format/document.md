@@ -112,6 +112,7 @@ We reserve these initial stable codes (meanings never change or get reused):
 | `rule.opaque_retained` | Rule expression retained without executable neutral semantics |
 | `target.feature_dropped` | Target cannot carry a named design feature |
 | `target.intent_flattened` | Editable feature becomes final geometry or text |
+| `target.setting_derived` | Target setting the source does not state, taken from the design itself |
 | `fidelity.invalidated` | Retained native data no longer safe after editing |
 | `legacy.unclassified` | Original diagnostic retained pending code audit |
 
@@ -143,9 +144,10 @@ not receive its semantics. An arbitrary blob is not an editable feature.
 Check ID uniqueness, reference types, ownership/cycles, finite/ranged numbers,
 positive dimensions, valid curve parameters/spline structure, region closure,
 hole containment, stack ordering, layer spans, resource lengths/digests, rule
-selectors, variant references, and transform consistency. Unknown thickness or
-unresolved font is a finding; an export requiring either must refuse or apply an
-explicit, reported derivation. `check` does not certify electrical or fabrication
+selectors, variant references, and transform consistency. Unknown thickness or a
+font with neither a name nor a file is a finding; an export requiring either must
+refuse or apply an explicit, reported derivation. A font named without its file is
+a `resource.unresolved` note. `check` does not certify electrical or fabrication
 correctness. Loss reports remain separate from structural validity.
 
 We distinguish format invariants, bounds implied by available input, cumulative

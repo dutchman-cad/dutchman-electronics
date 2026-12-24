@@ -48,6 +48,34 @@ fn an_empty_document_is_valid() {
 }
 
 #[test]
+fn a_font_named_without_its_file_is_a_note_and_not_a_finding() {
+    let text = |name: &str| {
+        let mut doc = with_board(|_| {});
+        let board = doc.boards.get_mut("b").unwrap();
+        board.layers.insert(
+            "silk".into(),
+            serde_json::from_value::<Layer>(json!({ "kind": "silkscreen", "side": "top" }))
+                .unwrap(),
+        );
+        board.texts.insert(
+            "t".into(),
+            serde_json::from_value(json!({"text": "A", "layer": "silk", "anchor": "center",
+                "position": {"x": 1, "y": 2}, "size": 1,
+                "font": {"type": "true_type", "name": name}}))
+            .unwrap(),
+        );
+        doc
+    };
+    let report = check(&text("Sample Sans"), &Budget::default()).unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert!(report
+        .notes
+        .iter()
+        .any(|n| n.code == "resource.unresolved" && n.field_paths == ["/boards/b/texts/t/font"]));
+    assert_eq!(codes(&text("")), ["font.unresolved"]);
+}
+
+#[test]
 fn the_envelope_is_checked() {
     let mut doc = Document::new("p");
     doc.format = "other.pcb".into();
@@ -204,11 +232,15 @@ fn a_layer_cannot_be_paired_with_itself_or_across_a_missing_partner() {
 }
 
 #[test]
-fn unknown_pad_number_is_distinct_from_an_empty_number() {
+fn an_empty_pad_number_is_valid_and_distinct_from_an_unknown_one() {
     let mut doc = with_board(|b| {
         b.footprints.insert("fp".into(), serde_json::from_value(json!({"pads":{"p":{"position":{"x":0,"y":0},"padstack":{"layers":{"top":{"state":"shape","shape":{"type":"circle","diameter":1}}}}}}})).unwrap());
     });
     assert!(codes(&doc).is_empty());
+    let unknown = serde_json::to_value(&doc).unwrap();
+    assert!(unknown["boards"]["b"]["footprints"]["fp"]["pads"]["p"]
+        .get("number")
+        .is_none());
     doc.boards
         .get_mut("b")
         .unwrap()
@@ -219,5 +251,106 @@ fn unknown_pad_number_is_distinct_from_an_empty_number() {
         .get_mut("p")
         .unwrap()
         .number = Some(String::new());
-    assert!(codes(&doc).contains(&"id.empty".to_string()));
+    assert!(codes(&doc).is_empty());
+    let empty = serde_json::to_value(&doc).unwrap();
+    assert_eq!(
+        empty["boards"]["b"]["footprints"]["fp"]["pads"]["p"]["number"],
+        ""
+    );
+}
+
+/// A closed contour of straight lines through the corners, started at corner `first`.
+fn contour(corners: &[[f64; 2]], first: usize) -> serde_json::Value {
+    let from = corners.iter().cycle().skip(first);
+    let to = corners.iter().cycle().skip(first + 1);
+    from.zip(to)
+        .take(corners.len())
+        .map(|(a, b)| {
+            json!({"curve":{"type":"line","start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}}})
+        })
+        .collect()
+}
+
+fn circle(x: f64, radius: f64, sweep: f64) -> serde_json::Value {
+    json!([{"curve":{"type":"arc","center":{"x":x,"y":0.0},"radius":radius,"start_angle":0.0,"sweep":sweep}}])
+}
+
+/// The findings on one copper region with one hole.
+fn hole_codes(outer: serde_json::Value, hole: serde_json::Value) -> Vec<String> {
+    let region: Region = serde_json::from_value(json!({"outer":outer,"holes":[hole]})).unwrap();
+    let doc = with_board(|board| {
+        board.copper_regions.insert(
+            "r".into(),
+            serde_json::from_value(
+                json!({"net":{"state":"unconnected"},"layer":"top","regions":[]}),
+            )
+            .unwrap(),
+        );
+        board
+            .copper_regions
+            .get_mut("r")
+            .unwrap()
+            .regions
+            .push(region);
+    });
+    codes(&doc)
+}
+
+const PLATE: [[f64; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+
+/// The findings on the 10 by 10 plate with a hole through these corners, which are the same
+/// whichever corner the hole starts at.
+#[track_caller]
+fn plate_codes(corners: &[[f64; 2]]) -> Vec<String> {
+    let all: Vec<Vec<String>> = (0..corners.len())
+        .map(|first| hole_codes(contour(&PLATE, 0), contour(corners, first)))
+        .collect();
+    assert!(all.windows(2).all(|pair| pair[0] == pair[1]), "{all:?}");
+    all[0].clone()
+}
+
+/// A clockwise rectangle, for a hole.
+fn clockwise(x0: f64, y0: f64, x1: f64, y1: f64) -> [[f64; 2]; 4] {
+    [[x0, y0], [x0, y1], [x1, y1], [x1, y0]]
+}
+
+#[test]
+fn a_hole_is_judged_by_its_shape_and_not_by_its_first_point() {
+    // Over the right edge, and a bar across the plate with every corner outside it.
+    assert!(plate_codes(&clockwise(8.0, 4.0, 12.0, 6.0)).is_empty());
+    assert!(plate_codes(&clockwise(-2.0, 4.0, 12.0, 6.0)).is_empty());
+    // The outline itself, and a hole that touches it from outside in one point or along a side.
+    assert!(plate_codes(&clockwise(0.0, 0.0, 10.0, 10.0)).is_empty());
+    let diamond = [[10.0, 5.0], [11.0, 6.0], [12.0, 5.0], [11.0, 4.0]];
+    assert!(plate_codes(&diamond).is_empty());
+    assert!(plate_codes(&clockwise(10.0, 4.0, 12.0, 6.0)).is_empty());
+    // Away from the plate, and around it without a touch.
+    let outside = ["region.hole_outside"];
+    assert_eq!(plate_codes(&clockwise(11.0, 4.0, 13.0, 6.0)), outside);
+    assert_eq!(plate_codes(&clockwise(-1.0, -1.0, 11.0, 11.0)), outside);
+}
+
+#[test]
+fn a_small_hole_between_a_large_arc_and_its_chord_is_inside() {
+    // At a radius of 100 mm the middle of each of the 24 chords is 0.86 mm inside the arc.
+    let disc = || circle(0.0, 100.0, 360.0);
+    let turn = 7.5_f64.to_radians();
+    let hole = |away: f64| {
+        json!([{"curve":{"type":"arc",
+            "center":{"x":away * turn.cos(),"y":away * turn.sin()},
+            "radius":0.05,"start_angle":0.0,"sweep":-360.0}}])
+    };
+    assert!(hole_codes(disc(), hole(99.7)).is_empty());
+    assert_eq!(hole_codes(disc(), hole(100.2)), ["region.hole_outside"]);
+}
+
+#[test]
+fn a_curved_hole_is_judged_by_its_curve() {
+    let disc = || circle(0.0, 5.0, 360.0);
+    assert!(hole_codes(disc(), circle(5.0, 2.0, -360.0)).is_empty());
+    assert!(hole_codes(disc(), circle(0.0, 5.0, -360.0)).is_empty());
+    assert_eq!(
+        hole_codes(disc(), circle(8.0, 2.0, -360.0)),
+        ["region.hole_outside"]
+    );
 }

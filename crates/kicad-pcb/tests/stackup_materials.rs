@@ -130,6 +130,14 @@ fn resaved_stacks_match_original_probes() {
         };
         let original = read("");
         let mut saved = read("-resaved");
+        // KiCad states the mask constants on save; the originals leave them out.
+        for sheet in &mut saved.strata {
+            if sheet.kind == board_model::StratumKind::SolderMask {
+                assert_eq!(sheet.dielectric_constant.take(), Some(3.3), "{name}");
+                assert_eq!(sheet.loss_tangent.take(), Some(0.0), "{name}");
+            }
+        }
+        assert_eq!(saved.strata.len(), original.strata.len(), "{name}");
         // KiCad populates unused editor layers on save. Every original layer and all
         // geometry must remain; additional entries must be non-copper and unpositioned.
         saved.layers.retain(|layer| {
@@ -141,6 +149,10 @@ fn resaved_stacks_match_original_probes() {
                 false
             }
         });
+        // The saved file says of each track that it has no net; the original version gives a net
+        // number whose meaning no board of ours shows.
+        assert!(saved.nets_stated && !original.nets_stated, "{name}");
+        saved.nets_stated = false;
         assert_eq!(saved, original, "{name}");
     }
 }
@@ -154,7 +166,7 @@ fn inline(stack: &str) -> board_model::ReadOutcome {
 #[test]
 fn sublayer_uses_thickness_and_validates_electrical_values() {
     let o = inline(
-        r#"(layer "dielectric 1" (thickness 0.2) (addsublayer (thickness 0.1) (material "FR4") (epsilon_r NaN) (loss_tangent 2)))"#,
+        r#"(layer "dielectric 1" (thickness 0.2) addsublayer (thickness 0.1) (material "FR4") (epsilon_r NaN) (loss_tangent 2))"#,
     );
     assert!((o.board.stack.unwrap().body_top - 0.3).abs() < 0.001);
     for field in ["epsilon_r", "loss_tangent"] {
@@ -167,6 +179,18 @@ fn sublayer_uses_thickness_and_validates_electrical_values() {
         .notes
         .iter()
         .any(|n| n.message.contains("addsublayer") || n.message.contains("(thickness 0.1)")));
+}
+
+#[test]
+fn a_sublayer_written_as_a_list_is_left_out_as_kicad_does() {
+    let o = inline(
+        r#"(layer "dielectric 1" (thickness 0.2) (addsublayer (thickness 0.1) (material "FR4")))"#,
+    );
+    assert!((o.board.stack.unwrap().body_top - 0.2).abs() < 0.001);
+    assert!(o
+        .notes
+        .iter()
+        .any(|n| n.severity == Severity::Warning && n.message.contains("written as a list")));
 }
 
 #[test]

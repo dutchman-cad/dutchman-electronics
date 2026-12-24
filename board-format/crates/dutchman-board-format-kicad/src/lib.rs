@@ -1,12 +1,69 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
-use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
-use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
+use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
+use dutchman_board_model::{
+    check, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing, Point,
+};
 use serde_json::Value;
 
+mod annotations;
+mod colors;
+mod copper_areas;
+mod distances;
+mod fit;
+mod losses;
+mod mask_settings;
+mod models;
+mod pad_shapes;
+mod project;
+mod sizes;
+mod track_ends;
+mod unused_layers;
+mod zone_rules;
+pub use models::{ModelFile, MODEL_FOLDER};
+pub use project::{
+    combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
+    CLASS_PRIORITY, DESIGN_RULES,
+};
+pub use zone_rules::encode_zone_rules;
+
 /// A staged artifact and the additional encode losses.
+#[derive(Debug)]
 pub struct Encoded {
     pub bytes: Vec<u8>,
     pub notes: Vec<Note>,
+}
+
+/// Board collections whose objects are not written at all.
+const NOT_WRITTEN: &[&str] = &["barcodes", "bodies", "dimensions", "frames", "tables"];
+
+/// Checks the size of the output and of the loss report while they grow. A net name repeats on
+/// every track, and a shared footprint repeats for every part, so a small document can ask for
+/// far more output than it holds.
+struct Growth<'a> {
+    budget: &'a Budget,
+    notes: NoteMeter,
+    /// The smallest objects written so far.
+    sizes: sizes::Sizes,
+    /// The paths of the holes with named rings, in the order of the text.
+    held: Vec<String>,
+}
+
+impl Growth<'_> {
+    fn check(&mut self, output: &str, notes: &[Note]) -> Result<(), Refusal> {
+        self.budget.check(
+            "max_output_bytes",
+            self.budget.max_output_bytes,
+            output.len() as u64,
+        )?;
+        self.report(notes)
+    }
+
+    /// Checks the loss report alone. A path repeats the ID of the board for every object that is
+    /// left out, and those add nothing to the output.
+    fn report(&mut self, notes: &[Note]) -> Result<(), Refusal> {
+        self.notes.check(self.budget, notes)?;
+        Ok(())
+    }
 }
 
 fn refuse(message: &str) -> Refusal {
@@ -17,10 +74,112 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         Note::new(
             "target.feature_dropped",
             Stage::Encode,
-            "Outside the KiCad board writer envelope",
+            dutchman_board_core::not_written("the KiCad board", path),
         )
         .with_path(path),
     );
+}
+/// Millimeters: corners of a new outline closer than this are one corner. KiCad 10.0.9 calls an
+/// outline with a much shorter segment malformed.
+const WELD: f64 = 0.001;
+
+/// The corners of a closed loop without the segments that are too short to draw.
+fn welded(corners: &[Point]) -> Vec<Point> {
+    let mut kept: Vec<Point> = Vec::with_capacity(corners.len());
+    for corner in corners {
+        if kept
+            .last()
+            .is_none_or(|last| last.distance(*corner) >= WELD)
+        {
+            kept.push(*corner);
+        }
+    }
+    let first = kept.first().copied().unwrap_or_default();
+    while kept.len() > 1 && kept.last().is_some_and(|last| last.distance(first) < WELD) {
+        kept.pop();
+    }
+    kept
+}
+
+/// The ends of a whole straight segment.
+fn ends(used: &CurveUse) -> Option<(Point, Point)> {
+    match used.curve {
+        Curve::Line { start, end } if used.interval.is_none() => Some((start, end)),
+        _ => None,
+    }
+}
+
+/// Leaves out each straight segment of a contour that is shorter than [`WELD`], and moves the end
+/// of a longer straight segment beside it, so that the contour stays closed. A short segment
+/// between two curves stays. Returns the contour and how many segments were left out.
+fn join_short_lines(contour: &[CurveUse], widths: &mut Vec<f64>) -> (Vec<CurveUse>, usize) {
+    let mut out = contour.to_vec();
+    let mut joined: usize = 0;
+    let mut i: usize = 0;
+    while out.len() > 3 && i < out.len() {
+        let short = out
+            .get(i)
+            .and_then(ends)
+            .filter(|(a, b)| a.distance(*b) < WELD);
+        let Some((a, b)) = short else {
+            i = i.saturating_add(1);
+            continue;
+        };
+        let before = i.checked_sub(1).unwrap_or(out.len().saturating_sub(1));
+        let after = Some(i.saturating_add(1)).filter(|j| *j < out.len());
+        let beside = [before, after.unwrap_or(0)];
+        let moved = beside.into_iter().any(|j| {
+            let Some(used) = out.get_mut(j) else {
+                return false;
+            };
+            if ends(used).is_none_or(|(start, end)| start.distance(end) < WELD) {
+                return false;
+            }
+            let Curve::Line { start, end } = &mut used.curve else {
+                return false;
+            };
+            for (from, to) in [(a, b), (b, a)] {
+                for point in [&mut *start, &mut *end] {
+                    if point.distance(from) < WELD * 0.001 {
+                        *point = to;
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+        if moved {
+            out.remove(i);
+            if i < widths.len() {
+                widths.remove(i);
+            }
+            joined = joined.saturating_add(1);
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    (out, joined)
+}
+
+/// Reports cut-outs that were cut into the outline, and the chords that took.
+fn cut_notes(notes: &mut Vec<Note>, path: &str, deviation: Option<f64>) {
+    let message = "Cut-outs that cross each other or the board edge are joined. The board keeps the same area";
+    notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
+    if let Some(deviation) = deviation {
+        // Rounded up, so that the stated number is never too small.
+        let limit = (deviation * 1e6).ceil() / 1e6;
+        let message = format!(
+            "Circular arcs are written as chords at most {limit} mm from the true curve where the outline is joined"
+        );
+        let mut note = Note::new("geometry.approximated", Stage::Encode, message).with_path(path);
+        note.method = Some("Uniform angular chords".into());
+        note.error_bound = Some(limit);
+        notes.push(note);
+    }
+}
+/// An ID or a name as one part of a JSON pointer.
+fn escaped(id: &str) -> String {
+    id.replace('~', "~0").replace('/', "~1")
 }
 fn meaningful(v: &Value) -> bool {
     match v {
@@ -38,15 +197,26 @@ fn point(p: Point) -> String {
     )
 }
 fn curve(c: &CurveUse) -> Option<Vec<String>> {
+    curve_with_ends(c, &mut |a, b| (a, b))
+}
+
+/// `curve`, with the ends of each line and arc as `ends` gives them.
+fn curve_with_ends(
+    c: &CurveUse,
+    ends: &mut dyn FnMut(Point, Point) -> (Point, Point),
+) -> Option<Vec<String>> {
     let (a, b) = c.effective_interval()?;
     let start = c.curve.point_at(a)?;
     let end = c.curve.point_at(b)?;
     match &c.curve {
-        Curve::Line { .. } => Some(vec![format!(
-            "(gr_line (start {}) (end {})",
-            point(start),
-            point(end)
-        )]),
+        Curve::Line { .. } => {
+            let (start, end) = ends(start, end);
+            Some(vec![format!(
+                "(gr_line (start {}) (end {})",
+                point(start),
+                point(end)
+            )])
+        }
         Curve::Circle { center, radius } if c.interval.is_none() => Some(vec![format!(
             "(gr_circle (center {}) (end {})",
             point(*center),
@@ -63,11 +233,12 @@ fn curve(c: &CurveUse) -> Option<Vec<String>> {
             for i in 0..parts {
                 let t = a + (b - a) * f64::from(i) / f64::from(parts);
                 let u = a + (b - a) * f64::from(i + 1) / f64::from(parts);
+                let (start, end) = ends(c.curve.point_at(t)?, c.curve.point_at(u)?);
                 out.push(format!(
                     "(gr_arc (start {}) (mid {}) (end {})",
-                    point(c.curve.point_at(t)?),
+                    point(start),
                     point(c.curve.point_at((t + u) / 2.0)?),
-                    point(c.curve.point_at(u)?)
+                    point(end)
                 ));
             }
             Some(out)
@@ -76,96 +247,320 @@ fn curve(c: &CurveUse) -> Option<Vec<String>> {
     }
 }
 
-// Layer order comes from physical strata, never from map key order.
-fn stack(board: &dutchman_board_model::Board, notes: &mut Vec<Note>, path: &str) -> String {
+/// The most copper layers a KiCad board has: `F.Cu`, `In1.Cu` to `In30.Cu`, and `B.Cu`.
+const MAX_COPPER_LAYERS: usize = 32;
+
+/// The copper layers in physical order, as layer ID and KiCad name. Empty unless the strata name
+/// an even number of different copper layers, at most 32, from top to bottom. Layer order comes
+/// from physical strata, never from map key order, and does not need their thicknesses.
+fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
+    use dutchman_board_model::{LayerKind, Side};
+    let copper: Vec<_> = board
+        .stackup
+        .iter()
+        .flat_map(|stack| &stack.strata)
+        .filter_map(|s| {
+            let id = s.layer.as_ref()?;
+            let layer = board.layers.get(id)?;
+            (layer.kind == LayerKind::Copper).then_some((id, layer.side))
+        })
+        .collect();
+    let last = copper.len().saturating_sub(1);
+    let ordered = copper.iter().enumerate().all(|(i, (_, side))| {
+        *side
+            == match i {
+                0 => Side::Top,
+                i if i == last => Side::Bottom,
+                _ => Side::Internal,
+            }
+    });
+    let distinct: std::collections::BTreeSet<_> = copper.iter().map(|(id, _)| id).collect();
+    // KiCad refuses a board with an odd number of copper layers.
+    let countable =
+        copper.len().is_multiple_of(2) && (2..=MAX_COPPER_LAYERS).contains(&copper.len());
+    if !ordered || !countable || distinct.len() != copper.len() {
+        return Vec::new();
+    }
+    copper
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, _))| {
+            let name = match i {
+                0 => "F.Cu".to_string(),
+                i if i == last => "B.Cu".to_string(),
+                i => format!("In{i}.Cu"),
+            };
+            (id.clone(), name)
+        })
+        .collect()
+}
+
+/// The name each copper layer shows in KiCad, which its Gerber file names use, as the layer
+/// table writes it after the layer's kind: by KiCad name, from the layer's `shown_name`
+/// attribute. A name that is a layer name of KiCad's own, or that another layer shows already, is
+/// left out.
+fn shown_names<'a>(
+    board: &dutchman_board_model::Board,
+    copper: &'a [(String, String)],
+) -> std::collections::BTreeMap<&'a str, String> {
+    let mut taken = std::collections::BTreeSet::from(["Edge.Cuts"]);
+    // One of these as a shown name would pass for a layer of the table, and give the stack a
+    // line for a layer that the table does not have.
+    for name in annotations::table_names() {
+        taken.insert(name);
+    }
+    taken.extend(copper.iter().map(|(_, name)| name.as_str()));
+    let mut shown = std::collections::BTreeMap::new();
+    for (id, name) in copper {
+        let own = board
+            .layers
+            .get(id)
+            .and_then(|layer| layer.attributes.get("shown_name"));
+        if let Some(own) = own.map(String::as_str) {
+            if !own.is_empty() && !taken.contains(own) {
+                shown.insert(name.as_str(), format!(" {}", quoted(own)));
+                taken.insert(own);
+            }
+        }
+    }
+    shown
+}
+
+/// The line width of the board's edge: the outline layer's `outline_width` attribute, in mm, or
+/// 0.1 when no layer states a usable one.
+fn outline_width(board: &dutchman_board_model::Board) -> f64 {
+    board
+        .layers
+        .values()
+        .filter(|layer| layer.kind == dutchman_board_model::LayerKind::Outline)
+        .filter_map(|layer| layer.attributes.get("outline_width"))
+        .filter_map(|width| width.parse::<f64>().ok())
+        .find(|width| *width > 0.0 && *width <= 100.0)
+        .unwrap_or(0.1)
+}
+
+/// The line widths of the outline's pieces, from the outline layer's `outline_widths` attribute:
+/// one list for each contour of the first region, outer first. A width that is not usable reads as
+/// `fallback`.
+fn outline_widths(board: &dutchman_board_model::Board, fallback: f64) -> Vec<Vec<f64>> {
+    let usable = |width: &str| {
+        width
+            .parse::<f64>()
+            .ok()
+            .filter(|width| *width > 0.0 && *width <= 100.0)
+            .unwrap_or(fallback)
+    };
+    board
+        .layers
+        .values()
+        .filter(|layer| layer.kind == dutchman_board_model::LayerKind::Outline)
+        .find_map(|layer| layer.attributes.get("outline_widths"))
+        .map(|lists| {
+            lists
+                .split(';')
+                .map(|list| list.split(',').map(usable).collect())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The name of a layer for a note, in quotes: its own, or its ID when it has none.
+fn layer_label(board: &dutchman_board_model::Board, id: &str) -> String {
+    let own = board.layers.get(id).and_then(|l| l.name.as_deref());
+    format!("{:?}", own.unwrap_or(id))
+}
+
+/// Notes each inner copper layer that has copper and is not in the stack, with the number of
+/// objects on it. Without a stack KiCad can have, every inner object has its own note.
+fn outside_stack(
+    board: &dutchman_board_model::Board,
+    copper: &[(String, String)],
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    if copper.is_empty() {
+        return;
+    }
+    for (id, count) in copper_outside_stack(board) {
+        if count == 0 {
+            continue;
+        }
+        let mut note = Note::new(
+            "target.feature_dropped",
+            Stage::Encode,
+            format!(
+                "The stack of the board does not have the inner copper layer {}, so the copper of \
+                 {count} object(s) on it is left out",
+                layer_label(board, id)
+            ),
+        )
+        .with_path(format!("{path}/layers/{id}"));
+        note.count = count;
+        notes.push(note);
+    }
+}
+
+fn stack(
+    board: &dutchman_board_model::Board,
+    copper: &[(String, String)],
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<String, Refusal> {
     use dutchman_board_model::{LayerKind, Side};
     let mut out = String::new();
     let Some(stack) = &board.stackup else {
-        return out;
+        return Ok(out);
     };
     if let Some(thickness) = stack.nominal_thickness {
         out.push_str(&format!("(general (thickness {thickness}))\n"));
     }
-    let copper: Vec<_> = stack
-        .strata
-        .iter()
-        .filter_map(|s| {
-            let id = s.layer.as_ref()?;
-            let layer = board.layers.get(id)?;
-            (layer.kind == LayerKind::Copper).then_some((id, layer))
-        })
-        .collect();
-    let supported = stack.strata.iter().all(|s| s.thickness.is_some())
-        && matches!(copper.len(), 2 | 4)
-        && copper.first().is_some_and(|(_, l)| l.side == Side::Top)
-        && copper.last().is_some_and(|(_, l)| l.side == Side::Bottom)
-        && copper
-            .iter()
-            .skip(1)
-            .take(copper.len().saturating_sub(2))
-            .all(|(_, l)| l.side == Side::Internal);
-    if !supported {
-        return out;
+    if copper.is_empty() {
+        return Ok(out);
     }
     let mut names = std::collections::BTreeMap::new();
+    let shown = shown_names(board, copper);
     out.push_str("(layers ");
-    for (i, (id, _)) in copper.iter().enumerate() {
-        let (number, name) = if i == 0 {
-            (0, "F.Cu".to_string())
-        } else if i + 1 == copper.len() {
-            (2, "B.Cu".to_string())
-        } else {
-            (2 * i + 2, format!("In{i}.Cu"))
+    for (i, (id, name)) in copper.iter().enumerate() {
+        // Copper has the even numbers: F.Cu 0, B.Cu 2, In1.Cu 4, In2.Cu 6, up to In30.Cu 62.
+        let number = match i {
+            0 => 0,
+            i if i + 1 == copper.len() => 2,
+            i => 2 * i + 2,
         };
-        names.insert((*id).clone(), name.clone());
-        out.push_str(&format!("({number} \"{name}\" signal) "));
+        names.insert(id.clone(), name.clone());
+        let own = shown.get(name.as_str()).map_or("", String::as_str);
+        out.push_str(&format!("({number} \"{name}\" signal{own}) "));
     }
     for (id, layer) in &board.layers {
         if layer.kind == LayerKind::SolderMask {
-            let entry = match layer.side {
-                Side::Top => Some((1, "F.Mask")),
-                Side::Bottom => Some((3, "B.Mask")),
+            let name = match layer.side {
+                Side::Top => Some("F.Mask"),
+                Side::Bottom => Some("B.Mask"),
                 _ => None,
             };
-            if let Some((number, name)) = entry {
+            if let Some(name) = name {
                 names.insert(id.clone(), name.to_string());
-                out.push_str(&format!("({number} \"{name}\" user) "));
             }
         }
     }
-    out.push_str("(25 \"Edge.Cuts\" user))\n(setup (stackup\n");
-    let mut dielectric = 0;
+    out.push_str(&pad_shapes::mask_table(board));
+    out.push_str("(25 \"Edge.Cuts\" user))\n");
+    // The layer table stands without a physical stack: an unknown thickness is not made up.
+    if stack.strata.iter().any(|s| s.thickness.is_none()) {
+        return Ok(out);
+    }
+    if let Some(sheets) = sheets(board, stack, &names, growth, notes, path)? {
+        out.push_str("(setup (stackup\n");
+        for Sheet { name, strata } in sheets {
+            out.push_str(&format!("(layer \"{name}\""));
+            // A dielectric has one type for all of its sublayers: the first one's.
+            let kind = strata
+                .first()
+                .filter(|_| name.starts_with("dielectric "))
+                .and_then(|&(_, _, stratum)| stratum.dielectric_type.as_deref())
+                .filter(|kind| matches!(*kind, "core" | "prepreg"));
+            if name.ends_with(".Cu") {
+                out.push_str(" (type \"copper\")");
+            }
+            if let Some(kind) = kind {
+                out.push_str(&format!(" (type \"{kind}\")"));
+            }
+            // Each further dielectric that touches the first one follows it as a sublayer.
+            let mut between = "";
+            for (i, thickness, stratum) in strata {
+                let further = !between.is_empty();
+                let values = losses::sheet(&name, further, kind, i, stratum, path, notes)?;
+                out.push_str(&format!("{between} (thickness {thickness}){values}"));
+                between = " addsublayer";
+                growth.report(notes)?;
+            }
+            out.push_str(")\n");
+        }
+        out.push_str("))\n");
+    }
+    Ok(out)
+}
+
+/// One layer of the written stack, and the strata it stands for with their places and
+/// thicknesses. Only a dielectric has more than one.
+struct Sheet<'a> {
+    name: String,
+    strata: Vec<(usize, f64, &'a dutchman_board_model::Stratum)>,
+}
+
+/// The sheets of the physical stack. `None`, with a note, when their
+/// order is not one our boards show: at most one mask outside each outer copper layer, and one
+/// dielectric between two copper layers. Dielectrics that touch are the sublayers of one.
+fn sheets<'a>(
+    board: &dutchman_board_model::Board,
+    stack: &'a dutchman_board_model::Stackup,
+    names: &std::collections::BTreeMap<String, String>,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<Option<Vec<Sheet<'a>>>, Refusal> {
+    use dutchman_board_model::LayerKind;
+    let mut sheets: Vec<Sheet> = Vec::new();
+    // Whether the last sheet is a dielectric, so that another one may join it.
+    let mut run = false;
+    let mut dielectrics = 0;
     for (i, stratum) in stack.strata.iter().enumerate() {
-        let name = stratum.layer.as_ref().and_then(|id| names.get(id)).cloned();
-        let name = match name {
-            Some(name) => name,
-            None if stratum.layer.is_none()
-                || stratum
-                    .layer
-                    .as_ref()
-                    .and_then(|id| board.layers.get(id))
-                    .is_some_and(|l| l.kind == LayerKind::Dielectric) =>
-            {
-                dielectric += 1;
-                format!("dielectric {dielectric}")
+        let Some(thickness) = stratum.thickness else {
+            return Ok(None);
+        };
+        let layer = stratum.layer.as_ref();
+        let kind = layer.and_then(|id| board.layers.get(id)).map(|l| l.kind);
+        let above = sheets.last().map(|sheet| sheet.name.as_str());
+        let fits = match layer.and_then(|id| names.get(id)) {
+            Some(name) => {
+                let fits = match name.as_str() {
+                    "F.Mask" => above.is_none(),
+                    "F.Cu" => matches!(above, None | Some("F.Mask")),
+                    "B.Mask" => above == Some("B.Cu"),
+                    _ => run,
+                };
+                run = false;
+                sheets.push(Sheet {
+                    name: name.clone(),
+                    strata: vec![(i, thickness, stratum)],
+                });
+                fits
+            }
+            None if layer.is_none() || kind == Some(LayerKind::Dielectric) => {
+                let fits = above.is_some_and(|name| name.ends_with(".Cu") && name != "B.Cu");
+                if let (true, Some(sheet)) = (run, sheets.last_mut()) {
+                    sheet.strata.push((i, thickness, stratum));
+                    continue;
+                }
+                run = true;
+                dielectrics += 1;
+                sheets.push(Sheet {
+                    name: format!("dielectric {dielectrics}"),
+                    strata: vec![(i, thickness, stratum)],
+                });
+                fits
             }
             None => {
                 dropped(notes, &format!("{path}/strata/{i}"));
+                growth.report(notes)?;
                 continue;
             }
         };
-        out.push_str(&format!("(layer \"{name}\""));
-        // The neutral model does not distinguish core from prepreg. Leave type absent.
-        if name.ends_with(".Cu") {
-            out.push_str(" (type \"copper\")");
+        if !fits {
+            notes.push(
+                Note::new(
+                    "target.feature_dropped",
+                    Stage::Encode,
+                    "The layer stack with its materials and thicknesses is missing from the new \
+                     file, because we cannot place one of its sheets. Set it up in KiCad",
+                )
+                .with_path(format!("{path}/strata/{i}")),
+            );
+            return Ok(None);
         }
-        if let Some(t) = stratum.thickness {
-            out.push_str(&format!(" (thickness {t})"));
-        }
-        out.push_str(")\n");
     }
-    out.push_str("))\n");
-    out
+    Ok(Some(sheets))
 }
 
 // Quoting follows the existing KiCad reader's string escape vocabulary.
@@ -180,18 +575,41 @@ fn quoted(text: &str) -> String {
     )
 }
 
+/// The net token of a track or a via. KiCad 10.0.9 saves copper without a net with an empty name;
+/// it has no other form for a net that is not known, so that state gets a note at `net`. `None`
+/// when the board does not have the net.
+fn net_token(
+    board: &dutchman_board_model::Board,
+    net: &dutchman_board_model::NetRef,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Option<String> {
+    use dutchman_board_model::NetRef;
+    let name = match net {
+        NetRef::Net { id } => board.nets.get(id)?.net_name.as_str(),
+        NetRef::Unconnected => "",
+        NetRef::Unknown => {
+            dropped(notes, &format!("{path}/net"));
+            ""
+        }
+    };
+    Some(format!(" (net {})", quoted(name)))
+}
+
 fn routes(
     board: &dutchman_board_model::Board,
-    stack_output: &str,
+    copper: &[(String, String)],
+    growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    use dutchman_board_model::{LayerKind, NetRef, Side, Width};
-    for net in board.nets.values() {
-        output.push_str(&format!("(net {})\n", quoted(&net.net_name)));
-    }
+    use dutchman_board_model::{LayerKind, Side, Width};
+    // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
+    // refuses a file with a `net` line of its own.
+    let mut met = std::collections::BTreeMap::<(String, String), track_ends::TrackEnds>::new();
     for (id, route) in &board.routes {
+        growth.report(notes)?;
         let field = format!("{path}/routes/{id}");
         let layer = board
             .layers
@@ -200,46 +618,34 @@ fn routes(
         let name = layer.and_then(|l| match l.side {
             Side::Top => Some("F.Cu".to_string()),
             Side::Bottom => Some("B.Cu".to_string()),
-            Side::Internal if stack_output.contains("(stackup") => {
-                let copper: Vec<_> = board
-                    .stackup
-                    .as_ref()?
-                    .strata
-                    .iter()
-                    .filter_map(|s| s.layer.as_ref())
-                    .filter(|id| {
-                        board
-                            .layers
-                            .get(*id)
-                            .is_some_and(|l| l.kind == LayerKind::Copper)
-                    })
-                    .collect();
-                let i = copper.iter().position(|id| **id == route.layer)?;
-                Some(format!("In{i}.Cu"))
-            }
+            Side::Internal => copper
+                .iter()
+                .find(|(id, _)| *id == route.layer)
+                .map(|(_, name)| name.clone()),
             _ => None,
         });
-        let net = match &route.net {
-            NetRef::Net { id } => board
-                .nets
-                .get(id)
-                .map(|n| format!(" (net {})", quoted(&n.net_name))),
-            // Unknown and deliberately unconnected are distinct neutral states.
-            _ => None,
-        };
-        let (Some(name), Some(net), Width::Fixed { width }) = (name, net, &route.width) else {
+        let (Some(name), Width::Fixed { width }) = (name, &route.width) else {
             dropped(notes, &field);
             continue;
         };
         let mut geometry = Vec::new();
         let mut supported = true;
+        // The token also tells which net the track is on; notes about it come below.
+        let key = (name.clone(), format!("{:?}", route.net));
+        let met = met.entry(key).or_default();
+        let mut moved = false;
+        let mut ends = |a: Point, b: Point| {
+            let (c, d) = met.piece(a, b);
+            moved |= c != a || d != b;
+            (c, d)
+        };
         for c in &route.path {
             // Full circles use two exact arcs rather than a drawing circle.
             let mut c = c.clone();
             if matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
                 c.interval = Some([0.0, 1.0]);
             }
-            match curve(&c) {
+            match curve_with_ends(&c, &mut ends) {
                 Some(parts) => geometry.extend(parts),
                 None => supported = false,
             }
@@ -248,6 +654,20 @@ fn routes(
             dropped(notes, &field);
             continue;
         }
+        let Some(net) = net_token(board, &route.net, notes, &field) else {
+            dropped(notes, &field);
+            continue;
+        };
+        if moved {
+            let message = "KiCad joins two tracks only where their ends are the same point, so \
+                           an end less than 0.001 mm from another of its net is written there";
+            let mut note = Note::new("geometry.approximated", Stage::Encode, message)
+                .with_path(format!("{field}/path"));
+            note.method = Some("Joined track ends".into());
+            note.error_bound = Some(0.001);
+            notes.push(note);
+        }
+        growth.sizes.track(*width);
         for part in geometry {
             let part = part
                 .replacen("gr_line", "segment", 1)
@@ -256,6 +676,7 @@ fn routes(
                 "{part} (width {width}) (layer {}){net})\n",
                 quoted(&name)
             ));
+            growth.check(output, notes)?;
         }
         // Report metadata and stroke semantics separately from preserved geometry.
         let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
@@ -273,43 +694,27 @@ fn routes(
     Ok(())
 }
 
-// Vias require known, equal circular copper over their physical span.
+// Vias require known copper over their physical span: one circle, or none on some layers.
 fn vias(
     board: &dutchman_board_model::Board,
+    (copper, joins, mask_margin): (&[(String, String)], &unused_layers::Joins, f64),
+    growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-    stack_output: &str,
 ) -> Result<(), Refusal> {
     use dutchman_board_model::{
-        DrillProfile, DrillSpan, LayerKind, LayerShape, NetRef, Plating, Shape, ViaType,
+        DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side, ViaType,
     };
-    let copper: Vec<_> = board
-        .stackup
-        .as_ref()
-        .map(|stack| {
-            stack
-                .strata
-                .iter()
-                .filter_map(|s| s.layer.as_ref())
-                .filter(|id| {
-                    board
-                        .layers
-                        .get(*id)
-                        .is_some_and(|l| l.kind == LayerKind::Copper)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut unlike = Vec::new();
+    let mut drawn = Vec::new();
     for (id, via) in &board.vias {
+        growth.report(notes)?;
         let field = format!("{path}/vias/{id}");
         let geometry = (|| {
-            if !stack_output.contains("(stackup") {
-                return None;
-            }
             let span = via.span.as_ref()?;
-            let start = copper.iter().position(|id| **id == span.start)?;
-            let end = copper.iter().position(|id| **id == span.end)?;
+            let start = copper.iter().position(|(id, _)| *id == span.start)?;
+            let end = copper.iter().position(|(id, _)| *id == span.end)?;
             if start >= end {
                 return None;
             }
@@ -317,36 +722,49 @@ fn vias(
             let token = match via.via_type {
                 ViaType::Through if full => "",
                 ViaType::Blind if !full && (start == 0 || end + 1 == copper.len()) => "blind ",
-                ViaType::Buried if start > 0 && end + 1 < copper.len() => "blind ",
-                ViaType::Micro if start == 0 && end == 1 => "micro ",
+                ViaType::Buried if start > 0 && end + 1 < copper.len() => "buried ",
+                ViaType::Micro => "micro ",
                 _ => return None,
             };
-            let name = |i: usize| {
-                if i == 0 {
-                    "F.Cu".to_string()
-                } else if i + 1 == copper.len() {
-                    "B.Cu".to_string()
-                } else {
-                    format!("In{i}.Cu")
-                }
+            let (_, from) = copper.get(start)?;
+            let (_, to) = copper.get(end)?;
+            // An inner layer that is not in the stack is no part of the via.
+            let outside = |id: &String| {
+                let layer = board.layers.get(id);
+                layer.is_some_and(|l| l.kind == LayerKind::Copper && l.side == Side::Internal)
+                    && !copper.iter().any(|(listed, _)| listed == id)
             };
-            if via.padstack.layers.len() != end - start + 1 {
+            let described = via.padstack.layers.keys().filter(|id| !outside(id));
+            if described.count() != end - start + 1 {
                 return None;
             }
             let mut size = None;
-            for layer in copper.iter().skip(start).take(end - start + 1) {
+            let mut places = Vec::new();
+            let mut sizes = Vec::new();
+            for (layer, name) in copper.iter().skip(start).take(end - start + 1) {
+                let shape = via.padstack.layers.get(layer)?;
+                places.push(unused_layers::Place {
+                    id: layer,
+                    name,
+                    ring: *shape != LayerShape::NoCopper,
+                });
                 let LayerShape::Shape {
                     shape: Shape::Circle { diameter },
                     offset,
                     ..
-                } = via.padstack.layers.get(*layer)?
+                } = shape
                 else {
+                    if *shape == LayerShape::NoCopper {
+                        sizes.push(None);
+                        continue;
+                    }
                     return None;
                 };
-                if *offset != Point::default() || size.is_some_and(|s| s != *diameter) {
+                if *offset != Point::default() {
                     return None;
                 }
-                size = Some(*diameter);
+                sizes.push(Some(*diameter));
+                size = size.or(Some(*diameter));
             }
             let [drill] = via.drills.as_slice() else {
                 return None;
@@ -364,52 +782,142 @@ fn vias(
             {
                 return None;
             }
-            let NetRef::Net { id } = &via.net else {
-                return None;
-            };
             Some((
-                size?,
+                size,
                 *diameter,
-                &board.nets.get(id)?.net_name,
                 token,
-                name(start),
-                name(end),
+                (start, from),
+                (end, to),
+                (places, sizes),
             ))
         })();
-        let Some((size, drill, net, token, start, end)) = geometry else {
+        let Some((size, drill, token, (first, start), (last, end), (places, sizes))) = geometry
+        else {
             dropped(notes, &field);
             continue;
         };
+        let Some(net) = net_token(board, &via.net, notes, &field) else {
+            dropped(notes, &field);
+            continue;
+        };
+        let rings = format!("{field}/padstack/layers");
+        // KiCad asks for a size even when no layer has a ring.
+        let size = size.unwrap_or_else(|| {
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "This via has no copper ring on any layer, so KiCad shows it only as wide \
+                     as its hole",
+                )
+                .with_path(&rings),
+            );
+            drill
+        });
+        // Rings of more than one size are written layer by layer, a layer without a ring as
+        // wide as the hole, as KiCad saves a `padstack` in the mode `custom`.
+        let least = sizes.iter().flatten().copied().fold(size, f64::min);
+        let by_layer = sizes.iter().flatten().any(|own| *own != size);
+        let (at_front, unused) = if by_layer {
+            let ring = |layer: usize| {
+                let own = layer.checked_sub(first).and_then(|i| sizes.get(i));
+                own.map_or(size, |own| own.unwrap_or(drill))
+            };
+            let entries: String = copper
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, name))| name.as_str() != "F.Cu")
+                .map(|(i, (_, name))| format!(" (layer {} (size {}))", quoted(name), ring(i)))
+                .collect();
+            if sizes.iter().any(Option::is_none) && via.via_type != ViaType::Micro {
+                growth.sizes.narrow_via(sizes::steps(drill));
+            }
+            (ring(0), format!(" (padstack (mode custom){entries})"))
+        } else {
+            let tokens = unused_layers::tokens(
+                &places,
+                joins,
+                Some(&via.net),
+                (&mut growth.held, &mut *notes),
+                &rings,
+            );
+            (size, tokens)
+        };
+        growth.sizes.via(&sizes::WrittenVia {
+            at: via.position,
+            diameter: least,
+            drill,
+            from: first,
+            to: last,
+            micro: via.via_type == ViaType::Micro,
+        });
+        // Whether the span ends on the faces of the board, and with a ring there.
+        let face = |reached: bool, place: Option<&unused_layers::Place>| mask_settings::Face {
+            reached,
+            ring: place.is_some_and(|p| p.ring),
+        };
+        let faces = [
+            face(first == 0, places.first()),
+            face(last + 1 == copper.len(), places.last()),
+        ];
+        let written = (faces, size);
+        let (tenting, own) = mask_settings::via_tenting(
+            board,
+            via,
+            written,
+            mask_margin,
+            &mut unlike,
+            notes,
+            &field,
+        );
         output.push_str(&format!(
-            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\") (net {}))\n",
-            point(via.position),
-            quoted(net)
+            "(via {token}(at {}) (size {at_front}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
+            point(via.position)
         ));
-        // Preserve geometry while explicitly accounting for all remaining semantics.
-        let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
-        if let Some(fields) = value.as_object_mut() {
-            for key in ["net", "position", "via_type", "span"] {
-                fields.remove(key);
-            }
-            for (key, value) in fields {
-                if meaningful(value) {
-                    dropped(notes, &format!("{field}/{key}"));
-                }
-            }
+        for (layer, radius) in ["F.Mask", "B.Mask"].into_iter().zip(own.radius) {
+            let Some(radius) = radius.filter(|r| *r > 0.0) else {
+                continue;
+            };
+            let edge = Point {
+                x: pad_shapes::num(via.position.x + radius),
+                ..via.position
+            };
+            output.push_str(&format!(
+                "(gr_circle (center {}) (end {}) (stroke (width 0) (type solid)) (fill yes) (layer \"{layer}\"))\n",
+                point(via.position),
+                point(edge)
+            ));
         }
+        drawn.extend(own.paths);
+        growth.check(output, notes)?;
+        // What else the via says, field by field.
+        losses::via(via, &field, notes)?;
     }
+    mask_settings::unlike_margins(unlike, mask_margin, notes);
+    mask_settings::drawn_openings(drawn, notes);
+    growth.report(notes)?;
     Ok(())
 }
 
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
-    board: &dutchman_board_model::Board,
+    (document, board): (&Document, &dutchman_board_model::Board),
+    layers: &pad_shapes::Layers,
+    growth: &mut Growth,
+    (annotations, variants, models): (
+        &mut annotations::Writer,
+        &fit::Variants,
+        &mut models::Models,
+    ),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-) {
-    use dutchman_board_model::{NetRef, Side};
+) -> Result<(), Refusal> {
+    use dutchman_board_model::Side;
+    let budget = growth.budget;
+    let mut meter = WorkMeter::new(budget);
     for (id, component) in &board.components {
+        growth.report(notes)?;
         let field = format!("{path}/components/{id}");
         let placement = &component.placement;
         let layer = match placement.side {
@@ -425,192 +933,57 @@ fn footprints(
         };
         output.push_str(&format!(
             "(footprint {} (layer {}) (at {} {})\n",
-            quoted(&component.footprint),
+            quoted(footprint.name.as_ref().unwrap_or(&component.footprint)),
             quoted(layer),
             point(placement.position),
             placement.rotation
         ));
-        output.push_str(&format!(
-            "(property \"Reference\" {})\n",
-            quoted(&component.designator)
-        ));
-        if let Some(value) = &component.value {
-            output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
-        }
-        for (pad_id, pad) in &footprint.pads {
-            let pad_path = format!("{field}/pads/{pad_id}");
-            let Some(tokens) = pad_tokens(board, pad, placement.side) else {
-                dropped(notes, &pad_path);
-                continue;
-            };
-            let local = Point::new(
-                if placement.mirror == Some(true) {
-                    -pad.position.x
-                } else {
-                    pad.position.x
-                },
-                if placement.side == Side::Bottom {
-                    -pad.position.y
-                } else {
-                    pad.position.y
-                },
-            );
-            let turn = placement.rotation
-                + pad.rotation
-                    * if placement.side == Side::Bottom {
-                        -1.0
-                    } else {
-                        1.0
-                    }
-                    * if placement.mirror == Some(true) {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-            output.push_str(&format!(
-                "(pad {} {} (at {} {})",
-                quoted(pad.number.as_deref().unwrap_or_default()),
-                tokens,
-                point(local),
-                turn
-            ));
-            match component.pad_nets.get(pad_id) {
-                Some(NetRef::Net { id }) => {
-                    if let Some(net) = board.nets.get(id) {
-                        output.push_str(&format!(" (net {})", quoted(&net.net_name)));
-                    }
-                }
-                Some(NetRef::Unconnected) => {}
-                _ => dropped(notes, &format!("{pad_path}/net")),
-            }
-            if pad.number.is_none() {
-                dropped(notes, &format!("{pad_path}/number"));
-            }
-            output.push_str(")\n");
-        }
+        annotations.fields(id, component, footprint, output, notes)?;
+        fit::part(component, footprint, growth, output, notes, &field)?;
+        pad_shapes::write_pads(
+            layers,
+            component,
+            &footprint.pads,
+            (&mut *growth, &mut meter),
+            output,
+            notes,
+            &field,
+        )?;
+        annotations.footprint(id, footprint, placement, output, notes)?;
+        variants.footprint(id, component, budget, output)?;
+        models.part(document, component, growth, output, notes, &field)?;
         output.push_str(")\n");
+        growth.check(output, notes)?;
     }
-}
-
-fn pad_tokens(
-    board: &dutchman_board_model::Board,
-    pad: &dutchman_board_model::Pad,
-    side: dutchman_board_model::Side,
-) -> Option<String> {
-    use dutchman_board_model::{
-        DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side,
-    };
-    let copper: Vec<_> = pad
-        .padstack
-        .layers
-        .iter()
-        .filter(|(id, _)| {
-            board
-                .layers
-                .get(*id)
-                .is_some_and(|l| l.kind == LayerKind::Copper)
-        })
-        .filter(|(_, shape)| matches!(shape, LayerShape::Shape { .. }))
-        .collect();
-    let (_, first) = copper.first()?;
-    let LayerShape::Shape {
-        shape,
-        offset,
-        rotation,
-    } = first
-    else {
-        return None;
-    };
-    if *offset != Point::default() || *rotation != 0.0 {
-        return None;
-    }
-    if copper.iter().any(|(_, other)| *other != *first) {
-        return None;
-    }
-    let (name, w, h, extra) = match shape {
-        Shape::Circle { diameter } => ("circle", *diameter, *diameter, String::new()),
-        Shape::Rectangle { width, height } => ("rect", *width, *height, String::new()),
-        Shape::Oval { width, height } => ("oval", *width, *height, String::new()),
-        Shape::RoundedRectangle {
-            width,
-            height,
-            corner_radius,
-            corner_radius_ratio,
-            corners,
-        } if corners.is_none() => {
-            let ratio =
-                corner_radius_ratio.or_else(|| corner_radius.map(|r| r / width.min(*height)))?;
-            (
-                "roundrect",
-                *width,
-                *height,
-                format!(" (roundrect_rratio {ratio})"),
-            )
-        }
-        _ => return None,
-    };
-    let (kind, layers, drill) = match pad.drills.as_slice() {
-        [] if copper.len() == 1 => {
-            let (id, _) = copper.first()?;
-            let l = board.layers.get(*id)?;
-            // Footprint-local top copper follows the occurrence side.
-            if l.side != Side::Top {
-                return None;
-            }
-            (
-                "smd",
-                if side == Side::Bottom {
-                    "\"B.Cu\""
-                } else {
-                    "\"F.Cu\""
-                },
-                String::new(),
-            )
-        }
-        [drill]
-            if copper.len()
-                == board
-                    .layers
-                    .values()
-                    .filter(|l| l.kind == LayerKind::Copper)
-                    .count() =>
-        {
-            if drill.offset != Point::default() || !matches!(drill.span, DrillSpan::Through) {
-                return None;
-            }
-            let kind = match drill.plating {
-                Plating::Plated => "thru_hole",
-                Plating::Unplated => "np_thru_hole",
-                _ => return None,
-            };
-            let token = match drill.profile {
-                DrillProfile::Round { diameter } => format!(" (drill {diameter})"),
-                DrillProfile::Slot {
-                    width,
-                    length,
-                    rotation,
-                } if rotation.rem_euclid(180.0) == 0.0 => format!(" (drill oval {length} {width})"),
-                DrillProfile::Slot {
-                    width,
-                    length,
-                    rotation,
-                } if rotation.rem_euclid(180.0) == 90.0 => {
-                    format!(" (drill oval {width} {length})")
-                }
-                _ => return None,
-            };
-            (kind, "\"*.Cu\"", token)
-        }
-        _ => return None,
-    };
-    Some(format!(
-        "{kind} {name} (size {w} {h}) (layers {layers}){drill}{extra}"
-    ))
+    Ok(())
 }
 
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
-/// No project file, resource loading, or destination I/O is performed.
+/// No project file ([`encode_project`] returns it), resource loading, or destination I/O is performed.
+///
+/// The board alone has no 3D models: when its parts have some, one note counts them. Use
+/// [`encode_with_models`] to get the model files too.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
+    write_board(document, budget, strict, false).map(|(encoded, _, _)| encoded)
+}
+
+/// The board of [`encode`] with its parts' 3D models, and the STEP files it links. The caller
+/// writes each file at its path, which starts at the folder of the board.
+pub fn encode_with_models(
+    document: &Document,
+    budget: &Budget,
+    strict: bool,
+) -> Result<(Encoded, Vec<ModelFile>), Refusal> {
+    write_board(document, budget, strict, true).map(|(encoded, _, files)| (encoded, files))
+}
+
+/// The board, the smallest objects in it, and with `with_models` the model files it links.
+fn write_board(
+    document: &Document,
+    budget: &Budget,
+    strict: bool,
+    with_models: bool,
+) -> Result<(Encoded, sizes::Sizes, Vec<ModelFile>), Refusal> {
     let checked = check(document, budget)?;
     if !checked.findings.is_empty() {
         return Err(Refusal::new(
@@ -622,80 +995,339 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     if document.boards.len() != 1 {
         return Err(refuse("Select exactly one board"));
     }
+    // KiCad knows a net by its name only, so every net that is written needs one of its own.
+    let (named, renamed) = name_nets(document);
+    let document: &Document = &named;
     let (id, board) = document
         .boards
         .iter()
         .next()
         .ok_or_else(|| refuse("Missing board"))?;
-    let mut notes = Vec::new();
+    let mut notes: Vec<Note> = renamed.into_iter().collect();
+    let mut growth = Growth {
+        budget,
+        notes: NoteMeter::default(),
+        sizes: sizes::Sizes::default(),
+        held: Vec::new(),
+    };
     // Report every excluded field, including metadata; no native opaque data is replayed.
-    let value = serde_json::to_value(document).map_err(|_| refuse("Cannot inspect document"))?;
+    // A tree of JSON values takes many times the memory of what it holds, so what is skipped
+    // here is emptied first.
+    let mut said = Document::clone(document);
+    said.boards.clear();
+    said.resources.clear();
+    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect document"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
             if !matches!(
                 key.as_str(),
-                "format" | "format_version" | "units" | "tolerances" | "boards" | "notes"
+                "format"
+                    | "format_version"
+                    | "units"
+                    | "tolerances"
+                    | "boards"
+                    | "notes"
+                    | "project"
+                    | "extensions"
+                    // The models account for every resource.
+                    | "resources"
             ) && meaningful(v)
             {
                 dropped(&mut notes, &format!("/{key}"));
             }
         }
     }
-    let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
+    losses::document(document, &mut growth, &mut notes)?;
+    let copper = copper_names(board);
+    let mut said = board.clone();
+    said.boundary.clear();
+    said.routes.clear();
+    said.vias.clear();
+    said.zones.clear();
+    said.copper_regions.clear();
+    said.keepouts.clear();
+    said.drills.clear();
+    said.graphics.clear();
+    said.texts.clear();
+    said.variants.clear();
+    said.nets.clear();
+    said.rules.clear();
+    said.footprints.clear();
+    said.components.clear();
+    let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
-            if !matches!(key.as_str(), "boundary" | "routes" | "vias") && meaningful(v) {
-                dropped(&mut notes, &format!("/boards/{id}/{key}"));
+            if !matches!(
+                key.as_str(),
+                "boundary"
+                    | "routes"
+                    | "vias"
+                    | "zones"
+                    | "copper_regions"
+                    | "keepouts"
+                    | "drills"
+                    | "graphics"
+                    | "texts"
+                    | "variants"
+                    // Noted field by field, and the colors one by one.
+                    | "appearance"
+                    | "name"
+                    | "frame"
+                    | "layers"
+                    | "stackup"
+                    | "nets"
+                    | "rules"
+                    | "footprints"
+                    | "components"
+            ) && meaningful(v)
+            {
+                let path = format!("/boards/{id}/{key}");
+                dropped(&mut notes, &path);
+                // Whole objects left out are named one by one.
+                match v {
+                    Value::Object(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
+                        for object in objects.keys() {
+                            dropped(&mut notes, &format!("{path}/{object}"));
+                            growth.report(&notes)?;
+                        }
+                    }
+                    Value::Array(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
+                        for i in 0..objects.len() {
+                            dropped(&mut notes, &format!("{path}/{i}"));
+                            growth.report(&notes)?;
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
-    let stack_output = stack(board, &mut notes, &format!("/boards/{id}/stackup"));
+    outside_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+    growth.report(&notes)?;
+    let stack_output = stack(
+        board,
+        &copper,
+        &mut growth,
+        &mut notes,
+        &format!("/boards/{id}/stackup"),
+    )?;
+    let stack_written = stack_output.contains("(setup (stackup\n");
+    let mut finish = None;
+    if stack_written {
+        let path = format!("/boards/{id}/stackup");
+        finish = losses::finish_and_heights(board, &copper, &path, &mut notes);
+    } else {
+        losses::no_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+    }
+    growth.report(&notes)?;
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
     if !stack_output.contains("(layers") {
-        output
-            .push_str("(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n");
+        let shown = shown_names(board, &copper);
+        let front = shown.get("F.Cu").map_or("", String::as_str);
+        let back = shown.get("B.Cu").map_or("", String::as_str);
+        output.push_str(&format!(
+            "(layers (0 \"F.Cu\" signal{front}) (2 \"B.Cu\" signal{back}) {}(25 \"Edge.Cuts\" user))\n",
+            pad_shapes::mask_table(board)
+        ));
     }
     output.push_str(&stack_output);
+    let variants = fit::Variants::write(
+        board,
+        &mut growth,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
+    let layers = pad_shapes::Layers::new(board, &copper);
     routes(
         board,
-        &stack_output,
+        &copper,
+        &mut growth,
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    footprints(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    let mut annotations = annotations::Writer::new(board, &copper, budget, format!("/boards/{id}"));
+    let mut models = models::Models::new(with_models);
+    footprints(
+        (document, board),
+        &layers,
+        &mut growth,
+        (&mut annotations, &variants, &mut models),
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
+    pad_shapes::write_board_drills(
+        &layers,
+        &mut growth,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     vias(
         board,
+        (copper.as_slice(), layers.joins(), layers.mask_margin()),
+        &mut growth,
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
-        &stack_output,
     )?;
+    let shapes = copper_areas::write(
+        board,
+        &copper,
+        budget,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
+    annotations.board(&mut output, &mut notes)?;
+    annotations.list_layers(&mut output);
+    if stack_written {
+        colors::list_layers(board, &mut output);
+    }
+    annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    // All copper is written, so we know what needs the named rings.
+    let mut meter = WorkMeter::new(budget);
+    let settled = distances::settle(&mut output, &growth.held, &mut notes, &mut meter)?;
+    if let Some(size) = settled.narrow_via {
+        growth.sizes.narrow_via(size);
+    }
+    let at = format!("/boards/{id}");
+    distances::note_lone_copper(&output, board, &shapes, budget, &mut notes, &at);
+    growth.check(&output, &notes)?;
+    if let Some(finish) = finish {
+        losses::write_finish(&mut output, &finish);
+    }
+    mask_settings::write_board_margin(&mut output, layers.mask_margin());
+    if let Some(title) = losses::title_block(board) {
+        // Where our boards have it: before the layer table.
+        if let Some(at) = output.find("(layers ") {
+            output.insert_str(at, &title);
+        }
+    }
+    losses::board(
+        board,
+        &copper,
+        &annotations,
+        stack_written,
+        &output,
+        &mut growth,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
+    let common_width = outline_width(board);
+    let own_widths = outline_widths(board, common_width);
+    let mut outline_meter = WorkMeter::new(budget);
     for (i, region) in board.boundary.iter().enumerate() {
-        let contours = std::iter::once(&region.outer).chain(region.holes.iter());
-        let mut geometry = Vec::new();
+        let contours: Vec<_> = std::iter::once(&region.outer)
+            .chain(region.holes.iter())
+            .collect();
+        // Each piece with its line width.
+        let mut geometry: Vec<(String, f64)> = Vec::new();
+        // The lists are those of the first region, one for each of its contours.
+        let listed = i == 0 && !own_widths.is_empty();
+        let mut unmatched = i > 0 && !own_widths.is_empty();
         let mut supported = region.fill_rule.is_none();
-        for contour in contours {
-            for c in contour {
-                match curve(c) {
-                    Some(parts) => geometry.extend(parts),
+        let cut = copper_areas::cut(region, &mut outline_meter)?;
+        // The places of the contours that are written as they are.
+        let kept: Vec<usize> = match &cut {
+            Some(cut) => cut
+                .loops
+                .iter()
+                .filter_map(|ring| match ring {
+                    MergedRing::Input(place) => Some(*place),
+                    MergedRing::Traced(_) => None,
+                })
+                .collect(),
+            None => (0..contours.len()).collect(),
+        };
+        for (place, contour) in kept.iter().filter_map(|k| Some((*k, *contours.get(*k)?))) {
+            let mut widths = own_widths
+                .get(place)
+                .filter(|widths| listed && widths.len() == contour.len())
+                .cloned()
+                .unwrap_or_default();
+            unmatched |= listed && widths.is_empty() && !contour.is_empty();
+            let (contour, joined) = join_short_lines(contour, &mut widths);
+            if joined > 0 {
+                let message = format!(
+                    "{joined} outline segment(s) shorter than {WELD} mm are left out and the line \
+                     beside each is moved to close the gap; KiCad calls such an outline malformed"
+                );
+                let path = format!("/boards/{id}/boundary/{i}");
+                notes.push(
+                    Note::new("target.intent_flattened", Stage::Encode, message).with_path(path),
+                );
+            }
+            for (at, c) in contour.iter().enumerate() {
+                let width = widths.get(at).copied().unwrap_or(common_width);
+                let mut c = c.clone();
+                // KiCad 10.0.9 reports copper that is near a circle on the edge layer, and inside it,
+                // as touching it. So a round board gets two half circles. A cut-out stays a circle.
+                if place == 0 && matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
+                    c.interval = Some([0.0, 1.0]);
+                }
+                match curve(&c) {
+                    Some(parts) => geometry.extend(parts.into_iter().map(|part| (part, width))),
                     None => supported = false,
                 }
             }
         }
+        if let Some(cut) = &cut {
+            for ring in &cut.loops {
+                if let MergedRing::Traced(corners) = ring {
+                    let corners = welded(corners);
+                    for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                        let (a, b) = (point(*a), point(*b));
+                        unmatched |= !own_widths.is_empty();
+                        let line = format!("(gr_line (start {a}) (end {b})");
+                        geometry.push((line, common_width));
+                    }
+                }
+            }
+            supported &= !cut.loops.is_empty();
+            if supported {
+                let path = format!("/boards/{id}/boundary/{i}/holes");
+                cut_notes(&mut notes, &path, cut.deviation);
+            }
+        }
         if supported {
-            for part in geometry {
+            if unmatched {
+                let message = "The own line widths of some outline pieces were omitted; they are \
+                               drawn at the outline's one width";
+                let path = format!("/boards/{id}/boundary/{i}");
+                notes.push(
+                    Note::new("target.feature_dropped", Stage::Encode, message).with_path(path),
+                );
+            }
+            for (part, width) in geometry {
                 output.push_str(&part);
-                output.push_str(" (stroke (width 0.1) (type default)) (layer \"Edge.Cuts\"))\n");
+                output.push_str(&format!(
+                    " (stroke (width {width}) (type default)) (layer \"Edge.Cuts\"))\n"
+                ));
             }
         } else {
             dropped(&mut notes, &format!("/boards/{id}/boundary/{i}"));
         }
-        budget.check(
-            "max_output_bytes",
-            budget.max_output_bytes,
-            output.len() as u64,
-        )?;
+        growth.check(&output, &notes)?;
+    }
+    let files = models.finish(document, &mut growth, &output, &mut notes)?;
+    pad_shapes::count_inherited(&mut notes);
+    // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
+    let nuls = output.matches('\0').count();
+    if nuls > 0 {
+        output = output.replace('\0', "\u{fffd}");
+        let mut note = Note::new(
+            "target.intent_flattened",
+            Stage::Encode,
+            "KiCad 10.0.9 cuts a name off at a NUL character, so each one in a name or a text is \
+             written as the replacement character U+FFFD",
+        )
+        .with_path(format!("/boards/{id}"));
+        note.count = nuls as u64;
+        notes.push(note);
     }
     if strict
         && (notes
@@ -706,13 +1338,10 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         return Err(refuse("Strict mode refuses encode or inherited losses"));
     }
     output.push_str(")\n");
-    budget.check(
-        "max_output_bytes",
-        budget.max_output_bytes,
-        output.len() as u64,
-    )?;
-    Ok(Encoded {
+    growth.check(&output, &notes)?;
+    let encoded = Encoded {
         bytes: output.into_bytes(),
-        notes,
-    })
+        notes: dutchman_board_core::gather(notes),
+    };
+    Ok((encoded, growth.sizes, files))
 }

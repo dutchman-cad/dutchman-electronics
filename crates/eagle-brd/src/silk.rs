@@ -133,6 +133,7 @@ fn draw_one(
             at: transform(point(a)?, origin, angle, mirror),
             content: a.get("content").cloned().unwrap_or_default(),
             height,
+            width: None,
             rotation_deg: text_turn(angle, mirror, r, m),
             mirrored: mirror ^ m,
             anchor: TextAnchor {
@@ -239,12 +240,16 @@ fn draw_one(
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     plain: &[Shape],
     packages: &BTreeMap<(String, String), Vec<Shape>>,
     elements: &[Attrs],
+    owners: &[Option<usize>],
     attributes: &BTreeMap<usize, Vec<Attrs>>,
     ids: &[u8],
+    unkept: &mut copper::Unkept,
+    copied: &mut crate::NameCopies,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     let mut dropped = BTreeMap::<String, usize>::new();
@@ -256,13 +261,21 @@ pub(super) fn draw(
                     origin,
                     angle,
                     mirror,
-                    owner,
+                    owner: Option<usize>,
                     out: &mut ReadOutcome|
      -> Result<(), ReadError> {
         work = work.saturating_add(vertices.len().saturating_add(1));
         if work > 200_000 {
             return Err(invalid("expanded legend limit exceeded"));
         }
+        // What is drawn takes the part's name along, and a text its content.
+        let part = owner
+            .and_then(|i| out.board.components.get(i))
+            .map_or(0, |p| p.designator.len());
+        copied.add(
+            a.values()
+                .fold(part, |n, value| n.saturating_add(value.len())),
+        )?;
         let before = out.board.mask_openings.len();
         if draw_one(tag, a, vertices, ids, origin, angle, mirror, owner, out).is_err() {
             *dropped
@@ -271,6 +284,8 @@ pub(super) fn draw(
                     a.get("layer").map(String::as_str).unwrap_or("invalid")
                 ))
                 .or_default() += 1;
+        } else {
+            copper::count_unkept(tag, a, unkept);
         }
         mask_work = out
             .board
@@ -288,6 +303,17 @@ pub(super) fn draw(
         }
         Ok(())
     };
+    let mut cutouts = 0usize;
+    let mut hatched = 0usize;
+    let mut count_hatch = |tag: &str, a: &Attrs| {
+        let copper = a
+            .get("layer")
+            .and_then(|v| v.parse::<u8>().ok())
+            .is_some_and(|v| (1..=16).contains(&v));
+        if tag == "polygon" && copper && a.get("pour").is_some_and(|v| v == "hatch") {
+            hatched = hatched.saturating_add(1);
+        }
+    };
     for (tag, a, v) in plain {
         // A Dimension circle that is a board cut-out is read with the outline.
         if tag == "circle"
@@ -296,6 +322,11 @@ pub(super) fn draw(
         {
             continue;
         }
+        if copper::cuts_out(tag, a) {
+            cutouts = cutouts.saturating_add(1);
+            continue;
+        }
+        count_hatch(tag, a);
         emit(tag, a, v, Point { x: 0.0, y: 0.0 }, 0.0, false, None, out)?;
     }
     for (index, el) in elements.iter().enumerate() {
@@ -306,11 +337,7 @@ pub(super) fn draw(
             crate::library_key(el, "library", "library_urn"),
             el.get("package").cloned().unwrap_or_default(),
         );
-        let owner = out
-            .board
-            .components
-            .iter()
-            .position(|p| Some(&p.designator) == el.get("name") && p.at == origin);
+        let owner = owners.get(index).copied().flatten();
         let smashed = el.get("smashed").is_some_and(|v| v == "yes");
         let substitute = |a: &Attrs, field: &str| {
             let mut a = a.clone();
@@ -325,11 +352,14 @@ pub(super) fn draw(
                 ) {
                     continue;
                 }
-                if tag != "text"
+                // Copper wires and filled shapes of a package are read with its pads, in
+                // `copper.rs`. Its texts and circles are read here.
+                if !matches!(tag.as_str(), "text" | "circle")
                     && a.get("layer")
                         .and_then(|s| s.parse::<u8>().ok())
                         .is_some_and(|n| n <= 16)
                 {
+                    count_hatch(tag, a);
                     continue;
                 }
                 let content = a.get("content").map(String::as_str).unwrap_or("");
@@ -400,6 +430,20 @@ pub(super) fn draw(
                 )?;
             }
         }
+    }
+    if hatched > 0 {
+        note(
+            &mut out.notes,
+            Severity::Warning,
+            format!("{hatched} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted"),
+        );
+    }
+    if cutouts > 0 {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!("{cutouts} copper polygon(s) that cut out a pour omitted: they are no copper"),
+        );
     }
     for (kind, n) in dropped {
         note(

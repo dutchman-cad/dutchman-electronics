@@ -71,6 +71,7 @@ const FONT_TYPE_AT: usize = 43;
 /// The byte naming a stroke text's font (see [`stroke_font`]).
 const STROKE_FONT_AT: usize = 25;
 const TRUETYPE: u8 = 1;
+const STROKE: u8 = 0;
 const BOLD_AT: usize = 44;
 const ITALIC_AT: usize = 45;
 const FONT_NAME: std::ops::Range<usize> = 46..110;
@@ -118,6 +119,7 @@ pub(crate) fn read(
     let mut inverted: Vec<String> = Vec::new();
     let mut unreadable = 0usize;
     let mut unknown_fonts = 0usize;
+    let mut unknown_kinds = 0usize;
     let mut at = 0usize;
     let mut count = 0usize;
     while at < data.len() {
@@ -151,8 +153,9 @@ pub(crate) fn read(
 
         let content = read_u32(body, WIDE_STRING_AT)
             .and_then(|i| wide.get(&i))
-            .cloned()
+            .map(|text| components.copies.copy(text))
             .or_else(|| short_string(block));
+        components.copies.check()?;
         let component = read_u16(body, COMPONENT_AT)
             .filter(|&c| c != NO_COMPONENT)
             .and_then(|c| {
@@ -183,6 +186,10 @@ pub(crate) fn read(
         };
         match (content, geometry(body)) {
             (Some(content), Some((at_point, height, rotation_deg, mirrored, stroke_width))) => {
+                unknown_kinds += usize::from(
+                    body.get(FONT_TYPE_AT)
+                        .is_some_and(|&kind| kind != STROKE && kind != TRUETYPE),
+                );
                 let font = if body.get(FONT_TYPE_AT) == Some(&TRUETYPE) {
                     TextFont::TrueType {
                         name: font_name(body),
@@ -226,6 +233,7 @@ pub(crate) fn read(
                     at: at_point,
                     content,
                     height,
+                    width: None,
                     rotation_deg,
                     mirrored,
                     anchor,
@@ -260,6 +268,15 @@ pub(crate) fn read(
             message: format!(
                 "the inverted text {what} is drawn as plain letters: the box of an inverted \
                  text with a border offset (or an unusable margin) is not drawn yet"
+            ),
+        });
+    }
+    if unknown_kinds > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{unknown_kinds} text(s) are of a kind that is neither stroke nor TrueType; \
+                 their own look is omitted and they are drawn as stroke text"
             ),
         });
     }
@@ -529,5 +546,26 @@ mod tests {
             .unwrap()
             .texts
             .is_empty());
+    }
+
+    /// Two texts that refer to one stored string of four characters, with room for one copy.
+    #[test]
+    fn copies_of_a_shared_text_stop_at_the_limit() {
+        let mut record = vec![TEXT_RECORD];
+        record.extend_from_slice(&232u32.to_le_bytes());
+        record.extend_from_slice(&[0u8; 232]);
+        record.extend_from_slice(&0u32.to_le_bytes());
+        let wide = BTreeMap::from([(0usize, "LONG".to_string())]);
+        let read_with = |limit: usize| {
+            let components = Components {
+                copies: crate::components::NameCopies::within(limit),
+                ..Components::default()
+            };
+            let mut layers = CopperLayers::new(&crate::board::Properties::default());
+            let two = record.repeat(2);
+            read(&two, &wide, &components, &mut layers, &mut Vec::new()).is_ok()
+        };
+        assert!(read_with(8));
+        assert!(!read_with(7));
     }
 }

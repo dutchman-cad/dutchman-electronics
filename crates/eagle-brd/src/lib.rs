@@ -5,6 +5,7 @@ mod layers;
 mod mapping;
 mod mask;
 mod pour;
+mod rules;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,6 +95,24 @@ fn length(s: &str) -> Result<f64, ReadError> {
         Ok(num(v)? * 0.0254)
     } else {
         Err(invalid("unsupported stack length unit"))
+    }
+}
+/// The bytes of names and texts that one step of the reader may copy onto the objects that
+/// carry them. A file states a net, part, or package name once, and thousands of objects may
+/// repeat it: 200,000 objects with names of 300 bytes stay below this.
+const MAX_COPIED_NAME_BYTES: usize = 64 << 20;
+/// Counts the bytes of the names that one step copies.
+#[derive(Default)]
+pub(crate) struct NameCopies(usize);
+impl NameCopies {
+    pub(crate) fn add(&mut self, bytes: usize) -> Result<(), ReadError> {
+        self.0 = self.0.saturating_add(bytes);
+        if self.0 > MAX_COPIED_NAME_BYTES {
+            return Err(invalid(
+                "names are too long for the number of objects that carry them",
+            ));
+        }
+        Ok(())
     }
 }
 /// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
@@ -236,6 +255,93 @@ fn setup_layers(setup: &str) -> BTreeSet<u8> {
         .collect()
 }
 
+/// What each dielectric of a `layerSetup` rule is, from the top down: `*` between two copper
+/// layers is a core and `+` a prepreg, as our Fusion boards save them. `None` when the rule does
+/// not name exactly the layers of the stack with one of the two between each pair, or when it
+/// writes two cores around one copper layer, which no board can be built as.
+fn dielectric_kinds(setup: &str, ids: &[u8]) -> Option<Vec<&'static str>> {
+    let mut layers = Vec::new();
+    let mut kinds: Vec<&'static str> = Vec::new();
+    let mut chars = setup.chars().filter(|c| !c.is_whitespace()).peekable();
+    let mut opened = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '0'..='9' => {
+                let mut number = String::from(c);
+                while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                    number.push(digit);
+                }
+                // In `[2:` the number says where the blind vias of a span end; it is no layer
+                // of the build here.
+                if opened && chars.next_if_eq(&':').is_some() {
+                    opened = false;
+                    continue;
+                }
+                if layers.len() != kinds.len() {
+                    return None;
+                }
+                layers.push(number.parse::<u8>().ok()?);
+            }
+            // `:15]` closes a blind span.
+            ':' => while chars.next_if(char::is_ascii_digit).is_some() {},
+            '*' | '+' => {
+                if layers.len() != kinds.len().saturating_add(1) {
+                    return None;
+                }
+                kinds.push(if c == '*' { "core" } else { "prepreg" });
+            }
+            '(' | ')' | '[' | ']' => {}
+            _ => return None,
+        }
+        opened = c == '[';
+    }
+    let cores_touch = kinds.windows(2).any(|pair| pair == ["core", "core"]);
+    (layers == ids && kinds.len().checked_add(1) == Some(ids.len()) && !cores_touch)
+        .then_some(kinds)
+}
+
+/// The sheets of the stack from the top down: each copper layer and the dielectric below it, by
+/// the design rules' `mtIsolate` entry for that layer's number. Empty when a sheet has no
+/// thickness, or when the file has no dielectric array.
+fn strata(layers: &[Layer], ids: &[u8], isolate: Option<&[f64]>) -> Vec<Stratum> {
+    let Some(isolate) = isolate else {
+        return Vec::new();
+    };
+    let sheet = |kind, name, thickness, layer| Stratum {
+        kind,
+        name,
+        thickness,
+        layer,
+        material: None,
+        dielectric_type: None,
+        dielectric_constant: None,
+        loss_tangent: None,
+        finish: None,
+    };
+    let mut strata = Vec::new();
+    for (i, (id, layer)) in ids.iter().zip(layers).enumerate() {
+        let Some(foil) = layer.position.map(|p| p.thickness).filter(|t| *t > 0.0) else {
+            return Vec::new();
+        };
+        strata.push(sheet(
+            StratumKind::Copper,
+            layer.name.clone(),
+            foil,
+            Some(i),
+        ));
+        if i.saturating_add(1) < ids.len() {
+            let gap = isolate.get(usize::from(*id).saturating_sub(1));
+            let Some(gap) = gap.copied().filter(|t| *t > 0.0) else {
+                return Vec::new();
+            };
+            // Eagle names no dielectric, so we take the name that KiCad gives it.
+            let name = format!("dielectric {}", i.saturating_add(1));
+            strata.push(sheet(StratumKind::Dielectric, name, gap, None));
+        }
+    }
+    strata
+}
+
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     Ok(read_with_map(bytes, &LayerMap::default())?.0)
 }
@@ -272,6 +378,8 @@ fn read_with_map(
     let mut circles: Vec<(Point, f64)> = Vec::new();
     let mut rules = BTreeMap::new();
     let mut unused_rules = BTreeSet::new();
+    let mut classes: Vec<rules::Class> = Vec::new();
+    let mut signal_classes: Vec<(String, String)> = Vec::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
     let mut saved_dimension_notes = Vec::new();
@@ -306,7 +414,7 @@ fn read_with_map(
                         .into_owned();
                     a.insert(k, v);
                 }
-                inventory.capture(&path, &name, &a);
+                inventory.capture(&path, &name, &a)?;
                 let get = |k: &str| {
                     a.get(k)
                         .map(String::as_str)
@@ -354,6 +462,9 @@ fn read_with_map(
                             | "mdPadPad"
                             | "mdPadVia"
                             | "mdViaVia"
+                            | "mdSmdPad"
+                            | "mdSmdVia"
+                            | "mdSmdSmd"
                             | "mdCopperDimension"
                             | "mtCopper"
                             | "mtIsolate"
@@ -365,10 +476,16 @@ fn read_with_map(
                             | "rvViaInner"
                             | "rlMinViaInner"
                             | "rlMaxViaInner"
+                            | "rvPadInner"
+                            | "rlMinPadInner"
+                            | "rlMaxPadInner"
                             | "mvStopFrame"
                             | "mlMinStopFrame"
                             | "mlMaxStopFrame"
                             | "mlViaStopLimit"
+                            | "mvCreamFrame"
+                            | "mlMinCreamFrame"
+                            | "mlMaxCreamFrame"
                     ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
@@ -436,6 +553,28 @@ fn read_with_map(
                         ),
                     );
                     used = true;
+                }
+                if name == "class" && path == ["eagle", "drawing", "board", "classes"] {
+                    if let (Some(number), Some(class)) = (a.get("number"), a.get("name")) {
+                        classes.push(rules::Class {
+                            number: number.clone(),
+                            name: class.clone(),
+                            values: rules::states(a.get("width")) || rules::states(a.get("drill")),
+                        });
+                        used = true;
+                    }
+                }
+                if name == "clearance" && path == ["eagle", "drawing", "board", "classes", "class"]
+                {
+                    if let Some(class) = classes.last_mut() {
+                        class.values |= rules::states(a.get("value"));
+                        used = true;
+                    }
+                }
+                if name == "signal" && path == ["eagle", "drawing", "board", "signals"] {
+                    if let (Some(number), Some(signal)) = (a.get("class"), a.get("name")) {
+                        signal_classes.push((number.clone(), signal.clone()));
+                    }
                 }
                 if saved_copper.capture(&path, &name, &a)? {
                     used = true;
@@ -515,6 +654,8 @@ fn read_with_map(
     }
     let mut out = ReadOutcome::default();
     out.notes.append(&mut saved_dimension_notes);
+    out.board.design_rules = rules::design_rules(&rules, &mut unused_rules);
+    rules::net_classes(classes, signal_classes, &mut out);
     if !unused_rules.is_empty() {
         note(
             &mut out.notes,
@@ -727,11 +868,55 @@ fn read_with_map(
         };
     }
     out.board.thickness = Some(thickness);
+    // A layer map may move a copper layer away from copper, and the stack would no longer fit.
+    if mapping.0.is_empty() {
+        out.board.strata = strata(
+            &out.board.layers,
+            &ids,
+            isolate.as_deref().filter(|_| copper.is_some()),
+        );
+        let setup = rules
+            .get("layerSetup")
+            .filter(|_| !out.board.strata.is_empty());
+        if let Some(setup) = setup {
+            match dielectric_kinds(setup, &ids) {
+                Some(kinds) => {
+                    let dielectrics = out
+                        .board
+                        .strata
+                        .iter_mut()
+                        .filter(|s| s.kind == StratumKind::Dielectric);
+                    for (sheet, kind) in dielectrics.zip(kinds) {
+                        sheet.dielectric_type = Some(kind.into());
+                    }
+                }
+                None => note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!(
+                        "Core or prepreg of each dielectric is omitted: the layerSetup design rule {setup} does not say a build that can be made"
+                    ),
+                ),
+            }
+        }
+        out.board.nets_stated = saved_copper.nets_stated();
+    }
     let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
     saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
+        let before = out.board.copper.clone();
         mapping::apply(&mut out, &original.board.layers)?;
+        // A pour points at its fill by place, so none stays when the mapping changes copper.
+        if before != out.board.copper && !out.board.pours.is_empty() {
+            let lost = std::mem::take(&mut out.board.pours).len();
+            out.board.pour_notes.clear();
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!("{lost} polygon pour(s) are computed by us and written as fixed copper, not as zones, because a layer mapping changes the copper: a target program cannot fill them again"),
+            );
+        }
     }
     let mut repeats = BTreeMap::<String, usize>::new();
     for n in &out.notes {

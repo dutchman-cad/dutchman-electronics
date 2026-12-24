@@ -68,12 +68,20 @@ name = "board-neutral"
 version = "0.4.0"
 dependencies = [
  "altium-pcbdoc",
+ "base64",
  "board-model",
+ "board-text",
+ "cfb",
  "dutchman-board-core",
+ "dutchman-board-format-kicad",
  "dutchman-board-format-neutral",
+ "dutchman-board-format-tscircuit",
  "dutchman-board-model",
  "eagle-brd",
+ "geo",
+ "kicad-pcb",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -82,6 +90,16 @@ version = "0.4.0"
 dependencies = [
  "board-model",
  "rstar",
+]
+
+[[package]]
+name = "board-text"
+version = "0.4.0"
+dependencies = [
+ "board-model",
+ "geo",
+ "skrifa",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -223,6 +241,7 @@ dependencies = [
 name = "dutchman-board-format-kicad"
 version = "0.4.0"
 dependencies = [
+ "base64",
  "dutchman-board-core",
  "dutchman-board-model",
  "serde_json",
@@ -269,7 +288,9 @@ version = "0.4.0"
 dependencies = [
  "altium-pcbdoc",
  "board-model",
+ "board-neutral",
  "board-step",
+ "board-text",
  "dutchman-board-core",
  "dutchman-board-format-kicad",
  "dutchman-board-format-neutral",
@@ -681,6 +702,7 @@ name = "kicad-pcb"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "geo",
  "qrcodegen",
  "ruzstd",
  "serde_json",

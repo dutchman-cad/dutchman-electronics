@@ -17,6 +17,9 @@
 //! rings, arc annotations, area lists and obsolete sliver notes change; STEP files stay identical.
 //! The serial comma in the standard-body notes ("R3, R2, and R1"; two names "R2 and R1")
 //! changes 15 manifests: only `/notes/<n>/message` strings differ; STEP files stay identical.
+//! A pour track gets the net of its polygon, which changes the three manifests of `pour-modes`:
+//! `/connectivity/nets` gains GND with 3 islands, and `/notes` the note "OPEN: net GND has 3 copper
+//! islands", one for each pour made of tracks. STEP files stay identical.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh

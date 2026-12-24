@@ -121,7 +121,7 @@ use board_model::{
 };
 
 use crate::appearance::colorref;
-use crate::board::{contour, Arc, Properties, Vertex};
+use crate::board::{contour, Arc, Properties, Vertex, MAX_NAME_BYTES};
 use crate::components::{text_records, Components, COMPONENT_AT, NO_COMPONENT};
 use crate::copper::{read_u16, read_u32};
 
@@ -230,6 +230,8 @@ pub(crate) fn attach(
     // Why a body was left out, and whose it was: a designator, or "" for a body of no component.
     let mut unread: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut no_color = 0usize;
+    // Bodies whose arcs do not meet their corners.
+    let mut straightened = 0usize;
     for (n, body) in records(bodies6, notes)?.into_iter().enumerate() {
         let arcs = arcs.get(n).and_then(Option::as_ref);
         let Some(component) = read_u16(body, COMPONENT_AT).filter(|&c| c != NO_COMPONENT) else {
@@ -237,7 +239,14 @@ pub(crate) fn attach(
                 free_bottom += 1;
                 continue;
             }
-            match model(body, arcs, &board_frame(), &models, &linked) {
+            match model(
+                body,
+                arcs,
+                &board_frame(),
+                &models,
+                &linked,
+                &mut straightened,
+            ) {
                 Ok((m, color_read)) => {
                     if !color_read {
                         no_color += 1;
@@ -258,7 +267,7 @@ pub(crate) fn attach(
         let Some(placement) = components.placements.get_mut(index) else {
             continue;
         };
-        match model(body, arcs, placement, &models, &linked) {
+        match model(body, arcs, placement, &models, &linked, &mut straightened) {
             Ok((m, color_read)) => {
                 if !color_read {
                     no_color += 1;
@@ -268,8 +277,9 @@ pub(crate) fn attach(
             Err(why) => unread
                 .entry(why)
                 .or_default()
-                .push(placement.designator.clone()),
+                .push(components.copies.copy(&placement.designator)),
         }
+        components.copies.check()?;
     }
     for p in &mut components.placements {
         p.models.sort_by(|a, b| seat(a).total_cmp(&seat(b)));
@@ -280,6 +290,15 @@ pub(crate) fn attach(
             message: format!(
                 "{free_bottom} 3D bod(ies) that belong to no component and are projected onto the \
                  bottom not read yet"
+            ),
+        });
+    }
+    if straightened > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{straightened} extruded 3D bod(ies) have arcs that do not meet the corners of \
+                 the outline; the arcs are omitted and the edges there are straight"
             ),
         });
     }
@@ -304,13 +323,15 @@ const MAX_NAMED_PARTS: usize = 20;
 /// component" for a body of none.
 fn unread_note(why: &str, owners: &[String]) -> Note {
     let mut named: Vec<(&str, usize)> = Vec::new();
+    let mut place: BTreeMap<&str, usize> = BTreeMap::new();
     for owner in owners {
         let owner = if owner.is_empty() {
             "no component"
         } else {
             owner.as_str()
         };
-        match named.iter_mut().find(|(o, _)| *o == owner) {
+        let i = *place.entry(owner).or_insert(named.len());
+        match named.get_mut(i) {
             Some((_, n)) => *n += 1,
             None => named.push((owner, 1)),
         }
@@ -364,10 +385,19 @@ fn linked_models(data: &[u8]) -> Result<BTreeMap<String, Linked>, String> {
     let mut map = BTreeMap::new();
     for record in text_records(data, "/ModelsNoEmbed/Data")? {
         if let Some(id) = record.get("ID") {
+            let name = record.get("NAME").unwrap_or_default().trim();
+            // Every body that links the model can take a copy.
+            if name.len() > MAX_NAME_BYTES {
+                return Err(format!(
+                    "/ModelsNoEmbed/Data: a file name is {} bytes long; the most read is \
+                     {MAX_NAME_BYTES}",
+                    name.len()
+                ));
+            }
             map.insert(
                 id.trim().to_string(),
                 Linked {
-                    name: record.get("NAME").unwrap_or_default().trim().to_string(),
+                    name: name.to_string(),
                     checksum: stored_checksum(record.get("CHECKSUM")),
                 },
             );
@@ -399,30 +429,24 @@ fn unpack_within(
     mut budget: usize,
     notes: &mut Vec<Note>,
 ) -> Vec<EmbeddedModel> {
-    let mut users: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for p in placements.iter() {
         for m in &p.models {
             if let ModelSource::Embedded { id } = &m.source {
-                users
-                    .entry(id.clone())
-                    .or_default()
-                    .push(p.designator.clone());
+                users.entry(id).or_default().push(&p.designator);
             }
         }
     }
     for m in free.iter() {
         if let ModelSource::Embedded { id } = &m.source {
-            users
-                .entry(id.clone())
-                .or_default()
-                .push("a free body".into());
+            users.entry(id).or_default().push("a free body");
         }
     }
     let limit = budget;
     let mut models = Vec::new();
     let mut failed: BTreeSet<String> = BTreeSet::new();
     for (id, designators) in &users {
-        let Some(s) = stored.get(id) else {
+        let Some(s) = stored.get(*id) else {
             continue;
         };
         let step = read(&s.stream).and_then(|data| {
@@ -441,22 +465,30 @@ fn unpack_within(
             Ok(step) => {
                 budget = budget.saturating_sub(step.len());
                 models.push(EmbeddedModel {
-                    id: id.clone(),
+                    id: id.to_string(),
                     name: s.name.clone(),
                     step,
                 });
             }
             Err(why) => {
+                let mut left = designators
+                    .iter()
+                    .take(MAX_NAMED_PARTS)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let more = designators.len().saturating_sub(MAX_NAMED_PARTS);
+                if more > 0 {
+                    left.push_str(&format!(", and {more} more"));
+                }
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!(
-                        "3D model {} ({}) could not be unpacked: {why}; {} left without a model",
-                        s.name,
-                        s.stream,
-                        designators.join(", ")
+                        "3D model {} ({}) could not be unpacked: {why}; {left} left without a model",
+                        s.name, s.stream
                     ),
                 });
-                failed.insert(id.clone());
+                failed.insert(id.to_string());
             }
         }
     }
@@ -488,6 +520,7 @@ fn model(
     placement: &Placement,
     models: &BTreeMap<String, Stored>,
     linked: &BTreeMap<String, Linked>,
+    straightened: &mut usize,
 ) -> Result<(ModelRef, bool), String> {
     let (props, text_end) = body_props(body)?;
     let to_component = |p: Point| to_component(p, placement);
@@ -513,6 +546,7 @@ fn model(
                     if problems.is_empty() {
                         with_arcs
                     } else {
+                        *straightened = straightened.saturating_add(1);
                         polygon
                     }
                 }
@@ -1019,6 +1053,50 @@ mod tests {
     }
 
     #[test]
+    fn a_body_whose_arcs_miss_its_corners_is_noted() -> Result<(), String> {
+        let at = |x: f64, y: f64| Point { x, y };
+        let corners = [at(0.0, 0.0), at(2.0, 0.0), at(2.0, 2.0)];
+        let mut body = vec![0u8; BODY_SKIPPED];
+        // Of no component.
+        body.splice(7..9, [0xff, 0xff]);
+        let text = b"|MODEL.MODELTYPE=0|STANDOFFHEIGHT=0mil|OVERALLHEIGHT=40mil";
+        body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        body.extend_from_slice(text);
+        body.extend_from_slice(&(corners.len() as u32).to_le_bytes());
+        for v in corners.iter().flat_map(|c| [c.x, c.y]) {
+            body.extend_from_slice(&(v / MM_PER_UNIT).to_le_bytes());
+        }
+        let mut data = vec![BODY_RECORD];
+        data.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        data.extend_from_slice(&body);
+        // The first edge is a half circle about its middle, or one that is far from both ends.
+        for (center, noted) in [(at(1.0, 0.0), false), (at(1.0, 9.0), true)] {
+            let arc = |start_deg, end_deg| {
+                Some(crate::board::Arc {
+                    center,
+                    radius: 1.0,
+                    start_deg,
+                    end_deg,
+                })
+            };
+            let vertices = corners.iter().enumerate().map(|(i, &at)| Vertex {
+                at,
+                arc: if i == 0 { arc(180.0, 360.0) } else { None },
+            });
+            let mut components = Components::default();
+            let mut notes = Vec::new();
+            let arcs = [Some(vertices.collect::<Vec<_>>())];
+            attach(&data, &arcs, None, None, &mut components, &mut notes)?;
+            assert_eq!(components.free_models.len(), 1, "{notes:?}");
+            let found = notes
+                .iter()
+                .any(|n| n.message.contains("edges there are straight"));
+            assert_eq!(found, noted, "{notes:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_note_on_bodies_left_out_names_their_parts() {
         let owners: Vec<String> = ["D2", "D2", "D3", "", "D2"].map(String::from).to_vec();
         let note = unread_note("a reason", &owners);
@@ -1173,5 +1251,31 @@ mod tests {
         assert_eq!(color("|BODYCOLOR3D=red|BODYOPACITY3D=1|"), None);
         assert_eq!(color("|BODYCOLOR3D=16777216|BODYOPACITY3D=1|"), None);
         assert_eq!(color("|BODYCOLOR3D=0|BODYOPACITY3D=1.5|"), None);
+    }
+
+    #[test]
+    fn a_broken_model_names_twenty_parts_and_counts_the_rest() {
+        let mut parts: Vec<Placement> = (1..=25).map(|n| part(&format!("R{n}"), "bad")).collect();
+        let mut notes = Vec::new();
+        unpack(&mut parts, &mut Vec::new(), &stored(), streams, &mut notes);
+        assert_eq!(notes.len(), 1);
+        let message = &notes[0].message;
+        assert!(
+            message.ends_with("R19, R20, and 5 more left without a model"),
+            "{message}"
+        );
+        assert!(parts.iter().all(|p| p.models.is_empty()));
+    }
+
+    #[test]
+    fn a_linked_file_name_over_the_cap_is_refused() {
+        let list = |length: usize| {
+            let text = format!("ID={{A}}|NAME={}", "x".repeat(length));
+            let mut data = (text.len() as u32).to_le_bytes().to_vec();
+            data.extend_from_slice(text.as_bytes());
+            data
+        };
+        assert!(linked_models(&list(MAX_NAME_BYTES)).is_ok());
+        assert!(linked_models(&list(MAX_NAME_BYTES + 1)).is_err());
     }
 }

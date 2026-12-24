@@ -59,7 +59,7 @@ fn a_stackup_that_disagrees_with_the_general_thickness_wins_with_a_warning() {
 fn unsupported_versions_are_named_in_a_dropped_note() {
     for version in [
         "1",
-        "20171130",
+        "20171129",
         "20211013",
         "20260207",
         "20261231",
@@ -534,6 +534,27 @@ fn a_blind_via_needs_two_different_copper_layers_or_it_reads_as_through() {
 }
 
 #[test]
+fn a_buried_via_without_a_usable_span_reads_as_through_with_a_note() {
+    let warning = "buried via(s) whose layers are not two different copper layers of the board \
+                   were read as through vias";
+    for (span, usable) in [("\"F.Cu\" \"In9.Cu\"", false), ("\"F.Cu\" \"B.Cu\"", true)] {
+        let o = read(&format!(
+            "{HEAD}(via buried (at 1 2) (size 0.8) (drill 0.4) (layers {span}) (net 0))\n)"
+        ))
+        .unwrap();
+        assert!(o.board.copper.iter().any(|c| matches!(
+            c,
+            board_model::CopperItem::Via { layers, .. } if layers.is_some() == usable
+        )));
+        let warned = o
+            .notes
+            .iter()
+            .any(|n| n.severity == Severity::Warning && n.message.contains(warning));
+        assert_eq!(warned, !usable, "{span}: {:?}", o.notes);
+    }
+}
+
+#[test]
 fn an_empty_tenting_side_reads_as_covered() {
     // `(front)` with no value is read as `(front yes)`, as elsewhere in the reader.
     let o = read(&format!(
@@ -632,9 +653,10 @@ fn a_pads_solder_mask_margin_wins_over_its_footprints() {
     assert_eq!(
         got,
         vec![
-            ([Some(-0.05); 2], [None; 2]),
-            ([Some(0.07); 2], [None; 2]),
-            ([None; 2], [None; 2]),
+            // None of them names a mask layer, so the mask covers their front.
+            ([Some(-0.05); 2], [Some(true), None]),
+            ([Some(0.07); 2], [Some(true), None]),
+            ([None; 2], [Some(true), None]),
         ]
     );
 }
@@ -755,6 +777,70 @@ fn a_part_is_never_both_fitted_and_left_out_in_one_variant() {
     assert!(v.not_fitted.is_empty());
     assert!(o.notes.iter().any(|n| n.severity == Severity::Warning
         && n.message.contains("both fit and leave out a part in V")));
+}
+
+/// Every variant and every part of it is found by name, in a board with many of both.
+#[test]
+fn many_variants_and_parts_are_each_read_once() {
+    let names: String = (0..5_000)
+        .map(|i| format!("(variant (name \"V{i}\"))"))
+        .collect();
+    let parts: String = (0..200)
+        .map(|i| {
+            format!(
+                "(footprint \"R\" (layer \"F.Cu\") (at {i} 10)
+                 (property \"Reference\" \"R{i}\" (at 0 0) (layer \"F.SilkS\"))
+                 (variant (name \"V4999\") (dnp yes)) (variant (name \"V4999\") (dnp yes))
+                 (variant (name \"V{i}\") (dnp yes)))"
+            )
+        })
+        .collect();
+    let text = format!("{HEAD}(variants {names} (variant (name \"V7\"))) {parts})");
+    let o = read(&text).unwrap();
+    assert_eq!(o.board.variants.len(), 5_000);
+    assert_eq!(o.board.variants[4_999].not_fitted.len(), 200);
+    assert_eq!(o.board.variants[7].not_fitted, ["R7"]);
+    assert!(o.notes.iter().any(|n| n.message.contains("listed twice")));
+}
+
+/// Layers are compared with each other, and a rule area on `*.Cu` lies on each of them, so a
+/// board has no more than 256.
+#[test]
+fn a_board_with_hundreds_of_layers_is_an_error() {
+    let board = |count: usize| {
+        let layers: String = (0..count)
+            .map(|i| format!("({i} \"In{i}.Cu\" signal)"))
+            .collect();
+        format!("(kicad_pcb (version 20260206) (generator \"t\") (layers {layers}))")
+    };
+    assert!(KiCad.read(board(256).as_bytes()).is_ok());
+    for result in [
+        KiCad.read(board(257).as_bytes()).map(|_| ()),
+        KiCad.layers(board(257).as_bytes()).map(|_| ()),
+    ] {
+        assert!(matches!(result, Err(ReadError::Invalid(m)) if m.contains("256 layers")));
+    }
+}
+
+/// Two colors of one layer: the first counts, in one entry of the stack-up or in two.
+#[test]
+fn a_second_color_of_a_layer_is_noted_once_for_each() {
+    let text = "(kicad_pcb (version 20260206) (generator \"t\")
+      (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (1 \"F.Mask\" user) (3 \"B.Mask\" user))
+      (setup (stackup
+        (layer \"F.Mask\" (color \"Red\") (color \"Blue\"))
+        (layer \"B.Mask\" (color \"Red\"))
+        (layer \"F.Mask\" (color \"Green\")))))";
+    let o = read(text).unwrap();
+    let notes: Vec<&str> = o
+        .notes
+        .iter()
+        .map(|n| n.message.as_str())
+        .filter(|m| m.contains("unused appearance data"))
+        .collect();
+    let all = notes.join(" ");
+    assert!(all.contains("Blue") && all.contains("Green"), "{all}");
+    assert!(!all.contains("Red"), "{all}");
 }
 
 /// A pad with both a back shape of its own (KiCad's pad stack, `(mode front_inner_back)` with a

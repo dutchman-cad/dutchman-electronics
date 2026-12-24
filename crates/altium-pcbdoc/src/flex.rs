@@ -27,6 +27,8 @@
 //! - Whether a fold is shown folded or flat in Altium's 3D view is not stored: the two files
 //!   saved folded and unfolded differ only in the saved 3D view.
 
+use std::collections::BTreeMap;
+
 use board_model::{Note, Point, Severity};
 
 use crate::board::{
@@ -38,6 +40,8 @@ use crate::board::{
 const MAX_BOARD_REGIONS: usize = 10_000;
 /// The most bending lines read from one region.
 const MAX_BENDING_LINES: usize = 10_000;
+/// The most regions the note on a flat board names; the rest are counted.
+const MAX_NAMED_REGIONS: usize = 20;
 /// Bending angles beyond this many degrees (either way) are not real.
 const MAX_BEND_DEG: f64 = 360.0;
 
@@ -175,27 +179,38 @@ fn region(body: &[u8]) -> Option<BoardRegion> {
         .get("BENDINGLINECOUNT")
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    let mut bends = Vec::new();
-    let mut bad_bends = 0usize;
-    for n in 0..count.min(MAX_BENDING_LINES) {
-        let line = props.get(&format!("BENDINGLINE{n}")).and_then(bend_line);
-        match line {
-            Some((angle_deg, radius, from, to)) => bends.push(BendLine {
-                angle_deg,
-                radius,
-                from: Point {
-                    x: corner.x + from.x,
-                    y: corner.y + from.y,
-                },
-                to: Point {
-                    x: corner.x + to.x,
-                    y: corner.y + to.y,
-                },
-            }),
-            None => bad_bends += 1,
-        }
-    }
-    bad_bends += count.saturating_sub(MAX_BENDING_LINES);
+    // The lines the record holds, not the numbers up to its count: a short record can give any
+    // count.
+    let limit = count.min(MAX_BENDING_LINES);
+    let mut lines: Vec<(usize, &str)> = props
+        .fields()
+        .iter()
+        .filter_map(|(key, value)| {
+            let digits = key.strip_prefix("BENDINGLINE")?;
+            let n = digits.parse::<usize>().ok().filter(|n| *n < limit)?;
+            // Only the number as the file writes it: no sign and no leading zeros.
+            let plain = digits == "0" || !digits.starts_with(['0', '+']);
+            plain.then_some((n, value.as_str()))
+        })
+        .collect();
+    lines.sort_by_key(|(n, _)| *n);
+    let bends: Vec<BendLine> = lines
+        .iter()
+        .filter_map(|(_, value)| bend_line(value))
+        .map(|(angle_deg, radius, from, to)| BendLine {
+            angle_deg,
+            radius,
+            from: Point {
+                x: corner.x + from.x,
+                y: corner.y + from.y,
+            },
+            to: Point {
+                x: corner.x + to.x,
+                y: corner.y + to.y,
+            },
+        })
+        .collect();
+    let bad_bends = count.saturating_sub(bends.len());
     Some(BoardRegion {
         name: props.get("NAME").unwrap_or_default().trim().to_string(),
         stack: props.get("LAYERSTACKID").map(|v| v.trim().to_string()),
@@ -205,13 +220,23 @@ fn region(body: &[u8]) -> Option<BoardRegion> {
     })
 }
 
+/// The sub-stacks by their ids; the first of a repeated id wins.
+fn by_id(stacks: &[SubStack]) -> BTreeMap<&str, &SubStack> {
+    let mut map = BTreeMap::new();
+    for s in stacks {
+        map.entry(s.id.as_str()).or_insert(s);
+    }
+    map
+}
+
 /// The sub-stack the board is read with: that of the first region locked in 3D (the one that
 /// stays put when Altium folds the board), else sub-stack 0. `None` when the file names none.
 pub(crate) fn chosen<'a>(stacks: &'a [SubStack], regions: &[BoardRegion]) -> Option<&'a SubStack> {
+    let ids = by_id(stacks);
     regions
         .iter()
         .filter(|r| r.locked_3d)
-        .find_map(|r| stacks.iter().find(|s| Some(&s.id) == r.stack.as_ref()))
+        .find_map(|r| ids.get(r.stack.as_deref()?).copied())
         .or_else(|| stacks.first())
 }
 
@@ -224,7 +249,8 @@ pub(crate) fn note(
     chosen: Option<&SubStack>,
     notes: &mut Vec<Note>,
 ) {
-    let used = |r: &BoardRegion| stacks.iter().find(|s| Some(&s.id) == r.stack.as_ref());
+    let ids = by_id(stacks);
+    let used = |r: &BoardRegion| ids.get(r.stack.as_deref()?).copied();
     let flexible =
         regions.iter().any(|r| used(r).is_some_and(|s| s.flex)) || chosen.is_some_and(|s| s.flex);
     let bent = regions
@@ -246,8 +272,9 @@ pub(crate) fn note(
         ),
         None => "the board is read as one flat rigid board".to_string(),
     };
-    let listed: Vec<String> = regions
+    let mut listed: Vec<String> = regions
         .iter()
+        .take(MAX_NAMED_REGIONS)
         .map(|r| {
             let mut parts = vec![match used(r) {
                 Some(s) if s.flex => format!("{} (flexible), {}", s.name, thickness(s)),
@@ -276,6 +303,9 @@ pub(crate) fn note(
             format!("{}: {}", r.name, parts.join(", "))
         })
         .collect();
+    if regions.len() > MAX_NAMED_REGIONS {
+        listed.push(format!("{} more", regions.len() - MAX_NAMED_REGIONS));
+    }
     notes.push(Note {
         severity: Severity::Warning,
         message: format!(
@@ -429,5 +459,57 @@ mod tests {
         assert_eq!(number(1.6), "1.6");
         assert_eq!(number(-0.0001), "0");
         assert_eq!(mm(0.254), "0.254 mm");
+    }
+
+    /// Lines are read in the order of their numbers, and the rest of the count is unreadable. Only
+    /// the lines the record holds are looked at.
+    #[test]
+    fn a_large_bending_line_count_is_counted_not_walked() {
+        let line = |angle: u32| format!("{angle};1574804;0;3937012;0;3937012;11811034");
+        let text = format!(
+            "NAME=A|BENDINGLINECOUNT=1000000|BENDINGLINE10={}|BENDINGLINE2={}|BENDINGLINE02={}\
+             |BENDINGLINE20000={}",
+            line(10),
+            line(20),
+            line(30),
+            line(40)
+        );
+        let data = record(&text, &[(0.0, 0.0), (MM, 0.0), (MM, MM)]);
+        let regions = read(&data, &mut Vec::new());
+        assert_eq!(regions.len(), 1);
+        let angles: Vec<f64> = regions[0].bends.iter().map(|b| b.angle_deg).collect();
+        assert_eq!(angles, [20.0, 10.0]);
+        assert_eq!(regions[0].bad_bends, 999_998);
+    }
+
+    #[test]
+    fn the_flat_board_note_names_twenty_regions_and_counts_the_rest() {
+        let region = |n: usize| BoardRegion {
+            name: format!("Region {n}"),
+            stack: Some("{A}".into()),
+            locked_3d: false,
+            bends: Vec::new(),
+            bad_bends: 0,
+        };
+        let stack = |name: &str| SubStack {
+            id: "{A}".into(),
+            name: name.into(),
+            flex: false,
+        };
+        // The first of two stacks with one id is the one used.
+        let stacks = [stack("First"), stack("Second")];
+        let regions: Vec<BoardRegion> = (1..=25).map(region).collect();
+        let mut notes = Vec::new();
+        note(
+            &Properties::default(),
+            &stacks,
+            &regions,
+            chosen(&stacks, &regions),
+            &mut notes,
+        );
+        let message = &notes[0].message;
+        assert!(message.contains("Region 20: First, 0 mm"), "{message}");
+        assert!(message.ends_with("; 5 more"), "{message}");
+        assert!(!message.contains("Region 21") && !message.contains("Second"));
     }
 }

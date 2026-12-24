@@ -16,12 +16,14 @@ Read `src/lib.rs`:
 
 - `Board`, with `Outline`, `Contour`, `Segment`, `Layer`, `CopperItem`, `Graphic`, `Text`,
   `Placement`, `Variant`, `Appearance`, and `Stack` for its parts.
+- `Keepout`: an area with its layers and whether it keeps out tracks, vias, pads, poured copper,
+  and parts, each yes, no, or not stated. Only a read that keeps a design gives keepouts.
 - `InputFormat`, the trait every reader implements: `id`, `name`, `extensions`, `detect`, `read`,
   and the optional `read_mapped`, `layers`, `lists_layers`, and `model_checksum`.
 - `ReadOutcome`, `ReadError`, `Note`, and `Severity`: what a read returns, and how a reader
   records each loss instead of dropping it silently.
 - `LayerMap` (`layer_mapping.rs`), `LayerListing` and `copper_stack` (`layer_list.rs`),
-  `map_pad_roles` (`pad_mapping.rs`) and the `input_limits` module (`MAX_INPUT_BYTES` and the
+  `map_pad_roles` and `map_pad_roles_with_unplaced` (`pad_mapping.rs`), and the `input_limits` module (`MAX_INPUT_BYTES` and the
   other limits readers share).
 
 ## Tests

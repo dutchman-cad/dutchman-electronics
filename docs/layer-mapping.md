@@ -20,10 +20,10 @@ A `left-out` listing alone does not mean all information on that layer is lost.
 | KiCad | `F.SilkS`, `B.SilkS`; `F.Mask`, `B.Mask`; `Edge.Cuts` | Read silkscreen, mask openings, and outline. |
 | KiCad | `F.Paste`, `B.Paste` | Read paste openings; listing says `left-out`. |
 | KiCad | `F.CrtYd`, `B.CrtYd`, `F.Fab`, `B.Fab`, `F.Adhes`, `B.Adhes`, `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, `User.N` | Noted artwork, skipped drawing unless mapped. Whole layer table is listed, including custom user names. Courtyard information can also support component bodies. |
-| Altium | `Top Layer`, `Mid-Layer N`, internal plane names, `Bottom Layer`, `Multi-Layer` | Read copper; Multi-Layer spans copper. Names come from the board's stack. |
+| Altium | `Top Layer`, `Mid-Layer N`, internal plane names, `Bottom Layer`, `Multi-Layer` | Read copper; Multi-Layer spans copper. Names come from the board's stack, and a layer without a name is listed as `layer N`. Layers are matched by number, not by name. |
 | Altium | `Top Overlay`, `Bottom Overlay`; `Top Solder`, `Bottom Solder` | Read silkscreen and mask openings. |
 | Altium | `Top Paste`, `Bottom Paste` | Read paste openings, despite `left-out` in the listing. |
-| Altium | `Mechanical N`, typed names such as `Top Courtyard`, `Bottom Courtyard`, `Top 3D Body`; `Keep-Out Layer`, other occupied layers | Mechanical artwork is noted and skipped unless mapped; outline and 3D bodies are read separately. Typed mechanical layers retain purpose and pair information. Enabled or typed mechanical layers, stack layers, Multi-Layer, and other occupied layers are listed. A project lists its selected board. |
+| Altium | `Mechanical N`, typed names such as `Top Courtyard`, `Bottom Courtyard`, `Top 3D Body`; `Keep-Out Layer`, other occupied layers | Mechanical artwork is noted and skipped unless mapped; [`convert`](../README.md#convert-a-board-to-another-programs-file) reads it as drawings of the design. Outline and 3D bodies are read separately. Typed mechanical layers retain purpose and pair information. Enabled or typed mechanical layers, stack layers, Multi-Layer, and other occupied layers are listed. A project lists its selected board. |
 | Gerber | Artwork file names, for example `k10-all-features-F_Cu.gtl`, `k10-all-features-B_Cu.gbl`, `k10-all-features-Edge_Cuts.gm1` | Read copper, mask, legend, and profile according to attributes, job file, or file name. |
 | Gerber | Paste and component file names | Read paste openings and component placement; listing says `left-out`. |
 | Gerber | `k10-all-features-F_Fab.gbr`, `k10-all-features-B_Fab.gbr`, other unclassified artwork | Noted and skipped unless mapped. |
@@ -48,6 +48,8 @@ We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
 at 1 at the top. `none`, `left-out`, and `mechanical` omit artwork; Gerber drills
 also accept `plated-holes` and `unplated-holes`. Mask artwork becomes openings.
 Mapping artwork to copper adds no net, plating, or automatic mask opening.
+In Altium and KiCad boards, a pad that the mapping leaves as it was keeps its
+solder paste setting. A pad that it changes loses the setting, with a note.
 
 We can instead pass `--layer-map FILE`, a UTF-8 file containing one
 `SOURCE = ROLE` per line. Blank lines and whole-line `#` comments are allowed.
@@ -58,6 +60,8 @@ Exact names are case-sensitive; KiCad also accepts unique custom layer names.
 `purpose:CourtyardTop` selects layers by purpose and side; purpose matching is
 case-insensitive. Exact-name mappings override purpose mappings. Unknown names
 or copper targets are errors; an unmatched purpose produces a note.
+An Altium board may have two layers with one name. An entry with that name maps
+both, and `copper-NAME` with it is an error, so we give the copper number instead.
 
 ## Three worked examples
 

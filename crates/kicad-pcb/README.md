@@ -1,15 +1,24 @@
 # kicad-pcb
 
-Reads KiCad `.kicad_pcb` boards (KiCad 6 through 10) into the neutral board model in `board-model`.
+Reads KiCad `.kicad_pcb` boards (KiCad 4 through 10) into the neutral board model in `board-model`.
 No Dutchman dependencies; the reader fills the neutral `board-model` types.
 
-Supported `(version N)` headers range from `20211014` through `20260206`, inclusive:
+Supported `(version N)` headers range from `20211014` through `20260206`, inclusive (and, for KiCad
+4 and 5, the values [below](#kicad-4-and-5)):
 KiCad 6 (`20211014`), 7 (`20221018`), 8 (`20240108`), 9 (`20241229`), and
 10 (`20260206`). The header, rather than the optional generator label, decides support.
 Missing and duplicate headers return `ReadError::Invalid`. A non-numeric, earlier, or later
 version returns an empty board with one Dropped note that names the version. Open and
 save an unsupported board in a supported
-KiCad release before converting it. Legacy `.brd` and pre-6 syntax are not supported.
+KiCad release before converting it. Legacy `.brd` files are not supported.
+
+### KiCad 4 and 5
+
+The versions `4`, `20160815`, `20170123`, `20170920`, `20171114`, and `20171130` are read:
+`kicad5.rs` rewrites their forms into the newer ones before the reader sees them. Each rewrite is
+what KiCad 10.0.9 saved for the hand-written boards `k5-board`, `k5-names`, and `k5-text` (each
+with its `-upgraded` copy); the [support page](../../docs/support/kicad.md#boards-of-kicad-4-and-5)
+lists them.
 
 The original hand-written `older-k6-` through `older-k9-` probes cover graphic `width`
 versus `stroke`, `fp_text` reference/value versus `property`, `tstamp` versus `uuid`,
@@ -34,18 +43,23 @@ were accepted without a limit.
 
 | Board model | From the file |
 |---|---|
-| outline and cutouts | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` on `Edge.Cuts` (also inside footprints), joined end to end; the biggest closed contour is the outline, the rest are cutouts |
-| thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness` |
-| appearance | per-side mask and silk colors from `setup` > `stackup` > `layer`; `copper_finish` uses the existing package finish handling (observations and choices in [kicad-colors.md](../../docs/kicad-colors.md)) |
-| solder mask opening | `setup` > `pad_to_mask_clearance` |
-| layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side |
+| outline and cutouts | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` on `Edge.Cuts` (also inside footprints), joined end to end, the nearest end first, so a piece shorter than the 0.005 mm joining tolerance stays in its contour; the biggest closed contour is the outline, the rest are cutouts. When the drawings differ in line width, each segment keeps its own; the commonest is also kept for a writer that gives the outline one width. A `target` there is left out with a note, as KiCad cuts nothing along it ([probe](tests/boards/k10-targets.README.txt)) |
+| thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness`. Each sheet of a complete stack-up also keeps its thickness, material, `epsilon_r`, `loss_tangent`, and copper finish, and each dielectric whether it is a core or a prepreg |
+| appearance | per-side mask and silk colors from `setup` > `stackup` > `layer`; `copper_finish` uses the existing package finish handling (observations and choices in [kicad-colors.md](../../docs/kicad-colors.md)); the color words themselves are kept too |
+| solder mask opening | `setup` > `pad_to_mask_clearance`; a pad is open only on a side whose mask layer it names, and covered elsewhere |
+| a via's own mask margin | KiCad saves none. A filled `gr_circle` without a stroke on `F.Mask` or `B.Mask`, about the middle of a via that is tented on that side, is that via's opening there, not a drawing |
+| pads of no part | a footprint with a hidden `holds` field of `pads_of_no_part`, both `exclude_from_bom` and `exclude_from_pos_files`, and nothing but pads and hidden fields: no placement, and its pads have no owner |
+| solder paste | the `F.Paste` and `B.Paste` a pad names (also with a hole, pin in paste), with the pad's or the footprint's `solder_paste_margin`, else `setup` > `pad_to_paste_clearance`, and the margin ratio from the same three places; with a ratio, each axis grows by the margin plus that share of the pad's size along it ([probe](tests/boards/k9-paste-ratio.README.txt)). A surface pad that names the paste of a side where it has no copper gets an area there with the same margins; a pad with its own outline (trapezoid, chamfered, custom) and a margin, or with a KiCad 10 pad stack, is noted ([probe](tests/boards/k10-far-paste.README.txt)) |
+| paste drawings, and pads without copper | `gr_*` and `fp_*` shapes on `F.Paste` and `B.Paste`; a `pad` with no copper layer and no hole, as openings in the paste and mask layers it names, of its own size, without any margin or ratio ([probe](tests/boards/k10-bare-openings.README.txt)). A read for a package or a picture reads no paste unless a layer mapping names the layer |
+| layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side; the user name of a copper layer, which KiCad's Gerber file names use |
 | placements | `footprint`: reference, library name, comment (the Value field), `at`, side from `layer`, first `model` (file, offset, rotate), not fitted when `attr` holds `dnp` (`k10-dnp`) |
 | variants | KiCad 10's `(variants (variant (name ...)))` and each footprint's `(variant ...)` entry: `(dnp yes)` leaves the part out of that variant (`not_fitted`), `(dnp no)` on a part the board marks `dnp` fits it (`fitted`), a `Value` field changes its comment; a part is never in both lists (two entries that disagree keep the first, with a warning); other settings and fields of an entry get a note |
-| copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes |
-| silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts |
+| copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes; shapes drawn on copper (`gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly`, `gr_curve`), with the net their `net` token names (`k10-copper-nets`) |
+| silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts. Texts on copper, mask, and paste layers are kept too (a read for a package or a picture takes paste only when mapped) |
+| targets | `target` `plus` and `x` on silkscreen, paste, mask, and copper layers, as the circle and two lines KiCad plots ([probe](tests/boards/k10-targets.README.txt)). A read for a package leaves them out, as KiCad's STEP export does |
 
-Everything else is a note: keep-out zones, zones without a saved fill, unsupported dimension styles, text boxes,
-drawings on layers other than silkscreen, copper and `Edge.Cuts`, extra model references, model
+Rule areas are read as keepouts, except in a package read, which notes them. Everything else is a note: zones without a saved fill (a copper zone is still kept, with its settings), unsupported dimension styles, text boxes,
+drawings on layers other than silkscreen, mask, paste, copper, and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
 
@@ -84,6 +98,15 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   4096 loops or has more than 400000 corners, or one whose holes cost too much to assign, is kept
   as the single contour KiCad wrote, with a warning; a hole inside none of the pieces is left out
   with a warning.
+- Via tenting: the via's own `tenting`, else the board's `setup` > `tenting`. A board from KiCad 6
+  to 8 has neither, and its plot setting `viasonmask` says whether the vias of both sides are open
+  ([KiCad 6 probe](tests/boards/older-k6-via.README.txt),
+  [KiCad 8 probe](tests/boards/older-k8-via.README.txt)). A KiCad 4 or 5 board without that setting has
+  covered vias, as KiCad 10.0.9 saves it (`k5-names`).
+- Vias: a `blind`, `buried`, or `micro` via joins only the layers it names; any other via runs through
+  the whole board. KiCad 10.0.9 saves the word `buried`; see
+  [the board with one via of each kind](tests/boards/k10-buried-via.README.txt). When the named layers
+  are not two different copper layers, the via is read as a through via, with a warning.
 - Custom pads: the anchor (rectangle of the pad's size, or circle of its width) plus filled
   `gr_poly`, `gr_rect`, and `gr_circle` primitives, and `gr_line`, `gr_arc`, and unfilled polygons,
   rectangles, and circles drawn with their width as round-ended strokes (an unfilled circle is a ring
@@ -119,13 +142,18 @@ against every head in our test boards at board, footprint, pad, zone, graphic, a
 - `embedded_fonts` (inside a footprint): whether the editor embeds fonts; the fonts themselves are read from `embedded_files`.
 - `render_cache`: the editor's cached outlines of a text; we draw the text from its font.
 - `net_name` (in a zone): repeats the zone's `net`, which is read.
+- `filled_areas_thickness` (in a zone): `no` says the saved fill is the copper's outline. A zone of KiCad 4
+  or 5 without it has its fill widened by half the minimum width.
 - `island` (in a zone fill): marks a fill piece with no connection; the piece itself is read.
 - `pcbplotparams`, `zone_defaults`: the plot dialog's settings and the defaults for zones drawn later.
 
-These get an Info note, counted, instead: `locked`, net-tie groups, `clearance`, `zone_connect`,
-`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`, solder paste margins,
-`pinfunction`, `pintype`, `die_length`, the settings of a zone (`connect_pads`, `min_thickness`,
-`priority`, `hatch`, `fill`, `filled_areas_thickness`, `placement`, `polygon`), the board's
+We read the settings of a zone (`zones.rs`, `k10-zone-settings`). We also read the `clearance`
+of a pad or footprint and its `zone_connect`, and a pad's `thermal_gap`,
+`thermal_bridge_width`, and `thermal_bridge_angle`.
+
+These get an Info note, counted, instead: `locked` (but on a copper zone it is read), net-tie
+groups, `thermal_width`, the zone settings of one layer of a pad stack, `teardrops`,
+`pinfunction`, `pintype`, `die_length`, the board's
 via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,
 a footprint's `exclude_from_bom`, `exclude_from_pos_files`, and `board_only` marks, and a graphic
 stroke that is not solid (a Warning, drawn solid).

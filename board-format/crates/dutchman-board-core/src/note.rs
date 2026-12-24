@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::budget::{Budget, BudgetExceeded};
 use crate::registry::{Registry, NOTE_CODES};
 
 /// How much a note says was lost. Ordered: a loss must never be reported below its default.
@@ -145,6 +146,60 @@ impl Note {
     }
 }
 
+/// All that a note says apart from its objects.
+#[derive(PartialEq, Eq, Hash)]
+struct Says {
+    code: String,
+    severity: Severity,
+    stage: Stage,
+    disposition: Disposition,
+    message: String,
+    formats: [Option<String>; 4],
+    method: Option<String>,
+    requested_tolerance: Option<u64>,
+    error_bound: Option<u64>,
+}
+
+/// Makes one counted note of the notes that say the same about different objects. It holds every
+/// path of each, and stands where the first one stood. A note that counts more objects than it has
+/// paths, or that names objects in another way, stays as it is.
+pub fn gather(notes: Vec<Note>) -> Vec<Note> {
+    let mut out: Vec<Note> = Vec::with_capacity(notes.len());
+    let mut places: HashMap<Says, usize> = HashMap::new();
+    for mut note in notes {
+        let listed = !note.field_paths.is_empty() && note.count == note.field_paths.len() as u64;
+        if !listed || !note.objects.is_empty() || note.omitted_examples != 0 {
+            out.push(note);
+            continue;
+        }
+        let says = Says {
+            code: note.code.clone(),
+            severity: note.severity,
+            stage: note.stage,
+            disposition: note.disposition,
+            message: note.message.clone(),
+            formats: [
+                note.source_format.clone(),
+                note.source_release.clone(),
+                note.target_format.clone(),
+                note.target_release.clone(),
+            ],
+            method: note.method.clone(),
+            requested_tolerance: note.requested_tolerance.map(f64::to_bits),
+            error_bound: note.error_bound.map(f64::to_bits),
+        };
+        let place = *places.entry(says).or_insert(out.len());
+        match out.get_mut(place) {
+            Some(first) => {
+                first.count = first.count.saturating_add(note.count);
+                first.field_paths.append(&mut note.field_paths);
+            }
+            None => out.push(note),
+        }
+    }
+    out
+}
+
 /// Merges notes with the same code, severity, stage, and disposition. Counts stay exact; the
 /// list of example objects is bounded, and the notes say how many examples were left out.
 #[derive(Debug)]
@@ -193,6 +248,34 @@ impl NoteAggregator {
 
     pub fn finish(self) -> Vec<Note> {
         self.merged.into_values().collect()
+    }
+}
+
+/// Limits the notes of one operation. A report is output too, so its size counts against
+/// `max_output_bytes` on its own: one shared footprint placed many times must not grow a list
+/// of losses without end.
+#[derive(Debug, Default)]
+pub struct NoteMeter {
+    seen: usize,
+    bytes: u64,
+}
+
+impl NoteMeter {
+    /// The JSON of a note without its texts takes more than this.
+    const LEAST_BYTES: u64 = 100;
+
+    /// Counts the notes added since the last call. The size is a lower bound of their JSON.
+    pub fn check(&mut self, budget: &Budget, notes: &[Note]) -> Result<(), BudgetExceeded> {
+        for note in notes.iter().skip(self.seen) {
+            let texts = note.objects.iter().chain(&note.field_paths);
+            let bytes = texts.chain([&note.code, &note.message]).map(String::len);
+            self.bytes = bytes.fold(
+                self.bytes.saturating_add(NoteMeter::LEAST_BYTES),
+                |sum, n| sum.saturating_add(n as u64),
+            );
+        }
+        self.seen = notes.len();
+        budget.check("max_output_bytes", budget.max_output_bytes, self.bytes)
     }
 }
 

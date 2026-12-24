@@ -80,7 +80,7 @@ pub const FINDING_CODES: &[FindingInfo] = &[
     ),
     f(
         "region.hole_outside",
-        "A hole is not inside its outer contour",
+        "No part of a hole is inside or on its outer contour",
     ),
     f(
         "region.self_intersecting",

@@ -35,7 +35,7 @@ copper through all copper layers. We retain component names, packages,
 values, positions, rotations, and mirrored side. We account for saved 3D links
 as described below, with empty model lists.
 
-We draw placed-package copper wires, rectangles, and filled polygons as owned
+We draw placed-package copper wires, rectangles, circles, and filled polygons as owned
 geometry, including mirrored layer swaps. Missing packages retain placements;
 repeated designators retain all elements with a counted warning.
 
@@ -89,6 +89,10 @@ and larger vias are open on the faces their spans reach. Missing via-stop
 limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
 
+What reaches Circuit JSON, element by element, is in
+[the Circuit JSON table](../neutral-format/eagle-to-tscircuit.md). A part keeps its name, value,
+and package; the values of its other attributes are counted in a Dropped note.
+
 ## Signal polygon pours
 
 We compute copper from signal polygon outlines, retaining the enclosing signal's
@@ -113,7 +117,7 @@ cutout pours, or a separate computed fill. We use only the sources allowed by
 | `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance. |
 | `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
 | `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
-| `pour="cutout"` and other styles | We omit the polygon with a Dropped note. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
+| `pour="cutout"` and other styles | We omit the polygon with a Dropped note, also a `pour="cutout"` polygon on copper outside a signal or in a package, which is no copper. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
 | `thermals` | Connections are solid. For enabled or absent thermals, a Warning reports missing reliefs when same-net pads or vias touch the final fill. The six CC0 pours have no such contacts, so their enabled switch does not verify relief geometry. `no` keeps solid connections. |
 | `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
 | `orphans` | Explicit `no` removes islands without same-net copper contact, with a counted Dropped note. Otherwise islands remain. This policy is tested synthetically. |
@@ -198,7 +202,7 @@ name or a saved value alone does not establish its effect on geometry.
 | Saved parameters | Values in the CC0 XML | Current behavior and evidence limit |
 |---|---|---|
 | `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Unused, named in the rule omission Note. Automatic pad restring is unsourced: every saved through-hole pad has an explicit, positive diameter. f12 changes limits but supplies no automatic pad for comparison. |
-| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Inner pad restring is unsourced; the model represents a through pad with one shape across copper layers. |
+| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Evaluated for boards with inner layers: each through pad gets a round ring of this size on every inner layer, measured on published Gerbers (see "Pad rings" in `docs/eagle/format-notes.md`). That square, octagon, and long pads are round there too is an assumption. |
 | `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Bottom pad restring and mirrored rule selection are unsourced. |
 | `rvViaOuter`, `rlMinViaOuter`, `rlMaxViaOuter` | Ratio 0.25; limits 8mil/20mil, except f12: 0.15mm/0.15mm | Already used for automatic rings. f13 CAM measures the automatic 0.3 mm drill at 0.7064 mm diameter; explicit outer diameters are retained for Fusion. See [via-ring observations](../eagle/format-notes.md#via-rings). |
 | `rvViaInner`, `rlMinViaInner`, `rlMaxViaInner` | 0.25, 8mil, 20mil | Already evaluated. f13 CAM measures 0.7064 mm inside for each 0.3 mm drill, regardless of explicit diameter. A counted warning reports differing inner rings because the model holds one via diameter. |
@@ -286,7 +290,7 @@ are read structurally; that does not imply support for their children.
 | `variantdefs` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
 | `vertex` (Fusion, Public) | `curve`, `x`, `y` | — | Read: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
 | `via` (Fusion, Public) | `alwaysstop`, `diameter`, `drill`, `extent`, `x`, `y` | — | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
-| `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; a saved `cap` or `style` of a drawn line is counted in a note. |
 
 We retain dimension reference points and type in Dropped notes, with repeated
 identical annotations counted. We omit their lines, arrows, labels, units, and

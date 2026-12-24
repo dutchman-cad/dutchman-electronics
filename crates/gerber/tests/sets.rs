@@ -5,8 +5,11 @@
 use std::path::Path;
 
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 
-use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity, Side};
+use board_model::{
+    Contour, CopperItem, Hole, LayerKind, Point, ReadOutcome, Segment, Severity, Side,
+};
 use gerber::{read_set, SetFile};
 
 fn folder(name: &str) -> Vec<SetFile> {
@@ -104,7 +107,8 @@ fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> 
     found
 }
 
-/// The holes of the set's drill pads: (center, hole, plated).
+/// The holes of the set's pads, with or without lands, but the round plated ones ([`vias`]
+/// counts those): (center, hole, plated).
 fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
     out.board
         .copper
@@ -114,9 +118,8 @@ fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
                 at,
                 hole: Some(hole),
                 plated,
-                shapes,
                 ..
-            } if shapes.is_empty() && !(*plated && hole.is_round()) => Some((*at, *hole, *plated)),
+            } if !(*plated && hole.is_round()) => Some((*at, *hole, *plated)),
             _ => None,
         })
         .collect()
@@ -522,9 +525,9 @@ fn kicad_component_layers_place_every_part() {
         Severity::Info,
         ".CMnt on 7 part(s) was omitted"
     ));
-    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: R1's and R3's on L1
-    // (index 0) and R2's on L4 (index 3). U1 has 8 SMD pads and a through-hole pad 9, so all
-    // its pads stay plain copper, as do the through-hole pads of J1 and U4.
+    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: U1's 8, R1's and R3's on
+    // L1 (index 0) and R2's on L4 (index 3). So are the through-hole pads of J1, U1 (pad 9),
+    // and U4, on the layer of all copper (index 4).
     let pads = owned_pads(&out);
     let count = |who: &str, layer: usize| {
         pads.iter()
@@ -538,14 +541,11 @@ fn kicad_component_layers_place_every_part() {
             count("R3", 0),
             count("R2", 3)
         ),
-        (0, 2, 2, 2)
+        (8, 2, 2, 2)
     );
-    assert_eq!(pads.len(), 6);
-    assert!(has_note(
-        &out,
-        Severity::Info,
-        "all their pads stay plain copper, so they get no standard body: J1, U1, and U4"
-    ));
+    assert_eq!((count("J1", 4), count("U1", 4), count("U4", 4)), (1, 1, 1));
+    assert_eq!(pads.len(), 17);
+    assert!(!has_note(&out, Severity::Info, "get no standard body"));
     assert!(pads
         .iter()
         .any(|(o, _, at)| o == "R2" && (at.x - 135.0).abs() < 1e-9 && (at.y + 158.8).abs() < 1e-9));
@@ -565,30 +565,277 @@ fn kicad_bottom_rotation_is_turned_half_a_turn() {
 }
 
 #[test]
-fn a_set_without_component_layers_places_nothing() {
+fn a_set_without_component_layers_makes_its_parts_from_the_pad_attributes() {
     let files: Vec<SetFile> = folder("kicad-all-features")
         .into_iter()
         .filter(|f| !f.name.ends_with("-pos.gbr"))
         .collect();
     let out = read_files("kicad-all-features", "k10-all-features-job.gbrjob", files);
-    assert!(out.board.components.is_empty());
-    assert!(owned_pads(&out).is_empty());
-    assert!(!out.notes.iter().any(|n| n.message.contains("component")
-        || n.message.contains("-pos.gbr")
-        || n.message.contains(".C")));
-    // The same copper drawn, with the parts' pads as plain copper again.
     let with = read("kicad-all-features", "k10-all-features-job.gbrjob");
-    let regions = |o: &ReadOutcome| {
-        o.board
-            .copper
-            .iter()
-            .filter(|c| matches!(c, CopperItem::Region { .. }))
-            .count()
-    };
-    assert!(regions(&out) >= regions(&with));
+    for name in ["R1", "R2", "R3"] {
+        let made = out.board.components.iter().find(|c| c.designator == name);
+        let given = with.board.components.iter().find(|c| c.designator == name);
+        let (made, given) = (made.expect(name), given.expect(name));
+        assert_eq!(made.side, given.side, "{name}");
+        // Two pads about the part's origin: their middle is its place.
+        assert!((made.at.x - given.at.x).abs() < 1e-3, "{name}");
+        assert!((made.at.y - given.at.y).abs() < 1e-3, "{name}");
+        assert!(made.footprint.is_empty() && made.rotation_deg == 0.0);
+    }
+    assert!(!owned_pads(&out).is_empty());
+    assert!(has_note(&out, Severity::Info, "no component layer:"));
     assert_eq!(out.board.outline, with.board.outline);
     assert_eq!(out.board.mask_openings, with.board.mask_openings);
     assert_eq!(out.board.graphics, with.board.graphics);
+}
+
+/// Original hand-written CC0 geometry, in mm: two SMD flashes at (2, 2) and (8, 2) joined by a
+/// draw, a third at (2, 8) alone, lettering-like copper at (8, 8) with no mask opening, and a
+/// mask that opens over the three pads. No file states an attribute; the names give the roles.
+fn hand_set(drill: Option<&str>) -> Vec<SetFile> {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,1*%\n%ADD11C,0.2*%\n";
+    let pads = "D10*\nX2000000Y2000000D03*\nX8000000Y2000000D03*\nX2000000Y8000000D03*\n";
+    let file = |name: &str, body: String| SetFile {
+        name: name.into(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let mut files = vec![
+        file(
+            "b.gtl",
+            format!(
+                "{pads}D11*\nX2000000Y2000000D02*\nG01*\nX8000000Y2000000D01*\n\
+                 X8000000Y8000000D02*\nX9000000Y8000000D01*\n"
+            ),
+        ),
+        file("b.gts", pads.to_string()),
+    ];
+    if let Some(body) = drill {
+        files.push(SetFile {
+            name: "b-PTH.drl".into(),
+            bytes: format!("M48\nMETRIC\nT1C0.4\n%\nT1\n{body}M30\n").into_bytes(),
+        });
+    }
+    files
+}
+
+/// The net of each pad of no part, by its place.
+fn bare_pads(out: &ReadOutcome) -> Vec<((f64, f64), Option<String>)> {
+    let mut found: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                at,
+                net,
+                shapes,
+                owner: None,
+                hole: None,
+                ..
+            } if !shapes.is_empty() => Some(((at.x, at.y), net.clone())),
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)));
+    found
+}
+
+#[test]
+fn flashes_under_mask_openings_are_pads_and_touching_copper_is_one_net() {
+    let out = read_files("hand", "b.gtl", hand_set(None));
+    let pads = bare_pads(&out);
+    let places: Vec<_> = pads.iter().map(|p| p.0).collect();
+    assert_eq!(places, [(2.0, 2.0), (2.0, 8.0), (8.0, 2.0)]);
+    assert_eq!(pads[0].1, pads[2].1);
+    assert_ne!(pads[0].1, pads[1].1);
+    assert!(pads.iter().all(|p| p.1.is_some()));
+    // The copper no pad touches has no net.
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "3 flash(es) under a solder mask"
+    ));
+    assert!(has_note(&out, Severity::Info, "2 net(s), named Net-1"));
+    let (result, notes) = board_model::connectivity::check(&out.board);
+    assert!(
+        result.complete && result.shorts.is_empty() && result.isolated.is_empty(),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_drilled_flash_is_no_smd_pad() {
+    let out = read_files("hand", "b.gtl", hand_set(Some("X2.0Y8.0\n")));
+    let places: Vec<_> = bare_pads(&out).iter().map(|p| p.0).collect();
+    assert_eq!(places, [(2.0, 2.0), (8.0, 2.0)]);
+    // It is the land of a through-hole pad.
+    assert!(out.board.copper.iter().any(|c| matches!(
+        c,
+        CopperItem::PolygonPad { at, hole: Some(_), shapes, .. }
+            if (at.x, at.y) == (2.0, 8.0) && shapes.len() == 1
+    )));
+    assert!(has_note(&out, Severity::Info, "2 net(s), named Net-1"));
+}
+
+/// The area a closed contour of lines and arcs encloses.
+fn area(contour: &Contour) -> f64 {
+    let mut twice = 0.0;
+    for segment in &contour.segments {
+        match *segment {
+            Segment::Line { from, to } => twice += from.x * to.y - to.x * from.y,
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                clockwise,
+                ..
+            } => {
+                let sweep = segment.sweep_deg().unwrap_or(360.0).abs().to_radians();
+                let sweep = if clockwise { -sweep } else { sweep };
+                let a = start_deg.to_radians();
+                let b = a + sweep;
+                twice += center.x * radius * (b.sin() - a.sin())
+                    - center.y * radius * (b.cos() - a.cos())
+                    + radius * radius * sweep;
+            }
+        }
+    }
+    (twice / 2.0).abs()
+}
+
+/// Original hand-written CC0 geometry, in mm: five plated holes of 0.4 along y = 2. At x = 2
+/// J1's pad, square on top and round below; at 6 a `ViaPad`; at 10 a plain round land the mask
+/// opens; at 14 one it does not; at 18 a drawn square. No two lands overlap.
+fn lands_set() -> Vec<SetFile> {
+    let file = |name: &str, body: String| SetFile {
+        name: name.into(),
+        bytes: body.into_bytes(),
+    };
+    let copper = |first: &str| {
+        format!(
+            "%FSLAX46Y46*%\n%MOMM*%\n%TA.AperFunction,ComponentPad*%\n%ADD10{first}*%\n%TD*%\n\
+             %TA.AperFunction,ViaPad*%\n%ADD11C,1*%\n%TD*%\n%ADD12C,1.6*%\nG01*\nD10*\n\
+             %TO.P,J1,1*%\n%TO.N,A*%\nX2000000Y2000000D03*\n%TD*%\nD11*\nX6000000Y2000000D03*\n\
+             D12*\nX10000000Y2000000D03*\nX14000000Y2000000D03*\nG36*\nX17000000Y1000000D02*\n\
+             X19000000Y1000000D01*\nX19000000Y3000000D01*\nX17000000Y3000000D01*\n\
+             X17000000Y1000000D01*\nG37*\nM02*\n"
+        )
+    };
+    let mask = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,2.2*%\nD10*\nX2000000Y2000000D03*\n\
+                X10000000Y2000000D03*\nM02*\n";
+    vec![
+        file("b.gtl", copper("R,2X2")),
+        file("b.gbl", copper("C,1.8")),
+        file("b.gts", mask.into()),
+        file("b.gbs", mask.into()),
+        file(
+            "b-PTH.drl",
+            "M48\nMETRIC\nT1C0.4\n%\nT1\nX2.0Y2.0\nX6.0Y2.0\nX10.0Y2.0\nX14.0Y2.0\n\
+             X18.0Y2.0\nM30\n"
+                .into(),
+        ),
+    ]
+}
+
+#[test]
+fn flashed_lands_make_through_hole_pads_and_via_rings_and_draw_nothing_twice() {
+    let out = read_files("hand", "b.gtl", lands_set());
+    let pads: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                bottom,
+                owner,
+                number,
+                net,
+                hole: Some(_),
+                ..
+            } => Some((at.x, shapes, bottom, owner, number, net)),
+            _ => None,
+        })
+        .collect();
+    let places: Vec<_> = pads.iter().map(|p| (p.0, p.1.len())).collect();
+    assert_eq!(places, [(2.0, 1), (10.0, 1), (18.0, 0)]);
+    let (_, shapes, bottom, owner, number, net) = pads[0];
+    assert_eq!(
+        (owner.as_deref(), number.as_deref(), net.as_deref()),
+        (Some("J1"), Some("1"), Some("A"))
+    );
+    assert!((area(&shapes[0]) - 4.0).abs() < 1e-6);
+    let back = bottom.as_ref().map(|s| area(&s[0])).unwrap_or_default();
+    assert!((back - PI * 0.81).abs() < 1e-6, "{back}");
+    assert!(pads[1].2.is_none());
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                ..
+            } => Some((at.x, *diameter, *drill)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vias, [(6.0, 1.0, 0.4), (14.0, 1.6, 0.4)]);
+    assert!(out.board.components.iter().any(|c| c.designator == "J1"));
+
+    // Each layer's copper is the area its file draws: the regions, the pads' faces, and the
+    // vias' rings, none of them overlapping.
+    let vias_area: f64 = vias.iter().map(|v| PI * v.1 * v.1 / 4.0).sum();
+    for (layer, face) in [(0, false), (1, true)] {
+        let mut total = vias_area;
+        for item in &out.board.copper {
+            match item {
+                CopperItem::Region {
+                    layer: l,
+                    contour,
+                    holes,
+                    ..
+                } if *l == layer => {
+                    total += area(contour) - holes.iter().map(area).sum::<f64>();
+                }
+                CopperItem::PolygonPad { shapes, bottom, .. } => {
+                    let shapes = match bottom {
+                        Some(b) if face => b,
+                        _ => shapes,
+                    };
+                    total += shapes.iter().map(area).sum::<f64>();
+                }
+                _ => {}
+            }
+        }
+        let first = if face { PI * 0.81 } else { 4.0 };
+        // The land at x = 2, the ViaPad, two 1.6 lands, and the drawn square.
+        let drawn = first + PI * 0.25 + 2.0 * PI * 0.64 + 4.0;
+        assert!((total - drawn).abs() < 1e-3, "{layer}: {total} {drawn}");
+    }
+}
+
+#[test]
+fn a_set_whose_layers_cannot_be_told_says_what_to_rename() {
+    let mut files = hand_set(None);
+    for (f, name) in files.iter_mut().zip(["one.gbr", "two.gbr"]) {
+        f.name = name.into();
+    }
+    let error = read_set("one.gbr", &files)
+        .expect_err("no roles")
+        .to_string();
+    assert!(
+        error.contains("one.gbr") && error.contains("two.gbr") && error.contains(".gtl"),
+        "{error}"
+    );
 }
 
 /// The kicad-all-features set with each file changed by `edit` (given its name).
@@ -768,7 +1015,7 @@ fn an_outer_and_an_embedded_component_layer_on_one_side() {
         "k10-all-features-in2-pos.gbr: its parts sit on the top of copper layer L3, inside the \
          board (embedded components)"
     ));
-    assert_eq!(owned_pads(&out).len(), 6);
+    assert_eq!(owned_pads(&out).len(), 17);
 }
 
 #[test]
@@ -790,7 +1037,7 @@ fn a_clear_object_over_one_pad_leaves_the_part_without_pads() {
     assert!(has_note(
         &out,
         Severity::Info,
-        "so they get no standard body: J1, R1, U1, and U4"
+        "so they get no standard body: R1"
     ));
 }
 
@@ -939,6 +1186,15 @@ fn plain_names_and_attribute_precedence() {
     let plain = read_set(entry, &files).expect("plain set");
     let mut x2_files = folder("kicad-all-features");
     x2_files.retain(|f| !f.name.ends_with("-pos.gbr"));
+    // Without its `.P` attributes, the X2 set finds its pads as the plain set does.
+    for f in &mut x2_files {
+        f.bytes = String::from_utf8_lossy(&f.bytes)
+            .lines()
+            .filter(|l| !l.starts_with("%TO.P,"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_bytes();
+    }
     let x2 = read_set(entry, &x2_files).expect("X2 set");
     assert_eq!(plain.board.outline, x2.board.outline);
     let regions = |out: &ReadOutcome| {
@@ -949,7 +1205,7 @@ fn plain_names_and_attribute_precedence() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    // Plain files have no `.N` attribute, so only the X2 set can name a region's net.
+    // Plain files have no `.N` attribute, so their nets are numbered; the X2 set names them.
     let without_nets = |items: Vec<CopperItem>| {
         items
             .into_iter()
@@ -969,13 +1225,14 @@ fn plain_names_and_attribute_precedence() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(regions(&plain)
-        .iter()
-        .all(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(regions(&plain).iter().all(|c| match c {
+        CopperItem::Region { net, .. } => net.as_deref().is_none_or(|n| n.starts_with("Net-")),
+        _ => false,
+    }));
     assert!(regions(&x2)
         .iter()
         .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "GND")));
-    assert_eq!(regions(&plain), without_nets(regions(&x2)));
+    assert_eq!(without_nets(regions(&plain)), without_nets(regions(&x2)));
     assert_eq!(plain.board.graphics, x2.board.graphics);
     assert_eq!(plain.board.mask_openings, x2.board.mask_openings);
     let listings = gerber::set_layers(&files).expect("list");
@@ -1193,13 +1450,10 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
                 at,
                 hole: Some(hole),
                 plated,
-                shapes,
                 ..
             } = c
             {
-                if shapes.is_empty() {
-                    holes.push((*at, *hole, *plated));
-                }
+                holes.push((*at, *hole, *plated));
             }
         }
         holes.sort_by_key(|h| format!("{h:?}"));
@@ -1325,13 +1579,10 @@ fn drill_plating_from_kicad_pth_and_npth_names() {
                 at,
                 hole: Some(hole),
                 plated,
-                shapes,
                 ..
             } = c
             {
-                if shapes.is_empty() {
-                    holes.push((*at, *hole, *plated));
-                }
+                holes.push((*at, *hole, *plated));
             }
         }
         holes.sort_by_key(|h| format!("{h:?}"));
@@ -1484,6 +1735,26 @@ fn with_job_flags(name: &str, text: String) -> String {
         "\"Name\": \"Top Silk Screen\"",
         "\"Name\": \"Top Silk Screen\", \"DielectricConstant\": 4.5, \"LossTangent\": null",
     )
+}
+
+// Original hand-written CC0 job; `ViaProtection` is a list of types (Job Format, GeneralSpecs).
+#[test]
+fn via_protection_of_the_job_file_is_named() {
+    let read = |types: &str| {
+        let mut files = hand_set(None);
+        files.push(SetFile {
+            name: "b.gbrjob".into(),
+            bytes: format!(r#"{{"Header":{{}},"GeneralSpecs":{{"ViaProtection":[{types}]}}}}"#)
+                .into_bytes(),
+        });
+        read_files("via protection", "b.gbrjob", files)
+    };
+    assert!(has_note(
+        &read(r#""Ib","VII""#),
+        Severity::Info,
+        "protection of IPC-4761 type Ib, VII, without saying which vias"
+    ));
+    assert!(!has_note(&read(r#""None""#), Severity::Info, "IPC-4761"));
 }
 
 #[test]
@@ -1667,4 +1938,303 @@ fn file_units_arrive_as_millimeters_and_ccw_degrees() {
         assert!((actual - expected).abs() <= 0.001, "{actual} != {expected}");
     }
     assert_eq!(part.side, Side::Bottom);
+}
+
+// Original hand-written CC0 text: a drill file that declares its unit, tool, and one hole but no
+// M48 header.
+#[test]
+fn a_drill_file_without_its_header_is_named_and_not_called_missing() {
+    let bare = "%\nT1C1.0\nMETRIC\nT1\nX2.0Y2.0\nM30\n";
+    let mut files = hand_set(None);
+    files.push(SetFile {
+        name: "b.drl".into(),
+        bytes: bare.into(),
+    });
+    assert!(gerber::is_set_file(bare.as_bytes()));
+    assert!(!gerber::is_set_file(
+        b"T1 is the first tool.\nX1.0Y1.0 is a hit.\n"
+    ));
+    let says = "b.drl was omitted: the file does not start with M48, so its holes were not read";
+    let out = read_files("no header", "b.gtl", files.clone());
+    assert!(has_note(&out, Severity::Warning, says), "{:?}", out.notes);
+    assert!(gerber::set_layers(&files).is_ok());
+    files.push(SetFile {
+        name: "b.gbrjob".into(),
+        bytes:
+            br#"{"Header":{},"FilesAttributes":[{"Path":"b.drl","FileFunction":"Plated,1,1,PTH"}]}"#
+                .to_vec(),
+    });
+    let out = read_files("no header, job", "b.gbrjob", files);
+    assert!(has_note(&out, Severity::Warning, says));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("not in the folder")));
+}
+
+/// The areas of the mask openings, and the notes about a missing polarity.
+fn mask_openings(out: &ReadOutcome) -> (Vec<f64>, usize) {
+    let areas = out
+        .board
+        .mask_openings
+        .iter()
+        .map(|o| area(&o.contour) - o.holes.iter().map(area).sum::<f64>())
+        .collect();
+    let notes = out
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("states no polarity"))
+        .count();
+    (areas, notes)
+}
+
+// Original hand-written CC0 artwork: one 1.2 mm disc on a 10 by 10 mm board, mapped to the mask.
+#[test]
+fn a_file_mapped_to_the_mask_draws_its_openings() {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n";
+    let file = |name: &str, body: &str| SetFile {
+        name: name.into(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let disc = "%ADD10C,1.2*%\nD10*\nX5000000Y5000000D03*\n";
+    let edge = "%ADD10C,0.1*%\nD10*\nX0Y0D02*\nG01*\nX10000000Y0D01*\nX10000000Y10000000D01*\n\
+                X0Y10000000D01*\nX0Y0D01*\n";
+    let files = |art: &str| {
+        [
+            file("a.gtl", "%ADD10C,1*%\nD10*\nX5000000Y5000000D03*\n"),
+            file("a.gm1", edge),
+            file("cover.art", art),
+        ]
+    };
+    let mut map = board_model::LayerMap::default();
+    map.push("cover.art=mask-top").unwrap();
+    let read = |files: &[SetFile]| gerber::read_set_mapped("a.gtl", files, &map).unwrap();
+    let disc_area = PI * 0.36;
+    let (areas, notes) = mask_openings(&read(&files(disc)));
+    assert_eq!((areas.len(), notes), (1, 1));
+    assert!((areas[0] - disc_area).abs() < 1e-3, "{areas:?}");
+    // A file that states its polarity keeps it, and so does one whose job file entry states it.
+    let positive = files(&format!("%TF.FilePolarity,Positive*%\n{disc}"));
+    let (areas, notes) = mask_openings(&read(&positive));
+    assert_eq!((areas.len(), notes), (1, 0));
+    assert!((areas[0] - (100.0 - disc_area)).abs() < 1e-2, "{areas:?}");
+    let mut with_job = files(disc).to_vec();
+    with_job.push(SetFile {
+        name: "a.gbrjob".into(),
+        bytes:
+            br#"{"Header":{},"FilesAttributes":[{"Path":"cover.art","FilePolarity":"Positive"}]}"#
+                .to_vec(),
+    });
+    let (areas, notes) = mask_openings(&read(&with_job));
+    assert_eq!((areas.len(), notes), (1, 0));
+    assert!((areas[0] - (100.0 - disc_area)).abs() < 1e-2, "{areas:?}");
+    // With two job files none is used, so none says the polarity.
+    with_job.push(SetFile {
+        name: "b.gbrjob".into(),
+        bytes: br#"{"Header":{},"FilesAttributes":[]}"#.to_vec(),
+    });
+    let (areas, notes) = mask_openings(&read(&with_job));
+    assert_eq!((areas.len(), notes), (1, 1));
+    assert!((areas[0] - disc_area).abs() < 1e-3, "{areas:?}");
+}
+
+// Original hand-written CC0 job: two copper layers, and a third copper entry without a thickness.
+#[test]
+fn a_stack_up_with_a_copper_entry_without_thickness_is_not_complete() {
+    let mut files = hand_set(None);
+    files.push(SetFile {
+        name: "b.gbrjob".into(),
+        bytes: br#"{"Header":{},"GeneralSpecs":{"LayerNumber":2,"BoardThickness":1.0},
+            "MaterialStackup":[{"Type":"Copper"},{"Type":"Copper","Thickness":0.035},
+            {"Type":"Dielectric","Thickness":0.93},{"Type":"Copper","Thickness":0.035}]}"#
+            .to_vec(),
+    });
+    let out = read_files("stack", "b.gbrjob", files);
+    assert_eq!(out.board.thickness, Some(1.0));
+    assert!(out.board.stack.is_none());
+    assert!(has_note(&out, Severity::Info, "with no complete stack-up"));
+}
+
+// Original hand-written CC0 text: two boards in one folder, each with its own drill file. XNC
+// drill files that state no .ProjectId are told apart by their names.
+#[test]
+fn another_boards_drill_file_is_not_drilled_into_this_one() {
+    let layer = |board: &str, name: &str| {
+        let function = if name.ends_with("gm1") {
+            "Profile,NP"
+        } else {
+            "Copper,L1,Top"
+        };
+        SetFile {
+            name: name.into(),
+            bytes: format!(
+                "%TF.ProjectId,{board},1,x*%\n%TF.FileFunction,{function}*%\n%FSLAX46Y46*%\n\
+                 %MOMM*%\n%ADD10C,1*%\nD10*\nX5000000Y5000000D03*\nM02*\n"
+            )
+            .into_bytes(),
+        }
+    };
+    let drill = |name: &str, x: u32, more: &str| {
+        SetFile {
+        name: name.into(),
+        bytes: format!(
+            "M48\n; #@! TF.FileFunction,Plated,1,1,PTH\n{more}METRIC\nT1C1.0\n%\nT1\nX{x}.0Y9.0\nM30\n"
+        )
+        .into_bytes(),
+    }
+    };
+    let holes = |entry: &str, files: &[SetFile]| {
+        let out = read_files("two boards", entry, files.to_vec());
+        let mut x: Vec<f64> = out
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::PolygonPad {
+                    at, hole: Some(_), ..
+                } => Some(at.x),
+                _ => None,
+            })
+            .collect();
+        x.sort_by(f64::total_cmp);
+        (x, out)
+    };
+    // One board's name starts with the other's.
+    let files = [
+        layer("a", "board-F_Cu.gtl"),
+        layer("a", "board-Edge_Cuts.gm1"),
+        layer("b", "board-v2-F_Cu.gtl"),
+        layer("b", "board-v2-Edge_Cuts.gm1"),
+        drill("board-PTH.drl", 10, ""),
+        drill("board-v2-PTH.drl", 30, ""),
+    ];
+    for (entry, x, other) in [
+        ("board-F_Cu.gtl", 10.0, "board-v2-PTH.drl"),
+        ("board-v2-F_Cu.gtl", 30.0, "board-PTH.drl"),
+    ] {
+        let (found, out) = holes(entry, &files);
+        assert_eq!(found, [x], "{entry}");
+        assert!(out.notes.iter().any(|n| n.severity == Severity::Warning
+            && n.message
+                .starts_with("omitted as drill files of another board")
+            && n.message.ends_with(&format!(": {other}"))));
+    }
+    // A file that the user gives its holes is this board's, whatever its name.
+    let mut map = board_model::LayerMap::default();
+    map.push("board-v2-PTH.drl=plated-holes").unwrap();
+    let out = gerber::read_set_mapped("board-F_Cu.gtl", &files, &map).unwrap();
+    assert!(!out.notes.iter().any(|n| n
+        .message
+        .starts_with("omitted as drill files of another board")));
+    // A name that tells nothing: the holes stay, and a note says what is not known.
+    let mut files = vec![
+        layer("a", "one-F_Cu.gtl"),
+        layer("b", "power-F_Cu.gtl"),
+        drill("plated.drl", 10, ""),
+    ];
+    let (found, out) = holes("one-F_Cu.gtl", &files);
+    assert_eq!(found, [10.0]);
+    let says = "nothing says which board these drill files are for";
+    assert!(has_note(&out, Severity::Warning, says));
+    // The file's own .ProjectId decides, whatever its name.
+    files[2] = drill("plated.drl", 10, "; #@! TF.ProjectId,b,1,x\n");
+    let (found, out) = holes("one-F_Cu.gtl", &files);
+    assert!(found.is_empty() && !has_note(&out, Severity::Warning, says));
+    assert!(has_note(&out, Severity::Info, "power-F_Cu.gtl, plated.drl"));
+    // A folder with one board's files needs no such name.
+    let alone = [layer("a", "one-F_Cu.gtl"), drill("plated.drl", 10, "")];
+    let (found, out) = holes("one-F_Cu.gtl", &alone);
+    assert_eq!(found, [10.0]);
+    assert!(!has_note(&out, Severity::Warning, says));
+}
+
+/// One layer of copper with `body` as the profile's operations, after a 50 by 50 mm board edge.
+/// Original hand-written CC0 geometry.
+fn with_profile(body: &str) -> ReadOutcome {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG01*\nG75*\n";
+    let edge = "X0Y0D02*\nX50000000Y0D01*\nX50000000Y50000000D01*\nX0Y50000000D01*\nX0Y0D01*\n";
+    let file = |name: &str, body: &str| SetFile {
+        name: name.into(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let files = vec![
+        file("a.gtl", "X5000000Y5000000D03*\n"),
+        file("a.gm1", &format!("{edge}{body}")),
+    ];
+    read_files("profile", "a.gtl", files)
+}
+
+// A D-shaped cutout, 20 mm wide, whose curved side has a radius of 100 mm: the whole circle lies
+// far outside the board, the cutout within it.
+#[test]
+fn a_cutout_with_a_flat_arc_stays_in_the_board() {
+    let out = with_profile(
+        "X35000000Y20000000D02*\nX35000000Y15000000D01*\nX15000000Y15000000D01*\n\
+         X15000000Y20000000D01*\nG02*\nX35000000Y20000000I10000000J-99498744D01*\n",
+    );
+    assert_eq!(out.board.outline.cutouts.len(), 1);
+    assert_eq!(out.board.outline.cutouts[0].segments.len(), 4);
+    assert!(!out.notes.iter().any(|n| n.message.contains("outside")));
+    // One that does lie outside is still omitted with its note.
+    let out = with_profile(
+        "X60000000Y20000000D02*\nX65000000Y20000000D01*\nX65000000Y25000000D01*\n\
+         X60000000Y20000000D01*\n",
+    );
+    assert!(out.board.outline.cutouts.is_empty());
+    assert!(has_note(
+        &out,
+        Severity::Dropped,
+        "1 closed path(s) outside"
+    ));
+}
+
+// Two triangles that fill one 4 mm square from opposite corners have the same box and area. The
+// first one drawn again, the other way round and as a region, is the same path.
+#[test]
+fn two_cutouts_of_one_size_in_one_box_are_both_kept() {
+    let first = "X10000000Y10000000D02*\nX14000000Y10000000D01*\nX10000000Y14000000D01*\n\
+                 X10000000Y10000000D01*\n";
+    let second = "X14000000Y14000000D02*\nX10000000Y14000000D01*\nX14000000Y10000000D01*\n\
+                  X14000000Y14000000D01*\n";
+    let again = "G36*\nX10000000Y14000000D02*\nX14000000Y10000000D01*\nX10000000Y10000000D01*\n\
+                 X10000000Y14000000D01*\nG37*\n";
+    let cutouts = |body: &str| with_profile(body).board.outline.cutouts.len();
+    assert_eq!(cutouts(&format!("{first}{again}")), 1);
+    assert_eq!(cutouts(&format!("{again}{second}")), 2);
+}
+
+// Original hand-written CC0 geometry: the board's edge again, once 0.03 mm inside the first one and
+// once 0.3 mm inside it. The first is the edge drawn twice, the second a real path.
+#[test]
+fn the_edge_drawn_again_is_no_cutout() {
+    let ring = |low: u32, high: u32| {
+        format!(
+            "X{low}Y{low}D02*\nX{high}Y{low}D01*\nX{high}Y{high}D01*\nX{low}Y{high}D01*\n\
+             X{low}Y{low}D01*\n"
+        )
+    };
+    let says = "1 closed path(s) along the whole edge of the board were omitted";
+    let near = with_profile(&ring(30_000, 49_970_000));
+    assert!(near.board.outline.cutouts.is_empty());
+    assert!(has_note(&near, Severity::Warning, says));
+    let far = with_profile(&ring(300_000, 49_700_000));
+    assert_eq!(far.board.outline.cutouts.len(), 1);
+    assert!(!has_note(&far, Severity::Warning, says));
+}
+
+// Original hand-written CC0 geometry: one round cutout as an arc and as a polygon of 24 corners on
+// it, whose sides leave the arc by 0.017 mm.
+#[test]
+fn a_cutout_as_an_arc_and_as_short_lines_is_one() {
+    let mut body = String::from(
+        "G75*\nX22000000Y20000000D02*\nG03*\nX22000000Y20000000I-2000000J0D01*\nG01*\n",
+    );
+    for i in 0..=24 {
+        let turn = f64::from(i % 24) * PI / 12.0;
+        let at = |c: f64| ((20.0 + 2.0 * c) * 1e6).round();
+        let draw = if i == 0 { "D02" } else { "D01" };
+        body += &format!("X{}Y{}{draw}*\n", at(turn.cos()), at(turn.sin()));
+    }
+    let cutouts = with_profile(&body).board.outline.cutouts;
+    assert_eq!(cutouts.len(), 1);
 }

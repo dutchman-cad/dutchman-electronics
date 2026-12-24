@@ -216,7 +216,7 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     } else {
         let (parameters, variants, notes) = match with.project {
             Some(project) if is_kicad_project(project) => {
-                (kicad_project_variables(project)?, Vec::new(), Vec::new())
+                (variables_of(project)?, Vec::new(), Vec::new())
             }
             Some(project) => project_details(project)?,
             None if is_kicad_board(path) => {
@@ -464,7 +464,7 @@ fn is_kicad_board(path: &Path) -> bool {
 }
 
 /// True for a KiCad project file (`.kicad_pro`, in any case), when this build reads KiCad.
-fn is_kicad_project(path: &Path) -> bool {
+pub(crate) fn is_kicad_project(path: &Path) -> bool {
     cfg!(feature = "kicad") && has_extension(path, "kicad_pro")
 }
 
@@ -474,63 +474,76 @@ fn has_extension(path: &Path, extension: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(extension))
 }
 
-/// The text variables of a KiCad project file given with `--project`.
+/// The bytes of the file of the board's own name with `extension` in the board's folder, the one
+/// KiCad opens with the board. `None` when there is none. A file that cannot be used gives the
+/// reason: one that is larger than [`MAX_INPUT_BYTES`], or a symbolic link leading out of the
+/// folder.
 #[cfg(feature = "kicad")]
-fn kicad_project_variables(project: &Path) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn file_beside(board: &Path, extension: &str) -> Result<Option<Vec<u8>>, String> {
+    let beside = board.with_extension(extension);
+    if !beside.is_file() {
+        return Ok(None);
+    }
+    let folder = match board.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let inside = match (folder.canonicalize(), beside.canonicalize()) {
+        (Ok(f), Ok(p)) => p.starts_with(f),
+        _ => false,
+    };
+    if !inside {
+        return Err("it leads out of the board's folder through a symbolic link".into());
+    }
+    let found = std::fs::metadata(&beside).map_err(|_| "it cannot be read".to_string())?;
+    if found.len() > u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX) {
+        return Err(format!("it is larger than {MAX_INPUT_BYTES} bytes"));
+    }
+    std::fs::read(&beside)
+        .map(Some)
+        .map_err(|_| "it cannot be read".to_string())
+}
+
+/// The text variables of a KiCad project file given with `--project`. A file that cannot be used
+/// is an error: who names a file wants it used.
+#[cfg(feature = "kicad")]
+fn variables_of(project: &Path) -> Result<Vec<(String, String)>, String> {
     let bytes = read_input(project)?;
     kicad_pcb::project_variables(&bytes).map_err(|e| format!("{}: {e}", project.display()))
 }
 
 #[cfg(not(feature = "kicad"))]
-fn kicad_project_variables(project: &Path) -> Result<Vec<(String, String)>, String> {
+fn variables_of(project: &Path) -> Result<Vec<(String, String)>, String> {
     Err(format!(
         "{}: this build does not read KiCad projects",
         project.display()
     ))
 }
 
-/// The text variables of the KiCad project beside a board passed without `--project`: the
-/// `.kicad_pro` of the board's own name in the board's folder, the one KiCad opens with the board.
-/// None there gives none, silently; one that cannot be used gives a warning naming it (by its file
-/// name only), as does one that is a symbolic link leading out of the folder.
+/// The text variables of the KiCad project beside a board passed without `--project`; see
+/// [`file_beside`]. None there gives none, silently; one that cannot be used gives a warning
+/// naming it (by its file name only).
 #[cfg(feature = "kicad")]
 fn variables_next_to(board: &Path) -> (Vec<(String, String)>, Vec<Value>) {
     let project = board.with_extension("kicad_pro");
-    let Some(name) = project
+    let name = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-    else {
-        return (Vec::new(), Vec::new());
-    };
-    if !project.is_file() {
-        return (Vec::new(), Vec::new());
-    }
+        .unwrap_or_default();
     let skipped = |why: &str| {
-        let message = format!("the project {name} next to the board was not used: {why}");
+        let message = format!(
+            "the project {name} next to the board was not used: {why}; nothing of it is in the \
+             result, neither text variables nor design rules"
+        );
         (
             Vec::new(),
             vec![json!({ "severity": "Degraded", "message": message })],
         )
     };
-    let folder = match board.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    let inside = match (folder.canonicalize(), project.canonicalize()) {
-        (Ok(f), Ok(p)) => p.starts_with(f),
-        _ => false,
-    };
-    if !inside {
-        return skipped("it leads out of the board's folder through a symbolic link");
-    }
-    let too_big = std::fs::metadata(&project)
-        .map(|m| m.len() > u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX))
-        .unwrap_or(false);
-    if too_big {
-        return skipped(&format!("it is larger than {MAX_INPUT_BYTES} bytes"));
-    }
-    let Ok(bytes) = std::fs::read(&project) else {
-        return skipped("it cannot be read");
+    let bytes = match file_beside(board, "kicad_pro") {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(why) => return skipped(&why),
     };
     match kicad_pcb::project_variables(&bytes) {
         Ok(variables) => (
@@ -849,6 +862,136 @@ fn odb_board(
     }
     let _ = (path, selection);
     Ok(None)
+}
+
+/// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
+/// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
+/// and the board, with the notes on how it was opened.
+pub fn read_design(
+    input: &Input,
+    board: Option<&str>,
+    entry: Option<&str>,
+) -> Result<(String, board_model::ReadOutcome), String> {
+    let selection = Selection {
+        board,
+        entry,
+        ..Selection::default()
+    };
+    let head = input
+        .bytes
+        .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
+    let odb = odb_board(&input.path, &selection)?;
+    let format = match (&odb, crate::odbpp()) {
+        (Some(_), Some(format)) => format,
+        _ => {
+            let extension = crate::extension_of(&input.path).map(|e| {
+                if e == "tsx" {
+                    "circuit.json".into()
+                } else {
+                    e
+                }
+            });
+            crate::detect(head, extension.as_deref())
+                .ok_or_else(|| "not a board file this module reads".to_string())?
+        }
+    };
+    if let (Some(name), false, None) = (entry, crate::is_archive(head), &odb) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
+            input.path.display()
+        ));
+    }
+    let mut outcome = match odb {
+        Some(outcome) => outcome,
+        None => read_design_board(format.as_ref(), input, &selection)?,
+    };
+    if !input.variants.is_empty() {
+        outcome.board.variants.clone_from(&input.variants);
+    }
+    #[cfg(feature = "altium")]
+    if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
+        let notes =
+            altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, &input.parameters);
+        outcome.notes.extend(notes);
+    }
+    let b = &outcome.board;
+    if b.outline.outer.segments.is_empty()
+        && b.copper.is_empty()
+        && b.components.is_empty()
+        && b.graphics.is_empty()
+        && b.texts.is_empty()
+    {
+        // A version that is not read comes back as an empty board with the reason in a note.
+        let why = outcome
+            .notes
+            .iter()
+            .find(|n| n.severity == Severity::Dropped)
+            .map_or("nothing was found on the board", |n| n.message.as_str());
+        return Err(format!("cannot convert {}: {why}", input.path.display()));
+    }
+    if outcome.board.name.trim().is_empty() {
+        let stem = input.path.file_stem().and_then(|s| s.to_str());
+        let stem = stem.unwrap_or("board");
+        outcome.board.name = stem.strip_suffix(".circuit").unwrap_or(stem).to_string();
+    }
+    outcome.notes.extend(input.notes.iter().map(|n| {
+        Note {
+            severity: match n.get("severity").and_then(Value::as_str) {
+                Some("Dropped") => Severity::Dropped,
+                Some("Degraded") => Severity::Warning,
+                _ => Severity::Info,
+            },
+            message: n
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }));
+    Ok((format.name().to_string(), outcome))
+}
+
+/// Reads one board file for [`read_design`].
+fn read_design_board(
+    format: &dyn board_model::InputFormat,
+    input: &Input,
+    selection: &Selection<'_>,
+) -> Result<board_model::ReadOutcome, String> {
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json" {
+        return tscircuit_json::CircuitJson
+            .read_design(&input.bytes, selection.board)
+            .map_err(|e| e.to_string());
+    }
+    // A design file keeps what is drawn on the mechanical layers. A package shows a finished board.
+    #[cfg(feature = "altium")]
+    if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
+        return altium_pcbdoc::Altium
+            .read_with_mechanical(&input.bytes)
+            .map_err(|e| e.to_string());
+    }
+    // `read_board` shows KiCad's texts as its STEP export does, which leaves board properties
+    // unexpanded.
+    #[cfg(feature = "kicad")]
+    if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
+        let variables = kicad_pcb::Variables {
+            file_name: input
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string),
+            project: input.parameters.clone(),
+        };
+        return kicad_pcb::read_with(&input.bytes, &variables).map_err(|e| e.to_string());
+    }
+    read_board(
+        format,
+        &input.path,
+        &input.bytes,
+        &input.parameters,
+        selection.entry,
+    )
 }
 
 /// Builds a package with an explicit assembly choice.
@@ -5018,6 +5161,7 @@ mod tests {
     /// A rectangular SMD pad owned by a part, at a board position.
     fn smd_pad(owner: &str, x: f64, y: f64) -> CopperItem {
         CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             bottom: None,

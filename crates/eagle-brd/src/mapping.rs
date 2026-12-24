@@ -2,17 +2,32 @@
 use super::*;
 pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), ReadError> {
     let board = &mut out.board;
-    board_model::map_pad_roles(
+    let kept = board_model::map_pad_roles_tracked(
         &mut board.copper,
         &mut board.graphics,
         original,
         &board.layers,
         &mut out.notes,
     )?;
+    // Paste is kept by copper index. A mapping may split a pad or move it off its layer, and
+    // then we do not know where its paste belongs. Pads that stay as they are keep it.
+    let mut stated = std::mem::take(&mut board.pad_paste);
+    let mut moved: BTreeMap<usize, PadPaste> = kept
+        .iter()
+        .filter_map(|(from, to)| stated.remove(from).map(|paste| (*to, paste)))
+        .collect();
+    let lost = stated.len();
+    if lost > 0 {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!("{lost} pad(s) that the layer mapping changes: their solder paste was omitted"),
+        );
+    }
     let mut retained = Vec::new();
     // Copper items with no artwork form (pads, vias) on a layer mapped away from copper.
     let mut unmapped = 0usize;
-    for item in std::mem::take(&mut board.copper) {
+    for (index, item) in std::mem::take(&mut board.copper).into_iter().enumerate() {
         let layer = match &item {
             CopperItem::Track { layer, .. }
             | CopperItem::TrackArc { layer, .. }
@@ -25,6 +40,9 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
                 .get(i)
                 .is_some_and(|l| !matches!(l.kind, LayerKind::Copper | LayerKind::Plane))
         }) {
+            if let Some(paste) = moved.remove(&index) {
+                board.pad_paste.insert(retained.len(), paste);
+            }
             retained.push(item);
             continue;
         }

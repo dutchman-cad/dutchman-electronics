@@ -1,8 +1,9 @@
 //! KiCad `.kicad_pcb` reader: reads a board file into the neutral model in the `board-model`
 //! crate.
 //!
-//! A `.kicad_pcb` is a text file of nested s-expressions. KiCad 6 through 10 files are read; unsupported
-//! version headers return an error. Everything here is derived from KiCad's published file-format
+//! A `.kicad_pcb` is a text file of nested s-expressions. KiCad 4 through 10 files are read (those of
+//! KiCad 4 and 5 through `kicad5.rs`); other version headers give an empty board with a note.
+//! Everything here is derived from KiCad's published file-format
 //! documentation and from boards we made ourselves (see README.md and LEGAL.md): never from
 //! KiCad's source code.
 //!
@@ -20,13 +21,17 @@ mod dimensions;
 mod embedded_models;
 mod fonts;
 mod geom;
+mod kicad5;
 mod outline;
 mod padshape;
+mod project;
 mod reader;
 pub mod sexpr;
 mod stackup;
 mod text_vars;
+mod zones;
 
+pub use project::{has_custom_rules, project_rules, ProjectClass, ProjectRules};
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};
@@ -51,6 +56,10 @@ fn starts_like_a_board(head: &[u8]) -> bool {
         .first()
         .is_none_or(|b| b.is_ascii_whitespace() || *b == b'(' || *b == b')')
 }
+
+/// The most layers of a board. A real one lists a few dozen, and the check for connected copper
+/// takes no more than this either.
+const MAX_LAYERS: usize = 256;
 
 impl InputFormat for KiCad {
     fn id(&self) -> &'static str {
@@ -92,7 +101,7 @@ impl InputFormat for KiCad {
 
     fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
         match parse(bytes)? {
-            Parsed::Board(root) => Ok(reader::layer_list::list(&root)),
+            Parsed::Board(root, _) => Ok(reader::layer_list::list(&root)),
             Parsed::Unsupported(message) => Err(ReadError::NotYet(message)),
         }
     }
@@ -126,7 +135,7 @@ fn read_for_display(
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
     match parse(bytes)? {
-        Parsed::Board(root) => reader::read(root, variables, step, mapping),
+        Parsed::Board(root, old) => reader::read(root, old.as_ref(), variables, step, mapping),
         // The command line reports a Dropped note on an empty board as the reason.
         Parsed::Unsupported(message) => Ok(ReadOutcome {
             notes: vec![board_model::Note {
@@ -138,9 +147,21 @@ fn read_for_display(
     }
 }
 
+/// The net classes and minimums that a board of KiCad 4 or 5 holds in itself, as KiCad keeps them
+/// in a project file today. `None` for a newer board, which has none, for one that states
+/// none, and for a file that cannot be read.
+pub fn board_rules(bytes: &[u8]) -> Option<ProjectRules> {
+    let Ok(Parsed::Board(_, Some(old))) = parse(bytes) else {
+        return None;
+    };
+    let rules = old.rules;
+    (!rules.classes.is_empty() || !rules.minimums.is_empty()).then_some(rules)
+}
+
 /// A parsed board file, or why its version is not read.
 enum Parsed {
-    Board(sexpr::Node),
+    /// With what a board of KiCad 4 or 5 says beside the newer forms.
+    Board(sexpr::Node, Option<kicad5::Old>),
     Unsupported(String),
 }
 
@@ -150,7 +171,7 @@ fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
     let text = String::from_utf8_lossy(bytes);
-    let root = sexpr::parse(&text).map_err(ReadError::Invalid)?;
+    let mut root = sexpr::parse(&text).map_err(ReadError::Invalid)?;
     if root.head() != Some("kicad_pcb") {
         return Err(ReadError::Invalid(
             "the file does not start with (kicad_pcb".into(),
@@ -161,10 +182,9 @@ fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
         .first()
         .and_then(|v| v.str_at(0))
         .ok_or_else(|| ReadError::Invalid("KiCad board has no version header".into()))?;
-    let supported = version
-        .parse::<u64>()
-        .ok()
-        .is_some_and(|v| (20_211_014..=20_260_206).contains(&v));
+    let number = version.parse::<u64>().ok();
+    let old = number.is_some_and(|v| kicad5::VERSIONS.contains(&v));
+    let supported = old || number.is_some_and(|v| (20_211_014..=20_260_206).contains(&v));
     if versions.len() != 1 || versions.first().is_some_and(|v| v.args().len() != 1) {
         return Err(ReadError::Invalid(
             "KiCad board has more than one version header".into(),
@@ -172,10 +192,20 @@ fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
     }
     if !supported {
         return Ok(Parsed::Unsupported(format!(
-            "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
+            "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10, and the KiCad 4 and 5 versions 4, 20160815, 20170123, 20170920, 20171114, and 20171130). Open it in KiCad 6 or newer, save it, and convert again."
         )));
     }
-    Ok(Parsed::Board(root))
+    // Every layer is compared with every other one, and an item on `*.Cu` lies on each.
+    if root
+        .child("layers")
+        .is_some_and(|l| l.args().len() > MAX_LAYERS)
+    {
+        return Err(ReadError::Invalid(format!(
+            "the board lists more than {MAX_LAYERS} layers"
+        )));
+    }
+    let old = old.then(|| kicad5::upgrade(&mut root));
+    Ok(Parsed::Board(root, old))
 }
 
 #[cfg(test)]

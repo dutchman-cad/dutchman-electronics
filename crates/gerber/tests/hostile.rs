@@ -520,6 +520,30 @@ fn step_and_repeat_counts_and_nesting() {
     }
 }
 
+/// A file the board does not use is not expanded: this one would pass the limit per file, and
+/// thirty of them filled the memory.
+#[test]
+fn step_and_repeat_in_unused_files_makes_no_objects() {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10R,1X1*%\n";
+    let repeat = "%SRX1000Y1500I2J2*%\nD10*\nX0Y0D03*\nX0Y0D03*\n%SR*%\nM02*\n";
+    let mut files = vec![SetFile {
+        name: "top.gbr".into(),
+        bytes: format!("%TF.FileFunction,Copper,L1,Top*%\n{head}D10*\nX0Y0D03*\nM02*\n").into(),
+    }];
+    files.extend((0..30).map(|i| SetFile {
+        name: format!("x{i:02}.gbr"),
+        bytes: format!("%TF.FileFunction,Drawing*%\n{head}{repeat}").into(),
+    }));
+    let out = read_set("top.gbr", &files).unwrap();
+    assert_eq!(out.board.copper.len(), 1);
+    let omitted = out
+        .notes
+        .iter()
+        .find(|n| n.message.starts_with("omitted (drawing"))
+        .unwrap();
+    assert!(omitted.message.contains("x00.gbr") && omitted.message.contains("x29.gbr"));
+}
+
 #[test]
 fn unclosed_regions_and_odd_arcs() {
     let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,1*%\nD10*\n";

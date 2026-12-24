@@ -1,0 +1,2194 @@
+"""We check the Circuit JSON comparison on one small hand-written board and on faults in it."""
+
+import contextlib
+import importlib
+import io
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+with mock.patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
+    check = importlib.import_module('circuit_json_acceptance')
+
+PAD = '/boards/board/components/component-0/pads/pad-1'
+
+
+def corners(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def points(pairs):
+    return [{'x': x, 'y': y} for x, y in pairs]
+
+
+def lines(pairs):
+    ends = points(pairs)
+    return {'segments': [{'Line': {'from': a, 'to': b}} for a, b in zip(ends, ends[1:] + ends[:1])]}
+
+
+def ring(x, y, radius):
+    return {'segments': [{'Arc': {'center': {'x': x, 'y': y}, 'radius': radius, 'start_deg': 0.0,
+                                  'end_deg': 0.0, 'clockwise': False}}]}
+
+
+def layer(kind, side=None, depth=None):
+    return {'kind': kind, 'side': side,
+            'position': None if depth is None else {'depth': depth, 'thickness': 0.035}}
+
+
+def pad(number, x, y, shape, width, height, at_layer, **more):
+    return {'Pad': {'number': number, 'net': 'GND', 'inner': [], 'layer': at_layer,
+                    'at': {'x': x, 'y': y}, 'shape': shape, 'size_x': width, 'size_y': height,
+                    'bottom': None, 'rotation_deg': 0.0, 'hole': None, 'plated': False,
+                    'owner': 'R1', **more}}
+
+
+def source():
+    """A 40 x 20 mm board, 1.6 mm thick, with a round cutout of 4 mm at (35, 15). Its inner layer
+    is a plane on GND with two overlapping gaps of 2 mm at (20, 5) and (21, 5)."""
+    return {'nets_stated': True, 'board': {
+        'thickness': 1.6, 'texts': [],
+        'layers': [layer('Plane', None, 0.8), layer('Copper', 'Top', 0.0),
+                   layer('Copper', 'Bottom', 1.6), layer('Copper')],
+        'outline': {'outer': lines(corners(0, 0, 40, 20)), 'cutouts': [ring(35, 15, 2.0)]},
+        'copper': [
+            {'Via': {'net': 'GND', 'at': {'x': 10.0, 'y': 5.0}, 'diameter': 0.6, 'drill': 0.3,
+                     'layers': None}},
+            pad('1', 5.0, 10.0, {'RoundedRectangle': {'radius_ratio': 0.25}}, 2.0, 1.0, 1,
+                rotation_deg=30.0),
+            pad('2', 8.0, 10.0, 'Oval', 3.0, 1.5, 3, rotation_deg=90.0, plated=True,
+                hole={'Slot': {'width': 0.5, 'length': 2.0, 'rotation_deg': 0.0}}),
+            # A mounting hole: its pad lies inside it, so no copper is left.
+            pad(None, 30.0, 5.0, 'Round', 3.0, 3.0, 3, net=None, owner=None,
+                hole={'Round': {'diameter': 3.0}}),
+            {'Region': {'net': 'GND', 'layer': 0, 'contour': lines(corners(1, 1, 33, 19)),
+                        'holes': [ring(20, 5, 1.0), ring(21, 5, 1.0)]}},
+        ]}}
+
+
+def merged_gaps():
+    """The edge of the two gaps together, counterclockwise: four arcs of 120 degrees."""
+    y, turn = math.sqrt(0.75), math.tan(math.radians(30))
+    return [{'x': 20.5, 'y': 5 + y, 'bulge': turn}, {'x': 19.0, 'y': 5.0, 'bulge': turn},
+            {'x': 20.5, 'y': 5 - y, 'bulge': turn}, {'x': 22.0, 'y': 5.0, 'bulge': turn}]
+
+
+def written():
+    """The Circuit JSON of that board, by hand."""
+    return [
+        {'type': 'pcb_board', 'shape': 'polygon', 'outline': points(corners(0, 0, 40, 20)),
+         'width': 40, 'height': 20, 'center': {'x': 20, 'y': 10}, 'thickness': 1.6,
+         'num_layers': 3},
+        {'type': 'pcb_cutout', 'pcb_cutout_id': 'c', 'shape': 'circle',
+         'center': {'x': 35, 'y': 15}, 'radius': 2},
+        {'type': 'source_net', 'source_net_id': 'n', 'name': 'GND'},
+        {'type': 'source_component', 'source_component_id': 's', 'name': 'R1'},
+        {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's'},
+        {'type': 'source_port', 'source_port_id': 's1'},
+        {'type': 'source_port', 'source_port_id': 's2'},
+        {'type': 'pcb_port', 'pcb_port_id': 'p1', 'source_port_id': 's1'},
+        {'type': 'pcb_port', 'pcb_port_id': 'p2', 'source_port_id': 's2'},
+        {'type': 'source_trace', 'source_trace_id': 't', 'connected_source_net_ids': ['n'],
+         'connected_source_port_ids': ['s1', 's2']},
+        {'type': 'pcb_via', 'pcb_via_id': 'v', 'x': 10, 'y': 5, 'outer_diameter': 0.6,
+         'hole_diameter': 0.3, 'layers': ['top', 'bottom'], 'through_hole': True,
+         'source_net_id': 'n'},
+        {'type': 'pcb_smtpad', 'pcb_smtpad_id': '1', 'shape': 'rotated_rect', 'x': 5, 'y': 10,
+         'width': 2, 'height': 1, 'corner_radius': 0.25, 'ccw_rotation': 210, 'layer': 'top',
+         'pcb_component_id': 'p', 'pcb_port_id': 'p1', 'port_hints': ['1']},
+        {'type': 'pcb_plated_hole', 'pcb_plated_hole_id': '2', 'shape': 'pill', 'x': 8, 'y': 10,
+         'outer_width': 3, 'outer_height': 1.5, 'hole_width': 2, 'hole_height': 0.5,
+         'ccw_rotation': 90, 'layers': ['top', 'bottom'], 'pcb_component_id': 'p',
+         'pcb_port_id': 'p2', 'port_hints': ['2']},
+        {'type': 'pcb_hole', 'pcb_hole_id': 'h', 'hole_shape': 'circle', 'x': 30, 'y': 5,
+         'hole_diameter': 3},
+        {'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'a', 'shape': 'brep', 'layer': 'inner1',
+         'source_net_id': 'n', 'brep_shape': {
+             'outer_ring': {'vertices': points(corners(1, 1, 33, 19)[::-1])},
+             'inner_rings': [{'vertices': merged_gaps()}]}},
+    ]
+
+
+def cells(board, elements, *paths):
+    """The cells of one board, with a note of the writer on each path."""
+    notes = {'document': [], 'circuit_json': [
+        {'code': 'target.feature_dropped', 'paths': [path]} for path in paths]}
+    return check.compare(check.source_board(board), elements, check.adapted_notes(notes))
+
+
+def by_type(elements, kind):
+    return next(e for e in elements if e['type'] == kind)
+
+
+class ShortTests(unittest.TestCase):
+    BOARD = {'boards': {'b': {'layers': {'layer-0': {'kind': 'copper', 'side': 'top'}}}}}
+
+    def shorts(self, other, *own):
+        def trace(number, a, b):
+            return [{'type': 'source_net', 'source_net_id': f'n{number}', 'name': f'N{number}'},
+                    {'type': 'source_trace', 'source_trace_id': f't{number}',
+                     'connected_source_net_ids': [f'n{number}'],
+                     'connected_source_port_ids': []},
+                    {'type': 'pcb_trace', 'source_trace_id': f't{number}', 'route': [
+                        {'route_type': 'wire', 'x': x, 'y': y, 'width': 0.2, 'layer': 'top'}
+                        for x, y in (a, b)]}]
+        elements = [*trace(1, (0, 0), (4, 0)), *other(trace)]
+        raw = {'board': {'copper': [
+            {'Track': {'from': {'x': a[0], 'y': a[1]}, 'to': {'x': b[0], 'y': b[1]},
+                       'layer': 0, 'net': net, 'width': 0.2}} for net, a, b in own],
+            'graphics': []}}
+        return check.compare_shorts(raw, self.BOARD, elements, {}).result()
+
+    def test_a_track_or_an_area_on_a_track_of_another_net_is_wrong(self):
+        def area(trace):
+            net = trace(2, (8, 8), (9, 8))[:1]
+            return [*net, {'type': 'pcb_copper_pour', 'shape': 'polygon', 'layer': 'top',
+                           'source_net_id': 'n2', 'points': [
+                               {'x': x, 'y': y} for x, y in ((1, -1), (3, -1), (3, 1), (1, 1))]}]
+
+        for other in (lambda trace: trace(2, (2, -2), (2, 2)), area):
+            cell = self.shorts(other)
+            self.assertEqual(cell['result'], 'wrong')
+            self.assertIn('N1 and N2 on top at', cell['wrong'][0])
+
+    def test_a_saved_kicad_fill_is_the_sources_own_copper(self):
+        def area(trace):
+            net = trace(2, (8, 8), (9, 8))[:1]
+            return [*net, {'type': 'pcb_copper_pour', 'shape': 'polygon', 'layer': 'top',
+                           'source_net_id': 'n2', 'points': [
+                               {'x': x, 'y': y} for x, y in ((1, -1), (3, -1), (3, 1), (1, 1))]}]
+        ends = [{'x': x, 'y': y} for x, y in ((1, -1), (3, -1), (3, 1), (1, 1))]
+        outer = [{'curve': {'type': 'line', 'start': a, 'end': b}}
+                 for a, b in zip(ends, ends[1:] + ends[:1])]
+        zone = {'attributes': {'kicad.zone': 'yes'}, 'net': {'state': 'net', 'id': 'net-N2'},
+                'fill': {'validity': 'current', 'regions': {'layer-0': [{'outer': outer}]}}}
+        own = ('N1', (0, 0), (4, 0))
+        for said, expected in ((zone, 'noted'), ({**zone, 'attributes': {}}, 'wrong'),
+                               ({**zone, 'fill': {**zone['fill'], 'validity': 'stale'}}, 'wrong')):
+            board = {**self.BOARD['boards']['b'], 'nets': {'net-N2': {'net_name': 'N2'}},
+                     'zones': {'z': said}}
+            with mock.patch.object(self, 'BOARD', {'boards': {'b': board}}):
+                self.assertEqual(self.shorts(area, own)['result'], expected, said)
+
+    def test_none_and_the_sources_own(self):
+        self.assertEqual(self.shorts(lambda trace: trace(2, (0, 1), (4, 1)))['result'], 'right')
+        cell = self.shorts(lambda trace: trace(2, (2, -2), (2, 2)), ('N1', (0, 0), (4, 0)),
+                           ('N2', (2, -2), (2, 2)))
+        self.assertEqual((cell['result'], cell['wrong']), ('noted', []))
+
+
+class ComparisonTests(unittest.TestCase):
+    def results(self, *args):
+        return {name: cell['result'] for name, cell in cells(*args).items()}
+
+    def test_a_right_board(self):
+        found = cells(source(), written())
+        self.assertEqual({name: c['result'] for name, c in found.items()},
+                         {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
+                             ('tracks', 'silkscreen', 'drawings', 'paste', 'parts', 'mask',
+                              'connections', 'shorts', 'keepouts'),
+                             'nothing to compare')},
+                         found)
+        self.assertEqual({name: c['compared'] for name, c in found.items()},
+                         {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
+                          'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0, 'mask': 0,
+                          'connections': 0, 'shorts': 0, 'keepouts': 0})
+
+    def test_nothing_to_compare_is_not_right(self):
+        board, elements = source(), written()
+        board['board']['copper'] = []
+        self.assertEqual(self.results(board, elements[:3]), {
+            'nets': 'nothing to compare', 'drills': 'nothing to compare',
+            'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right',
+            'tracks': 'nothing to compare', 'silkscreen': 'nothing to compare',
+            'drawings': 'nothing to compare', 'paste': 'nothing to compare',
+            'parts': 'nothing to compare',
+            'mask': 'nothing to compare', 'connections': 'nothing to compare',
+            'shorts': 'nothing to compare', 'keepouts': 'nothing to compare'})
+
+    def test_each_fault_is_wrong_in_its_own_columns(self):
+        def change(kind, **fields):
+            return lambda elements: by_type(elements, kind).update(fields)
+
+        def drop(kind):
+            return lambda elements: elements.remove(by_type(elements, kind))
+
+        def shift_gap(elements):
+            gap = by_type(elements, 'pcb_copper_pour')['brep_shape']['inner_rings'][0]
+            for vertex in gap['vertices']:
+                vertex['x'] += 0.05
+
+        def turn_back(elements):
+            gap = by_type(elements, 'pcb_copper_pour')['brep_shape']['inner_rings'][0]
+            for vertex in gap['vertices']:
+                vertex['bulge'] *= -1
+
+        def forget_port(elements):
+            by_type(elements, 'source_trace')['connected_source_port_ids'].pop()
+
+        def second_net(elements):
+            forget_port(elements)
+            elements += [{'type': 'source_net', 'source_net_id': 'm', 'name': 'GND'},
+                         {'type': 'source_trace', 'source_trace_id': 'u',
+                          'connected_source_net_ids': ['m'], 'connected_source_port_ids': ['s2']}]
+
+        for name, fault, wrong in [
+            ('a via 0.002 mm away', change('pcb_via', x=10.002), ('nets', 'drills', 'pads')),
+            ('a hole 0.002 mm wider', change('pcb_via', hole_diameter=0.302), ('drills',)),
+            ('a ring 0.002 mm wider', change('pcb_via', outer_diameter=0.602), ('pads',)),
+            ('a via on one layer', change('pcb_via', layers=['top']), ('pads',)),
+            ('a via on no net', change('pcb_via', source_net_id=None), ('nets',)),
+            ('a blind via', change('pcb_via', through_hole=False, topmost_drill_layer='top',
+                                   bottommost_drill_layer='inner1'), ('drills',)),
+            ('no via', drop('pcb_via'), ('nets', 'drills', 'pads')),
+            ('a pad on the other side', change('pcb_smtpad', layer='bottom'), ('pads',)),
+            ('a pad turned the other way', change('pcb_smtpad', ccw_rotation=-30), ('pads',)),
+            ('a pad with sharp corners', change('pcb_smtpad', corner_radius=0), ('pads',)),
+            ('a pad of another part', change('pcb_smtpad', pcb_component_id=None), ('nets',)),
+            ('a pad of another number', change('pcb_smtpad', port_hints=['2']), ('nets',)),
+            ('a pad without its net', forget_port, ('nets',)),
+            ('two nets of one name', second_net, ('nets',)),
+            ('a slot across', change('pcb_plated_hole', hole_width=0.5, hole_height=2),
+             ('drills',)),
+            ('no mounting hole', drop('pcb_hole'), ('drills',)),
+            ('a moved gap', shift_gap, ('areas',)),
+            ('arcs that bend inward', turn_back, ('areas',)),
+            ('an area on another layer', change('pcb_copper_pour', layer='top'), ('areas',)),
+            ('an area on no net', change('pcb_copper_pour', source_net_id=None), ('areas',)),
+            ('no area', drop('pcb_copper_pour'), ('areas',)),
+            ('no cutout', drop('pcb_cutout'), ('outline',)),
+            ('a smaller cutout', change('pcb_cutout', radius=1.99), ('outline',)),
+            ('a longer board', change('pcb_board', outline=points(corners(0, 0, 40.003, 20))),
+             ('outline',)),
+            ('a thinner board', change('pcb_board', thickness=1.59), ('outline',)),
+            ('a board with two layers', change('pcb_board', num_layers=2), ('outline',)),
+            ('no board', drop('pcb_board'), ('outline',)),
+        ]:
+            with self.subTest(name):
+                elements = written()
+                fault(elements)
+                found = cells(source(), elements)
+                self.assertEqual(tuple(n for n, c in found.items() if c['result'] == 'wrong'),
+                                 wrong, found)
+
+    def test_a_note_explains_only_what_it_names(self):
+        def without(kind):
+            return [e for e in written() if e['type'] != kind]
+        # A pad with copper that Circuit JSON can hold is wrong when it is missing, whatever
+        # note names it.
+        for path in (PAD, PAD + '/padstack', PAD + '/padstack/layers/layer-1',
+                     PAD + '/padstack/layers/mask', PAD + '/number'):
+            found = self.results(source(), without('pcb_smtpad'), path)
+            self.assertEqual((found['pads'], found['nets']), ('wrong', 'wrong'), path)
+        # It explains nothing about a pad that is there.
+        elements = written()
+        by_type(elements, 'pcb_smtpad')['width'] = 1.9
+        self.assertEqual(self.results(source(), elements, PAD, PAD + '/padstack')['pads'], 'wrong')
+
+    def test_a_pad_is_noted_only_when_no_element_can_hold_it(self):
+        board = source()
+        elements = [e for e in written() if e['type'] != 'pcb_plated_hole']
+        path = '/boards/board/components/component-0/pads/pad-2'
+        # No plated pad has a square hole; a slot can be written.
+        for hole, word in (({'Square': {'side': 0.5, 'rotation_deg': 0.0}}, 'noted'),
+                           ({'Slot': {'width': 0.5, 'length': 1.0, 'rotation_deg': 0.0}},
+                            'wrong')):
+            board['board']['copper'][2] = pad('2', 8.0, 10.0, 'Oval', 3.0, 1.5, 3, plated=True,
+                                              hole=hole)
+            self.assertEqual(self.results(board, elements, path)['pads'], word)
+            self.assertEqual(self.results(board, elements)['pads'], 'wrong')
+
+    def test_which_holes_of_a_neutral_pad_have_no_element(self):
+        def drill(plating, span='through'):
+            return {'plating': plating, 'span': {'type': span}}
+        for drills, none in (([], False), ([drill('plated')], False),
+                             ([drill('unplated'), drill('unplated')], False),
+                             ([drill('unknown')], True),
+                             ([drill('plated'), drill('plated')], True),
+                             ([drill('plated', 'layers')], True)):
+            self.assertEqual(check.no_element_for(drills), none, drills)
+
+    def test_the_layers_note_explains_a_layer_too_many_and_never_one_too_few(self):
+        path = '/boards/board/vias/copper-0/padstack/layers'
+        # The plane ends 0.2 mm right of the via's middle, across its ring of 0.3 mm radius.
+        board = source()
+        board['board']['copper'][4]['Region']['contour'] = lines(corners(1, 1, 10.2, 19))
+        for layers, noted, plain in ((['top', 'bottom', 'inner1'], 'noted', 'wrong'),
+                                     (['top', 'inner1'], 'wrong', 'wrong')):
+            elements = written()
+            by_type(elements, 'pcb_via')['layers'] = layers
+            self.assertEqual(self.results(board, elements, path)['pads'], noted)
+            self.assertEqual(self.results(board, elements)['pads'], plain)
+        # Where the plane holds the whole ring, listing its layer adds no copper.
+        elements = written()
+        by_type(elements, 'pcb_via')['layers'] = ['top', 'bottom', 'inner1']
+        self.assertEqual(self.results(source(), elements)['pads'], 'right')
+
+    def test_a_net_the_source_does_not_state_needs_a_note(self):
+        board, elements = source(), written()
+        board['nets_stated'] = False
+        board['board']['copper'][0]['Via']['net'] = None
+        by_type(elements, 'pcb_via')['source_net_id'] = None
+        self.assertEqual(self.results(board, elements)['nets'], 'wrong')
+        self.assertEqual(self.results(board, elements, '/boards/board/vias/copper-0')['nets'],
+                         'wrong')
+        self.assertEqual(self.results(board, elements, '/boards/board/vias/copper-0/net')['nets'],
+                         'noted')
+
+    def test_letters_on_copper(self):
+        board, elements = source(), written()
+        board['board']['texts'] = [{'layer': 1, 'content': 'I', 'height': 2.0,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        self.assertEqual(self.results(board, elements)['areas'], 'wrong')
+        letter = {'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'i', 'shape': 'polygon',
+                  'layer': 'top', 'points': points(corners(25, 10, 25.3, 12))}
+        self.assertEqual(self.results(board, elements + [letter])['areas'], 'wrong')
+        self.assertEqual(self.results(board, elements + [letter], '/texts/0')['areas'], 'noted')
+        # Copper far from the text is not one of its letters.
+        far = {**letter, 'points': points(corners(5, 15, 5.3, 17))}
+        self.assertEqual(self.results(board, elements + [far], '/texts/0')['areas'], 'wrong')
+        text = {'type': 'pcb_copper_text', 'text': 'I', 'layer': 'top',
+                'anchor_position': {'x': 25, 'y': 10}, 'font_size': 2.0}
+        self.assertEqual(self.results(board, elements + [text])['areas'], 'right')
+
+    def test_a_plated_pad_may_differ_only_on_a_layer_with_its_own_note(self):
+        # 2 mm round on top and 2.4 x 1.6 mm below, with a hole of 0.8 mm. Layer 1 is the top.
+        board, elements = source(), written()
+        board['board']['copper'][2] = pad(
+            '2', 8.0, 10.0, 'Round', 2.0, 2.0, 3, plated=True, hole={'Round': {'diameter': 0.8}},
+            bottom=['Rectangle', 2.4, 1.6])
+        by_type(elements, 'pcb_plated_hole').update(
+            shape='circle', outer_diameter=2, hole_diameter=0.8)
+        path = '/boards/board/components/component-0/pads/pad-2'
+        layers = f'{path}/padstack/layers'
+        for paths, expected in (([], 'wrong'), ([path], 'wrong'), ([layers], 'wrong'),
+                                ([f'{layers}/layer-1'], 'wrong'),
+                                ([f'{layers}/layer-2'], 'noted')):
+            with self.subTest(paths):
+                found = self.results(board, elements, *paths)
+                self.assertEqual(found['pads'], expected)
+                self.assertEqual(found['drills'], 'right')
+        # The document turns the layers of a part on the bottom side over.
+        board['board']['components'] = [{'designator': 'R1', 'side': 'Bottom'}]
+        self.assertEqual(self.results(board, elements, f'{layers}/layer-1')['pads'], 'noted')
+        self.assertEqual(self.results(board, elements, f'{layers}/layer-2')['pads'], 'wrong')
+
+    def test_copper_around_an_unplated_slot(self):
+        board, elements = source(), written()
+        slot = {'Slot': {'width': 0.8, 'length': 2.2, 'rotation_deg': 0.0}}
+        hole = {'type': 'pcb_hole', 'pcb_hole_id': 'slot', 'hole_shape': 'rotated_pill',
+                'x': 8, 'y': 10, 'hole_width': 2.2, 'hole_height': 0.8, 'ccw_rotation': 0}
+        faces = [{'type': 'pcb_smtpad', 'pcb_smtpad_id': side, 'shape': 'rotated_pill', 'x': 8,
+                  'y': 10, 'width': 3, 'height': 1.6, 'radius': 0.8, 'ccw_rotation': 0,
+                  'layer': side, 'pcb_component_id': 'p', 'pcb_port_id': 'p2',
+                  'port_hints': ['2']} for side in ('top', 'bottom', 'inner1')]
+        elements = [e for e in elements if e['type'] != 'pcb_plated_hole'] + [hole]
+        ring = pad('2', 8.0, 10.0, 'Oval', 3.0, 1.6, 3, hole=slot)
+        board['board']['copper'][2] = ring
+        # inner1 is a plane, where the pad has no ring.
+        found = self.results(board, elements + faces[:2])
+        self.assertEqual((found['drills'], found['pads'], found['nets']), ('right',) * 3)
+        self.assertEqual(self.results(board, elements + faces[:1])['pads'], 'wrong')
+        self.assertEqual(self.results(board, elements + faces)['pads'], 'wrong')
+        # A slot of the size of its pad leaves no copper.
+        ring['Pad'].update(size_x=2.2, size_y=0.8)
+        found = self.results(board, elements)
+        self.assertEqual((found['drills'], found['pads']), ('right', 'right'))
+
+    def test_no_pad_with_a_hole_has_a_ring_on_a_plane(self):
+        layers = source()['board']['layers']
+        order = check.layer_order(layers)
+        names = check.layer_names(order)
+
+        def copper(**more):
+            item = pad('3', 12.0, 10.0, 'Round', 2.0, 2.0, 3,
+                       hole={'Round': {'diameter': 1.0}}, **more)['Pad']
+            return set(check.source_pad(item, True, layers, order, names, {0})['copper'])
+
+        for plated in (False, True):
+            self.assertEqual(copper(plated=plated), {'top', 'bottom'}, plated)
+            # Copper that the source draws on the plane layer stays.
+            own = [[0, [lines(corners(11, 9, 13, 11))]]]
+            self.assertIn(names[0], copper(plated=plated, inner=own), plated)
+
+    def test_an_unplated_pad_given_for_each_face_has_one_hole(self):
+        def half(face, **more):
+            return pad(None, 30.0, 12.0, 'Round', 2.0, 2.0, face, net=None,
+                       hole={'Round': {'diameter': 2.0}}, **{'owner': 'H1', **more})
+        hole = {'type': 'pcb_hole', 'pcb_hole_id': 'h1', 'hole_shape': 'circle', 'x': 30,
+                'y': 12, 'hole_diameter': 2}
+
+        def drills(halves, holes):
+            board = source()
+            board['board']['copper'] += halves
+            elements = [*written(), *({**hole, 'pcb_hole_id': f'h{n}'} for n in range(holes))]
+            return cells(board, elements)['drills']
+        for holes, expected in ((0, 'wrong'), (1, 'right'), (2, 'right'), (3, 'wrong')):
+            found = drills([half(1), half(2)], holes)
+            self.assertEqual(found['result'], expected, (holes, found))
+        # Two holes at one place stay two: both on one face, of two parts, or each in two halves.
+        for halves in ([half(1), half(1)], [half(1), half(2, owner='H2')],
+                       [half(1), half(2), half(1), half(2)]):
+            self.assertEqual(drills(halves, 1)['result'], 'wrong', halves)
+            self.assertEqual(drills(halves, 2)['result'], 'right', halves)
+
+    def test_the_note_on_one_face_of_an_unplated_pad_is_for_both(self):
+        board = source()
+        board['nets_stated'] = False
+        board['board']['copper'] += [
+            pad(None, 30.0, 12.0, 'Round', 3.0, 3.0, face, net=None, owner='H1',
+                hole={'Round': {'diameter': 2.0}}) for face in (1, 2)]
+        lands = check.source_board(board)['lands'][-2:]
+        first, second = lands
+        self.assertEqual((first['twin'], second['twin']), (None, first['key']))
+        notes = check.adapted_notes({'document': [], 'circuit_json': [
+            {'code': 'target.feature_dropped', 'paths': [first['key'] + '/net']}]})
+        read = {'ref': 'H1', 'pin': None, 'names': [], 'net': None}
+        cell = check.compare_nets([((land, None), read) for land in lands], [], [], notes)
+        self.assertEqual(cell.result()['result'], 'noted', cell.result())
+
+    def test_a_polygon_pad_turns_with_its_hole(self):
+        # A slot at 30 degrees in a square of 3 mm. The outline is turned back by 30 degrees.
+        board, elements = source(), written()
+        contour = lines(corners(6.5, 8.5, 9.5, 11.5))
+        board['board']['copper'][2] = {'PolygonPad': {
+            'number': '2', 'net': 'GND', 'inner': [], 'layer': 3, 'at': {'x': 8.0, 'y': 10.0},
+            'shapes': [contour], 'bottom': None, 'plated': True, 'owner': 'R1',
+            'hole': {'Slot': {'width': 0.5, 'length': 2.0, 'rotation_deg': 30.0}}}}
+        element = by_type(elements, 'pcb_plated_hole')
+        element.update(shape='hole_with_polygon_pad', hole_shape='rotated_pill', ccw_rotation=30,
+                       pad_outline=points(check.turned(x, y, -30)
+                                          for x, y in corners(-1.5, -1.5, 1.5, 1.5)))
+        found = self.results(board, elements)
+        self.assertEqual((found['drills'], found['pads']), ('right', 'right'))
+        element['ccw_rotation'] = 0
+        found = self.results(board, elements)
+        self.assertEqual((found['drills'], found['pads']), ('wrong', 'wrong'))
+
+    def test_a_pad_of_separate_pieces(self):
+        # A square of 1 mm and, 1 mm to its right, a square of 2 mm.
+        board = source()
+        shapes = [corners(4.5, 9.5, 5.5, 10.5), corners(6.5, 9, 8.5, 11)]
+        board['board']['copper'][1] = {'PolygonPad': {
+            'number': '1', 'net': 'GND', 'inner': [], 'layer': 1, 'at': {'x': 5.0, 'y': 10.0},
+            'shapes': [lines(s) for s in shapes], 'bottom': None, 'plated': False,
+            'owner': 'R1', 'hole': None}}
+
+        def pieces(*outlines):
+            elements = written()
+            first = by_type(elements, 'pcb_smtpad')
+            elements.remove(first)
+            for i, outline in enumerate(outlines):
+                elements.append({
+                    'type': 'pcb_smtpad', 'pcb_smtpad_id': f'1/{i}', 'shape': 'polygon',
+                    'points': points(outline), 'layer': 'top',
+                    **{k: first[k] for k in ('pcb_component_id', 'pcb_port_id', 'port_hints')}})
+            return elements
+        layers = PAD + '/padstack/layers'
+        self.assertEqual(self.results(board, pieces(*shapes), layers)['pads'], 'noted')
+        self.assertEqual(self.results(board, pieces(*shapes), layers)['nets'], 'right')
+        for paths in ((), (PAD,), (layers + '/layer-1',)):
+            self.assertEqual(self.results(board, pieces(*shapes), *paths)['pads'], 'wrong')
+        # A piece is missing, or is not on the net, or is larger.
+        self.assertEqual(self.results(board, pieces(shapes[0]), layers)['pads'], 'wrong')
+        self.assertEqual(self.results(board, pieces(shapes[1]), layers)['pads'], 'wrong')
+        elements = pieces(*shapes)
+        del elements[-1]['pcb_port_id']
+        found = self.results(board, elements, layers)
+        self.assertEqual((found['pads'], found['nets']), ('wrong', 'wrong'))
+        larger = corners(6.5, 9, 8.51, 11)
+        self.assertEqual(self.results(board, pieces(shapes[0], larger), layers)['pads'], 'wrong')
+
+    def test_a_plated_pad_with_more_copper_on_one_layer(self):
+        # A disk of 2 mm on both faces but 3 mm square on top, around a hole of 1 mm.
+        disk, square = check.circle(8, 10, 2), check.box(8, 10, 3, 3)
+        land = {'copper': {'top': square, 'bottom': disk}, 'drilled': True, 'via': False,
+                'ref': 'R1', 'pin': '2', 'net': 'GND', 'known': True, 'key': 'p', 'label': 'pad',
+                'ids': {}, 'hole': check.circle(8, 10, 1), 'at': (8, 10)}
+        hole = {'drilled': True, 'via': False, 'ref': 'R1', 'pin': '2', 'port': 'p2',
+                'names': ['GND'], 'net': 'n', 'layers': ['top', 'bottom'], 'shape': disk}
+        over = {**hole, 'drilled': False, 'layers': ['top'], 'shape': square}
+        notes = check.adapted_notes({'document': [], 'circuit_json': []})
+
+        def pads(*elements):
+            found = check.pair_lands([land], list(elements))
+            return check.compare_pads(*found, notes).result()['result']
+        self.assertEqual(pads(hole, over), 'right')
+        # The surface pad or the hole is missing, or the pad is on another layer or port.
+        self.assertEqual(pads(hole), 'wrong')
+        self.assertEqual(pads(over), 'wrong')
+        self.assertEqual(pads(hole, {**over, 'layers': ['bottom']}), 'wrong')
+        self.assertEqual(pads(hole, {**over, 'port': None}), 'wrong')
+        # A second surface pad is one pad too many.
+        self.assertEqual(pads(hole, over, dict(over)), 'wrong')
+        # A hole's element with more copper than a layer has is not hidden by the pad over it.
+        small = check.box(8, 10, 1.5, 1.5)
+        land['copper']['top'] = small
+        self.assertEqual(pads(hole, {**over, 'shape': small}), 'wrong')
+
+    def test_a_ring_listed_where_the_source_has_none(self):
+        # A via of 0.8 mm at (8, 10) lists inner1, where only a plane reaches its hole.
+        ring = check.circle(8, 10, 0.8)
+        land = {'copper': {'top': ring, 'bottom': ring}, 'drilled': True, 'via': True, 'ref': None,
+                'pin': None, 'net': 'GND', 'known': True, 'key': 'v', 'label': 'via', 'ids': {},
+                'hole': True, 'at': (8, 10)}
+        via = {'drilled': True, 'via': True, 'ref': None, 'pin': None, 'names': ['GND'], 'net': 'n',
+               'layers': ['top', 'inner1', 'bottom'], 'shape': ring}
+
+        def pads(outer, holes=(), net='GND', noted=False):
+            area = {'layer': 'inner1', 'net': net, 'contours': [outer, *holes]}
+            paths = [{'code': 'target.intent_flattened', 'paths': ['v/padstack/layers']}]
+            notes = check.adapted_notes({'document': [],
+                                         'circuit_json': paths if noted else []})
+            found = check.pair_lands([land], [via])
+            return check.compare_pads(*found, notes, [area]).result()['result']
+        plane = corners(0, 0, 20, 20)
+        self.assertEqual(pads(plane), 'right')
+        self.assertEqual(pads(plane, [corners(9, 9, 10, 11)]), 'right')
+        # An edge across the ring, a clearance into it, and the plane of another net.
+        for outer, holes in ((corners(0, 0, 8.2, 20), ()),
+                             (plane, [corners(8.3, 9, 10, 11)])):
+            self.assertEqual(pads(outer, holes), 'wrong')
+            self.assertEqual(pads(outer, holes, noted=True), 'noted')
+        self.assertEqual(pads(plane, net='VCC'), 'wrong')
+
+    def test_the_pieces_of_a_pad_of_no_part(self):
+        # Neither side gives such a pad a part, and its two pieces are still one pad.
+        shapes = [corners(0, 0, 1, 1), corners(2, 0, 3, 1)]
+        land = {'copper': {'top': shapes}, 'drilled': False, 'via': False, 'ref': None,
+                'pin': '1', 'net': 'GND'}
+        pieces = [{'drilled': False, 'layers': ['top'], 'shape': [shape], 'ref': None,
+                   'pin': '1', 'names': ['GND'], 'port': 'p'} for shape in shapes]
+        [joined] = check.join_pieces([land], pieces)
+        self.assertEqual((joined['pieces'], joined['shape']), (2, shapes))
+        for change in ({'ref': 'R1'}, {'pin': '2'}, {'net': 'VCC'}):
+            self.assertEqual(len(check.join_pieces([{**land, **change}], pieces)), 2, change)
+
+    def test_an_empty_pad_number_is_a_value(self):
+        self.assertEqual([check.named(n) for n in (None, '', '7')], ['missing', 'empty', '7'])
+        land = {'key': '0', 'label': 'pad', 'copper': {}, 'ref': None, 'pin': '', 'net': None,
+                'known': True}
+        written = {'ref': None, 'names': [], 'net': None}
+        for pin, wrong in [('', False), ('2', True), (None, True)]:
+            cell = check.compare_nets([((land, None), {**written, 'pin': pin})], [], [],
+                                      check.Notes([], False))
+            self.assertEqual(bool(cell.wrong), wrong, pin)
+
+    def test_a_gap_in_a_pad(self):
+        # Two U shapes around a gap of 1 x 2 mm, 3 x 4 mm outside.
+        left = [(4, 8), (5.5, 8), (5.5, 9), (5, 9), (5, 11), (5.5, 11), (5.5, 12), (4, 12)]
+        right = [(11 - x, y) for x, y in left]
+        whole = corners(4, 8, 7, 12)
+        # From the right side straight to the gap, around it clockwise, and back.
+        cut = [whole[0], whole[1], (7, 11), (6, 11), (6, 9), (5, 9), (5, 11), (6, 11), (7, 11),
+               whole[2], whole[3]]
+        self.assertTrue(check.same_shape([left, right], [cut]))
+        self.assertAlmostEqual(check.area_of([cut]), 10, delta=0.001)
+        self.assertFalse(check.same_shape([left, right], [whole]))
+        self.assertFalse(check.same_shape([left], [cut]))
+
+    def test_the_wall_of_a_plated_hole_without_copper(self):
+        board, elements = source(), written()
+        board['board']['copper'][2] = {'PolygonPad': {
+            'number': '2', 'net': 'GND', 'inner': [], 'layer': 3, 'at': {'x': 8.0, 'y': 10.0},
+            'shapes': [], 'bottom': None, 'plated': True, 'owner': 'R1',
+            'hole': {'Round': {'diameter': 0.8}}}}
+        by_type(elements, 'pcb_plated_hole').update(
+            shape='circle', outer_diameter=0.8, hole_diameter=0.8)
+        path = '/boards/board/components/component-0/pads/pad-2'
+        self.assertEqual(self.results(board, elements, path + '/padstack/layers')['pads'], 'noted')
+        for paths in ((), (path,)):
+            self.assertEqual(self.results(board, elements, *paths)['pads'], 'wrong')
+        by_type(elements, 'pcb_plated_hole')['outer_diameter'] = 1.2
+        self.assertEqual(self.results(board, elements, path + '/padstack/layers')['pads'], 'wrong')
+
+    def test_what_we_do_not_know_breaks_the_check(self):
+        for kind, fields in [('pcb_smtpad', {'shape': 'star'}),
+                             ('pcb_hole', {'hole_shape': 'oval'}),
+                             ('pcb_plated_hole', {'hole_offset_x': 1}),
+                             ('pcb_copper_pour', {'shape': 'rect'})]:
+            elements = written()
+            by_type(elements, kind).update(fields)
+            with self.subTest(kind), self.assertRaises(check.ParseError):
+                cells(source(), elements)
+        with self.assertRaisesRegex(check.ParseError, 'two elements'):
+            cells(source(), written() + [by_type(written(), 'pcb_via')])
+
+class OutlineTests(unittest.TestCase):
+    def test_the_note_on_a_cutout_of_the_document_explains_that_of_the_source(self):
+        outline = corners(0, 0, 20, 10)
+        source = {'board': '/boards/board', 'outline': outline, 'thickness': 1.6, 'layers': 2,
+                  'cutouts': [{'key': f'/boards/board/boundary/holes/{i}',
+                               'contour': corners(x, 2, x + 1, 5)}
+                              for i, x in enumerate((30, 40))]}
+        board = {'shape': 'polygon', 'outline': [xy(*p) for p in outline], 'width': 20,
+                 'height': 10, 'center': xy(10, 5), 'thickness': 1.6, 'num_layers': 2}
+        note = {'code': 'target.feature_dropped', 'paths': ['/boards/board/boundary/0/holes/1']}
+        notes = check.adapted_notes({'document': [note], 'circuit_json': []})
+        cell = check.compare_outline(source, {'board': board, 'cutouts': []}, notes).result()
+        # The note names the second cutout only.
+        self.assertEqual((cell['result'], len(cell['noted']), len(cell['wrong'])),
+                         ('wrong', 1, 1), cell)
+        self.assertIn('(30.5, 3.5)', cell['wrong'][0])
+
+
+class TrackTests(unittest.TestCase):
+    def fixture(self):
+        # CC0: this original test board is dedicated to the public domain.
+        # Two 3 mm segments, 0.5 mm wide, meeting at (4, 2).
+        board, elements = source(), written()
+        for a, b in [((1, 2), (4, 2)), ((4, 2), (4, 5))]:
+            board['board']['copper'].append({'Track': {
+                'from': dict(zip(('x', 'y'), a)), 'to': dict(zip(('x', 'y'), b)),
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+        elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+            {'route_type': 'wire', 'x': x, 'y': y, 'layer': 'top', 'width': 0.5}
+            for x, y in [(1, 2), (4, 2), (4, 5)]]})
+        return board, elements
+
+    def test_tracks_and_each_fault(self):
+        board, elements = self.fixture()
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
+        for field, value in [('layer', 'inner8'), ('width', 0.502), ('x', 1.002)]:
+            board, elements = self.fixture()
+            elements[-1]['route'][0][field] = value
+            if field == 'layer':
+                for point in elements[-1]['route']:
+                    point[field] = value
+            self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+        board, elements = self.fixture()
+        elements[-1]['source_trace_id'] = None
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+        board, elements = self.fixture()
+        self.assertEqual(cells(board, elements[:-1])['tracks']['result'], 'wrong')
+        self.assertEqual(cells(board, elements + [elements[-1]])['tracks']['result'], 'wrong')
+        board['board']['copper'] += board['board']['copper'][-2:]
+        self.assertEqual(cells(board, elements + [elements[-1]])['tracks']['result'], 'right')
+
+    def test_drawings_on_copper_are_tracks_and_areas_on_no_net(self):
+        # CC0: this original test board is dedicated to the public domain.
+        # A 3 mm line, 0.5 mm wide, and a 2 x 2 mm square, both drawn on the top.
+        def drawn():
+            board, elements = source(), written()
+            board['board']['graphics'] = [
+                {'Line': {'layer': 1, 'from': {'x': 1, 'y': 2}, 'to': {'x': 4, 'y': 2},
+                          'width': 0.5, 'owner': None}},
+                {'Area': {'layer': 1, 'contour': lines(corners(36, 1, 38, 3)), 'holes': [],
+                          'owner': None}}]
+            elements.append({'type': 'pcb_trace', 'route': [
+                {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+                for x in (1, 4)]})
+            elements.append({'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'g',
+                             'shape': 'polygon', 'layer': 'top',
+                             'points': points(corners(36, 1, 38, 3))})
+            return board, elements
+
+        board, elements = drawn()
+        found = cells(board, elements)
+        self.assertEqual(found['tracks']['result'], 'right')
+        self.assertEqual(found['areas']['result'], 'right')
+        self.assertEqual(cells(board, elements[:-2] + elements[-1:])['tracks']['result'], 'wrong')
+        self.assertEqual(cells(board, elements[:-1])['areas']['result'], 'wrong')
+
+    def test_arc_chords_and_missing_chord(self):
+        board, elements = self.fixture()
+        board['board']['copper'] = board['board']['copper'][:-2] + [{'TrackArc': {
+            'center': {'x': 1, 'y': 2}, 'radius': 3, 'start_deg': 0, 'end_deg': 90,
+            'layer': 1, 'width': 0.5, 'net': 'GND'}}]
+        elements[-1]['route'] = [dict(route_type='wire', x=x, y=y, layer='top', width=0.5)
+                                  for x, y in check.arc(1, 2, 3, 0, 90)]
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
+        elements[-1]['route'] = elements[-1]['route'][::10]
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
+    def test_two_equal_lines_each_have_their_own_edges(self):
+        # At every corner, the edges of the other line lead back too.
+        points = [(0, 0), (3, 0), (3, 1), (5, 1), (5, 4)]
+        edges = [(a, b, 'top', 0.2, None) for a, b in zip(points, points[1:])] * 2
+        lines = [{'points': points, 'layer': 'top'}] * 2
+        found, left = check.match_edges(lines, edges, lambda edge, line: True)
+        self.assertEqual(([state for _, state in found], left), (['whole'] * 2, []))
+        found, left = check.match_edges(lines, edges[1:], lambda edge, line: True)
+        self.assertEqual(sorted(state for _, state in found), ['missing', 'whole'])
+        # A line that turns around goes back over its own edges.
+        there = {'points': [(0, 0), (3, 0), (0, 0)], 'layer': 'top'}
+        found, left = check.match_edges([there], [((0, 0), (3, 0), 'top', 0.2, None)] * 2,
+                                        lambda edge, line: True)
+        self.assertEqual(left, [])
+
+    def test_tracks_shorter_than_the_tolerance_keep_their_own_edges(self):
+        # At (4, 2), where two tracks meet: one of 0.0008 mm, and one without a length.
+        def add(board, elements, end):
+            board['board']['copper'].append({'Track': {
+                'from': {'x': 4, 'y': 2}, 'to': {'x': end, 'y': 2},
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+            elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+                {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+                for x in (4, end)]})
+        for first in (False, True):
+            board, elements = self.fixture()
+            add(board, elements, 4.0008)
+            add(board, elements, 4)
+            if first:
+                board['board']['copper'].reverse()
+                elements[-3:] = elements[-3:][::-1]
+            found = cells(board, elements)['tracks']
+            self.assertEqual((found['result'], found['compared']), ('right', 4), found)
+            for i in (-1, -2, -3):
+                less = elements[:len(elements) + i] + elements[len(elements) + i + 1:]
+                self.assertEqual(cells(board, less)['tracks']['result'], 'wrong', i)
+
+    def test_a_track_that_a_note_leaves_out_takes_no_edge_first(self):
+        board, elements = self.fixture()
+        at = len(board['board']['copper'])
+        for end in (4, 4.000001):
+            board['board']['copper'].append({'Track': {
+                'from': {'x': 4, 'y': 2}, 'to': {'x': end, 'y': 2},
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+        elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+            {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5}
+            for x in (4, 4.000001)]})
+        for left_out in (at, at + 1):
+            found = cells(board, elements, f'/copper/{left_out}')['tracks']
+            self.assertEqual(found['result'], 'noted', found)
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
+    def test_two_arcs_that_meet_keep_their_own_chords(self):
+        # Quarter circles of 0.4 mm, both down from (4, 2). Their first chords are equally long
+        # and end 0.0008 mm apart.
+        board, elements = self.fixture()
+        del board['board']['copper'][-2:], elements[-1]
+        for x, start, end in ((4.4, 180, 270), (3.6, 270, 360)):
+            board['board']['copper'].append({'TrackArc': {
+                'center': {'x': x, 'y': 2}, 'radius': 0.4, 'start_deg': start, 'end_deg': end,
+                'layer': 1, 'width': 0.5, 'net': 'GND'}})
+            elements.append({'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+                {'route_type': 'wire', 'x': a, 'y': b, 'layer': 'top', 'width': 0.5}
+                for a, b in check.arc(x, 2, 0.4, start, 90)]})
+        for _ in range(2):
+            self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
+            elements[-2:] = elements[-2:][::-1]
+
+    def test_only_an_exact_missing_object_note_applies(self):
+        board, elements = self.fixture()
+        paths = ['/copper/5', '/copper/6']
+        self.assertEqual(cells(board, elements[:-1], *paths)['tracks']['result'], 'noted')
+        self.assertEqual(cells(board, elements[:-1], '/copper')['tracks']['result'], 'wrong')
+
+
+class SilkscreenTests(unittest.TestCase):
+    """The shapes are those of our CC0 board `overlay-region-fill` on the top, with the numbers of
+    its README.txt, and a line, a quarter circle, a circle, and a text."""
+    TURNED = [(35 + a, 21 + b) for a, b in
+              (check.turned(x, y, 30) for x, y in corners(-3, -2, 3, 2))]
+    DRAWN = '/boards/board/graphics/graphic-'
+
+    def fixture(self):
+        board, elements = source(), written()
+        layers = board['board']['layers']
+        layers += [layer('Silkscreen', 'Top'), layer('Silkscreen', 'Bottom'),
+                   layer('SolderMask', 'Top')]
+
+        def area(contour, on=4):
+            return {'Area': {'layer': on, 'contour': contour, 'holes': [], 'owner': None}}
+
+        def around(start, end):
+            return {'Arc': {'layer': 5, 'center': {'x': 8, 'y': 8}, 'radius': 2.0, 'width': 0.2,
+                            'start_deg': start, 'end_deg': end, 'owner': None}}
+        board['board']['graphics'] = [
+            area(lines([(5, 18), (15, 18), (13, 25), (7, 25)])),
+            area(lines(corners(20, 19, 26, 23))),
+            area(lines(self.TURNED)),
+            {'Line': {'layer': 4, 'from': {'x': 1, 'y': 2}, 'to': {'x': 4, 'y': 2}, 'width': 0.5,
+                      'owner': None}},
+            around(0.0, 90.0),
+            around(0.0, 0.0),
+            # Not a silkscreen layer.
+            area(lines(corners(0, 0, 1, 1)), 6)]
+        board['board']['texts'] = [{'layer': 5, 'content': 'R1', 'height': 1.5,
+                                    'at': {'x': 25.0, 'y': 10.0}},
+                                   {'layer': 4, 'content': ' ', 'height': 1.5,
+                                    'at': {'x': 2.0, 'y': 2.0}}]
+
+        def rect(x, y, turn):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': 6, 'height': 4, 'ccw_rotation': turn, 'stroke_width': 0,
+                    'is_filled': True, 'has_stroke': False}
+        elements += [
+            rect(23, 21, 0), rect(35, 21, 30),
+            {'type': 'pcb_silkscreen_line', 'layer': 'top', 'x1': 4, 'y1': 2, 'x2': 1, 'y2': 2,
+             'stroke_width': 0.5},
+            {'type': 'pcb_silkscreen_path', 'layer': 'bottom', 'stroke_width': 0.2,
+             'route': points(check.arc(8, 8, 2, 0, 90))},
+            {'type': 'pcb_silkscreen_circle', 'layer': 'bottom', 'center': {'x': 8, 'y': 8},
+             'radius': 2, 'stroke_width': 0.2, 'is_filled': False},
+            {'type': 'pcb_silkscreen_text', 'layer': 'bottom', 'text': 'R1', 'font_size': 1.5,
+             'anchor_position': {'x': 25, 'y': 10}}]
+        return board, elements
+
+    def silk(self, board, elements, *paths):
+        return cells(board, elements, *paths)['silkscreen']
+
+    def test_every_drawing_is_there_or_noted(self):
+        found = self.silk(*self.fixture(), self.DRAWN + '0')
+        self.assertEqual((found['result'], found['compared']), ('noted', 7), found)
+        self.assertEqual(found['noted'], ['area on top at (10, 21.5) is missing or different'])
+        # Only the note at the drawing itself explains it, and only when it says "left out".
+        for path in ('/graphics', self.DRAWN + '0/filled', self.DRAWN + '1'):
+            self.assertEqual(self.silk(*self.fixture(), path)['result'], 'wrong', path)
+        board, elements = self.fixture()
+        notes = {'document': [], 'circuit_json': [
+            {'code': 'geometry.approximated', 'paths': [self.DRAWN + '0']}]}
+        found = check.compare(check.source_board(board), elements, check.adapted_notes(notes))
+        self.assertEqual(found['silkscreen']['result'], 'wrong')
+
+    def test_each_fault_is_wrong(self):
+        def change(kind, **fields):
+            return lambda elements: by_type(elements, 'pcb_silkscreen_' + kind).update(fields)
+
+        def remove(kind):
+            return lambda elements: elements.remove(by_type(elements, 'pcb_silkscreen_' + kind))
+
+        def double(kind):
+            return lambda elements: elements.append(by_type(elements, 'pcb_silkscreen_' + kind))
+
+        def shorten(elements):
+            by_type(elements, 'pcb_silkscreen_path')['route'].pop()
+
+        def outline(elements):
+            # The edge of the area without a fill, as a stroke of no width.
+            elements.append({'type': 'pcb_silkscreen_path', 'layer': 'top', 'stroke_width': 0,
+                             'route': points([(5, 18), (15, 18)])})
+        place = {'x': 25.002, 'y': 10}
+        faults = {
+            'line side': change('line', layer='bottom'),
+            'line width': change('line', stroke_width=0.502),
+            'line place': change('line', y1=2.002),
+            'no line': remove('line'),
+            'two lines': double('line'),
+            'arc side': change('path', layer='top'),
+            'arc width': change('path', stroke_width=0.198),
+            'arc end': shorten,
+            'no arc': remove('path'),
+            'two arcs': double('path'),
+            'circle side': change('circle', layer='top'),
+            'circle size': change('circle', radius=2.002),
+            'circle width': change('circle', stroke_width=0.202),
+            'circle fill': change('circle', is_filled=True),
+            'no circle': remove('circle'),
+            'two circles': double('circle'),
+            'area side': change('rect', layer='bottom'),
+            'area size': change('rect', width=6.003),
+            'area turn': change('rect', ccw_rotation=0.1),
+            'area fill': change('rect', is_filled=False),
+            'area edge': change('rect', has_stroke=True),
+            'no area': remove('rect'),
+            'two areas': double('rect'),
+            'outline': outline,
+            'text side': change('text', layer='top'),
+            'text place': change('text', anchor_position=place),
+            'text height': change('text', font_size=1.502),
+            'text words': change('text', text='R2'),
+            'no text': remove('text'),
+            'two texts': double('text'),
+        }
+        for name, fault in faults.items():
+            with self.subTest(name):
+                board, elements = self.fixture()
+                fault(elements)
+                found = self.silk(board, elements, self.DRAWN + '0')
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_note_about_something_that_is_there_is_wrong(self):
+        for path in [self.DRAWN + str(i) for i in range(1, 6)] + ['/boards/board/texts/text-0']:
+            with self.subTest(path):
+                found = self.silk(*self.fixture(), self.DRAWN + '0', path)
+                self.assertEqual(len(found['wrong']), 1, found)
+                self.assertIn('is there, but a note says that it is left out', found['wrong'][0])
+        # A field that is lost does not make the drawing untrue.
+        found = self.silk(*self.fixture(), self.DRAWN + '0', self.DRAWN + '3/owner')
+        self.assertEqual(found['result'], 'noted')
+
+    def test_equal_drawings_count_one_by_one(self):
+        board, elements = self.fixture()
+        graphics = board['board']['graphics']
+        graphics += graphics[1:6]
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'wrong')
+        elements += [e for e in elements if e['type'].startswith('pcb_silkscreen_')
+                     and e['type'] != 'pcb_silkscreen_text' and e['type'] != 'pcb_silkscreen_rect']
+        elements += [e for e in elements if e['type'] == 'pcb_silkscreen_rect']
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
+
+    def holed(self):
+        """A square of 10 mm with a square hole of 6 mm, and the four rectangles around it."""
+        board, elements = self.fixture()
+        board['board']['graphics'].append({'Area': {
+            'layer': 4, 'contour': lines(corners(0, 30, 10, 40)),
+            'holes': [lines(corners(2, 32, 8, 38))], 'owner': None}})
+
+        def rect(x, y, width, height):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': width, 'height': height, 'stroke_width': 0, 'is_filled': True,
+                    'has_stroke': False}
+        around = [rect(5, 31, 10, 2), rect(1, 35, 2, 6), rect(9, 35, 2, 6), rect(5, 39, 10, 2)]
+        return board, elements, around, rect
+
+    def test_rectangles_around_a_hole_are_the_area(self):
+        board, elements, around, _ = self.holed()
+        found = self.silk(board, elements + around, self.DRAWN + '0')
+        self.assertEqual((found['result'], found['compared']), ('noted', 8), found)
+        self.assertEqual(found['noted'], ['area on top at (10, 21.5) is missing or different'])
+
+    def test_a_filled_hole_is_wrong(self):
+        board, elements, around, rect = self.holed()
+        for name, drawn in (('one square', [rect(5, 35, 10, 10)]),
+                            ('a filled hole', around + [rect(5, 35, 6, 6)])):
+            with self.subTest(name):
+                found = self.silk(board, elements + drawn, self.DRAWN + '0')
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_missing_area_with_a_hole_needs_its_note(self):
+        board, elements, around, _ = self.holed()
+        for drawn in ([], around[:3]):
+            found = self.silk(board, elements + drawn, self.DRAWN + '0')
+            self.assertEqual(found['result'], 'wrong', found)
+        found = self.silk(board, elements, self.DRAWN + '0', self.DRAWN + '7')
+        self.assertEqual(found['result'], 'noted', found)
+
+    def strips(self, bound, narrower=0.0):
+        """The trapezoid of the fixture, 7 mm high, as 100 level strips, with a note of `bound`."""
+        board, elements = self.fixture()
+        for i in range(100):
+            y = 18 + 0.07 * (i + 0.5)
+            width = 10 - 4 * (y - 18) / 7 - narrower
+            elements.append({'type': 'pcb_silkscreen_rect', 'layer': 'top',
+                             'center': {'x': 10, 'y': y}, 'width': width, 'height': 0.07,
+                             'stroke_width': 0, 'is_filled': True, 'has_stroke': False})
+        said = [] if bound is None else [{'code': 'geometry.approximated',
+                                          'paths': [self.DRAWN + '0'], 'error_bound': bound}]
+        notes = {'document': [], 'circuit_json': said}
+        found = check.compare(check.source_board(board), elements, check.adapted_notes(notes))
+        return found['silkscreen']
+
+    def test_strips_within_the_bound_of_their_note_are_right(self):
+        found = self.strips(0.035)
+        self.assertEqual((found['result'], found['compared']), ('right', 7), found)
+
+    def test_strips_beyond_the_bound_of_their_note_are_wrong(self):
+        # A bound that is smaller than the strips are, and strips that are 0.2 mm too narrow.
+        for bound, narrower in ((0.001, 0.0), (0.035, 0.2)):
+            with self.subTest(bound=bound, narrower=narrower):
+                found = self.strips(bound, narrower)
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_strips_without_a_note_are_wrong(self):
+        found = self.strips(None)
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_path_written_in_part_names_the_missing_piece(self):
+        board, elements = self.fixture()
+        corner = {'segments': lines([(1, 5), (4, 5), (4, 7)])['segments'][:2]}
+        board['board']['graphics'] = [{'Path': {'layer': 4, 'contour': corner, 'width': 0.5,
+                                                'owner': None}}]
+        board['board']['texts'] = []
+        elements = written() + [
+            {'type': 'pcb_silkscreen_path', 'layer': 'top', 'stroke_width': 0.5,
+             'route': points(ends)} for ends in ([(1, 5), (4, 5)], [(4, 5), (4, 7)])]
+        self.assertEqual(self.silk(board, elements)['result'], 'right')
+        piece = self.DRAWN + '0/geometry/path/1'
+        self.assertEqual(self.silk(board, elements[:-1], piece)['result'], 'noted')
+        for path in (self.DRAWN + '0', self.DRAWN + '0/geometry/path/0'):
+            self.assertEqual(self.silk(board, elements[:-1], path)['result'], 'wrong', path)
+        self.assertEqual(self.silk(board, elements[:-2], self.DRAWN + '0')['result'], 'noted')
+
+    def test_a_circle_may_be_drawn_in_other_ways(self):
+        board, elements = self.fixture()
+        halves = [{'Arc': {'center': {'x': 8, 'y': 8}, 'radius': 2.0, 'start_deg': a, 'end_deg': b,
+                           'clockwise': True}} for a, b in ((180.0, 0.0), (0.0, 180.0))]
+        board['board']['graphics'][5] = {'Path': {'layer': 5, 'contour': {'segments': halves},
+                                                  'width': 0.2, 'owner': None}}
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
+        ring = by_type(elements, 'pcb_silkscreen_circle')
+        elements.remove(ring)
+        elements += [{'type': 'pcb_silkscreen_path', 'layer': 'bottom', 'stroke_width': 0.2,
+                      'route': points(check.arc(8, 8, 2, start, 180))} for start in (0, 180)]
+        self.assertEqual(self.silk(board, elements, self.DRAWN + '0')['result'], 'noted')
+
+    def test_an_area_given_as_several_drawings(self):
+        # Two squares that touch at (12, 2), as one contour, and only the first one is written.
+        board, elements = self.fixture()
+        both = lines([(10, 0), (12, 0), (12, 4), (14, 4), (14, 2), (10, 2)])
+        board['board']['graphics'], board['board']['texts'] = [
+            {'Area': {'layer': 4, 'contour': both, 'holes': [], 'owner': None}}], []
+
+        def square(x, y):
+            return {'type': 'pcb_silkscreen_rect', 'layer': 'top', 'center': {'x': x, 'y': y},
+                    'width': 2, 'height': 2, 'stroke_width': 0, 'is_filled': True}
+        first, second = square(11, 1), square(13, 3)
+        self.assertEqual(self.silk(board, written() + [first, second])['result'], 'right')
+        part = self.DRAWN + '0-part-2'
+        self.assertEqual(self.silk(board, written() + [first], part)['result'], 'noted')
+        self.assertEqual(self.silk(board, written() + [first])['result'], 'wrong')
+        self.assertEqual(self.silk(board, written(), part)['result'], 'wrong')
+
+    def test_what_we_do_not_know_breaks_the_check(self):
+        board, elements = self.fixture()
+        with self.assertRaises(check.ParseError):
+            self.silk(board, elements + [{'type': 'pcb_silkscreen_star', 'layer': 'top'}])
+
+
+def table(tag, words):
+    """A font table that holds these 16-bit numbers at these places, and nothing else."""
+    data = bytearray(78)
+    for at, number in words.items():
+        data[at:at + 2] = number.to_bytes(2, 'big')
+    return tag, bytes(data)
+
+
+def font_file(units, ascent, descent):
+    tables = [table(b'head', {18: units}), table(b'OS/2', {74: ascent, 76: descent})]
+    directory, body = b'', b''
+    for tag, data in tables:
+        at = 12 + 16 * len(tables) + len(body)
+        directory += tag + bytes(4) + at.to_bytes(4, 'big') + len(data).to_bytes(4, 'big')
+        body += data
+    return b'\0\1\0\0' + len(tables).to_bytes(2, 'big') + bytes(6) + directory + body
+
+
+class TrueTypeTextTests(unittest.TestCase):
+    """The rule of docs/neutral-format/adapters.md: a height is the font's Windows cell."""
+    TEXT = {'at': {'x': 10.0, 'y': 10.0}, 'height': 1.0, 'rotation_deg': 0.0, 'content': 'RB',
+            'line_pitch': None, 'anchor': {'horizontal': 'Left', 'vertical': 'Baseline'},
+            'font': {'TrueType': {'name': 'DejaVu Sans Mono', 'bold': False, 'italic': False}}}
+    # The numbers of DejaVu Sans Mono.
+    FONTS = [{'family': 'dejavu sans mono', 'bold': False, 'italic': False,
+              'data': list(font_file(2048, 1901, 483))}]
+
+    def test_size_and_place(self):
+        size = 2048 / 2384 / check.KICAD_EM_PER_SIZE
+        found = check.placed_text(self.TEXT, self.FONTS)
+        self.assertAlmostEqual(found['height'], 0.614043, delta=0.000001)
+        self.assertAlmostEqual(found['at'][0], 10.0)
+        self.assertAlmostEqual(found['at'][1], 10.0 - 0.17 * size)
+        turned = check.placed_text({**self.TEXT, 'rotation_deg': 90.0}, self.FONTS)
+        self.assertAlmostEqual(turned['at'][0], 10.0 + 0.17 * size)
+        self.assertAlmostEqual(turned['at'][1], 10.0)
+
+    def test_without_the_file(self):
+        found = check.placed_text(self.TEXT, [])
+        self.assertAlmostEqual(found['height'], 0.819 / check.KICAD_EM_PER_SIZE, delta=0.000001)
+        self.assertIsNone(check.em_per_height(b'no font'))
+
+    def test_what_does_not_move(self):
+        lines_ = check.placed_text({**self.TEXT, 'content': 'R\nB'}, self.FONTS)
+        self.assertEqual(lines_['at'], (10.0, 10.0))
+        kicad = check.placed_text({**self.TEXT, 'line_pitch': 1.61}, self.FONTS)
+        self.assertEqual((kicad['at'], kicad['height']), ((10.0, 10.0), 1.0))
+
+
+class CornerTests(unittest.TestCase):
+    """Two square holes of one area that cross, in a plane of 10 x 10."""
+
+    OUTLINE = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    FIRST = [(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)]
+    # Its corner (3.999, 3.0) lies 0.001 inside the first hole.
+    SECOND = [(3.999, 3.0), (3.999, 5.0), (6.0, 5.0), (6.0, 3.0)]
+    # The two as one hole: the corners are those where they cross.
+    JOINED = [(2.0, 2.0), (2.0, 4.0), (3.999, 4.0), (3.999, 5.0), (6.0, 5.0), (6.0, 3.0),
+              (4.0, 3.0), (4.0, 2.0)]
+
+    def test_a_corner_inside_another_hole_is_no_corner_of_the_copper(self):
+        crossing = [{'contours': [self.OUTLINE, self.FIRST, self.SECOND]}]
+        joined = [{'contours': [self.OUTLINE, self.JOINED]}]
+        self.assertIsNone(check.lost_corner(crossing, joined, 0.0005))
+        self.assertTrue(check.buried((3.999, 3.0), check.Rings(crossing[0]['contours']), 2))
+        self.assertFalse(check.buried((6.0, 3.0), check.Rings(crossing[0]['contours']), 2))
+
+    def test_a_missing_corner_is_still_found(self):
+        crossing = [{'contours': [self.OUTLINE, self.FIRST, self.SECOND]}]
+        first_only = [{'contours': [self.OUTLINE, self.FIRST]}]
+        self.assertEqual(check.lost_corner(crossing, first_only, 0.0005), (3.999, 5.0))
+
+    def test_a_hole_past_the_outline(self):
+        past = [(9.0, 4.0), (9.0, 6.0), (11.0, 6.0), (11.0, 4.0)]
+        contours = [self.OUTLINE, past]
+        self.assertTrue(check.buried((11.0, 4.0), check.Rings(contours), 1))
+        self.assertFalse(check.buried((9.0, 4.0), check.Rings(contours), 1))
+
+
+class IndexTests(unittest.TestCase):
+    """The indexes only spare comparisons: they answer as a look at everything does."""
+
+    def test_rings_answer_as_every_contour_does(self):
+        def star(x, y, radius, points):
+            return [(x + radius * (1 if k % 2 else 0.6) * math.cos(math.tau * k / points),
+                     y + radius * (1 if k % 2 else 0.6) * math.sin(math.tau * k / points))
+                    for k in range(points)]
+        # Holes in many cells, one over many cells, and contours with many bands of edges.
+        contours = [star(10, 10, 12, 400), *(star(3 + 2 * k, 4 + k, 0.7, 60) for k in range(8)),
+                    star(10, 12, 7, 90)]
+        rings = check.Rings(contours)
+        points = [(x / 7 - 3, y / 7 - 3) for x in range(0, 190, 3) for y in range(0, 190, 3)]
+        points += [corner for contour in contours for corner in contour[::5]]
+        for point in points:
+            for i, contour in enumerate(contours):
+                self.assertEqual(rings.inside(i, point), check.inside(point, contour))
+                if i and check.inside(point, contour):
+                    self.assertIn(i, list(rings.holes_at(point)))
+
+    def test_leftovers_hold_what_lies_in_a_box(self):
+        areas = [{'side': side, 'shape': check.box(x * 0.9, y * 0.9, 0.5, 0.2)}
+                 for side in ('top', 'bottom') for x in range(6) for y in range(6)]
+        left_over = check.Leftovers(areas)
+        window = [[(0.6, 0.7), (3.0, 0.7), (3.0, 2.0), (0.6, 2.0)]]
+
+        def expected(rest):
+            return [a for a in rest if a['side'] == 'bottom'
+                    and all(0.5 <= x <= 3.1 and 0.6 <= y <= 2.1
+                            for c in check.drawing(a['shape']) for x, y in c)]
+        found = left_over.within('bottom', window, 0.1)
+        self.assertTrue(found)
+        self.assertEqual(found, expected(areas))
+        left_over.take(found[:2])
+        rest = [a for a in areas if not any(a is taken for taken in found[:2])]
+        self.assertEqual(left_over.rest(), rest)
+        self.assertEqual(left_over.within('bottom', window, 0.1), expected(rest))
+
+
+class PasteTests(unittest.TestCase):
+    """The pads A, B, and C of our CC0 board `paste`, with the numbers of its README.txt: 2 x 1 mm,
+    with paste 0.05 mm inside the pad, 0.1 mm outside it, and none."""
+
+    def fixture(self):
+        board, elements = source(), written()
+        copper = board['board']['copper']
+        first = len(copper)
+        for x in (15.0, 25.0, 35.0):
+            copper.append(pad(None, x, 22.0, 'Rectangle', 2.0, 1.0, 1, owner=None, net=None))
+        board['board']['pad_paste'] = {str(first): {'Rule': -0.05}, str(first + 1): {'Own': 0.1},
+                                       str(first + 2): 'Off'}
+        for x, width, height in ((15, 1.9, 0.9), (25, 2.2, 1.2)):
+            elements.append({'type': 'pcb_solder_paste', 'shape': 'rotated_rect', 'x': x, 'y': 22,
+                             'width': width, 'height': height, 'ccw_rotation': 0, 'layer': 'top'})
+        return board, elements, first
+
+    def paste(self, board, elements, *paths):
+        return cells(board, elements, *paths)['paste']
+
+    def test_paste_and_each_fault(self):
+        board, elements, _ = self.fixture()
+        found = self.paste(board, elements)
+        self.assertEqual((found['result'], found['compared']), ('right', 3), found)
+        for field, value in {'layer': 'bottom', 'x': 15.002, 'width': 1.902, 'height': 0.898,
+                             'ccw_rotation': 1, 'shape': 'rotated_pill'}.items():
+            board, elements, _ = self.fixture()
+            elements[-2][field] = value
+            self.assertEqual(self.paste(board, elements)['result'], 'wrong', field)
+        board, elements, _ = self.fixture()
+        self.assertEqual(self.paste(board, elements + elements[-1:])['result'], 'wrong')
+        # Pad C gets none.
+        more = {**elements[-1], 'x': 35}
+        self.assertEqual(self.paste(board, elements + [more])['result'], 'wrong')
+
+    def test_drawn_paste_is_paste_too(self):
+        board, elements, _ = self.fixture()
+        layers = board['board']['layers']
+        layers.append({**layers[0], 'kind': 'Paste', 'side': 'Top'})
+        layer = len(layers) - 1
+        corners = [{'x': 50, 'y': 0}, {'x': 52, 'y': 0}, {'x': 52, 'y': 1}, {'x': 50, 'y': 1}]
+        edges = [{'Line': {'from': a, 'to': b}} for a, b in zip(corners, corners[1:] + corners[:1])]
+        board['board']['graphics'] = [
+            {'Area': {'contour': {'segments': edges}, 'holes': [], 'layer': layer, 'owner': None}},
+            {'Line': {'from': {'x': 60, 'y': 0}, 'to': {'x': 62, 'y': 0}, 'width': 0.5,
+                      'layer': layer, 'owner': None}}]
+        drawn = [{**elements[-1], 'shape': 'rect', 'x': 51, 'y': 0.5, 'width': 2, 'height': 1,
+                  'layer': 'top'},
+                 {**elements[-1], 'shape': 'rotated_pill', 'x': 61, 'y': 0, 'width': 2.5,
+                  'height': 0.5, 'ccw_rotation': 0, 'layer': 'top'}]
+        found = self.paste(board, elements + drawn)
+        self.assertEqual((found['result'], found['compared']), ('right', 5), found)
+        self.assertEqual(self.paste(board, elements + drawn[:1])['result'], 'wrong')
+
+    def test_other_paste_inside_a_whole_element_is_no_piece_of_it(self):
+        board, elements, _ = self.fixture()
+        layers = board['board']['layers']
+        layers.append({**layers[0], 'kind': 'Paste', 'side': 'Top'})
+        layer = len(layers) - 1
+        square = [{'x': 50, 'y': 0}, {'x': 52, 'y': 0}, {'x': 52, 'y': 1}, {'x': 50, 'y': 1}]
+        edges = [{'Line': {'from': a, 'to': b}} for a, b in zip(square, square[1:] + square[:1])]
+        area = {'Area': {'contour': {'segments': edges}, 'holes': [], 'layer': layer,
+                         'owner': None}}
+        thin = {'Line': {'from': {'x': 50, 'y': 0}, 'to': {'x': 52, 'y': 0}, 'width': 0.001,
+                         'layer': layer, 'owner': None}}
+        rect = {**elements[-1], 'shape': 'rect', 'x': 51, 'y': 0.5, 'width': 2, 'height': 1}
+        pill = {**elements[-1], 'shape': 'rotated_pill', 'x': 51, 'y': 0, 'width': 2.001,
+                'height': 0.001, 'ccw_rotation': 0}
+        # A drawing with its outline drawn over it, and one area given twice.
+        for graphics, drawn in (([area, thin], [rect, pill]), ([area, area], [rect, rect])):
+            board['board']['graphics'] = graphics
+            found = self.paste(board, elements + drawn)
+            self.assertEqual((found['result'], found['compared']), ('right', 5), found)
+            self.assertEqual(self.paste(board, elements + drawn[:1])['result'], 'wrong')
+
+    def test_missing_paste_needs_its_own_note(self):
+        board, elements, first = self.fixture()
+        path = f'/boards/board/components/loose-pad-{first + 1}/pads/pad-{first + 1}'
+        for field, expected in (('/paste', 'noted'), ('', 'noted'), ('/net', 'wrong'),
+                                ('/padstack/layers/layer-1', 'noted'),
+                                ('/padstack/layers/layer-2', 'wrong')):
+            found = self.paste(board, elements[:-1], path + field)
+            self.assertEqual(found['result'], expected, field)
+        # Nothing explains a note about paste that is there.
+        self.assertEqual(self.paste(board, elements, path + '/paste')['result'], 'wrong')
+
+    def test_paste_the_source_does_not_know_is_not_compared(self):
+        board, elements, _ = self.fixture()
+        board['board']['pad_paste'] = {}
+        self.assertEqual(self.paste(board, elements[:-2])['result'], 'nothing to compare')
+        self.assertEqual(self.paste(board, elements)['result'], 'wrong')
+
+    def test_paste_that_shrinks_to_nothing_and_paste_of_other_shapes(self):
+        half = {'RoundedRectangle': {'radius_ratio': 0.25}}
+        for shape, margin, expected in ((half, -0.5, 'right'), (half, -0.1, 'wrong'),
+                                        ('Oval', -0.1, 'wrong'), ('Rectangle', -0.5, 'right')):
+            board, elements, first = self.fixture()
+            board['board']['copper'][first + 1]['Pad']['shape'] = shape
+            board['board']['pad_paste'][str(first + 1)] = {'Own': margin}
+            self.assertEqual(self.paste(board, elements[:-1])['result'], expected, (shape, margin))
+        # An oval of 1.8 x 0.8 mm.
+        board['board']['copper'][first + 1]['Pad']['shape'] = 'Oval'
+        board['board']['pad_paste'][str(first + 1)] = {'Own': -0.1}
+        elements[-1].update(shape='rotated_pill', width=1.8, height=0.8, radius=0.4)
+        self.assertEqual(self.paste(board, elements)['result'], 'right')
+
+    def test_paste_on_a_pad_of_two_pieces(self):
+        # Two squares of 1 mm, 1 mm apart, with paste as large as the pad.
+        board, elements, first = self.fixture()
+        squares = corners(24, 21, 25, 22), corners(26, 21, 27, 22)
+        board['board']['copper'][first + 1] = {'PolygonPad': {
+            'number': None, 'net': None, 'inner': [], 'layer': 1, 'at': {'x': 25.5, 'y': 21.5},
+            'shapes': [lines(c) for c in squares], 'bottom': None, 'hole': None, 'plated': False,
+            'owner': None}}
+        board['board']['pad_paste'][str(first + 1)] = {'Own': 0.0}
+        elements[-1:] = [{'type': 'pcb_solder_paste', 'shape': 'polygon', 'layer': 'top',
+                          'points': points(c)} for c in squares]
+        self.assertEqual(self.paste(board, elements)['result'], 'right')
+        self.assertEqual(self.paste(board, elements[:-1])['result'], 'wrong')
+        # A square with four round it, all with one center: the middle one is not the whole pad.
+        around = [corners(x, y, x + 1, y + 1) for x, y in
+                  ((25, 21), (23, 19), (27, 19), (23, 23), (27, 23))]
+        pasted = [{'type': 'pcb_solder_paste', 'shape': 'polygon', 'layer': 'top',
+                   'points': points(c)} for c in around]
+        polygon = board['board']['copper'][first + 1]['PolygonPad']
+        two = polygon['shapes']
+        polygon['shapes'] = [lines(c) for c in around]
+        self.assertEqual(self.paste(board, elements[:-2] + pasted)['result'], 'right')
+        self.assertEqual(self.paste(board, elements[:-2] + pasted[1:])['result'], 'wrong')
+        self.assertEqual(self.paste(board, elements[:-2] + pasted[:1])['result'], 'wrong')
+        polygon['shapes'] = two
+        # We do not know the shape of paste that is smaller than a drawn pad.
+        board['board']['pad_paste'][str(first + 1)] = {'Own': -0.1}
+        self.assertEqual(self.paste(board, elements)['result'], 'wrong')
+
+
+class PinInPasteTests(unittest.TestCase):
+    """The plated pad of the source, with paste 0.1 mm inside its copper on the top alone."""
+
+    def fixture(self):
+        board, elements = source(), written()
+        first = next(i for i, item in enumerate(board['board']['copper'])
+                     if 'Pad' in item and item['Pad']['number'] == '2')
+        board['board']['copper'][first]['Pad'].update(shape='Round', size_x=3.0, size_y=3.0)
+        board['board']['hole_paste'] = {str(first): [{'Own': -0.1}, None]}
+        lands = [{'key': f'/copper/{first}', 'label': 'pad 2', 'ids': {},
+                  'copper': {'top': {'w': 3.0, 'h': 3.0, 'r': 1.5, 'x': 8.0, 'y': 10.0},
+                             'bottom': {'w': 3.0, 'h': 3.0, 'r': 1.5, 'x': 8.0, 'y': 10.0}}}]
+        return board, first, {land['key']: land for land in lands}
+
+    def test_only_the_side_that_states_paste_has_it(self):
+        board, _, lands = self.fixture()
+        found = check.source_paste({}, board['board']['hole_paste'], lands)
+        self.assertEqual([(p['layer'], p['shape']['w']) for p in found], [('top', 2.8)])
+        both = {key: [{'Rule': 0.0}, 'Off'] for key in board['board']['hole_paste']}
+        found = check.source_paste({}, both, lands)
+        self.assertEqual([(p['layer'], p['shape'] is None) for p in found],
+                         [('top', False), ('bottom', True)])
+
+
+class PasteMarginTests(unittest.TestCase):
+    """Paste of pad A of the fixture of `PasteTests`, 2 x 1 mm at (15, 22), with a margin."""
+
+    def paste(self, shape, margin, element):
+        board, elements, first = PasteTests.fixture(self)
+        board['board']['copper'][first]['Pad']['shape'] = shape
+        board['board']['pad_paste'] = {str(first): {'Own': margin}}
+        written = elements[:-2]
+        if element:
+            written.append({'type': 'pcb_solder_paste', 'layer': 'top', 'x': 15, 'y': 22,
+                            'ccw_rotation': 0, **element})
+        return cells(board, written)['paste']['result']
+
+    def test_a_rounded_rectangle_keeps_its_corners_round(self):
+        half = {'RoundedRectangle': {'radius_ratio': 0.2}}
+        for margin, width, height, radius in ((0.0, 2.0, 1.0, 0.2), (0.1, 2.2, 1.2, 0.3),
+                                              (-0.1, 1.8, 0.8, 0.1), (-0.3, 1.4, 0.4, 0.0)):
+            element = {'shape': 'rotated_rect', 'width': width, 'height': height,
+                       'corner_radius': radius}
+            self.assertEqual(self.paste(half, margin, element), 'right', margin)
+            element['corner_radius'] = radius + 0.01
+            self.assertEqual(self.paste(half, margin, element), 'wrong', margin)
+        self.assertEqual(self.paste(half, -0.5, None), 'right')
+
+    def test_a_polygon_moves_its_edges(self):
+        square = [(0, 0), (2, 0), (2, 2), (0, 2)]
+        angle = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
+        self.assertEqual(check.offset(square, 0.5),
+                         (True, [(-0.5, -0.5), (2.5, -0.5), (2.5, 2.5), (-0.5, 2.5)]))
+        self.assertEqual(check.offset(square, -1.0), (True, None))
+        known, inside = check.offset(square[::-1], -0.5)
+        self.assertTrue(known)
+        self.assertEqual(sorted(inside), [(0.5, 0.5), (0.5, 1.5), (1.5, 0.5), (1.5, 1.5)])
+        self.assertEqual(check.offset(angle, 0.5)[1][3], (1.5, 1.5))
+        self.assertEqual(check.offset(angle, -0.6), (False, None))
+
+
+class AreaTests(unittest.TestCase):
+    def test_an_area_takes_one_copy_of_each_drawing(self):
+        # Two source areas alike, each written as the same two halves.
+        halves = [{'shape': check.box(x, 1, 2, 2, 0.0, 0.0)} for x in (1, 3, 1, 3)]
+        found = check.as_close_as([corners(0, 0, 4, 2)], halves, 0.01)
+        self.assertEqual([part['shape']['x'] for part in found], [1, 3])
+        rest = [part for part in halves if not any(part is taken for taken in found)]
+        self.assertEqual(len(check.as_close_as([corners(0, 0, 4, 2)], rest, 0.01)), 2)
+
+    def test_area_of_gaps_that_overlap_and_leave_the_outline(self):
+        # 10 x 10 with gaps of 4 x 4 and 4 x 4 that share 2 x 4, and one half outside.
+        area = [corners(0, 0, 10, 10), corners(1, 1, 5, 5), corners(3, 1, 7, 5)[::-1],
+                corners(8, 6, 12, 8)]
+        self.assertAlmostEqual(check.area_of(area), 100 - 24 - 4, delta=0.001)
+
+    def test_edges_that_cross_inside_a_strip(self):
+        # Two triangles, 2 high, whose long edges cross at half height.
+        left, right = [(0, 0), (4, 0), (0, 4)], [(4, 4), (0, 4), (4, 0)]
+        self.assertAlmostEqual(check.uncovered([[left], [right]], 1)[0], 8, delta=0.001)
+        steep, flat = [(0, 0), (4, 0), (4, 4)], [(0, 0), (4, 0), (0, 4)]
+        self.assertAlmostEqual(check.uncovered([[steep], [flat]], 1)[0], 4, delta=0.001)
+
+    def test_a_circle_drawn_in_two_ways(self):
+        circle = check.drawing(check.circle(3.0, 4.0, 2.0))
+        self.assertAlmostEqual(check.area_of(circle), math.pi, delta=0.001)
+        half = math.tan(math.radians(45))
+        rings = [check.bulged({'vertices': [{'x': 2, 'y': 4, 'bulge': half},
+                                            {'x': 4, 'y': 4, 'bulge': half}]})]
+        self.assertTrue(check.same_shape(circle, rings))
+        self.assertFalse(check.same_shape(check.circle(3.003, 4.0, 2.0), rings))
+
+
+class SharperTests(unittest.TestCase):
+    """What a note on an object, or no note at all, once let pass."""
+
+    @staticmethod
+    def square(size):
+        return [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size)]
+
+    def test_an_approximation_excuses_no_more_than_its_bound(self):
+        area = {'layer': 'top', 'net': 'GND', 'contours': [self.square(10.0)], 'key': '/a',
+                'known': True}
+        noted = check.Notes([('geometry.approximated', '/a', 0.001)], False)
+        cell = check.compare_areas([area], [], [], [], noted)
+        self.assertIn('100.000 of 100.000 mm2 missing', ' '.join(cell.wrong))
+
+    def test_a_block_is_no_letters(self):
+        text = {'key': '/t', 'layer': 'top', 'at': (0.0, 0.0), 'text': 'HELLO', 'height': 1.0}
+        noted = check.Notes([('target.feature_dropped', '/t')], False)
+
+        def judged(size):
+            block = {'layer': 'top', 'net': None, 'names': [], 'backward': False,
+                     'contours': [self.square(size)]}
+            return check.compare_areas([], [block], [text], [], noted).result()['result']
+        self.assertEqual(judged(1.0), 'noted')
+        self.assertEqual(judged(6.0), 'wrong')
+
+    def test_paste_by_ratio_that_is_not_written_needs_its_note(self):
+        lands = {'/copper/0': {'key': '/copper/0', 'label': 'pad 1', 'ids': {},
+                               'copper': {'top': {'w': 1.0, 'h': 1.0, 'r': 0.0}}}}
+        pastes = check.source_paste({'0': {'Scaled': {'margin': 0, 'ratio': -0.1}}}, {}, lands)
+        silent = check.compare_paste(pastes, [], check.Notes([], False))
+        self.assertIn('paste by ratio is not written', ' '.join(silent.wrong))
+        said = check.Notes([('target.feature_dropped', '/copper/0/paste')], False)
+        self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
+        for path in ('/copper/0', '/copper/0/padstack/layers/f'):
+            lands['/copper/0']['ids'] = {'top': 'f'}
+            pastes = check.source_paste({'0': {'Scaled': {'margin': 0, 'ratio': -0.1}}}, {}, lands)
+            said = check.Notes([('target.feature_dropped', path)], False)
+            self.assertEqual(check.compare_paste(pastes, [], said).result()['result'], 'noted')
+
+
+class HandWrittenTests(unittest.TestCase):
+    def test_the_examples_give_their_recorded_numbers(self):
+        examples = SCRIPTS.parent / 'board-format/examples/valid'
+
+        def read(name):
+            return check.neutral_source(json.loads((examples / f'{name}.json').read_text()))
+        # The numbers of board-format/examples/README.md.
+        areas = {(a['layer'], a['net']): check.area_of(a['contours'])
+                 for a in read('copper-areas')['areas']}
+        for key, expected in [(('bottom', 'GND'), 800), (('top', 'SIG'), 300), (('top', None), 42)]:
+            self.assertAlmostEqual(areas[key], expected, delta=0.001)
+        self.assertEqual(
+            sorted((h['shape']['x'], h['shape']['y'], h['shape']['w'], h['span'])
+                   for h in read('four-layer-vias')['holes']),
+            [(130, -150, 0.2, ('top', 'inner1')), (130, -115, 0.4, ('top', 'inner1')),
+             (135, -115, 0.4, ('inner1', 'inner2'))])
+        pads = {land['at'][0]: land for land in read('tscircuit-shapes')['lands']
+                if not land['via'] and land['at'][1] == 3}
+        self.assertEqual(sorted(pads), [-4, -2, 0, 2])
+        self.assertEqual(pads[-4]['copper'], {'top': check.box(-4, 3, 2, 1, 0.2)})
+        self.assertEqual(pads[-2]['copper'], {'top': [[(-3, 2), (-1, 2), (-2, 4)]]})
+        # A line, a circle of radius 2 at (3, 6), the edge of the board, and two of its sides, all
+        # 0.1 mm wide, and eight labels 1 mm high.
+        found = read('tscircuit-connectivity')
+        self.assertEqual([d['circle'] for d in found['silk']], [None, (3, 6, 2), None, None])
+        self.assertEqual([len(d['lines']) for d in found['silk']], [1, 1, 4, 2])
+        self.assertEqual({d['width'] for d in found['silk']}, {0.1})
+        self.assertEqual(
+            [(t['text'], t['at'], t['height'], t['side']) for t in found['silk_texts']],
+            [(f'Label{i}', (i, 4), 1, 'top') for i in range(8)])
+
+
+def xy(x, y):
+    return {'x': x, 'y': y}
+
+
+def disc(diameter):
+    return {'state': 'shape', 'shape': {'type': 'circle', 'diameter': diameter}}
+
+
+ON_GND = {'state': 'net', 'id': 'gnd'}
+BOARD = '/boards/b'
+SMT = f'{BOARD}/components/c/pads/smt'
+THROUGH = f'{BOARD}/components/c/pads/through'
+VIA = f'{BOARD}/vias/v'
+
+
+def line_on(layer, start, end):
+    return {'layer': layer, 'width': {'type': 'fixed', 'width': 0.2}, 'net': ON_GND,
+            'path': [{'curve': {'type': 'line', 'start': xy(*start), 'end': xy(*end)}}]}
+
+
+def neutral_board():
+    """A surface pad of 1 mm at (0, 0) and a plated pad of 1 mm with a 0.5 mm hole at (5, 0),
+    both with a mask margin of 0.1 mm, joined on top. A tented via of 0.6 mm at (8, 0) is joined
+    to the plated pad on the bottom. All are on GND."""
+    drill = {'profile': {'type': 'round', 'diameter': 0.5}, 'span': {'type': 'through'},
+             'plating': 'plated'}
+    margin = {'absolute': 0.1}
+    pads = {
+        'smt': {'number': '1', 'position': xy(0, 0), 'drills': [], 'padstack': {
+            'layers': {'top': disc(1.0)}, 'margins': {'mask_top': margin}}},
+        'through': {'number': '2', 'position': xy(5, 0), 'drills': [drill], 'padstack': {
+            'layers': {'top': disc(1.0), 'bottom': disc(1.0)},
+            'margins': {'mask_top': margin, 'mask_bottom': margin}}}}
+    via = {'position': xy(8, 0), 'via_type': 'through', 'net': ON_GND, 'drills': [drill],
+           'padstack': {'layers': {'top': disc(0.6), 'bottom': disc(0.6)},
+                        'tenting': {'mask_top': True, 'mask_bottom': True}}}
+    board = {
+        'layers': {'top': {'kind': 'copper', 'side': 'top'},
+                   'bottom': {'kind': 'copper', 'side': 'bottom'},
+                   'mask_top': {'kind': 'solder_mask', 'side': 'top'},
+                   'mask_bottom': {'kind': 'solder_mask', 'side': 'bottom'}},
+        'stackup': {'strata': [{'layer': 'top'}, {'layer': 'bottom'}]},
+        'nets': {'gnd': {'net_name': 'GND'}},
+        'footprints': {'fp': {'pads': pads}},
+        'components': {'c': {'designator': 'U1', 'footprint': 'fp',
+                             'placement': {'position': xy(0, 0), 'side': 'top'},
+                             'pad_nets': {'smt': ON_GND, 'through': ON_GND}}},
+        'routes': {'r1': line_on('top', (0, 0), (5, 0)), 'r2': line_on('bottom', (5, 0), (8, 0))},
+        'vias': {'v': via}}
+    return {'boards': {'b': board}}
+
+
+def wire(layer, start, end):
+    return {'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+        {'route_type': 'wire', 'layer': layer, 'width': 0.2, **xy(*point)}
+        for point in (start, end)]}
+
+
+def circuit():
+    """The elements of `neutral_board`: the surface pad, the plated pad, the via, two traces."""
+    covered = {'is_covered_with_solder_mask': True, 'soldermask_margin': 0.1}
+    elements = [
+        {'type': 'pcb_smtpad', 'shape': 'circle', 'radius': 0.5, 'layer': 'top',
+         'pcb_port_id': 'p1', **xy(0, 0), **covered},
+        {'type': 'pcb_plated_hole', 'shape': 'circle', 'outer_diameter': 1.0,
+         'hole_diameter': 0.5, 'layers': ['top', 'bottom'], 'pcb_port_id': 'p2', **xy(5, 0),
+         **covered},
+        {'type': 'pcb_via', 'outer_diameter': 0.6, 'hole_diameter': 0.5, 'source_net_id': 'gnd',
+         'layers': ['top', 'bottom'], 'tented_on_top': True, 'tented_on_bottom': True,
+         **xy(8, 0)},
+        wire('top', (0, 0), (5, 0)), wire('bottom', (5, 0), (8, 0)),
+        {'type': 'source_net', 'source_net_id': 'gnd', 'name': 'GND'},
+        {'type': 'source_trace', 'source_trace_id': 't', 'connected_source_net_ids': ['gnd'],
+         'connected_source_port_ids': ['s1', 's2']}]
+    for port, x in (('1', 0), ('2', 5)):
+        elements += [{'type': 'source_port', 'source_port_id': f's{port}'},
+                     {'type': 'pcb_port', 'pcb_port_id': f'p{port}',
+                      'source_port_id': f's{port}', **xy(x, 0)}]
+    return elements
+
+
+def noted(*paths):
+    return check.Notes([('target.feature_dropped', path) for path in paths], False)
+
+
+class RenamedSourceTests(unittest.TestCase):
+    def source(self):
+        return {'tracks': [{'net': ''}], 'lands': [{'net': 'GND'}, {'net': ''}],
+                'areas': [{'net': None}], 'texts': []}
+
+    def test_the_one_net_without_a_name_takes_its_new_name(self):
+        source = self.source()
+        check.renamed_source(source, [('', 'Net-1')])
+        self.assertEqual(source, {'tracks': [{'net': 'Net-1'}],
+                                  'lands': [{'net': 'GND'}, {'net': 'Net-1'}],
+                                  'areas': [{'net': None}], 'texts': []})
+
+    def test_two_nets_without_a_name_cannot_be_told_apart(self):
+        source = self.source()
+        check.renamed_source(source, [('', 'Net-1'), ('', 'Net-2')])
+        self.assertEqual(source, self.source())
+
+
+class MaskTests(unittest.TestCase):
+    def cell(self, change=lambda elements: None, notes=(), document=None):
+        elements = circuit()
+        change(elements)
+        return check.compare_mask(document or neutral_board(), elements,
+                                  noted(*notes)).result()
+
+    def test_every_opening_agrees(self):
+        cell = self.cell()
+        # The surface pad has no side below, so it is three pads' faces less one.
+        self.assertEqual((cell['result'], cell['compared']), ('right', 5), cell)
+
+    def test_each_wrong_opening_needs_its_note(self):
+        def margin(value):
+            return lambda e: e[0].update(soldermask_margin=value)
+        cases = [
+            (margin(0.102), 1, f'{SMT}/padstack/margins'),
+            (lambda e: e[0].pop('soldermask_margin'), 1, f'{SMT}/padstack/margins/mask_top'),
+            (lambda e: e[1].update(is_covered_with_solder_mask=False), 2,
+             f'{THROUGH}/padstack/margins'),
+            (lambda e: e[2].update(tented_on_top=False), 1, f'{VIA}/padstack/tenting'),
+        ]
+        for change, faces, path in cases:
+            cell = self.cell(change)
+            self.assertEqual((cell['result'], len(cell['wrong'])), ('wrong', faces), cell)
+            self.assertEqual(self.cell(change, [path])['result'], 'noted', path)
+        # A note about another pad explains nothing.
+        self.assertEqual(self.cell(margin(0.2), [f'{THROUGH}/padstack/margins'])['result'],
+                         'wrong')
+
+    def test_a_margin_within_the_tolerance_is_right(self):
+        cell = self.cell(lambda e: e[0].update(soldermask_margin=0.1004))
+        self.assertEqual(cell['result'], 'right', cell)
+
+    def test_a_drawing_on_a_mask_layer_needs_a_note_that_counts_it(self):
+        document = neutral_board()
+        document['boards']['b']['graphics'] = {
+            f'g{i}': {'layer': 'mask_top'} for i in range(3)}
+        paths = [f'/boards/b/graphics/g{i}' for i in range(3)]
+        self.assertEqual(self.cell(document=document)['result'], 'wrong')
+        self.assertEqual(self.cell(notes=paths, document=document)['result'], 'noted')
+        self.assertEqual(self.cell(notes=paths[:2], document=document)['result'], 'wrong')
+        # A counted note lists one path and counts the three.
+        notes = check.Notes([('target.feature_dropped', paths[0])], False, [(3, paths[:1])])
+        cell = check.compare_mask(document, circuit(), notes).result()
+        self.assertEqual((cell['result'], cell['compared']), ('noted', 8), cell)
+
+    def test_a_pour_with_no_mask_says_an_opening_with_its_outline(self):
+        def square(size):
+            points = [(20, 20), (20 + size, 20), (20 + size, 20 + size), (20, 20 + size)]
+            return [{'curve': {'type': 'line', 'start': xy(*a), 'end': xy(*b)}}
+                    for a, b in zip(points, points[1:] + points[:1])]
+        document = neutral_board()
+        document['boards']['b']['graphics'] = {'open': {
+            'layer': 'mask_top', 'filled': True,
+            'geometry': {'type': 'area', 'region': {'outer': square(4)}}}}
+
+        def pour(size, **more):
+            points = [xy(20, 20), xy(20 + size, 20), xy(20 + size, 20 + size), xy(20, 20 + size)]
+            return lambda elements: elements.append(
+                {'type': 'pcb_copper_pour', 'shape': 'polygon', 'layer': 'top',
+                 'points': points, **more})
+        cell = self.cell(pour(4, covered_with_solder_mask=False), document=document)
+        self.assertEqual((cell['result'], cell['compared']), ('right', 6), cell)
+        # A covered pour opens nothing, so the opening still needs its note.
+        self.assertEqual(self.cell(pour(4), document=document)['result'], 'wrong')
+        # A bare pour of another size is not the opening, and no opening asks for it.
+        note = ['/boards/b/graphics/open']
+        cell = self.cell(pour(5, covered_with_solder_mask=False), note, document)
+        self.assertEqual((cell['result'], len(cell['wrong'])), ('wrong', 1), cell)
+        self.assertIn('has no opening', cell['wrong'][0])
+
+    def test_an_opening_on_a_hole_without_copper(self):
+        document = neutral_board()
+        pad = document['boards']['b']['footprints']['fp']['pads']['through']
+        pad['padstack']['layers'] = {}
+        pad['drills'][0]['plating'] = 'unplated'
+        hole = {'type': 'pcb_hole', 'hole_shape': 'circle', 'hole_diameter': 0.5, **xy(5, 0)}
+
+        def bare(elements):
+            elements[1] = dict(hole)
+
+        def covered(elements):
+            elements[1] = {**hole, 'is_covered_with_solder_mask': True, 'soldermask_margin': 0.1}
+        self.assertEqual(len(self.cell(bare, document=document)['wrong']), 2)
+        self.assertEqual(self.cell(covered, document=document)['result'], 'right')
+        # Copper of 0.2 mm with a margin of 0.1 mm ends inside the hole of 0.5 mm.
+        pad['padstack']['layers'] = {'top': disc(0.2), 'bottom': disc(0.2)}
+        self.assertEqual(self.cell(bare, document=document)['result'], 'right')
+        self.assertEqual(len(self.cell(covered, document=document)['wrong']), 2)
+
+
+class ConnectionTests(unittest.TestCase):
+    def cell(self, change=lambda elements: None, notes=(), document=None):
+        elements = circuit()
+        change(elements)
+        return check.compare_connections(document or neutral_board(), elements,
+                                         noted(*notes)).result()
+
+    def test_the_copper_of_each_net_is_as_connected(self):
+        cell = self.cell()
+        self.assertEqual((cell['result'], cell['compared']), ('right', 1), cell)
+
+    def test_a_cut_is_wrong_and_no_note_excuses_it(self):
+        def cut(elements):
+            elements[3] = wire('top', (0, 0), (3, 0))
+        cell = self.cell(cut, [f'{BOARD}/routes/r1', SMT, f'{SMT}/padstack/layers'])
+        self.assertEqual(cell['wrong'], ['net GND: 1 open, 0 in the source'])
+
+    def test_a_join_that_the_source_does_not_have_is_wrong(self):
+        document = neutral_board()
+        del document['boards']['b']['routes']['r1']
+        self.assertEqual(self.cell(document=document)['wrong'],
+                         ['net GND: 0 open, 1 in the source'])
+
+    def test_a_pour_with_a_gap_around_a_pad_does_not_join_it(self):
+        def poured(radius):
+            def change(elements):
+                corners = [(-2, -2), (2, -2), (2, 2), (-2, 2)]
+                gap = [{'x': radius, 'y': 0, 'bulge': 1}, {'x': -radius, 'y': 0, 'bulge': 1}]
+                elements[3] = {'type': 'pcb_copper_pour', 'shape': 'brep', 'layer': 'top',
+                               'source_net_id': 'gnd', 'brep_shape': {
+                                   'outer_ring': {'vertices': [xy(*p) for p in corners[::-1]]},
+                                   'inner_rings': [{'vertices': gap}]}}
+                elements.append(wire('top', (1.5, 0), (5, 0)))
+            return change
+        self.assertEqual(self.cell(poured(0.4))['result'], 'right')
+        self.assertEqual(self.cell(poured(0.8))['wrong'],
+                         ['net GND: 1 open, 0 in the source'])
+
+    def test_each_port_is_on_the_net_of_its_pad(self):
+        def other(elements):
+            elements.append({'type': 'source_net', 'source_net_id': 'x', 'name': 'X'})
+            elements[6]['connected_source_port_ids'] = ['s2']
+            elements.append({'type': 'source_trace', 'source_trace_id': 'u',
+                             'connected_source_net_ids': ['x'],
+                             'connected_source_port_ids': ['s1']})
+        self.assertIn('port at (0, 0): on net X, not the net of its pad',
+                      [t.replace('.000', '') for t in self.cell(other)['wrong']])
+
+        def none(elements):
+            elements[0].pop('pcb_port_id')
+        cell = self.cell(none)
+        self.assertEqual((cell['result'], len(cell['wrong'])), ('wrong', 1), cell)
+        self.assertEqual(self.cell(none, [f'{SMT}/net'])['result'], 'right')
+
+    def test_a_pad_in_pieces_needs_its_note(self):
+        document = neutral_board()
+        stack = document['boards']['b']['footprints']['fp']['pads']['smt']['padstack']
+
+        def square(x):
+            corners = [(x, -0.2), (x + 0.4, -0.2), (x + 0.4, 0.2), (x, 0.2)]
+            return {'op': 'union', 'region': {'outer': [
+                {'curve': {'type': 'line', 'start': xy(*a), 'end': xy(*b)}}
+                for a, b in zip(corners, corners[1:] + corners[:1])]}}
+        stack['layers']['top'] = {'state': 'shape', 'shape': {
+            'type': 'custom', 'operations': [square(-1.0), square(0.0)]}}
+
+        def pieces(elements):
+            elements[0:1] = [
+                {'type': 'pcb_smtpad', 'shape': 'polygon', 'layer': 'top', 'pcb_port_id': 'p1',
+                 'points': [xy(x, -0.2), xy(x + 0.4, -0.2), xy(x + 0.4, 0.2), xy(x, 0.2)]}
+                for x in (-1.0, 0.0)]
+        self.assertEqual(self.cell(pieces, document=document)['result'], 'wrong')
+        cell = self.cell(pieces, [f'{SMT}/padstack/layers'], document)
+        self.assertEqual(cell['result'], 'noted', cell)
+
+    def test_a_pad_that_no_element_holds_needs_its_note(self):
+        document = neutral_board()
+        pad = document['boards']['b']['footprints']['fp']['pads']['through']
+        pad['drills'][0]['profile'] = {'type': 'square', 'size': 0.5}
+
+        def gone(elements):
+            del elements[1]
+        # Without the pad, the two traces on its two layers do not meet.
+        self.assertEqual(self.cell(gone, document=document)['result'], 'wrong')
+        cell = self.cell(gone, [THROUGH], document)
+        self.assertEqual(cell['result'], 'noted', cell)
+
+
+class KeepoutTests(unittest.TestCase):
+    """A keepout from (1, 2) to (4, 6) on the top layer of a document."""
+    KEY = '/boards/board/keepouts/k'
+
+    def document(self, affects=('track', 'via', 'pad', 'pour', 'component')):
+        ends = points(corners(1, 2, 4, 6))
+        outer = [{'curve': {'type': 'line', 'start': a, 'end': b}}
+                 for a, b in zip(ends, ends[1:] + ends[:1])]
+        return {'boards': {'board': {
+            'layers': {'t': {'kind': 'copper', 'side': 'top'},
+                       'b': {'kind': 'copper', 'side': 'bottom'}},
+            'keepouts': {'k': {'layers': ['t'], 'regions': [{'outer': outer}],
+                               'affects': list(affects), 'restriction': 'prohibit'}}}}}
+
+    def element(self, **changes):
+        return {'type': 'pcb_keepout', 'shape': 'rect', 'center': {'x': 2.5, 'y': 4},
+                'width': 3, 'height': 4, 'layers': ['top'], 'allow_traces': False,
+                'allow_placements': False, **changes}
+
+    def result(self, document, elements, *paths):
+        notes = check.Notes([('target.feature_dropped', path) for path in paths], False)
+        return check.compare_keepouts(document, elements, notes).result()['result']
+
+    def test_both_directions(self):
+        document = self.document()
+        self.assertEqual(self.result(document, [self.element()]), 'right')
+        self.assertEqual(self.result(document, []), 'wrong')
+        self.assertEqual(self.result(document, [], self.KEY), 'noted')
+        self.assertEqual(self.result(document, [self.element(), self.element()]), 'wrong')
+        for change in ({'width': 3.1}, {'layers': ['bottom']}, {'allow_traces': True},
+                       {'allow_placements': True}, {'warning_only': True}):
+            self.assertEqual(self.result(document, [self.element(**change)], self.KEY), 'wrong',
+                             change)
+
+    def test_rules_that_no_field_holds_are_never_written(self):
+        document = self.document(['pour'])
+        self.assertEqual(self.result(document, [], self.KEY), 'noted')
+        self.assertEqual(self.result(document, [self.element()], self.KEY), 'wrong')
+
+
+class ReportTests(unittest.TestCase):
+    def run_script(self, elements, known):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            boards = folder / 'ours'
+            boards.mkdir()
+            (boards / 'one.circuit.json').write_text(json.dumps(elements))
+            (boards / 'one.source.json').write_text(json.dumps(source()))
+            (boards / 'one.notes.json').write_text(json.dumps({'document': [], 'circuit_json': []}))
+            (folder / 'known.json').write_text(json.dumps(known))
+            argv = ['script', str(folder / 'out'), str(boards), '--jobs', '1',
+                    '--known', str(folder / 'known.json')]
+            errors = io.StringIO()
+            with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stderr(errors), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = check.main()
+            return (code, (folder / 'out/circuit-json-acceptance.md').read_text(),
+                    errors.getvalue())
+
+    def test_new_known_and_gone_differences(self):
+        broken = written()
+        by_type(broken, 'pcb_board')['thickness'] = 1.5
+        entry = {'board': 'ours/one', 'column': 'outline', 'reason': 'a sample',
+                 'difference': 'thickness 1.500 mm, expected 1.600 mm'}
+        self.assertEqual(self.run_script(written(), [])[0], 0)
+        code, table, errors = self.run_script(broken, [])
+        self.assertEqual(code, 1)
+        self.assertIn('New differences', table)
+        self.assertIn(entry['difference'], errors)
+        code, table, _ = self.run_script(broken, [entry])
+        self.assertEqual(code, 0)
+        self.assertIn('wrong, all known: thickness 1.500 mm', table)
+        code, table, errors = self.run_script(written(), [entry])
+        self.assertEqual(code, 1)
+        self.assertIn('Known differences that are gone', table)
+        self.assertIn('take it off the list', errors)
+
+    def test_a_file_we_cannot_read_breaks_the_check(self):
+        elements = written()
+        by_type(elements, 'pcb_smtpad')['shape'] = 'star'
+        code, table, _ = self.run_script(elements, [])
+        self.assertEqual(code, 2)
+        self.assertIn('the check broke: ParseError: unknown shape star', table)
+
+    def test_every_known_difference_has_a_reason(self):
+        for entry in json.loads(check.KNOWN.read_text()):
+            self.assertEqual(sorted(entry), ['board', 'column', 'difference', 'reason'])
+            self.assertTrue(entry['reason'])
+
+
+class PartTests(unittest.TestCase):
+    """The values of components.circuit.json: R1 is 10k at (-20, 10)."""
+
+    KEY = '/boards/board/components/component-0'
+
+    def compare(self, *notes, **changes):
+        board = {'components': [{'designator': 'R1', 'side': 'Top', 'at': {'x': -20, 'y': 10},
+                                 'comment': '10k\u03a9', 'footprint': 'res0603',
+                                 'source_kind': 'simple_resistor'}]}
+        read = {'source': {'ftype': 'simple_resistor', 'resistance': 10000,
+                           'display_resistance': '10k\u03a9', 'display_value': '10k\u03a9'},
+                'metadata': {'footprintName': 'res0603'},
+                'cad': {'footprinter_string': 'res0603'}}
+        for element, fields in changes.items():
+            read[element] = None if fields is None else {**read[element], **fields}
+        elements = [
+            {'type': 'source_component', 'source_component_id': 's', 'name': 'R1',
+             **(read['source'] or {'ftype': 'simple_chip'})},
+            {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's',
+             'center': {'x': -20, 'y': 10}, 'layer': 'top'}]
+        if read['metadata'] is not None:
+            elements[1]['metadata'] = {'kicad_footprint': read['metadata']}
+        if read['cad'] is not None:
+            elements.append({'type': 'cad_component', 'pcb_component_id': 'p', **read['cad']})
+        said = check.Notes([('target.feature_dropped', self.KEY + path) for path in notes], False)
+        return check.compare_parts(check.source_parts(board), check.written_parts(elements), said)
+
+    def test_right_values(self):
+        cell = self.compare()
+        self.assertEqual((cell.wrong, cell.noted, cell.compared), ([], [], 1))
+
+    def test_wrong_values(self):
+        for changes, words in (({'source': {'display_value': '1k'}}, "value '1k'"),
+                               ({'source': {'display_resistance': '1k'}}, "displays '1k'"),
+                               ({'source': {'resistance': 1000}}, '1000 for the value'),
+                               ({'metadata': {'footprintName': 'res0805'}}, "name 'res0805'"),
+                               ({'cad': {'footprinter_string': 'res0805'}},
+                                "body from 'res0805'")):
+            # A note explains what is missing, never what is different.
+            cell = self.compare('/value', '/footprint/name', **changes)
+            self.assertTrue(any(words in s for s in cell.wrong), (words, cell.wrong))
+
+    def test_missing_values(self):
+        cell = self.compare(source=None, metadata=None, cad=None)
+        self.assertEqual(len(cell.wrong), 2, cell.wrong)
+        # A note excuses the value, but not a footprint name that fits its field.
+        cell = self.compare('/value', '/footprint/name', source=None, metadata=None, cad=None)
+        self.assertEqual(cell.wrong, ["part R1: footprint name None, expected 'res0603'"])
+        self.assertEqual(len(cell.noted), 1)
+
+    def test_only_a_footprint_name_over_256_bytes_may_be_noted_as_left_out(self):
+        for length, wrong in ((256, 1), (257, 0)):
+            source = [{'key': self.KEY, 'ref': 'U1', 'at': (0, 5), 'side': 'top', 'value': None,
+                       'footprint': 'n' * length, 'kind': None, 'part number': None}]
+            elements = [{'type': 'source_component', 'source_component_id': 's', 'name': 'U1'},
+                        {'type': 'pcb_component', 'pcb_component_id': 'p',
+                         'source_component_id': 's', 'center': {'x': 0, 'y': 5},
+                         'layer': 'top'}]
+            said = check.Notes([('target.feature_dropped', self.KEY + '/footprint/name')], False)
+            cell = check.compare_parts(source, check.written_parts(elements), said)
+            self.assertEqual((len(cell.wrong), len(cell.noted)), (wrong, 1 - wrong))
+
+    def chip(self, written, *notes):
+        source = [{'key': self.KEY, 'ref': 'U1', 'at': (0, 5), 'side': 'top', 'value': 'TL072',
+                   'footprint': None, 'kind': None, 'part number': None}]
+        element = {'type': 'source_component', 'source_component_id': 's', 'name': 'U1',
+                   'ftype': 'simple_chip'}
+        if written is not None:
+            element['display_value'] = written
+        elements = [element, {'type': 'pcb_component', 'pcb_component_id': 'p',
+                              'source_component_id': 's', 'center': {'x': 0, 'y': 5},
+                              'layer': 'top'}]
+        said = check.Notes([('target.feature_dropped', self.KEY + path) for path in notes], False)
+        return check.compare_parts(source, check.written_parts(elements), said)
+
+    def test_a_chip_with_its_value(self):
+        cell = self.chip('TL072')
+        self.assertEqual((cell.wrong, cell.noted), ([], []))
+
+    def test_a_chip_without_its_value(self):
+        self.assertEqual(self.chip(None).wrong, ["part U1: value None, expected 'TL072'"])
+        self.assertEqual(self.chip(None, '/value').wrong, [])
+
+    def test_a_chip_with_a_wrong_value(self):
+        cell = self.chip('TL074', '/value')
+        self.assertEqual(cell.wrong, ["part U1: value 'TL074', expected 'TL072'"])
+
+    def test_a_missing_part_is_wrong(self):
+        source = [{'key': self.KEY, 'ref': 'R1', 'at': (0, 0), 'side': 'top', 'value': None,
+                   'footprint': None, 'kind': None, 'part number': None}]
+        cell = check.compare_parts(source, [], check.Notes([], False))
+        self.assertEqual(cell.wrong, ['part R1: missing'])
+
+
+class SilkPartTests(unittest.TestCase):
+    def compare(self, part):
+        source = [{'key': '/graphics/0', 'side': 'top', 'width': 0.15,
+                   'part': 'R1', 'circle': None, 'area': None,
+                   'lines': [{'points': [(24, 15.8), (26, 15.8)],
+                              'fields': ['/geometry/path/0']}]}]
+        elements = [
+            {'type': 'source_component', 'source_component_id': 's', 'name': 'R1'},
+            {'type': 'pcb_component', 'pcb_component_id': 'c', 'source_component_id': 's'},
+            {'type': 'pcb_silkscreen_line', 'pcb_component_id': part, 'layer': 'top',
+             'x1': 24, 'y1': 15.8, 'x2': 26, 'y2': 15.8, 'stroke_width': 0.15}]
+        return check.compare_silk(source, [], elements, check.Notes([], False))
+
+    def test_right_part(self):
+        self.assertEqual(self.compare('c').wrong, [])
+
+    def test_wrong_part(self):
+        self.assertTrue(any('in R2, expected R1' in s for s in self.compare('R2').wrong))
+
+    def test_no_part(self):
+        self.assertTrue(any('in no part, expected R1' in s for s in self.compare('').wrong))
+
+    def test_a_part_whose_name_a_note_leaves_out(self):
+        parts = [{'key': f'/boards/board/components/component-{i}', 'ref': 'L1', 'side': 'top',
+                  'at': (5.0 * i, 0.0)} for i in range(2)]
+        elements = [e for i, name in enumerate(('L1', '')) for e in (
+            {'type': 'source_component', 'source_component_id': f's{i}', 'name': name},
+            {'type': 'pcb_component', 'pcb_component_id': f'c{i}', 'source_component_id': f's{i}',
+             'layer': 'top', 'center': {'x': 5.0 * i, 'y': 0.0}})]
+
+        def second(parts, *paths):
+            notes = check.Notes([('target.feature_dropped', path) for path in paths], True)
+            return check.with_dropped_names(parts, elements, notes)[2]['name']
+        note = parts[1]['key'] + '/designator'
+        self.assertEqual(second(parts, note), 'L1')
+        self.assertEqual(second(parts, '/components/1/designator'), 'L1')
+        # Without its own note, or with no part or two parts at its place, it stays without a name.
+        self.assertEqual(second(parts), '')
+        self.assertEqual(second(parts, parts[0]['key'] + '/designator'), '')
+        self.assertEqual(second(parts[:1], note), '')
+        self.assertEqual(second(parts + [{**parts[1], 'ref': 'L2'}], note), '')
+
+    def test_the_part_of_a_text_and_of_an_object_in_the_document(self):
+        board = source()
+        board['board']['components'] = [{'designator': 'R1', 'side': 'Top'}]
+        board['board']['layers'].append({'kind': 'Silkscreen', 'side': 'Top', 'position': None})
+        silk = len(board['board']['layers']) - 1
+        board['board']['texts'] = [{'layer': silk, 'content': 'A', 'height': 1.0, 'component': part,
+                                    'at': {'x': 1.0, 'y': 2.0}} for part in (0, None)]
+        self.assertEqual([t['part'] for t in check.source_board(board)['silk_texts']], ['R1', ''])
+        document = {'components': {'c': {'designator': 'R2'}}}
+        for owner, expected in ((None, ''), ({'kind': 'component', 'id': 'c'}, 'R2'),
+                                ({'kind': 'graphic', 'id': 'c'}, '')):
+            self.assertEqual(check.part_of(document, {'owner': owner}), expected)
+
+
+class DrawingTests(unittest.TestCase):
+    """A courtyard rectangle of R1, a fabrication line, a mechanical line, and a text."""
+    DRAWN = '/boards/board/graphics/graphic-'
+
+    def fixture(self):
+        board, elements = source(), written()
+        layers = board['board']['layers']
+        layers += [{**layer('Other', 'Top'), 'purpose': 'Courtyard'},
+                   {**layer('Other', 'Bottom'), 'purpose': 'Assembly'}, layer('Other', 'Top')]
+
+        def line(on, y):
+            return {'Line': {'layer': on, 'from': {'x': 1, 'y': y}, 'to': {'x': 4, 'y': y},
+                             'width': 0.1, 'owner': None}}
+        board['board']['graphics'] = [
+            {'Area': {'layer': 4, 'contour': lines(corners(4, 9, 6, 11)), 'holes': [],
+                      'owner': 'R1'}},
+            line(5, 2), line(6, 3)]
+        board['board']['texts'] = [{'layer': 5, 'content': 'A1', 'height': 1.5,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        elements += [
+            {'type': 'pcb_courtyard_polygon', 'layer': 'top', 'pcb_component_id': 'p',
+             'points': points(corners(4, 9, 6, 11))},
+            {'type': 'pcb_fabrication_note_path', 'layer': 'bottom', 'stroke_width': 0.1,
+             'route': points([(1, 2), (4, 2)])},
+            {'type': 'pcb_note_line', 'layer': 'top', 'x1': 1, 'y1': 3, 'x2': 4, 'y2': 3,
+             'stroke_width': 0.1},
+            {'type': 'pcb_fabrication_note_text', 'layer': 'bottom', 'text': 'A1',
+             'font_size': 1.5, 'anchor_position': {'x': 25, 'y': 10}}]
+        return board, elements
+
+    def test_every_drawing_is_there(self):
+        found = cells(*self.fixture())['drawings']
+        self.assertEqual((found['result'], found['compared']), ('right', 4), found)
+
+    def test_a_missing_or_moved_drawing_needs_a_note(self):
+        board, elements = self.fixture()
+        elements.remove(by_type(elements, 'pcb_note_line'))
+        self.assertEqual(cells(board, elements)['drawings']['result'], 'wrong')
+        found = cells(board, elements, self.DRAWN + '2')['drawings']
+        self.assertEqual(found['result'], 'noted', found)
+        board, elements = self.fixture()
+        by_type(elements, 'pcb_fabrication_note_path')['layer'] = 'top'
+        self.assertEqual(cells(board, elements)['drawings']['result'], 'wrong')
+
+    def test_a_counted_note_excuses_no_more_than_its_count(self):
+        board, elements = self.fixture()
+        board['board']['graphics'] += [
+            {'Line': {'layer': 6, 'from': {'x': 1, 'y': y}, 'to': {'x': 4, 'y': y},
+                      'width': 0.1, 'owner': None}} for y in (5, 6, 7)]
+        for count, result in ((4, 'noted'), (3, 'wrong')):
+            without = [e for e in elements if e['type'] != 'pcb_note_line']
+            notes = {'document': [], 'circuit_json': [
+                {'code': 'target.feature_dropped', 'paths': [self.DRAWN + '2'], 'count': count}]}
+            found = check.compare(check.source_board(board), without, check.adapted_notes(notes))
+            self.assertEqual(found['drawings']['result'], result, found)
+
+    def test_a_counted_note_on_a_field_excuses_that_field_only(self):
+        def text(number, group='Fab'):
+            return {'key': f'/texts/{number}', 'group': group, 'turn': 0.0, 'mirror': True}
+
+        turned = {'turn': 90.0, 'mirror': None, 'knockout': None, 'anchor': None}
+        plain = {**turned, 'turn': 0.0}
+
+        def result(count, *pairs):
+            notes = check.Notes([('target.feature_dropped', '/texts/0/mirror')], False,
+                                [(count, ['/texts/0/mirror'])])
+            notes.budget({f'/texts/{i}': 'Fab' for i in range(4)})
+            cell = check.Cell(len(pairs))
+            for own, read in pairs:
+                check.compare_look(cell, own, read, 'text', notes)
+            # It never excuses a text that is missing.
+            self.assertFalse(notes.spare('Fab'))
+            return len(cell.noted), len(cell.wrong)
+
+        three = [(text(i), plain) for i in range(3)]
+        self.assertEqual(result(3, *three), (3, 0))
+        self.assertEqual(result(2, *three), (2, 1))
+        # Neither another field of the same layer nor the same field of another layer.
+        self.assertEqual(result(4, (text(1), turned)), (1, 1))
+        self.assertEqual(result(4, (text(1, 'Other'), plain)), (0, 1))
+
+
+class UnseenLossTests(unittest.TestCase):
+    """Faults that once came out right."""
+
+    def test_a_small_gap_that_is_filled_is_wrong(self):
+        # 0.03 mm2, less than the edges of the plane times the tolerance.
+        board = source()
+        board['board']['copper'][4]['Region']['holes'].append(ring(10, 12, 0.1))
+        found = cells(board, written())['areas']
+        self.assertEqual(found['result'], 'wrong', found)
+        self.assertTrue(all('is missing' in text for text in found['wrong']), found)
+
+    def test_a_small_gap_that_is_extra_is_wrong(self):
+        elements = written()
+        by_type(elements, 'pcb_copper_pour')['brep_shape']['inner_rings'].append(
+            {'vertices': [{'x': 10.1, 'y': 12, 'bulge': 1}, {'x': 9.9, 'y': 12, 'bulge': 1}]})
+        found = cells(source(), elements)['areas']
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_silkscreen_text_must_stand_as_the_source_has_it(self):
+        fixture = SilkscreenTests('test_each_fault_is_wrong').fixture
+        for field, value, path in (('ccw_rotation', 90, '/rotation'),
+                                   ('is_mirrored', True, '/mirror'),
+                                   ('is_knockout', True, '/knockout'),
+                                   ('anchor_alignment', 'top_left', '/anchor')):
+            board, elements = fixture()
+            board['board']['texts'][0].update(
+                rotation_deg=0.0, mirrored=False, knockout=False,
+                anchor={'horizontal': 'Center', 'vertical': 'Center'})
+            drawn = SilkscreenTests.DRAWN + '0', '/boards/board/texts/text-0'
+            text = by_type(elements, 'pcb_silkscreen_text')
+            before = cells(board, elements, drawn[0])['silkscreen']
+            self.assertEqual(before['wrong'], [], before)
+            text[field] = value
+            found = cells(board, elements, drawn[0])['silkscreen']
+            self.assertEqual(len(found['wrong']), 1, (field, found))
+            found = cells(board, elements, drawn[0], drawn[1] + path)['silkscreen']
+            self.assertEqual((found['wrong'], found['result']), ([], 'noted'), (field, found))
+
+    def test_copper_text_keeps_its_size(self):
+        board, elements = source(), written()
+        board['board']['texts'] = [{'layer': 1, 'content': 'I', 'height': 2.0,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        text = {'type': 'pcb_copper_text', 'text': 'I', 'layer': 'top',
+                'anchor_position': {'x': 25, 'y': 10}, 'font_size': 1.0}
+        self.assertEqual(cells(board, elements + [text])['areas']['result'], 'wrong')
+
+    def test_copper_far_larger_than_a_letter_is_not_one(self):
+        board, elements = source(), written()
+        board['board']['texts'] = [{'layer': 1, 'content': 'I', 'height': 2.0,
+                                    'at': {'x': 25.0, 'y': 10.0}}]
+        blob = {'type': 'pcb_copper_pour', 'pcb_copper_pour_id': 'i', 'shape': 'polygon',
+                'layer': 'top', 'points': points(corners(15, 2, 35, 18))}
+        found = cells(board, elements + [blob], '/texts/0')['areas']
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_part_keeps_its_turn_and_whether_it_is_fitted(self):
+        part = {'designator': 'R1', 'side': 'Top', 'at': {'x': 1, 'y': 2},
+                'fitted': False, 'rotation_deg': 90.0}
+        placed = {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's',
+                  'center': {'x': 1, 'y': 2}, 'layer': 'top', 'do_not_place': True, 'rotation': 90}
+        def found(**changes):
+            elements = [{'type': 'source_component', 'source_component_id': 's', 'name': 'R1'},
+                        {**placed, **changes}]
+            return check.compare_parts(check.source_parts({'components': [part]}),
+                                       check.written_parts(elements),
+                                       check.Notes([], False)).wrong
+        self.assertEqual(found(), [])
+        self.assertEqual(len(found(do_not_place=False)), 1)
+        self.assertEqual(len(found(do_not_place=None)), 1)
+        self.assertEqual(len(found(rotation=270)), 1)
+
+    def test_a_port_away_from_every_pad_is_wrong(self):
+        elements = circuit()
+        next(e for e in elements if e['type'] == 'pcb_port')['x'] += 0.05
+        found = check.compare_connections(neutral_board(), elements, noted()).result()
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_note_that_nothing_is_left_out_excuses_nothing_missing(self):
+        elements = written()
+        elements.remove(by_type(elements, 'pcb_via'))
+        notes = {'document': [], 'circuit_json': [
+            {'code': 'geometry.approximated', 'paths': ['/boards/board/vias/copper-0']}]}
+        found = check.compare(check.source_board(source()), elements, check.adapted_notes(notes))
+        for column in ('nets', 'drills', 'pads'):
+            self.assertEqual(found[column]['result'], 'wrong', found[column])
+
+    def test_a_note_on_the_margins_does_not_say_that_a_mask_is_open(self):
+        elements = circuit()
+        elements[0].pop('soldermask_margin')
+        elements[0]['is_covered_with_solder_mask'] = True
+        found = check.compare_mask(neutral_board(), elements,
+                                   noted(f'{SMT}/padstack/margins')).result()
+        self.assertEqual(found['result'], 'wrong', found)
+
+    def test_a_wire_keeps_its_width_to_its_end(self):
+        board, elements = TrackTests('test_tracks_and_each_fault').fixture()
+        elements[-1]['route'][-1]['width'] = 0.7
+        self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
+
+
+class StackedViaTests(unittest.TestCase):
+    def test_holes_at_one_place_pair_by_their_layers(self):
+        def hole(start, end, key):
+            return {'plated': True, 'shape': {'x': 1.0, 'y': 2.0, 'w': 0.1, 'h': 0.1, 'r': 0.05,
+                                              'turn': 0.0}, 'span': (start, end), 'key': key}
+        upper, lower = hole('top', 'inner1', 'a'), hole('inner1', 'bottom', 'b')
+        cell = check.compare_drills([upper, lower], [lower, upper],
+                                    check.adapted_notes({'document': [], 'circuit_json': []}))
+        self.assertEqual(cell.result()['result'], 'right', cell.result())
+
+
+class FrameTests(unittest.TestCase):
+    def test_a_framed_text_is_expected_in_the_lines_of_its_frame(self):
+        board = source()
+        board['board']['layers'].append(layer('Silkscreen', 'Top', None))
+        text = {'layer': len(board['board']['layers']) - 1, 'at': {'x': 2.0, 'y': 3.0},
+                'content': 'SAMPLE TEXT', 'height': 1.0, 'font': None}
+        board['board']['texts'] = [dict(text), {**text, 'frame': {
+            'lines': ['SAMPLE', 'TEXT'], 'extension': 0.0}}]
+        found = check.source_board(board)['silk_texts']
+        self.assertEqual([t['text'] for t in found], ['SAMPLE TEXT', 'SAMPLE\nTEXT'])
+
+
+if __name__ == '__main__':
+    unittest.main()

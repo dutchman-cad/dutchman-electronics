@@ -1,8 +1,10 @@
 //! Against KiCad 10.0.8's measured boundaries of our CC0 font probe.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
-use super::super::{embedded_face, spatial, step_outline, Geometry, MIN_CIRCLE_SIDES};
+use super::super::{spatial, step_outline, Geometry, MIN_CIRCLE_SIDES};
 use super::*;
 use board_model::InputFormat;
+use board_text::{embedded_face, outline};
+use geo::{Coord, LineString, MultiPolygon, Polygon};
 
 fn distance(p: Coord, a: Coord, b: Coord) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);

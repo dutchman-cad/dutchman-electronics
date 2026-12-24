@@ -22,9 +22,14 @@
 //! every drill cut out, at its height in the stack and its own copper thickness, extruded upward
 //! from its lower face, in plain copper color and with no mask.
 //!
+//! Copper on a layer whose place in the stack is not known ([`Board::unplaced_copper`]) is drawn on
+//! no layer, and a note names the layer; a pad's drill there is still cut. A via that ends on such
+//! a layer keeps its face rings and its drill and gets no ring on any inner layer.
+//!
 //! The default path uses the neutral board model. The KiCad STEP drawing policy
 //! uses finer polygons, raised pad copper, and planar mask and ink sheets.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -119,14 +124,14 @@ impl Mask {
 }
 
 /// The most an arc's polyline strays from the true arc, in mm.
-pub const CHORD: f64 = 0.02;
+pub const CHORD: f64 = board_text::CHORD;
 /// The chord tolerance of Altium overlay arcs: every chord, and every corner of a polygon drawn
 /// round the outside of an arc (which strays `1 / cos(5.625 deg)` farther), stays within
 /// 0.005 mm of the true circle. Circles up to about 1 mm in radius keep the
 /// [`MIN_CIRCLE_SIDES`] they already had.
 const ALTIUM_CHORD: f64 = 0.004975;
 /// KiCad layer comparison needs sub-micron chords on small copper rings.
-const KICAD_CHORD: f64 = 0.0005;
+const KICAD_CHORD: f64 = board_text::KICAD_CHORD;
 /// Keep narrow KiCad ink and copper boundaries below the comparison's area bound.
 const KICAD_THIN: f64 = 0.0001;
 /// How thick copper is, in mm (35 um, 1 oz): bare pads and copper under the mask are each
@@ -181,7 +186,7 @@ pub const MAX_SOLID_FACES: usize = 250_000;
 /// [`MAX_COORDINATE`] allows.
 const MAX_ARC_POINTS: usize = 4096;
 /// The farthest from the board origin, in mm, an overlay point may be (25 m, the reader's limit).
-const MAX_COORDINATE: f64 = 25_000.0;
+const MAX_COORDINATE: f64 = board_text::MAX_COORDINATE;
 /// The most copper and silkscreen items drawn; the rest are a Dropped note.
 const MAX_ITEMS: usize = 200_000;
 /// How much smaller than its drill's radius a via's copper bore is, in mm: our KiCad 10.0.8
@@ -219,6 +224,39 @@ fn coord(p: Point) -> Coord {
 
 fn finite(p: Point) -> bool {
     p.x.is_finite() && p.y.is_finite()
+}
+
+/// What an inner copper overlay is called: by its layer's name, and also by its number from the
+/// top when another copper layer of the stack has that name.
+fn inner_copper_name(layers: &[board_model::Layer], index: usize, name: &str) -> String {
+    let same = board_model::copper_stack(layers)
+        .iter()
+        .filter(|l| l.name == name)
+        .count();
+    match board_model::copper_number(layers, index).filter(|_| same > 1) {
+        Some(number) => format!("Copper {name} ({number})"),
+        None => format!("Copper {name}"),
+    }
+}
+
+/// The names of the layers at `indices`, quoted and listed for a note; past eight, the rest are
+/// counted.
+fn quoted_layers(layers: &[board_model::Layer], indices: impl Iterator<Item = usize>) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let mut more = 0usize;
+    for i in indices {
+        if names.len() < 8 {
+            if let Some(l) = layers.get(i) {
+                names.push(format!("{:?}", l.name));
+            }
+        } else {
+            more = more.saturating_add(1);
+        }
+    }
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    board_model::english_list(&names, board_model::Conjunction::And)
 }
 
 /// Steps needed for the chord tolerance and minimum circle resolution.
@@ -768,27 +806,6 @@ impl Pile {
     }
 }
 
-/// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
-fn embedded_face<'a>(
-    fonts: &'a [EmbeddedFont],
-    text: &board_model::Text,
-) -> Option<&'a EmbeddedFont> {
-    fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
-        let TextFont::TrueType {
-            name,
-            bold,
-            italic: true,
-        } = &text.font
-        else {
-            return None;
-        };
-        text.line_pitch?;
-        fonts
-            .iter()
-            .find(|f| f.family.eq_ignore_ascii_case(name) && f.bold == *bold && !f.italic)
-    })
-}
-
 /// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
 const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
@@ -832,7 +849,9 @@ fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
         return Vec::new();
     }
     let pen = match text.font {
-        board_model::TextFont::Stroke { width, .. } => width.min(text.height / 4.0),
+        board_model::TextFont::Stroke { width, .. } => {
+            width.min(text.height.min(text.cell_width()) / 4.0)
+        }
         _ => text.height * 0.1,
     };
     let margin = text
@@ -1494,7 +1513,7 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         if !matches!(t.font, TextFont::TrueType { .. })
             || t.line_pitch.is_none()
-            || embedded_face(fonts, t).is_some()
+            || board_text::embedded_face(fonts, t).is_some()
             || requested.contains(&t.font)
         {
             continue;
@@ -1539,8 +1558,11 @@ fn overlays_with_system_fonts_and_budget(
         Face(Side),
         /// An inner copper layer whose place in the stack is known, by layer index.
         Inner(usize),
-        /// A layer that stands for all copper (Multi-Layer), or inner copper with no place.
+        /// A layer that stands for all copper (Multi-Layer).
         Through,
+        /// A copper layer whose place in the stack is not known: its copper is on no layer we
+        /// draw.
+        Unplaced,
         /// No such layer, or not a copper layer.
         Unusable,
     }
@@ -1549,11 +1571,17 @@ fn overlays_with_system_fonts_and_budget(
             match (l.side, l.position) {
                 (Some(side), _) => On::Face(side),
                 (None, Some(_)) => On::Inner(i),
-                (None, None) => On::Through,
+                (None, None) if board.is_all_copper(i) => On::Through,
+                (None, None) => On::Unplaced,
             }
         }
         _ => On::Unusable,
     };
+    // Copper items on layers with no known place, counted by layer, and the vias that end on
+    // such a layer.
+    let mut unplaced_items = BTreeMap::<usize, usize>::new();
+    let mut unplaced_ends = BTreeSet::<usize>::new();
+    let mut unplaced_vias = 0usize;
     // The inner layers that get overlays (none unless asked for), and their piles.
     let inner_layers: Vec<usize> = if copper == Copper::All {
         (0..board.layers.len())
@@ -1579,12 +1607,12 @@ fn overlays_with_system_fonts_and_budget(
         })
         .collect();
     let mut faces = (top, bottom);
-    // Real fabs open the mask a little wider than each pad (and than each via not tented).
-    let usable = |e: &f64| e.is_finite() && (0.0..=MAX_MASK_EXPANSION).contains(e);
+    // Real fabs open the mask a little wider than each pad (and than each via not tented); a
+    // board may also say to open it narrower.
     let via_usable = |e: &f64| e.is_finite() && e.abs() <= MAX_MASK_EXPANSION;
     let expansion = board
         .solder_mask_expansion
-        .filter(usable)
+        .filter(via_usable)
         .unwrap_or(DEFAULT_SOLDER_MASK_EXPANSION);
     // A pad's or via's own expansion on one side (negative allowed), else the board's.
     let side_expansion = |own: Option<f64>| own.filter(via_usable).unwrap_or(expansion);
@@ -1739,6 +1767,15 @@ fn overlays_with_system_fonts_and_budget(
                             } else {
                                 hole.clone()
                             };
+                            // Which inner layers a via with such an end joins is not known: it
+                            // gets no ring on any of them, but its drill still cuts them.
+                            let lost_end = span.and_then(|(a, b)| {
+                                [a, b].into_iter().find(|&i| matches!(on(i), On::Unplaced))
+                            });
+                            if let Some(end) = lost_end.filter(|_| !inner_layers.is_empty()) {
+                                unplaced_ends.insert(end);
+                                unplaced_vias = unplaced_vias.saturating_add(1);
+                            }
                             for (((pile, drills), takes), &layer) in inner_piles
                                 .iter_mut()
                                 .zip(&mut inner_via_drills)
@@ -1748,8 +1785,12 @@ fn overlays_with_system_fonts_and_budget(
                                 if !in_span(*span, layer) {
                                     continue;
                                 }
-                                // A fabrication set's copper comes from its layer images only.
-                                if *takes && !fabrication {
+                                // A fabrication set's copper comes from its layer images,
+                                // which give up a via's lands when its ring is its own.
+                                if *takes
+                                    && (!fabrication || diameter > drill)
+                                    && lost_end.is_none()
+                                {
                                     pile.polygons.push(ring.clone());
                                 }
                                 drills.polygons.extend(copper_hole.clone());
@@ -1776,7 +1817,7 @@ fn overlays_with_system_fonts_and_budget(
                                 {
                                     pile.polygons.extend(copper_hole.clone());
                                 }
-                                if !fabrication {
+                                if !fabrication || diameter > drill {
                                     f.masked.polygons.push(ring.clone());
                                 }
                                 f.via_drill.polygons.extend(hole.clone());
@@ -2084,6 +2125,12 @@ fn overlays_with_system_fonts_and_budget(
                 inner = inner.saturating_add(1);
                 continue;
             }
+            // On no face and no inner layer. A pad's drill is still cut below.
+            (On::Unplaced, _) => {
+                let n = unplaced_items.entry(layer).or_default();
+                *n = n.saturating_add(1);
+                &[]
+            }
             (On::Unusable, _) => {
                 unusable = unusable.saturating_add(1);
                 continue;
@@ -2216,6 +2263,11 @@ fn overlays_with_system_fonts_and_budget(
     let mut budget = text_budget;
     let boolean_text = arcs::BooleanContours::new();
     for t in board.texts.iter().take(MAX_ITEMS) {
+        if matches!(on(t.layer), On::Unplaced) {
+            let n = unplaced_items.entry(t.layer).or_default();
+            *n = n.saturating_add(1);
+            continue;
+        }
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
             Some((LayerKind::SolderMask, Some(Side::Top))) if kicad => &mut top.opening,
@@ -2251,12 +2303,14 @@ fn overlays_with_system_fonts_and_budget(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            let embedded = embedded_face(fonts, t);
+            let embedded = board_text::embedded_face(fonts, t);
             let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
             let outlined = embedded
-                .map(|font| text::outline(t, &font.data, budget))
+                .map(|font| board_text::outline(t, &font.data, budget))
                 .or_else(|| {
-                    local.map(|(_, face)| text::outline_face(t, &face.data, face.index, budget))
+                    local.map(|(_, face)| {
+                        board_text::outline_face(t, &face.data, face.index, budget)
+                    })
                 });
             if let Some(outlined) = outlined {
                 match outlined {
@@ -2434,6 +2488,11 @@ fn overlays_with_system_fonts_and_budget(
             | Graphic::Line { layer, .. }
             | Graphic::Arc { layer, .. } => *layer,
         };
+        if matches!(on(l), On::Unplaced) {
+            let n = unplaced_items.entry(l).or_default();
+            *n = n.saturating_add(1);
+            continue;
+        }
         let pile = match board.layers.get(l).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
             Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
@@ -3173,7 +3232,7 @@ fn overlays_with_system_fonts_and_budget(
             let t = place.thickness.clamp(0.0, thickness);
             let z = (thickness - place.depth - t).clamp(0.0, (thickness - t).max(0.0));
             built.push(Built {
-                name: format!("Copper {}", layer.name),
+                name: inner_copper_name(&board.layers, i, &layer.name),
                 kind: "copper",
                 finish: None,
                 side: "inner",
@@ -3440,6 +3499,29 @@ fn overlays_with_system_fonts_and_budget(
             notes.push(json!({ "severity": "Dropped", "message": format!("{count} {what}") }));
         }
     }
+    let lost = unplaced_items
+        .values()
+        .fold(0usize, |a, &n| a.saturating_add(n));
+    if lost > 0 {
+        let names = quoted_layers(&board.layers, unplaced_items.keys().copied());
+        notes.push(json!({
+            "severity": "Dropped",
+            "message": format!(
+                "{lost} copper item(s) are drawn on no layer, as the layer stack does not say \
+                 where their layers lie: {names}"
+            ),
+        }));
+    }
+    if unplaced_vias > 0 {
+        let names = quoted_layers(&board.layers, unplaced_ends.iter().copied());
+        notes.push(json!({
+            "severity": "Dropped",
+            "message": format!(
+                "{unplaced_vias} via(s) have no ring on any inner layer, as the layer stack does \
+                 not say where the layers they end on lie: {names}"
+            ),
+        }));
+    }
     if texts.drawn > 0 {
         notes.push(json!({
             "severity": "Degraded",
@@ -3502,7 +3584,9 @@ fn overlays_with_system_fonts_and_budget(
 mod newstroke;
 mod system_fonts;
 pub use system_fonts::SystemFonts;
-mod quadratic;
+mod fit;
+pub(crate) use fit::fit_texts;
+pub use fit::frame_layout;
 mod silk;
 mod step_outline;
 mod text;
@@ -3762,3 +3846,35 @@ impl Geometry {
 
 #[cfg(test)]
 mod text_cross_format;
+
+#[cfg(test)]
+mod inner_name_tests {
+    use super::inner_copper_name;
+    use board_model::{Layer, LayerKind, StackPosition};
+
+    #[test]
+    fn inner_copper_layers_with_one_name_get_two_names() {
+        let layer = |name: &str, depth: f64| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side: None,
+            position: Some(StackPosition {
+                depth,
+                thickness: 0.035,
+            }),
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        let layers = [
+            layer("Top", 0.0),
+            layer("Ground", 1.0),
+            layer("Ground", 0.5),
+            layer("Power", 1.5),
+        ];
+        let name = |i: usize| inner_copper_name(&layers, i, &layers[i].name);
+        assert_eq!(name(1), "Copper Ground (3)");
+        assert_eq!(name(2), "Copper Ground (2)");
+        assert_eq!(name(3), "Copper Power");
+    }
+}

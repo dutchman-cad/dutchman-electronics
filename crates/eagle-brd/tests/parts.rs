@@ -280,3 +280,93 @@ fn libraries_of_one_name_are_told_apart_by_urn() {
         r.notes
     );
 }
+
+#[test]
+fn attribute_values_without_a_field_are_counted() {
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"/></packages></library></libraries><elements><element name="R1" library="L" package="P" value="10k" x="1" y="2"><attribute name="MPN" value="X-1" x="1" y="2" size="1" layer="27" display="off"/><attribute name="VENDOR" value="" x="1" y="2" size="1" layer="27" display="off"/><attribute name="VALUE" value="10k" x="1" y="2" size="1" layer="27" display="off"/></element></elements></board></drawing></eagle>"#;
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("1 part attribute values omitted")));
+}
+
+/// A circle on copper in a package is copper, and a polygon that only cuts out a pour is not.
+#[test]
+fn package_circles_are_read_and_cutouts_are_not_copper() {
+    let plain = concat!(
+        r#"<polygon width="0" layer="1" pour="cutout"><vertex x="30" y="2"/>"#,
+        r#"<vertex x="32" y="2"/><vertex x="30" y="4"/></polygon>"#,
+    );
+    let library = concat!(
+        r#"<library name="L"><packages><package name="P">"#,
+        r#"<circle x="1" y="2" radius="0.5" width="0.2" layer="1"/>"#,
+        r#"<polygon width="0" layer="1" pour="cutout"><vertex x="1" y="2"/>"#,
+        r#"<vertex x="3" y="2"/><vertex x="1" y="4"/></polygon>"#,
+        r#"</package></packages></library>"#,
+    );
+    let element =
+        r#"<element name="U1" library="L" package="P" value="v" x="10" y="20" rot="MR90"/>"#;
+    let xml = include_str!("boards/fusion/f02-track-via/f02-track-via.brd")
+        .replacen("<plain>", &format!("<plain>{plain}"), 1)
+        .replacen("<libraries>", &format!("<libraries>{library}"), 1)
+        .replacen("<elements>", &format!("<elements>{element}"), 1);
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    let [Graphic::Path { layer, owner, .. }] = r.board.graphics.as_slice() else {
+        panic!("{:?}", r.board.graphics);
+    };
+    // The part is mirrored, so its copper is on the bottom.
+    assert_eq!(r.board.layers[*layer].side, Some(Side::Bottom));
+    assert_eq!(owner.as_deref(), Some("U1"));
+    for text in [
+        "cut out a pour omitted",
+        "polygons omitted that cut out a pour",
+    ] {
+        assert!(r.notes.iter().any(|n| n.message.contains(text)), "{text}");
+    }
+}
+
+/// We draw a hatched polygon of no signal solid, and say so.
+#[test]
+fn a_hatched_polygon_of_no_signal_is_noted() {
+    let plain = concat!(
+        r#"<polygon width="0.2" layer="1" pour="hatch" spacing="1"><vertex x="30" y="2"/>"#,
+        r#"<vertex x="32" y="2"/><vertex x="30" y="4"/></polygon>"#,
+    );
+    let xml = include_str!("boards/fusion/f02-track-via/f02-track-via.brd").replacen(
+        "<plain>",
+        &format!("<plain>{plain}"),
+        1,
+    );
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    assert!(r.notes.iter().any(|n| n
+        .message
+        .contains("1 hatched copper polygon(s) of no signal")));
+}
+
+#[test]
+fn a_package_legend_belongs_to_its_own_part() {
+    // Two parts of one name at different places, and one that cannot be placed before them.
+    let element =
+        |x: u8| format!(r#"<element name="U1" library="L" package="P" value="v" x="{x}" y="20"/>"#);
+    let xml = format!(
+        concat!(
+            r#"<eagle version="9"><drawing><layers>"#,
+            r#"<layer number="1" name="Top" active="yes"/></layers><board><libraries>"#,
+            r#"<library name="L"><packages><package name="P">"#,
+            r#"<wire x1="-1" y1="0" x2="1" y2="0" width="0.2" layer="21"/>"#,
+            r#"<text x="0" y="1" size="1" layer="25">&gt;NAME</text></package></packages></library>"#,
+            r#"</libraries><elements><element name="bad" x="oops"/>{}{}</elements></board>"#,
+            r#"</drawing></eagle>"#
+        ),
+        element(10),
+        element(30)
+    );
+    let board = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert_eq!(board.graphics.len(), 2);
+    for g in &board.graphics {
+        assert!(matches!(g, Graphic::Path { owner: Some(o), .. } if o == "U1"));
+    }
+    let texts: Vec<_> = board.texts.iter().map(|t| (t.at.x, t.component)).collect();
+    assert_eq!(texts, [(10., Some(0)), (30., Some(1))]);
+}

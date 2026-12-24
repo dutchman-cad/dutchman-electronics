@@ -276,7 +276,7 @@ fn read_says_why_an_older_kicad_file_is_refused() -> Result<(), Box<dyn std::err
     let board = dir.join("old.kicad_pcb");
     std::fs::write(
         &board,
-        "(kicad_pcb (version 20171130) (host pcbnew 5.1.12))",
+        "(kicad_pcb (version 20171129) (host pcbnew 5.1.12))",
     )?;
     let result = run(&[
         "read",
@@ -293,7 +293,7 @@ fn read_says_why_an_older_kicad_file_is_refused() -> Result<(), Box<dyn std::err
         v["error"]
             .as_str()
             .is_some_and(|e| e
-                .starts_with("This board's KiCad file version 20171130 is outside what we read")),
+                .starts_with("This board's KiCad file version 20171129 is outside what we read")),
         "{v}"
     );
     Ok(())

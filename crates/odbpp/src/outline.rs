@@ -10,6 +10,9 @@ const MAX_CONTOURS: usize = 10_000;
 const MAX_POINTS: usize = 1_000_000;
 const MAX_EDGES: usize = 10_000;
 const MAX_SYMBOLS: usize = 4096;
+/// The most vertices looked at while the exact edges and circles look for their contours. 10,000
+/// circles in 10,000 cutouts need at most half of it.
+const MAX_MATCH_TESTS: usize = 200_000_000;
 /// The largest coordinate we accept, in mm: ten times a large panel.
 const MAX_COORD: f64 = 100_000.0;
 /// Points closer than this, in mm, are the same point.
@@ -54,7 +57,7 @@ fn near(a: Point, b: Point) -> bool {
 }
 
 /// Checks a `UNITS=` line of a features-style file: only millimeters are read.
-fn units(value: &str, what: &str) -> Result<(), ReadError> {
+pub(super) fn units(value: &str, what: &str) -> Result<(), ReadError> {
     if value.trim() == "MM" {
         Ok(())
     } else {
@@ -232,7 +235,13 @@ pub(super) fn parse_edges(bytes: &[u8]) -> Result<Edges, ReadError> {
                     .zip(num(2).zip(num(3)))
                     .map(|((x1, y1), (x2, y2))| {
                         let (from, to) = (Point { x: x1, y: y1 }, Point { x: x2, y: y2 });
-                        out.edges.push((from, to, Segment::Line { from, to }));
+                        if near(from, to) {
+                            // A line without length is no edge: alone it would look like a
+                            // closed loop and take the place of the contour at its point.
+                            out.dropped = out.dropped.saturating_add(1);
+                        } else {
+                            out.edges.push((from, to, Segment::Line { from, to }));
+                        }
                     })
             }
             // `Y` is clockwise, measured on three arcs. `N` is in none of our exports, so its
@@ -356,9 +365,29 @@ pub(super) struct Report {
     pub dropped: usize,
 }
 
+/// The cell a point lies in, for finding the points within [`TOLERANCE`] of another: they are in the
+/// same cell or one beside it.
+fn cell(p: Point) -> (i64, i64) {
+    (
+        (p.x / (2.0 * TOLERANCE)).floor() as i64,
+        (p.y / (2.0 * TOLERANCE)).floor() as i64,
+    )
+}
+
 /// The outline from the profile, with each contour replaced by its exact chain of lines and arcs
 /// where the outline layer gives one.
-pub(super) fn build(profile: &Profile, edges: Option<Edges>) -> (Outline, Report) {
+pub(super) fn build(
+    profile: &Profile,
+    edges: Option<Edges>,
+) -> Result<(Outline, Report), ReadError> {
+    build_within(profile, edges, MAX_MATCH_TESTS)
+}
+
+fn build_within(
+    profile: &Profile,
+    edges: Option<Edges>,
+    most: usize,
+) -> Result<(Outline, Report), ReadError> {
     let mut contours: Vec<Contour> = std::iter::once(&profile.outer)
         .chain(&profile.holes)
         .map(|p| polygon(p))
@@ -367,6 +396,17 @@ pub(super) fn build(profile: &Profile, edges: Option<Edges>) -> (Outline, Report
     let mut report = Report::default();
     if let Some(edges) = edges {
         report.dropped = edges.dropped;
+        let mut tests = Budget::new(most, "the outline has too many points to match");
+        // Every vertex with its contour, by cell, so that a chain finds its contour without a walk
+        // over all of them.
+        let mut vertices: BTreeMap<(i64, i64), Vec<(usize, Point)>> = BTreeMap::new();
+        for (i, c) in contours.iter().enumerate() {
+            for s in &c.segments {
+                if let Segment::Line { from, .. } = s {
+                    vertices.entry(cell(*from)).or_default().push((i, *from));
+                }
+            }
+        }
         let mut pending = edges.edges;
         while !pending.is_empty() {
             let (first, mut end, s) = pending.remove(0);
@@ -389,17 +429,24 @@ pub(super) fn build(profile: &Profile, edges: Option<Edges>) -> (Outline, Report
                 chain.push(s);
                 closed = near(first, end);
             }
-            // A chain matches the profile contour that has one of its vertices at its start.
-            let twin = if closed {
-                contours.iter().enumerate().position(|(i, c)| {
-                    !exact.get(i).copied().unwrap_or(true)
-                        && c.segments
-                            .iter()
-                            .any(|s| matches!(s, Segment::Line { from, .. } if near(*from, first)))
-                })
-            } else {
-                None
-            };
+            // A chain matches the first profile contour that has one of its vertices at its start.
+            let mut twin: Option<usize> = None;
+            let (x, y) = cell(first);
+            for (dx, dy) in (-1i64..=1).flat_map(|dx| (-1i64..=1).map(move |dy| (dx, dy))) {
+                let at = (x.saturating_add(dx), y.saturating_add(dy));
+                let Some(found) = vertices.get(&at).filter(|_| closed) else {
+                    continue;
+                };
+                tests.spend(found.len())?;
+                for (i, from) in found {
+                    if twin.is_none_or(|t| *i < t)
+                        && !exact.get(*i).copied().unwrap_or(true)
+                        && near(*from, first)
+                    {
+                        twin = Some(*i);
+                    }
+                }
+            }
             match twin.and_then(|i| contours.get_mut(i).zip(exact.get_mut(i))) {
                 Some((c, e)) => {
                     *c = Contour { segments: chain };
@@ -409,15 +456,27 @@ pub(super) fn build(profile: &Profile, edges: Option<Edges>) -> (Outline, Report
             }
         }
         for (center, radius) in edges.circles {
-            let twin = contours.iter().enumerate().position(|(i, c)| {
-                !exact.get(i).copied().unwrap_or(true)
-                    && !c.segments.is_empty()
-                    && c.segments.iter().all(|s| {
+            let mut twin = None;
+            for (i, c) in contours.iter().enumerate() {
+                tests.spend(1)?;
+                if exact.get(i).copied().unwrap_or(true) || c.segments.is_empty() {
+                    continue;
+                }
+                let on_circle = c
+                    .segments
+                    .iter()
+                    .take_while(|s| {
                         matches!(s, Segment::Line { from, .. }
                         if ((from.x - center.x).hypot(from.y - center.y) - radius).abs()
                             < CIRCLE_TOLERANCE)
                     })
-            });
+                    .count();
+                tests.spend(on_circle)?;
+                if on_circle == c.segments.len() {
+                    twin = Some(i);
+                    break;
+                }
+            }
             match twin.and_then(|i| contours.get_mut(i).zip(exact.get_mut(i))) {
                 Some((c, e)) => {
                     *c = Contour {
@@ -444,5 +503,89 @@ pub(super) fn build(profile: &Profile, edges: Option<Edges>) -> (Outline, Report
     };
     wind(&mut outline.outer, true);
     outline.cutouts.iter_mut().for_each(|c| wind(c, false));
-    (outline, report)
+    Ok((outline, report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(x: f64, side: f64) -> Vec<Point> {
+        [
+            (0.0, 0.0),
+            (side, 0.0),
+            (side, side),
+            (0.0, side),
+            (0.0, 0.0),
+        ]
+        .map(|(dx, dy)| Point { x: x + dx, y: dy })
+        .to_vec()
+    }
+
+    fn edges_of(ring: &[Point]) -> Vec<(Point, Point, Segment)> {
+        ring.windows(2)
+            .map(|w| {
+                let (from, to) = (w[0], w[1]);
+                (from, to, Segment::Line { from, to })
+            })
+            .collect()
+    }
+
+    /// Fifty cutouts, their exact edges last cutout first, and a circle in one more cutout.
+    fn cutouts() -> (Profile, Edges) {
+        let mut holes: Vec<Vec<Point>> = (0..50)
+            .map(|i| square(1.0 + f64::from(i) * 2.0, 1.0))
+            .collect();
+        let mut edges = Edges::default();
+        for hole in holes.iter().rev() {
+            edges.edges.extend(edges_of(hole));
+        }
+        holes.push(square(200.0, 2.0));
+        let center = Point { x: 201.0, y: 1.0 };
+        edges.circles.push((center, 2f64.sqrt()));
+        let outer = square(0.0, 300.0);
+        (Profile { outer, holes }, edges)
+    }
+
+    #[test]
+    fn every_chain_and_circle_finds_its_own_contour() {
+        let (profile, edges) = cutouts();
+        let (outline, report) = build(&profile, Some(edges)).unwrap();
+        assert_eq!((report.exact, report.polygons), (51, 1));
+        assert_eq!((report.unused_edges, report.unused_circles), (0, 0));
+        for (i, cutout) in outline.cutouts.iter().take(50).enumerate() {
+            let left = 1.0 + i as f64 * 2.0;
+            assert_eq!(cutout.segments.len(), 4);
+            assert!((signed_area(cutout) + 1.0).abs() < 0.001);
+            assert!(cutout.segments.iter().all(|s| matches!(s,
+                Segment::Line { from, .. } if from.x >= left && from.x <= left + 1.0)));
+        }
+        assert!(matches!(
+            outline.cutouts[50].segments.as_slice(),
+            [Segment::Arc { radius, .. }] if (radius - 2f64.sqrt()).abs() < 0.001
+        ));
+    }
+
+    #[test]
+    fn matching_looks_only_at_nearby_vertices() {
+        // A walk over all contours would look at more than 4,000 vertices for the chains alone.
+        let (profile, edges) = cutouts();
+        assert!(build_within(&profile, Some(edges), 200).is_ok());
+    }
+
+    #[test]
+    fn too_many_vertices_at_one_position_are_refused() {
+        // Thirty cutouts and thirty closed chains, all at one point: 900 pairs or more.
+        let ring = square(5.0, 1.0);
+        let mut edges = Edges::default();
+        for _ in 0..30 {
+            edges.edges.extend(edges_of(&ring));
+        }
+        let profile = Profile {
+            outer: square(0.0, 300.0),
+            holes: vec![ring; 30],
+        };
+        let refused = build_within(&profile, Some(edges), 100);
+        assert!(matches!(refused, Err(ReadError::Invalid(why)) if why.contains("too many points")));
+    }
 }

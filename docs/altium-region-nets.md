@@ -1,4 +1,4 @@
-# Altium copper region nets
+# Altium copper region and pour nets
 
 Source: our original CC0 boards in `crates/altium-pcbdoc/tests/boards/` and
 that folder's `README.txt`. No external format sources were used.
@@ -35,14 +35,122 @@ a net. Bytes 5..7 identify the zero-based record in `/Polygons6/Data`:
 90 degrees, and Solid in that order. The solid region's index is 3,
 although the polygon's `POURINDEX` is 0 and the region's `SUBPOLYINDEX` is
 also 0. Those two properties must not be used as the polygon record index.
-The README already records bytes 5..7 as this reference for hatched pour tracks.
 The saved solid regions show the same reference, including both board faces.
 
 When a region has no direct net, the reader takes `NET` from its referenced
-polygon and resolves that index through `/Nets6/Data`. An absent `NET` stays
+polygon and resolves that index through `/Nets6/Data`. An absent `NET` is no net and stays
 `None`. Broken references produce a note and leave the region without a net.
 A direct net takes precedence over a polygon reference.
 
+## Tracks of hatched and outline-only pours
+
+Altium saves these pours as tracks. Their bytes hold the same two references. All 62 on
+`pour-modes` have `ff ff` at bytes 3..5, and the README gives the polygon of each:
+
+| Pour | Tracks | Bytes 5..7 | Polygon record | Polygon NET | Recorded net |
+|---|---|---|---|---|---|
+| None (outline only) | 4 | `00 00` | 0 | 0 | GND |
+| Hatched, 45 degrees | 34 | `01 00` | 1 | 0 | GND |
+| Hatched, 90 degrees | 24 | `02 00` | 2 | 0 | GND |
+
+The reader gives such a track its polygon's net, by the same rules as a region. A broken
+reference produces a note and leaves the track without a net. The tracks on a plane layer
+(`four-layer-planes`) hold `fe ff` at bytes 5..7. That is no polygon record, and those tracks
+mark where copper is left out, so they have no net to look up.
+
+None of our boards has an arc that belongs to a pour. An arc that names a polygon produces a
+note, and its net stays unknown. A board with a hatched pour on a named net whose outline has an
+arc, with the net and the number of saved arcs in its README, would show the reference.
+
+## Planes
+
 Split-plane polygons already use the documented `NET` property to calculate
 clearances (`planes.rs`); that same resolved name now also stays on the region.
+`/Board6/Data` also names a net for each whole plane in `PLANEnNETNAME`. It is not the net of the
+copper. On `four-layer-planes` it is VCC for Layer 2, but the part right of the split line has no
+`NET` and, by the README, no net. In `all-features`, before step 14 of its README, it named GND
+and +3V3 while neither region had a `NET`; Altium showed both planes on no net, and its Gerber
+files cleared every hole. A plane region without `NET` therefore stays on no net, whatever the
+board record or the layer's name says.
+
+A layer's name may hint at a net, for example when it holds a net's name. It is a name the
+designer typed, not a connection, so we do not read it either. When no region of a plane has a
+`NET` key, the reader names that plane in a warning: its vias and pads are cleared from it, and a
+design check of the converted board lists the connections that the plane would have made.
+
+## Fills
+
 Fills use the net index at bytes 3..5 already documented in `copper.rs`.
+
+## Pour definitions
+
+For a solid pour we also read its outline, so that a conversion can keep it as a designed pour.
+Each record of `/Polygons6/Data` is text. These are the fields we use, with the board and the
+number in its README.txt that shows each.
+
+| Field | What it means | Board and recorded value |
+|---|---|---|
+| `POLYGONTYPE` | `Polygon` for a pour; `Split Plane` for a part of an internal plane | `one-pour`: one polygon pour. `four-layer-planes`: split planes |
+| `KIND0`, `VX0`, `VY0`, and so on | The corners in mil, the first repeated at the end; `KIND` 0 for a straight edge to the next one | `one-pour`: (5, 5), (45, 5), (45, 25), and (5, 25) mm. `pour-modes`: the square x 2 to 12, y 10 to 20 |
+| `LAYER` | `TOP` or `BOTTOM` | `small-board`: one GND pour on each face, with 2, 2 to 48, 28 mm |
+| `NET` | The index in `/Nets6/Data`; absent for no net | `pour-modes`: 0 is GND. `one-pour`: no net |
+| `HATCHSTYLE` | `Solid`, `45Degree`, `90Degree`, or `None` | `pour-modes`: its four pours in these modes, saved as 1 region, 34, 24, and 4 tracks |
+
+A pour is listed only when all that names it in bytes 5..7 is saved copper regions on one layer
+and on its net, each with a corner inside the outline or within 0.001 mm of it. An inner layer is
+not on a face, whatever `LAYER` calls it.
+
+The thermal relief and the clearance come from the [design rules](altium-design-rules.md). For
+the relief we take the `PolygonConnect` rule that is on, is for every object, and comes before
+every other one that is on (the lowest `PRIORITY`, as `plane-polygon-connect` shows). A rule for
+some objects that comes first may hold for a pour, so then we give nothing. No board of ours has
+two clearance rules, so the clearance is read only when one `Clearance` rule is on and it is for
+every object. `CONNECTSTYLE` is
+`Relief`, `Direct`, or `NoConnect` (`plane-polygon-connect`), with `AIRGAPWIDTH` 10mil,
+`RELIEFCONDUCTORWIDTH` 10mil, and `RELIEFENTRIES` 4.
+
+### What becomes of each pour setting
+
+| Setting | Where the file holds it | Read | Neutral zone | KiCad zone |
+|---|---|---|---|---|
+| Outline, layer, net | The polygon record | Yes, for solid pours with straight edges | `boundary`, `layers`, `net` | Written |
+| Clearance | `Clearance` rule, `GAP` | Yes, when it is the only rule of its kind | `clearance` | `connect_pads` `clearance` |
+| Pad connection | `PolygonConnect` rule, `CONNECTSTYLE` | Yes: `Relief`, `Direct`, and `NoConnect` | `thermal.mode` | `connect_pads`, plain, `yes`, or `no` |
+| Relief gap and spoke width | `AIRGAPWIDTH` and `RELIEFCONDUCTORWIDTH` of that rule | Yes | `thermal.gap`, `thermal.spoke_width` | `thermal_gap`, `thermal_bridge_width` |
+| Spoke count | The same rule, `RELIEFENTRIES` | Yes | `thermal.spoke_count` | No token; a note says it is left out |
+| Spoke angle | The same rule, `POLYGONRELIEFANGLE` | No: our boards all have `90 Angle` | None | None |
+| Minimum width | Not proven | No | `min_width` | `min_thickness` |
+| Island removal and the smallest island | Not proven | No | `island_removal` | `island_removal_mode`, `island_area_min` |
+
+The KiCad writer writes a pour with saved copper as a zone only when it has the clearance, the
+minimum width, and the pad connection ([why](neutral-format/kicad-writer.md#saved-fills-and-a-refill)).
+We read no minimum width, so every Altium pour is still written as its saved copper.
+
+A polygon record of our boards also has fields named `REMOVEDEAD`, `REMOVEISLANDSBYAREA`,
+`AREATHRESHOLD`, `REMOVENECKS`, and `NECKWIDTHTHRESHOLD`. All pours of our boards have the same
+value in each of them, so no board tells what any of them does, and we read none. A connect rule may also give surface pads, through-hole pads, and vias their own
+settings, with `SMDPAD.`, `THPAD.`, and `VIA.` before each key. Openly licensed boards have
+`PolygonConnect` rules with that form; no board of ours does, and we do not read it.
+
+To find the field that a setting changes, save one board twice with that one setting changed, and
+run `python3 tools/altium-diff/pour_diff.py first.PcbDoc second.PcbDoc`. It prints the properties
+of the polygon records and of the design rules that differ, the bytes where the properties agree,
+and the names of the other streams that differ.
+
+These fields stay unread, and each needs a test board:
+
+| Field or case | Board that would show it |
+|---|---|
+| A curved edge of a pour | One pour with a rounded corner of a stated radius and a half-circle edge |
+| The order of overlapping pours (`POURINDEX`) | Two overlapping pours on two nets, filled in a stated order, then in the other |
+| Minimum width | Two copies of one pour that differ only in the neck width |
+| Island removal and the smallest island | Two files that differ only in "remove dead copper", and two that differ only in the area limit |
+| Spoke angle | One pour with 45 degree spokes, beside the same pour with 90 degree spokes |
+| Spoke count | Two copies of one pour that differ only in the number of spokes |
+| The order of two clearance rules | Two clearance rules with stated gaps, and the same board with their priorities swapped |
+| A connect rule by kind of object | One pour with a rule that gives surface pads, through-hole pads, and vias different connections |
+| A clearance rule for polygons only | One pour with a second clearance rule with the scope `InPolygon` and a stated gap |
+| `LAYER` of a pour on an inner signal layer | `four-layer` with one pour on each inner layer |
+| A shelved pour | `one-pour` with the pour shelved |
+| A cutout inside a pour | `one-pour` with a polygon cutout of stated corners |
+

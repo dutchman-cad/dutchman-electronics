@@ -132,6 +132,17 @@ tolerances are counted separately. Electrical grouping remains a loss even
 where track and arc net names are retained. Counts describe exported records,
 not necessarily distinct physical objects.
 
+## Shapes and polylines drawn outside pads
+
+Our exports draw dictionary shapes outside pads through UserPrimitiveRef after a Location, and
+polylines with PolyBegin, PolyStepSegment and a LineDescRef. We read three more forms by the same
+records seen elsewhere in them: a StandardPrimitiveRef outside a pad resolves in the standard
+dictionary as in a pad; an Xform rotation turns the shape as it turns a pad; and a polyline may
+carry its own LineDesc, as F3's Line does. A standard shape on a copper layer is copper of its
+Set's net. A PolyStepCurve in a polyline keeps a straight line to its end, as on a pour's edge,
+because no export gives its bulge. Mirrors, scales, and offsets of an Xform here, turns of lines and
+fills, and standard shapes of other kinds are counted in notes.
+
 ## Step 5: measured placement and BOM joins
 
 F5 (k10-one-resistor.xml), F6 (k10-one-bottom-resistor.xml) and F11
@@ -152,7 +163,9 @@ used as a package-definition reference. Quantity equals the RefDes count.
 All observed populate values are true; false is read as not fitted, which no
 export shows yet. BOM-only references never
 create components. Procurement and unrepresented package outlines remain losses.
-Copper Pad PinRef identifies componentRef and pin; ownership retains designator.
+Copper Pad PinRef identifies componentRef and pin; ownership retains designator, and pin
+is the pad number. k10-one-thru-hole-pads writes pin NPTH0 for the pad its board leaves
+unnumbered, so NPTH and a count is read as no number.
 
 ## Steps 6–7: silk strokes and explicit mask pads
 

@@ -109,12 +109,20 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Matrix, ReadError> {
     matrix.layers.sort_by_key(|l| l.row);
     let mut rows = BTreeSet::new();
     let mut names = BTreeSet::new();
+    let mut folders = BTreeSet::new();
     for l in &matrix.layers {
         if !rows.insert(l.row) {
             return Err(bad(format!("matrix: row {} is used twice", l.row)));
         }
         if !names.insert(l.name.as_str()) {
             return Err(bad(format!("matrix: layer {} is listed twice", l.name)));
+        }
+        // Two layers in one folder would read its files again for each of them.
+        if folder_name(&l.name).is_some_and(|folder| !folders.insert(folder)) {
+            return Err(bad(format!(
+                "matrix: layer {} has the folder of another layer",
+                l.name
+            )));
         }
     }
     Ok(matrix)

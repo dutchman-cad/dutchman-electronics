@@ -19,6 +19,16 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 rstar = "0.12"
 board-model = { path = "../board-model" }
 board-step = { path = "../board-step" }
+# The letter outlines of embedded TrueType fonts.
+board-text = { path = "../board-text" }
+# `convert`: the adapter into the neutral design document, that document with its notes, and the
+# writers of the three targets. All are crates of this repository.
+dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
+dutchman-board-model = { path = "../../board-format/crates/dutchman-board-model" }
+dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
+dutchman-board-format-tscircuit = { path = "../../board-format/crates/dutchman-board-format-tscircuit" }
+dutchman-board-format-kicad = { path = "../../board-format/crates/dutchman-board-format-kicad" }
+board-neutral = { path = "../board-neutral" }
 altium-pcbdoc = { path = "../altium-pcbdoc", optional = true }
 kicad-pcb = { path = "../kicad-pcb", optional = true }
 tscircuit-json = { path = "../tscircuit-json", optional = true }
@@ -31,9 +41,8 @@ miniz_oxide = { version = "0.9", optional = true }
 serde_json = "1"
 # Unites and cuts the overlay polygons (copper, silkscreen). MIT or Apache-2.0.
 geo = { version = "0.33", default-features = false }
-# Reads the letter outlines of the TrueType fonts a board embeds. MIT or Apache-2.0, no unsafe
-# code, and written for fonts from untrusted sources. Without its default features it parses
-# only the tables a glyph outline needs.
+# Finds the font a text names among the installed ones. MIT or Apache-2.0, no unsafe code, and
+# written for fonts from untrusted sources. The same version and features as in board-text.
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 # Downloads the 3D models a tscircuit board links by URL (item: models linked by URL), over HTTPS
@@ -50,13 +59,6 @@ optional = true
 [dependencies.sha2]
 version = "0.10"
 default-features = false
-
-# Applies embedded TrueType instructions in pure Rust; MIT or Apache-2.0.
-# KiCad renders at a fixed nominal size before scaling text to board units.
-[dependencies.skrifa]
-version = "0.44"
-default-features = false
-features = ["std"]
 
 [features]
 default = ["altium", "kicad", "tscircuit", "gerber", "eagle", "ipc2581", "odbpp", "easyeda"]
@@ -75,17 +77,19 @@ gerber = ["dep:gerber", "dep:miniz_oxide"]
 workspace = true
 
 [dev-dependencies]
-dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
-dutchman-board-model = { path = "../../board-format/crates/dutchman-board-model" }
-dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
-dutchman-board-format-tscircuit = { path = "../../board-format/crates/dutchman-board-format-tscircuit" }
-dutchman-board-format-kicad = { path = "../../board-format/crates/dutchman-board-format-kicad" }
 board-model = { path = "../board-model", features = ["serde"] }
 # Reads a board back from its JSON so the round-trip test can compare every float to the last
 # bit (`float_roundtrip` parses exactly; the default parser can be one bit off). MIT or Apache-2.0.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
+
+# One test checks the measured KiCad hinting against it directly; the version of board-text.
+# MIT or Apache-2.0.
+[dev-dependencies.skrifa]
+version = "0.44"
+default-features = false
+features = ["std"]
 
 [[example]]
 name = "altium-via-drills"
@@ -95,6 +99,11 @@ required-features = ["altium"]
 [[example]]
 name = "stress"
 test = true
+
+# Converts the boards that the scripts checking our written files read.
+[[example]]
+name = "board_to_targets"
+required-features = ["altium", "eagle", "kicad", "tscircuit"]
 
 # Checks local links and anchors across the repository's Markdown.
 [[test]]

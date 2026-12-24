@@ -322,7 +322,7 @@ fn signed_area(points: &[Point]) -> f64 {
 }
 
 /// True when `p` is inside the polygon (even-odd rule).
-fn inside(points: &[Point], p: Point) -> bool {
+pub(crate) fn inside(points: &[Point], p: Point) -> bool {
     let mut odd = false;
     for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
         if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {

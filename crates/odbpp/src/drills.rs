@@ -9,6 +9,9 @@ use board_model::{CopperItem, Hole, LayerKind, PadShape, Point};
 
 /// Positions this close, in mm, are the same position.
 const TOLERANCE: f64 = 0.001;
+/// The most pads looked at while the hits look for theirs. A real hit has about one pad on each
+/// copper layer; only many pads and many hits at one position come near this.
+const MAX_PAD_TESTS: usize = 20_000_000;
 
 /// Points bucketed by cell, to find the ones within [`TOLERANCE`] of another without comparing
 /// every pair.
@@ -30,8 +33,9 @@ impl Grid {
         self.cells.entry(Self::cell(p)).or_default().push(id);
     }
 
-    /// The ids stored near `p`, in the order of their addition within each cell.
-    fn near(&self, p: Point) -> Vec<usize> {
+    /// The ids stored near `p`, in the order of their addition within each cell. Each id
+    /// spends one of `tests`.
+    fn near(&self, p: Point, tests: &mut Budget) -> Result<Vec<usize>, ReadError> {
         let (cx, cy) = Self::cell(p);
         let mut out = Vec::new();
         for dx in [-1i64, 0, 1] {
@@ -40,12 +44,13 @@ impl Grid {
                     .cells
                     .get(&(cx.saturating_add(dx), cy.saturating_add(dy)))
                 {
+                    tests.spend(ids.len())?;
                     out.extend(ids.iter().copied());
                 }
             }
         }
         out.sort_unstable();
-        out
+        Ok(out)
     }
 }
 
@@ -301,20 +306,28 @@ pub(super) fn read(
         }
     }
     // Vias: the ring comes from the round via pads at the hit.
+    let mut tests = Budget::new(
+        MAX_PAD_TESTS,
+        "drills: too many pads and hits at one position",
+    );
+    let mut names = Budget::new(MAX_NET_NAME_BYTES, "drills: the net names are too long");
     let mut pads = Grid::default();
     for (id, (_, at, _, _)) in vias.round.iter().enumerate() {
         pads.add(*at, id);
     }
     let mut used = vec![false; vias.round.len()];
     let mut bare_vias = 0usize;
+    // Vias whose layers have rings of different sizes: the model holds one size.
+    let mut uneven = 0usize;
     for hit in via_hits {
         let found: Vec<usize> = pads
-            .near(hit.at)
+            .near(hit.at, &mut tests)?
             .into_iter()
             .filter(|i| {
-                vias.round
-                    .get(*i)
-                    .is_some_and(|(_, at, _, _)| close(*at, hit.at))
+                // A pad on a layer the drill does not reach is another via's.
+                vias.round.get(*i).is_some_and(|(layer, at, _, _)| {
+                    (hit.span.0..=hit.span.1).contains(layer) && close(*at, hit.at)
+                })
             })
             .collect();
         // The ring of the outermost layer's pad, as the IPC-2581 reader takes the first one.
@@ -323,6 +336,17 @@ pub(super) fn read(
             .filter_map(|i| vias.round.get(*i))
             .min_by_key(|(layer, _, _, _)| *layer)
             .map(|(_, _, d, net)| (*d, net.clone()));
+        let net = ring.as_ref().and_then(|(_, net)| net.as_ref());
+        names.spend(net.map_or(0, String::len))?;
+        let differs = ring.as_ref().is_some_and(|(d, _)| {
+            found
+                .iter()
+                .filter_map(|i| vias.round.get(*i))
+                .any(|(_, _, other, _)| (other - d).abs() > 0.000001)
+        });
+        if differs {
+            uneven = uneven.saturating_add(1);
+        }
         for i in found {
             if let Some(u) = used.get_mut(i) {
                 *u = true;
@@ -330,6 +354,8 @@ pub(super) fn read(
         }
         if ring.is_none() {
             bare_vias = bare_vias.saturating_add(1);
+            // The hit names no net.
+            board.nets_stated = false;
         }
         board.copper.push(CopperItem::Via {
             protection: Default::default(),
@@ -340,6 +366,12 @@ pub(super) fn read(
             layers: Some(hit.span),
             tented: [None; 2],
             mask_expansion: [None; 2],
+        });
+    }
+    if uneven > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("ODB++: {uneven} via(s) have rings of different sizes on their layers; each keeps the size on its topmost layer, and the other sizes are omitted"),
         });
     }
     let matched = used.iter().filter(|u| **u).count();
@@ -369,7 +401,7 @@ pub(super) fn read(
     let mut bare_plated = 0usize;
     for hit in hole_hits {
         let mut found = false;
-        for id in grid.near(hit.at) {
+        for id in grid.near(hit.at, &mut tests)? {
             if let Some(CopperItem::Pad {
                 at, hole, plated, ..
             }) = board.copper.get_mut(id)
@@ -390,7 +422,10 @@ pub(super) fn read(
             bare_plated = bare_plated.saturating_add(1);
         }
         // A hole with no copper pad is a round pad of its own size, as in our IPC-2581 reader.
+        // The hit names no net.
+        board.nets_stated = false;
         board.copper.push(CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             layer: hit.layer,

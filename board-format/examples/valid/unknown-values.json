@@ -73,6 +73,14 @@
           "anchor": "center",
           "position": { "x": 5, "y": 1 },
           "size": 1
+        },
+        "t2": {
+          "text": "Sample",
+          "layer": "silk",
+          "anchor": "bottom_left",
+          "position": { "x": 1, "y": 3 },
+          "size": 1,
+          "font": { "type": "true_type", "name": "Example Sans" }
         }
       }
     }

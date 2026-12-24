@@ -1,0 +1,34 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-project-rules: net classes and board minimums that only the project file k10-project-rules.kicad_pro states. Made with KiCad 10.0.9 (file version 20260206) by fixtures/kicad/add_project_rules.py, which also lets KiCad save the project file. All lengths are millimeters.
+
+Board: 40 x 30, two copper layers. Five straight tracks on the top copper from x = 10 to x = 20, one net each.
+
+| Net | y | width |
+|---|---|---|
+| USB_P | 10 | 0.12 |
+| USB_N | 10.27 | 0.12 |
+| +3V3 | 15 | 0.5 |
+| SIG | 15.66 | 0.12 |
+| MIX | 20 | 0.12 |
+
+Net classes   priority  clearance  track  via   via drill  pair width  pair gap
+Default       (last)    0.15       0.13   0.45  0.2        0.14        0.16
+Fast          0         0.1        0.12   0.5   0.25       0.12        0.17
+Power         1         0.3        0.5    0.8   0.4        0.18        0.19
+
+Patterns: USB_? gives Fast, +3V* gives Power, MIX gives Power, and M.X (a regular expression for MIX) gives Fast.
+
+Board minimums: clearance 0.09, track width 0.1, via diameter 0.4, through-hole drill 0.2, via annular ring 0.05, hole to hole 0.21, hole clearance 0.22, copper to board edge 0.23. Every other value in the project file is KiCad's own default.
+
+What KiCad 10.0.9 gives each net (the script prints it):
+
+| Net | Classes | clearance | track |
+|---|---|---|---|
+| USB_P | Fast | 0.1 | 0.12 |
+| USB_N | Fast | 0.1 | 0.12 |
+| +3V3 | Power | 0.3 | 0.5 |
+| SIG | Default | 0.15 | 0.13 |
+| MIX | Fast and Power | 0.1 | 0.12 |
+
+Its design rule check, errors only, reports nothing with the project file. Without it, it reports five errors: the clearance of 0.15 between USB_P and USB_N, and the four tracks of width 0.12.

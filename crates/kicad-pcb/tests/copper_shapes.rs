@@ -73,11 +73,16 @@ fn regions<'a>(o: &'a ReadOutcome, name: &str) -> Vec<(&'a Contour, &'a Vec<Cont
         .collect()
 }
 
+/// The one loss of these boards: the shapes of a part no longer move with it.
+const NO_TIE: &str = "their tie to the part is omitted";
+
 #[test]
 fn filled_copper_shapes_are_regions_and_their_strokes_tracks() {
     let o = board("k10-copper-shapes");
     assert!(
-        o.notes.iter().all(|n| n.severity == Severity::Info),
+        o.notes
+            .iter()
+            .all(|n| n.severity == Severity::Info || n.message.contains(NO_TIE)),
         "{:?}",
         o.notes
     );
@@ -246,14 +251,15 @@ fn a_footprints_zones_are_copper_in_board_coordinates() {
             );
         }
     }
-    // U2's keep-out rule area holds no copper and is named in a note; nothing else is lost.
+    // U2's keep-out rule area holds no copper and is read as a keepout; nothing is lost.
+    assert_eq!(o.board.keepouts.len(), 1);
     let other: Vec<&str> = o
         .notes
         .iter()
         .filter(|n| n.severity != Severity::Info)
         .map(|n| n.message.as_str())
         .collect();
-    assert_eq!(other, ["1 keep-out zone(s) (they hold no copper)"]);
+    assert!(other.is_empty(), "{other:?}");
 }
 
 #[test]
@@ -407,7 +413,9 @@ fn shapes_on_the_mask_layers_open_the_mask() {
     use std::f64::consts::PI;
     let o = board("k10-mask-shapes");
     assert!(
-        o.notes.iter().all(|n| n.severity == Severity::Info),
+        o.notes
+            .iter()
+            .all(|n| n.severity == Severity::Info || n.message.contains(NO_TIE)),
         "{:?}",
         o.notes
     );

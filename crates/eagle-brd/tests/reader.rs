@@ -328,3 +328,45 @@ fn dimension_reference_points_are_noted() {
         assert!(Eagle.read(xml(&bad).as_bytes()).is_err());
     }
 }
+
+/// A name of 60,000 letters is stated once in the file, and each object would keep a copy.
+#[test]
+fn one_long_name_is_not_copied_without_end() {
+    let long = "N".repeat(60_000);
+    let board = |net: &str, library: &str, part: &str, text: &str, parts: usize, each: usize| {
+        let wires = r#"<wire x1="0" y1="0" x2="1" y2="0" width="0.2" layer="1"/>"#.repeat(each);
+        let shapes: String = (0..each)
+            .map(|i| format!(r#"<smd name="{i}" x="{i}" y="0" dx="0.5" dy="0.5" layer="1"/>"#))
+            .collect();
+        let elements: String = (0..parts)
+            .map(|i| {
+                format!(
+                    r#"<element name="{part}{i}" library="{library}" package="P" x="0" y="{i}"/>"#
+                )
+            })
+            .collect();
+        format!(
+            r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><libraries><library name="{library}"><packages><package name="P">{shapes}<text x="0" y="0" size="1" layer="21">{text}</text></package></packages></library></libraries><elements>{elements}</elements><signals><signal name="{net}">{wires}</signal></signals></board></drawing></eagle>"#
+        )
+    };
+    for (what, xml) in [
+        ("net", board(&long, "L", "U", "T", 1, 1_200)),
+        ("library", board("N", &long, "U", "T", 1, 1_200)),
+        ("part", board("N", "L", &long, "T", 1, 1_200)),
+        ("text", board("N", "L", "U", &long, 1_200, 1)),
+    ] {
+        match Eagle.read(xml.as_bytes()) {
+            Err(board_model::ReadError::Invalid(why)) => {
+                assert!(why.contains("names are too long"), "{what}: {why}");
+            }
+            other => panic!("{what}: {:?}", other.map(|r| r.board.copper.len())),
+        }
+    }
+    // A few objects may have such names, and thousands may have ordinary ones.
+    for xml in [
+        board(&long, &long, &long, &long, 2, 10),
+        board("GND", "Library", "U", "T", 2, 1_200),
+    ] {
+        assert!(Eagle.read(xml.as_bytes()).is_ok());
+    }
+}

@@ -124,7 +124,7 @@ fn altium_frame_ink_matches_gerber() {
                     .collect()
             }
             TextFont::TrueType { .. } => {
-                let d = outline(t, &read.fonts[0].data, 1_000_000)
+                let d = board_text::outline(t, &read.fonts[0].data, 1_000_000)
                     .ok()
                     .unwrap()
                     .unwrap();
@@ -236,7 +236,7 @@ fn altium_frame_2_ink_matches_gerber() {
                 .map(|s| bounds(s.iter().map(|p| (p.x, p.y)), d.pen / 2.))
                 .collect()
         } else {
-            let d = outline(t, &read.fonts[0].data, 1_000_000)
+            let d = board_text::outline(t, &read.fonts[0].data, 1_000_000)
                 .ok()
                 .unwrap()
                 .unwrap();

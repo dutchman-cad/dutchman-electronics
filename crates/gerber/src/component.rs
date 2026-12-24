@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use board_model::{CopperItem, Placement, Point, Severity, Side};
 
 use crate::assemble::Notes;
-use crate::layer::{LayerFile, Object, PadFlash};
-use crate::shape::Bounds;
+use crate::layer::{FlashKind, LayerFile, Object, PadFlash};
+use crate::shape::{Area, Bounds, FlattenedArea};
 
 /// The most names a note lists.
 const MAX_LISTED: usize = 20;
@@ -280,10 +280,11 @@ pub(crate) fn pad_notes(refused: &[String], over_limit: &[String], notes: &mut N
         notes.add(
             Severity::Info,
             format!(
-                "part(s) whose pads on their copper layer are not all flashed SMD or BGA pads \
-                 that can be taken whole (a through-hole pad, a pad drawn as a region or a draw, \
-                 a pad with a hole, a pad a later clear object touches): all their pads stay \
-                 plain copper, so they get no standard body: {}",
+                "part(s) whose pads on their copper layer cannot all be taken whole (a pad drawn \
+                 as a region or a draw, a pad with a hole in its shape, a pad a later clear \
+                 object touches, a through-hole pad without flashed lands at its drilled hole on \
+                 both outer layers): their surface pads stay plain copper and their through-hole \
+                 pads belong to no part, so they get no standard body: {}",
                 listed(refused)
             ),
         );
@@ -307,8 +308,14 @@ pub(crate) fn pad_notes(refused: &[String], over_limit: &[String], notes: &mut N
 /// holes, and that no clear object after it can touch. Otherwise all of them stay in the layer's
 /// copper, so a part never gets some of its pads and then the body of another package: a
 /// through-hole pad (`ComponentPad`) has its hole in the drill files, and without it it would
-/// look like an SMD pad.
-pub(crate) fn pads(file: &LayerFile, layer: usize, owners: &BTreeSet<String>) -> Taken {
+/// look like an SMD pad. The objects in `through` already are through-hole pads
+/// ([`crate::lands`]): they are neither taken again nor a reason to refuse their part.
+pub(crate) fn pads(
+    file: &LayerFile,
+    layer: usize,
+    owners: &BTreeSet<String>,
+    through: &BTreeSet<usize>,
+) -> Taken {
     let mut taken = Taken::default();
     let mut refused: BTreeSet<&str> = file
         .other_pads
@@ -317,7 +324,7 @@ pub(crate) fn pads(file: &LayerFile, layer: usize, owners: &BTreeSet<String>) ->
         .filter(|n| owners.contains(*n))
         .collect();
     let mut by_part: BTreeMap<&str, Vec<&PadFlash>> = BTreeMap::new();
-    for p in &file.pads {
+    for p in file.pads.iter().filter(|p| !through.contains(&p.object)) {
         if owners.contains(&*p.refdes) && !refused.contains(&*p.refdes) {
             by_part.entry(&p.refdes).or_default().push(p);
         }
@@ -372,6 +379,13 @@ fn pad(
         return None;
     }
     Some(CopperItem::PolygonPad {
+        // The second field of `.P` (5.6.14) is the pad number.
+        number: p
+            .pin
+            .as_ref()
+            .and_then(|fields| fields.get(1))
+            .filter(|n| !n.is_empty())
+            .cloned(),
         net: object.net.as_deref().map(str::to_string),
         inner: Vec::new(),
         layer,
@@ -388,6 +402,162 @@ fn pad(
         tented: [Some(true); 2],
         mask_expansion: [None; 2],
     })
+}
+
+/// The solder mask openings of one side, and the drill files' hole points, each in order of x:
+/// what [`exposed`] looks a flash up in.
+pub(crate) struct Exposure {
+    /// Each opening with its box, in order of the box's left edge.
+    openings: Vec<(Bounds, FlattenedArea)>,
+    /// The farthest right edge of the openings up to and including each one.
+    reach: Vec<f64>,
+    /// Hole centers and slot ends, in order of x.
+    holes: Vec<Point>,
+}
+
+impl Exposure {
+    pub(crate) fn new(openings: &[Area], mut holes: Vec<Point>) -> Self {
+        let mut openings: Vec<(Bounds, FlattenedArea)> = openings
+            .iter()
+            .filter_map(|a| Some((a.bounds()?, FlattenedArea::new(a))))
+            .collect();
+        openings.sort_by(|a, b| a.0.min.x.total_cmp(&b.0.min.x));
+        let reach = openings
+            .iter()
+            .scan(f64::NEG_INFINITY, |far, (b, _)| {
+                *far = far.max(b.max.x);
+                Some(*far)
+            })
+            .collect();
+        holes.sort_by(|a, b| a.x.total_cmp(&b.x));
+        Exposure {
+            openings,
+            reach,
+            holes,
+        }
+    }
+
+    /// Whether an opening lies over `at`; `None` once `checks` passes [`MAX_PAD_CHECKS`].
+    pub(crate) fn open(&self, at: Point, checks: &mut usize) -> Option<bool> {
+        let end = self.openings.partition_point(|(b, _)| b.min.x <= at.x);
+        for ((b, area), reach) in self.openings.iter().zip(&self.reach).take(end).rev() {
+            if *reach < at.x {
+                break;
+            }
+            *checks = checks.saturating_add(1);
+            if *checks > MAX_PAD_CHECKS {
+                return None;
+            }
+            let inside = at.x <= b.max.x && at.y >= b.min.y && at.y <= b.max.y;
+            if inside && area.touches(at) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether a hole lies in the box; `None` once `checks` passes [`MAX_PAD_CHECKS`].
+    fn drilled(&self, area: Bounds, checks: &mut usize) -> Option<bool> {
+        let start = self.holes.partition_point(|p| p.x < area.min.x);
+        for p in self.holes.iter().skip(start) {
+            if p.x > area.max.x {
+                break;
+            }
+            *checks = checks.saturating_add(1);
+            if *checks > MAX_PAD_CHECKS {
+                return None;
+            }
+            if p.y >= area.min.y && p.y <= area.max.y {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+}
+
+/// The flashes without a `.P` that become pads of no part: a mask opening lies over the flash,
+/// no hole is drilled in it, it has no hole of its own shape, and no later clear object can
+/// touch it. `None` when finding them takes more than [`MAX_PAD_CHECKS`] comparisons.
+pub(crate) fn exposed(
+    file: &LayerFile,
+    layer: usize,
+    exposure: &Exposure,
+) -> Option<BTreeMap<usize, CopperItem>> {
+    let mut pads = BTreeMap::new();
+    if exposure.openings.is_empty() || file.flashes.is_empty() {
+        return Some(pads);
+    }
+    let clear: Vec<(usize, Bounds)> = file
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !o.dark)
+        .filter_map(|(i, o)| bounds(o).map(|b| (i, b)))
+        .collect();
+    if file.flashes.len().saturating_mul(clear.len()) > MAX_PAD_CHECKS {
+        return None;
+    }
+    let mut checks = 0usize;
+    for flash in file.flashes.iter().filter(|f| f.kind != FlashKind::Via) {
+        let Some(object) = file.objects.get(flash.object) else {
+            continue;
+        };
+        let Some(b) = bounds(object) else {
+            continue;
+        };
+        let touched = clear
+            .iter()
+            .any(|(j, cb)| *j > flash.object && cb.overlaps(&b));
+        if touched
+            || object.areas.iter().any(|a| !a.holes.is_empty())
+            || !exposure.open(flash.at, &mut checks)?
+            || exposure.drilled(b, &mut checks)?
+        {
+            continue;
+        }
+        pads.insert(
+            flash.object,
+            CopperItem::PolygonPad {
+                number: None,
+                net: object.net.as_deref().map(str::to_string),
+                inner: Vec::new(),
+                layer,
+                at: flash.at,
+                shapes: object.areas.iter().map(|a| a.outer.clone()).collect(),
+                bottom: None,
+                hole: None,
+                plated: false,
+                owner: None,
+                // The mask is the mask layer's: the pad opens none of its own.
+                tented: [Some(true); 2],
+                mask_expansion: [None; 2],
+            },
+        );
+    }
+    Some(pads)
+}
+
+/// The parts of a set without component layers: each designator the taken pads name, at the
+/// middle of its pads, on the side of the first one, at rotation 0.
+pub(crate) fn from_pads(pads: &BTreeMap<String, (Side, Bounds)>) -> Vec<Placement> {
+    pads.iter()
+        .map(|(designator, (side, b))| Placement {
+            designator: designator.clone(),
+            footprint: String::new(),
+            at: Point {
+                x: (b.min.x + b.max.x) / 2.0,
+                y: (b.min.y + b.max.y) / 2.0,
+            },
+            rotation_deg: 0.0,
+            side: *side,
+            models: Vec::new(),
+            models_hidden: false,
+            source_kind: String::new(),
+            comment: String::new(),
+            fitted: true,
+            height: None,
+        })
+        .collect()
 }
 
 fn bounds(o: &Object) -> Option<Bounds> {
@@ -422,7 +592,7 @@ mod tests {
             "{HEAD}D10*\n%TO.P,U9,1*%\n{flashes}%TD*%\n%LPC*%\n{clear}M02*\n"
         ));
         let owners: BTreeSet<String> = ["U9".to_string()].into();
-        let taken = pads(&f, 0, &owners);
+        let taken = pads(&f, 0, &owners, &BTreeSet::new());
         assert!(taken.over_limit && taken.pads.is_empty() && taken.refused.is_empty());
         let mut notes = Notes::default();
         pad_notes(&[], &["F_Cu.gtl".to_string()], &mut notes);
@@ -435,7 +605,7 @@ mod tests {
         let f = layer(&format!(
             "{HEAD}D10*\n%TO.P,U9,1*%\n{flashes}%TD*%\n%LPC*%\n{clear}M02*\n"
         ));
-        let taken = pads(&f, 0, &owners);
+        let taken = pads(&f, 0, &owners, &BTreeSet::new());
         assert!(!taken.over_limit);
         assert_eq!(taken.pads.len(), n - 100);
     }
@@ -454,7 +624,7 @@ mod tests {
              %TO.P,R5,1*%\nX0Y40000000D03*\n%TD*%\n%LPC*%\nX2000000Y30500000D03*\nM02*\n"
         ));
         let owners: BTreeSet<String> = ["R1", "R2", "R3", "R4"].map(String::from).into();
-        let taken = pads(&f, 0, &owners);
+        let taken = pads(&f, 0, &owners, &BTreeSet::new());
         let owned: Vec<String> = taken
             .pads
             .values()
@@ -464,12 +634,15 @@ mod tests {
             })
             .collect();
         assert_eq!(owned, ["R1", "R1"]);
+        // Each keeps the number its own .P gives.
+        let numbers: Vec<_> = taken.pads.values().map(CopperItem::pad_number).collect();
+        assert_eq!(numbers, [Some("1"), Some("2")]);
         assert_eq!(taken.refused, ["R2", "R3", "R4"]);
         assert!(!taken.over_limit);
         let mut notes = Notes::default();
         pad_notes(&taken.refused, &[], &mut notes);
         assert!(notes.list().iter().any(|n| n.severity == Severity::Info
-            && n.message.contains("all their pads stay plain copper")
+            && n.message.contains("their surface pads stay plain copper")
             && n.message.ends_with(": R2, R3, and R4")));
     }
 

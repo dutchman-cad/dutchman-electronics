@@ -74,6 +74,8 @@ pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
 struct Budget {
     vertices: usize,
     work: usize,
+    max_vertices: usize,
+    max_work: usize,
 }
 impl Budget {
     fn work(&mut self, amount: usize) -> Result<(), &'static str> {
@@ -81,7 +83,7 @@ impl Budget {
             .work
             .checked_add(amount)
             .ok_or("more than 20,000,000 contact work units")?;
-        if self.work > MAX_WORK {
+        if self.work > self.max_work {
             return Err("more than 20,000,000 contact work units");
         }
         Ok(())
@@ -135,7 +137,7 @@ impl Budget {
                     .vertices
                     .checked_add(1)
                     .ok_or("more than 1,000,000 curve points")?;
-                if self.vertices > MAX_VERTICES {
+                if self.vertices > self.max_vertices {
                     return Err("more than 1,000,000 curve points");
                 }
                 if !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1e7 || p.y.abs() > 1e7 {
@@ -170,7 +172,7 @@ impl Budget {
     }
 }
 
-struct Edge(Line<f64>);
+pub(crate) struct Edge(pub(crate) Line<f64>);
 impl RTreeObject for Edge {
     type Envelope = AABB<[f64; 2]>;
     fn envelope(&self) -> Self::Envelope {
@@ -272,7 +274,7 @@ impl RTreeObject for Piece {
 }
 
 // Map-based union/find avoids indexing with input-derived values.
-fn root(parents: &mut BTreeMap<usize, usize>, id: usize) -> usize {
+pub(crate) fn root(parents: &mut BTreeMap<usize, usize>, id: usize) -> usize {
     let mut current = id;
     while let Some(&next) = parents.get(&current) {
         if next == current {
@@ -290,13 +292,58 @@ fn root(parents: &mut BTreeMap<usize, usize>, id: usize) -> usize {
     }
     current
 }
-fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
+pub(crate) fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
     let a = root(parents, a);
     let b = root(parents, b);
     parents.insert(a.max(b), a.min(b));
 }
 
-fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
+/// The islands of touching copper, by the same geometry [`check`] uses, whatever nets the
+/// items name: each island the indexes into [`Board::copper`] of its items, islands in the order
+/// of their first item. An item with no copper on any layer is in none, and an item's pieces are
+/// one island. A reader uses this for a source that names no nets, so the limits on vertices and
+/// work are higher than the check's: it reads a whole copper image.
+pub fn islands(board: &Board) -> Result<Vec<Vec<usize>>, &'static str> {
+    let mut found = contacts(
+        board,
+        MAX_VERTICES.saturating_mul(8),
+        MAX_WORK.saturating_mul(10),
+    )?;
+    let mut first: BTreeMap<usize, usize> = BTreeMap::new();
+    for (piece, &item) in found.items.iter().enumerate() {
+        match first.get(&item) {
+            Some(&other) => join(&mut found.parents, other, piece),
+            None => {
+                first.insert(item, piece);
+            }
+        }
+    }
+    let mut islands: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (piece, &item) in found.items.iter().enumerate() {
+        islands
+            .entry(root(&mut found.parents, piece))
+            .or_default()
+            .insert(item);
+    }
+    Ok(islands
+        .into_values()
+        .map(|items| items.into_iter().collect())
+        .collect())
+}
+
+/// Which pieces of copper touch: a union of piece numbers, with each piece's net, whether it is
+/// more than region copper, and the item it came from.
+struct Contacts<'a> {
+    parents: BTreeMap<usize, usize>,
+    labels: Vec<(Option<&'a str>, bool)>,
+    items: Vec<usize>,
+}
+
+fn contacts(
+    board: &Board,
+    max_vertices: usize,
+    max_work: usize,
+) -> Result<Contacts<'_>, &'static str> {
     if board.copper.len() > MAX_ITEMS {
         return Err("more than 200,000 source items");
     }
@@ -310,7 +357,7 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             source_vertices = source_vertices
                 .checked_add(c.segments.len().max(1))
                 .ok_or("more than 1,000,000 source segments")?;
-            if source_vertices > MAX_VERTICES {
+            if source_vertices > max_vertices {
                 return Err("more than 1,000,000 source segments");
             }
             Ok(())
@@ -383,14 +430,17 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
     // an Eagle board lists about a hundred layers, nearly all of them drawings.
     if source_vertices
         .checked_mul(layers.len().max(1))
-        .is_none_or(|n| n > MAX_VERTICES)
+        .is_none_or(|n| n > max_vertices)
     {
         return Err("more than 1,000,000 source segments expanded by layer");
     }
     let mut budget = Budget {
         vertices: 0,
         work: 0,
+        max_vertices,
+        max_work,
     };
+    let mut items = Vec::new();
     let mut parents = BTreeMap::new();
     let mut trees: BTreeMap<usize, RTree<Piece>> = BTreeMap::new();
     let mut labels = Vec::new();
@@ -467,6 +517,7 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 return Err("more than 200,000 expanded copper pieces");
             }
             labels.push((item.net(), !matches!(item, CopperItem::Region { .. })));
+            items.push(item_id);
             parents.insert(id, id);
             let piece = Piece {
                 shape: Shape::new(polygon),
@@ -508,6 +559,19 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             tree.insert(piece);
         }
     }
+    Ok(Contacts {
+        parents,
+        labels,
+        items,
+    })
+}
+
+fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
+    let Contacts {
+        mut parents,
+        labels,
+        ..
+    } = contacts(board, MAX_VERTICES, MAX_WORK)?;
     // Per island: its named nets, and whether it holds anything but region copper.
     let mut islands: BTreeMap<usize, (BTreeSet<String>, bool)> = BTreeMap::new();
     for (id, (net, joins)) in labels.into_iter().enumerate() {
@@ -613,9 +677,16 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             if span.is_some_and(|(a, b)| !layers.contains(&a) || !layers.contains(&b)) {
                 return Err("a via span refers to a nonphysical copper layer");
             }
+            // A reader may list the layers in another order than the stack, so the depths count where
+            // the layers have them.
+            let depth = |l: usize| Some(board.layers.get(l)?.position?.depth);
+            let within = |l: usize, a: usize, b: usize| match (depth(l), depth(a), depth(b)) {
+                (Some(l), Some(a), Some(b)) if a != b => a.min(b) <= l && l <= a.max(b),
+                _ => a.min(b) <= l && l <= a.max(b),
+            };
             return Ok(layers
                 .iter()
-                .filter(|&&l| span.is_none_or(|(a, b)| l >= a.min(b) && l <= a.max(b)))
+                .filter(|&&l| span.is_none_or(|(a, b)| within(l, a, b)))
                 .map(|&l| {
                     (
                         l,
@@ -713,11 +784,10 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             return Err("a pad has invalid bottom dimensions");
         }
     }
-    let source = board
-        .layers
-        .get(layer)
-        .ok_or("a pad refers to a missing layer")?;
-    let all = source.side.is_none() && source.position.is_none();
+    if layer >= board.layers.len() {
+        return Err("a pad refers to a missing layer");
+    }
+    let all = board.is_all_copper(layer);
     let targets = if all { layers.to_vec() } else { vec![layer] };
     let mut result = Vec::new();
     for target in targets {
@@ -788,6 +858,59 @@ mod tests {
             width: 0.4,
             net: net.map(str::to_owned),
         }
+    }
+
+    /// The layers are listed as top, bottom, and the one between them, as a source may do that lists
+    /// its planes last. A via from the top to the inner layer does not reach the bottom.
+    #[test]
+    fn a_blind_via_spans_the_layers_between_its_ends_by_depth() {
+        let layer = |name: &str, side, depth| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side,
+            position: Some(crate::StackPosition {
+                depth,
+                thickness: 0.035,
+            }),
+            purpose: None,
+            pair: None,
+            counts: None,
+        };
+        let mut board = board();
+        board.layers = vec![
+            layer("top", Some(Side::Top), 0.0),
+            layer("bottom", Some(Side::Bottom), 1.5),
+            layer("inner", None, 0.7),
+        ];
+        let via = |layers| CopperItem::Via {
+            protection: crate::ViaProtection::default(),
+            net: Some("A".into()),
+            at: Point { x: 0.0, y: 0.0 },
+            diameter: 0.8,
+            drill: 0.4,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+            layers,
+        };
+        let on = |layer: usize, net: &str| {
+            let mut track = track(Some(net), 0.0, 0.0);
+            if let CopperItem::Track { layer: own, .. } = &mut track {
+                *own = layer;
+            }
+            track
+        };
+        // Net B on the bottom lies under the via of net A.
+        let mut shorts = |layers| {
+            board.copper = vec![via(layers), on(1, "B")];
+            check(&board).0.shorts.len()
+        };
+        assert_eq!(shorts(Some((0, 2))), 0);
+        assert_eq!(shorts(Some((0, 1))), 1);
+        assert_eq!(shorts(Some((2, 1))), 1);
+        assert_eq!(shorts(None), 1);
+        // From the top to the bottom, the inner layer is between the two.
+        board.copper = vec![via(Some((0, 1))), on(2, "B")];
+        assert_eq!(check(&board).0.shorts.len(), 1);
     }
 
     /// Drawing layers do not count toward the work bound: only copper and plane layers are
@@ -1054,6 +1177,7 @@ mod contact_tests {
 
     fn pad(shapes: Vec<Contour>, hole: Option<Hole>, plated: bool) -> CopperItem {
         CopperItem::PolygonPad {
+            number: None,
             layer: 2,
             at: Point { x: 0.0, y: 0.0 },
             shapes,
@@ -1291,6 +1415,8 @@ mod contact_tests {
         let mut budget = Budget {
             vertices: MAX_VERTICES,
             work: MAX_WORK,
+            max_vertices: MAX_VERTICES,
+            max_work: MAX_WORK,
         };
         assert_eq!(
             budget.work(1),
@@ -1338,6 +1464,7 @@ mod contact_tests {
             for size in [0.0, 0.6, 0.8] {
                 let mut board = through_board();
                 board.copper.push(CopperItem::Pad {
+                    number: None,
                     layer: 2,
                     at: Point { x: 0.0, y: 0.0 },
                     shape: crate::PadShape::Round,

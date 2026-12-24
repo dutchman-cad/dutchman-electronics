@@ -1,0 +1,43 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "project-rules",
+    "name": "Net classes, rules, and a differential pair",
+    "attributes": { "PCB_NUMBER": "DN-0200", "BOARD_ID": "${PCB_NUMBER}-A" }
+  },
+  "boards": {
+    "b1": {
+      "boundary": [
+        {
+          "outer": [
+            { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 40, "y": 0 } } },
+            { "curve": { "type": "line", "start": { "x": 40, "y": 0 }, "end": { "x": 40, "y": 20 } } },
+            { "curve": { "type": "line", "start": { "x": 40, "y": 20 }, "end": { "x": 0, "y": 20 } } },
+            { "curve": { "type": "line", "start": { "x": 0, "y": 20 }, "end": { "x": 0, "y": 0 } } }
+          ]
+        }
+      ],
+      "nets": {
+        "n1": { "net_name": "GND", "classes": ["default"] },
+        "n2": { "net_name": "USB_P", "classes": ["usb"] },
+        "n3": { "net_name": "USB_N", "classes": ["usb"] },
+        "n4": { "net_name": "SPARE" }
+      },
+      "netclasses": {
+        "default": { "name": "Default", "clearance": 0.2, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3 },
+        "usb": { "name": "USB", "clearance": 0.15, "track_width": 0.2, "via_diameter": 0.5, "via_drill": 0.25, "diff_pair_width": 0.18, "diff_pair_gap": 0.16 }
+      },
+      "differential_pairs": {
+        "usb_data": { "name": "USB", "positive": "n2", "negative": "n3" }
+      },
+      "rules": {
+        "clearance": { "scope": [ { "type": "all" } ], "constraint": { "type": "clearance", "min": 0.15 } },
+        "track": { "scope": [ { "type": "all" } ], "constraint": { "type": "track_width", "min": 0.15 } },
+        "via": { "scope": [ { "type": "all" } ], "constraint": { "type": "via", "diameter": 0.5, "drill": 0.25 } },
+        "pair": { "scope": [ { "type": "net_class", "id": "usb" } ], "constraint": { "type": "differential_pair", "gap": 0.16, "width": 0.18, "max_skew": 0.5 } },
+        "expression": { "scope": [ { "type": "all" } ], "constraint": { "type": "opaque", "language": "source-query", "expression": "InNet('GND')" } }
+      }
+    }
+  }
+}

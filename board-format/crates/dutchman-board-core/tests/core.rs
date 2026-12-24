@@ -16,7 +16,7 @@ use dutchman_board_core::{
 };
 
 /// The initial stable codes the specification reserves, in its table order.
-const SPEC_CODES: [&str; 16] = [
+const SPEC_CODES: [&str; 17] = [
     "source.opaque_retained",
     "source.unsupported_dropped",
     "source.recovery_applied",
@@ -31,6 +31,7 @@ const SPEC_CODES: [&str; 16] = [
     "rule.opaque_retained",
     "target.feature_dropped",
     "target.intent_flattened",
+    "target.setting_derived",
     "fidelity.invalidated",
     "legacy.unclassified",
 ];
@@ -79,6 +80,11 @@ fn a_note_starts_from_its_registered_default() {
     assert_eq!(
         (info.severity, info.disposition),
         (Severity::Info, Disposition::RetainedOpaque)
+    );
+    let derived = Note::new("target.setting_derived", Stage::Encode, "x");
+    assert_eq!(
+        (derived.severity, derived.disposition),
+        (Severity::Info, Disposition::Substituted)
     );
 }
 
@@ -416,4 +422,46 @@ fn a_command_report_carries_the_documented_members() {
     assert_eq!(value["status"], "ok");
     assert!(value["refusal"].is_null());
     assert_eq!(value["loss_counts"]["degraded"], 1);
+}
+
+#[test]
+fn what_is_left_out_is_said_in_plain_words() {
+    for (path, message) in [
+        (
+            "/boards/b/vias/v/drills",
+            "A via loses a hole, or a setting of one in the file. Compare it with the original \
+             board.",
+        ),
+        (
+            "/boards/b/components/c/pads/1/padstack/thermal",
+            "A pad loses its settings for how pads and zones join in the file. Check there how \
+             pads and zones join.",
+        ),
+        (
+            "/boards/b/vias/v",
+            "A via could not be written and is missing from the file. Add it there if you need it.",
+        ),
+        (
+            "/free_models",
+            "This is not in the file: the board's free models. Compare it with the original board.",
+        ),
+    ] {
+        assert_eq!(dutchman_board_core::not_written("the file", path), message);
+    }
+}
+
+#[test]
+fn notes_that_say_the_same_are_counted_in_one() {
+    let lost = |path: &str, message: &str| {
+        Note::new("target.feature_dropped", Stage::Encode, message).with_path(path)
+    };
+    let gathered = dutchman_board_core::gather(vec![
+        lost("/a", "one"),
+        lost("/b", "two"),
+        lost("/c", "one"),
+    ]);
+    assert_eq!(gathered.len(), 2);
+    assert_eq!(gathered[0].count, 2);
+    assert_eq!(gathered[0].field_paths, ["/a", "/c"]);
+    assert_eq!(gathered[1].field_paths, ["/b"]);
 }

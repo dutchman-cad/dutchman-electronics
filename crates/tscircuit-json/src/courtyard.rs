@@ -61,6 +61,15 @@ fn contour(e: &Value) -> Option<Contour> {
             if p.len() > 1 && p.first() == p.last() {
                 p.pop();
             }
+            // Two points are one straight edge, which there and back would draw twice.
+            if let [from, to] = *p.as_slice() {
+                let segments = vec![Segment::Line { from, to }];
+                return Some(Contour { segments });
+            }
+            (p.len() >= 3).then(|| polygon(&p))
+        }
+        "pcb_courtyard_polygon" => {
+            let p = points(e, "points")?;
             (p.len() >= 3).then(|| polygon(&p))
         }
         _ => None,
@@ -88,7 +97,7 @@ pub(super) fn read(elements: &[Value]) -> (Vec<Courtyard<'_>>, usize) {
     let mut found = Vec::new();
     for e in elements.iter().filter(|e| is_courtyard(e)) {
         total = total.saturating_add(1);
-        let side = match text(e, "layer") {
+        let side = match layer_name(e) {
             Some("top") => Side::Top,
             Some("bottom") => Side::Bottom,
             _ => continue,
@@ -106,42 +115,49 @@ pub(super) fn read(elements: &[Value]) -> (Vec<Courtyard<'_>>, usize) {
 
 /// Adds a left-out layer for each side that has courtyards, with their outlines, for a layer
 /// mapping to resolve. The layers follow all others, so no earlier layer index changes.
-pub(super) fn add(board: &mut Board, found: &[Courtyard<'_>]) {
+pub(super) fn add(
+    layers: &mut Vec<Layer>,
+    graphics: &mut Vec<Graphic>,
+    found: &[Courtyard<'_>],
+    copied: &mut NameCopies,
+) -> Result<(), ReadError> {
     for side in [Side::Top, Side::Bottom] {
-        let index = board.layers.len();
+        let index = layers.len();
         let mut used = false;
         for courtyard in found.iter().filter(|c| c.side == side) {
             used = true;
+            copied.add(
+                courtyard.owner.unwrap_or_default(),
+                courtyard.contour.segments.len().saturating_add(1),
+            )?;
             let owner = courtyard.owner.map(str::to_string);
-            board
-                .graphics
-                .extend(courtyard.contour.segments.iter().map(|s| match *s {
-                    Segment::Line { from, to } => Graphic::Line {
-                        layer: index,
-                        from,
-                        to,
-                        width: PEN,
-                        owner: owner.clone(),
-                    },
-                    Segment::Arc {
-                        center,
-                        radius,
-                        start_deg,
-                        end_deg,
-                        ..
-                    } => Graphic::Arc {
-                        layer: index,
-                        center,
-                        radius,
-                        start_deg,
-                        end_deg,
-                        width: PEN,
-                        owner: owner.clone(),
-                    },
-                }));
+            graphics.extend(courtyard.contour.segments.iter().map(|s| match *s {
+                Segment::Line { from, to } => Graphic::Line {
+                    layer: index,
+                    from,
+                    to,
+                    width: PEN,
+                    owner: owner.clone(),
+                },
+                Segment::Arc {
+                    center,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    ..
+                } => Graphic::Arc {
+                    layer: index,
+                    center,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    width: PEN,
+                    owner: owner.clone(),
+                },
+            }));
         }
         if used {
-            board.layers.push(Layer {
+            layers.push(Layer {
                 name: name(side).into(),
                 kind: LayerKind::Other,
                 side: Some(side),
@@ -152,6 +168,7 @@ pub(super) fn add(board: &mut Board, found: &[Courtyard<'_>]) {
             });
         }
     }
+    Ok(())
 }
 
 /// After a mapping, counts only the courtyards it did not draw.

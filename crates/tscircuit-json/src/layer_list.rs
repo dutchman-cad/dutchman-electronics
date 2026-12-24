@@ -37,7 +37,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
     };
     for e in elements.iter() {
         let kind = text(e, "type").unwrap_or("");
-        let name = text(e, "layer").unwrap_or("top");
+        let name = layer_name(e).unwrap_or("top");
         let side = match name {
             "top" => Some(Side::Top),
             "bottom" => Some(Side::Bottom),
@@ -54,8 +54,9 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
                 }
                 add("outline".into(), DrawnAs::Outline, None, counts);
             }
-            "pcb_plated_hole" | "pcb_via" => {
-                counts.pads = usize::from(kind == "pcb_plated_hole");
+            // Vias are counted below, each on the layers of its own span.
+            "pcb_plated_hole" => {
+                counts.pads = 1;
                 for (i, layer) in stack.iter().enumerate() {
                     add(
                         layer.name.clone(),
@@ -75,7 +76,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
             "pcb_trace" => {
                 let layer_of =
                     |n: Option<&str>| n.and_then(|n| stack.iter().position(|l| l.name == n));
-                if let Some((tracks, vias)) = traces(e, &layer_of) {
+                if let Some(Route { tracks, vias, .. }) = traces(e, &Value::Null, &layer_of) {
                     for track in tracks {
                         if let CopperItem::Track { layer, .. } = track {
                             if let Some(l) = stack.get(layer) {
@@ -113,8 +114,8 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
                 );
             }
             k if k.starts_with("pcb_silkscreen_") => {
-                if let Some(graphics) = silk_graphics(e, k, 0) {
-                    for g in graphics {
+                if let Some(silk) = silk_graphics(e, k, 0).filter(|s| !s.graphics.is_empty()) {
+                    for g in silk.graphics {
                         match g {
                             Graphic::Path { contour, .. } => {
                                 for segment in contour.segments {

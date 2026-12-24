@@ -1,0 +1,15 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by hand in the form KiCad 5 saves (version 20171130): the text markup of KiCad 5 and a
+few other old forms. The upgraded copy shows what each string means.
+
+- Board 80 x 60 from (0,0).
+- Silk texts with ~ overbars and %R, %V variables.
+- A dimension on F.SilkS, width 0.3, with its seven saved lines: extension lines at x 40 and 60
+  from y 10 to 5.713579, a crossbar at y 6.3, four arrow strokes. Its stored text is
+  "20.000 mm" at (50,4). KiCad 10.0.9 plots these lines; it saves the dimension with a new text,
+  "0.7874 in", at another place.
+- A silk circle of width 0 on the board and one in a footprint: both are filled.
+- U1, attr smd virtual and locked: pads with (net 1 GND) and (net 2 ~CS), thermal_width 0.5.
+- A hatched zone on F.Cu with hatch smoothing, and a zone on B.Cu filled with (mode segment),
+  both with minimum width 0.25.

@@ -103,6 +103,7 @@ fn board(vias: usize) -> Board {
     }
     for i in 0..50_000 {
         b.copper.push(CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             layer: 0,
@@ -146,6 +147,7 @@ fn board(vias: usize) -> Board {
             },
             content: format!("R{i}"),
             height: 1.0,
+            width: None,
             rotation_deg: 0.0,
             mirrored: false,
             anchor: TextAnchor::default(),

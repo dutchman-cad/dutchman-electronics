@@ -1,0 +1,160 @@
+# Altium design rules, net classes, and differential pairs
+
+We list here which design rules our own CC0 test boards prove, which of them we read, and
+which test board each missing one needs. Source: the boards in
+`crates/altium-pcbdoc/tests/boards/` and that folder's `README.txt`. Where a README states no
+value, we compared the rules of our boards, and of ten openly licensed boards, with the objects on
+the same board. We used no external format sources.
+
+## Records
+
+`/Rules6/Data` is a run of records: a `u16`, a `u32` length, and text of `|KEY=VALUE` pairs.
+Every rule has `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`, and
+`SCOPE2EXPRESSION`, and then the fields of its kind. Lengths are in mil, with four decimals.
+
+`/Rules6/Header` is a `u32`, the number of records in `Data`. The same holds for the headers of
+`Nets6`, `Classes6`, `Polygons6`, and `Components6` on all of our boards.
+
+## Values a README.txt states
+
+| `RULEKIND` | Fields | Board and recorded value | Neutral rule |
+|---|---|---|---|
+| `Width` | `MINLIMIT`, `PREFEREDWIDTH`, `MAXLIMIT` | `dense-board`: 0.150, 0.200, and 0.500 on both copper layers. `one-track`: at most 0.254 | `track_width` |
+| `Clearance` | `GAP`, `GENERICCLEARANCE` | `dense-board`: 0.254. Both fields hold it, and no board tells them apart | `clearance` |
+| `HoleSize` | `MAXLIMIT` | `dense-board`: holes up to 3.500 | `hole_size` |
+| `SolderMaskExpansion` | `EXPANSION`, `ISTENTINGTOP` | `mask-expansion-*`: 0, 0.050, 0.150, and 0.200. `vias-tented-rule`: tented | None: the mask reader applies the expansion |
+| `PasteMaskExpansion` | `EXPANSION` | `paste`: -0.050 | None: the mask reader applies it to pads without a hole |
+| `PlaneClearance` | `CLEARANCE` | `four-layer-planes`: 0.300 | None: the plane reader applies it |
+| `PlaneConnect` | `PLANECONNECTSTYLE`, `RELIEFEXPANSION`, `RELIEFAIRGAP`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES` | `four-layer-planes`: relief, 0.508, 0.254, 0.254, and 4 | None: the plane reader applies it |
+| `PolygonConnect` | `CONNECTSTYLE`, `AIRGAPWIDTH`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES`, `POLYGONRELIEFANGLE` | `plane-polygon-connect`: relief, 10mil, 10mil, 4, and 90 Angle | None: a [designed pour](altium-region-nets.md#pour-definitions) takes its pad connection |
+
+A `PlaneConnect` rule may give pads and vias their own settings. Its keys then start with `PAD.` and
+`VIA.`, as in `VIA.PLANECONNECTSTYLE=Direct`, and the plain keys are absent. We measured this on an
+openly licensed board; the rules of all our own boards have the plain keys.
+
+`plane-polygon-connect` also proves names, scopes, and priorities: its rules
+`PlaneConnect_N` and `PlaneConnect_D` have the scope `IsPad And (Name = 'Free-N')` (and
+`'Free-D'`) and the priorities 1 and 2, before the board's own rule at 3. The lowest number wins.
+
+## Values the boards themselves show
+
+These have no number in a README. We looked at whether the objects on each board keep the rule. A
+rule that its own board breaks could still be a true rule, so we read a value only when every
+board keeps it.
+
+| `RULEKIND` | Fields | What the boards show | Read |
+|---|---|---|---|
+| `HoleSize` | `MINLIMIT` | No board has a smaller hole. Our own boards all have Altium's 1 mil there. On the openly licensed boards that have a larger value, the smallest hole is as large as that value or slightly larger | Yes, as the other end of `MAXLIMIT` |
+| `Width` | `TOPLAYER_...`, `BOTTOMLAYER_...`, and `MIDLAYERn_...` with `MINWIDTH`, `PREFWIDTH`, and `MAXWIDTH` | Only layers that differ from the main fields have them, and also layers the board does not have. On an openly licensed board with inner layers, whose own layers have no `MINWIDTH`, the narrowest track is as wide as `MINLIMIT` | Not the values; they tell which main value holds on every layer |
+| `RoutingVias` | `MINWIDTH`, `MINHOLEWIDTH` | `vias-sizes` has 1.270 and 0.7112 there, beside vias from 0.400 with a hole of 0.200. Two openly licensed boards also have smaller vias than the rule | No |
+| `HoleToHoleClearance` | `GAP` | Our own boards all have 0.254. Two openly licensed boards have holes closer together than the rule | No |
+| `MinimumAnnularRing` | `MINIMUMRING` | None of our boards has the rule, and one openly licensed board does | No |
+| `Clearance` | `OBJECTCLEARANCES` | A list of pairs such as `ClearanceObj_Track-ClearanceObj_Via` with a whole number each. No README gives the unit, and to compare them we would have to measure the distance between objects | No, and a rule that has the list is not read at all |
+
+## What we read
+
+The reader hands over every rule in `Board::design_rules`, with its name, kind, scopes, and all
+fields as written. It reads the values of `Width`, `Clearance`, and `HoleSize`. The
+[adapter](neutral-format/adapters.md) makes a neutral rule only when all of this holds:
+
+- `ENABLED` is `TRUE`.
+- Both scopes are exactly `All`. A missing scope is unknown, not every object.
+- The values were read, and nothing in the record changes them in a way no board shows.
+
+A `Width` rule gives the smallest, preferred, and largest width of every copper layer, each on its
+own. When a layer the board has holds a value of its own for one of them, that one is left out, and
+a note names the rule. `MIDLAYERn` is Altium's Mid Layer n. `dense-board` stores 10mil in those
+fields for inner layers it does not have, beside the recorded 0.150 to 0.500, and they change
+nothing. A field for a layer we cannot place counts as one the board has. `dense-board` also stores
+`MINIMP`, `FAVIMP`, and `MAXIMP`, which no README explains; they stay in the record.
+
+A `HoleSize` rule is read only with `NETSCOPE=AnyNet`, `LAYERKIND=SameLayer`, and
+`ABSOLUTEVALUES=TRUE`, which our boards all have. It also holds `MINPERCENT` and `MAXPERCENT`,
+which no README explains.
+
+A `Clearance` rule is not read when `GAP` and `GENERICCLEARANCE` differ, when
+`OBJECTCLEARANCES` is not empty, or when it is for anything but different nets on the same layer
+with `IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE`.
+
+Such a rule still states a number. The reader hands over the smaller of `GAP` and
+`GENERICCLEARANCE` as the least clearance of every `Clearance` rule between different nets on
+one layer, unless the rule has `IGNOREPADTOPADCLEARANCEINFOOTPRINT=TRUE`; then, or when the
+number cannot be read or is zero, the least clearance is unknown. When no `Clearance` rule
+becomes a neutral rule, and every one that is on states a least clearance, the adapter adds the
+neutral rule `clearance-least` for every object with the smallest of them and a
+`target.intent_flattened` note. A rule that asks for more is then not held. We do not read the
+entries of `OBJECTCLEARANCES`, so a pair of object types that the table names may need more or
+less than this number. Without this rule, a program that checks the converted board uses a
+number of its own, such as KiCad's 0.2 mm.
+
+The neutral priority is the negative of Altium's, because the higher one wins there.
+
+Every rule, read or not, keeps its record in the document extension
+`board_neutral.source_rules`. A `rule.opaque_retained` note counts and names those without a
+neutral rule. It is `Degraded` when the same kind also has a neutral board-wide rule, because
+the board-wide values may not hold where the other rule applies.
+
+The board reader itself adds no note about rules, so package manifests do not change.
+
+## Net classes
+
+`/Classes6/Data` is a run of records, one for each class: a `u32` length, and text of `|KEY=VALUE`
+pairs with a closing 0. We read the designer's net classes with their names and their nets.
+
+| Field | What the boards show | Evidence |
+|---|---|---|
+| `NAME` | The name of the class | `variants-board`: its README.txt gives the component class `variants` |
+| `M0`, `M1`, and so on | The members, by name | `variants-board`: `variants` has `M0=R1` and `M1=R2`, the two parts of its README.txt. On openly licensed boards every member of a net class is the name of a net in `Nets6` |
+| `KIND` | What the class holds: 0 nets, 1 components, 2 from-tos, 3 pads, 4 layers, 6 differential pairs, and 7 polygons | On all our boards, Altium's own classes are `All Nets` with 0, `All Components` with 1, and so on. An openly licensed board has classes of kind 5, and no board of ours says what they hold |
+| `SUPERCLASS` | `TRUE` for a class that Altium makes itself and that holds everything of its kind | `empty-outline` has nothing on it, and has them all, without members. It is `FALSE` for `variants` |
+| `AUTOGENERATEDCLASS` | `TRUE` for the four component classes Altium makes by board side and by the board edge | `empty-outline` has them too. `variants` does not have the field |
+
+So a class is Altium's own when `SUPERCLASS` is `TRUE` and it has no members, or when it is a
+component class with `AUTOGENERATEDCLASS=TRUE`. The name decides nothing. Those classes hold nothing
+the designer chose, and we leave them out without a note.
+
+These get a counted `Dropped` note:
+
+- Every other class that does not hold nets, by what it holds.
+- A net class whose record has none of the forms above.
+- A member that is not the name of a net in `Nets6`.
+- Net classes past 10,000, or past 200,000 members in all. A class is read whole or not at all.
+- The whole stream, when its records cannot be told apart. The board is still read.
+
+No board of ours has a net class of the designer's, so our tests build the records in the form of
+`variants`.
+
+A class record holds no width and no clearance. Altium has those in the design rules, with a scope
+such as `InNetClass('POWER')`. We do not read a scope by class, because no board of ours has one. A
+class therefore gets no numbers. When a rule that is on names a class in its scope, a `Degraded`
+note says so, and the rule stays in the source records.
+
+## Differential pairs
+
+`/DifferentialPairs6/Data` is empty on every test board, and its header counts 0. We do not know
+its records. When a board has some, the reader adds a `Dropped` note with the count from the
+header.
+
+## Test boards needed
+
+Each is a copy of `empty-outline` with one change, and its numbers go in `README.txt`:
+
+| Board | Set | It would prove |
+|---|---|---|
+| `rule-routing-vias` | Routing Via Style: diameter 0.500, 0.600, and 0.800, hole 0.200, 0.300, and 0.400 (minimum, preferred, and maximum) | `RoutingVias`: `MINWIDTH`, `WIDTH`, `MAXWIDTH`, `MINHOLEWIDTH`, `HOLEWIDTH`, and `MAXHOLEWIDTH` |
+| `rule-diff-pairs` | Differential Pairs Routing: width 0.110, 0.120, and 0.130, gap 0.140, 0.150, and 0.160 (minimum, preferred, and maximum), uncoupled length 5.000 | `DiffPairsRouting` |
+| `one-diff-pair` | Nets `USB_P`, `USB_N`, and `GND`; one pair `USB` with `USB_P` positive and `USB_N` negative | `DifferentialPairs6`: the pair's name and its two nets |
+| `rule-clearance-split` | Clearance 0.200 for all objects, then 0.300 for track to via only | `GAP`, `GENERICCLEARANCE`, and `OBJECTCLEARANCES` |
+| `rule-scopes` | Net `GND`; net class `POWER` holding it; clearance 0.300 for the net, 0.400 for the class, and 0.200 for all | The net and net class scopes, and the members in `Classes6` |
+| `net-classes` | Nets `GND`, `VCC`, `SIG`, and `SPARE`; tracks 0.400 wide on `GND`, 0.500 on `VCC`, and 0.250 on `SIG`; net class `POWER` with `GND`, `VCC`, and `SPARE`; net class `FAST` with `SIG` and `GND`; net class `EMPTY` without nets; width 0.300, 0.500, and 0.700 (minimum, preferred, and maximum) for `POWER`, and 0.150, 0.250, and 0.900 for all | A net class of the designer's with its kind and members, a net in two classes, and a net without copper. Also the scope of a width rule by net class |
+| `rule-hole-size` | Hole Size: 0.250 to 3.000 | `HoleSize`: `MINLIMIT` with a number of its own |
+| `rule-hole-to-hole` | Hole To Hole Clearance: 0.300, with two vias 0.350 apart from hole to hole | `HoleToHoleClearance`: `GAP` |
+| `rule-annular-ring` | Minimum Annular Ring: 0.120 | `MinimumAnnularRing`: `MINIMUMRING` |
+| `rule-width-layers` (from `four-layer`) | Width 0.150 on Top Layer, 0.200 on the first inner layer, 0.250 on the second, and 0.300 on Bottom Layer | The per-layer width fields |
+| `rule-disabled` | A second width rule, 0.400 for all objects, switched off | `ENABLED=FALSE` |
+| `paste-rule-scope` | Two surface pads; paste mask expansion -0.050 for all, with a second rule of 0.100 for one pad only; export the Top Paste Gerber | What a pad stores when a narrower paste rule holds for it |
+| `paste-two-face` | A round 2.000 pad on Multi-Layer with a hole size of 0; export both paste Gerbers | Whether such a pad gets paste, and on which faces |
+| `paste-through-hole` | Two plated round 2.000 pads with a 1.000 hole, one of them with a manual paste expansion of 0.100; export both paste Gerbers | Whether a pad with a hole can get paste |
+
+The files already hold `RoutingVias`, `HoleToHoleClearance`, and `DiffPairsRouting` records with
+Altium's defaults, but no README records those defaults, so we do not read them.

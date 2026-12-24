@@ -28,6 +28,11 @@ README files and the Altium package checksum manifest are unchanged.
 | Previously unbounded resource | Guard and failure behavior | Regression input |
 |---|---|---|
 | Altium substitution output and repeated diagnostic copies | `MAX_EXPANDED_TEXT` per text and `MAX_INPUT_BYTES` across successful substitutions; borrow parameter values, check before appending, retain original text with a warning on excess; remove unused whole-text copies from unknown-name bookkeeping | Two repeated quoted references, one prefixed unquoted reference, two texts sharing a small budget, and one oversized value |
+| KiCad text variables looked up without the text growing | `TEXT_WORK` per text and `BOARD_WORK` over all texts; the text stays as stored, with a counted note | Six values that each use the next one forty times, and an empty last one |
+| Crossings and crowded places when a KiCad 5 zone fill is widened | `MAX_CROSSINGS`, `MAX_CROWD`, and `MAX_PLACES` in `Widening`, spent before the outline is widened; the fill is kept as saved, with a warning | A star of 1,001 points, and 2,000 spokes that meet at one place |
+| Crossings of a letter's outline before it is united | `MAX_UNION_CROSSINGS`; the letter is left out and counted | A star of 301 points |
+| KiCad layer table entries | `MAX_LAYERS`; `ReadError` | 257 layers |
+| KiCad QR codes | `barcode::MAX_WORK` over all barcodes of a board; the barcode is omitted, with a counted note | A text of 4,000 letters with a budget for less |
 | Privacy scan aggregate declared compound-stream bytes | Checked sum before opening any stream; `ReadError::Invalid` on overflow or aggregate excess | Two inline eight-byte streams with a fifteen-byte budget |
 | KiCad token accumulation | `MAX_TOKEN_BYTES`; check UTF-8 bytes before every append, including the first character and escapes; parse error becomes `ReadError` | Atoms, quoted strings, pipe data, and multibyte characters with a three-byte budget |
 | Gerber inventory and mapped-read entry points | Shared `MAX_SET_FILES` and aggregate `MAX_INPUT_BYTES`, including names, checked before parsing or cloning | Excessive inline file list through all set entry points, and a small combined name/content byte budget |
@@ -35,6 +40,15 @@ README files and the Altium package checksum manifest are unchanged.
 | Aperture definitions and object point-cache amplification | `MAX_APERTURE_SEGMENTS` across definitions and `MAX_FLATTENED_POINTS` across objects, charged before caching/retention; parse error becomes `ReadError` | Two calls to one inline circle macro and one rectangular flash under small shared budgets |
 | Gerber boolean tessellation and reused output | `MAX_BOOLEAN_POINTS`; charge before input tessellation, check each boolean result before reuse or neutral-model conversion; existing callers return errors or report dropped geometry | A single large-radius arc under a small budget and repeated arcs exceeding the production budget |
 | ODB++ root-search path iterator | `MAX_TREE_ENTRIES` and `MAX_LINE_BYTES` before inserting each entry, including duplicate entries; error returned to the caller | Three duplicate paths under a two-entry budget, an oversized path, and an infinite duplicate iterator |
+| ODB++ files read again for layers whose names differ only in case | One folder for each layer name in `matrix::parse`; `ReadError` | Two layers named `F.CU` and `f.cu` |
+| ODB++ pads, vias, hits, and protection records at one position | `MAX_PAD_TESTS` and `MAX_VIA_TESTS`, spent for each pad or via looked at; `ReadError` | 4,500 pads and 4,500 hits at one point, and 4,500 vias and 4,500 plugging records at one point |
+| ODB++ surface holes tested against every island | A box for each island, then `MAX_HOLE_TESTS` over all surfaces of a layer; `ReadError` | Two islands and four holes with a budget for three holes |
+| ODB++ and IPC-2581 exact outline chains and circles matched to profile contours | One index of the profile vertices by position, then `MAX_MATCH_TESTS` (ODB++) and `MAX_OUTLINE_WORK` (IPC-2581); `ReadError` | Fifty cutouts with a budget smaller than one walk over them, and many contours at one point |
+| ODB++ silkscreen strokes, copper features, and pad owners looked up by name | One index of the parts, one layer lookup for each layer, and owners kept by layer; no new limit | A text that names a part on its own side and on the other side |
+| ODB++ and IPC-2581 names copied onto many objects | `MAX_NET_NAME_BYTES` and `MAX_PART_NAME_BYTES` (ODB++); `MAX_NAME_BYTES` for one name, then `MAX_COPIED_NAME_BYTES`, `MAX_ENTRY_NAME_BYTES`, and `MAX_COPIED_VALUE_BYTES` over all copies (IPC-2581); `ReadError` | A name of 4,000 bytes on many tracks, strokes, pads, and dictionary references, and a BOM value of 1,000,000 bytes on 70 parts |
+| ODB++ notes for unread attributes | `SHOWN_NAMES` notes for each file, then one note that counts the others; names cut at `SHOWN_CHARS` | A layer with 70 attribute names, one of them 4,000 characters long |
+| IPC-2581 dictionary polygons copied for each pad and graphic | `MAX_COPIED_SEGMENTS` over all copies, spent before each copy; `ReadError` | Three copies of a triangle with a budget of seven segments |
+| IPC-2581 layers looked up for each feature group, via, and hole | One index of the layers by name; no new limit | 300 added layers with features in two places of the file |
 | STEP names and descriptions | `MAX_STEP_TEXT_BYTES` before geometry at every public writer entry; `StepError::TooLarge` | Oversized quoted name through all writer entry points; oversized descriptions; exact-limit accepted sphere name |
 | STEP profile cutout and extrusion opening lists | `MAX_OPENINGS` before constructing geometry; `StepError::TooLarge` | Inline neutral models with excessive empty cutouts/openings |
 | STEP substrate input items, including unusable copper | `MAX_BOARD_ITEMS` before scanning or cloning; `StepError::TooLarge` | Two inline unusable holes with a one-item budget |
@@ -46,6 +60,32 @@ preflight and excessive moire-ring rejection; we do not duplicate those changes.
 At this base, moire generation still uses its existing `MAX_MOIRE_RINGS` clamp.
 Gerber job JSON remains dependent on the first-pass preflight change for its
 nesting bound; the byte cap alone does not provide that protection.
+
+## Altium work bounded by the size of the file
+
+We reviewed the Altium reader again for work and memory that grow faster than the
+file: a search of all objects for each object, a list built again for each object,
+and long names repeated for each object. A file that stays under these limits
+reads as before. Paths are relative to `crates/altium-pcbdoc/src/`.
+
+| Resource | Guard and failure behavior | Regression input |
+|---|---|---|
+| Search for the `;` of an XML reference in the privacy check | `privacy.rs:split_reference`, `MAX_REFERENCE`: only the 11 bytes after an `&` are looked at | References of 10 and 11 characters; 5,000 `&` with no `;` |
+| Split-plane regions times vias, pads, and cutouts | `planes.rs:Work`, shared by all regions: `MAX_HOLE_SEGMENTS` outline pieces and `MAX_EDGE_TESTS` steps, charged before the work; `ReadError::Invalid` past either. A hole or cutout whose reach misses the region's box costs one step | Three square regions with one hole inside, two holes far outside, and a cutout near or far, under small budgets |
+| Plane rules for single pads, searched for each pad | `planes.rs:Rules::best_for_pad`, an index built once | Two rules for one pad, the worse one first |
+| Copper regions of chamfered and custom pads, searched for each pad | An index by pad and layer, built once in `copper.rs:pads` | Five regions that name three pads, out of order and on two layers |
+| Copies of net names, designators, and stored texts, one for each object that refers to them | `components.rs:NameCopies`, one budget of `MAX_INPUT_BYTES` for the net names and one for the rest; `ReadError::Invalid` past it | Two objects that share one name, with room for one copy |
+| Layer and stack names, designators, and linked file names, repeated for each object | `MAX_NAME_BYTES` (1,024) in `board.rs`; the error gives the length, not the name | Names of 1,024 and 1,025 bytes |
+| Stack thickness and stack names repeated for each board region | `flex.rs:note` names `MAX_NAMED_REGIONS` (20) regions and counts the rest; stacks are found through an index built once | 25 regions and two stacks with one id |
+| Bending lines looked up by number up to a count the record gives | `flex.rs:region` walks the fields the record holds | A count of 1,000,000 in a record with four lines |
+| Parts named in notes on 3D models | `MAX_NAMED_PARTS` (20) also for a model that cannot be unpacked; `unread_note` counts through an index | 25 parts with one broken model |
+| Project parameters, variant lines, and section names searched again for each line | `project.rs`: names, keys, and Comment values are indexed once, and a section is classified once | A repeated `ParamDesignator` line, whose first value wins |
+| A variant's name repeated in each of its notes, and a changed parameter's designator copied for each line | `MAX_VARIANT_NOTES` (20) for each variant, with a note that counts the rest; `MAX_DESIGNATOR` (1,024) | 25 changes in one variant; designators of 1,024 and 1,025 bytes |
+| Project parameters searched for each reference in a text | `special_strings.rs:resolve_within`: an index built once | Two parameters whose names differ only in case |
+| Embedded fonts searched for each font the texts use | `fonts.rs:read_within`: an index built once | Two fonts of one face |
+| Strings of a font's `name` table, limited for each font only | `privacy.rs:check_fonts` also charges them to the shared unpacking budget | A font whose two name records share one string |
+| Paths of nested folders, whose lengths add up to the square of the depth | `lib.rs:check_path_length`, `MAX_PATH_BYTES` (1,024); `ReadError::Invalid` | 32 and 33 nested folders with names of 31 characters |
+| A note for each component that cannot be read | `components.rs`: `MAX_UNREAD_NOTES` (20), with a note that counts the rest | 25 empty component records |
 
 ## Helper verdicts
 
@@ -65,9 +105,9 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 | <a id="L07"></a>L07 | `altium-pcbdoc/flex.rs` | `MAX_STACK_LAYERS` (altium-pcbdoc/src/board.rs:52); `MAX_BOARD_REGIONS` (altium-pcbdoc/src/flex.rs:38); `MAX_BENDING_LINES` (altium-pcbdoc/src/flex.rs:40) |
 | <a id="L08"></a>L08 | `altium-pcbdoc/fonts.rs` | `MAX_RECORDS` (altium-pcbdoc/src/fonts.rs:27); `MAX_NAME_BYTES` (altium-pcbdoc/src/fonts.rs:29); `MAX_FONT_NOTES` (altium-pcbdoc/src/fonts.rs:31); shared inflated budget `MAX_INPUT_BYTES` (board-model/src/lib.rs:31); text records `MAX_RECORDS` (altium-pcbdoc/src/texts.rs:67) |
 | <a id="L09"></a>L09 | `altium-pcbdoc/lib.rs` | `MAX_ENTRIES` (altium-pcbdoc/src/lib.rs:46); `MAX_INPUT_BYTES` (board-model/src/lib.rs:31); record helpers enforce their own limits before returning collections |
-| <a id="L10"></a>L10 | `altium-pcbdoc/mask.rs` | `MAX_RULES` (altium-pcbdoc/src/planes.rs:69); `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
+| <a id="L10"></a>L10 | `altium-pcbdoc/mask.rs` | `MAX_RULE_FIELDS` and `MAX_ALL_RULE_FIELDS` (altium-pcbdoc/src/planes.rs); `MAX_RULES` (altium-pcbdoc/src/planes.rs:69); `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
 | <a id="L11"></a>L11 | `altium-pcbdoc/models.rs` | `MAX_RECORDS` (altium-pcbdoc/src/models.rs:133); `MAX_VERTICES` (altium-pcbdoc/src/models.rs:134); `MAX_NAMED_PARTS` (altium-pcbdoc/src/models.rs:300); aggregate decompression budget `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
-| <a id="L12"></a>L12 | `altium-pcbdoc/planes.rs` | `MAX_RULES` (altium-pcbdoc/src/planes.rs:69); `MAX_RECORDS` (altium-pcbdoc/src/copper.rs:211); `MAX_LAYER_NUMBER` (altium-pcbdoc/src/copper.rs:213); `MAX_VERTICES` (altium-pcbdoc/src/board.rs:50); flattening ≤72 samples per segment at altium-pcbdoc/src/planes.rs:595 |
+| <a id="L12"></a>L12 | `altium-pcbdoc/planes.rs` | `MAX_RULE_FIELDS` and `MAX_ALL_RULE_FIELDS` (altium-pcbdoc/src/planes.rs); `MAX_OUTLINE_CORNERS` (altium-pcbdoc/src/planes.rs); `MAX_RULES` (altium-pcbdoc/src/planes.rs:69); `MAX_RECORDS` (altium-pcbdoc/src/copper.rs:211); `MAX_LAYER_NUMBER` (altium-pcbdoc/src/copper.rs:213); `MAX_VERTICES` (altium-pcbdoc/src/board.rs:50); flattening ≤72 samples per segment at altium-pcbdoc/src/planes.rs:595 |
 | <a id="L13"></a>L13 | `altium-pcbdoc/privacy.rs` | `MAX_ENTRIES` (altium-pcbdoc/src/privacy.rs:50); `MAX_FINDINGS` (altium-pcbdoc/src/privacy.rs:42); `MAX_SHOWN` (altium-pcbdoc/src/privacy.rs:46); `MAX_NAME_TABLE_TEXT` (altium-pcbdoc/src/privacy.rs:231); packed and aggregate inflated budgets `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
 | <a id="L14"></a>L14 | `altium-pcbdoc/project.rs` | `MAX_INPUT_BYTES` (board-model/src/lib.rs:31); `MAX_SECTIONS` (altium-pcbdoc/src/project.rs:36); `MAX_PARAMETER_VALUE` (altium-pcbdoc/src/project.rs:40) |
 | <a id="L15"></a>L15 | `altium-pcbdoc/shape_based.rs` | `MAX_ITEMS` (altium-pcbdoc/src/shape_based.rs:37); checked record framing at altium-pcbdoc/src/shape_based.rs:86 |
@@ -103,22 +143,22 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 | <a id="L45"></a>L45 | `eagle-brd/copper.rs` | `MAX_INPUT_BYTES` (board-model/src/lib.rs:31); XML elements ≤2,000,000/depth 64 at eagle-brd/src/lib.rs:284; attributes ≤128/value 64 KiB at eagle-brd/src/lib.rs:293; `LIMIT` (eagle-brd/src/copper.rs:5); silk work ≤200,000 and mask edges ≤400,000 at eagle-brd/src/silk.rs:253 / eagle-brd/src/silk.rs:276 |
 | <a id="L46"></a>L46 | `eagle-brd/silk.rs` | `MAX_INPUT_BYTES` (board-model/src/lib.rs:31); XML elements ≤2,000,000/depth 64 at eagle-brd/src/lib.rs:284; attributes ≤128/value 64 KiB at eagle-brd/src/lib.rs:293; `LIMIT` (eagle-brd/src/copper.rs:5); silk work ≤200,000 and mask edges ≤400,000 at eagle-brd/src/silk.rs:253 / eagle-brd/src/silk.rs:276 |
 | <a id="L47"></a>L47 | `eagle-brd/pour.rs` | `VERTICES` (eagle-brd/src/pour.rs:10); `OPERATIONS` (eagle-brd/src/pour.rs:11); `TOTAL_VERTICES` (eagle-brd/src/pour.rs:13); 10,000 arc samples at eagle-brd/src/pour.rs:83; 5000 semicircle steps at eagle-brd/src/pour.rs:146; 256 pours at eagle-brd/src/pour.rs:627 |
-| <a id="L48"></a>L48 | `odbpp/lib.rs` | `MAX_INFO_BYTES` (odbpp/src/lib.rs:36); `MAX_MATRIX_BYTES` (odbpp/src/lib.rs:38); `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_TREE_ENTRIES` (odbpp/src/lib.rs:44); `COUNT_HEAD_BYTES` (odbpp/src/lib.rs:46); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7) |
-| <a id="L49"></a>L49 | `odbpp/info.rs` | `MAX_INFO_BYTES` (odbpp/src/lib.rs:36); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_INFO_LINES` (odbpp/src/info.rs:6); `MAX_VALUE_CHARS` (odbpp/src/info.rs:8) |
-| <a id="L50"></a>L50 | `odbpp/matrix.rs` | `MAX_MATRIX_BYTES` (odbpp/src/lib.rs:38); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_KEYS_PER_BLOCK` (odbpp/src/matrix.rs:9) |
-| <a id="L51"></a>L51 | `odbpp/copper.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_RECORDS` (odbpp/src/copper.rs:13); `MAX_POINTS` (odbpp/src/copper.rs:14); `MAX_CONTOURS` (odbpp/src/copper.rs:15); `MAX_SYMBOLS` (odbpp/src/copper.rs:17); `MAX_NET_FEATURES` (odbpp/src/copper.rs:19) |
-| <a id="L52"></a>L52 | `odbpp/drills.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); 4096 tools at odbpp/src/drills.rs:95; 100,000 combined hits at odbpp/src/drills.rs:234; via pad records from `MAX_RECORDS` (odbpp/src/copper.rs:13); neighboring-cell scan has nine cells; bucket scans ≤the finite parsed record count |
-| <a id="L53"></a>L53 | `odbpp/outline.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_CONTOURS` (odbpp/src/outline.rs:9); `MAX_POINTS` (odbpp/src/outline.rs:10); `MAX_EDGES` (odbpp/src/outline.rs:11); `MAX_SYMBOLS` (odbpp/src/outline.rs:12); chaining consumes a pending edge each iteration |
-| <a id="L54"></a>L54 | `odbpp/parts.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `LIMIT` (odbpp/src/parts.rs:5); strings ≤`MAX_LINE_BYTES` (odbpp/src/lib.rs:42) |
-| <a id="L55"></a>L55 | `odbpp/mask.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_PER_CELL` (odbpp/src/mask.rs:17); `MAX_CANDIDATES` (odbpp/src/mask.rs:19); ≤1,000,000 openings and ≤2,000,000 unders at odbpp/src/mask.rs:224 / odbpp/src/mask.rs:316 |
-| <a id="L56"></a>L56 | `odbpp/paste.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_OPENINGS` (odbpp/src/paste.rs:9); `MAX_RECORDS` (odbpp/src/copper.rs:13) |
-| <a id="L57"></a>L57 | `odbpp/protection.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_RECORDS` (odbpp/src/copper.rs:13) per feature file; nine cells per feature; candidate count ≤parsed via records × matrix layers; nested work is their finite product |
-| <a id="L58"></a>L58 | `odbpp/silk.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:40); `MAX_LINE_BYTES` (odbpp/src/lib.rs:42); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_RECORDS` (odbpp/src/copper.rs:13); `MAX_SHOWN_SET` (odbpp/src/silk.rs:189); `SHOWN_TEXTS` (odbpp/src/silk.rs:10); `SHOWN_CHARS` (odbpp/src/silk.rs:12) |
+| <a id="L48"></a>L48 | `odbpp/lib.rs` | `MAX_INFO_BYTES` (odbpp/src/lib.rs:37); `MAX_MATRIX_BYTES` (odbpp/src/lib.rs:39); `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_TREE_ENTRIES` (odbpp/src/lib.rs:45); `COUNT_HEAD_BYTES` (odbpp/src/lib.rs:47); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7) |
+| <a id="L49"></a>L49 | `odbpp/info.rs` | `MAX_INFO_BYTES` (odbpp/src/lib.rs:37); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_INFO_LINES` (odbpp/src/info.rs:6); `MAX_VALUE_CHARS` (odbpp/src/info.rs:8) |
+| <a id="L50"></a>L50 | `odbpp/matrix.rs` | `MAX_MATRIX_BYTES` (odbpp/src/lib.rs:39); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_KEYS_PER_BLOCK` (odbpp/src/matrix.rs:9) |
+| <a id="L51"></a>L51 | `odbpp/copper.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_RECORDS` (odbpp/src/copper.rs:13); `MAX_POINTS` (odbpp/src/copper.rs:14); `MAX_CONTOURS` (odbpp/src/copper.rs:15); `MAX_SYMBOLS` (odbpp/src/copper.rs:17); `MAX_NET_FEATURES` (odbpp/src/copper.rs:19); `MAX_HOLE_TESTS` (odbpp/src/copper.rs:22); `MAX_NET_NAME_BYTES` (odbpp/src/lib.rs:52) |
+| <a id="L52"></a>L52 | `odbpp/drills.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); 4096 tools at odbpp/src/drills.rs:100; 100,000 combined hits at odbpp/src/drills.rs:239; via pad records from `MAX_RECORDS` (odbpp/src/copper.rs:13); neighboring-cell scan has nine cells; bucket scans ≤the finite parsed record count; `MAX_PAD_TESTS` (odbpp/src/drills.rs:14); `MAX_NET_NAME_BYTES` (odbpp/src/lib.rs:52) |
+| <a id="L53"></a>L53 | `odbpp/outline.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_CONTOURS` (odbpp/src/outline.rs:9); `MAX_POINTS` (odbpp/src/outline.rs:10); `MAX_EDGES` (odbpp/src/outline.rs:11); `MAX_SYMBOLS` (odbpp/src/outline.rs:12); chaining consumes a pending edge each iteration; `MAX_MATCH_TESTS` (odbpp/src/outline.rs:15) |
+| <a id="L54"></a>L54 | `odbpp/parts.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `LIMIT` (odbpp/src/parts.rs:5); strings ≤`MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_PART_NAME_BYTES` (odbpp/src/lib.rs:54) |
+| <a id="L55"></a>L55 | `odbpp/mask.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_PER_CELL` (odbpp/src/mask.rs:17); `MAX_CANDIDATES` (odbpp/src/mask.rs:19); ≤1,000,000 openings and ≤2,000,000 unders at odbpp/src/mask.rs:224 / odbpp/src/mask.rs:316 |
+| <a id="L56"></a>L56 | `odbpp/paste.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_OPENINGS` (odbpp/src/paste.rs:9); `MAX_RECORDS` (odbpp/src/copper.rs:13) |
+| <a id="L57"></a>L57 | `odbpp/protection.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_RECORDS` (odbpp/src/copper.rs:13) per feature file; nine cells per feature; vias looked at ≤`MAX_VIA_TESTS`; `MAX_VIA_TESTS` (odbpp/src/protection.rs:7) |
+| <a id="L58"></a>L58 | `odbpp/silk.rs` | `MAX_FEATURE_BYTES` (odbpp/src/lib.rs:41); `MAX_LINE_BYTES` (odbpp/src/lib.rs:43); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_STEPS` (odbpp/src/matrix.rs:7); `MAX_RECORDS` (odbpp/src/copper.rs:13); `MAX_SHOWN_SET` (odbpp/src/silk.rs:198); `SHOWN_TEXTS` (odbpp/src/silk.rs:10); `SHOWN_CHARS` (odbpp/src/silk.rs:12); `MAX_PART_NAME_BYTES` (odbpp/src/lib.rs:54) |
 | <a id="L59"></a>L59 | `odbpp/stack.rs` | `MAX_ATTRLIST_BYTES` (odbpp/src/stack.rs:8); `MAX_ATTRIBUTES` (odbpp/src/stack.rs:12); `MAX_LAYERS` (odbpp/src/matrix.rs:8); `MAX_KEYS_PER_BLOCK` (odbpp/src/matrix.rs:9) |
-| <a id="L60"></a>L60 | `ipc2581/lib.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:181; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:209; depth ≤64 at ipc2581/src/lib.rs:215; `MAX_EXACT_EDGES` (ipc2581/src/lib.rs:10); `MAX_OUTLINE_WORK` (ipc2581/src/lib.rs:12); ≤4096 profile contours/400,000 points at ipc2581/src/lib.rs:260 / ipc2581/src/lib.rs:272; 100,000 layer/stack rows at ipc2581/src/lib.rs:279 |
-| <a id="L61"></a>L61 | `ipc2581/layers.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:181; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:209; depth ≤64 at ipc2581/src/lib.rs:215 (first read completes before inventory); layers ≤100,000; shape counts use checked_add at ipc2581/src/layers.rs:74 |
-| <a id="L62"></a>L62 | `ipc2581/parts.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:181; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:209; depth ≤64 at ipc2581/src/lib.rs:215 (first read completes first); 100,000 components/BOM entries at ipc2581/src/parts.rs:54 / ipc2581/src/parts.rs:129; 1,000,000 pin joins at ipc2581/src/parts.rs:174 |
-| <a id="L63"></a>L63 | `ipc2581/copper.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:181; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:209; depth ≤64 at ipc2581/src/lib.rs:215 (first read completes first); 400,000 primitive/contour points at ipc2581/src/copper.rs:112; 4096 contours at ipc2581/src/copper.rs:324; 20,000 holes/pads at ipc2581/src/copper.rs:339; 1,000,000 emitted objects at ipc2581/src/copper.rs:415; 300,000 definitions/1,000,000 references at ipc2581/src/copper.rs:698 / ipc2581/src/copper.rs:725; 64 entries per mask bucket at ipc2581/src/copper.rs:929 |
+| <a id="L60"></a>L60 | `ipc2581/lib.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:294; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:322; depth ≤64 at ipc2581/src/lib.rs:328; `MAX_EXACT_EDGES` (ipc2581/src/lib.rs:10); `MAX_OUTLINE_WORK` (ipc2581/src/lib.rs:12); ≤4096 profile contours/400,000 points at ipc2581/src/lib.rs:373 / ipc2581/src/lib.rs:385; 100,000 layer/stack rows at ipc2581/src/lib.rs:392; `MAX_NAME_BYTES` (ipc2581/src/lib.rs:15) |
+| <a id="L61"></a>L61 | `ipc2581/layers.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:294; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:322; depth ≤64 at ipc2581/src/lib.rs:328 (first read completes before inventory); layers ≤100,000; shape counts use checked_add at ipc2581/src/layers.rs:83 |
+| <a id="L62"></a>L62 | `ipc2581/parts.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:294; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:322; depth ≤64 at ipc2581/src/lib.rs:328 (first read completes first); 100,000 components/BOM entries at ipc2581/src/parts.rs:58 / ipc2581/src/parts.rs:133; 1,000,000 pin joins at ipc2581/src/parts.rs:178; `MAX_COPIED_VALUE_BYTES` (ipc2581/src/parts.rs:6) |
+| <a id="L63"></a>L63 | `ipc2581/copper.rs` | XML bytes ≤128 MiB at ipc2581/src/lib.rs:294; events ≤4,000,000/token ≤1 MiB at ipc2581/src/lib.rs:322; depth ≤64 at ipc2581/src/lib.rs:328 (first read completes first); 400,000 primitive/contour points at ipc2581/src/copper.rs:130; 4096 contours at ipc2581/src/copper.rs:341; 20,000 holes/pads at ipc2581/src/copper.rs:356; 1,000,000 emitted objects at ipc2581/src/copper.rs:432; 300,000 definitions/1,000,000 references at ipc2581/src/copper.rs:715 / ipc2581/src/copper.rs:742; 64 entries per mask bucket at ipc2581/src/copper.rs:948; `MAX_COPIED_NAME_BYTES` (ipc2581/src/copper.rs:22); `MAX_ENTRY_NAME_BYTES` (ipc2581/src/copper.rs:24); `MAX_COPIED_SEGMENTS` (ipc2581/src/copper.rs:26) |
 | <a id="L64"></a>L64 | `board-step/lib.rs` | `MAX_SEGMENTS` (board-step/src/lib.rs:25); `MAX_HOLES` (board-step/src/lib.rs:33); `MAX_OPENINGS` (board-step/src/lib.rs:29); `MAX_BOARD_ITEMS` (board-step/src/lib.rs:31); `MAX_TUBES` (board-step/src/lib.rs:35); `MAX_SOLIDS` (board-step/src/lib.rs:2532); `MAX_PRISM_POINTS` (board-step/src/lib.rs:289); `MAX_MERGED_HOLES` (board-step/src/lib.rs:747); `MAX_UNION_EDGES` (board-step/src/lib.rs:749); `MAX_STEP_TEXT_BYTES` (board-step/src/lib.rs:27); arc sampling ≤72 at board-step/src/lib.rs:271; line densification `MAX_DENSE_PER_LINE` (board-step/src/lib.rs:695); assembly is iterative; fixed sphere topology |
 | <a id="L65"></a>L65 | `board-step/mesh.rs` | `MAX_STEP_TEXT_BYTES` (board-step/src/lib.rs:27); faces ≤100,000 at board-step/src/mesh.rs:16; total corners ≤600,000 at board-step/src/mesh.rs:22; ≤256 corners/face at board-step/src/mesh.rs:32; vertices ≤100,000 at board-step/src/mesh.rs:43; each face visited once; adjacency linear in edge uses |
 | <a id="L66"></a>L66 | `board-step/notch.rs` | `MAX_NOTCH_EDGES` (board-step/src/notch.rs:4); primitives give at most six candidates; intersection recursion swaps arc/line once; `MAX_SEGMENTS` (board-step/src/lib.rs:25) for unclipped contour containment |
@@ -386,33 +426,33 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 
 | File:helper | Size driver | Bound (declaration or guard) |
 |---|---|---|
-| `copper.rs:finish_surface` (odbpp/src/copper.rs:499) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
-| `copper.rs:inside` (odbpp/src/copper.rs:201) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
-| `copper.rs:parse_as` (odbpp/src/copper.rs:250) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
-| `copper.rs:parse_nets` (odbpp/src/copper.rs:558) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
-| `copper.rs:read` (odbpp/src/copper.rs:630) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
-| `copper.rs:ring` (odbpp/src/copper.rs:186) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
-| `drills.rs:near` (odbpp/src/drills.rs:34) | Drill tools, hits, pad joins, grid buckets, and matching flags | Bounded: [L52](#L52) |
-| `drills.rs:read` (odbpp/src/drills.rs:172) | Drill tools, hits, pad joins, grid buckets, and matching flags | Bounded: [L52](#L52) |
-| `drills.rs:tools` (odbpp/src/drills.rs:78) | Drill tools, hits, pad joins, grid buckets, and matching flags | Bounded: [L52](#L52) |
+| `copper.rs:finish_surface` (odbpp/src/copper.rs:530) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
+| `copper.rs:inside` (odbpp/src/copper.rs:204) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
+| `copper.rs:parse_as` (odbpp/src/copper.rs:253) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
+| `copper.rs:parse_nets` (odbpp/src/copper.rs:613) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
+| `copper.rs:read` (odbpp/src/copper.rs:685) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
+| `copper.rs:ring` (odbpp/src/copper.rs:189) | Per-layer records, contour points, symbols, nets, and joins | Bounded: [L51](#L51) |
+| `drills.rs:near` (odbpp/src/drills.rs:38) | Drill tools, hits, pad joins, grid buckets, and matching flags | Bounded: [L52](#L52) |
+| `drills.rs:read` (odbpp/src/drills.rs:177) | Drill tools, hits, pad joins, grid buckets, and matching flags | Bounded: [L52](#L52) |
+| `drills.rs:tools` (odbpp/src/drills.rs:83) | Drill tools, hits, pad joins, grid buckets, and matching flags | Bounded: [L52](#L52) |
 | `info.rs:parse` (odbpp/src/info.rs:40) | Info-file lines and values | Bounded: [L49](#L49) |
-| `lib.rs:find_root` (odbpp/src/lib.rs:136) | Raw path count (including duplicates), path bytes, unique-name set, and candidate prefixes. | Bounded: [L48](#L48) |
-| `lib.rs:find_root_within` (odbpp/src/lib.rs:140) | Raw path count (including duplicates), path bytes, unique-name set, and candidate prefixes. | Bounded: [L48](#L48) |
-| `lib.rs:layer_listing_counted` (odbpp/src/lib.rs:287) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
-| `lib.rs:lines` (odbpp/src/lib.rs:105) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
-| `lib.rs:not_read` (odbpp/src/lib.rs:467) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
-| `lib.rs:text_lines` (odbpp/src/lib.rs:79) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
+| `lib.rs:find_root` (odbpp/src/lib.rs:167) | Raw path count (including duplicates), path bytes, unique-name set, and candidate prefixes. | Bounded: [L48](#L48) |
+| `lib.rs:find_root_within` (odbpp/src/lib.rs:171) | Raw path count (including duplicates), path bytes, unique-name set, and candidate prefixes. | Bounded: [L48](#L48) |
+| `lib.rs:layer_listing_counted` (odbpp/src/lib.rs:318) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
+| `lib.rs:lines` (odbpp/src/lib.rs:136) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
+| `lib.rs:not_read` (odbpp/src/lib.rs:499) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
+| `lib.rs:text_lines` (odbpp/src/lib.rs:110) | Job files, lines, matrix iteration, archive paths, and counted headers | Bounded: [L48](#L48) |
 | `mask.rs:near` (odbpp/src/mask.rs:51) | Openings, candidate buckets, and copper matching | Bounded: [L55](#L55) |
 | `mask.rs:pad_outline` (odbpp/src/mask.rs:95) | Openings, candidate buckets, and copper matching | Bounded: [L55](#L55) |
 | `mask.rs:read` (odbpp/src/mask.rs:186) | Openings, candidate buckets, and copper matching | Bounded: [L55](#L55) |
 | `matrix.rs:parse` (odbpp/src/matrix.rs:70) | Matrix blocks, steps, layers, and keys | Bounded: [L50](#L50) |
-| `outline.rs:build` (odbpp/src/outline.rs:361) | Profile contours, points, exact edge chaining, and circle matching | Bounded: [L53](#L53) |
-| `outline.rs:parse_edges` (odbpp/src/outline.rs:196) | Profile contours, points, exact edge chaining, and circle matching | Bounded: [L53](#L53) |
-| `outline.rs:parse_profile` (odbpp/src/outline.rs:72) | Profile contours, points, exact edge chaining, and circle matching | Bounded: [L53](#L53) |
+| `outline.rs:build` (odbpp/src/outline.rs:373) | Profile contours, points, exact edge chaining, and circle matching | Bounded: [L53](#L53) |
+| `outline.rs:parse_edges` (odbpp/src/outline.rs:199) | Profile contours, points, exact edge chaining, and circle matching | Bounded: [L53](#L53) |
+| `outline.rs:parse_profile` (odbpp/src/outline.rs:75) | Profile contours, points, exact edge chaining, and circle matching | Bounded: [L53](#L53) |
 | `parts.rs:read` (odbpp/src/parts.rs:25) | Component records, IDs, pin joins, and owner mappings | Bounded: [L54](#L54) |
 | `paste.rs:read` (odbpp/src/paste.rs:25) | Parsed feature records and accumulated openings | Bounded: [L56](#L56) |
-| `protection.rs:read` (odbpp/src/protection.rs:23) | Via spatial index, protection features, and candidate scans | Bounded: [L57](#L57) |
-| `silk.rs:notes` (odbpp/src/silk.rs:253) | Feature shapes, text samples, and diagnostic sets | Bounded: [L58](#L58) |
+| `protection.rs:read` (odbpp/src/protection.rs:27) | Via spatial index, protection features, and candidate scans | Bounded: [L57](#L57) |
+| `silk.rs:notes` (odbpp/src/silk.rs:262) | Feature shapes, text samples, and diagnostic sets | Bounded: [L58](#L58) |
 | `silk.rs:outline` (odbpp/src/silk.rs:47) | Feature shapes, text samples, and diagnostic sets | Bounded: [L58](#L58) |
 | `silk.rs:read` (odbpp/src/silk.rs:110) | Feature shapes, text samples, and diagnostic sets | Bounded: [L58](#L58) |
 | `stack.rs:measured_stack` (odbpp/src/stack.rs:134) | Layer attribute files, rows, and thickness vectors | Bounded: [L59](#L59) |
@@ -423,18 +463,18 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 
 | File:helper | Size driver | Bound (declaration or guard) |
 |---|---|---|
-| `copper.rs:measure_expansion` (ipc2581/src/copper.rs:891) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
-| `copper.rs:move_contour` (ipc2581/src/copper.rs:982) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
-| `copper.rs:pad_outline` (ipc2581/src/copper.rs:838) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
-| `copper.rs:read` (ipc2581/src/copper.rs:21) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
-| `copper.rs:validate_references` (ipc2581/src/copper.rs:676) | Definitions and references capped; iterative ready-list consumes each dependency once and rejects cycles. | Bounded: [L63](#L63) |
+| `copper.rs:measure_expansion` (ipc2581/src/copper.rs:910) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
+| `copper.rs:move_contour` (ipc2581/src/copper.rs:1001) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
+| `copper.rs:pad_outline` (ipc2581/src/copper.rs:856) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
+| `copper.rs:read` (ipc2581/src/copper.rs:28) | Primitive definitions, contour arrays, references, masks, and drill/pad joins | Bounded: [L63](#L63) |
+| `copper.rs:validate_references` (ipc2581/src/copper.rs:693) | Definitions and references capped; iterative ready-list consumes each dependency once and rejects cycles. | Bounded: [L63](#L63) |
 | `layers.rs:inventory` (ipc2581/src/layers.rs:4) | Second-pass XML events and parsed layer inventory | Bounded: [L61](#L61) |
-| `lib.rs:attrs` (ipc2581/src/lib.rs:37) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
-| `lib.rs:contains` (ipc2581/src/lib.rs:126) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
-| `lib.rs:detect` (ipc2581/src/lib.rs:76) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
-| `lib.rs:read` (ipc2581/src/lib.rs:102) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
-| `lib.rs:winding` (ipc2581/src/lib.rs:139) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
-| `parts.rs:read` (ipc2581/src/parts.rs:5) | Components, packages, BOM references, and package-pin joins | Bounded: [L62](#L62) |
+| `lib.rs:attrs` (ipc2581/src/lib.rs:85) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
+| `lib.rs:contains` (ipc2581/src/lib.rs:178) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
+| `lib.rs:detect` (ipc2581/src/lib.rs:128) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
+| `lib.rs:read` (ipc2581/src/lib.rs:154) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
+| `lib.rs:winding` (ipc2581/src/lib.rs:191) | XML events, profile loops/points, exact outline edges, layer stack, and containment work | Bounded: [L60](#L60) |
+| `parts.rs:read` (ipc2581/src/parts.rs:8) | Components, packages, BOM references, and package-pin joins | Bounded: [L62](#L62) |
 
 ### board-step
 

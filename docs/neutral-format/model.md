@@ -46,6 +46,13 @@ Side and explicit mirror are separate fields; readers must not apply either twic
 For example, local `(1,2)` at `(10,20)`, bottom, 90 degrees, no explicit mirror,
 becomes board `(12,21)`. Text has its own local mirror and anchor.
 
+A footprint's layers are described the same way, as if its component were on the top. Where a
+component places it on the bottom, the layers that the footprint names change places with their
+mirror images in the stack: top with bottom (copper, mask, paste, and the other sided layers), and
+the first inner copper layer with the last, the second with the second to last, and so on. So a
+padstack's layer is the board's layer only for a component on the top. Every adapter describes a
+bottom footprint this way, and every writer mirrors the layers back.
+
 A component's local +Z points outward from its seating plane. The bottom-side 3D
 transform flips local Y and Z (a proper 180-degree rotation about X), followed by
 board rotation and translation. Model-local scale, rotation, and translation
@@ -67,7 +74,17 @@ A closed contour has continuous endpoints within its declared tolerance. A regio
 has an outer contour and explicit hole contours; canonical winding is outer
 counterclockwise, holes clockwise in the region's local XY frame. Multiple
 islands are separate regions. Self-intersections require an explicit fill rule;
-ambiguous board boundaries are invalid, not repaired by guessing.
+ambiguous board boundaries are invalid, not repaired by guessing. An end that misses the start by
+no more than the tolerance is not a self-intersection.
+
+A hole takes material away. Without a fill rule, the material of a region is what
+lies inside its outer contour and inside none of its holes. So a hole may cross
+the outer contour, touch it, overlap another hole, or be the outer contour itself;
+the part of a hole outside the outer contour takes nothing away, and a region may
+be left with no material. Some of a hole's contour must lie inside the outer
+contour or on it, or the hole is invalid (`region.hole_outside`). The answer does
+not depend on the point a contour starts at. A writer whose target cannot draw
+such contours one by one writes the material that is left, and reports it.
 
 The board boundary is a set of material regions with cutouts, independent of
 artwork on outline layers. Drills are separate operations and must not be counted
@@ -88,7 +105,8 @@ The stack is an ordered top-to-bottom list of physical strata with layer links,
 Z bounds, thickness, material name, optional dielectric constant/loss tangent,
 copper weight, and finish. Unknown fields stay absent. Preserve nominal board
 thickness and measured/declared stratum totals separately; disagreement produces
-a finding. Dielectric core/prepreg subdivisions remain data. Do not invent an
+a finding. A dielectric stratum keeps whether the source calls it a core or a prepreg
+(`dielectric_type`). Do not invent an
 evenly spaced stack and label it source data. Rendering may derive one with a note.
 
 Board appearance is separate from stack materials: per-side solder mask color
@@ -115,8 +133,16 @@ model assignment without deleting the base design. We do not flatten all variant
 into the selected 3D assembly. Groups reference IDs, allow nesting without cycles,
 and preserve names and locks independently of footprint ownership.
 
-Pads have a pad number or pin name (absent when the source does not supply it, never
-guessed), optional component owner, net ID, local placement,
+A board can have pads that belong to no part, such as a mounting hole drawn on its own, while
+a pad is always held by a footprint. A component that is there only to hold such pads has the
+attribute `holds` with the value `pads_of_no_part`. It is no part of the design: it states no
+value, property, fitted state, schematic identity, or model, and its footprint has only pads.
+A writer whose format can hold a pad without a part writes the pads and not the component; see
+[Circuit JSON](tscircuit-writer.md#pads-of-no-part) and [KiCad](kicad-writer.md#pads-of-no-part).
+A component with this attribute and anything more is written as a part.
+
+Pads have a pad number or pin name (empty when the source states that the pad has none,
+absent when the source does not supply it, never guessed), optional component owner, net ID, local placement,
 and a padstack. A padstack explicitly associates each physical layer with copper
 shape or no copper. Shared definitions may be referenced; missing is unknown,
 not automatically the top shape. Shapes include circle, oval/obround, rectangle,
@@ -173,11 +199,24 @@ and optional rule overrides. They hold no copper unless separately specified.
 
 ## Documentation and electrical intent
 
+The `size` of a text is its character height. For a TrueType font it is instead the font's em
+size, because programs measure the height of such a text differently and the em does not depend
+on that. A writer for KiCad divides the em by 1.4 x 358 / 358.25, which gives the size KiCad
+states. Line spacing stays a multiple of the size. The bottom anchor of a one-line TrueType text
+lies 0.17 KiCad sizes below its baseline.
+
+The `width` of a text is optional: the width of its letters in the same measure as `size`, when the
+source states one apart from it, as KiCad does. The letters are stretched along the line by `width`
+over `size`; the pen is not. Absent, the letters have their font's own proportion. The KiCad reader
+states it where it differs from the height, and the KiCad writer writes it. Circuit JSON has no
+field for it, so its writer notes it.
+
 Text retains literal text, variable expressions with their scope, optional resolved
 snapshot, layer, owner, visibility, mirror, anchor, size, pen width, rotation,
 line spacing, wrapping, bold/italic, and knockout. Fonts reference a named stroke
 font with namespace/version or a TrueType resource. Embedded TrueType bytes stay
-as data with digest and license metadata; a missing font remains unresolved.
+as data with digest and license metadata; a missing font remains unresolved, and the
+text keeps its name.
 A similar-looking replacement is a rendering choice with a note. Outlines may be
 cached, but do not replace editable text or assert that substituted glyphs match.
 
@@ -190,11 +229,15 @@ types. Flattening any of them to artwork is a named degradation.
 
 Nets are ID-bearing records with names, aliases, optional pin membership, net ties,
 and class memberships. Unconnected and unknown are distinct. Pad and via nets are
-first-class, not inferred from touching copper. Netclasses carry defaults; rules
-carry selectors, scope, priority, and typed constraints for clearance, track width,
+first-class, not inferred from touching copper. A differential pair has its own record that
+names its positive and negative net by ID; we never infer a pair from net names. Netclasses carry defaults; rules
+carry selectors, scope, priority, and typed constraints for clearance, distance from copper to
+the board's edge, track width, hole size,
 via size/drill/span, differential pair membership/gap/width/length/skew, and length
 constraints. Preserve unsupported rule expressions as named source data with a note.
 Storing rules does not claim to run a design-rule checker or autorouter.
+A rule holds only what the source states. A size that a writer measures on the board belongs in the
+file it writes and in its notes, never here.
 
 ## Resources, bodies, and later schematics
 

@@ -1,0 +1,33 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the KiCad 9 header 20241229 and plotted it with KiCad 10.0.9, run as a
+program: Gerber files of the paste layers.
+
+Footprint P1 at (10, 10), mm, file coordinates, Y down, has surface pads on F.Cu that name B.Paste.
+The board states no paste margin. Pad, offset along X, shape, size, its own margin and ratio:
+
+1   0  rect 2 x 1 (also names F.Paste)   0.3    0
+2   5  rect 1 x 2                        0.1    0.2
+3  10  rect 4 x 1                        0.2   -0.1
+4  15  circle 2                          0.1    0.1
+5  20  oval 4 x 1                        0      0.1
+6  25  roundrect 2 x 2, ratio 0.25       0.2    0.1
+7  30  roundrect 4 x 1, ratio 0.25       0      0.1
+8  35  roundrect 4 x 1, ratio 0.25      -0.3    0
+9  40  rect 2 x 1                       -0.6    0
+10 45  trapezoid 2 x 1, rect_delta 0 0.4 0.2    0
+11 50  rect 2 x 1 turned 90, drill offset 0.5, no margin
+
+What KiCad plots on B.Paste, as width x height and corner radius:
+
+1   2.6 x 1.6, radius 0.3
+2   1.6 x 3.0, radius 0.3 (the X margin, 0.3; the Y margin is 0.5)
+3   3.6 x 1.2, sharp corners (the X margin is -0.2, the Y margin 0.1)
+4   a circle 2.6 across
+5   an oval 4.8 x 1.2
+6   2.8 x 2.8, radius 0.9 (both margins are 0.4, added to the pad's radius 0.5)
+7   4.8 x 1.2, radius 0.3 (the margins differ, so the corner ratio 0.25 is kept)
+8   3.4 x 0.4, sharp corners
+9   nothing
+10  a shape with rounded corners (we do not work it out)
+11  1 x 2 with its middle at (60, 9.5), where the copper is

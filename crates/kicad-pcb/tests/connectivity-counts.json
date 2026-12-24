@@ -171,9 +171,30 @@
     "notes": [],
     "shorts": []
   },
+  "k10-bare-openings.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-buried-via.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-castellated.kicad_pcb": {
     "complete": true,
     "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-copper-nets.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1,
+      "SIG": 1
+    },
     "notes": [],
     "shorts": []
   },
@@ -196,6 +217,12 @@
     "shorts": []
   },
   "k10-empty-outline.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-far-paste.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -327,6 +354,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-project-rules.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-qr-encoder.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -357,6 +390,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-targets.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-text-box.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -370,6 +409,12 @@
     "shorts": []
   },
   "k10-text-vars.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-unplated-rings.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -407,7 +452,74 @@
     "notes": [],
     "shorts": []
   },
+  "k10-zone-ids.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zone-settings.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "A": 2,
+      "GND": 4
+    },
+    "notes": [],
+    "shorts": []
+  },
   "k10-zone-thermal.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-board-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1,
+      "VCC": 1
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k5-board.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1,
+      "VCC": 1
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k5-names-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-names.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k5-text-upgraded.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 2
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k5-text.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 2
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k9-paste-ratio.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -438,6 +550,12 @@
     "shorts": []
   },
   "older-k6-footprint.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "older-k6-via.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -510,6 +628,12 @@
     "shorts": []
   },
   "older-k8-footprint.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "older-k8-via.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

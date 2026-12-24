@@ -847,6 +847,144 @@ fn layers_usage_mistakes_exit_with_2_and_say_what_is_wrong() -> Result<()> {
     Ok(())
 }
 
+// ---- convert ---------------------------------------------------------------------------
+
+/// Every format goes to every target, and only the file asked for is written, with a KiCad
+/// project beside a KiCad board whose rules or variables need one. A board of fab
+/// outputs or Circuit JSON may hold geometry the neutral document does not take yet: that is
+/// refused with the reason, and nothing is written.
+#[test]
+fn convert_takes_each_format_to_each_target() -> Result<()> {
+    for sample in samples() {
+        for (target, name) in [
+            ("kicad", "board.kicad_pcb"),
+            ("tscircuit", "board.circuit.json"),
+            ("neutral", "board.json"),
+        ] {
+            let scratch = Scratch::new("convert")?;
+            let file = scratch.0.join(name);
+            let path = shown(&sample.path)?;
+            let out = command(&["convert", path, "--to", target, "--out", shown(&file)?])?;
+            let stderr = String::from_utf8(out.stderr)?;
+            let must = matches!(sample.read_format, "altium_pcbdoc" | "kicad_pcb");
+            if !out.status.success() && !must {
+                assert_eq!(out.status.code(), Some(1), "{path} to {target}: {stderr}");
+                assert!(stderr.contains("cannot convert "), "{stderr}");
+                assert!(out.stdout.is_empty(), "{path} to {target}");
+                assert_eq!(std::fs::read_dir(&scratch.0)?.count(), 0);
+                continue;
+            }
+            assert!(out.status.success(), "{path} to {target}: {stderr}");
+            let project = scratch.0.join("board.kicad_pro");
+            let with_project = target == "kicad" && project.exists();
+            // Every Altium board has rules for the whole board.
+            if target == "kicad" && sample.read_format == "altium_pcbdoc" {
+                assert!(with_project, "{path}");
+            }
+            let mut said = format!("wrote {}\n", file.display());
+            if with_project {
+                said.push_str(&format!("wrote {}\n", project.display()));
+            }
+            assert_eq!(String::from_utf8(out.stdout)?, said);
+            assert!(!std::fs::read(&file)?.is_empty(), "{path} to {target}");
+            assert!(!stderr.is_empty(), "{path} to {target}");
+            assert_eq!(
+                std::fs::read_dir(&scratch.0)?.count(),
+                if with_project { 2 } else { 1 }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn convert_help_explains_the_command_on_stdout() -> Result<()> {
+    for args in [&["convert", "--help"][..], &["convert", "a", "--help"]] {
+        let out = command(args)?;
+        assert!(out.status.success(), "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}");
+        let text = String::from_utf8(out.stdout)?;
+        for word in [
+            "--to",
+            "--out",
+            "--notes",
+            "--strict",
+            "--force",
+            "--board",
+            "--project",
+            "--entry",
+            "example:",
+            "exit codes:",
+        ] {
+            assert!(text.contains(word), "{word} missing from\n{text}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn convert_cannot_convert_a_file_that_is_missing_unreadable_or_not_a_board() -> Result<()> {
+    let scratch = Scratch::new("convert-errors")?;
+    let missing = scratch.0.join("missing.kicad_pcb");
+    let text = scratch.file("notes.txt", b"plain text")?;
+    let file = scratch.0.join("out.json");
+    for (path, message) in [
+        (shown(&missing)?, "cannot read "),
+        (shown(&scratch.0)?, "cannot read "),
+        (shown(&text)?, "not a board file this module reads"),
+    ] {
+        let out = command(&["convert", path, "--to", "neutral", "--out", shown(&file)?])?;
+        assert_eq!(out.status.code(), Some(1), "{path}");
+        assert!(out.stdout.is_empty());
+        assert!(
+            String::from_utf8(out.stderr)?.starts_with(message),
+            "{path}"
+        );
+        assert!(!file.exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn convert_usage_mistakes_exit_with_2_and_say_what_is_wrong() -> Result<()> {
+    for (args, message) in [
+        (&["convert"][..], "convert needs a file"),
+        (
+            &["convert", "a", "--out", "o"],
+            "convert needs --to kicad, tscircuit, or neutral",
+        ),
+        (
+            &["convert", "a", "--to", "kicad"],
+            "convert needs --out FILE",
+        ),
+        (
+            &["convert", "a", "--to"],
+            "--to needs kicad, tscircuit, or neutral",
+        ),
+        (
+            &["convert", "a", "--to", "pdf"],
+            "cannot convert to \"pdf\": --to needs kicad, tscircuit, or neutral",
+        ),
+        (&["convert", "a", "--out"], "--out needs a file"),
+        (&["convert", "a", "b"], "unexpected b"),
+        (&["convert", "a", "--frob"], "unknown option --frob"),
+        (&["convert", "a", "--board"], "--board needs a name"),
+        (&["convert", "a", "--project"], "--project needs a file"),
+        (&["convert", "a", "--entry"], "--entry needs a file name"),
+    ] {
+        let out = command(args)?;
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(out.stderr)?;
+        assert!(stderr.starts_with(message), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("usage: dutchman-electronics convert"),
+            "{args:?}"
+        );
+    }
+    Ok(())
+}
+
 // ---- streams and privacy-check (Altium) ------------------------------------------------
 
 #[cfg(feature = "altium")]

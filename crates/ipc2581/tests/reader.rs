@@ -1309,3 +1309,398 @@ fn curve_steps_in_a_pour_are_kept_straight_and_noted() {
         |n| n.message == "1 curve bulges on pour edges (each kept as a straight edge) omitted"
     ));
 }
+
+/// Reads `xml` and gives the reason it was refused.
+fn refusal(xml: &str) -> String {
+    match Ipc2581.read(xml.as_bytes()) {
+        Err(why) => why.to_string(),
+        Ok(_) => "read succeeded".into(),
+    }
+}
+
+/// An empty board with `features` in a set of the top copper layer that belongs to `net`.
+fn with_top_copper(net: &str, features: &str) -> String {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let anchor = "<LayerFeature layerRef=\"Edge.Cuts\">";
+    let copper = format!(
+        "<LayerFeature layerRef=\"F.Cu\"><Set net=\"{net}\"><Features>{features}</Features></Set></LayerFeature>"
+    );
+    let xml = base.replacen(anchor, &format!("{copper}{anchor}"), 1);
+    assert_ne!(xml, base);
+    xml
+}
+
+const TRACK: &str = "<Line startX=\"110\" startY=\"-110\" endX=\"120\" endY=\"-110\"><LineDesc lineWidth=\"0.2\" lineEnd=\"ROUND\"/></Line>";
+
+#[test]
+fn names_are_bounded_one_by_one_and_as_copies() {
+    let name = "N".repeat(4000);
+    let board = Ipc2581
+        .read(with_top_copper(&name, &TRACK.repeat(3)).as_bytes())
+        .unwrap()
+        .board;
+    assert_eq!(board.copper.len(), 3);
+    assert!(board.copper.iter().all(|c| matches!(c,
+        board_model::CopperItem::Track { net: Some(net), .. } if *net == name)));
+    // 68,000 copies of 4,000 bytes are over the limit of 256 MiB.
+    let why = refusal(&with_top_copper(&name, &TRACK.repeat(68_000)));
+    assert!(why.contains("copied net and part name limit"), "{why}");
+    let why = refusal(&with_top_copper(&"N".repeat(4097), TRACK));
+    assert!(why.contains("net is longer than 4096 bytes"), "{why}");
+}
+
+#[test]
+fn a_long_bom_value_is_not_copied_without_limit() {
+    let base = include_str!("boards/k10-one-resistor.xml");
+    // 70 parts share one value of 1,000,000 bytes; the limit is 64 MiB.
+    let value = format!(
+        "<Textual textualCharacteristicName=\"Value\" textualCharacteristicValue=\"{}\"/>",
+        "v".repeat(1_000_000)
+    );
+    let parts = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("<RefDes name=\"X{i}\" populate=\"true\"/>"))
+            .collect()
+    };
+    let with = |n: usize| {
+        let item = format!("<BomItem quantity=\"{n}\">{}{value}</BomItem>", parts(n));
+        let bom = base.find("<BomItem ").unwrap();
+        format!("{}{item}{}", &base[..bom], &base[bom..])
+    };
+    assert!(Ipc2581.read(with(3).as_bytes()).is_ok());
+    let why = refusal(&with(70));
+    assert!(why.contains("copied BOM value limit"), "{why}");
+}
+
+#[test]
+fn a_long_dictionary_name_is_not_copied_for_every_reference_in_it() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let entries = |n: usize| {
+        format!(
+            "<EntryUser id=\"A\"/><EntryUser id=\"{}\">{}</EntryUser></DictionaryUser>",
+            "B".repeat(4000),
+            "<UserPrimitiveRef id=\"A\"/>".repeat(n)
+        )
+    };
+    let with = |n: usize| base.replacen("</DictionaryUser>", &entries(n), 1);
+    assert_ne!(with(1), base);
+    assert!(Ipc2581.read(with(3).as_bytes()).is_ok());
+    // 17,000 copies of 4,000 bytes are over the limit of 64 MiB.
+    let why = refusal(&with(17_000));
+    assert!(why.contains("dictionary reference name limit"), "{why}");
+}
+
+#[test]
+fn features_of_many_layers_stay_on_their_own_layer() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let layers: String = (0..300)
+        .map(|i| format!("<Layer name=\"S{i}\" layerFunction=\"SILKSCREEN\" polarity=\"POSITIVE\" side=\"TOP\"/>"))
+        .collect();
+    // Layer i gets i % 3 lines, in two separate places of the file.
+    let features: String = (0..600)
+        .map(|k| {
+            let i = k % 300;
+            let lines = if k < 300 { (i % 3).min(1) } else { i % 3 / 2 };
+            format!(
+                "<LayerFeature layerRef=\"S{i}\"><Set><Features>{}</Features></Set></LayerFeature>",
+                TRACK.repeat(lines)
+            )
+        })
+        .collect();
+    let anchor = "<LayerFeature layerRef=\"Edge.Cuts\">";
+    let xml = base
+        .replacen("<Stackup ", &format!("{layers}<Stackup "), 1)
+        .replacen(anchor, &format!("{features}{anchor}"), 1);
+    let board = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    let mut drawn = vec![0; board.layers.len()];
+    for g in &board.graphics {
+        match g {
+            board_model::Graphic::Line { layer, .. } => drawn[*layer] += 1,
+            other => panic!("only lines were added: {other:?}"),
+        }
+    }
+    for i in 0..300 {
+        let name = format!("S{i}");
+        let at = board.layers.iter().position(|l| l.name == name).unwrap();
+        assert_eq!(drawn[at], i % 3, "{name}");
+        assert_eq!(board.layers[at].counts.unwrap().lines, i % 3, "{name}");
+    }
+}
+
+#[test]
+fn sets_after_a_negative_set_are_read() {
+    let read = |features: &str| {
+        let xml = with_top_copper("A", TRACK);
+        let end = "</Set></LayerFeature>";
+        let xml = xml.replacen(end, &format!("</Set>{features}</LayerFeature>"), 1);
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        let tracks = out.board.copper.iter();
+        let tracks = tracks.filter(|c| matches!(c, CopperItem::Track { .. }));
+        let notes = out.notes.iter().filter(|n| n.message.contains("negative"));
+        (
+            tracks.count(),
+            notes.map(|n| n.message.clone()).collect::<Vec<_>>(),
+        )
+    };
+    let set = |polarity: &str, features: &str| {
+        format!("<Set net=\"B\"{polarity}><Features>{features}</Features></Set>")
+    };
+    let negative = " polarity=\"NEGATIVE\"";
+    // The negative set is left out and counted; the one after it is not.
+    let sets = set(negative, &TRACK.repeat(2)) + &set("", TRACK);
+    assert_eq!(
+        read(&sets),
+        (2, vec!["1 negative polarity (Set) omitted".to_string()])
+    );
+    // A negative set that draws nothing loses nothing.
+    let sets = set(negative, "") + &set("", TRACK);
+    assert_eq!(read(&sets), (2, vec![]));
+}
+
+/// An empty board with `features` in a set of `layer`, and a 4 mm by 2 mm rectangle and a circle
+/// of 2 mm in its dictionary of standard shapes.
+#[allow(clippy::unwrap_used)]
+fn with_shapes(layer: &str, features: &str) -> board_model::ReadOutcome {
+    let xml = with_top_copper("A", features);
+    let shapes = "<DictionaryStandard units=\"MILLIMETER\">\
+        <EntryStandard id=\"BAR\"><RectCenter width=\"4.0\" height=\"2.0\"/></EntryStandard>\
+        <EntryStandard id=\"DOT\"><Circle diameter=\"2.0\"/></EntryStandard>\
+        <EntryStandard id=\"ODD\"><Donut/></EntryStandard></DictionaryStandard>";
+    let xml = xml
+        .replacen("<DictionaryStandard units=\"MILLIMETER\"/>", shapes, 1)
+        .replacen(
+            "<LayerFeature layerRef=\"F.Cu\"><Set",
+            &format!("<LayerFeature layerRef=\"{layer}\"><Set"),
+            1,
+        );
+    assert!(xml.contains("id=\"BAR\"") && xml.contains(&format!("\"{layer}\"><Set")));
+    Ipc2581.read(xml.as_bytes()).unwrap()
+}
+
+/// The box around a contour's lines: low x, low y, high x, high y.
+fn lines_box(contour: &board_model::Contour) -> [f64; 4] {
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for s in &contour.segments {
+        if let Segment::Line { from, to } = s {
+            for p in [from, to] {
+                out = [
+                    out[0].min(p.x),
+                    out[1].min(p.y),
+                    out[2].max(p.x),
+                    out[3].max(p.y),
+                ];
+            }
+        }
+    }
+    out
+}
+
+fn says(out: &board_model::ReadOutcome, text: &str) -> bool {
+    out.notes.iter().any(|n| n.message.contains(text))
+}
+
+#[test]
+fn a_shape_drawn_outside_a_pad_is_read_with_its_turn() {
+    use board_model::Graphic;
+    let bar = "<Xform rotation=\"90.0\"/><Location x=\"120\" y=\"-110\"/><StandardPrimitiveRef id=\"BAR\"/>";
+    let silk = with_shapes("F.Silkscreen", bar);
+    let [Graphic::Area { contour, .. }] = silk.board.graphics.as_slice() else {
+        panic!("one area: {:?}", silk.board.graphics);
+    };
+    let turned = [119.0, -112.0, 121.0, -108.0];
+    for (found, wanted) in lines_box(contour).into_iter().zip(turned) {
+        close(found, wanted);
+    }
+    // On copper it is copper of its net.
+    let copper = with_shapes("F.Cu", bar);
+    let [CopperItem::Region { contour, net, .. }] = copper.board.copper.as_slice() else {
+        panic!("one region: {:?}", copper.board.copper);
+    };
+    assert_eq!(net.as_deref(), Some("A"));
+    for (found, wanted) in lines_box(contour).into_iter().zip(turned) {
+        close(found, wanted);
+    }
+    // A shape that is not read, and what is not applied, are counted.
+    let odd = with_shapes("F.Silkscreen", "<StandardPrimitiveRef id=\"ODD\"/>");
+    assert!(odd.board.graphics.is_empty());
+    assert!(says(
+        &odd,
+        "1 drawn standard shapes of a kind not read omitted"
+    ));
+    let mirrored = "<Xform mirror=\"true\"/><StandardPrimitiveRef id=\"DOT\"/>";
+    assert!(says(
+        &with_shapes("F.Silkscreen", mirrored),
+        "1 mirrors, scales, or offsets of drawn features omitted"
+    ));
+    let line = format!("<Xform rotation=\"90.0\"/>{TRACK}");
+    assert!(says(
+        &with_shapes("F.Silkscreen", &line),
+        "1 turns of drawn lines and fills omitted"
+    ));
+}
+
+/// A polyline of no width leaves the board readable, and counts as lost.
+#[test]
+fn a_polyline_without_a_width_is_counted() {
+    let line = "<Polyline><PolyBegin x=\"110\" y=\"-110\"/><PolyStepSegment x=\"112\" y=\"-110\"/>\
+        <LineDesc lineWidth=\"0.0\" lineEnd=\"ROUND\"/></Polyline>";
+    let out = with_shapes("F.Silkscreen", line);
+    assert!(out.board.graphics.is_empty());
+    assert!(says(
+        &out,
+        "1 drawn lines without a width we can draw omitted"
+    ));
+}
+
+#[test]
+fn a_polyline_keeps_its_curved_steps_and_its_own_width() {
+    use board_model::Graphic;
+    let steps = "<PolyBegin x=\"110\" y=\"-110\"/><PolyStepSegment x=\"112\" y=\"-110\"/>\
+        <PolyStepCurve x=\"114\" y=\"-112\" centerX=\"112\" centerY=\"-112\" clockwise=\"true\"/>\
+        <PolyStepSegment x=\"114\" y=\"-115\"/>";
+    let width = "<LineDesc lineWidth=\"0.2\" lineEnd=\"ROUND\"/>";
+    let out = with_shapes(
+        "F.Silkscreen",
+        &format!("<Polyline>{steps}{width}</Polyline>"),
+    );
+    let [Graphic::Path { contour, width, .. }] = out.board.graphics.as_slice() else {
+        panic!("one path: {:?}", out.board.graphics);
+    };
+    close(*width, 0.2);
+    assert_eq!(contour.segments.len(), 3);
+    for (found, wanted) in lines_box(contour)
+        .into_iter()
+        .zip([110.0, -115.0, 114.0, -110.0])
+    {
+        close(found, wanted);
+    }
+    assert!(says(
+        &out,
+        "1 curve bulges on drawn lines (each kept as a straight line) omitted"
+    ));
+    // Without a width there is nothing to draw, and that is said.
+    let bare = with_shapes("F.Silkscreen", &format!("<Polyline>{steps}</Polyline>"));
+    assert!(bare.board.graphics.is_empty());
+    assert!(says(&bare, "1 features with no width omitted"));
+}
+
+#[test]
+fn a_plated_hole_or_via_hole_without_a_pad_is_kept() {
+    use board_model::Hole;
+    // The board's plated hole of 1 mm, moved 2 mm away from its pads.
+    let base = include_str!("boards/k10-one-thru-hole-pads.xml");
+    let hole = |x: &str| format!("minusTol=\"0.0\" x=\"{x}\" y=\"-115.0\"/>");
+    let moved = base.replacen(&hole("120.0"), &hole("122.0"), 1);
+    assert_ne!(moved, base);
+    let holes = |xml: &str| {
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        let mut found = Vec::new();
+        for item in &out.board.copper {
+            if let CopperItem::Pad {
+                at,
+                size_x,
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } = item
+            {
+                if (*diameter - 1.0).abs() < 0.001 {
+                    found.push((at.x, *size_x));
+                }
+            }
+        }
+        (found, says(&out, "1 plated hole(s) match no copper pad"))
+    };
+    assert_eq!(holes(base), (vec![(120.0, 1.8); 2], false));
+    assert_eq!(holes(&moved), (vec![(122.0, 1.0)], true));
+
+    let base = include_str!("boards/k10-one-track-arc-via.xml");
+    let from = "minusTol=\"0.0\" x=\"140.0\"";
+    assert!(base.contains(from));
+    let more =
+        "<Hole name=\"H2\" diameter=\"0.40\" platingStatus=\"VIA\" x=\"142.0\" y=\"-120.0\"/>\
+        <Hole name=\"H1\" ";
+    let out = Ipc2581
+        .read(base.replacen("<Hole name=\"H1\" ", more, 1).as_bytes())
+        .unwrap();
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                layers,
+                ..
+            } => Some((at.x, *diameter, *layers)),
+            _ => None,
+        })
+        .collect();
+    let [ringed, bare] = vias.as_slice() else {
+        panic!("two vias: {vias:?}");
+    };
+    assert_eq!((ringed.0, ringed.1), (140.0, 0.8));
+    assert_eq!((bare.0, bare.1, bare.2), (142.0, 0.4, ringed.2));
+    assert!(says(&out, "1 via hole(s) match no via pad"));
+}
+
+#[test]
+fn what_a_via_or_a_shared_line_loses_is_counted() {
+    let base = include_str!("boards/k10-one-track-arc-via.xml");
+    let rings = |out: &board_model::ReadOutcome| -> Vec<f64> {
+        let copper = out.board.copper.iter();
+        copper
+            .filter_map(|c| match c {
+                CopperItem::Via { diameter, .. } => Some(*diameter),
+                _ => None,
+            })
+            .collect()
+    };
+    // The via's pad on the bottom layer becomes 1.2 mm wide; the one on the top stays 0.8 mm.
+    let (head, tail) = base.split_at(base.rfind("id=\"CIRCLE_1\"").unwrap());
+    let wide = format!("{head}{}", tail.replacen("CIRCLE_1", "WIDE", 1)).replacen(
+        "</DictionaryStandard>",
+        "<EntryStandard id=\"WIDE\"><Circle diameter=\"1.20\"/></EntryStandard></DictionaryStandard>",
+        1,
+    );
+    for (xml, noted) in [(base, false), (wide.as_str(), true)] {
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert_eq!(rings(&out), [0.8]);
+        assert_eq!(says(&out, "1 ring sizes of vias that differ"), noted);
+    }
+
+    // The top track takes its width and its end from the dictionary of lines.
+    for (end, noted) in [("ROUND", false), ("FLAT", true)] {
+        let desc = format!(
+            "<DictionaryLineDesc units=\"MILLIMETER\"><EntryLineDesc id=\"L\">\
+            <LineDesc lineWidth=\"0.50\" lineEnd=\"{end}\"/></EntryLineDesc></DictionaryLineDesc>"
+        );
+        let xml = base
+            .replacen("<DictionaryLineDesc units=\"MILLIMETER\"/>", &desc, 1)
+            .replacen(
+                "endY=\"-110.0\">\n                  <LineDesc lineWidth=\"0.50\" lineEnd=\"ROUND\"/>",
+                "endY=\"-110.0\"><LineDescRef id=\"L\"/>",
+                1,
+            );
+        assert!(xml.contains("<LineDescRef id=\"L\"/>"));
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert!(out
+            .board
+            .copper
+            .iter()
+            .any(|c| matches!(c, CopperItem::Track { width, .. } if (width - 0.5).abs() < 0.001)));
+        assert_eq!(
+            says(
+                &out,
+                "1 line ends (FLAT) of lines drawn with round ends omitted"
+            ),
+            noted
+        );
+    }
+}

@@ -48,6 +48,36 @@ const COUNT_HEAD_BYTES: usize = 2048;
 /// The layer of our exports that holds the board's exact outline edges.
 const OUTLINE_LAYER: &str = "EDGE.CUTS";
 
+/// The most bytes of net names one read copies onto the objects that carry them.
+const MAX_NET_NAME_BYTES: usize = 256 * 1024 * 1024;
+/// The same for the names of parts and pins, which far fewer objects carry.
+const MAX_PART_NAME_BYTES: usize = 64 * 1024 * 1024;
+
+/// A limit on work or on copied text, spent while the work is done, so that a small file whose
+/// records multiply each other is refused early.
+struct Budget {
+    left: usize,
+    /// What to say when nothing is left.
+    over: &'static str,
+}
+
+impl Budget {
+    fn new(most: usize, over: &'static str) -> Self {
+        Self { left: most, over }
+    }
+
+    fn spend(&mut self, n: usize) -> Result<(), ReadError> {
+        self.left = self.left.checked_sub(n).ok_or_else(|| bad(self.over))?;
+        Ok(())
+    }
+
+    /// A copy of `name`, spending its bytes.
+    fn copy(&mut self, name: &str) -> Result<String, ReadError> {
+        self.spend(name.len())?;
+        Ok(name.to_string())
+    }
+}
+
 /// The files of a job, found by their path from the job's folder, with `/` between the parts
 /// (`steps/pcb/profile`). The caller (a folder, an archive) implements it and bounds what it
 /// reads; we never open files ourselves.
@@ -350,7 +380,7 @@ impl Job {
             None => None,
         };
         let had_edges = edges.is_some();
-        let (shape, report) = outline::build(&profile, edges);
+        let (shape, report) = outline::build(&profile, edges)?;
         board.outline = shape;
         if !had_edges {
             notes.push(note(

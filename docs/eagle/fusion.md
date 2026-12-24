@@ -80,8 +80,8 @@ Additional gaps exposed by these boards:
   gaps match: entries after layers 1, 2, and 15 are 0.2, 1, and 0.2 mm.
   The previous two-of-three gap projection was incorrect; gap measurement
   subtracts the actual preceding foil thickness, independently of its expected
-  thickness. Core/prepreg names and material distinctions have no model
-  representation. Regression assertions retain the saved depths and foil
+  thickness. We read core or prepreg from `layerSetup` (see
+  [format notes](format-notes.md#core-or-prepreg)); no material is named. Regression assertions retain the saved depths and foil
   values for both setup forms; no fixture array was rewritten to match intent.
 - **Via-only net.** B1 is carried only by the blind via in f09–f12, and the via
   keeps that name.
@@ -89,8 +89,9 @@ Additional gaps exposed by these boards:
   the board's `designrules/param` entries and its accompanying `.dru`. The
   reader uses only the `.brd`; it does not load sidecar files. We measure the
   equal 0.1 mm mask clamp; the vias keep their
-  saved diameters, 0.6 mm and 0.45 mm. Pad annulus values and
-  clearances remain unrepresented, with their exact parameter names in a Note.
+  saved diameters, 0.6 mm and 0.45 mm. The clearances and the
+  copper-to-Dimension distance are [carried as rules](format-notes.md#design-rules-and-net-classes).
+  Pad annulus values remain unrepresented, with their exact parameter names in a Note.
   We do not infer full design-rule evaluation from key names.
 - **Schematic and 3D.** f10–f12 have no `package3d` or model file link in XML.
   FIXT3's footprint is readable, but a model cannot be recovered from its name.

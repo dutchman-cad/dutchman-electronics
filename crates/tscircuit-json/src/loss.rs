@@ -21,6 +21,10 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
         // Identifiers and lookup fields are bookkeeping. Only report known design intent.
         if let Some(fields) = e.as_object() {
             for key in fields.keys().filter(|key| {
+                // A component's own mark becomes its fitted state.
+                if kind == "pcb_component" && key.as_str() == "do_not_place" {
+                    return false;
+                }
                 key.starts_with("min_")
                     || matches!(
                         key.as_str(),
@@ -31,6 +35,16 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                             | "obstructs_within_bounds"
                             | "insertion_direction"
                             | "position_mode"
+                            | "solderpaste_margin"
+                            | "default_nominal_trace_width"
+                            | "is_via_in_pad_allowed"
+                            | "allow_blind_and_buried_vias"
+                            | "footprint_origin"
+                            | "pin1_location"
+                            | "supplier_pin1_location_map"
+                            | "cable_insertion_center"
+                            | "manufacturer_part_number"
+                            | "supplier_part_numbers"
                     )
             }) {
                 if fields
@@ -42,6 +56,19 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 let n = counts
                     .entry(format!(
                         "{kind} field(s) {key} (not retained in the board model)"
+                    ))
+                    .or_default();
+                *n = n.saturating_add(1);
+            }
+            // Of a part's KiCad footprint metadata we read its name only.
+            let footprint = e.pointer("/metadata/kicad_footprint");
+            if footprint
+                .and_then(Value::as_object)
+                .is_some_and(|f| f.keys().any(|key| key != "footprintName"))
+            {
+                let n = counts
+                    .entry(format!(
+                        "{kind} field(s) metadata.kicad_footprint (only its name is retained in the board model)"
                     ))
                     .or_default();
                 *n = n.saturating_add(1);

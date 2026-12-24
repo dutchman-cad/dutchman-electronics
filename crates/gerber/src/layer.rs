@@ -10,13 +10,18 @@ use std::sync::Arc;
 
 use board_model::{Contour, Point, Segment};
 
-use crate::aperture::{self, Aperture, Macro};
+use crate::aperture::{self, Aperture, Macro, MacroWork};
 use crate::shape::{self, pt, Area, Transform};
 
 /// The most objects one file may make, step-and-repeat and blocks counted out.
 pub(crate) const MAX_OBJECTS: usize = 2_000_000;
 /// The most contour segments one file's objects may hold together.
 pub(crate) const MAX_SEGMENTS: usize = 8_000_000;
+/// The most objects, and contour segments, the used files of one set may make together. A board of
+/// 100,000 copper objects is far below both; the limits per file alone let a few short files with
+/// step and repeat fill the memory.
+const MAX_SET_OBJECTS: usize = 4_000_000;
+const MAX_SET_SEGMENTS: usize = 16_000_000;
 /// Most stored geometry units across all aperture definitions, including redefinitions.
 const MAX_APERTURE_SEGMENTS: usize = 1_000_000;
 /// Most sampled points all objects of a layer may require, before any point cache is built.
@@ -131,6 +136,12 @@ pub(crate) struct LayerFile {
     /// The net names the file's objects carry in `.N` (5.6.13), `N/C` and empty names left out:
     /// connectivity the board model has no place for yet. At most [`MAX_NETS`] are kept.
     pub nets: std::collections::BTreeSet<String>,
+    /// The file states `.N` on some object, a net name or not: without one anywhere, nets come
+    /// from the copper that touches.
+    pub net_attributes: bool,
+    /// The flashes without a `.P` attribute, drawn dark outside blocks and step and repeat: each
+    /// may be a pad of no part, where the solder mask opens over it.
+    pub flashes: Vec<BareFlash>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
     /// What the file said that the board model has no place for (not a fault of the file).
@@ -157,7 +168,42 @@ pub(crate) struct PadFlash {
     pub object: usize,
     pub at: Point,
     pub refdes: Arc<str>,
+    /// All fields of the `.P` in force: the component, the pad number, and perhaps a function.
+    pub pin: Option<Fields>,
     pub function: Option<Fields>,
+}
+
+/// A flash without a `.P`: the object it made (an index into [`LayerFile::objects`]), where it
+/// is, and what its aperture says it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BareFlash {
+    pub object: usize,
+    pub at: Point,
+    pub kind: FlashKind,
+}
+
+/// What a flash's aperture function (`.AperFunction`, 5.6.10) says it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlashKind {
+    /// The aperture states no function, as in a plain set.
+    Plain,
+    /// `ViaPad`.
+    Via,
+    /// `SMDPad` or `BGAPad`.
+    Smd,
+    /// Any other function.
+    Other,
+}
+
+impl FlashKind {
+    pub(crate) fn of(function: Option<&Fields>) -> FlashKind {
+        match function.and_then(|f| f.first()).map(String::as_str) {
+            None => FlashKind::Plain,
+            Some("ViaPad") => FlashKind::Via,
+            Some("SMDPad" | "BGAPad") => FlashKind::Smd,
+            Some(_) => FlashKind::Other,
+        }
+    }
 }
 
 /// A flash of a rectangle aperture: its center, its sides along its own x and y (mm), and how
@@ -288,6 +334,9 @@ struct Reader {
     objects: Vec<Object>,
     total_objects: usize,
     total_segments: usize,
+    set: SetBudget,
+    /// Read the attributes and count the operations only: no aperture, object, or copy is made.
+    attributes_only: bool,
     aperture_budget: usize,
     flattened_budget: usize,
     out: LayerFile,
@@ -295,15 +344,60 @@ struct Reader {
     ended: bool,
 }
 
+/// The objects and contour segments the files of a set may still make, and the work their macros
+/// may still take.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SetBudget {
+    objects: usize,
+    segments: usize,
+    macros: MacroWork,
+}
+
+impl Default for SetBudget {
+    fn default() -> Self {
+        SetBudget {
+            objects: MAX_SET_OBJECTS,
+            segments: MAX_SET_SEGMENTS,
+            macros: MacroWork::default(),
+        }
+    }
+}
+
 /// Reads a Gerber layer file. An error says why the file as a whole cannot be read.
+#[cfg(test)]
 pub(crate) fn read(bytes: &[u8]) -> Result<LayerFile, String> {
-    read_within(bytes, MAX_APERTURE_SEGMENTS, MAX_FLATTENED_POINTS)
+    read_in_set(bytes, &mut SetBudget::default())
+}
+
+/// Reads a layer file of a set, and takes what it makes from the set's budget.
+pub(crate) fn read_in_set(bytes: &[u8], set: &mut SetBudget) -> Result<LayerFile, String> {
+    read_within(
+        bytes,
+        MAX_APERTURE_SEGMENTS,
+        MAX_FLATTENED_POINTS,
+        set,
+        false,
+    )
+}
+
+/// What a layer file says of itself (its attributes, and how many operations it has), with no
+/// objects. A step and repeat is not expanded, so this costs no more than the file is long.
+pub(crate) fn attributes(bytes: &[u8]) -> Result<LayerFile, String> {
+    read_within(
+        bytes,
+        MAX_APERTURE_SEGMENTS,
+        MAX_FLATTENED_POINTS,
+        &mut SetBudget::default(),
+        true,
+    )
 }
 
 fn read_within(
     bytes: &[u8],
     aperture_budget: usize,
     flattened_budget: usize,
+    set: &mut SetBudget,
+    attributes_only: bool,
 ) -> Result<LayerFile, String> {
     let mut r = Reader {
         format: None,
@@ -331,50 +425,19 @@ fn read_within(
         objects: Vec::new(),
         total_objects: 0,
         total_segments: 0,
+        set: *set,
+        attributes_only,
         aperture_budget,
         flattened_budget,
         out: LayerFile::default(),
         counts: Counts::default(),
         ended: false,
     };
-    let mut i = 0usize;
-    let mut word = Vec::new();
-    while i < bytes.len() && !r.ended {
-        let Some(&c) = bytes.get(i) else { break };
-        if c == b'%' {
-            let rest = bytes.get(i + 1..).unwrap_or(&[]);
-            let len = rest
-                .iter()
-                .position(|&b| b == b'%')
-                .ok_or("an extended command is not closed with %")?;
-            if len > MAX_EXTENDED {
-                return Err(format!(
-                    "an extended command is longer than {MAX_EXTENDED} bytes"
-                ));
-            }
-            let body = rest.get(..len).unwrap_or(&[]);
-            let text: String = String::from_utf8_lossy(body)
-                .chars()
-                .filter(|c| *c != '\r' && *c != '\n')
-                .collect();
-            r.extended(&text)?;
-            i += len + 2;
-        } else if c == b'*' {
-            let text = String::from_utf8_lossy(&word).into_owned();
-            word.clear();
-            r.word(text.trim())?;
-            i += 1;
-        } else {
-            if c != b'\r' && c != b'\n' {
-                if word.len() > MAX_EXTENDED {
-                    return Err("a command is too long".into());
-                }
-                word.push(c);
-            }
-            i += 1;
-        }
-    }
-    r.finish()
+    let result = r.commands(bytes).and_then(|()| r.finish());
+    set.objects = set.objects.saturating_sub(r.total_objects);
+    set.segments = set.segments.saturating_sub(r.total_segments);
+    set.macros = r.set.macros;
+    result
 }
 
 fn digits_value(text: &str, format: Format) -> Result<f64, String> {
@@ -460,6 +523,48 @@ fn pairs(word: &str) -> Result<Vec<(char, &str)>, String> {
 }
 
 impl Reader {
+    /// Runs the file's commands, up to its end.
+    fn commands(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let mut i = 0usize;
+        let mut word = Vec::new();
+        while i < bytes.len() && !self.ended {
+            let Some(&c) = bytes.get(i) else { break };
+            if c == b'%' {
+                let rest = bytes.get(i + 1..).unwrap_or(&[]);
+                let len = rest
+                    .iter()
+                    .position(|&b| b == b'%')
+                    .ok_or("an extended command is not closed with %")?;
+                if len > MAX_EXTENDED {
+                    return Err(format!(
+                        "an extended command is longer than {MAX_EXTENDED} bytes"
+                    ));
+                }
+                let body = rest.get(..len).unwrap_or(&[]);
+                let text: String = String::from_utf8_lossy(body)
+                    .chars()
+                    .filter(|c| *c != '\r' && *c != '\n')
+                    .collect();
+                self.extended(&text)?;
+                i += len + 2;
+            } else if c == b'*' {
+                let text = String::from_utf8_lossy(&word).into_owned();
+                word.clear();
+                self.word(text.trim())?;
+                i += 1;
+            } else {
+                if c != b'\r' && c != b'\n' {
+                    if word.len() > MAX_EXTENDED {
+                        return Err("a command is too long".into());
+                    }
+                    word.push(c);
+                }
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+
     fn note(&mut self, message: String) {
         if self.out.warnings.len() < 100 && !self.out.warnings.contains(&message) {
             self.out.warnings.push(message);
@@ -498,6 +603,12 @@ impl Reader {
         if self.total_segments > MAX_SEGMENTS {
             return Err(format!(
                 "the file's objects have more than {MAX_SEGMENTS} contour segments"
+            ));
+        }
+        if self.total_objects > self.set.objects || self.total_segments > self.set.segments {
+            return Err(format!(
+                "the files of the set together make more than {MAX_SET_OBJECTS} objects or \
+                 {MAX_SET_SEGMENTS} contour segments"
             ));
         }
         if object.areas.iter().any(|a| !a.is_finite()) {
@@ -543,6 +654,9 @@ impl Reader {
             "AD" => self.ad(rest)?,
             "AM" => {
                 let name = rest.to_string();
+                if self.attributes_only {
+                    return Ok(());
+                }
                 let body = words.get(1..).unwrap_or(&[]);
                 let m = aperture::parse_macro(body).map_err(|e| format!("macro {name}: {e}"))?;
                 self.macros.insert(name, m);
@@ -671,6 +785,14 @@ impl Reader {
             .and_then(|d| d.parse().ok())
             .filter(|n| *n >= 10)
             .ok_or_else(|| format!("AD D{rest}: aperture numbers start at 10"))?;
+        if self.attributes_only {
+            let any = Aperture::Circle {
+                diameter: 0.0,
+                hole: None,
+            };
+            self.apertures.insert(number, any);
+            return Ok(());
+        }
         let call = rest.get(digits..).unwrap_or("");
         let (name, params) = call.split_once(',').unwrap_or((call, ""));
         let values = if params.is_empty() {
@@ -684,7 +806,7 @@ impl Reader {
         let unit = self.unit()?;
         let ap = if let Some(m) = self.macros.get(name) {
             let areas = m
-                .instantiate(&values)
+                .instantiate(&values, &mut self.set.macros)
                 .map_err(|e| format!("aperture D{number} ({name}): {e}"))?;
             let scale = Transform {
                 scale: unit,
@@ -779,6 +901,7 @@ impl Reader {
             }
         }
         if !aperture && name == ".N" {
+            self.out.net_attributes = true;
             for net in &values {
                 if !net.is_empty() && net != "N/C" && self.out.nets.len() < MAX_NETS {
                     self.out.nets.insert(net.clone());
@@ -899,6 +1022,9 @@ impl Reader {
         else {
             return Ok(());
         };
+        if self.attributes_only {
+            return Ok(());
+        }
         // The objects are already counted once; count the copies.
         for ix in 0..x {
             for iy in 0..y {
@@ -1056,6 +1182,18 @@ impl Reader {
         self.modal_plot = op == 1;
         match op {
             1 => {
+                if self.region.is_none() {
+                    let count = match self.plot {
+                        Plot::Linear => &mut self.out.drawing_counts.lines,
+                        Plot::Clockwise | Plot::CounterClockwise => {
+                            &mut self.out.drawing_counts.arcs
+                        }
+                    };
+                    *count = count.saturating_add(1);
+                }
+                if self.attributes_only {
+                    return Ok(());
+                }
                 let segment = self.segment(from, to, i, j)?;
                 if self.region.is_some() {
                     if self.contour.is_empty() {
@@ -1068,13 +1206,6 @@ impl Reader {
                         return Err("a region has too many segments".into());
                     }
                 } else {
-                    let count = match self.plot {
-                        Plot::Linear => &mut self.out.drawing_counts.lines,
-                        Plot::Clockwise | Plot::CounterClockwise => {
-                            &mut self.out.drawing_counts.arcs
-                        }
-                    };
-                    *count = count.saturating_add(1);
                     self.draw(from, to, segment)?;
                 }
             }
@@ -1088,7 +1219,9 @@ impl Reader {
                     return Err("a flash (D03) inside a region".into());
                 }
                 self.out.drawing_counts.pads = self.out.drawing_counts.pads.saturating_add(1);
-                self.flash(to)?;
+                if !self.attributes_only {
+                    self.flash(to)?;
+                }
             }
         }
         Ok(())
@@ -1282,11 +1415,17 @@ impl Reader {
             }
             return Ok(());
         }
+        let bare = (owner.is_none() && self.dark && self.frames.is_empty()).then(|| BareFlash {
+            object: self.objects.len(),
+            at,
+            kind: FlashKind::of(function.as_ref()),
+        });
         let pad = match owner {
             Some(refdes) if self.dark && self.frames.is_empty() => Some(PadFlash {
                 object: self.objects.len(),
                 at,
                 refdes,
+                pin: self.attributes.object.get(".P").cloned(),
                 function,
             }),
             Some(other) => {
@@ -1309,6 +1448,9 @@ impl Reader {
         })?;
         if let Some(pad) = pad {
             self.out.pads.push(pad);
+        }
+        if let Some(bare) = bare {
+            self.out.flashes.push(bare);
         }
         if let Aperture::Rectangle { x, y, hole: None } = ap {
             if self.dark && self.frames.is_empty() {
@@ -1414,7 +1556,7 @@ impl Reader {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<LayerFile, String> {
+    fn finish(&mut self) -> Result<LayerFile, String> {
         if self.region.is_some() {
             self.note("the file ends inside a region; the region was read as it was".into());
             self.end_region()?;
@@ -1496,11 +1638,11 @@ impl Reader {
                 list.join(", ")
             ));
         }
-        self.out.objects = self.objects;
+        self.out.objects = std::mem::take(&mut self.objects);
         if let (Some(f), Some(unit)) = (self.format, self.unit) {
             self.out.resolution = Some(10f64.powi(-(f.decimals as i32)) * unit);
         }
-        Ok(self.out)
+        Ok(std::mem::take(&mut self.out))
     }
 }
 
@@ -1600,16 +1742,46 @@ mod tests {
 
     const HEAD: &str = "%FSLAX46Y46*%\n%MOMM*%\n";
 
+    fn read_full(bytes: &[u8], apertures: usize, points: usize) -> Result<LayerFile, String> {
+        read_within(bytes, apertures, points, &mut SetBudget::default(), false)
+    }
+
+    // Original hand-written CC0 text: 2 by 2 copies of one flash.
+    #[test]
+    fn the_files_of_a_set_share_one_object_budget() {
+        let text = format!(
+            "{HEAD}%TF.FileFunction,Drawing*%\n%ADD10R,1X1*%\n%SRX2Y2I2J2*%\nD10*\nX0Y0D03*\n\
+             %SR*%\nM02*\n"
+        );
+        let mut set = SetBudget {
+            objects: 7,
+            segments: 100,
+            macros: MacroWork::default(),
+        };
+        let first = read_in_set(text.as_bytes(), &mut set).expect("fits");
+        assert_eq!(first.objects.len(), 4);
+        assert_eq!((set.objects, set.segments), (3, 84));
+        assert!(read_in_set(text.as_bytes(), &mut set)
+            .unwrap_err()
+            .contains("the files of the set together make more than"));
+        assert_eq!(set.objects, 0);
+        // The attributes alone cost nothing of it.
+        let own = attributes(text.as_bytes()).expect("reads");
+        assert!(own.objects.is_empty());
+        assert_eq!(own.function, first.function);
+        assert_eq!(own.drawing_counts, first.drawing_counts);
+    }
+
     #[test]
     fn aperture_calls_and_object_tessellation_share_layer_budgets() {
         let macros = format!("{HEAD}%AMm*1,1,2,0,0*%%ADD10m*%%ADD11m*%M02*");
-        assert!(read_within(macros.as_bytes(), 6, 100).is_ok());
-        assert!(read_within(macros.as_bytes(), 5, 100)
+        assert!(read_full(macros.as_bytes(), 6, 100).is_ok());
+        assert!(read_full(macros.as_bytes(), 5, 100)
             .unwrap_err()
             .contains("aperture geometry resource limit"));
         let flash = format!("{HEAD}%ADD10R,2X2*%D10*X0Y0D03*M02*");
-        assert!(read_within(flash.as_bytes(), 100, 5).is_ok());
-        assert!(read_within(flash.as_bytes(), 100, 4)
+        assert!(read_full(flash.as_bytes(), 100, 5).is_ok());
+        assert!(read_full(flash.as_bytes(), 100, 4)
             .unwrap_err()
             .contains("tessellation resource limit"));
     }

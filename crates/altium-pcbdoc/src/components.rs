@@ -27,11 +27,13 @@
 //!   bytes of UTF-16LE text ending in a NUL character. The designator is taken from there when
 //!   its index is found (UTF-16 holds any character), otherwise from the 8-bit copy.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use board_model::{ModelRef, Note, Placement, Point, Severity, Side};
+use board_model::{ModelRef, Note, Placement, Point, Severity, Side, MAX_INPUT_BYTES};
 
-use crate::board::Properties;
+use crate::board::{Properties, MAX_NAME_BYTES};
 use crate::copper::{read_u16, read_u32};
 
 /// The most records or entries read from one stream before the file is treated as hostile.
@@ -48,6 +50,58 @@ pub(crate) const COMMENT_FLAG_AT: usize = 40;
 pub(crate) const WIDE_STRING_AT: usize = 115;
 /// Rotations beyond this many degrees (either way) are refused as not real.
 const MAX_ROTATION_DEG: f64 = 360.0;
+/// The most components given a note of their own when they cannot be read; the rest are counted.
+const MAX_UNREAD_NOTES: usize = 20;
+
+/// The bytes that may still be copied out of the file's shared names. A net name, a designator, or
+/// a text is stored once and copied for every object that refers to it by number, so the copies
+/// can add up to far more than the file. Past the limit [`copy`](Self::copy) gives an empty string,
+/// and [`check`](Self::check), which has to be asked before the copies are used, an error.
+#[derive(Debug)]
+pub(crate) struct NameCopies {
+    left: Cell<usize>,
+    over: Cell<bool>,
+}
+
+impl Default for NameCopies {
+    fn default() -> Self {
+        Self::within(MAX_INPUT_BYTES)
+    }
+}
+
+impl NameCopies {
+    /// Copies of at most `limit` bytes together.
+    pub(crate) fn within(limit: usize) -> Self {
+        Self {
+            left: Cell::new(limit),
+            over: Cell::new(false),
+        }
+    }
+
+    /// A copy of `name`, or an empty string when it does not fit any more.
+    pub(crate) fn copy(&self, name: &str) -> String {
+        match self.left.get().checked_sub(name.len()) {
+            Some(left) => {
+                self.left.set(left);
+                name.to_string()
+            }
+            None => {
+                self.over.set(true);
+                String::new()
+            }
+        }
+    }
+
+    /// An error when a copy did not fit.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.over.get() {
+            return Err(
+                "the copies of the names and texts that objects share exceed the byte limit".into(),
+            );
+        }
+        Ok(())
+    }
+}
 
 /// The components of a board.
 #[derive(Debug, Default)]
@@ -64,6 +118,8 @@ pub(crate) struct Components {
     pub placement_of: Vec<Option<usize>>,
     /// The 3D bodies that belong to no component, in board coordinates (see `models.rs`).
     pub free_models: Vec<ModelRef>,
+    /// What copies of the designators and of the board's texts may still take.
+    pub copies: NameCopies,
 }
 
 impl Components {
@@ -73,7 +129,8 @@ impl Components {
         if index == NO_COMPONENT {
             return None;
         }
-        self.designators.get(usize::from(index)).cloned().flatten()
+        let designator = self.designators.get(usize::from(index))?.as_deref()?;
+        Some(self.copies.copy(designator))
     }
 }
 
@@ -98,6 +155,7 @@ pub(crate) fn read(
     let mut placements = Vec::new();
     let mut placement_of = vec![None; records.len()];
     let mut unnamed = 0usize;
+    let mut unread = 0usize;
     for (index, record) in records.iter().enumerate() {
         let designator = designators.get(index).cloned().flatten();
         let label = designator
@@ -113,11 +171,25 @@ pub(crate) fn read(
                 }
                 placements.push(p);
             }
-            Err(why) => notes.push(Note {
-                severity: Severity::Dropped,
-                message: format!("{label} was not read: {why}"),
-            }),
+            Err(why) => {
+                unread += 1;
+                if unread <= MAX_UNREAD_NOTES {
+                    notes.push(Note {
+                        severity: Severity::Dropped,
+                        message: format!("{label} was not read: {why}"),
+                    });
+                }
+            }
         }
+    }
+    if unread > MAX_UNREAD_NOTES {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "and {} more component(s) were not read",
+                unread - MAX_UNREAD_NOTES
+            ),
+        });
     }
     if unnamed > 0 {
         notes.push(Note {
@@ -133,6 +205,7 @@ pub(crate) fn read(
         comment_on: records.iter().map(|r| flag(r, "COMMENTON")).collect(),
         placement_of,
         free_models: Vec::new(),
+        copies: NameCopies::default(),
     })
 }
 
@@ -289,15 +362,20 @@ fn designator_texts(
         let Some(component) = read_u16(body, COMPONENT_AT).filter(|&c| c != NO_COMPONENT) else {
             continue;
         };
-        let from_wide = read_u32(body, WIDE_STRING_AT)
-            .and_then(|i| wide.get(&i))
-            .cloned();
+        let from_wide = read_u32(body, WIDE_STRING_AT).and_then(|i| wide.get(&i));
         let text = match from_wide {
-            Some(t) => t,
-            None => short_string(block).ok_or("/Texts6/Data: text block cut short")?,
+            Some(t) => Cow::Borrowed(t.as_str()),
+            None => Cow::Owned(short_string(block).ok_or("/Texts6/Data: text block cut short")?),
         };
         if let Some(slot) = designators.get_mut(usize::from(component)) {
-            slot.get_or_insert(text);
+            if text.len() > MAX_NAME_BYTES {
+                return Err(format!(
+                    "/Texts6/Data: a designator is {} bytes long; the most read is \
+                     {MAX_NAME_BYTES}",
+                    text.len()
+                ));
+            }
+            slot.get_or_insert_with(|| text.into_owned());
         }
     }
     Ok(())
@@ -461,5 +539,52 @@ mod tests {
         let c = read(&record(R1), Some(&[0x42, 1, 2]), None, &mut notes).unwrap();
         assert_eq!(c.placements.len(), 1);
         assert!(notes.iter().any(|n| n.severity == Severity::Dropped));
+    }
+
+    #[test]
+    fn copies_of_shared_names_stop_at_the_limit() {
+        let copies = NameCopies::within(5);
+        assert_eq!(copies.copy("GND"), "GND");
+        assert_eq!(copies.copy("5V"), "5V");
+        assert!(copies.check().is_ok());
+        assert_eq!(copies.copy("A"), "");
+        assert!(copies.check().is_err());
+
+        let c = Components {
+            designators: vec![Some("R1".into())],
+            copies: NameCopies::within(3),
+            ..Components::default()
+        };
+        assert_eq!(c.owner(&[0; 9]), Some("R1".into()));
+        assert!(c.copies.check().is_ok());
+        let _ = c.owner(&[0; 9]);
+        assert!(c.copies.check().is_err());
+    }
+
+    #[test]
+    fn a_designator_over_the_cap_is_refused_without_repeating_it() {
+        let texts = designator_text(0, 7, "R1");
+        let wide = |length: usize| {
+            let bytes = b"R\0".repeat(length);
+            entry(7, bytes.len() as u32, &bytes)
+        };
+        let mut notes = Vec::new();
+        let at_cap = wide(MAX_NAME_BYTES);
+        let c = read(&record(R1), Some(&texts), Some(&at_cap), &mut notes).unwrap();
+        assert_eq!(c.placements[0].designator.len(), MAX_NAME_BYTES);
+        let over = wide(MAX_NAME_BYTES + 1);
+        let why = read(&record(R1), Some(&texts), Some(&over), &mut notes).unwrap_err();
+        assert!(why.contains("1025 bytes") && why.len() < 200, "{why}");
+    }
+
+    #[test]
+    fn unread_components_past_the_first_twenty_are_counted() {
+        let data = record("").repeat(25);
+        let mut notes = Vec::new();
+        let c = read(&data, None, None, &mut notes).unwrap();
+        assert!(c.placements.is_empty());
+        assert_eq!(notes.len(), 21, "{notes:?}");
+        assert_eq!(notes[20].message, "and 5 more component(s) were not read");
+        assert_eq!(notes[20].severity, Severity::Dropped);
     }
 }

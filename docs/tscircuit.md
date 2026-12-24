@@ -49,6 +49,10 @@ cache folder, and read it from there afterward:
 dutchman-electronics read board.circuit.json --out parts --json --no-downloads
 ```
 
+A part's footprint name is the `footprinter_string` of its `cad_component`, or else
+`metadata.kicad_footprint.footprintName` of its `pcb_component`
+([definition](../third_party/circuit-json/src/common/kicadFootprintMetadata.ts)).
+
 `--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
 The limits are 3 redirects, 50 MB, and 30 seconds for one model, with no cookies or credentials. A model that cannot
 be had gets the generic body of its footprint string and a note.
@@ -166,9 +170,16 @@ a margin gets the same ring. A via is open unless it or the board tents it (`ten
 
 Silkscreen text is drawn as the view draws it: the stroke glyphs of tscircuit's own alphabet (`@tscircuit/alphabet`,
 credited in [THIRD-PARTY-tscircuit.md](../THIRD-PARTY-tscircuit.md)), the pen 0.09 of the font size, each character
-0.692 of it apart, the ink's bounds placed on the anchor by `anchor_alignment`, mirrored on the bottom. A character
+0.692 of it apart, the ink's bounds placed on the anchor by `anchor_alignment`, turned `ccw_rotation` about it, and
+mirrored when `is_mirrored` says so (when it is absent, on the bottom). `font_size` is 0.2 mm when absent. A character
 the alphabet lacks is left blank and counted in a note. Silkscreen is printed over pads, as in the view; only drills
 cut it.
+
+A text and a drawing belong to the part that their `pcb_component_id` names, under the part's designator, and stay at
+the board coordinates the file gives. An empty name means no part. A name that no `pcb_component` has, or one without
+a named source component, gets a note. Parts that share a designator cannot be told apart by it. We note a font other
+than `tscircuit2024` and a value of the wrong kind. A knockout text is drawn as plain ink, without its box and its
+`knockout_padding`, and noted.
 
 In SolidCraft's default display style (shaded with edges) every body is outlined in black. Silkscreen strokes are
 0.04 to 0.15 mm wide, so at a whole-board zoom the outline covers the white ink and the text reads black; zoomed in,

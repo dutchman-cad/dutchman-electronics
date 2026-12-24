@@ -98,7 +98,7 @@ const ALTIUM_EXCEPTIONS: &[&str] = &[
     "the {shape} at ({:.3}, {:.3})",
     "a split-plane region names a net that /Nets6/Data does not have; read without a net",
     "{} pad(s) with a slot or square hole join a plane of their own net by a round  thermal relief about the slot's length or the square's diagonal: {named}",
-    "{no_layer} split-plane region(s) name a plane that is not in the layer stack",
+    "{count} split-plane region(s) on {layer} left out",
     "board cutouts cut out of split-plane regions {cut} time(s), each grown by its  plane's pull-back from the board edge",
     "{} split-plane region(s) read as plane copper, with clearances and thermal  reliefs from the plane rules",
     "variant \"{}\" sets the parameter {parameter} of {designator} to  {new_value}; only a part's Comment is read",

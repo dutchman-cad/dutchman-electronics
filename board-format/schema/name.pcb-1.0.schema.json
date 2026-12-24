@@ -292,6 +292,13 @@
           "default": {},
           "type": "object"
         },
+        "differential_pairs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DifferentialPair"
+          },
+          "description": "Which two nets form each differential pair. Left out when there are none.",
+          "type": "object"
+        },
         "dimensions": {
           "additionalProperties": {
             "$ref": "#/$defs/Dimension"
@@ -857,6 +864,25 @@
         },
         {
           "additionalProperties": false,
+          "description": "The least distance from copper to the edge of the board.",
+          "properties": {
+            "min": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "edge_clearance",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "min"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "max": {
               "format": "double",
@@ -881,6 +907,34 @@
             },
             "type": {
               "const": "track_width",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The size a hole may have: the diameter of a round one, or the width of a slot.",
+          "properties": {
+            "max": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "hole_size",
               "type": "string"
             }
           },
@@ -1397,6 +1451,54 @@
       "required": [
         "op",
         "region"
+      ],
+      "type": "object"
+    },
+    "DifferentialPair": {
+      "additionalProperties": false,
+      "description": "Two nets that form a differential pair. Pairs are stated, never inferred from net names.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "negative": {
+          "description": "Net ID of the negative side.",
+          "type": "string"
+        },
+        "positive": {
+          "description": "Net ID of the positive side.",
+          "type": "string"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "positive",
+        "negative"
       ],
       "type": "object"
     },
@@ -1923,13 +2025,13 @@
         },
         {
           "additionalProperties": false,
-          "description": "A TrueType font in `resources`. A missing font stays unresolved; it is never replaced\nby a similar-looking one in the document.",
+          "description": "A TrueType font by name, with its file in `resources` when the document has it. A missing\nfont stays unresolved; it is never replaced by a similar-looking one in the document.",
           "properties": {
             "name": {
               "type": "string"
             },
             "resource": {
-              "description": "Resource ID; absent when the named font is not available.",
+              "description": "Resource ID; absent when the document does not have the font's file.",
               "type": [
                 "string",
                 "null"
@@ -1950,7 +2052,7 @@
     },
     "Footprint": {
       "additionalProperties": false,
-      "description": "A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.",
+      "description": "A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.\nIts layers are described as if its component were on the top. For a component on the bottom\neach layer it names changes places with its mirror image in the stack: top with bottom, and\nthe first inner copper layer with the last, and so on.",
       "properties": {
         "anchors": {
           "default": [],
@@ -3201,7 +3303,7 @@
           ]
         },
         "number": {
-          "description": "The pad number or pin name; absent when the source does not supply it.",
+          "description": "The pad number or pin name. An empty string states that the pad has no number;\nabsent means unknown, because the source does not supply it.",
           "type": [
             "string",
             "null"
@@ -4229,6 +4331,13 @@
             "null"
           ]
         },
+        "dielectric_type": {
+          "description": "Whether a dielectric sheet is a core or a prepreg, in the source's own word.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "finish": {
           "type": [
             "string",
@@ -4540,7 +4649,7 @@
           "type": "number"
         },
         "size": {
-          "description": "Character height, millimeters; positive.",
+          "description": "Millimeters; positive. The character height, but for a TrueType font the em size of\nthe font, which does not depend on how a program measures a text's height.",
           "format": "double",
           "type": "number"
         },
@@ -4558,6 +4667,14 @@
         "visible": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "width": {
+          "description": "Millimeters; positive. The width of the letters in the measure of `size`, when the source\nstates one apart from it: the letters are stretched along the line by `width` over\n`size`. Absent, they have their font's own proportion.",
+          "format": "double",
+          "type": [
+            "number",
             "null"
           ]
         },

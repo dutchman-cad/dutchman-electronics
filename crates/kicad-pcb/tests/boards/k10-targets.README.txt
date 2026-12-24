@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the KiCad 9 header 20241229 and plotted it with KiCad 10.0.9, run as a
+program: Gerber files. We also exported STEP from boards with only one target each.
+
+mm, file coordinates, Y down. The outline is a rectangle from (0, 0) to (70, 30). Six targets at
+y = 10, each with its shape, x, size, line width, and layer:
+
+plus  10  5  0.2   Edge.Cuts
+x     20  4  0.15  F.SilkS
+plus  30  5  0.2   F.SilkS
+x     40  6  0.3   F.Mask
+plus  50  3  0.1   F.Paste
+x     60  4  0.2   F.Cu
+
+What KiCad plots, each with lines of the target's width:
+
+- plus: a circle of radius size / 3, and lines along X and Y as long as the size.
+- x: a circle of radius size / 2, and the two diagonals of the square of the size.
+
+KiCad's STEP export has no face for a target: none on F.SilkS or F.Cu (with --include-silkscreen
+and --include-tracks), and targets on Edge.Cuts leave the board uncut. The design rule check
+reports nothing for them.

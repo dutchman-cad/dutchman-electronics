@@ -12,6 +12,11 @@
 //! by `TF.FileFunction` or Altium's `;TYPE=` comment. Plain artwork falls back to the
 //! observed file names documented in docs/gerber-sources.md, with a Degraded note.
 //!
+//! A set where no file can be told to be copper, though some file's role is unknown, is refused
+//! with the endings to rename to. When no copper layer states `.N`, each island of touching
+//! copper with a pad, via, or hole is a net (`Net-1` and on). Flashes under a mask opening are
+//! pads, and without component layers the `.P` attributes give the parts.
+//!
 //! What is read: the outline from the profile; each copper layer as filled areas
 //! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
 //! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,
@@ -29,17 +34,24 @@
 //! pads on the copper layer its component layer names, the flashes there with a `.P` attribute
 //! naming it, become pads it owns ([`board_model::CopperItem::PolygonPad`]) instead of plain
 //! copper, so the package can recognize its package; the copper drawn is the same. A part gets
-//! all its pads on that layer or none: one through-hole pad, a pad drawn as a region, or a pad a
-//! clear object touches keeps all of them plain copper, with a note. A set without component
-//! layers reads as before.
+//! all its pads or none: a pad drawn as a region, a pad a clear object touches, or a through-hole
+//! pad whose lands are not found leaves the part without pads of its own, with a note.
+//!
+//! A plated through hole with a flashed land at its center on both outer layers is one
+//! through-hole pad with the shape of each face (see `lands.rs`). A via (a `ViaDrill` tool, a
+//! `ViaPad` flash, or a plain round land the mask does not open) takes the diameter of its lands
+//! when every copper layer it spans flashes the same circle. Lands on planes, drawn lands and
+//! lands set off from their hole stay plain copper.
 
 mod aperture;
 mod assemble;
 mod component;
 mod drill;
 mod job;
+mod lands;
 mod layer;
 mod net_index;
+mod region_net;
 mod shape;
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};
@@ -98,7 +110,7 @@ pub fn layer_project(head: &[u8]) -> Option<String> {
 /// that it is a job, layer or drill file of the same board.
 pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
     check_set(files)?;
-    assemble::read_set(entry, files)
+    assemble::read_set(entry, files, &Default::default())
 }
 
 fn check_set(files: &[SetFile]) -> Result<(), ReadError> {
@@ -168,7 +180,7 @@ impl InputFormat for Gerber {
             name: "layer.gbr".into(),
             bytes: bytes.to_vec(),
         }];
-        assemble::read_set("layer.gbr", &files)
+        assemble::read_set("layer.gbr", &files, &Default::default())
     }
 }
 
@@ -205,6 +217,10 @@ pub fn set_layers_mapped(
     for f in files {
         let looks = assemble::looks(&f.bytes);
         if looks == assemble::Looks::Drill {
+            // A drill file without its header has no holes to list; reading the set says so.
+            if !drill::looks_like_drill(&f.bytes) {
+                continue;
+            }
             let drill = drill::read(&f.bytes)
                 .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
             let known_job = job.as_ref().is_some_and(|j| {
@@ -261,8 +277,8 @@ pub fn set_layers_mapped(
         if looks != assemble::Looks::Layer {
             continue;
         }
-        let l =
-            layer::read(&f.bytes).map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
+        let l = layer::attributes(&f.bytes)
+            .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
         let (function, source) = {
             if let Some(function) = l.function.clone() {
                 (Some(function), "attribute")
@@ -378,6 +394,24 @@ pub fn read_set_mapped(
         })
         .map(|(_, (name, role))| (name, role))
         .collect();
+    // Files whose polarity the job file states: a mapping leaves that as it is. As in
+    // `assemble::read_set`, the job file is the entry when that is one, else the only one.
+    let mut jobs: Vec<(&str, job::Job)> = files
+        .iter()
+        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
+        .filter_map(|f| Some((f.name.as_str(), job::read(&f.bytes).ok()?)))
+        .collect();
+    if jobs.iter().any(|(name, _)| *name == entry) {
+        jobs.retain(|(name, _)| *name == entry);
+    } else if jobs.len() > 1 {
+        jobs.clear();
+    }
+    let job_polarity: std::collections::BTreeSet<String> = jobs
+        .into_iter()
+        .flat_map(|(_, j)| j.files)
+        .filter(|f| f.polarity.is_some())
+        .map(|f| f.path.to_ascii_lowercase())
+        .collect();
     for (name, role) in effective.iter().copied() {
         let f = files
             .iter_mut()
@@ -448,11 +482,37 @@ pub fn read_set_mapped(
                 format!("Copper,L{n},Inr")
             }
         };
+        // Mask artwork draws the openings, unless it says otherwise: the same default as for a
+        // mask known by its file name (docs/gerber-sources.md).
+        let mut polarity = "";
+        if matches!(role.as_str(), "mask-top" | "mask-bottom")
+            && !job_polarity.contains(&name.to_ascii_lowercase())
+            && layer::attributes(&f.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{name}: {e}")))?
+                .polarity
+                .is_none()
+        {
+            polarity = "%TF.FilePolarity,Negative*%\n";
+            notes.push(board_model::Note {
+                severity: board_model::Severity::Info,
+                message: format!(
+                    "{name} states no polarity (.FilePolarity): what it draws was read as the \
+                     openings of the solder mask"
+                ),
+            });
+        }
         // Place the explicit role last so it replaces an existing file attribute.
         let text = String::from_utf8_lossy(&f.bytes).replace("M02*", "");
-        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\nM02*\n").into_bytes();
+        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\n{polarity}M02*\n").into_bytes();
     }
-    let mut outcome = read_set(entry, &files)?;
+    // A drill file that is given its holes here is this board's, whatever its name.
+    let drills_given = effective
+        .iter()
+        .filter(|(_, role)| matches!(role.as_str(), "plated-holes" | "unplated-holes"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    check_set(&files)?;
+    let mut outcome = assemble::read_set(entry, &files, &drills_given)?;
     outcome.notes.extend(notes);
     for (name, role) in effective {
         outcome.notes.push(board_model::Note {

@@ -78,6 +78,25 @@ The CC0 Altium `dense-board` (112 pads, 162 track segments, 40 vias, and two GND
 pours) and `all-features`, which adds pads, vias, and two planes, are tested to
 stay within the budget.
 
+## Shorts that the source has
+
+`convert` compares the copper of the source file and names what is already shorted there, with
+the layer and a place in millimeters, Y up (for a KiCad board Y down, as KiCad shows it). There is
+one note for each pair of nets, for at most 20 pairs; the rest are counted. The notes go into the
+report and the `--notes` file, not into the converted board.
+
+- Compared: tracks, vias, pads, plated holes, copper drawings, and the fills that the file stores
+  (Altium pours, KiCad zones). Copper closer than 0.0001 mm touches.
+- Left out: fills that we work out ourselves (Eagle polygons, Altium internal planes), and text on
+  copper.
+- On an inner layer, the ring of a via or drilled pad counts only where a track of its net joins
+  it, or where the file states a shape for that layer: a design program may leave out a ring that
+  nothing joins. The hole itself always counts. So a short of such a ring can be missed.
+- Where pads of one part, or pads and a copper drawing of one part, join two nets, the note says so in
+  milder words, since net ties, solder jumpers, and antennas do this by design. We can't tell from the
+  file whether it is meant.
+- Work is bounded. When the bound is reached, a note says that the check is not complete.
+
 ## JSON
 
 The package manifest includes this field, even if copper overlays are hidden:

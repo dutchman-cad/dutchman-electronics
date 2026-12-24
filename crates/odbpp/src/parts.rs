@@ -3,7 +3,25 @@ use super::*;
 use board_model::{Placement, Point};
 
 const LIMIT: usize = 100_000;
-pub(super) type Owners = BTreeMap<(String, usize), String>;
+/// The part a copper feature belongs to, and the name of its pin there.
+#[derive(Clone, Debug)]
+pub(super) struct Pin {
+    pub part: String,
+    pub number: Option<String>,
+}
+
+/// Each owned copper feature's pin, by layer folder, then feature number.
+pub(super) type Owners = BTreeMap<String, BTreeMap<usize, Pin>>;
+
+/// A pin name as the board gives it. The exporter writes `NPTH` and a count for a pad without a
+/// number (`k10-one-thru-hole-pads`: `NPTH0` on the pad its board leaves unnumbered), which is
+/// not a name of the board.
+fn pin_name(pin: &str) -> Option<String> {
+    let generated = pin
+        .strip_prefix("NPTH")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (!generated).then(|| pin.to_string())
+}
 
 fn word<'a>(words: &[&'a str], n: usize) -> Result<&'a str, ReadError> {
     words
@@ -31,6 +49,10 @@ pub(super) fn read(
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
     let mut dropped = 0usize;
+    let mut names = Budget::new(
+        MAX_PART_NAME_BYTES,
+        "the pins repeat too many bytes of part names",
+    );
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "COMPONENT") {
         let (side, code, mirror) = match layer.name.as_str() {
             "COMP_+_TOP" => (Side::Top, "T", "N"),
@@ -51,7 +73,9 @@ pub(super) fn read(
         for line in text_lines(&bytes, MAX_FEATURE_BYTES, "components")? {
             let w: Vec<_> = line.split_whitespace().collect();
             match w.first().copied() {
-                Some("UNITS=MM") => (),
+                Some(s) if s.starts_with("UNITS=") => {
+                    outline::units(line.trim_start_matches("UNITS="), "the components file")?;
+                }
                 Some("CMP") => {
                     if count >= LIMIT || board.components.len() >= LIMIT {
                         return Err(bad("component count limit"));
@@ -101,18 +125,20 @@ pub(super) fn read(
                     if word(&w, 5)? != mirror {
                         return Err(bad("unsupported pin mirror"));
                     }
-                    let _ = (index(&w, 6)?, index(&w, 7)?, word(&w, 8)?);
+                    let _ = (index(&w, 6)?, index(&w, 7)?);
+                    let number = pin_name(word(&w, 8)?);
                     if pins.len() >= LIMIT {
                         return Err(bad("pin count limit"));
                     }
-                    let reference = board
-                        .components
-                        .get(i)
-                        .ok_or_else(|| bad("missing component"))?
-                        .designator
-                        .clone();
+                    let part = names.copy(
+                        &board
+                            .components
+                            .get(i)
+                            .ok_or_else(|| bad("missing component"))?
+                            .designator,
+                    )?;
                     if pins
-                        .insert((code.to_string(), component, pin), reference)
+                        .insert((code.to_string(), component, pin), Pin { part, number })
                         .is_some()
                     {
                         return Err(bad("duplicate component pin"));
@@ -124,6 +150,7 @@ pub(super) fn read(
         }
     }
     let mut owners = Owners::new();
+    let mut owned = 0usize;
     let mut geometry = 0usize;
     if let Some(bytes) = tree.file(&format!("steps/{step}/eda/data"), MAX_FEATURE_BYTES)? {
         let mut layers = Vec::new();
@@ -135,7 +162,6 @@ pub(super) fn read(
                 Some("SNT") => {
                     owner = if w.get(1) == Some(&"TOP") {
                         pins.get(&(word(&w, 2)?.into(), index(&w, 3)?, index(&w, 4)?))
-                            .cloned()
                     } else {
                         None
                     };
@@ -145,15 +171,18 @@ pub(super) fn read(
                     let layer = layers
                         .get(index(&w, 2)?)
                         .ok_or_else(|| bad("unknown feature layer"))?;
-                    let feature = index(&w, 3)?;
-                    if let Some(reference) = &owner {
-                        if owners.len() >= LIMIT {
+                    // A position in the layer's features file, which may hold more records than
+                    // LIMIT; it is only a key, and the count of keys is bounded below.
+                    let feature = word(&w, 3)?.parse::<usize>().map_err(bad)?;
+                    if let Some(pin) = owner {
+                        if owned >= LIMIT {
                             return Err(bad("ownership count limit"));
                         }
-                        if owners
-                            .insert((layer.clone(), feature), reference.clone())
-                            .is_some()
-                        {
+                        owned = owned.saturating_add(1);
+                        names.spend(pin.part.len())?;
+                        names.spend(pin.number.as_ref().map_or(0, String::len))?;
+                        let layer_owners = owners.entry(layer.clone()).or_default();
+                        if layer_owners.insert(feature, pin.clone()).is_some() {
                             return Err(bad("duplicate pad ownership"));
                         }
                     }
@@ -218,6 +247,12 @@ mod tests {
         fn head(&self, _: &str, _: usize) -> Result<Option<Vec<u8>>, ReadError> {
             Ok(None)
         }
+    }
+    #[test]
+    fn a_generated_name_is_not_a_pad_number() {
+        assert_eq!(pin_name("1"), Some("1".to_string()));
+        assert_eq!(pin_name("NPTH"), Some("NPTH".to_string()));
+        assert_eq!(pin_name("NPTH0"), None);
     }
     #[test]
     fn hostile_parts_and_eda() {

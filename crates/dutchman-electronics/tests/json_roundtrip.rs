@@ -1,5 +1,5 @@
 //! Every test board of every format, read, written to JSON with serde, read back, and compared.
-//! The two outcomes must be equal, and every float must have the same bits.
+//! The two outcomes must be equal in all that the JSON holds, and every float must have the same bits.
 #![cfg(all(
     feature = "altium",
     feature = "kicad",
@@ -183,6 +183,30 @@ fn first_difference(a: &str, b: &str) -> String {
     )
 }
 
+/// The outcome without what the board model says it does not write to JSON. Each such field is
+/// named here, so a new one makes the test fail until it is named too.
+fn written(outcome: &ReadOutcome) -> ReadOutcome {
+    let mut out = outcome.clone();
+    let board = &mut out.board;
+    board.keepouts.clear();
+    board.unplaced_copper.clear();
+    board.net_classes.clear();
+    board.nets_stated = false;
+    board.strata.clear();
+    board.pad_paste.clear();
+    board.hole_paste.clear();
+    board.pours.clear();
+    board.pour_notes.clear();
+    board.zone_settings = Default::default();
+    board.shown_names.clear();
+    board.outline_width = None;
+    board.outline_segment_widths.clear();
+    for rule in &mut board.design_rules {
+        rule.least_clearance = None;
+    }
+    out
+}
+
 #[test]
 fn every_test_board_survives_a_json_round_trip() -> Result<(), Failure> {
     let boards = boards()?;
@@ -190,6 +214,7 @@ fn every_test_board_survives_a_json_round_trip() -> Result<(), Failure> {
     for (format, name, outcome) in &boards {
         *per_format.entry(format.clone()).or_default() += 1;
         let json = serde_json::to_string(outcome)?;
+        let outcome = &written(outcome);
         let back: ReadOutcome = serde_json::from_str(&json)
             .map_err(|e| format!("{name} ({format}): cannot read its JSON back: {e}"))?;
         // `Debug` prints every float with all the digits that tell it apart, and NaN as NaN, so

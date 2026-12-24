@@ -17,8 +17,12 @@ use crate::design::*;
 use crate::document::*;
 use crate::geometry::*;
 use crate::layers::*;
+use crate::nearby::Inside;
 use crate::pads::*;
 use crate::routing::*;
+
+/// The most straight pieces of one arc where we look at a contour more closely.
+const MAX_ARC_POINTS: usize = 1024;
 
 /// Findings plus the notes validation derives (unresolved fonts, stale fills, opaque rules).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -108,6 +112,23 @@ impl V<'_> {
             return false;
         }
         true
+    }
+
+    /// The answer of a metered test, or `None` once the budget is spent.
+    fn answer<T>(
+        &mut self,
+        test: impl FnOnce(&mut WorkMeter) -> Result<T, BudgetExceeded>,
+    ) -> Option<T> {
+        if self.exceeded.is_some() {
+            return None;
+        }
+        match test(&mut self.meter) {
+            Ok(answer) => Some(answer),
+            Err(e) => {
+                self.exceeded = Some(e);
+                None
+            }
+        }
     }
 
     // ----- numbers -----
@@ -456,6 +477,7 @@ impl V<'_> {
                 self.opt_nonneg(&j(&p, name), v);
             }
         }
+        self.differential_pairs(path, b);
         self.rules(path, b);
         for (id, fp) in &b.footprints {
             self.footprint(doc, path, b, id, fp);
@@ -984,6 +1006,30 @@ impl V<'_> {
         sample_path(uses, 24)
     }
 
+    /// Points along a contour whose circular arcs stray from it by no more than the tolerance, up to
+    /// [`MAX_ARC_POINTS`]. `None` once the budget is spent.
+    fn fine_points(&mut self, uses: &[CurveUse]) -> Option<Vec<Point>> {
+        let mut out: Vec<Point> = Vec::new();
+        for used in uses {
+            let (radius, sweep) = match used.curve {
+                Curve::Circle { radius, .. } => (radius, 360.0),
+                Curve::Arc { radius, sweep, .. } => (radius, sweep.abs()),
+                _ => (0.0, 0.0),
+            };
+            // The turn of a chord whose middle is the tolerance away from the arc.
+            let step = 2.0 * (1.0 - (self.tol / radius).clamp(0.0, 1.0)).acos();
+            let count = (sweep.to_radians() / step).ceil();
+            // A conversion from a float saturates, and gives 0 for what is not a number.
+            let count = (count as usize).clamp(24, MAX_ARC_POINTS);
+            if !self.spend(count as u64) {
+                return None;
+            }
+            let skip = usize::from(!out.is_empty());
+            out.extend(used.sample(count).into_iter().skip(skip));
+        }
+        Some(out)
+    }
+
     fn region(&mut self, path: &str, r: &Region) {
         self.path_(&j(path, "outer"), &r.outer, Closure::Closed);
         let outer = self.contour_points(&r.outer);
@@ -1017,10 +1063,12 @@ impl V<'_> {
             let mut all: Vec<(&str, &Vec<Point>)> = vec![(path, &outer)];
             all.extend(hole_points.iter().map(|(p, v)| (p.as_str(), v)));
             for (p, pts) in all {
-                if !self.spend((pts.len() as u64).saturating_mul(pts.len() as u64)) {
+                let tolerance = self.tol;
+                let test = |meter: &mut WorkMeter| contour_crosses_itself(pts, tolerance, meter);
+                let Some(crosses) = self.answer(test) else {
                     return;
-                }
-                if polygon_self_intersects(pts) {
+                };
+                if crosses {
                     self.err(
                         "region.self_intersecting",
                         p,
@@ -1029,18 +1077,41 @@ impl V<'_> {
                 }
             }
         }
+        if outer.is_empty() || hole_points.is_empty() {
+            return;
+        }
+        let around = Inside::new(&outer);
+        let mut outside = Vec::new();
         for (hp, pts) in &hole_points {
-            if let Some(first) = pts.first() {
-                if !self.spend(outer.len() as u64) {
-                    return;
-                }
-                if !outer.is_empty() && !point_in_polygon(*first, &outer) {
-                    self.err(
-                        "region.hole_outside",
-                        hp,
-                        "hole is not inside the outer contour",
-                    );
-                }
+            if pts.is_empty() {
+                continue;
+            }
+            let Some(reaches) = self.answer(|meter| around.reached_by(pts, meter)) else {
+                return;
+            };
+            if !reaches {
+                outside.push((hp, pts));
+            }
+        }
+        if outside.is_empty() {
+            return;
+        }
+        // The chords of an arc run inside it, so a small hole near a large round edge can lie between
+        // the two. We look again with finer arcs.
+        let Some(finer) = self.fine_points(&r.outer) else {
+            return;
+        };
+        let around = Inside::new(&finer);
+        for (hp, pts) in outside {
+            let Some(reaches) = self.answer(|meter| around.reached_by(pts, meter)) else {
+                return;
+            };
+            if !reaches {
+                self.err(
+                    "region.hole_outside",
+                    hp,
+                    "no part of the hole contour is inside or on the outer contour",
+                );
             }
         }
     }
@@ -1129,7 +1200,7 @@ impl V<'_> {
                 for (i, p) in points.iter().enumerate() {
                     self.point(&ji(&j(path, "points"), i), p);
                 }
-                if self.spend((points.len() as u64).saturating_mul(points.len() as u64)) {
+                if let Some(crosses) = self.answer(|meter| crossing_place(points, meter)) {
                     if points.len() >= 3 && signed_area(points) <= 0.0 {
                         self.err(
                             "region.winding",
@@ -1137,7 +1208,7 @@ impl V<'_> {
                             "polygon must be counterclockwise with area",
                         );
                     }
-                    if polygon_self_intersects(points) {
+                    if crosses.is_some() {
                         self.err(
                             "region.self_intersecting",
                             &j(path, "points"),
@@ -1368,6 +1439,25 @@ impl V<'_> {
         }
     }
 
+    fn differential_pairs(&mut self, path: &str, b: &Board) {
+        for (id, pair) in &b.differential_pairs {
+            let p = j(&j(path, "differential_pairs"), id);
+            self.id(&p, id);
+            for (side, net) in [("positive", &pair.positive), ("negative", &pair.negative)] {
+                if !b.nets.contains_key(net) {
+                    self.err("ref.missing", &j(&p, side), "paired net does not exist");
+                }
+            }
+            if pair.positive == pair.negative {
+                self.err(
+                    "id.duplicate",
+                    &j(&p, "negative"),
+                    "a differential pair needs two different nets",
+                );
+            }
+        }
+    }
+
     fn rules(&mut self, path: &str, b: &Board) {
         for (id, r) in &b.rules {
             let p = j(&j(path, "rules"), id);
@@ -1406,7 +1496,9 @@ impl V<'_> {
                 }
             };
             match &r.constraint {
-                Constraint::Clearance { min } => self.nonneg(&j(&cp, "min"), *min),
+                Constraint::Clearance { min } | Constraint::EdgeClearance { min } => {
+                    self.nonneg(&j(&cp, "min"), *min);
+                }
                 Constraint::TrackWidth {
                     min,
                     preferred,
@@ -1430,7 +1522,9 @@ impl V<'_> {
                     self.opt_nonneg(&j(&cp, "max_length"), *max_length);
                     self.opt_nonneg(&j(&cp, "max_skew"), *max_skew);
                 }
-                Constraint::Length { min, max } => range(self, "min", *min, *max),
+                Constraint::Length { min, max } | Constraint::HoleSize { min, max } => {
+                    range(self, "min", *min, *max);
+                }
                 Constraint::Opaque { .. } => self.notes.push(
                     Note::new(
                         "rule.opaque_retained",
@@ -1451,13 +1545,6 @@ impl V<'_> {
         for (pid, pad) in &fp.pads {
             let pp = j(&j(&p, "pads"), pid);
             self.id(&pp, pid);
-            if pad.number.as_ref().is_some_and(|number| number.is_empty()) {
-                self.err(
-                    "id.empty",
-                    &j(&pp, "number"),
-                    "pad number must not be empty",
-                );
-            }
             self.point(&j(&pp, "position"), &pad.position);
             self.fin(&j(&pp, "rotation"), pad.rotation);
             self.padstack(&j(&pp, "padstack"), b, &pad.padstack);
@@ -1815,6 +1902,7 @@ impl V<'_> {
         }
         self.point(&j(path, "position"), &t.position);
         self.pos(&j(path, "size"), t.size);
+        self.opt_pos(&j(path, "width"), t.width);
         self.opt_pos(&j(path, "pen_width"), t.pen_width);
         self.opt_pos(&j(path, "line_spacing"), t.line_spacing);
         self.opt_pos(&j(path, "wrap_width"), t.wrap_width);
@@ -1832,12 +1920,22 @@ impl V<'_> {
                 );
             }
         }
-        if let Some(FontRef::TrueType { resource, .. }) = &t.font {
+        if let Some(FontRef::TrueType { resource, name }) = &t.font {
             match resource {
-                None => self.err(
+                None if name.trim().is_empty() => self.err(
                     "font.unresolved",
                     &j(path, "font"),
-                    "the TrueType font names no resource",
+                    "the TrueType font has no name and names no resource",
+                ),
+                None => self.notes.push(
+                    Note::new(
+                        "resource.unresolved",
+                        Stage::Check,
+                        "the font is named, but its file is not in the document; nothing was \
+                         looked up",
+                    )
+                    .with_object(id)
+                    .with_path(j(path, "font")),
                 ),
                 Some(r) => match doc.resources.get(r) {
                     None => self.err(
