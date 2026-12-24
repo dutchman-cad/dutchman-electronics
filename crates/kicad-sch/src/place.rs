@@ -13,8 +13,8 @@ const MAX_STACKED: usize = 1000;
 ///
 /// Measured with KiCad 10.0.9: one symbol with three pins in all twelve turns and mirrors, each
 /// pin found by the label at its place. A library's Y is up and a sheet's is down, a turn is
-/// counter-clockwise, and a mirror works on the turned symbol. The test `turns_and_mirrors`
-/// checks that schematic against KiCad's netlist.
+/// counter-clockwise, and a mirror works on the turned symbol. The schematic `turns` of the
+/// tests is compared with KiCad's netlist.
 pub fn on_sheet(symbol: &Symbol, at: Point) -> Point {
     let (x, y) = (at.x, at.y.saturating_neg());
     let (x, y) = match symbol.quarters {
