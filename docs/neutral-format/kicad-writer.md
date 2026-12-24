@@ -1083,8 +1083,9 @@ list the other two `attr` words.
 | A group | `(group "NAME" (uuid ...) (locked yes) (members ...))` |
 
 A copper shape of a net tie has to be in the footprint: as a drawing of the board, KiCad 10.0.9
-reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`; the IDs
-are numbers of ours, so the same document gives the same file. KiCad keeps one group for each
+reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`, and
+the group lists it; the IDs are numbers of ours, so the same document gives the same file. A KiCad
+zone keeps its own ID (`kicad.uuid`): it gets no second one, and its group lists that ID. KiCad keeps one group for each
 item. A locked pad, or a locked drawing or text inside a footprint, is not locked in the new
 file, and a note says so.
 
