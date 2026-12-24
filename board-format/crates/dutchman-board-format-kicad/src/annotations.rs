@@ -896,6 +896,7 @@ impl<'a> Writer<'a> {
             match &graphic.geometry {
                 GraphicGeometry::Path { path: open } => {
                     let placed = local.map_or_else(|| Some(open.clone()), |l| l.path(open));
+                    let placed = placed.map(|p| whole_circle(&p).map_or(p, |circle| vec![circle]));
                     stroked(placed.iter(), width, &mut shapes)
                 }
                 GraphicGeometry::Area { region } => {
@@ -1262,6 +1263,40 @@ fn curves(geometry: &GraphicGeometry) -> u64 {
         GraphicGeometry::Area { region } => contours(region).map(Vec::len).sum(),
     };
     count as u64
+}
+
+/// The circle that a path of two or more arcs goes once around. KiCad has one drawing for it, so
+/// a circle that was read as two halves stays one, with one line pattern around it.
+fn whole_circle(path: &[CurveUse]) -> Option<CurveUse> {
+    const UNIT: f64 = 1e-6;
+    let [first, _, ..] = path else { return None };
+    let Curve::Arc { center, radius, .. } = first.curve else {
+        return None;
+    };
+    let mut end = first.endpoints()?.0;
+    let mut around: f64 = 0.0;
+    for used in path {
+        let Curve::Arc {
+            center: c,
+            radius: r,
+            sweep,
+            ..
+        } = used.curve
+        else {
+            return None;
+        };
+        let (a, b) = used.effective_interval()?;
+        let turned = sweep * (b - a) * if used.reversed { -1.0 } else { 1.0 };
+        let (from, to) = used.endpoints()?;
+        let elsewhere = c.distance(center) > UNIT || (r - radius).abs() > UNIT;
+        // Each arc goes on where the one before it ends, and turns the same way.
+        if elsewhere || from.distance(end) > UNIT || turned * around < 0.0 {
+            return None;
+        }
+        around += turned;
+        end = to;
+    }
+    ((around.abs() - 360.0).abs() <= UNIT).then(|| CurveUse::new(Curve::Circle { center, radius }))
 }
 
 fn contours(region: &Region) -> impl Iterator<Item = &Vec<CurveUse>> {
