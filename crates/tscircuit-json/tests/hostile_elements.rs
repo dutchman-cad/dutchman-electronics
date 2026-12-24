@@ -1,6 +1,8 @@
 //! Hostile elements: each field of each element left out or of a wrong kind, long lists, IDs that
 //! point at each other, and numbers that are not finite. No read may fail in another way than
 //! with an error or a note.
+// The list of every element is one large `json!`.
+#![recursion_limit = "256"]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -105,13 +107,13 @@ fn a_field_that_is_absent_or_of_a_wrong_kind_never_stops_a_read() {
         json!({}),
         json!({"x":"1e999mm","y":{}}),
     ];
-    for i in 0..good.len() {
-        let keys: Vec<String> = good[i].as_object().unwrap().keys().cloned().collect();
+    for (i, element) in good.iter().enumerate() {
+        let keys: Vec<String> = element.as_object().unwrap().keys().cloned().collect();
         for key in keys {
             let mut without = good.clone();
             without[i].as_object_mut().unwrap().remove(&key);
             // Only a file without a usable board is refused.
-            if good[i]["type"] != "pcb_board" {
+            if element["type"] != "pcb_board" {
                 assert!(is_finite(&read(&without).unwrap()), "{i} without {key}");
             }
             for value in &wrong {
@@ -119,7 +121,7 @@ fn a_field_that_is_absent_or_of_a_wrong_kind_never_stops_a_read() {
                 changed[i][&key] = value.clone();
                 match read(&changed) {
                     Ok(out) => assert!(is_finite(&out), "{i} {key} {value}"),
-                    Err(_) => assert_eq!(good[i]["type"], "pcb_board", "{key} {value}"),
+                    Err(_) => assert_eq!(element["type"], "pcb_board", "{key} {value}"),
                 }
             }
         }
