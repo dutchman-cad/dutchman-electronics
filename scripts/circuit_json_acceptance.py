@@ -477,8 +477,15 @@ def source_drawings(graphics, layers):
         drawings.append({'key': f'/graphics/{i}', 'group': ('drawing', g['layer']),
                          'layer': sheet,
                          'filled': kind == 'Area', 'width': g.get('width'), 'circle': circle_of,
-                         'lines': lines, 'part': g.get('owner') or ''})
+                         'lines': lines, 'part': g.get('owner') or '',
+                         'name': note_name(sheet, layers[g['layer']])})
     return drawings
+
+
+def note_name(sheet, layer):
+    """The `name` that an element for a mechanical drawing or text states: that of its layer. No
+    other element of a drawing layer has one."""
+    return (layer.get('name') or None) if sheet[0] == 'mechanical' else None
 
 
 def offset(contour, margin):
@@ -937,6 +944,7 @@ def source_board(source):
     drawing_texts = [
         {'key': f'/boards/board/texts/text-{i}', 'group': ('text', t['layer']), 'layer': sheet,
          'text': framed_content(t), **placed_text(t, fonts, sheet), **source_look(t),
+         'name': note_name(sheet, layers[t['layer']]),
          'part': '' if t.get('component') is None else
          board['components'][t['component']]['designator']}
         for i, t in enumerate(board['texts'])
@@ -1137,10 +1145,12 @@ def neutral_drawings(board, root):
         drawings.append({'key': f'{root}/graphics/{graphic_id}', 'group': ('drawing', g['layer']),
                          'layer': sheets[g['layer']], 'filled': area and bool(g.get('filled')),
                          'width': stroke['width'] if stroke else None, 'circle': circle_of,
-                         'lines': lines, 'part': part_of(board, g)})
+                         'lines': lines, 'part': part_of(board, g),
+                         'name': note_name(sheets[g['layer']], board['layers'][g['layer']])})
     texts = [{'key': f'{root}/texts/{i}', 'group': ('text', text['layer']),
               'layer': sheets[text['layer']],
               'text': text['text'], 'at': xy(text['position']), 'height': kicad_text_size(text),
+              'name': note_name(sheets[text['layer']], board['layers'][text['layer']]),
               'part': part_of(board, text), **neutral_look(text)}
              for i, text in board.get('texts', {}).items() if text['layer'] in sheets]
     return drawings, texts
@@ -1465,8 +1475,8 @@ def written_silk(elements):
 
 def written_drawings(elements):
     """The courtyard, fabrication, and mechanical drawings of the file: edges, each with its
-    layer, its width or None, its part and fill, and whether it is dashed; courtyard circles; and
-    texts."""
+    layer, its width or None, its part and fill, whether it is dashed, and its name; courtyard
+    circles; and texts."""
     edges, circles, texts = [], [], []
     names = {e['source_component_id']: e.get('name', '') for e in elements
              if e['type'] == 'source_component'}
@@ -1481,7 +1491,8 @@ def written_drawings(elements):
         part = parts.get(e.get('pcb_component_id'), e.get('pcb_component_id') or '')
         if kind == 'text':
             texts.append({'layer': layer, 'part': part, 'text': e['text'], **written_look(e),
-                          'at': xy(e['anchor_position']), 'height': e['font_size']})
+                          'at': xy(e['anchor_position']), 'height': e['font_size'],
+                          'name': e.get('name') or None})
             continue
         width = None
         if sheet != 'courtyard' and e.get('has_stroke', True):
@@ -1508,7 +1519,8 @@ def written_drawings(elements):
         else:
             raise ParseError(f'unknown element {e["type"]}')
         dashed = bool(e.get('is_dashed') or e.get('is_stroke_dashed'))
-        edges += [(a, b, layer, width, (part, filled), dashed) for a, b in zip(ring, ring[1:])]
+        edges += [(a, b, layer, width, (part, filled), dashed, e.get('name') or None)
+                  for a, b in zip(ring, ring[1:])]
     return edges, circles, texts
 
 
@@ -2478,6 +2490,9 @@ def compare_strokes(cell, item, edges, label, notes):
         elif style != 'solid' and dashed != {True}:
             cell.differ(notes.left_out(item['key'], '/stroke/style'),
                         f'{label}: solid, expected {style.replace("_", " ")} lines')
+    if 'name' in item:
+        cell.wrong += [f'{label}: named {name!r}, expected {item["name"]!r}'
+                       for name in sorted({edge[6] for edge in edges} - {item['name']}, key=str)]
     if item.get('widened'):
         cell.differ(notes.on(item['key'], ''),
                     f'{label}: {wide(item["width"])}, and the source states a width of zero')
@@ -2803,6 +2818,8 @@ def compare_texts(cell, texts, written, field, notes):
             changes.append((f'on {layer_text(read[field])}', f'on {layer_text(text[field])}'))
         if not same_height(text, read):
             changes.append((height_text(read['height']), height_text(text['height'])))
+        if text.get('name') != read.get('name'):
+            changes.append((f'named {read.get("name")!r}', f'named {text.get("name")!r}'))
         if changes:
             cell.wrong.append(f'{label}: {before_and_after(changes)}')
         compare_part(cell, text, read, label, notes)

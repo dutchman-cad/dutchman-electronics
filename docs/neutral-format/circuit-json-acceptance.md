@@ -52,20 +52,22 @@ one net without a name takes the new name.
 | outline | The edge of the board, its width, height, center, and thickness, the number of copper layers, and every cutout |
 | tracks | See [Tracks](#tracks) |
 | silkscreen | See [Silkscreen](#silkscreen) |
-| drawings | See [Other drawings](#other-drawings) |
+| drawings | See [Other drawings](#other-drawings). Also each drawing or text on a layer for which Circuit JSON has no element |
 | paste | See [Solder paste](#solder-paste) |
-| parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its turn, whether it is fitted, its kind, and the number of a resistor, capacitor, or inductor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes |
+| parts | For each part, matched by place: its side, its name, its value, its manufacturer part number, its footprint name in `metadata.kicad_footprint.footprintName`, its turn, whether it is fitted, its kind, and the number of a resistor, capacitor, or inductor. A `footprinter_string` must be the same name. A footprint name that is missing or different is wrong; a note explains a missing one only when it is over 256 bytes. A `width` or `height` other than 0 is wrong, since no source states one |
 | mask | For each pad and via, on each face of which the source says something: the solder mask opening. See [Solder mask](#solder-mask) |
 | connections | For each net: how many connections its copper still needs, and the net of each port. See [Connections](#connections) |
 | shorts | Copper of two nets that touches in the written file. See [Shorts](#shorts) |
 | keepouts | For each keepout of the neutral document: the edge of each area, its layers, `allow_traces`, and `allow_placements`. A `pcb_keepout` that the document does not have, one with `warning_only` or excluded parts, and one with other rules are wrong. A keepout whose rules the fields cannot hold must be missing |
 
 A line or track without a length counts as the dot it draws: a filled circle as wide as its pen.
-The part that only holds 3D bodies of no part is expected when the source has such bodies.
+A part that only holds 3D bodies of no part may be there when the source has such bodies.
 
-The last four columns compare with `NAME.neutral.json`, the neutral document, also for the test
-boards, and reuse what [the KiCad check](kicad-acceptance.md) works out from it. Without that file
-they have nothing to compare.
+The columns from mask to models compare with `NAME.neutral.json`, the neutral document, also for the
+test boards, and mask, connections, and shorts reuse what [the KiCad check](kicad-acceptance.md) works
+out from it. Without that file they have nothing to compare. A loss between the source board and the
+document is found too: a drawing or text on a mask, outline, or paste layer, a mask opening, a
+keepout, or a 3D model that the document does not have needs a note.
 
 Lengths must agree within 0.001 mm. We draw arcs as chords at most 0.0001 mm off, and allow twice
 that more where we compare drawn edges. An edge of a copper area may move by 0.001 mm, so two areas
@@ -83,9 +85,11 @@ bound.
 Copper that stands for a text that a note drops lies near the text and fills at most a square of
 the text's height for each letter and two more, four times that for a knockout text.
 
-Planes have thousands of clearance holes, and filled silkscreen becomes thousands of rectangles. So
-the check files both by place and looks only at those near a point or inside a box. This changes how
-long it takes, not what it finds.
+Planes have thousands of clearance holes, filled silkscreen becomes thousands of rectangles, and a
+large board has tens of thousands of tracks and pads. So the check files them all by place and looks
+only at those near a point or inside a box. This changes how long it takes, not what it finds. The
+columns connections and shorts use the sweeps of the KiCad check, which go through the copper from
+left to right.
 
 ## What a cell says
 
@@ -94,13 +98,29 @@ long it takes, not what it finds.
 - `wrong: ...`: a difference without such a note.
 - `nothing to compare`: neither file has anything for this column.
 
+Each difference is one line that says what the object is, where it is in millimeters, on which layer,
+what the file has, and what the source has. An example:
+
+```text
+track on top from (1, 2) to (4, 2), 0.5 mm wide, on net GND: on bottom, expected on top
+```
+
+An object that is at its place with another layer, width, net, or shape is one difference, not one
+that is missing and one that is extra. When a net has more open connections than in the source, the
+line says where up to three of its loose pieces are.
+
+Of several objects at one place, each takes the one of the file that is most like it: two texts, two
+parts on both sides of the board, two keepouts of one area, or equal lines of two parts. No element
+stands for two objects. Two objects that a note tells apart, one written and one left out, are told
+apart here too.
+
 A note names the smallest thing that was lost, and a written object can have notes on its fields. So we
 read a note narrowly:
 
 | Difference | The note that explains it |
 |---|---|
 | An object other than a pad is missing | One at the path of the object |
-| A pad, or one copper layer of it, is missing, and Circuit JSON cannot hold that copper: its holes have no element (a square plated hole, several plated holes, or a hole that does not go through), the layer is a plane, or it is an inner layer of a part on the bottom | One at the pad, or at that layer of its padstack |
+| A pad, or one copper layer of it, is missing, and Circuit JSON cannot hold that copper: its holes have no element (a square plated hole, several plated holes, or a hole that does not go through), the layer is a plane, or it is an inner layer of a part on the bottom | One at the pad, or at that same layer of its padstack. For the inner layers of a part on the bottom it may be any layer of the padstack, since the source does not say which one it is |
 | Any other pad, or copper layer of a pad, is missing | None. A note about a mask, paste, margin, number, or other field never excuses the copper |
 | One layer of a plated pad has another shape or size: such a pad has one for all layers | One at that same layer of its padstack. It explains no other layer |
 | A net is unknown in the source and absent in the file | One at the net of that pad, via, or area |
@@ -111,7 +131,14 @@ read a note narrowly:
 | A text stands another way: its turn, mirroring, knockout, anchor, or size | One at that field of the text |
 | The mask is open where the source covers it, or covered where it is open | One at the pad, or at the mask layer, tenting, or copper layer. A note on the margins explains only another size |
 | A silkscreen drawing or text, or one piece of a drawing, is missing | One at that drawing, text, or piece that says it is left out |
+| A courtyard has no pen in the file | One at the `stroke` of the drawing |
+| A line is solid in the file and dashed or dotted in the source | One at the `stroke/style` of the drawing |
+| A drawing whose source states a width of zero has a width | One at the drawing |
+| A drawing or text on a layer for which there is no element | One that names or counts it |
 | The paste of a pad is missing | One at the `paste` of that pad, or at the pad |
+| A drawing on a paste layer is missing | One that names or counts it |
+| The name of a part is missing | One at its `designator`. It never explains another name |
+| A 3D model is missing | One at that model, at the models of the part, or at the part |
 | The thickness | One at `stackup/nominal_thickness` |
 | A keepout, or one of its areas, is missing | One at the keepout that says it is left out |
 | A keepout is not on all of its layers | One at its `layers`, and only for a layer that the file cannot name |
@@ -169,6 +196,10 @@ stroke that has the outline and holes of a written pour on the same side, when t
 `covered_with_solder_mask: z.boolean().optional().default(true),`): it needs no note. Such a pour with no
 drawn opening of its shape is wrong.
 
+Pads may lie on top of each other. First each pad takes an element that opens the mask as it asks, and
+only then the pads that have none take from what is left. So one wrong pad does not make another one
+wrong.
+
 | Fields | Vendored evidence |
 |---|---|
 | Pads | Documented: `pcb/pcb_smtpad.ts` lines 20 and 21, `is_covered_with_solder_mask: z.boolean().optional(),` and `soldermask_margin: z.number().optional(),`; `pcb/pcb_plated_hole.ts` line 14, `is_covered_with_solder_mask: z.boolean().optional(),`, and line 22, `soldermask_margin: z.number().optional(),`; `pcb/pcb_hole.ts` lines 16 and 17, the same two |
@@ -195,6 +226,37 @@ Each `pcb_port` must stand at a pad and have a `source_port` on exactly one net,
 that pad. A pad element of a pad on a net must have a port.
 
 Copper text has no net and joins nothing here. An unknown net of the source is not counted.
+
+## 3D models
+
+Each 3D model of a part in the document needs a `cad_component` on the same part that puts the same
+file in the same place. We take four points of the model, its origin and 10 mm along each of its axes,
+through the transform of the document and through the fields of the element. All four must agree within
+0.001 mm, so the place, the turn, and the scale do. The link in `model_step_url` must lead to a file
+in the folder of the Circuit JSON file, and that file must have the digest that the document states.
+[The writer](tscircuit-writer.md) says how the fields turn a model; the definitions do not, so this
+check cannot confirm that meaning.
+
+A body that tscircuit draws from a `footprinter_string` must stand at its part, with the turn of the
+part, on the part's side. A `cad_component` with neither is wrong.
+
+A model of the source board that did not get into the document needs a note at that model, or at the
+part for a body that is only a shape and no file.
+
+## References
+
+This column looks at the file alone, so no note explains anything in it:
+
+- Every ID that an element names is there, on an element of that kind. This holds for each field that
+  ends in the name of an element and `_id` or `_ids`, also in the points of a route.
+- No two elements of one kind have the same ID, and an element that others name has one.
+- A port, its pad, and its `source_port` are on one part, and the port has the number and the layers of
+  its pad.
+- A `source_port` has one `pcb_port`, a part is placed once, and a trace is on one net and lists no port
+  twice.
+
+When something is wrong here, the other columns are still compared: a reference that leads nowhere
+counts as none.
 
 ## Shorts
 
@@ -238,15 +300,14 @@ and our reader do, so this check cannot confirm that meaning.
 
 ## What this does not check
 
-- The letters of text on copper. We only check that they are near the place of their text.
-- The font of text, and the width, thickness, or bold and italic shape of its letters.
-- Drawings on layers other than copper, silkscreen, courtyard, fabrication, and mechanical layers, such
-  as openings in the solder mask.
-- The pen width of a courtyard, the dashes of a line, and the names of notes.
-- The width and height of parts, and the names and layers of ports.
-- Keepouts, design rules, and net classes.
-- Two equal areas drawn twice.
-- Whether tscircuit draws the elements as we understand them.
+| Not compared | Why |
+|---|---|
+| The letters of text on copper that became areas | The areas are the letters of the board's own font, and the source board holds only the text. We check that they are near the place of their text and no larger than its letters can be |
+| The font of a text, and the width, thickness, or bold and italic shape of its letters | Circuit JSON has one font: `pcb/pcb_silkscreen_text.ts` line 17, `font: z.literal("tscircuit2024").default("tscircuit2024"),`. No element holds another, so there is nothing to compare |
+| Design rules and net classes | No element of our file holds one. The notes of the document and of the writer name them |
+| Which paste belongs to which pad | A `pcb_solder_paste` is compared by its place and shape. The source board states the paste of a pad, and a drawing on a paste layer belongs to no pad |
+| A generated body that is missing | A `footprinter_string` is a body that tscircuit makes up from a name. The source has no such body, so none can be lost |
+| Whether tscircuit draws the elements as we understand them | We compare numbers, not pictures. `scripts/circuit-json-check` runs tscircuit's own parser on the files |
 
 ## Tracks
 
@@ -258,6 +319,9 @@ The ends and the midpoint of each written piece must be within 0.0011 mm of the 
 and 0.0001 mm for the chords we compare arcs with. Tracks shorter than 0.001 mm are matched first,
 because a longer track that starts at the same place could otherwise take their piece. Of pieces that are
 equally long, such as the chords of two arcs that meet, a track takes the nearest one.
+
+A drawing on a copper layer is a track or an area on no net. A dashed one is solid here, and needs a
+note at its `stroke/style`.
 
 A missing track needs a note at its exact path. No note excuses another layer, width, or position. Of
 tracks that the same pieces draw, such as two shorter than the tolerance at one place, one that a
@@ -315,11 +379,22 @@ a loss that is not there. A note at one field, such as the owner of a drawing, e
 
 We compare the courtyard, fabrication, and mechanical drawings and texts by the kind and side of their
 layer, their shape, and their place, and lines outside courtyards also by their width. A filled drawing
-whose element cannot be filled needs a note at its fill.
+whose element cannot be filled needs a note at its fill. A courtyard has no width in Circuit JSON, so a
+note must name or count the pen of each one.
+
+The `name` of a mechanical drawing or text (`pcb_note_line` and the like) must be the name of its layer.
+
+Four elements can say that a line is dashed: `pcb_note_line` with `is_dashed`, and `pcb_note_rect`,
+`pcb_fabrication_note_rect`, and `pcb_silkscreen_rect` with `is_stroke_dashed`. A dashed line of the
+source must be one of these, or have a note at its style. Any other style needs that note, and an element that is dashed where the
+source is solid is wrong. `NAME.source.json` does not hold the style, so we take it from the document.
 
 A note that counts more objects than the paths it lists also excuses missing objects of the layer of
-those paths: as many as its count is above the number of paths, and no more. The same holds for the
-silkscreen.
+those paths: as many as its count is above the number of paths, and no more. It counts drawings or
+texts, and one kind never excuses the other. The same holds for the silkscreen and for drawn paste.
+
+A drawing or text on a layer of another kind, such as the outline layer, or a text on a paste layer, has
+no element. The notes must name or count each one, by layer and kind.
 
 ## Solder paste
 
@@ -331,7 +406,8 @@ say so at that pad. A pad with a hole (pin in paste) is compared on each side th
 also from a KiCad board.
 
 Paste that is drawn on a paste layer is compared too: each filled shape, and each single straight
-line, which is a pill. Other paste drawings have no shape in Circuit JSON and are not compared.
+line, which is a pill. No shape of `pcb_solder_paste` holds any other paste drawing, such as an arc or a
+bent line, or one on a paste layer without a side. A note must name or count each of those.
 
 A pad whose copper lies in pieces may have paste in one element for each piece. We take elements
 inside its shape as those pieces only when no element has the whole shape: paste drawn over a pad,

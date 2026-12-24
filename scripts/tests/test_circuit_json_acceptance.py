@@ -2678,6 +2678,15 @@ class StricterDrawingTests(unittest.TestCase):
             cell = self.compare([self.drawn('mechanical', style=style)], [element], *paths)
             self.assertEqual(cell.wrong, wrong, (style, paths))
 
+    def test_the_name_of_a_note_is_that_of_its_layer(self):
+        source = [self.drawn('mechanical', name='Mechanical 1')]
+        for name, wrong in (('Mechanical 1', []), (None, [
+                "drawing on the top mechanical layer at (1, 2): named None, expected "
+                "'Mechanical 1'"])):
+            self.assertEqual(self.compare(source, [{**self.LINE, 'name': name}]).wrong, wrong)
+        self.assertEqual(check.note_name(('fabrication', 'top'), {'name': 'F.Fab'}), None)
+        self.assertEqual(check.note_name(('mechanical', 'none'), {'name': 'Notes'}), 'Notes')
+
     def test_styles_and_widths_come_from_the_document(self):
         document = {'boards': {'board': {'graphics': {
             'graphic-0': graphic('layer-4', (1, 2), (4, 2), 0.1, style='dashed')}}}}
