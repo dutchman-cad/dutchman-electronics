@@ -245,15 +245,14 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     assert_eq!(report.loss_counts.dropped, of(Severity::Dropped));
     assert_eq!(report.loss_counts.degraded, of(Severity::Degraded));
     // The adapter's notes and the writer's are both there.
-    for path in ["/components/0", "/boards/board/layers/"] {
-        assert!(
-            report
-                .notes
-                .iter()
-                .any(|n| n.field_paths.iter().any(|p| p.starts_with(path))),
-            "{path}"
-        );
-    }
+    assert!(report
+        .notes
+        .iter()
+        .any(|n| n.code == "rule.opaque_retained"));
+    assert!(report.notes.iter().any(|n| n
+        .field_paths
+        .iter()
+        .any(|p| p.starts_with("/boards/board/layers/"))));
     // The document's own notes are listed once, also by the writer that repeats them.
     let out = scratch.0.join("r.circuit.json");
     let done = convert(
@@ -268,12 +267,12 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     let places: Vec<(&str, &str)> = report
         .notes
         .iter()
+        .filter(|n| n.code == "rule.opaque_retained")
         .flat_map(|n| {
             n.field_paths
                 .iter()
                 .map(|p| (n.message.as_str(), p.as_str()))
         })
-        .filter(|(_, p)| p.starts_with("/components/0"))
         .collect();
     assert!(!places.is_empty());
     let different: std::collections::BTreeSet<_> = places.iter().collect();
