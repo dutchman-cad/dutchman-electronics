@@ -290,7 +290,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
-| `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the saved fill keeps it |
+| `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
+| `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take {least} mm as minimum width, less than the polygon's edge width of {width} mm, so that a refill keeps wide copper that only narrower copper joins; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
 | `crates/board-model/src/source_shorts.rs` | Nets {a} and {b} touch on {layer} at ({x}, {y}) mm{and at {n} more places} in  the source file itself; kept as it is. Please check this place before making the board |
 | `crates/board-model/src/source_shorts.rs` | Copper without a net joins nets {a} and {b} on {layer} at ({x}, {y}) mm{and at {n}  more places} in the source file itself; kept as it is. Please check this place before making the board |
 | `crates/board-model/src/source_shorts.rs` | The source file joins nets {a} and {b} within one part on {layer} at ({x}, {y}) mm{and at {n} more places}, as net ties, solder jumpers, and antennas do by design; kept as it is |

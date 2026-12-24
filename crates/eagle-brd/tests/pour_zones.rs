@@ -247,6 +247,63 @@ fn fills_of_two_nets_with_one_rank_that_come_too_close_are_noted() {
     }
 }
 
+#[test]
+fn a_polygon_closer_to_another_than_its_clearance_stays_fixed_copper() {
+    // 0.4 mm apart: less than the 0.5 mm of A, which a refill would cut, and more than the
+    // 0.3 mm of B.
+    let out = neighbors(10.6, "1");
+    let zones: Vec<_> = out.board.pours.iter().map(|p| p.net.as_deref()).collect();
+    assert_eq!(zones, [Some("B")], "{:?}", out.notes);
+    assert!(
+        said(&out, "a refill would cut them back"),
+        "{:?}",
+        out.notes
+    );
+    assert_eq!(copper_of(&out, "A").len(), 1);
+    // 0.6 mm apart: both keep their clearance.
+    let apart = neighbors(10.8, "1");
+    assert_eq!(apart.board.pours.len(), 2, "{:?}", apart.notes);
+    assert!(!said(&apart, "fixed copper"));
+}
+
+/// Two 5 mm squares of copper joined by a neck 0.3 mm wide, as one polygon with a pen of 0.4 mm
+/// between tracks of another net, on a board whose design rules state `least` as the smallest
+/// width.
+fn necked(least: &str) -> ReadOutcome {
+    // Each track keeps 0.5 + 0.3 mm from its round end, so the neck is 0.3 mm.
+    let pour = square(0.0, r#"width="0.4" isolate="0.3" thermals="no""#);
+    let xml = format!(
+        r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules><param name="msWidth" value="{least}"/></designrules><signals><signal name="GND">{pour}</signal><signal name="SIG"><wire x1="5" y1="-2" x2="5" y2="4.05" width="1" layer="1"/><wire x1="5" y1="12" x2="5" y2="5.95" width="1" layer="1"/></signal></signals></board></drawing></eagle>"#
+    );
+    Eagle.read(xml.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_zone_takes_a_smaller_minimum_width_to_keep_wide_copper_together() {
+    let out = necked("0.1mm");
+    let [pour] = out.board.pours.as_slice() else {
+        panic!("{:?} {:?}", out.board.pours, out.notes);
+    };
+    // 0.01 mm under the neck of 0.3 mm.
+    let least = pour.min_width.unwrap();
+    assert!((0.28..=0.29).contains(&least), "{least}");
+    // The pen's rounded corners, not sharp ones.
+    assert!(pour.outline.segments.len() > 4, "{:?}", pour.outline);
+    let notes: Vec<_> = out.board.zone_settings.notes.values().flatten().collect();
+    assert!(
+        notes[0]
+            .message
+            .contains("less than the polygon's edge width of 0.400 mm"),
+        "{notes:?}"
+    );
+    // A board whose smallest width is the pen's keeps it.
+    for out in [necked("0.4mm"), necked("0.5mm")] {
+        for pour in &out.board.pours {
+            assert!(near(pour.min_width.unwrap(), 0.4));
+        }
+    }
+}
+
 /// A rectangle polygon of rank 1 with a pen of 0.2 mm.
 fn rectangle(low: (f64, f64), high: (f64, f64), isolate: f64) -> String {
     let ((x0, y0), (x1, y1)) = (low, high);

@@ -492,6 +492,10 @@ fn read_with_map(
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
                     } else {
+                        // Not written as a rule, but the least width of a pour's zone.
+                        if key == "msWidth" {
+                            rules.insert(key.to_string(), get("value")?.to_string());
+                        }
                         unused_rules.insert(key.to_string());
                         used = true;
                     }

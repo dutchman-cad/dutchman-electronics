@@ -560,8 +560,9 @@ smaller clearances, much of it within 0.006 mm of them, and with the project's `
 Keeping small islands is not a cause: the zones already say which to keep
 (see [above](#pad-connections-and-island-removal)), and removing them lost far more.
 
-We write neither a smaller minimum width than the source states nor a `max_error`, which no source
-states. [The acceptance check](kicad-acceptance.md) takes a difference as `noted` for this reason
+We write no `max_error`, which no source states, and the source's minimum width, with one
+exception: an [Eagle pour whose fill has a narrower neck](../eagle/format-notes.md#pour-zones)
+takes a smaller one, so that the refill keeps the wide copper behind the neck. [The acceptance check](kicad-acceptance.md) takes a difference as `noted` for this reason
 only: a note of the reader names every filled zone of that net on that layer, the net loses no
 connection, the refill leaves out only narrow copper and adds none, and a second refill with the
 minimum width and `max_error` at 0.001 mm has the saved area within the same 0.1 percent. Lost
