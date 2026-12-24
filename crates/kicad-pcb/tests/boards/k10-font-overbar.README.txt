@@ -1,0 +1,11 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-font-overbar: texts in a named outline font with a bar over some letters.
+
+Written by hand, then saved with KiCad 10.0.9 (kicad-cli pcb upgrade --force). Positions are page positions, Y down.
+
+- Outline from (100, 100) to (130, 120).
+- Footprint U1 at (110, 114) with one SMD pad of 1 x 1, net A.
+- Texts in DejaVu Sans on F.SilkS: QSPI_~{CS} at (102, 104), size 1.6, thickness 0.2; A, an empty line, and ~{RST} at (118, 109), size 1, bold, thickness 0.2; and ~{EN} in U1, 6 mm to its right, size 1, thickness 0.15.
+- KiCad 10.0.9 stops with a segmentation fault when it saves such a text with a bar and no thickness, or a thickness of 0, and no drawn letters (render_cache) in the file. With a thickness it saves the board. The same text without a bar, or in KiCad's own font, is saved in every case.
+- The thickness does not change the letters: KiCad plots them the same without one and with 0.05, 0.25, and 0.4 at a size of 2 x 1.5.

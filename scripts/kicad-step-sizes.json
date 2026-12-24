@@ -44,6 +44,7 @@
   "k10-fab-stackup": [30.0, 20.0, 1.4954],
   "k10-far-paste": [70.0, 30.0, 1.51],
   "k10-feature-sweep": [60.0, 40.0, 1.51],
+  "k10-font-overbar": [30.0, 20.0, 1.51],
   "k10-footprint-margins": [30.0, 25.0, 1.51],
   "k10-footprint-zone": [50.0, 30.0, 1.51],
   "k10-four-layer": [50.0, 30.0, 1.11],
