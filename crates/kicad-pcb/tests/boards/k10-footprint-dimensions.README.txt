@@ -1,0 +1,38 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-footprint-dimensions: the same four dimensions in three footprints: one as made, one moved and turned, and one moved, turned, and put on the bottom. fixtures/kicad/build_k10_footprint_dimensions.py writes the board as text, then KiCad 10.0.9's Python (file version 20260206) moves, turns, and flips U2 and U3 and saves the board. All lengths are millimeters. Positions are from the board's top left corner, Y down; the corner is at (100, 100) on KiCad's page, so the neutral model has x = 100 + X and y = -(100 + Y).
+
+Board: 90 x 30, two copper layers, 1.6 thick, with KiCad's default stackup.
+
+| Part | At | Turned | Side |
+|---|---|---|---|
+| U1 | (15, 12) | 0 | top |
+| U2 | (45, 15) | 30 | top |
+| U3 | (75, 15) | 30, then flipped (the file says 150) | bottom |
+
+The dimensions as made, from the part's own point: on F.SilkS (B.SilkS in U3), line 0.2, arrows 1, extension lines 0.5 off the points and 0.6 past the dimension line, millimeters with 3 decimals.
+  aligned          (-4, 0) to (4, 0), height -3
+  horizontal       (-4, 2) to (4, 5), height 5
+  vertical         (4, 2) to (2, 5), height 4
+  center mark      (0, 0) to (1, 0.5)
+
+What KiCad saved (the points on the board):
+
+| Part | Kind | From | To | Height | Text |
+|---|---|---|---|---|---|
+| U1 | aligned | (11, 12) | (19, 12) | -3 | 8.000 |
+| U1 | horizontal | (11, 14) | (19, 17) | 5 | 8.000 |
+| U1 | vertical | (19, 14) | (17, 17) | 4 | 3.000 |
+| U1 | center | (15, 12) | (16, 12.5) | | |
+| U2 | aligned | (41.535898, 17) | (48.464102, 13) | -3 | 8.000 |
+| U2 | horizontal | (42.535898, 18.732051) | (50.964102, 17.330127) | 5 | 8.428 |
+| U2 | vertical | (49.464102, 14.732051) | (49.232051, 18.330127) | 4 | 3.598 |
+| U2 | center | (45, 15) | (46.116025, 14.933013) | | |
+| U3 | aligned | (78.464102, 17) | (71.535898, 13) | 3 | 8.000 |
+| U3 | horizontal | (77.464102, 18.732051) | (69.035898, 17.330127) | 5 | 8.428 |
+| U3 | vertical | (70.535898, 14.732051) | (70.767949, 18.330127) | -4 | 3.598 |
+| U3 | center | (75, 15) | (73.883975, 14.933013) | | |
+
+So a dimension in a footprint has board coordinates. Turning it turns the points only: a horizontal or vertical dimension stays along the page and measures anew. Flipping changes the sign of the height of an aligned and of a vertical one, and not of a horizontal one.
+
+KiCad's Gerber plot of the two silkscreens has 46 straight strokes on F.SilkS and 23 on B.SilkS besides the letters; the test lists them.
