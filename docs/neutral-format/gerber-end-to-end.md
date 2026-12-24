@@ -41,6 +41,10 @@ so much of what a design file holds is not there to be kept.
 | Silkscreen | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 
+`convert` also keeps the solder paste (on the pads whose own shape an opening is, else as filled
+shapes), the assembly and fabrication drawings, and the part data fields of the component layers
+(`crates/dutchman-electronics/tests/gerber_design_convert.rs`).
+
 ## The plated holes
 
 A drill file gives a hole and its plating, not the pad around it. That pad is a shape on a

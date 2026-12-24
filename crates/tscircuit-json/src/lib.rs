@@ -44,6 +44,19 @@ const MAX_LAYERS: u64 = 64;
 const MAX_LISTED_ERRORS: usize = 20;
 /// The longest value text of a part that we keep.
 const MAX_VALUE_BYTES: usize = 256;
+/// The fields of a `cad_component` that link a model file, best first.
+const MODEL_LINKS: [&str; 6] = [
+    "model_obj_url",
+    "model_step_url",
+    "model_glb_url",
+    "model_gltf_url",
+    "model_stl_url",
+    "model_wrl_url",
+];
+/// The most 3D models of one part.
+const MAX_PART_MODELS: usize = 64;
+/// The field of a `source_component`, and of a part, that holds its manufacturer part number.
+const PART_NUMBER: &str = "manufacturer_part_number";
 /// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
 const MAX_TEXT_STROKES: usize = 2_000_000;
 /// The most bytes of names that a read copies onto the items that carry them. A file states a
@@ -358,6 +371,13 @@ fn board_elements<'a>(
 // ---------------------------------------------------------------------------------------------
 // Small readers for JSON values
 // ---------------------------------------------------------------------------------------------
+
+/// The model file that a `cad_component` links, if any.
+fn model_link(cad: &Value) -> Option<&str> {
+    MODEL_LINKS
+        .iter()
+        .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()))
+}
 
 fn text<'a>(e: &'a Value, key: &str) -> Option<&'a str> {
     e.get(key).and_then(Value::as_str)
@@ -751,6 +771,8 @@ impl Reader {
         let mut text_strokes = 0usize;
         let mut graphics = Vec::new();
         let mut components = Vec::new();
+        // The source component and `pcb_component` of each of those, for their CAD components.
+        let mut cad_owners = Vec::new();
 
         // Names of components, by source id.
         let names: BTreeMap<&str, &str> = of("source_component")
@@ -775,6 +797,14 @@ impl Reader {
                 };
                 let value = text(e, "display_value").or(typed)?;
                 Some((text(e, "source_component_id")?, value))
+            })
+            .collect();
+        // The manufacturer part number of each source component.
+        let part_numbers: BTreeMap<&str, &str> = of("source_component")
+            .iter()
+            .filter_map(|e| {
+                let number = text(e, "manufacturer_part_number").filter(|n| !n.is_empty())?;
+                Some((text(e, "source_component_id")?, number))
             })
             .collect();
         let footprints: BTreeMap<&str, &str> = of("cad_component")
@@ -1129,7 +1159,25 @@ impl Reader {
                     for name in [designator, footprint, source_kind] {
                         self.copied.add(name, 1)?;
                     }
-                    match point(e, "center") {
+                    let mut properties = BTreeMap::new();
+                    if let Some(number) = text(e, "source_component_id")
+                        .and_then(|s| part_numbers.get(s).copied())
+                    {
+                        if number.len() > MAX_VALUE_BYTES {
+                            self.skip("part number texts longer than 256 bytes omitted");
+                        } else {
+                            self.copied.add(number, 1)?;
+                            properties.insert(PART_NUMBER.to_string(), number.to_string());
+                        }
+                    }
+                    let at = point(e, "center");
+                    if at.is_some() {
+                        cad_owners.push((
+                            text(e, "source_component_id").unwrap_or_default(),
+                            text(e, "pcb_component_id"),
+                        ));
+                    }
+                    match at {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
                             footprint: footprint.to_string(),
@@ -1142,11 +1190,13 @@ impl Reader {
                             },
                             models: Vec::new(),
                             models_hidden: false,
+                            hidden_models: Vec::new(),
                             source_kind: source_kind.to_string(),
                             // Named by `pcb_component.ts` of the definitions; absent is placed.
                             fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
                             comment: value.to_string(),
+                            properties,
                         }),
                         None => self.bad(kind),
                     }
@@ -1261,43 +1311,41 @@ impl Reader {
             )?;
         }
 
-        let cad_by_name: BTreeMap<_, _> = of("cad_component")
-            .into_iter()
-            .filter_map(|e| {
-                Some((
-                    text(e, "source_component_id").and_then(|id| names.get(id).copied())?,
-                    e,
-                ))
-            })
-            .collect();
-        for part in &mut components {
-            if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
+        // A part may have several CAD components, one for each of its models. Each goes to one
+        // part only: the one it names, or else the first of its source component. A CAD
+        // component without a model link has no model to give away.
+        let placed: std::collections::BTreeSet<&str> =
+            cad_owners.iter().filter_map(|(_, pcb)| *pcb).collect();
+        let mut by_part: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        let mut by_source: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        for cad in of("cad_component") {
+            if model_link(cad).is_none() {
+                continue;
+            }
+            let source = text(cad, "source_component_id").unwrap_or_default();
+            match text(cad, "pcb_component_id").filter(|id| placed.contains(id)) {
+                Some(pcb) => by_part.entry(pcb).or_default().push(cad),
+                None if !source.is_empty() => by_source.entry(source).or_default().push(cad),
+                None => self.skip("3D models that belong to no placed part omitted"),
+            }
+        }
+        for (part, (source, pcb)) in components.iter_mut().zip(cad_owners) {
+            let mut own = pcb.and_then(|id| by_part.remove(id)).unwrap_or_default();
+            // Only parts and CAD components that name a source component meet by it.
+            own.extend(by_source.remove(source).unwrap_or_default());
+            for _ in MAX_PART_MODELS..own.len() {
+                self.skip("3D models past the first 64 of a part omitted");
+            }
+            own.truncate(MAX_PART_MODELS);
+            for cad in own {
                 // Preserve OBJ then STEP preference; new mesh formats follow.
                 // Empty optional fields must not hide a later usable mesh URL.
-                let file = [
-                    "model_obj_url",
-                    "model_step_url",
-                    "model_glb_url",
-                    "model_gltf_url",
-                    "model_stl_url",
-                    "model_wrl_url",
-                ]
-                .into_iter()
-                .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()));
-                if let Some(file) = file {
+                if let Some(file) = model_link(cad) {
                     self.copied.add(file, 2)?;
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
                     let rotation = cad.get("rotation");
-                    let obj_frame = [
-                        "model_obj_url",
-                        "model_glb_url",
-                        "model_gltf_url",
-                        "model_stl_url",
-                    ]
-                    .into_iter()
-                    .any(|k| text(cad, k) == Some(file));
                     let gltf_frame = ["model_glb_url", "model_gltf_url"]
                         .into_iter()
                         .any(|k| text(cad, k) == Some(file));
@@ -1317,34 +1365,20 @@ impl Reader {
                             1.0
                         };
                     let oz = origin.and_then(|p| length(p, "z")).unwrap_or(0.0);
-                    let rx = rotation.and_then(|r| angle(r, "x")).unwrap_or(
-                        if obj_frame
-                            && !gltf_frame
-                            && rotation.is_none()
-                            && part.side == Side::Bottom
-                        {
-                            180.0
-                        } else {
-                            0.0
-                        },
-                    );
-                    let ry = rotation.and_then(|r| angle(r, "y")).unwrap_or(
-                        if part.side == Side::Bottom && (!obj_frame || gltf_frame) {
-                            180.0
-                        } else {
-                            0.0
-                        },
-                    );
-                    // The viewer rotates in its Y-up scene after swapping circuit Y/Z.
-                    // In board coordinates that is Ry(-ry) Rz(-rz) Rx(-rx).
+                    // Without angles, the converter turns a glTF model on the bottom half
+                    // round about Y, and any other about X.
+                    let flip = rotation.is_none() && part.side == Side::Bottom;
+                    let half_turn = |yes: bool| if yes { 180.0 } else { 0.0 };
+                    let rx = rotation
+                        .and_then(|r| angle(r, "x"))
+                        .unwrap_or_else(|| half_turn(flip && !gltf_frame));
+                    let ry = rotation
+                        .and_then(|r| angle(r, "y"))
+                        .unwrap_or_else(|| half_turn(flip && gltf_frame));
+                    // circuit-json-to-gltf 0.0.169 and tscircuit's 3D viewer turn a model
+                    // about Z first, then Y, then X: Rx Ry Rz in board coordinates.
                     let mut columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-                    // OBJ uses transformMesh: scene -Y, -Z, -X, which becomes
-                    // board +Z, +Y, +X. Generated bodies follow another viewer path.
-                    let turns = if obj_frame {
-                        [(2, rz), (1, ry), (0, rx), (2, -part.rotation_deg)]
-                    } else {
-                        [(0, -rx), (2, -rz), (1, -ry), (2, -part.rotation_deg)]
-                    };
+                    let turns = [(2, rz), (1, ry), (0, rx), (2, -part.rotation_deg)];
                     for column in &mut columns {
                         for (axis, degrees) in turns {
                             let (s, c) = degrees.to_radians().sin_cos();
@@ -1408,6 +1442,13 @@ impl Reader {
                     });
                 }
             }
+        }
+        for _ in by_part
+            .into_values()
+            .chain(by_source.into_values())
+            .flatten()
+        {
+            self.skip("3D models that belong to no placed part omitted");
         }
         if reused_vias > 0 {
             self.notes.push(Note {
@@ -1500,11 +1541,13 @@ impl Reader {
                         thickness: None,
                     };
                     Appearance {
-                        color_words: Default::default(),
+                        // Only what the board names is its own; the rest is the view's.
+                        color_words: color_words(board),
                         top_solder_mask: Some(mask),
                         bottom_solder_mask: Some(mask),
                         top_silkscreen: Some(silk),
                         bottom_silkscreen: Some(silk),
+                        finish_names: Default::default(),
                         top_finish: Some(finish.clone()),
                         bottom_finish: Some(finish),
                         top_mask_over_copper: Some(over_copper),
@@ -1512,6 +1555,9 @@ impl Reader {
                         top_mask_over_pour: Some(over_pour),
                         bottom_mask_over_pour: Some(over_pour),
                         board_edge: look.edge,
+                        line_styles: Default::default(),
+                        default_colors: true,
+                        view_colors: false,
                     }
                 },
                 // tscircuit's view opens the mask exactly over an uncovered pad or via.
@@ -1626,6 +1672,74 @@ fn glyph(c: char) -> Option<Vec<Vec<Point>>> {
             })
             .collect(),
     )
+}
+
+/// Where the letters of the one-line text `line` lie when its `anchor_alignment` is
+/// `bottom_left`, as [`silk_text`] draws them, both as shares of the font size: how far right of
+/// the anchor the pen line of the first letter's left end is, and how far above the anchor the
+/// pen line is that the letters stand on ([`alphabet::BASELINE`]). A letter that reaches below
+/// that line lifts it.
+///
+/// `None` for a text that starts with a space, has a line break, has a character without a
+/// glyph, or draws nothing.
+pub fn bottom_left_letters(line: &str) -> Option<(f64, f64)> {
+    if line.starts_with(char::is_whitespace)
+        || line.contains(['\n', '\r'])
+        || line.contains("\\n")
+        || line.chars().count() > MAX_TEXT_CHARS
+    {
+        return None;
+    }
+    let mut lowest: Option<f64> = None;
+    for c in line.chars() {
+        match glyph(c) {
+            Some(runs) => {
+                for p in runs.iter().flatten() {
+                    lowest = Some(lowest.map_or(p.y, |low| low.max(p.y)));
+                }
+            }
+            None if c.is_whitespace() => {}
+            None => return None,
+        }
+    }
+    let half_pen = alphabet::STROKE_WIDTH_RATIO / 2.0;
+    Some((half_pen, lowest? - alphabet::BASELINE + half_pen))
+}
+
+/// The height of the capitals that [`silk_text`] draws, pen line to pen line, as a share of the
+/// font size.
+pub const SILK_CAPITAL: f64 = alphabet::BASELINE - alphabet::CAP_TOP;
+/// Its pen width, as a share of the font size.
+pub const SILK_PEN: f64 = alphabet::STROKE_WIDTH_RATIO;
+/// Its distance between lines, as a share of the font size.
+pub const SILK_LINE: f64 = alphabet::LINE_HEIGHT_RATIO;
+
+/// The length of the pen lines of the longest line of `content` as [`silk_text`] draws it, as a
+/// share of the font size. `None` for a text with a character without a glyph, one that draws
+/// nothing along its lines, and one that is too long.
+pub fn silk_length(content: &str) -> Option<f64> {
+    if content.chars().count() > MAX_TEXT_CHARS {
+        return None;
+    }
+    let mut longest = 0.0f64;
+    for line in content.split('\n') {
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (i, c) in line.chars().filter(|&c| c != '\r').enumerate() {
+            match glyph(c) {
+                Some(runs) => {
+                    for p in runs.iter().flatten() {
+                        let x = i as f64 * alphabet::ADVANCE_RATIO + p.x;
+                        left = left.min(x);
+                        right = right.max(x);
+                    }
+                }
+                None if c.is_whitespace() => {}
+                None => return None,
+            }
+        }
+        longest = longest.max(right - left);
+    }
+    (longest > 0.0).then_some(longest)
 }
 
 /// Gives every drawing of one silkscreen element its part.
@@ -2680,6 +2794,36 @@ struct ViewLook {
     silkscreen: board_model::Color,
     /// The board's edge; `None` for the view's default green edge.
     edge: Option<board_model::Color>,
+}
+
+/// The words the board itself gives its solder mask and silkscreen, one for both sides. A hex or
+/// `rgb(...)` word states its color; a name is colored by the view.
+fn color_words(board: &Value) -> board_model::ColorWords {
+    let given = |key: &str| {
+        text(board, key)
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("not_specified"))
+    };
+    let mask = given("solder_mask_color").or_else(|| given("soldermask_color"));
+    let silk = given("silkscreen_color");
+    let name_only = |word: Option<&str>| {
+        word.is_some_and(|w| {
+            let w = w.to_ascii_lowercase();
+            !((w.starts_with('#') || w.starts_with("rgb")) && view_color(&w).is_some())
+        })
+    };
+    board_model::ColorWords {
+        top_solder_mask: mask.map(str::to_string),
+        bottom_solder_mask: mask.map(str::to_string),
+        top_silkscreen: silk.map(str::to_string),
+        bottom_silkscreen: silk.map(str::to_string),
+        names_only: [
+            name_only(mask),
+            name_only(mask),
+            name_only(silk),
+            name_only(silk),
+        ],
+    }
 }
 
 /// The view's colors for the board's `solder_mask_color` (or `soldermask_color`),

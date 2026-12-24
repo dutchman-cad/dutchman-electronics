@@ -744,6 +744,20 @@
       "additionalProperties": false,
       "description": "A component occurrence.",
       "properties": {
+        "allow_missing_courtyard": {
+          "description": "Whether a design check accepts that the part has no courtyard. Absent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "allow_solder_mask_bridges": {
+          "description": "Whether a design check accepts mask openings of this part that bridge two nets.\nAbsent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "attributes": {
           "additionalProperties": {
             "type": "string"
@@ -752,12 +766,33 @@
           "description": "Free-form string attributes, ordered by key.",
           "type": "object"
         },
+        "board_only": {
+          "description": "Whether the part is on the board only, with no schematic symbol. Absent means\nunknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "body_mode": {
           "$ref": "#/$defs/BodyMode"
         },
         "designator": {
           "description": "The reference designator: a human label, never identity.",
           "type": "string"
+        },
+        "exclude_from_bom": {
+          "description": "Whether the part is left out of the bill of materials. Absent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "exclude_from_position_files": {
+          "description": "Whether the part is left out of the position (pick-and-place) files. Absent means\nunknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "fitted": {
           "description": "Whether the part is fitted. Absent means unknown.",
@@ -1096,6 +1131,17 @@
           "default": {
             "state": "unknown"
           }
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The component whose footprint the shape is part of, when it is one."
         },
         "regions": {
           "items": {
@@ -2089,6 +2135,16 @@
             "string",
             "null"
           ]
+        },
+        "net_tie_pad_groups": {
+          "description": "Net ties: each entry is the numbers of pads that the footprint joins on purpose,\nalthough their nets differ.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
         },
         "pads": {
           "additionalProperties": {
@@ -3720,6 +3776,17 @@
             "state": "unknown"
           }
         },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The component whose footprint the line or arc is part of, when it is one. It is then\na drawn copper shape of that footprint."
+        },
         "path": {
           "items": {
             "$ref": "#/$defs/CurveUse"
@@ -4274,6 +4341,41 @@
       "additionalProperties": false,
       "description": "The physical stack, top to bottom.",
       "properties": {
+        "bevelled_edge_connector": {
+          "description": "Whether that edge connector is beveled.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "castellated_pads": {
+          "description": "Whether the board edge has castellated pads.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "edge_connector": {
+          "description": "Whether the board has a connector made of its edge.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "edge_plating": {
+          "description": "Whether the board edge is plated.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "impedance_controlled": {
+          "description": "Whether the board maker must hold the dielectrics to the stated values. Absent means the\nsource does not ask.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "nominal_thickness": {
           "description": "The nominal board thickness the source declares, millimeters. Kept apart from the sum of\nthe strata; disagreement is a finding.",
           "format": "double",
@@ -4448,7 +4550,9 @@
       "enum": [
         "solid",
         "dashed",
-        "dotted"
+        "dotted",
+        "dash_dot",
+        "dash_dot_dot"
       ],
       "type": "string"
     },

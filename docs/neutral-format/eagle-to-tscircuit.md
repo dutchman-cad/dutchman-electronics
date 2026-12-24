@@ -11,6 +11,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | C | `crates/eagle-brd/src/copper.rs` |
 | P | `crates/eagle-brd/src/pour.rs` |
 | R | `crates/eagle-brd/src/rules.rs` |
+| D | `crates/eagle-brd/src/dimensions.rs` |
 | M | `crates/eagle-brd/src/mask.rs` |
 | S | `crates/eagle-brd/src/silk.rs` |
 | LA | `crates/eagle-brd/src/layers.rs` |
@@ -28,7 +29,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `signal` `name` | C | Net | `source_net`, `source_trace`, W | A signal with no copper and no connected pad gets no net. No note |
 | `signal` `class` | L, R | Net class, NC | - | Class note of the writer |
 | `signal` `airwireshidden` | - | - | - | Editor setting. No note |
-| `wire` `x1`, `y1`, `x2`, `y2`, `width`, `layer` | C | Route | `pcb_trace` wire points, W | Unstacked layer: reader note. Zero length: "A track that ends where it starts is left out" |
+| `wire` `x1`, `y1`, `x2`, `y2`, `width`, `layer` | C | Route | `pcb_trace` wire points, W | Unstacked layer: reader note. Zero length: written as a filled circle of the width, with a note |
 | `wire` `curve` | C | Route arc | Chords within 0.0001 mm, W | `geometry.approximated` |
 | `wire` `cap` | - | - | - | Ends are round; Circuit JSON has no field. No note |
 | `contactref` `element`, `pad` | C | Pad net | `source_port`, `pcb_port`, W | A pad in two signals has no net: reader warning |
@@ -69,7 +70,7 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | `element` `library`, `library_urn`; `library` `name` | C | - | - | Used to find the package. No note |
 | Other `element` fields | C | - | - | "attributes not interpreted" |
 | `attribute` `NAME`, `VALUE` of a part | C, S | Text | `pcb_silkscreen_text`, W | - |
-| Other `attribute` `value` of a part | C, S | Text where shown | The text where shown | "part attribute values omitted as part data" |
+| Other `attribute` `name` and `value` of a part | C, S | A data field of the part (`properties`), and text where shown | `manufacturer_part_number` from `MANUFACTURER_PART_NUMBER` or `MPN`; the text where shown | Writer note for every other field |
 | `description` | - | - | - | Counted as omitted |
 | `package3d`, `packageinstance`, `package3d_urn` | C | - | - | Cloud or missing 3D package notes |
 | `variantdefs` | L | - | - | The empty container has no design data |
@@ -85,8 +86,10 @@ The reader's limits are in [Eagle support](../support/eagle.md), and the writer'
 | Drawings and texts on 51, 52 | S, LA | Assembly drawing | `pcb_fabrication_note_*`, WD | What no element holds: counted writer notes |
 | Shapes on 29, 30 | S | Mask opening | Only a pour's `covered_with_solder_mask` | Other openings: writer note |
 | Shapes on 31, 32 | S | Paste drawing | - | Writer note |
-| Keepout and restrict layers (39 to 43), and other layers | S | - | - | Reader notes |
-| `dimension` | L | - | - | Reader note with the reference points; no line, arrow, or label is kept |
+| Drawings and texts on 47 to 49 and above 52 | S, LA | Mechanical layer of the same name | `pcb_note_*` with the layer's name, top or bottom | A layer without a side: writer note |
+| Keepout and restrict layers (39 to 43), Milling, and other layers | S | - | - | Reader notes |
+| `dimension` without `dtype` on level or upright ends | D | Lines and text on its layer, and the record that KiCad's writer reads | `pcb_note_*` or `pcb_silkscreen_*`, as other drawings of the layer | Reader notes: no longer follows the board; arrows and decimals are ours |
+| Other `dimension` | D | - | - | Reader note with the reference points and the reason; no line, arrow, or label is kept |
 
 ## Layers, stack, and rules
 

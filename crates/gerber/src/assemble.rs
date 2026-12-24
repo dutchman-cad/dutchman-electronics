@@ -10,6 +10,7 @@ use board_model::{
 };
 
 use crate::component;
+use crate::design;
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
 use crate::lands;
@@ -324,10 +325,12 @@ fn names(list: &[String]) -> String {
 
 /// Reads one board's fab files. `entry` is the file the user gave (a job file or an X2
 /// Gerber), one of `files`.
+/// `design` adds what only a design file keeps (see [`crate::read_set_for_design`]).
 /// `drills_given` names the drill files that the user says are this board's.
 pub(crate) fn read_set(
     entry: &str,
     files: &[SetFile],
+    design: bool,
     drills_given: &BTreeSet<&str>,
 ) -> Result<ReadOutcome, ReadError> {
     let mut notes = Notes(Vec::new());
@@ -391,33 +394,57 @@ pub(crate) fn read_set(
 
     // Read every layer and drill file, by its content. A layer file's attributes come first: one
     // the board does not use is not drawn, so it costs neither time nor memory.
-    let mut read: Vec<Read> = Vec::new();
     let mut set_budget = layer::SetBudget::default();
-    for f in files {
+    // Each file with its place among `files`. A design read's paste and drawing files are read
+    // after all others, so that they never use up the set's limits before a copper file.
+    let mut kinds: Vec<(usize, &str, Result<Kind, String>)> = Vec::new();
+    let mut later: Vec<(usize, &SetFile)> = Vec::new();
+    for (at, f) in files.iter().enumerate() {
         let kind = match looks(f.bytes.get(..65536).unwrap_or(&f.bytes)) {
             Looks::Layer => layer::attributes(&f.bytes)
                 .and_then(|own| {
-                    let unused = function_of(&own, &f.name, job_function(&f.name))
-                        .is_none_or(|(f, _)| matches!(role(&f), Some(Role::Unused(_))));
-                    if unused || another_board(entry_project.as_ref(), own.project.as_ref()) {
-                        Ok(own)
-                    } else {
-                        layer::read_in_set(&f.bytes, &mut set_budget)
+                    if another_board(entry_project.as_ref(), own.project.as_ref()) {
+                        return Ok(Some(own));
                     }
+                    let function =
+                        function_of(&own, &f.name, job_function(&f.name)).map(|(f, _)| f);
+                    // A design file keeps some layers that the solid of a board does not use.
+                    if design && function.as_deref().and_then(design::meaning).is_some() {
+                        return Ok(None);
+                    }
+                    if function
+                        .as_deref()
+                        .is_none_or(|f| matches!(role(f), Some(Role::Unused(_))))
+                    {
+                        return Ok(Some(own));
+                    }
+                    layer::read_in_set(&f.bytes, &mut set_budget).map(Some)
                 })
-                .map(|l| Kind::Layer(Box::new(l))),
-            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
+                .map(|l| l.map(|l| Kind::Layer(Box::new(l)))),
+            Looks::Drill => drill::read(&f.bytes).map(|d| Some(Kind::Drill(d))),
             Looks::Job | Looks::Other => continue,
         };
+        match kind.transpose() {
+            Some(kind) => kinds.push((at, f.name.as_str(), kind)),
+            None => later.push((at, f)),
+        }
+    }
+    for (at, f) in later {
+        let kind = layer::read_in_set(&f.bytes, &mut set_budget).map(|l| Kind::Layer(Box::new(l)));
+        kinds.push((at, f.name.as_str(), kind));
+    }
+    kinds.sort_by_key(|(at, _, _)| *at);
+    let mut read: Vec<Read> = Vec::new();
+    for (_, name, kind) in kinds {
         match kind {
             Ok(kind) => read.push(Read {
-                name: f.name.clone(),
+                name: name.to_string(),
                 kind,
             }),
-            Err(e) if f.name == entry => {
-                return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
+            Err(e) if name == entry => {
+                return Err(ReadError::Invalid(format!("{name}: {e}")));
             }
-            Err(e) => notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name)),
+            Err(e) => notes.add(Severity::Warning, format!("{name} was omitted: {e}")),
         }
     }
 
@@ -443,6 +470,7 @@ pub(crate) fn read_set(
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
+    let mut extras: Vec<design::Extra<'_>> = Vec::new();
     for r in &read {
         match &r.kind {
             Kind::Layer(l) => {
@@ -473,6 +501,21 @@ pub(crate) fn read_set(
                 };
                 if let Role::Drill { plated } = role {
                     x2_drills.push((r.name.as_str(), plated, l.as_ref()));
+                    continue;
+                }
+                let kept = function.as_deref().filter(|_| design);
+                if let Some(meaning) = kept.and_then(design::meaning) {
+                    let negative = l
+                        .polarity
+                        .clone()
+                        .or_else(|| job_function(&r.name).and_then(|f| f.polarity.clone()))
+                        .is_some_and(|p| p.eq_ignore_ascii_case("negative"));
+                    extras.push(design::Extra {
+                        meaning,
+                        name: r.name.as_str(),
+                        file: l.as_ref(),
+                        negative,
+                    });
                     continue;
                 }
                 let Some(key) = role.key() else {
@@ -855,7 +898,7 @@ pub(crate) fn read_set(
             );
             continue;
         }
-        let parts = component::read(name, *side, file, &mut tally);
+        let parts = component::read(name, *side, file, &mut tally, design);
         owners
             .entry(*layer)
             .or_default()
@@ -1314,7 +1357,9 @@ pub(crate) fn read_set(
         .values()
         .map(|(_, n, _)| n.to_string())
         .chain(drills.iter().map(|(n, _)| n.to_string()))
+        .chain(extras.iter().map(|e| e.name.to_string()))
         .collect();
+    design::add(&mut board, &extras, board_area.as_ref(), &mut notes);
     notes.add(
         Severity::Info,
         format!("read the Gerber set: {}", names(&read_names)),
@@ -1386,7 +1431,7 @@ fn stem(name: &str) -> String {
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
 /// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
 /// area and there is none.
-fn areas_of(
+pub(crate) fn areas_of(
     objects: &[Object],
     want_image: bool,
     board_area: Option<&Area>,
@@ -1826,6 +1871,7 @@ fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
             copper: [top, bottom],
             mask,
             part_plane: [body + top, -bottom],
+            assumed: false,
         });
         return;
     }
@@ -1892,12 +1938,28 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
             b,
             opacity: None,
         });
-        match (m.kind.to_ascii_lowercase().as_str(), top) {
-            ("soldermask", true) => a.top_solder_mask = c,
-            ("soldermask", false) => a.bottom_solder_mask = c,
-            ("legend", true) => a.top_silkscreen = c,
-            ("legend", false) => a.bottom_silkscreen = c,
-            _ => {}
+        let text = m.color.as_deref().unwrap_or("");
+        if text.contains(',') {
+            notes.add(
+                Severity::Info,
+                format!("the words after the comma in the job file's color {text} are omitted"),
+            );
+        }
+        // A name is what the file states; the Job Format gives it no value.
+        let name = job::color_name(text).map(str::to_string);
+        let only = name.is_some();
+        let words = &mut a.color_words;
+        let (slot, word, color) = match (m.kind.to_ascii_lowercase().as_str(), top) {
+            ("soldermask", true) => (0, &mut words.top_solder_mask, &mut a.top_solder_mask),
+            ("soldermask", false) => (1, &mut words.bottom_solder_mask, &mut a.bottom_solder_mask),
+            ("legend", true) => (2, &mut words.top_silkscreen, &mut a.top_silkscreen),
+            ("legend", false) => (3, &mut words.bottom_silkscreen, &mut a.bottom_silkscreen),
+            _ => continue,
+        };
+        *word = name;
+        *color = c;
+        if let Some(flag) = words.names_only.get_mut(slot) {
+            *flag = only;
         }
     }
     if let Some(f) = &job.finish {
@@ -1913,6 +1975,7 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
             color: None,
             thickness: None,
         });
+        a.finish_names = [Some(f.clone()), Some(f.clone())];
         a.top_finish = finish.clone();
         a.bottom_finish = finish;
     }
@@ -2390,5 +2453,29 @@ mod crosscheck_tests {
         let after: usize = united.iter().map(|a| shape::flatten(&a.outer).len()).sum();
         assert_eq!(united.len(), 1);
         assert!(after < before / 2, "{before} -> {after}");
+    }
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_color_is_a_word_and_a_numbered_color_is_not() {
+        let job = job::read(
+            br#"{"Header":{},"GeneralSpecs":{"Finish":"ENIG"},
+                "MaterialStackup":[{"Type":"SolderMask","Color":"Green"},{"Type":"Copper"},
+                    {"Type":"SolderMask","Color":"R10G20B30"}]}"#,
+        );
+        let mut notes = Notes::default();
+        let look = appearance(job.as_ref().ok(), &mut notes);
+        let words = &look.color_words;
+        assert_eq!(words.top_solder_mask.as_deref(), Some("Green"));
+        assert_eq!(words.bottom_solder_mask, None);
+        assert_eq!(words.names_only, [true, false, false, false]);
+        let bottom = look.bottom_solder_mask.map(|c| (c.r, c.g, c.b));
+        assert_eq!(bottom, Some((10, 20, 30)));
+        assert!(!look.default_colors);
+        assert_eq!(look.finish_names[0].as_deref(), Some("ENIG"));
     }
 }

@@ -8,6 +8,10 @@
 //! and after the first letter's side bearing (`docs/kicad-text-metrics.md`). Altium starts the
 //! pen at the position itself, or one pen width inside a frame's edge
 //! (`docs/altium-text-frames.md`).
+//!
+//! For Circuit JSON we move an Altium text that is placed by the line its letters stand on, so
+//! that the letters of Circuit JSON's font stand there (`docs/neutral-format/adapters.md`,
+//! "Where a text stands in Circuit JSON").
 
 use board_model::{
     EmbeddedFont, HorizontalAnchor, Point, StrokeFont, Text, TextFont, VerticalAnchor,
@@ -15,7 +19,7 @@ use board_model::{
 };
 use board_text::FrameLine;
 use dutchman_board_core::{Note, Stage};
-use dutchman_board_model::{Document, KICAD_EM_PER_SIZE};
+use dutchman_board_model::{Document, LayerKind, KICAD_EM_PER_SIZE};
 use std::collections::BTreeSet;
 
 use super::system_fonts::{LocalFace, SystemFonts};
@@ -52,6 +56,268 @@ const UNEVEN: &str = "KiCad lines up the lines of this text by their spacing and
 
 const SPACED: &str = "KiCad spaces the lines of its stroke font by its own rule, so they can lie \
     a little higher or lower than in the source";
+
+/// How much longer than in the source we let a text of Circuit JSON be before we lower its
+/// letters. The lines of our boards in Altium's Default font need up to 9.1 percent to keep the
+/// height of their letters (`docs/neutral-format/adapters.md`, "How large a text is in Circuit JSON").
+#[cfg(feature = "tscircuit")]
+const LENGTH_TOLERANCE: f64 = 0.095;
+
+#[cfg(feature = "tscircuit")]
+const NO_STROKE_WIDTHS: &str = "We do not have the widths of all the letters of this text, so \
+    its letters in Circuit JSON are as high as on the original board and it can be longer than \
+    there";
+#[cfg(feature = "tscircuit")]
+const NO_FONT_WIDTHS: &str = "We do not have the letter shapes of this text's font, so we kept \
+    the size we wrote before. Its letters in Circuit JSON can be lower than on the original board";
+
+/// The note on the texts whose letters are lower than the source's so that they are not longer,
+/// by up to `short` mm.
+#[cfg(feature = "tscircuit")]
+fn lower_note(short: f64) -> String {
+    format!(
+        "The letters of Circuit JSON are wider than the original's. To hold the length of these \
+         texts, we made their letters lower than on the original board, by up to {short:.3} mm."
+    )
+}
+
+/// How large the letters of a source text are, in mm.
+#[derive(Clone, Copy, Debug)]
+pub struct LetterMeasures {
+    /// The height of the capitals: from pen line to pen line for a stroke font, and of the ink
+    /// for a TrueType font.
+    pub capital: f64,
+    /// The length of the longest line, measured the same way. `None` when a stroke font lacks
+    /// one of the letters.
+    pub length: Option<f64>,
+    /// The height of all lines from the top of the first capital to the baseline of the last,
+    /// for a text of several lines.
+    pub block: Option<f64>,
+}
+
+/// The measures of the letters of `text`, in the lines that its frame breaks it into. A stroke
+/// text's height is its capitals' height (Altium's Gerber files, `docs/kicad-text-metrics.md`
+/// for KiCad). `None` for a TrueType text whose font file the board does not hold or whose
+/// letters we cannot measure.
+pub fn letter_measures(text: &Text, fonts: &[EmbeddedFont]) -> Option<LetterMeasures> {
+    let content = frame_layout(text, fonts)
+        .map_or_else(|| text.content.clone(), |(lines, _)| lines.join("\n"));
+    if content.chars().count() > board_text::MAX_CHARS {
+        return None;
+    }
+    let below = content.split('\n').count().saturating_sub(1);
+    match text.font {
+        TextFont::Stroke { .. } => {
+            let mut one = text.clone();
+            one.at = Point { x: 0.0, y: 0.0 };
+            one.rotation_deg = 0.0;
+            one.mirrored = false;
+            one.anchor = board_model::TextAnchor::default();
+            let mut length = Some(0.0f64);
+            let mut row = one.clone();
+            row.wrap_width = None;
+            for line in content.split('\n') {
+                row.content = line.to_string();
+                let extent = draw(&row).filter(|d| d.missing == 0).map(|d| {
+                    let (min, max) = d
+                        .strokes
+                        .iter()
+                        .flatten()
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+                            (a.min(p.x), b.max(p.x))
+                        });
+                    (max - min).max(0.0)
+                });
+                length = length.zip(extent).map(|(a, b)| a.max(b));
+            }
+            let block = (below > 0)
+                .then(|| {
+                    one.content = vec!["H"; below.saturating_add(1)].join("\n");
+                    let drawn = draw(&one)?;
+                    let (min, max) = drawn
+                        .strokes
+                        .iter()
+                        .flatten()
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+                            (a.min(p.y), b.max(p.y))
+                        });
+                    (max > min).then_some(max - min)
+                })
+                .flatten();
+            Some(LetterMeasures {
+                capital: text.height,
+                length: length.filter(|l| *l > 0.0),
+                block,
+            })
+        }
+        TextFont::TrueType { .. } => {
+            let font = board_text::embedded_face(fonts, text)?;
+            let mut lines = text.clone();
+            lines.content = content;
+            let ink = board_text::ink_measures(&lines, &font.data).ok()??;
+            let pitch = match text.line_pitch {
+                Some(spacing) if text.wrap_width.is_none() => {
+                    KICAD_TRUETYPE_PITCH * text.height * spacing / KICAD_LINE_PITCH
+                }
+                Some(spacing) => spacing * text.height,
+                None => ink.pitch,
+            };
+            Some(LetterMeasures {
+                capital: ink.capital,
+                length: Some(ink.length),
+                block: (below > 0).then_some(below as f64 * pitch + ink.capital),
+            })
+        }
+    }
+}
+
+/// The font size of Circuit JSON for a text written as `content`: the smaller of the size that
+/// gives the capitals the source's height and the size that gives the text the source's length
+/// (with [`LENGTH_TOLERANCE`]), and for several lines the block the source's height, but never
+/// smaller than `today`. Also how far the capitals then are under the source's, in mm.
+#[cfg(feature = "tscircuit")]
+fn letter_size(today: f64, truetype: bool, of: &LetterMeasures, content: &str) -> (f64, f64) {
+    // A TrueType text is compared ink to ink, and the pen adds its width to the ink.
+    let pen = if truetype {
+        tscircuit_json::SILK_PEN
+    } else {
+        0.0
+    };
+    let capital = tscircuit_json::SILK_CAPITAL + pen;
+    let below = content.split('\n').count().saturating_sub(1) as f64;
+    let mut size = of.capital / capital;
+    if let Some((length, share)) = of.length.zip(tscircuit_json::silk_length(content)) {
+        size = size.min(length * (1.0 + LENGTH_TOLERANCE) / (share + pen));
+    }
+    if let Some(block) = of.block {
+        size = size.min(block / (capital + below * tscircuit_json::SILK_LINE));
+    }
+    let size = size.max(today);
+    (size, (of.capital - size * capital).max(0.0))
+}
+
+/// What [`resize_for_circuit_json`] has to say of a text.
+#[cfg_attr(not(feature = "tscircuit"), allow(dead_code))]
+enum Resized {
+    AsTheSource,
+    /// Its capitals are lower than the source's by this many mm.
+    Lower(f64),
+    Unknown(&'static str),
+}
+
+/// Gives a text of an Altium or KiCad board the size at which Circuit JSON's letters are as high
+/// as the source's, where that does not make it longer.
+#[cfg(feature = "tscircuit")]
+fn resize_for_circuit_json(
+    text: &Text,
+    fonts: &[EmbeddedFont],
+    out: &mut dutchman_board_model::Text,
+) -> Resized {
+    let truetype = matches!(text.font, TextFont::TrueType { .. });
+    let Some(of) = letter_measures(text, fonts) else {
+        return Resized::Unknown(if truetype {
+            NO_FONT_WIDTHS
+        } else {
+            NO_STROKE_WIDTHS
+        });
+    };
+    let today = out.kicad_size();
+    let (size, short) = letter_size(today, truetype, &of, &out.text);
+    if size > today {
+        let em = matches!(
+            out.font,
+            Some(dutchman_board_model::FontRef::TrueType { .. })
+        );
+        out.size = if em { size * KICAD_EM_PER_SIZE } else { size };
+    }
+    if short > LINE_TOLERANCE {
+        Resized::Lower(short)
+    } else if of.length.is_none() {
+        Resized::Unknown(NO_STROKE_WIDTHS)
+    } else {
+        Resized::AsTheSource
+    }
+}
+
+#[cfg(not(feature = "tscircuit"))]
+fn resize_for_circuit_json(
+    _: &Text,
+    _: &[EmbeddedFont],
+    _: &mut dutchman_board_model::Text,
+) -> Resized {
+    Resized::AsTheSource
+}
+
+/// The note on the texts that we moved for Circuit JSON, with the farthest that one of them
+/// moved from the original's point, in mm.
+fn anchor_note(far: f64) -> String {
+    format!(
+        "Circuit JSON does not say which point of a text its anchor is. We place these texts so \
+         that their letters stand where the original has them when a program puts the outer \
+         edges of the drawn letters on the anchor. A program that reads the anchor in another \
+         way can draw them up to {far:.3} mm from there."
+    )
+}
+
+/// Where the anchor of a `bottom_left` text of Circuit JSON lies from the position of `text`, in
+/// the text's own frame before it is mirrored and turned (x toward its end, y up), so that the
+/// letters stand on the line and start at the point where the source has them. `text` is placed
+/// by the left end of that line, which for a stroke font is a pen line and for a TrueType font
+/// the lower and left edge of the ink. `written` is what the file says, on a layer of this kind.
+///
+/// `None` for a text placed another way, and for one that Circuit JSON does not turn or mirror
+/// as the source does.
+#[cfg(feature = "tscircuit")]
+fn circuit_json_anchor(
+    text: &Text,
+    written: &dutchman_board_model::Text,
+    layer: LayerKind,
+) -> Option<(f64, f64)> {
+    if text.anchor != board_model::TextAnchor::default()
+        || text.wrap_width.is_some()
+        || text.line_pitch.is_some()
+        || text.knockout
+    {
+        return None;
+    }
+    // A note text has no turn, and a fabrication note text no mirroring.
+    let held = match layer {
+        LayerKind::Silkscreen | LayerKind::Copper => true,
+        LayerKind::Fabrication => !text.mirrored,
+        LayerKind::Mechanical => text.rotation_deg == 0.0,
+        _ => false,
+    };
+    if !held {
+        return None;
+    }
+    let size = written.kicad_size();
+    let (left, up) = tscircuit_json::bottom_left_letters(&written.text)?;
+    Some(match text.font {
+        TextFont::Stroke { .. } => (-left * size, -up * size),
+        // The ink starts at the anchor already, and its lower edge is half a pen under the pen
+        // line.
+        TextFont::TrueType { .. } => (0.0, -(up - left) * size),
+    })
+}
+
+#[cfg(not(feature = "tscircuit"))]
+fn circuit_json_anchor(
+    _: &Text,
+    _: &dutchman_board_model::Text,
+    _: LayerKind,
+) -> Option<(f64, f64)> {
+    None
+}
+
+/// Whether the adapter keeps this text's baseline by putting its bottom anchor under it, which
+/// is where KiCad has the baseline: a one-line text of a named TrueType font.
+fn moved_to_the_bottom(text: &Text) -> bool {
+    matches!(&text.font, TextFont::TrueType { name, .. } if !name.trim().is_empty())
+        && text.anchor.vertical == VerticalAnchor::Baseline
+        && text.line_pitch.is_none()
+        && text.wrap_width.is_none()
+        && !text.content.contains('\n')
+}
 
 /// The lines of a framed text, or `None` when we do not have the widths of its letters.
 struct Rows {
@@ -273,8 +539,8 @@ fn trimmed(text: &str) -> Option<String> {
     (!joined.is_empty() && joined != text).then(|| joined.to_string())
 }
 
-/// Writes the lines of each framed text into the document and, for a KiCad board made from an
-/// Altium board, moves each text to where Altium draws it.
+/// Writes the lines of each framed text into the document and, for a file made from an Altium
+/// board, moves each text to where Altium draws it.
 pub(crate) fn fit_texts(
     source: &board_model::ReadOutcome,
     altium: bool,
@@ -285,6 +551,12 @@ pub(crate) fn fit_texts(
     let mut notes = Vec::new();
     // The paths of the adapter's notes that the move makes untrue.
     let mut placed = Vec::new();
+    // The texts we moved for Circuit JSON, and the farthest of those moves.
+    let mut anchored = Vec::new();
+    let mut far = 0.0f64;
+    // The texts whose letters Circuit JSON has lower than the source, and the most by which.
+    let mut lower = Vec::new();
+    let mut short = 0.0f64;
     let mut local = LocalFonts {
         system,
         found: Vec::new(),
@@ -334,6 +606,55 @@ pub(crate) fn fit_texts(
                     Note::new("target.intent_flattened", Stage::Encode, BROKEN)
                         .with_path(format!("{path}/wrap_width")),
                 );
+            }
+            let layer = out_board.layers.get(&out.layer).map(|l| l.kind);
+            let written = matches!(
+                layer,
+                Some(
+                    LayerKind::Silkscreen
+                        | LayerKind::Copper
+                        | LayerKind::Fabrication
+                        | LayerKind::Mechanical
+                )
+            );
+            // We know what a height means for Altium's and KiCad's texts alone; a KiCad text
+            // is the one with a line pitch.
+            if !kicad && written && (altium || text.line_pitch.is_some()) {
+                match resize_for_circuit_json(text, &source.fonts, out) {
+                    Resized::AsTheSource => {}
+                    Resized::Lower(by) => {
+                        short = short.max(by);
+                        lower.push(format!("{path}/size"));
+                    }
+                    Resized::Unknown(why) => notes.push(
+                        Note::new("geometry.approximated", Stage::Encode, why)
+                            .with_path(format!("{path}/size"))
+                            .with_disposition(dutchman_board_core::Disposition::Approximated),
+                    ),
+                }
+            }
+            if altium && !kicad {
+                if let Some((x, y)) = layer.and_then(|kind| circuit_json_anchor(text, out, kind)) {
+                    far = far.max(x.hypot(y));
+                    let x = if text.mirrored { -x } else { x };
+                    let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
+                    // From the source's point: the adapter may have moved the document's.
+                    out.position.x = text.at.x + x * cos - y * sin;
+                    out.position.y = text.at.y + x * sin + y * cos;
+                    placed.push(format!("/texts/{index}"));
+                    anchored.push(format!("{path}/position"));
+                } else if moved_to_the_bottom(text) {
+                    // The adapter moved it to its bottom for KiCad and says nothing.
+                    notes.push(
+                        Note::new(
+                            "geometry.approximated",
+                            Stage::Encode,
+                            board_neutral::PLACED_BY_BASELINE,
+                        )
+                        .with_path(format!("{path}/position"))
+                        .with_disposition(dutchman_board_core::Disposition::Approximated),
+                    );
+                }
             }
             // A frame whose lines we do not know stays where the adapter put it.
             if !(altium && kicad) || framed != rows.is_some() {
@@ -406,6 +727,25 @@ pub(crate) fn fit_texts(
             }
         }
     }
+    for path in anchored {
+        let mut note = Note::new("geometry.approximated", Stage::Encode, anchor_note(far))
+            .with_path(path)
+            .with_disposition(dutchman_board_core::Disposition::Approximated);
+        note.method = Some("letter edges on the anchor".into());
+        note.error_bound = Some(far);
+        notes.push(note);
+    }
+    #[cfg(feature = "tscircuit")]
+    for path in lower {
+        let mut note = Note::new("geometry.approximated", Stage::Encode, lower_note(short))
+            .with_path(path)
+            .with_disposition(dutchman_board_core::Disposition::Approximated);
+        note.method = Some("length held".into());
+        note.error_bound = Some(short);
+        notes.push(note);
+    }
+    #[cfg(not(feature = "tscircuit"))]
+    let _ = (lower, short);
     // A counted note can name texts that moved and texts that did not. Those that did not keep
     // the words as they are.
     let placed: BTreeSet<String> = placed.into_iter().collect();
@@ -612,5 +952,104 @@ mod tests {
             let lines = rows(&text, &[], local.face(&text.font)).map(|r| r.lines);
             assert_eq!(lines, wanted);
         }
+    }
+}
+
+/// The sizes of texts in Circuit JSON, with the numbers of our boards' fonts.
+#[cfg(all(test, feature = "tscircuit"))]
+#[allow(clippy::unwrap_used)]
+mod letter_size_tests {
+    use super::*;
+
+    fn text(content: &str, height: f64, font: TextFont) -> Text {
+        Text {
+            layer: 0,
+            at: Point { x: 10.0, y: 10.0 },
+            content: content.into(),
+            height,
+            width: None,
+            rotation_deg: 0.0,
+            mirrored: false,
+            anchor: board_model::TextAnchor::default(),
+            line_pitch: None,
+            wrap_width: None,
+            font,
+            knockout_shape: None,
+            knockout_frame: None,
+            knockout: false,
+            knockout_margin: None,
+            component: None,
+        }
+    }
+
+    fn stroke(font: StrokeFont, width: f64) -> TextFont {
+        TextFont::Stroke { width, font }
+    }
+
+    fn size(text: &Text, today: f64) -> (f64, f64) {
+        let of = letter_measures(text, &[]).unwrap();
+        letter_size(today, false, &of, &text.content)
+    }
+
+    fn near(found: f64, expected: f64, within: f64) {
+        assert!((found - expected).abs() <= within, "{found} {expected}");
+    }
+
+    #[test]
+    fn a_default_text_is_as_high_as_the_source() {
+        // TEST is 6 percent longer at this size, within the tolerance: 2 / 0.677974.
+        let (found, short) = size(&text("TEST", 2.0, stroke(StrokeFont::Default, 0.2)), 2.0);
+        near(found, 2.949966, 1e-6);
+        near(short, 0.0, 1e-9);
+    }
+
+    #[test]
+    fn a_sans_serif_text_is_no_longer_than_the_source() {
+        // Altium's Gerber of all-features has "Sans", 0.7 mm high, 2.1262 long.
+        let (found, short) = size(&text("Sans", 0.7, stroke(StrokeFont::SansSerif, 0.1)), 0.7);
+        near(found, 2.1262 * 1.095 / 2.509751, 0.01);
+        near(short, 0.7 - found * 0.677974, 1e-6);
+    }
+
+    #[test]
+    fn a_kicad_stroke_text_is_as_long_as_kicads_h() {
+        // docs/kicad-text-metrics.md: an H 1 mm high is 0.5714 wide between its pen lines.
+        let mut h = text("H", 1.0, stroke(StrokeFont::KiCad, 0.15));
+        h.line_pitch = Some(KICAD_LINE_PITCH);
+        let (found, _) = size(&h, 1.0);
+        near(found, 0.5714 * 1.095 / 0.468262, 0.002);
+    }
+
+    #[test]
+    fn a_text_without_widths_is_as_high_as_the_source() {
+        let unknown = text("T\u{3a9}", 2.0, stroke(StrokeFont::Default, 0.2));
+        let of = letter_measures(&unknown, &[]).unwrap();
+        assert_eq!(of.length, None);
+        near(
+            letter_size(2.0, false, &of, &unknown.content).0,
+            2.949966,
+            1e-6,
+        );
+        let font = TextFont::TrueType {
+            name: "Made Up".into(),
+            bold: false,
+            italic: false,
+        };
+        assert!(letter_measures(&text("T", 2.0, font), &[]).is_none());
+    }
+
+    #[test]
+    fn several_lines_are_no_higher_than_the_source_and_never_smaller_than_before() {
+        let of = LetterMeasures {
+            capital: 1.0,
+            length: None,
+            block: Some(2.6),
+        };
+        near(
+            letter_size(1.0, false, &of, "E\nTE").0,
+            2.6 / (0.677974 + 1.152),
+            1e-6,
+        );
+        near(letter_size(2.0, false, &of, "E\nTE").0, 2.0, 1e-9);
     }
 }

@@ -7,14 +7,17 @@ use dutchman_board_model as n;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bodies;
 mod classes;
 mod copper;
+mod dimensions;
 mod drawings;
-pub use drawings::PLACED_BY_BASELINE;
+pub use drawings::{leave_out_kept_purposes, PLACED_BY_BASELINE};
 mod drawn;
 mod fit;
 mod keepouts;
 mod letters;
+mod marks;
 mod mask;
 mod models;
 mod paste;
@@ -23,6 +26,8 @@ mod pour_order;
 mod pours;
 mod repair;
 mod stackup;
+mod targeted;
+mod widths;
 pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
@@ -137,6 +142,18 @@ fn no_length(s: &b::Segment) -> bool {
     match *s {
         b::Segment::Line { from, to } => from == to,
         b::Segment::Arc { radius, .. } => radius == 0.0,
+    }
+}
+/// The circle that a pen of `width` leaves where it does not move.
+fn dot(center: b::Point, width: f64) -> b::Contour {
+    b::Contour {
+        segments: vec![b::Segment::Arc {
+            center,
+            radius: width / 2.0,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
     }
 }
 /// Whether contours draw nothing at all, like the outline of a pad with a size of zero.
@@ -272,6 +289,61 @@ fn goes_through(board: &b::Board) -> bool {
         }
         _ => false,
     })
+}
+
+/// The most bodies of no part on one stand-in: the most models that the KiCad writer puts on
+/// one part.
+const BODIES_PER_STAND_IN: usize = 64;
+
+/// Puts the 3D bodies that belong to no part on stand-in parts at the board's origin, on top,
+/// so that a model's offset is its place on the board. `named` holds the designators of the
+/// board's parts.
+fn free_bodies<'a>(
+    board: &'a b::Board,
+    named: &BTreeSet<&str>,
+    models: &mut models::Models<'a>,
+    out: &mut n::Board,
+    doc: &mut n::Document,
+    limits: &mut Limits<'_>,
+) -> Result<(), Refusal> {
+    let held = models.free(&board.free_models, doc);
+    if held.is_empty() {
+        return Ok(());
+    }
+    let hidden = held.iter().filter(|m| m.visible == Some(false)).count();
+    for (i, some) in held.chunks(BODIES_PER_STAND_IN).enumerate() {
+        let fid = format!("free-footprint-{i}");
+        out.footprints.insert(
+            fid.clone(),
+            serde_json::from_value(json!({"attributes":{},"pads":{}})).map_err(invalid)?,
+        );
+        let holds = json!({(n::HOLDS_ATTRIBUTE): n::BODIES_OF_NO_PART});
+        let name = format!("free-bodies-{i}");
+        let designator = if named.contains(name.as_str()) {
+            ""
+        } else {
+            name.as_str()
+        };
+        let mut part: n::Component = serde_json::from_value(json!({"attributes":holds,"footprint":fid,"designator":designator,"placement":{"position":{"x":0.0,"y":0.0},"side":"top"},"body_mode":"shown"})).map_err(invalid)?;
+        part.models = some.to_vec();
+        out.components.insert(format!("free-component-{i}"), part);
+        limits.check(1, doc)?;
+    }
+    let mut message = format!(
+        "3D shapes that belong to no part, such as a case: {}. They are in the new file, in an \
+         added stand-in part. Do not count that part as a real one.",
+        held.len()
+    );
+    if hidden > 0 {
+        message.push_str(&format!(
+            " Hidden, because the original board shows them fully see-through: {hidden}. You can \
+             show them in the 3D model settings of that part."
+        ));
+    }
+    doc.notes.push(
+        Note::new("target.intent_flattened", Stage::Encode, message).with_path("/free_models"),
+    );
+    Ok(())
 }
 
 /// A drill through the pad's center. Its profile keeps the hole's own turn, in the pad's frame.
@@ -597,7 +669,7 @@ fn pad(
             ),
         );
     }
-    masks.pad(item, flip, &mut ps);
+    masks.pad(item, (flip, board.footprint_mask.contains(&i)), &mut ps);
     pours::pad_zone(board, i, &mut ps);
     let has_copper = |s: &n::LayerShape| matches!(s, n::LayerShape::Shape { .. });
     if ps.layers.values().any(has_copper) {
@@ -652,6 +724,8 @@ fn pad(
     Ok(())
 }
 
+pub use dimensions::DIMENSIONS;
+
 /// The document extension that holds every design rule as its source record.
 pub const SOURCE_RULES: &str = "board_neutral.source_rules";
 
@@ -671,6 +745,49 @@ fn retained(message: &str, names: Vec<String>) -> Option<Note> {
     Some(note)
 }
 
+/// The most kinds of rule that a note names.
+const MAX_NAMED_KINDS: usize = 40;
+
+/// A source's name for a kind of rule in plain words: `HoleToHoleClearance` is
+/// "hole to hole clearance". A name that is not plain ASCII, or is too long, is "another kind".
+fn plain_words(kind: &str) -> String {
+    if kind.is_empty() || kind.len() > 48 || !kind.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return "another kind".into();
+    }
+    let mut out = String::new();
+    let mut before = None;
+    let mut rest = kind.chars().peekable();
+    while let Some(c) = rest.next() {
+        // A new word starts at a capital after a small letter, and at the last of several
+        // capitals when a small letter follows.
+        let starts = c.is_ascii_uppercase()
+            && before.is_some_and(|b: char| {
+                b.is_ascii_lowercase() || rest.peek().is_some_and(char::is_ascii_lowercase)
+            });
+        if starts {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+        before = Some(c);
+    }
+    out
+}
+
+/// The names as a list in a sentence.
+fn listed(names: BTreeSet<String>) -> String {
+    let more = names.len() > MAX_NAMED_KINDS;
+    let mut names: Vec<String> = names.into_iter().take(MAX_NAMED_KINDS).collect();
+    if more {
+        names.push("others".into());
+    }
+    match names.as_mut_slice() {
+        [] => String::new(),
+        [one] => std::mem::take(one),
+        [one, two] => format!("{one} and {two}"),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+    }
+}
+
 /// Writes the design rules. A rule that is on, applies to every object, and has values we
 /// understand becomes a neutral rule. Every rule also keeps its source record, and notes name
 /// those that have nothing else: a narrower scope never becomes a board-wide rule.
@@ -681,15 +798,35 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
     let mut records = Vec::new();
     let (mut off, mut beside, mut narrower, mut unread) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut unread_kinds = BTreeSet::new();
+    let mut shadowed = Vec::new();
     // Rules whose neutral rule has only the values that hold on every layer.
     let mut by_layer = Vec::new();
     // The kinds with a neutral rule: another rule of such a kind may be an exception to it.
+    let targeted = targeted::targeted(board, out);
     let typed: BTreeSet<&str> = board
         .design_rules
         .iter()
-        .filter(|r| r.enabled && r.board_wide && r.constraint.is_some())
-        .map(|r| r.kind.as_str())
+        .enumerate()
+        .filter(|(i, r)| {
+            r.enabled
+                && r.constraint.is_some()
+                && (r.board_wide || targeted.carried.contains_key(i))
+        })
+        .map(|(_, r)| r.kind.as_str())
         .collect();
+    let mut outranked = Vec::new();
+    // Of the rules for every object of a kind with one smallest size, only the highest ranked
+    // applies.
+    let mut first: BTreeMap<&str, Option<i32>> = BTreeMap::new();
+    for rule in board
+        .design_rules
+        .iter()
+        .filter(|r| r.enabled && r.board_wide)
+    {
+        let rank = first.entry(rule.kind.as_str()).or_insert(rule.priority);
+        *rank = (*rank).max(rule.priority);
+    }
     for (i, rule) in board.design_rules.iter().enumerate() {
         let mut record = json!({
             "name": rule.name,
@@ -700,9 +837,23 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         });
         let scopes = rule.scopes.join("; ");
         let label = format!("{} ({}): {scopes}", rule.name, rule.kind);
+        let below = rule.board_wide
+            && matches!(
+                rule.constraint,
+                Some(
+                    b::RuleConstraint::EdgeClearance { .. }
+                        | b::RuleConstraint::HoleToHole { .. }
+                        | b::RuleConstraint::AnnularRing { .. }
+                )
+            )
+            && first
+                .get(rule.kind.as_str())
+                .is_some_and(|&rank| rank != rule.priority);
         match rule.constraint {
             _ if !rule.enabled => off.push(label),
-            Some(constraint) if rule.board_wide => {
+            _ if below => shadowed.push(label),
+            Some(constraint) if rule.board_wide || targeted.carried.contains_key(&i) => {
+                let selector = targeted.carried.get(&i).cloned();
                 let id = format!("rule-{i}");
                 if let Some(fields) = record.as_object_mut() {
                     fields.insert("rule".into(), json!(id));
@@ -735,6 +886,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                         min: Some(min),
                         max: Some(max),
                     },
+                    b::RuleConstraint::HoleToHole { min } => {
+                        n::Constraint::board_minimum(n::BoardMinimum::HoleToHole, min)
+                    }
+                    b::RuleConstraint::AnnularRing { min } => {
+                        n::Constraint::board_minimum(n::BoardMinimum::AnnularRing, min)
+                    }
                 };
                 out.rules.insert(
                     id,
@@ -748,15 +905,19 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                         .collect(),
                         source_ref: None,
                         locked: None,
-                        scope: vec![n::Selector::All],
+                        scope: vec![selector.unwrap_or(n::Selector::All)],
                         priority: rule.priority,
                         constraint,
                     },
                 );
             }
+            _ if targeted.outranked.contains(&i) => outranked.push(label),
             _ if typed.contains(rule.kind.as_str()) => beside.push(label),
             _ if !rule.board_wide => narrower.push(label),
-            _ => unread.push(label),
+            _ => {
+                unread.push(label);
+                unread_kinds.insert(plain_words(&rule.kind));
+            }
         }
         records.push(record);
     }
@@ -770,8 +931,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
         },
     );
     doc.notes.extend(retained(
-        "Some design rules are of a kind, or have values, that we cannot read yet, so the new \
-         file does not check them. Set them again in your design program.",
+        &format!(
+            "Some design rules are of a kind, or have values, that we cannot read yet, so the \
+             new file does not check them. Set them again in your design program. The kinds are: \
+             {}.",
+            listed(unread_kinds)
+        ),
         unread,
     ));
     doc.notes.extend(retained(
@@ -796,6 +961,22 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
             note
         }),
     );
+    doc.notes.extend(
+        retained(
+            "Some design rules for one net or net class are omitted: a rule that ranks above \
+             them covers the same objects, or may cover them. Check them in your design program.",
+            outranked,
+        )
+        .map(|mut note| {
+            note.severity = dutchman_board_core::Severity::Degraded;
+            note
+        }),
+    );
+    doc.notes.extend(retained(
+        "Some design rules are omitted: a rule of the same kind, for every object, ranks above \
+         them. You need to do nothing unless that rule is wrong.",
+        shadowed,
+    ));
     doc.notes.extend(retained(
         "Design rules that are switched off are not set in the new file. You need to do nothing \
          unless you want to switch one on again.",
@@ -904,7 +1085,7 @@ pub fn convert_within(
     notes: &[b::Note],
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
-    build(board, notes, (&[], &[]), budget)
+    build(board, notes, (&[], &[]), Options::default(), budget)
 }
 
 /// [`convert_read`] with the caller's limits, as [`convert_within`] has them.
@@ -913,14 +1094,65 @@ pub fn convert_read_within(read: &b::ReadOutcome, budget: &Budget) -> Result<n::
         &read.board,
         &read.notes,
         (&read.fonts, &read.models),
+        Options::default(),
         budget,
     )
+}
+
+/// [`convert_read_within`] for a target that takes model files: a part body without one (an
+/// outline with a height, or a ball) gets a STEP file that we make, as a resource of the
+/// document.
+pub fn convert_read_with_bodies(
+    read: &b::ReadOutcome,
+    budget: &Budget,
+) -> Result<n::Document, Refusal> {
+    build(
+        &read.board,
+        &read.notes,
+        (&read.fonts, &read.models),
+        Options {
+            make_bodies: true,
+            keep_links: false,
+        },
+        budget,
+    )
+}
+
+/// [`convert_read_within`] for a KiCad board whose links to model files stay in the result: as
+/// linked resources, which the KiCad writer writes as `model` lines. `make_bodies` is as in
+/// [`convert_read_with_bodies`]. The links of other formats mean nothing to KiCad, so use this
+/// for a KiCad source only.
+pub fn convert_read_keeping_links(
+    read: &b::ReadOutcome,
+    budget: &Budget,
+    make_bodies: bool,
+) -> Result<n::Document, Refusal> {
+    build(
+        &read.board,
+        &read.notes,
+        (&read.fonts, &read.models),
+        Options {
+            make_bodies,
+            keep_links: true,
+        },
+        budget,
+    )
+}
+
+/// What a conversion does with 3D models.
+#[derive(Clone, Copy, Default)]
+struct Options {
+    /// Make files for the bodies without one.
+    make_bodies: bool,
+    /// Keep the links to model files.
+    keep_links: bool,
 }
 
 fn build(
     board: &b::Board,
     notes: &[b::Note],
     (fonts, files): (&[b::EmbeddedFont], &[b::EmbeddedModel]),
+    options: Options,
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
     let mut limits = Limits {
@@ -998,7 +1230,8 @@ fn build(
         }
     }
     let mut named = BTreeSet::new();
-    let mut models = models::Models::new(files, budget);
+    let mut models = models::Models::new(files, budget, options.make_bodies, options.keep_links);
+    models.look(board);
     for (i, c) in board.components.iter().enumerate() {
         // A designator names one component of the document, and the first part keeps it.
         let repeated = !c.designator.is_empty() && !named.insert(c.designator.as_str());
@@ -1023,15 +1256,23 @@ fn build(
         }
         limits.check(1, &doc)?;
     }
+    if models.takes_files() {
+        free_bodies(board, &named, &mut models, &mut out, &mut doc, &mut limits)?;
+    }
+    models.finish(&mut doc);
     limits.check(board.strata.len(), &doc)?;
     stackup::write(board, &mut out, &mut doc)?;
+    let mut widened = Vec::new();
+    // The document has no line without a length. KiCad plots one as a dot of its pen, so each
+    // becomes a filled circle of that size.
+    let mut dots = Vec::new();
     for (i, g) in board.graphics.iter().enumerate() {
-        // The document has no line without a length. tscircuit's own glyphs hold some.
-        if matches!(g, b::Graphic::Line { from, to, .. } if from == to) {
+        if matches!(g, b::Graphic::Line { from, to, width, .. } if from == to && *width <= 0.0) {
             dropped(
                 &mut doc,
                 &format!("/graphics/{i}"),
-                "A line that ends where it starts is left out.",
+                "A line that ends where it starts and has no width draws nothing, so it is \
+                 omitted.",
             );
             continue;
         }
@@ -1062,6 +1303,17 @@ fn build(
                 Some(*width),
                 owner,
             ),
+            b::Graphic::Line {
+                layer,
+                from,
+                to,
+                width,
+                owner,
+            } if from == to => {
+                dots.push(format!("/graphics/{i}"));
+                let region = region(&dot(*from, *width), &[]);
+                (*layer, n::GraphicGeometry::Area { region }, None, owner)
+            }
             b::Graphic::Line {
                 layer,
                 from,
@@ -1112,7 +1364,33 @@ fn build(
                 owner,
             ),
         };
+        let width = match width {
+            None => None,
+            Some(w) => match widths::drawing(i, board.layers.get(layer), w, widths::start(g)) {
+                widths::Drawn::As(w) => Some(w),
+                widths::Drawn::Widened(w) => {
+                    widened.push(format!("/graphics/{i}"));
+                    Some(w)
+                }
+                widths::Drawn::Out(note) => {
+                    doc.notes.push(*note);
+                    limits.check(1, &doc)?;
+                    continue;
+                }
+            },
+        };
         let mut graphic: n::Graphic = serde_json::from_value(json!({"attributes":{},"layer":format!("layer-{layer}"),"geometry":geometry,"stroke":width.map(|w| json!({"width":w})),"filled":width.is_none()})).map_err(invalid)?;
+        if let (Some(style), Some(stroke)) = (
+            board.appearance.line_styles.get(&i),
+            graphic.stroke.as_mut(),
+        ) {
+            stroke.style = Some(match style {
+                b::LineStyle::Dashed => n::StrokeStyle::Dashed,
+                b::LineStyle::Dotted => n::StrokeStyle::Dotted,
+                b::LineStyle::DashDot => n::StrokeStyle::DashDot,
+                b::LineStyle::DashDotDot => n::StrokeStyle::DashDotDot,
+            });
+        }
         if let Some(name) = owner {
             match lookup.owner(name) {
                 Ok(part) => graphic.owner = Some(drawings::part(part)),
@@ -1122,6 +1400,7 @@ fn build(
         out.graphics.insert(format!("graphic-{i}"), graphic);
         limits.check(1, &doc)?;
     }
+    doc.notes.extend(widths::widened(widened));
     // What a piece of copper without a net name is on.
     let no_net = if board.nets_stated {
         n::NetRef::Unconnected
@@ -1131,13 +1410,18 @@ fn build(
     let mut zones = pours::Zones::new(board, &mut doc, &mut limits.work)?;
     let mut masks = mask::Masks::new(board, &mut out)?;
     let mut pastes = paste::Pastes::new(board, &mut out)?;
+    // The drawings that became one more layer of a drilled pad.
+    let mut merged = Vec::new();
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
-        if matches!(item, b::CopperItem::Track { from, to, .. } if from == to) {
+        if matches!(item, b::CopperItem::Track { from, to, width, .. }
+            if from == to && *width <= 0.0)
+        {
             dropped(
                 &mut doc,
                 &format!("/copper/{i}"),
-                "A track that ends where it starts is left out.",
+                "A track that ends where it starts and has no width makes no copper, so it is \
+                 omitted.",
             );
             continue;
         }
@@ -1153,6 +1437,32 @@ fn build(
         } else {
             no_net.clone()
         };
+        if let b::CopperItem::Track {
+            layer,
+            from,
+            to,
+            width,
+            ..
+        } = item
+        {
+            if from == to {
+                dots.push(format!("/copper/{i}"));
+                out.copper_regions.insert(
+                    id,
+                    n::CopperRegion {
+                        owner: None,
+                        name: None,
+                        attributes: Default::default(),
+                        source_ref: None,
+                        locked: None,
+                        net,
+                        layer: format!("layer-{layer}"),
+                        regions: vec![region(&dot(*from, *width), &[])],
+                    },
+                );
+                continue;
+            }
+        }
         let route = match item {
             b::CopperItem::Track {
                 layer,
@@ -1190,6 +1500,20 @@ fn build(
             _ => None,
         };
         if let Some((layer, segment, width)) = route {
+            if width == 0.0 {
+                let at = match segment {
+                    b::Segment::Line { from, .. } => from,
+                    b::Segment::Arc {
+                        center,
+                        radius,
+                        start_deg,
+                        ..
+                    } => plain::on_circle(center, radius, start_deg),
+                };
+                doc.notes
+                    .push(widths::track(i, board.layers.get(layer), at));
+                continue;
+            }
             out.routes.insert(
                 id,
                 n::Route {
@@ -1208,6 +1532,7 @@ fn build(
                     width: n::Width::Fixed { width },
                     cap: None,
                     join: None,
+                    owner: None,
                 },
             );
             continue;
@@ -1216,13 +1541,11 @@ fn build(
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
                 // A pad may have a shape on each copper layer and settings for each mask.
                 limits.check(stack.len() + lookup.masks.len(), &doc)?;
-                if let Some(first) = lookup.drawings.later.get(&i) {
-                    let message = format!(
-                        "This drawing was one more layer of a drilled pad. The new file holds \
-                         it as part of pad {first}."
-                    );
-                    let note = Note::new("target.intent_flattened", Stage::Encode, message);
-                    doc.notes.push(note.with_path(format!("/copper/{i}")));
+                if lookup.drawings.later.contains_key(&i) {
+                    // The layers of one pad of the file were never separate drawings.
+                    if !board.further_layers.contains(&i) {
+                        merged.push(format!("/copper/{i}"));
+                    }
                     continue;
                 }
                 let settings = (&mut masks, &mut pastes);
@@ -1241,6 +1564,7 @@ fn build(
                 out.copper_regions.insert(
                     id,
                     n::CopperRegion {
+                        owner: None,
                         name: None,
                         attributes: Default::default(),
                         source_ref: None,
@@ -1329,6 +1653,28 @@ fn build(
         }
     }
     zones.finish(&mut out);
+    if !dots.is_empty() {
+        let count = dots.len();
+        let message = format!(
+            "{count} line(s) or track(s) end where they start. The new file holds each as a \
+             filled circle as wide as the line, which is the same dot of ink or copper."
+        );
+        let mut note = Note::new("target.intent_flattened", Stage::Encode, message);
+        note.count = count as u64;
+        note.field_paths = dots;
+        doc.notes.push(note);
+    }
+    if !merged.is_empty() {
+        let count = merged.len();
+        let message = format!(
+            "{count} drawing(s) were one more layer of a drilled pad. The new file holds each as \
+             part of its pad."
+        );
+        let mut note = Note::new("target.intent_flattened", Stage::Encode, message);
+        note.count = count as u64;
+        note.field_paths = merged;
+        doc.notes.push(note);
+    }
     for (i, m) in board.mask_openings.iter().enumerate() {
         limits.check(lookup.masks.len(), &doc)?;
         let lid = if let Some((j, _)) = lookup.masks.iter().find(|(_, side)| *side == m.side) {
@@ -1365,6 +1711,7 @@ fn build(
                     out.copper_regions.insert(
                         format!("copper-text-{i}"),
                         n::CopperRegion {
+                            owner: None,
                             name: None,
                             attributes: Default::default(),
                             source_ref: None,
@@ -1421,36 +1768,57 @@ fn build(
         limits.check(1, &doc)?;
     }
     design_rules(board, &mut out, &mut doc);
+    dimensions::extension(board, &out, &mut doc);
     classes::net_classes(board, &mut out, &mut doc, &mut limits)?;
+    classes::differential_pairs(board, &mut out, &doc, &mut limits)?;
+    classes::part_classes(board, &mut out, &mut doc, &mut limits)?;
     fit::variants(board, &mut out, &mut doc);
-    let look_kept = stackup::colors(board, &mut out);
-    for (field, present, message) in [
-        (
-            "stack",
-            board.stack.is_some(),
-            "The exact heights of the copper, solder mask, and parts in the layer stack are \
-             missing from the new file. Tell the board maker if it matters.",
-        ),
-        (
-            "free_models",
-            !board.free_models.is_empty(),
+    let lost_look = stackup::colors(board, &mut out);
+    if !lost_look.is_empty() {
+        dropped(
+            &mut doc,
+            "/appearance",
+            format!(
+                "Some details of how the board looks are missing from the new file: {}. Tell the \
+                 board maker what you want.",
+                b::english_list(&lost_look, b::Conjunction::And)
+            ),
+        );
+    }
+    if board.appearance.view_colors {
+        let mut note = Note::new(
+            "target.setting_derived",
+            Stage::Encode,
+            "The colors of the solder mask and silkscreen come from the design program's 3D view. \
+             The original does not say that the board is ordered in them, and a board house may \
+             read them from the new file: check them before you order.",
+        );
+        note.severity = dutchman_board_core::Severity::Info;
+        doc.notes.push(note.with_path("/appearance"));
+    }
+    if !options.make_bodies && !board.free_models.is_empty() {
+        dropped(
+            &mut doc,
+            "/free_models",
             "3D models that belong to no part are missing from the new file. The copper is not \
              affected.",
-        ),
-        (
-            "appearance",
-            !look_kept,
-            "Some colors or other details of how the board looks are missing from the new \
-             file. Tell the board maker what you want.",
-        ),
-    ] {
-        if present {
-            dropped(&mut doc, &format!("/{field}"), message);
-        }
+        );
     }
     masks.finish(&mut doc);
     pastes.finish(&mut doc);
-    for note in notes.iter().chain(&board.pour_notes) {
+    let carried = notes
+        .iter()
+        .filter(|note| !board.marks.read_notes.contains(&note.message));
+    for note in carried
+        .chain(&board.pour_notes)
+        .chain(&board.marks.kept_notes)
+    {
+        if options.keep_links && models::kept_link_answers(&note.message) {
+            continue;
+        }
+        if stackup::kept_field_answers(&note.message) {
+            continue;
+        }
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",
             _ => "legacy.unclassified",
@@ -1466,6 +1834,7 @@ fn build(
     doc.boards.insert("board".into(), out);
     limits.check(0, &doc)?;
     repair::settle(&mut doc, board, &mut limits)?;
+    marks::write(board, &mut doc);
     doc.notes = dutchman_board_core::gather(std::mem::take(&mut doc.notes));
     Ok(doc)
 }

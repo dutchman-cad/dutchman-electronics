@@ -126,7 +126,7 @@ fn the_material_of_a_mask_is_written_on_its_sheet() {
     });
     assert!(notes.is_empty(), "{notes:?}");
     assert!(text.contains(
-        "(layer \"F.Mask\" (thickness 0.01) (material \"Solder Resist\") (epsilon_r 3.5) \
+        "(layer \"F.Mask\" (type \"Top Solder Mask\") (thickness 0.01) (material \"Solder Resist\") (epsilon_r 3.5) \
          (loss_tangent 0.025))"
     ));
 }
@@ -210,11 +210,8 @@ fn a_layer_that_the_table_does_not_get_is_named() {
         board["layers"]["spare"] = json!({"kind":"mechanical","side":"none","name":"Spare"});
         board["layers"]["silk2"] = json!({"kind":"silkscreen","side":"top"});
     });
-    assert_eq!(
-        paths(&notes),
-        ["/boards/b/layers/silk2", "/boards/b/layers/spare"]
-    );
-    assert!(message(&notes, "layers/spare").ends_with("\"Spare\""));
+    // The mechanical layer holds nothing, so the table loses nothing without it.
+    assert_eq!(paths(&notes), ["/boards/b/layers/silk2"]);
     assert!(message(&notes, "layers/silk2").starts_with("KiCad has one layer of this kind"));
 }
 
@@ -423,6 +420,20 @@ fn a_stack_without_sheets_is_one_note() {
 }
 
 #[test]
+fn a_sheet_with_only_a_name_and_a_setting_is_noted() {
+    // Numbers: three sheets with no thickness; the middle one has a name and one setting.
+    let (text, notes) = changed(|board| {
+        board["stackup"] = json!({"strata":[
+            {"id":"s1","layer":"top"},
+            {"id":"s2","name":"Core","attributes":{"supplier":"any"}},
+            {"id":"s3","layer":"bot"}
+        ]});
+    });
+    assert!(!text.contains("(stackup"));
+    assert!(message(&notes, "stackup").contains("with their names and other settings,"));
+}
+
+#[test]
 fn a_stated_order_of_a_paste_margin_and_its_ratio_is_noted() {
     let path = "/boards/b/footprints/f/pads/p/padstack/margins/paste/order";
     for (ratio, noted) in [(-0.1, true), (0.0, false)] {
@@ -441,11 +452,16 @@ fn a_stated_order_of_a_paste_margin_and_its_ratio_is_noted() {
 
 #[test]
 fn a_lock_that_is_not_written_is_not_called_impossible() {
-    let (_, notes) = changed(|board| board["components"]["c"]["locked"] = true.into());
+    let (_, notes) = changed(|board| board["layers"]["bot"]["locked"] = true.into());
     assert_eq!(
-        message(&notes, "components/c/locked"),
-        "The new file does not keep that this part is locked"
+        message(&notes, "layers/bot/locked"),
+        "The new file does not keep that this layer is locked"
     );
+    // The lock of a part is written, so it has no note.
+    let (text, notes) = changed(|board| board["components"]["c"]["locked"] = true.into());
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(text.matches("(locked yes)").count(), 1);
+    assert!(text.contains("\n (locked yes))\n"), "{text}");
 }
 
 #[test]

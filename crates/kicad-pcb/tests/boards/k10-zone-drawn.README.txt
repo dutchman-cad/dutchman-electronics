@@ -1,0 +1,14 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Made with KiCad 10.0.9 by fixtures/kicad/build_k10_zone_unfilled.py, which fills every zone but those
+whose name starts with "never". Coordinates are millimeters from the board's top left corner at page
+(100, 100), with Y down as KiCad shows it. The board is 60 x 40 mm with 2 copper layers and nets GND and A.
+
+A 1 mm track of net A on F.Cu from (2, 10) to (30, 10). Zones with no net, as rectangles from one
+corner to the other:
+
+- "opening": F.Mask, (5, 5) to (25, 15), filled: 199.990 mm2.
+- "holed opening": B.Mask, (35, 5) to (55, 15) with a hole (40, 8) to (50, 12), filled: 159.990 mm2.
+- "legend": F.SilkS, (5, 22) to (25, 32), filled: 199.990 mm2.
+- "back legend": B.SilkS, (35, 22) to (55, 32), filled: 199.990 mm2.
+- "never legend": F.SilkS, (28, 34) to (32, 38), never filled.

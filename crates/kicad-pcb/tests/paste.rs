@@ -128,6 +128,53 @@ fn margin_and_ratio_are_resolved_apart() {
     );
 }
 
+/// k9-custom-paste.README.txt: KiCad moves a custom pad's outline by the margin plus the ratio of
+/// the anchor's width. We keep that distance, as the pad's own.
+#[test]
+fn a_custom_pads_margin_ratio_becomes_millimeters_of_its_anchor_width() {
+    let (board, notes) = read(include_str!("boards/k9-custom-paste.kicad_pcb"));
+    let own = |number: &str| {
+        let at = board
+            .copper
+            .iter()
+            .position(|c| match c {
+                CopperItem::Pad { number: n, .. } | CopperItem::PolygonPad { number: n, .. } => {
+                    n.as_deref() == Some(number)
+                }
+                _ => false,
+            })
+            .unwrap();
+        assert!(!board.footprint_paste.contains(&at), "pad {number}");
+        match board.pad_paste.get(&at) {
+            Some(PadPaste::Own(margin)) => *margin,
+            None => match board.hole_paste.get(&at) {
+                Some([Some(PadPaste::Own(margin)), None]) => *margin,
+                other => panic!("pad {number}: {other:?}"),
+            },
+            other => panic!("pad {number}: {other:?}"),
+        }
+    };
+    for (number, margin) in [
+        ("1", -0.1),
+        ("2", -0.06),
+        ("3", -0.068),
+        ("4", -0.22),
+        ("5", -0.1),
+        ("6", 0.2),
+        ("7", -0.17),
+        ("8", -0.17),
+        ("9", -0.32),
+        ("10", -0.18),
+        ("11", -0.18),
+        ("13", -0.148),
+    ] {
+        assert!((own(number) - margin).abs() < 1e-9, "pad {number}");
+    }
+    // Pad "5" states a ratio of 0, so it has none to resolve.
+    let note = "custom pad(s) with a paste margin ratio";
+    assert!(notes.iter().any(|n| n.contains(note)), "{notes:?}");
+}
+
 /// k10-one-resistor.README.txt: R1's two surface pads are each on F.Cu, F.Paste, and F.Mask.
 #[test]
 fn a_surface_pad_has_paste_where_it_names_its_paste_layer() {
@@ -188,6 +235,40 @@ fn a_pad_that_the_mapping_changes_says_that_its_paste_is_omitted() {
             .any(|n| n.message.contains("their solder paste was omitted")),
         "{:?}",
         out.notes
+    );
+}
+
+/// The pads of `k10-one-resistor` state the angle of their thermal spokes. A pad that moves to the
+/// other side keeps it, and one that becomes a drawing says that it is omitted.
+#[test]
+fn zone_settings_follow_a_moved_pad_and_are_noted_when_the_pad_is_gone() {
+    let text = include_str!("boards/k10-one-resistor.kicad_pcb");
+    let read = |mapping: &str| {
+        let mapping = LayerMap::parse(mapping).unwrap();
+        KiCad.read_mapped(text.as_bytes(), &mapping).unwrap()
+    };
+    let note =
+        "2 pad(s) that the layer mapping changes: their zone connection settings were omitted";
+    let moved = read("F.Cu=copper-B.Cu");
+    assert_eq!(moved.board.zone_settings.pads.len(), 2);
+    for (i, zone) in &moved.board.zone_settings.pads {
+        assert!(matches!(
+            moved.board.copper[*i],
+            CopperItem::Pad { .. } | CopperItem::PolygonPad { .. }
+        ));
+        assert_eq!(zone.spoke_angle, Some(45.0));
+    }
+    assert!(
+        moved.notes.iter().all(|n| n.message != note),
+        "{:?}",
+        moved.notes
+    );
+    let drawn = read("F.Cu=silkscreen-top");
+    assert!(drawn.board.zone_settings.pads.is_empty());
+    assert!(
+        drawn.notes.iter().any(|n| n.message == note),
+        "{:?}",
+        drawn.notes
     );
 }
 

@@ -3,6 +3,15 @@ use super::*;
 use copper::Attrs;
 type PackageKey = (String, String);
 type SavedObject = (String, Attrs, Option<PackageKey>);
+/// The saved layers, ready to be drawn on.
+pub(super) struct Prepared {
+    /// The saved number of each layer of the board, by the layer's index.
+    pub(super) ids: Vec<u8>,
+    pub(super) listed: Vec<LayerListing>,
+    /// The layers that only document something and that no mapping changes: their drawings are
+    /// kept, on a mechanical or fabrication layer of the same name.
+    pub(super) drawings: BTreeSet<usize>,
+}
 #[derive(Default)]
 pub(super) struct Inventory {
     declared: BTreeMap<u8, Attrs>,
@@ -62,7 +71,7 @@ impl Inventory {
         ids: &[u8],
         mapping: &LayerMap,
         out: &mut ReadOutcome,
-    ) -> Result<(Vec<u8>, Vec<LayerListing>), ReadError> {
+    ) -> Result<Prepared, ReadError> {
         let mut order = ids.to_vec();
         for id in self.declared.keys() {
             if !order.contains(id) {
@@ -71,7 +80,11 @@ impl Inventory {
         }
         for id in order.iter().skip(ids.len()) {
             let a = self.declared.get(id).cloned().unwrap_or_default();
-            let side = side(*id);
+            let side = side(*id).or_else(|| {
+                a.get("name")
+                    .filter(|_| *id > LAST_STANDARD)
+                    .and_then(|name| named_side(name))
+            });
             let kind = match id {
                 1..=16 => LayerKind::Copper,
                 20 => LayerKind::Outline,
@@ -190,15 +203,68 @@ impl Inventory {
                 30 => DrawnAs::Mask(Side::Bottom),
                 _ => DrawnAs::LeftOut,
             };
-            listed.push(LayerListing { name:l.name.clone(), drawn_as, side:l.side, kind:Some(format!("{} ({id})", a.get("name").cloned().unwrap_or_default())), pair:paired(*id).and_then(|p| self.declared.get(&p)).and_then(|a| a.get("name")).cloned(), user_name:None, purpose:l.purpose.clone(), role_source:Some(format!("number={id}; active={}; visible={}; omitted shapes receive counted unsupported-layer notes", a.get("active").map(String::as_str).unwrap_or("unsaved"), a.get("visible").map(String::as_str).unwrap_or("unsaved"))), counts:l.counts.unwrap_or_default() });
+            listed.push(LayerListing {
+                name: l.name.clone(),
+                drawn_as,
+                side: l.side,
+                kind: Some(format!(
+                    "{} ({id})",
+                    a.get("name").cloned().unwrap_or_default()
+                )),
+                pair: paired(*id)
+                    .and_then(|p| self.declared.get(&p))
+                    .and_then(|a| a.get("name"))
+                    .cloned(),
+                user_name: None,
+                purpose: l.purpose.clone(),
+                role_source: Some(format!(
+                    "number={id}; active={}; visible={}; omitted shapes receive counted notes",
+                    a.get("active").map(String::as_str).unwrap_or("unsaved"),
+                    a.get("visible").map(String::as_str).unwrap_or("unsaved")
+                )),
+                counts: l.counts.unwrap_or_default(),
+            });
         }
+        let mut drawings: BTreeSet<usize> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| documents(**id))
+            .map(|(i, _)| i)
+            .collect();
         for (i, target) in mapping.resolve(&out.board.layers, &mut out.notes)? {
+            drawings.remove(&i);
             if let Some(l) = out.board.layers.get_mut(i) {
                 *l = target;
             }
         }
-        Ok((order, listed))
+        Ok(Prepared {
+            ids: order,
+            listed,
+            drawings,
+        })
     }
+}
+/// The last number of the standard layers; the boards we compared declare 1 to 52 under the
+/// standard names, and higher numbers hold layers that a user or a program made.
+pub(super) const LAST_STANDARD: u8 = 52;
+/// Whether a layer only documents something: Measures, Document, Reference, tDocu, bDocu, and
+/// the layers that are not standard ones.
+fn documents(id: u8) -> bool {
+    matches!(id, 47..=49 | 51 | 52) || id > LAST_STANDARD
+}
+/// The side a user layer's name states in the way the standard names do (`tDocu`, `bDocu`): a
+/// small `t` or `b` before a capital letter, also after underscores.
+fn named_side(name: &str) -> Option<Side> {
+    let mut letters = name.trim_start_matches('_').chars();
+    let side = match letters.next()? {
+        't' => Side::Top,
+        'b' => Side::Bottom,
+        _ => return None,
+    };
+    letters
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase())
+        .then_some(side)
 }
 fn side(id: u8) -> Option<Side> {
     match id {

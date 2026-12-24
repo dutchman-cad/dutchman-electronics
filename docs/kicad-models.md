@@ -64,6 +64,12 @@ Set `DUTCHMAN_ELECTRONICS_KICAD=none` to disable installed library discovery for
 testing or reproducible runs. It also disables `kicad_common.json` discovery.
 Process environment expansion, project, and explicitly supplied folders still work.
 
+## Converting to KiCad
+
+The list above is for packages. `convert --to kicad` of a KiCad board keeps the board's links
+instead, and reads only a file that stands where a link of the board's own leads; see
+[links of a KiCad board](neutral-format/adapters.md#links-of-a-kicad-board).
+
 ## Manifest fields
 
 The package keeps the `dutchman.parts/1` schema and adds these fields:

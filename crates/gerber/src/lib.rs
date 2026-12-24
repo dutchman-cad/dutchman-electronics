@@ -26,7 +26,8 @@
 //! a side of the hole's diameter, both within the coarser of the two files' coordinate steps; a
 //! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
 //! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and
-//! block apertures are resolved into plain areas. Paste and other roles are left out with a note.
+//! block apertures are resolved into plain areas. Paste and other roles are left out with a note,
+//! except by [`read_set_for_design`], which keeps paste and assembly and fabrication drawings.
 //!
 //! Gerber X3 component layers (`.FileFunction` `Component,L<p>,(Top|Bot)`, Layer Format 6.9) give
 //! the parts: one [`board_model::Placement`] per `ComponentMain` flash, from its object attributes
@@ -46,6 +47,7 @@
 mod aperture;
 mod assemble;
 mod component;
+mod design;
 mod drill;
 mod job;
 mod lands;
@@ -110,7 +112,16 @@ pub fn layer_project(head: &[u8]) -> Option<String> {
 /// that it is a job, layer or drill file of the same board.
 pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
     check_set(files)?;
-    assemble::read_set(entry, files, &Default::default())
+    assemble::read_set(entry, files, false, &Default::default())
+}
+
+/// Reads a set as [`read_set`] does, and also what a design file keeps and the solid of a board
+/// does not show: the solder paste (on pads where an opening is the pad's shape, else drawn), the
+/// assembly and fabrication drawings, and the parts' data fields from the component layers
+/// (manufacturer, part number, mount type, and the like).
+pub fn read_set_for_design(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
+    check_set(files)?;
+    assemble::read_set(entry, files, true, &Default::default())
 }
 
 fn check_set(files: &[SetFile]) -> Result<(), ReadError> {
@@ -180,7 +191,7 @@ impl InputFormat for Gerber {
             name: "layer.gbr".into(),
             bytes: bytes.to_vec(),
         }];
-        assemble::read_set("layer.gbr", &files, &Default::default())
+        assemble::read_set("layer.gbr", &files, false, &Default::default())
     }
 }
 
@@ -512,7 +523,7 @@ pub fn read_set_mapped(
         .map(|(name, _)| name.as_str())
         .collect();
     check_set(&files)?;
-    let mut outcome = assemble::read_set(entry, &files, &drills_given)?;
+    let mut outcome = assemble::read_set(entry, &files, false, &drills_given)?;
     outcome.notes.extend(notes);
     for (name, role) in effective {
         outcome.notes.push(board_model::Note {

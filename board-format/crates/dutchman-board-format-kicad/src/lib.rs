@@ -4,25 +4,29 @@ use dutchman_board_model::{
     check, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing, Point,
 };
 use serde_json::Value;
+use std::cell::OnceCell;
 
 mod annotations;
 mod colors;
 mod copper_areas;
+mod dimensions;
 mod distances;
 mod fit;
 mod losses;
+mod marks;
 mod mask_settings;
 mod models;
+mod net_rules;
 mod pad_shapes;
 mod project;
 mod sizes;
 mod track_ends;
 mod unused_layers;
 mod zone_rules;
-pub use models::{ModelFile, MODEL_FOLDER};
+pub use dutchman_board_model::{ModelFile, MODEL_FOLDER};
 pub use project::{
     combine_notes, encode_project, encode_with_project, encode_with_project_and_models,
-    CLASS_PRIORITY, DESIGN_RULES,
+    CLASS_PRIORITY, DESIGN_RULES, EXTERNAL_FILLETS,
 };
 pub use zone_rules::encode_zone_rules;
 
@@ -413,7 +417,10 @@ fn stack(
         return Ok(out);
     };
     if let Some(thickness) = stack.nominal_thickness {
-        out.push_str(&format!("(general (thickness {thickness}))\n"));
+        out.push_str(&format!(
+            "(general (thickness {}))\n",
+            pad_shapes::num(thickness)
+        ));
     }
     if copper.is_empty() {
         return Ok(out);
@@ -460,8 +467,8 @@ fn stack(
                 .filter(|_| name.starts_with("dielectric "))
                 .and_then(|&(_, _, stratum)| stratum.dielectric_type.as_deref())
                 .filter(|kind| matches!(*kind, "core" | "prepreg"));
-            if name.ends_with(".Cu") {
-                out.push_str(" (type \"copper\")");
+            if let Some(usual) = usual_type(&name) {
+                out.push_str(&format!(" (type \"{usual}\")"));
             }
             if let Some(kind) = kind {
                 out.push_str(&format!(" (type \"{kind}\")"));
@@ -471,7 +478,21 @@ fn stack(
             for (i, thickness, stratum) in strata {
                 let further = !between.is_empty();
                 let values = losses::sheet(&name, further, kind, i, stratum, path, notes)?;
-                out.push_str(&format!("{between} (thickness {thickness}){values}"));
+                // KiCad colors each sheet of a dielectric by itself.
+                let color = stratum
+                    .attributes
+                    .get("color")
+                    .filter(|c| name.starts_with("dielectric ") && !c.is_empty())
+                    .map_or_else(String::new, |c| format!(" (color {})", quoted(c)));
+                let lock = if stratum.locked == Some(true) {
+                    " locked"
+                } else {
+                    ""
+                };
+                let thickness = pad_shapes::num(thickness);
+                out.push_str(&format!(
+                    "{between}{color} (thickness {thickness}{lock}){values}"
+                ));
                 between = " addsublayer";
                 growth.report(notes)?;
             }
@@ -480,6 +501,16 @@ fn stack(
         out.push_str("))\n");
     }
     Ok(out)
+}
+
+/// The `type` that KiCad gives a copper or solder mask line of the stack.
+fn usual_type(name: &str) -> Option<&'static str> {
+    match name {
+        "F.Mask" => Some("Top Solder Mask"),
+        "B.Mask" => Some("Bottom Solder Mask"),
+        _ if name.ends_with(".Cu") => Some("copper"),
+        _ => None,
+    }
 }
 
 /// One layer of the written stack, and the strata it stands for with their places and
@@ -599,8 +630,8 @@ fn net_token(
 fn routes(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
-    growth: &mut Growth,
-    output: &mut String,
+    (growth, marks): (&mut Growth, &mut marks::Marks),
+    (output, held): (&mut String, &mut std::collections::BTreeMap<String, String>),
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
@@ -628,6 +659,19 @@ fn routes(
             dropped(notes, &field);
             continue;
         };
+        // A line or arc of a part is a shape of its footprint, not a track.
+        let part = annotations::owner(board, route.owner.as_ref());
+        let turned = match part.and_then(|id| board.components.get(id)) {
+            Some(component) => {
+                let Some(path) = annotations::in_footprint(&component.placement, &route.path)
+                else {
+                    dropped(notes, &field);
+                    continue;
+                };
+                Some(path)
+            }
+            None => None,
+        };
         let mut geometry = Vec::new();
         let mut supported = true;
         // The token also tells which net the track is on; notes about it come below.
@@ -639,13 +683,18 @@ fn routes(
             moved |= c != a || d != b;
             (c, d)
         };
-        for c in &route.path {
+        for c in turned.as_ref().unwrap_or(&route.path) {
             // Full circles use two exact arcs rather than a drawing circle.
             let mut c = c.clone();
             if matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
                 c.interval = Some([0.0, 1.0]);
             }
-            match curve_with_ends(&c, &mut ends) {
+            // A footprint's shape keeps its own ends.
+            let parts = match part {
+                Some(_) => curve(&c),
+                None => curve_with_ends(&c, &mut ends),
+            };
+            match parts {
                 Some(parts) => geometry.extend(parts),
                 None => supported = false,
             }
@@ -667,22 +716,48 @@ fn routes(
             note.error_bound = Some(0.001);
             notes.push(note);
         }
-        growth.sizes.track(*width);
-        for part in geometry {
-            let part = part
-                .replacen("gr_line", "segment", 1)
-                .replacen("gr_arc", "arc", 1);
-            output.push_str(&format!(
-                "{part} (width {width}) (layer {}){net})\n",
-                quoted(&name)
-            ));
-            growth.check(output, notes)?;
+        if let Some(part) = part {
+            // A shape states its net only when it has one.
+            let net = match route.net {
+                dutchman_board_model::NetRef::Net { .. } => net.as_str(),
+                _ => "",
+            };
+            let text = held.entry(part.clone()).or_default();
+            for shape in geometry {
+                let shape = shape.replacen("(gr_", "(fp_", 1);
+                text.push_str(&format!(
+                    "{shape} (stroke (width {width}) (type default)) (layer {}){net})\n",
+                    quoted(&name)
+                ));
+                growth.check(text, notes)?;
+            }
+        } else {
+            growth.sizes.track(*width);
+            let from = output.len();
+            for piece in geometry {
+                let piece = piece
+                    .replacen("gr_line", "segment", 1)
+                    .replacen("gr_arc", "arc", 1);
+                output.push_str(&format!(
+                    "{piece} (width {width}) (layer {}){net})\n",
+                    quoted(&name)
+                ));
+                growth.check(output, notes)?;
+            }
+            let kind = dutchman_board_model::ObjectKind::Route;
+            marks.stamp(output, from, kind, id, route.locked == Some(true));
         }
         // Report metadata and stroke semantics separately from preserved geometry.
         let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
         if let Some(fields) = value.as_object_mut() {
             for key in ["net", "layer", "path", "width"] {
                 fields.remove(key);
+            }
+            // A shape of a footprint takes no lock.
+            if part.is_none() {
+                fields.remove("locked");
+            } else {
+                fields.remove("owner");
             }
             for (key, value) in fields {
                 if meaningful(value) {
@@ -698,7 +773,7 @@ fn routes(
 fn vias(
     board: &dutchman_board_model::Board,
     (copper, joins, mask_margin): (&[(String, String)], &unused_layers::Joins, f64),
-    growth: &mut Growth,
+    (growth, marks): (&mut Growth, &mut marks::Marks),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -870,10 +945,13 @@ fn vias(
             notes,
             &field,
         );
+        let from = output.len();
         output.push_str(&format!(
             "(via {token}(at {}) (size {at_front}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
             point(via.position)
         ));
+        let kind = dutchman_board_model::ObjectKind::Via;
+        marks.stamp(output, from, kind, id, via.locked == Some(true));
         for (layer, radius) in ["F.Mask", "B.Mask"].into_iter().zip(own.radius) {
             let Some(radius) = radius.filter(|r| *r > 0.0) else {
                 continue;
@@ -901,13 +979,19 @@ fn vias(
 
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
-    (document, board): (&Document, &dutchman_board_model::Board),
+    // `held` has the copper lines and shapes that each part holds in its footprint.
+    (document, board, held): (
+        &Document,
+        &dutchman_board_model::Board,
+        [std::collections::BTreeMap<String, String>; 2],
+    ),
     layers: &pad_shapes::Layers,
     growth: &mut Growth,
-    (annotations, variants, models): (
+    (annotations, variants, models, marks): (
         &mut annotations::Writer,
         &fit::Variants,
         &mut models::Models,
+        &mut marks::Marks,
     ),
     output: &mut String,
     notes: &mut Vec<Note>,
@@ -916,6 +1000,16 @@ fn footprints(
     use dutchman_board_model::Side;
     let budget = growth.budget;
     let mut meter = WorkMeter::new(budget);
+    // The component classes of each part, by its ID.
+    let mut classes = std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
+    for group in board.groups.values() {
+        if let Some(name) = group.component_class() {
+            meter.spend(group.members.len() as u64)?;
+            for member in &group.members {
+                classes.entry(member.id.as_str()).or_default().insert(name);
+            }
+        }
+    }
     for (id, component) in &board.components {
         growth.report(notes)?;
         let field = format!("{path}/components/{id}");
@@ -931,6 +1025,7 @@ fn footprints(
         let Some(footprint) = board.footprints.get(&component.footprint) else {
             continue;
         };
+        let from = output.len();
         output.push_str(&format!(
             "(footprint {} (layer {}) (at {} {})\n",
             quoted(footprint.name.as_ref().unwrap_or(&component.footprint)),
@@ -939,7 +1034,21 @@ fn footprints(
             placement.rotation
         ));
         annotations.fields(id, component, footprint, output, notes)?;
+        // KiCad 10.0.9 saves a part's classes like this, sorted and each once.
+        if let Some(names) = classes.get(id.as_str()) {
+            output.push_str("(component_classes");
+            for name in names {
+                output.push_str(&format!(" (class {})", quoted(name)));
+            }
+            output.push_str(")\n");
+        }
         fit::part(component, footprint, growth, output, notes, &field)?;
+        marks::net_ties(
+            &footprint.net_tie_pad_groups,
+            output,
+            notes,
+            &format!("{path}/footprints/{}", component.footprint),
+        );
         pad_shapes::write_pads(
             layers,
             component,
@@ -950,9 +1059,16 @@ fn footprints(
             &field,
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
+        for shapes in &held {
+            if let Some(text) = shapes.get(id) {
+                output.push_str(text);
+            }
+        }
         variants.footprint(id, component, budget, output)?;
         models.part(document, component, growth, output, notes, &field)?;
         output.push_str(")\n");
+        let kind = dutchman_board_model::ObjectKind::Component;
+        marks.stamp(output, from, kind, id, component.locked == Some(true));
         growth.check(output, notes)?;
     }
     Ok(())
@@ -965,6 +1081,47 @@ fn footprints(
 /// [`encode_with_models`] to get the model files too.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
     write_board(document, budget, strict, false).map(|(encoded, _, _)| encoded)
+}
+
+/// The settings that a document calls applied to each object and its KiCad board keeps as its own.
+/// What the document says is read once, at the first note that asks, however many notes there are.
+pub struct SharedSettings<'a> {
+    document: &'a Document,
+    /// Whether every board keeps the mask expansion and the paste margin of its rule.
+    rules: OnceCell<(bool, bool)>,
+    /// How many dimensions are written, and how many of them point at their text.
+    dimensions: OnceCell<(usize, usize)>,
+}
+
+impl<'a> SharedSettings<'a> {
+    pub fn new(document: &'a Document) -> SharedSettings<'a> {
+        SharedSettings {
+            document,
+            rules: OnceCell::new(),
+            dimensions: OnceCell::new(),
+        }
+    }
+
+    /// Whether the KiCad board keeps the setting that this note of the document calls applied or
+    /// flattened. A caller leaves such a note out of the report of that board.
+    pub fn keeps(&self, note: &Note) -> bool {
+        let rules = || {
+            *self
+                .rules
+                .get_or_init(|| pad_shapes::board_rules(self.document))
+        };
+        let drawn = || {
+            *self
+                .dimensions
+                .get_or_init(|| dimensions::counts(self.document))
+        };
+        pad_shapes::keeps_the_rule(note, rules) || dimensions::keeps_the_link(note, drawn)
+    }
+}
+
+/// [`SharedSettings::keeps`] for one note.
+pub fn keeps_shared_setting(document: &Document, note: &Note) -> bool {
+    SharedSettings::new(document).keeps(note)
 }
 
 /// The board of [`encode`] with its parts' 3D models, and the STEP files it links. The caller
@@ -1054,6 +1211,9 @@ fn write_board(
     said.rules.clear();
     said.footprints.clear();
     said.components.clear();
+    // The footprints hold their classes.
+    said.groups
+        .retain(|_, group| group.component_class().is_none());
     let value = serde_json::to_value(said).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
@@ -1069,6 +1229,7 @@ fn write_board(
                     | "graphics"
                     | "texts"
                     | "variants"
+                    | "groups"
                     // Noted field by field, and the colors one by one.
                     | "appearance"
                     | "name"
@@ -1139,21 +1300,30 @@ fn write_board(
         &format!("/boards/{id}"),
     )?;
     let layers = pad_shapes::Layers::new(board, &copper);
+    let mut marks = marks::Marks::new(board);
+    let mut lines = std::collections::BTreeMap::new();
     routes(
         board,
         &copper,
-        &mut growth,
-        &mut output,
+        (&mut growth, &mut marks),
+        (&mut output, &mut lines),
         &mut notes,
         &format!("/boards/{id}"),
     )?;
     let mut annotations = annotations::Writer::new(board, &copper, budget, format!("/boards/{id}"));
     let mut models = models::Models::new(with_models);
+    let areas = copper_areas::footprint_shapes(
+        board,
+        &copper,
+        budget,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     footprints(
-        (document, board),
+        (document, board, [lines, areas]),
         &layers,
         &mut growth,
-        (&mut annotations, &variants, &mut models),
+        (&mut annotations, &variants, &mut models, &mut marks),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -1168,7 +1338,7 @@ fn write_board(
     vias(
         board,
         (copper.as_slice(), layers.joins(), layers.mask_margin()),
-        &mut growth,
+        (&mut growth, &mut marks),
         &mut output,
         &mut notes,
         &format!("/boards/{id}"),
@@ -1177,16 +1347,18 @@ fn write_board(
         board,
         &copper,
         budget,
-        &mut output,
+        (&mut output, &mut marks),
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    annotations.board(&mut output, &mut notes)?;
+    let written = dimensions::dimensions(document, board);
+    annotations.board(&written, &mut marks, &mut output, &mut notes)?;
     annotations.list_layers(&mut output);
     if stack_written {
         colors::list_layers(board, &mut output);
     }
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    colors::write_materials(board, &mut output, &mut notes, &format!("/boards/{id}"));
     colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
     // All copper is written, so we know what needs the named rings.
     let mut meter = WorkMeter::new(budget);
@@ -1200,7 +1372,8 @@ fn write_board(
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);
     }
-    mask_settings::write_board_margin(&mut output, layers.mask_margin());
+    losses::write_marks(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    mask_settings::write_board_margin(&mut output, layers.mask_margin(), layers.paste_rule());
     if let Some(title) = losses::title_block(board) {
         // Where our boards have it: before the layer table.
         if let Some(at) = output.find("(layers ") {
@@ -1269,7 +1442,17 @@ fn write_board(
                 if place == 0 && matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
                     c.interval = Some([0.0, 1.0]);
                 }
-                match curve(&c) {
+                // A reversed piece is written the way the outline goes. A reader that follows
+                // the first line of the file then gets the same outline, and writes it the same.
+                let parts = if c.reversed {
+                    curve_with_ends(&c, &mut |a, b| (b, a)).map(|mut parts| {
+                        parts.reverse();
+                        parts
+                    })
+                } else {
+                    curve(&c)
+                };
+                match parts {
                     Some(parts) => geometry.extend(parts.into_iter().map(|part| (part, width))),
                     None => supported = false,
                 }
@@ -1314,6 +1497,13 @@ fn write_board(
         growth.check(&output, &notes)?;
     }
     let files = models.finish(document, &mut growth, &output, &mut notes)?;
+    marks.groups(
+        board,
+        &mut growth,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     pad_shapes::count_inherited(&mut notes);
     // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
     let nuls = output.matches('\0').count();

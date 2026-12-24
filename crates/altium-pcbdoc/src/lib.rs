@@ -25,6 +25,7 @@ mod layer_number;
 mod legacy_stack;
 mod mask;
 mod models;
+mod pairs;
 mod planes;
 mod pours;
 pub mod privacy;
@@ -39,7 +40,8 @@ mod texts;
 pub use models::checksum as model_checksum;
 
 use board_model::{
-    Board, Detection, InputFormat, Note, ReadError, ReadOutcome, Severity, MAX_INPUT_BYTES,
+    Board, CopperItem, Detection, InputFormat, Layer, Note, PadPaste, ReadError, ReadOutcome,
+    Severity, MAX_INPUT_BYTES,
 };
 
 /// Streams holding board objects that this version does not read yet. Each one that has data
@@ -215,9 +217,11 @@ impl InputFormat for Altium {
 
 impl Altium {
     /// Reads a board as [`InputFormat::read`] does, and also the drawings and texts on its
-    /// mechanical layers: courtyards, assembly drawings, and whatever else the designer drew
-    /// there. Each is on its own layer of kind [`board_model::LayerKind::Other`]. A design file
-    /// keeps them; the solid of a board does not show them.
+    /// mechanical and drill layers: courtyards, assembly drawings, and whatever else the designer
+    /// drew there. Each is on its own layer of kind [`board_model::LayerKind::Other`]. What is
+    /// drawn on Top Paste and Bottom Paste, openings of the solder paste stencil, is on a layer of
+    /// kind [`board_model::LayerKind::Paste`]. A design file keeps them; the solid of a board does
+    /// not show them.
     pub fn read_with_mechanical(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         self.read_board(bytes, &board_model::LayerMap::default(), true)
     }
@@ -402,6 +406,7 @@ impl Altium {
             let first = copper.len();
             pad_paste.extend(pads.paste.into_iter().map(|(i, p)| (first + i, p)));
             copper.extend(pads.items);
+            copper::draw_pads(pads.drawings, &mut layers, &mut graphics, &mut notes);
         }
         if let Some(data) = &vias6 {
             copper.extend(
@@ -421,6 +426,7 @@ impl Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
+        copper::note_unread_regions(&shape.unread_regions, &layers, &mut notes);
         // Each saved piece of a pour: its polygon record and its place in `copper`.
         let mut poured_pieces = Vec::new();
         let first_region = copper.len();
@@ -451,7 +457,18 @@ impl Altium {
         let design_rules =
             rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
         let classes6 = read_stream(&mut container, "/Classes6/Data")?;
-        let net_classes = classes::read(classes6.as_deref(), &layers.nets, &mut notes);
+        let designators: Vec<&str> = (components.placements.iter())
+            .map(|part| part.designator.as_str())
+            .collect();
+        let (net_classes, part_classes) =
+            classes::read(classes6.as_deref(), &layers.nets, &designators, &mut notes);
+        let mut kept = std::collections::BTreeSet::new();
+        for found in [
+            (net_classes.len(), "net class", "net classes"),
+            (part_classes.len(), "component class", "component classes"),
+        ] {
+            classes::only_converted(found, &mut notes, &mut kept);
+        }
         // A layer mapping reorders and splits the copper, so no pour can point at it then.
         let pours = pours::read(
             &pours::Streams {
@@ -521,9 +538,7 @@ impl Altium {
             None => Vec::new(),
         };
         if !mapping.0.is_empty() {
-            // A mapping may split a pad or move it off its layer, and then we do not know where
-            // its paste belongs. Pads that stay as they are keep it.
-            let kept = board_model::map_pad_roles_tracked_with_unplaced(
+            let after = board_model::map_pad_roles_tracked_with_unplaced(
                 &mut copper,
                 &mut graphics,
                 &layers.original_layers,
@@ -531,12 +546,7 @@ impl Altium {
                 &layers.unplaced,
                 &mut notes,
             )?;
-            let had = pad_paste.len();
-            pad_paste = kept
-                .into_iter()
-                .filter_map(|(from, to)| pad_paste.remove(&from).map(|paste| (to, paste)))
-                .collect();
-            let lost = had.saturating_sub(pad_paste.len());
+            let lost = follow_paste(&mut pad_paste, &after, &copper, &layers.layers);
             if lost > 0 {
                 notes.push(Note {
                     severity: Severity::Dropped,
@@ -585,11 +595,22 @@ impl Altium {
             }
         }
         let pairs_header = read_stream(&mut container, "/DifferentialPairs6/Header")?;
-        let pairs_len = streams
-            .iter()
-            .find(|s| s.path == "/DifferentialPairs6/Data")
-            .map_or(0, |s| s.len);
-        notes.extend(rules::pairs_note(pairs_header.as_deref(), pairs_len));
+        let pairs6 = read_stream(&mut container, "/DifferentialPairs6/Data")?;
+        let differential_pairs = pairs::read(
+            pairs_header.as_deref(),
+            pairs6.as_deref(),
+            &layers.nets,
+            &mut notes,
+        );
+        classes::only_converted(
+            (
+                differential_pairs.len(),
+                "differential pair",
+                "differential pairs",
+            ),
+            &mut notes,
+            &mut kept,
+        );
         // Copper mapped from another layer (artwork) has no net of its own.
         let nets_stated = mapping.0.is_empty() && layers.nets_stated();
         Ok(ReadOutcome {
@@ -609,14 +630,21 @@ impl Altium {
                 solder_mask_expansion,
                 design_rules,
                 net_classes,
+                differential_pairs,
+                part_classes,
                 nets_stated,
                 strata,
                 pad_paste,
                 pours: pours.pours,
                 pour_notes: pours.notes,
                 shown_names: Default::default(),
+                fabrication: Default::default(),
                 outline_width: None,
                 outline_segment_widths: Vec::new(),
+                marks: board_model::Marks {
+                    read_notes: kept,
+                    ..Default::default()
+                },
                 ..Board::default()
             },
             notes,
@@ -624,6 +652,45 @@ impl Altium {
             fonts,
         })
     }
+}
+
+/// Moves the paste of the pads, kept by copper index, to where a layer mapping put them. A pad
+/// that is now on an outer face takes its paste there, and one on an inner layer of the stack has
+/// none. Returns how many pads lost paste that may belong somewhere: those that are no longer a
+/// pad, and those on a copper layer with no known place.
+fn follow_paste(
+    paste: &mut std::collections::BTreeMap<usize, PadPaste>,
+    after: &board_model::MappedItems,
+    copper: &[CopperItem],
+    layers: &[Layer],
+) -> usize {
+    let mut old = std::mem::take(paste);
+    for (from, to) in &after.kept {
+        if let Some(value) = old.remove(from) {
+            paste.insert(*to, value);
+        }
+    }
+    for (from, to) in &after.moved {
+        let Some(CopperItem::Pad { layer, .. } | CopperItem::PolygonPad { layer, .. }) =
+            copper.get(*to)
+        else {
+            continue;
+        };
+        match layers.get(*layer) {
+            Some(Layer { side: Some(_), .. }) => {
+                if let Some(value) = old.remove(from) {
+                    paste.insert(*to, value);
+                }
+            }
+            Some(Layer {
+                position: Some(_), ..
+            }) => {
+                old.remove(from);
+            }
+            _ => {}
+        }
+    }
+    old.len()
 }
 
 /// The streams whose objects are counted per layer, for `layers` and for each layer in

@@ -276,6 +276,49 @@ fn only_a_rule_for_the_whole_board_is_a_minimum() {
     );
 }
 
+/// The neutral format has no constraint for the distance between holes or for the ring around
+/// one: a rule in the `board-minimum` language states each.
+#[test]
+fn stated_hole_distances_and_ring_widths_are_minimums() {
+    let all = json!([{ "type": "all" }]);
+    let opaque = |scope: &Value, expression: &str| {
+        json!({ "scope": scope, "constraint": {
+            "type": "opaque", "language": "board-minimum", "expression": expression
+        } })
+    };
+    let mut value = example();
+    value["boards"]["b1"]["rules"] = json!({
+        "holes": opaque(&all, "hole_to_hole 0.3"),
+        "ring": opaque(&all, "annular_ring 0.12")
+    });
+    let doc = document(value);
+    assert_eq!(
+        written(&doc)["board"]["design_settings"]["rules"],
+        json!({ "min_hole_to_hole": 0.3, "min_via_annular_width": 0.12 })
+    );
+
+    for (scope, expression) in [
+        (json!([{ "type": "net", "id": "n1" }]), "hole_to_hole 0.3"),
+        (all.clone(), "hole_to_hole 26"),
+        (all.clone(), "hole_to_hole -1"),
+        (all.clone(), "hole_to_hole NaN"),
+        (all.clone(), "hole_to_hole"),
+        (all.clone(), "courtyard 0.3"),
+    ] {
+        let mut value = example();
+        value["boards"]["b1"]["rules"] = json!({ "r": opaque(&scope, expression) });
+        let doc = document(value);
+        assert_eq!(written(&doc).get("board"), None, "{expression}");
+        let notes = project(&doc).notes;
+        assert!(
+            paths(&notes)
+                .iter()
+                .any(|p| p.starts_with("/boards/b1/rules/r")),
+            "{expression}"
+        );
+    }
+}
+
 #[test]
 fn a_minimum_kicad_would_replace_is_left_out() {
     for (min, kept) in [(25.0, true), (25.1, false)] {
@@ -296,17 +339,30 @@ fn only_what_is_left_out_or_changed_has_a_note() {
     assert_eq!(
         paths(&notes),
         [
-            "/project/id",
             "/project/name",
             "/boards/b1/rules/expression",
             "/boards/b1/rules/pair",
             "/boards/b1/rules/via",
-            "/boards/b1/differential_pairs/usb_data",
         ]
     );
     for note in &notes {
         assert_eq!(note.code, "target.feature_dropped");
         Registry::core().check_note(note).unwrap();
+    }
+}
+
+/// A minimum that a KiCad project stated is named after its setting, and that setting has it.
+#[test]
+fn a_rule_named_after_kicads_setting_loses_no_name() {
+    for (name, noted) in [("min_clearance", 0), ("Clearance around power", 1)] {
+        let mut value = example();
+        value["boards"]["b1"]["rules"] = json!({
+            "r": { "name": name, "scope": [{ "type": "all" }],
+                "constraint": { "type": "clearance", "min": 0.2 } }
+        });
+        let encoded = project(&document(value));
+        let found = messages(&encoded.notes, "/boards/b1/rules/r/name");
+        assert_eq!(found.len(), noted, "{name}");
     }
 }
 
@@ -434,10 +490,52 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     }
     // The board still loses the nets that nothing is on, and the project's own losses stay.
     assert!(paths(kept).contains(&"/boards/b1/nets/n4/net_name"));
-    assert!(paths(&all).contains(&"/boards/b1/differential_pairs/usb_data"));
+}
+
+#[test]
+fn a_pair_kicad_does_not_find_by_its_names_has_a_note() {
+    let path = "/boards/b1/differential_pairs/usb_data";
+    for (positive, negative, found) in [
+        ("USB_P", "USB_N", true),
+        ("CLK+", "CLK-", true),
+        ("DQ_P7", "DQ_N7", true),
+        ("L_P_0", "L_N_0", true),
+        ("u_p", "u_n", false),
+        ("D_P.1", "D_N.1", false),
+        ("MIX+", "MIX_N", false),
+        ("USB_N", "USB_P", false),
+        ("USB_DP", "USB_DM", false),
+    ] {
+        let mut value = example();
+        value["boards"]["b1"]["nets"]["n2"]["net_name"] = json!(positive);
+        value["boards"]["b1"]["nets"]["n3"]["net_name"] = json!(negative);
+        let notes = project(&document(value)).notes;
+        let said = messages(&notes, path);
+        assert_eq!(said.len(), usize::from(!found), "{positive} {negative}");
+        assert!(said
+            .iter()
+            .all(|m| m.starts_with("KiCad will not recognize")));
+    }
 }
 
 // ---- the minimums and priorities of a KiCad source ------------------------------------------
+
+#[test]
+fn external_fillets_of_the_source_go_into_the_project() {
+    let mut value = example();
+    value["extensions"] = json!({ "kicad.design_rules": { "version": "1", "required": false,
+        "value": { "zones_allow_external_fillets": true } } });
+    let encoded = project(&document(value));
+    let written: Value = serde_json::from_slice(&encoded.bytes).unwrap();
+    let settings = &written["board"]["design_settings"];
+    assert_eq!(settings["zones_allow_external_fillets"], json!(true));
+    let path = "/extensions/kicad.design_rules/zones_allow_external_fillets";
+    assert!(
+        !paths(&encoded.notes).contains(&path),
+        "{:?}",
+        encoded.notes
+    );
+}
 
 #[test]
 fn the_minimums_of_a_kicad_project_go_in_as_they_are_and_classes_keep_their_priority() {
@@ -959,4 +1057,27 @@ fn a_default_class_without_a_clearance_gets_one() {
         );
         assert!(messages(&notes, "/boards/b1/netclasses").is_empty());
     }
+}
+
+#[test]
+fn a_rule_left_out_later_still_blocks_the_rules_below_it() {
+    // Numbers: rank 5 for the class is written, rank 4 for a net of the class cannot be named,
+    // so rank 3 for the class is left out too.
+    let mut value = example();
+    value["boards"]["b1"]["nets"]["n2"]["net_name"] = json!("USB'P");
+    let rule = |scope: Value, rank: i32, min: f64| {
+        json!({ "scope": [scope], "priority": rank,
+            "constraint": { "type": "clearance", "min": min } })
+    };
+    let class = json!({ "type": "net_class", "id": "usb" });
+    value["boards"]["b1"]["rules"] = json!({
+        "high": rule(class.clone(), 5, 0.3),
+        "mid": rule(json!({ "type": "net", "id": "n2" }), 4, 0.25),
+        "low": rule(class, 3, 0.2)
+    });
+    let notes = project(&document(value)).notes;
+    let found = |id: &str| messages(&notes, &format!("/boards/b1/rules/{id}")).join(" ");
+    assert!(found("high").contains("custom rules file"));
+    assert!(found("mid").contains("cannot name"));
+    assert!(found("low").contains("is left out too"));
 }

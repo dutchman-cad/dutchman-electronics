@@ -335,19 +335,20 @@ fn thermal(thermal: b::PourThermal) -> n::Thermal {
 }
 
 /// Turns the zone `id` back into plain copper regions, one for each of its copper items, so that a
-/// zone that validation refuses loses no copper.
+/// zone that validation refuses loses no copper. Gives the number of its copper items, or `None`
+/// when `id` is no zone of the source.
 pub(crate) fn unzone(
     board: &mut n::Board,
     source: &b::Board,
     id: &str,
     work: &mut WorkMeter,
-) -> Result<bool, BudgetExceeded> {
+) -> Result<Option<usize>, BudgetExceeded> {
     let pour = id
         .strip_prefix("pour-")
         .and_then(|k| k.parse::<usize>().ok())
         .and_then(|k| source.pours.get(k));
     let (Some(pour), Some(zone)) = (pour, board.zones.remove(id)) else {
-        return Ok(false);
+        return Ok(None);
     };
     for &i in &pour.copper {
         let Some(b::CopperItem::Region {
@@ -363,6 +364,7 @@ pub(crate) fn unzone(
         board.copper_regions.insert(
             format!("copper-{i}"),
             n::CopperRegion {
+                owner: None,
                 name: None,
                 attributes: Default::default(),
                 source_ref: None,
@@ -373,5 +375,5 @@ pub(crate) fn unzone(
             },
         );
     }
-    Ok(true)
+    Ok(Some(pour.copper.len()))
 }

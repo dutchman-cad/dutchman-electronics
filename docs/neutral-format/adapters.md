@@ -31,16 +31,19 @@ not see them. This is a limited milestone 2 envelope.
 | Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. The saved fill of a [designed pour](#designed-pours) is a zone instead. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A pad with a hole, plated or not, has no copper on an internal plane unless the source draws some there. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source states that it has none keeps an empty number, and one whose number is unknown stays without one, with an encode note at `/copper/<index>/number` |
-| Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
+| Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). The reader's body planes follow from the sheets; a solder mask thickness that no written sheet holds is an encode loss that names it |
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
 | Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge; see [Fonts](#fonts) for TrueType), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
-| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). 3D model files the board holds become [model instances](#3d-models); height and bodies without a file get encode-loss notes |
+| Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). 3D model files the board holds become [model instances](#3d-models); height gets an encode-loss note, and a body without a file gets [one we make](#part-bodies-without-a-model-file) for KiCad and Circuit JSON |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
-| Free models and appearance | Outside this initial envelope: `target.feature_dropped` per populated field |
-| Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance`, `track_width`, or `hole_size`), with its source kind and scope as attributes. A width that differs by layer is left out of the neutral rule. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. When no clearance rule becomes a neutral rule and every one that is on states a least clearance, the rule `clearance-least` holds the smallest of them for every object, with a `target.intent_flattened` note ([how](../altium-design-rules.md#what-we-read)). Only the [Altium reader](../altium-design-rules.md) supplies rules |
-| Net classes | Net classes with their names, and the class of each net. A net that has a class but no copper is added. A class gets no width, clearance, or other value; when a design rule that is on names it in its scope, one `Degraded` `rule.opaque_retained` note at `/boards/board/netclasses` counts and names such classes. Only the [Altium reader](../altium-design-rules.md#net-classes) supplies classes |
+| Free models | For KiCad and Circuit JSON, model instances on a [stand-in component](#bodies-of-no-part), with `target.intent_flattened`; for other targets `target.feature_dropped` |
+| Appearance | Solder mask and silkscreen colors and copper finishes that the source states are kept (see [The sheets of the stack](#the-sheets-of-the-stack)); what else of the look is not kept gets `target.feature_dropped` |
+| Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance`, `edge_clearance`, `track_width`, `hole_size`, or [a smallest size](#design-rules-that-state-a-smallest-size)), with its source kind and scope as attributes. A width that differs by layer is left out of the neutral rule. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. A clearance or width rule for exactly one net or net class also becomes a neutral rule, with that selector, when the [priorities can be kept](../altium-design-rules.md#rules-for-one-net-or-net-class). When no clearance rule becomes a neutral rule and every one that is on states a least clearance, the rule `clearance-least` holds the smallest of them for every object, with a `target.intent_flattened` note ([how](../altium-design-rules.md#what-we-read)). Only the [Altium reader](../altium-design-rules.md) supplies rules |
+| Net classes | Net classes with their names, and the class of each net. A net that has a class but no copper is added. A class gets a clearance and a track width only from a design rule for it that became a neutral rule; when a design rule that is on names it in its scope and did not, one `Degraded` `rule.opaque_retained` note at `/boards/board/netclasses` counts and names such classes. Only the [Altium reader](../altium-design-rules.md#net-and-component-classes) supplies classes |
+| Differential pairs | Each pair with its name and its two nets, also those without copper. Pairs are never worked out from net names. Only the [Altium reader](../altium-design-rules.md#differential-pairs) supplies pairs; the KiCad writer notes those that KiCad will not find by their names |
+| Component classes | A group of the class's parts with the class name and the attribute `kind` of `component_class` (see [the model](model.md)). The Altium and KiCad readers supply them |
 | Reader notes | Decode notes: `source.unsupported_dropped` for dropped data; `legacy.unclassified` for other diagnostics |
 
 We split major arcs and full turns into two exact arcs of at most 180 degrees.
@@ -56,6 +59,20 @@ outline size, thickness, track endpoints, and width, plus repeatable canonical
 JSON bytes. Fusion f03-smd and f04-tht add expected.json placement and unplated-hole checks.
 We also check resistor pad count, local positions, and dimensions, including rotated and bottom placements, plus the plated-pad hole and copper dimensions. Fusion checks also retain expected plated-pad drill counts and diameters. This adapter makes no lossless claim.
 
+## Design rules that state a smallest size
+
+The neutral format has no constraint for the distance between holes or for the ring around a
+hole. Its `opaque` constraint holds them without a change to the schema, with the `language`
+`board-minimum` and an `expression` of a name, a space, and millimeters:
+
+| `expression` | It states |
+|---|---|
+| `hole_to_hole 0.254` | The least distance between the edges of two holes |
+| `annular_ring 0.15` | The narrowest copper ring around a plated hole, from the hole's edge to the copper's edge |
+
+The model's `validate` gives no note for such a rule. Another expression in this language, or a
+length that is not a finite number of zero or more, is an opaque rule like any other.
+
 ## 3D models
 
 A model file that the source board holds becomes one embedded resource for each different file,
@@ -69,9 +86,73 @@ One model file may have at most 12 MiB, and all of them together at most 32 MiB 
 conversion to KiCad does not write the neutral file, and takes up to [what the KiCad board
 holds](kicad-writer.md#3d-models). A model that is left out has a note at its part.
 
-These are not carried: a linked model file the board does not hold, a body
-that is only an outline with a height or a ball, the part's height, a model's opacity, and bodies
-that belong to no part.
+### Part bodies without a model file
+
+A part's body may be only a flat outline with a height (a cylinder is one, with a circle as its
+outline) or a ball. A conversion to KiCad or Circuit JSON makes a STEP file for it
+(`convert_read_with_bodies`), and the file becomes a resource and a model instance like any
+other. The outline is extruded from the body's standoff to its height, in the part's frame, and
+the body's turns and offset apply. The
+solid has the body's color when the board states one. A tilted cylinder keeps its turns.
+
+Each shape is written at its own origin, and the instance moves it into place, so the same shape
+at many places, also in different footprints, is one file. The board file is hostile input, so we
+bound what we make: 2048 different shapes, 32 MiB for their files, 1024 pieces in one outline,
+and 500000 outline points over all shapes (an arc counts 72). The limits of model files above
+apply too.
+
+A body over these bounds has a note at its part, and so has one that makes no solid (an outline
+that crosses itself or does not close, or no height). The rest of the board converts. A body that
+is fully see-through is left out with a note. For any other see-through body, the solid keeps the
+opacity on its instance, as `(opacity 0.5)`: KiCad gets it, and Circuit JSON has a note instead.
+
+A neutral file gets no such files: the body has a note at its part.
+
+These are not carried: a linked model file the board does not hold, the part's height, and the
+opacity of a model file the board holds. A KiCad board's [links](#links-of-a-kicad-board) are the exception.
+
+### Links of a KiCad board
+
+A KiCad board often links its models without holding them. For such a source and a KiCad or
+neutral target (`convert_read_keeping_links`), each link becomes a resource with `storage`
+`linked` and the link as its `uri`, once for each different link. We hold no bytes of it, so its
+`byte_length` is 0 and its `sha256` that of no bytes. Each part that uses it gets a model
+instance with the offset, turn, and scale; a hidden model has `visible` false, and an opacity is
+the `source` of the instance's `appearance`, in KiCad's words: `(opacity 0.5)`. Other targets
+and other sources leave links out with a note.
+
+- A link through a variable, or a relative path, stays as the source has it.
+- An absolute path, or one through a folder named `home` or `Users`, can name a person or a
+  computer, which `privacy-check` counts as a personal trace. Only its file name stays, after
+  `${KIPRJMOD}/`. When that would give two different links one name (two folders with a file of
+  that name, or one such folder beside a link that the source has to that name in the project's
+  folder; names compared without case), each link that would lose its folder is omitted with a
+  note that names the file. No part gets the model of another.
+- A link that is longer than 1024 bytes, holds control characters, or names no file is left out.
+- One note names the files to copy along, and the variables of the designer's own. A link through
+  KiCad's library variables (`${KICAD10_3DMODEL_DIR}`, older names, and `${KISYS3DMOD}`) needs
+  nothing.
+
+For a KiCad target, the `convert` command first looks at the place of each shown link that
+starts with `${KIPRJMOD}`, is relative, or is absolute. A STEP file there (or a STEP file of the
+same name beside a mesh) goes into the new board as a model the board holds. It searches no
+folders, follows no `..`, and takes nothing of a KiCad library.
+
+### Bodies of no part
+
+A board may have 3D bodies that belong to no part, such as a case. A conversion to KiCad or
+Circuit JSON puts them on
+a stand-in component that has the attribute `holds` with the value `bodies_of_no_part`
+(see [the model](model.md#components-pads-and-drilling)). The stand-in is on top, at the board's
+origin, and not turned, so a model's offset is the body's place on the board, and its height and
+turn are those of the source. One stand-in holds at most 64 models, so a board with more has more
+stand-ins. A body below the board stays on the top stand-in, with its negative height. A note at
+`/free_models` counts the bodies. A body that is left out has a note of its own, at
+`/free_models/<index>`.
+
+A body that the source shows fully see-through (opacity zero) is written too, but hidden. For a
+part's body without a model file, and for one with an opacity between zero and one, the rules
+above do not change. A neutral file leaves the bodies of no part out, with a note.
 
 ## Tolerance
 
@@ -84,7 +165,8 @@ Only the Altium and KiCad readers list the sheets of the stack. For the other fo
 an unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
 with an encode note; these generated designators do not claim source identities.
-Paste artwork already represented as graphics stays on its original layer. Only the Altium reader
+Paste artwork already represented as graphics stays on its original layer; `convert` reads what is
+drawn on the paste layers of an Altium board so. Only the Altium reader
 says which [pads get paste](#solder-paste-of-pads). Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
 
@@ -156,8 +238,73 @@ factor lies in the middle. A symbol font can be far outside this range.
 
 A one-line text placed by its baseline keeps it: its place moves down by 0.17 KiCad sizes, to the
 bottom anchor. KiCad 10.0.9 puts the baseline there in every family above, and our DejaVu boards
-show that an Altium text's place is its baseline. Along the line, KiCad starts the first letter at
+show that an Altium text's place is its baseline. (Circuit JSON has a rule of its own:
+[Where a text stands in Circuit JSON](#where-a-text-stands-in-circuit-json).) Along the line, KiCad starts the first letter at
 its side bearing and Altium starts the ink at the anchor, which the note of the text says.
+
+### Where a text stands in Circuit JSON
+
+Altium places a string by the left end of the line its letters stand on: for a stroke font the
+pen line starts there (our `altium-all-features` Gerber export starts the pen lines of "Sans" at
+(25, 27), the text's own place), and for a TrueType font the ink starts there and stands on it.
+The neutral document cannot say that: its anchors are the nine of a box. So `convert --to
+tscircuit` moves such a text itself, from the place in the source board.
+
+The definitions we vendor give a text `anchor_position`, `anchor_alignment`, and `font_size`
+without saying what they are measured from ([`pcb_silkscreen_text.ts`](../../third_party/circuit-json/src/pcb/pcb_silkscreen_text.ts)),
+and the repository's [README](https://github.com/tscircuit/circuit-json/blob/main/README.md) says
+no more: it declares `anchor_alignment: NinePointAnchor`. Our assumption is the one our reader
+draws with: the outer edges of the drawn letters of `tscircuit2024` (the alphabet's pen strokes,
+0.09 of the size wide) lie on the anchor. So for `bottom_left`:
+
+| Source font | The anchor, from the source's place, in the text's own frame |
+|---|---|
+| Stroke | Half a pen left. Down by half a pen and by what the lowest letter reaches below the line of the capitals (0.94897 of the alphabet's unit box) |
+| TrueType | Not sideways. Down by what the lowest letter reaches below that line, so that the lower edge of the ink of the other letters is on the baseline |
+
+Turned and mirrored texts, also on the bottom, move in their own frame. A `geometry.approximated`
+note gives the farthest move of the file: a program that reads the anchor in another way can
+draw the letters that far from there. We do not move a text of several lines, one that starts
+with a space, one with a character the alphabet does not have, a knockout text, a turned note
+text, or a mirrored fabrication note text; the note on the baseline stays for those, also for a
+TrueType text that the adapter put by its bottom. The letters
+are still those of Circuit JSON's font.
+
+A Circuit JSON made from a neutral document has no source board: there the texts stay where the
+document has them.
+
+### How large a text is in Circuit JSON
+
+Neither the definitions nor the repository's README say what `font_size` measures. Our reader
+draws capitals 0.677974 of it high (pen line to pen line, 0.270996 to 0.94897 of the alphabet's
+unit box) with a pen 0.09 of it wide, each character 0.692052 of it after the last, and lines
+1.152 of it apart. Written as the source's height, a text was drawn a third too low. So for a
+text of an Altium or KiCad board, `convert --to tscircuit` picks the size itself:
+
+1. The size at which the capitals are as high as the source's. A stroke font's height is
+   measured from pen line to pen line: Altium's height and KiCad's size are that (our Gerber
+   export and [KiCad's text metrics](../kicad-text-metrics.md)). A TrueType font's capitals are
+   measured as ink, in the font file (its `H`): an Altium height is the Windows cell and a KiCad
+   size about 1.4 to the em, so neither is the capitals' height.
+2. The size at which the longest line is as long as the source's, plus 9.5 percent.
+3. For several lines, the size at which the block is as high as the source's.
+
+The smallest of these counts, but never less than the size we wrote before (the source's height,
+or for TrueType the KiCad size). The 9.5 percent keep Altium's Default font at its height: on the
+lines of our `stroke-fonts` and text boards, Circuit JSON's letters are 3 to 9.1 percent longer
+at that height. Narrow characters make a short string differ more ("R1" by 24 percent). Sans Serif,
+Serif, and most TrueType fonts are narrower than Circuit JSON's letters, so their texts get lower
+capitals than the source's, and a `geometry.approximated` note says by how much.
+
+Without the widths of a stroke text's letters we take the first size. Without the font file of a
+TrueType text we keep the size we wrote before. A note says so in both cases. Widths of installed
+fonts are not used, so the result does not depend on the computer.
+
+Eagle's `size` keeps its own value: no board of ours shows what height it means. The neutral
+document and a Circuit JSON made from it keep their sizes. Our reader turns Circuit JSON text into
+strokes, so a file read back has the letters at the height drawn, and a file by others is drawn
+as before. We write no `knockout_padding`, so a knockout text's box keeps Circuit JSON's default
+of 0.2 mm.
 
 ## Text on copper
 
@@ -234,14 +381,37 @@ The KiCad reader takes its sheets from `setup` > `stackup`. A dielectric of seve
 one stratum for each, all with the name of that dielectric. Each sheet keeps its thickness,
 material, dielectric constant, and loss tangent, and `F.Cu` and `B.Cu` keep the `copper_finish`
 word. It lists no sheets when the stack-up does not run from `F.Cu` to `B.Cu` with every copper
-layer and a thickness for each copper and dielectric sheet. The type of a dielectric (core or
-prepreg) has no place in the document and stays a note.
+layer and a thickness for each copper and dielectric sheet.
+
+The document keeps the type of a dielectric (core or prepreg), its `color` as the stratum's
+`color` attribute, and a locked thickness as the stratum's `locked`. The material of a silkscreen
+is the `material` attribute of its layer. The stack itself keeps what it asks of the board maker:
+`dielectric_constraints` as `impedance_controlled`, `edge_connector` as `edge_connector` and
+`bevelled_edge_connector`, and `castellated_pads` and `edge_plating` under their own names.
+
+The neutral document's `appearance` holds only colors that the source file states. A solder mask
+or silkscreen color that a file gives by numbers is `rgba` alone (Altium's are those of its 3D
+view, saved with the board). A color that a file gives by a word keeps the word as `source`; a
+`#RRGGBB` word also gives `rgba` its own numbers, and a Gerber job file's or tscircuit board's
+color name gives no `rgba`, because the file gives the name no value. The default colors of our
+KiCad and tscircuit readers, which the file lacks, are left out. The name of a copper finish
+(Altium, a Gerber job file, KiCad) is the `finish` of the outer copper sheet, and a color that
+both finishes share is `appearance.surface_finish`; a finish thickness is not carried. Circuit
+JSON has one solder mask color and one silkscreen color (the top's) and no copper finish.
+
+A KiCad board without a stack-up states no thickness for any sheet. Its copper layers stand in the
+stack in order with no thickness, and nothing about the stack is noted: the reader's default
+planes serve drawing only.
+
 
 | What we read | Measured |
 |---|---|
 | The bare word `addsublayer` starts the next sheet of a dielectric | `k10-sublayers.kicad_pcb`, which KiCad 10.0.9 saved: three sheets of 0.11, 0.13, and 0.17 mm |
 | `material`, `epsilon_r`, and `loss_tangent` of a sheet | `k10-sublayers.kicad_pcb` and `stackup-4layer-0p8-resaved.kicad_pcb` |
 | `copper_finish` | `k10-four-layer-stackup.kicad_pcb` (`None`) and `k10-all-features.kicad_pcb` (`ENIG`) |
+| `color` on a dielectric sheet, also on a further one | `k10-fab-stackup.kicad_pcb`, which KiCad 10.0.9 saved |
+| `(thickness N locked)` | `k10-fab-stackup.kicad_pcb` |
+| `dielectric_constraints`, `edge_connector`, `castellated_pads`, `edge_plating` | The [published board format](https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/), "Stack Up Settings"; all but `castellated_pads` also in `k10-fab-stackup.kicad_pcb` and its job file |
 
 A list `(addsublayer ...)` is not what KiCad saves: KiCad 10.0.9 drops it, so we leave it out with
 a note.
@@ -273,6 +443,15 @@ board and say in a note what became of the object. A valid document passes this 
   copper either, and gets a `target.feature_dropped` note at `/copper/<index>/size`.
 - **A pad or via on a layer that the board does not have** is left out with a note at
   `/copper/<index>`.
+- **A line or arc with a width of zero** cannot be written: the document has no line without a
+  width. On a silkscreen or mechanical layer (with courtyards and assembly drawings) we give it a
+  width of 0.1 mm, with one `geometry.approximated` note for the whole board that names the width
+  and the count. KiCad 10.0.9, run as a program, gives a zero-width line or arc that same width
+  when it loads a board. Our own CC0 boards have no such line, so no Gerber of ours shows what
+  Altium plots for one; openly licensed boards have them on mechanical layers and on the top
+  overlay. On copper, solder mask, paste, and outline layers a stated width could change the
+  product, so the line or track is left out, with a note that names the layer and the place. A
+  filled area has no border of its own and stays.
 - **A contour that crosses itself** is taken apart where it meets itself, as described below.
 - **Every other object that validation refuses** is left out: a track, via, filled area, drawing,
   text, design rule, variant, pad, or part. Its `target.feature_dropped` note has the object's
@@ -322,6 +501,7 @@ stack](#the-sheets-of-the-stack) needs them. Only a sheet gives them a thickness
 | Tented or open, by side | `tenting` on the mask layer of that side. A side the source does not mention stays unknown |
 | An expansion of the pad or via itself | `margins` on that side, with no `inherited_from`. It stays on a tented side too |
 | The board's expansion | `margins` on each open side without a value of its own, with `inherited_from` set to `board_rule`. A via takes it only on the sides its ring reaches |
+| A footprint's expansion | `margins` on each open side of its pads without a value of their own, with `inherited_from` set to `footprint` |
 
 The document has no field for the board's expansion itself, so a `target.intent_flattened` note at
 `/solder_mask_expansion` gives its value and counts the pads and vias that took it. When none
@@ -351,13 +531,36 @@ paste layers in this order of precedence from copies of `k10-one-thru-hole-pads`
 added. A nonzero margin ratio, from the same three places, is kept beside the expansion as the
 margin's `ratio`: each axis of the opening grows by the expansion plus that share of the pad's size
 along it, as KiCad plots `k9-paste-ratio`. The KiCad writer writes both; the Circuit JSON writer
-leaves such paste out, with a note. With a layer mapping, a pad
+leaves such paste out, with a note.
+
+A custom pad is different: KiCad moves its whole outline, with its anchor and shapes, by the
+expansion plus the ratio times the anchor's width, on both axes, as it plots `k9-custom-paste`. The
+neutral shape does not keep the anchor, so the reader writes that distance as the pad's own
+`absolute` margin, without `ratio` or `inherited_from`, and a note counts these pads. The stencil
+opening stays the same, but a later change of the board's or footprint's paste setting does not
+reach such a pad.
+
+With a layer mapping, a KiCad pad
 that the mapping leaves as it is keeps its paste, and a note counts the pads whose paste is omitted.
+A pad that moves to another copper layer also keeps how pours join it.
+
+With a layer mapping, the paste of an Altium pad goes where its copper goes:
+
+| The mapping puts the pad's layer on | Paste of the pad |
+|---|---|
+| Nothing new (the pad's layer stays) | Kept |
+| The top or the bottom of the copper | Kept, with the same margin, on the paste layer of that face |
+| An inner layer of the stack | None, and no note: an inner pad gets no stencil opening |
+| Every copper layer (`copper-Multi-Layer`), or a layer with no known place | Omitted, with a note |
+| A drawing, paste, or mask layer, or nothing | Omitted, with a note: the pad is no longer a pad |
+
+A pad through the board has no paste setting in the Altium reader, so a mapping takes none from it.
 
 | Source | Neutral padstack |
 |---|---|
 | The board's paste rule | `margins` on the paste layer, with `inherited_from` set to `board_rule` |
 | An expansion of the pad itself | `margins` on the paste layer, with no `inherited_from` |
+| A footprint's paste margin or ratio, for a pad that sets neither | `margins` on the paste layer, with `inherited_from` set to `footprint` |
 | No paste | `no_copper` on the paste layer |
 | Unknown | Nothing |
 
@@ -420,7 +623,7 @@ is limited: a board with too many overlapping pours keeps the order found up to 
 note.
 
 Every other pour stays as copper only, with a note that says why: a hatched or outline-only pour,
-a pour with a curved edge, a pour without saved copper, and a pour with anything we could not read.
+a pour with an arc or another curved edge we could not read, a pour without saved copper, and a pour with anything we could not read.
 A zone that validation refuses becomes plain copper regions again, with a note. These notes are
 made only here; the notes of the read, which package manifests hold, do not change.
 
@@ -604,8 +807,9 @@ Our reader leaves out solder paste, fabrication notes, and courtyards, and count
 notes, which stay on the converted document. The board that holds the panel is left out as well: each
 board of a panel is converted on its own and keeps its place.
 
-A stroke or a trace that ends where it starts has no length, so it is left out with a note.
-tscircuit's glyphs for `<` and `>` hold such strokes.
+A stroke or a trace that ends where it starts has no length. It is a dot as wide as its pen or
+trace, so it is written as a filled circle of that size, with a note. One without a width draws
+nothing and is left out with a note. tscircuit's glyphs for `<` and `>` hold such strokes.
 
 A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`: Circuit
 JSON does not say whether such copper is on no net.

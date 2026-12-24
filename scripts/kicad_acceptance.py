@@ -342,10 +342,18 @@ def children(node, name):
     return [c for c in node if isinstance(c, list) and c[:1] == [name]]
 
 
-def zone_nets(board):
-    """The net name of each copper zone (empty for none). Rule areas hold no copper."""
-    return [net[0][-1] if (net := children(zone, 'net')) else ''
-            for zone in children(board, 'zone') if not children(zone, 'keepout')]
+def zone_layers(board):
+    """The net name (empty for none) and layer of each layer of each copper zone. A zone on several
+    layers counts once on each. Rule areas hold no copper."""
+    found = []
+    for zone in children(board, 'zone'):
+        if children(zone, 'keepout'):
+            continue
+        net = children(zone, 'net')
+        layers = [word for node in children(zone, 'layer') + children(zone, 'layers')
+                  for word in node[1:]]
+        found += [(net[0][-1] if net else '', layer) for layer in layers or [None]]
+    return found
 
 
 # --- Filled copper ------------------------------------------------------------------------------
@@ -493,17 +501,30 @@ def closed(pieces, place=lambda x, y: (x, y)):
     return outline
 
 
+def footprint_shapes(board, *kinds):
+    """The drawings of these kinds in footprints, each as the board's drawing of that kind, with
+    the designator of its part and what puts its points on the board."""
+    for part in children(board, 'footprint'):
+        reference, _, on_board = part_frame(part)
+        for kind in kinds:
+            for shape in children(part, f'fp_{kind}'):
+                yield ['gr_' + kind, *shape[1:]], reference, on_board
+
+
 def filled_copper(board):
-    """The filled polygons and circles on copper: layer, net name (empty for none), and outline."""
+    """The filled polygons and circles on copper, of the board and of its footprints: layer, net
+    name (empty for none), part, and outline."""
     found = []
-    for shape in children(board, 'gr_poly') + children(board, 'gr_circle'):
+    shapes = [(shape, '', lambda x, y: (x, y))
+              for shape in children(board, 'gr_poly') + children(board, 'gr_circle')]
+    for shape, reference, place in [*shapes, *footprint_shapes(board, 'poly', 'circle')]:
         layer, fill = children(shape, 'layer')[0][1], children(shape, 'fill')
         if layer.endswith('.Cu') and fill and fill[0][1] in ('yes', 'solid'):
             net = children(shape, 'net')
             stroke = children(shape, 'stroke')
-            found.append({'layer': layer, 'net': net[0][-1] if net else '', 'part': '',
+            found.append({'layer': layer, 'net': net[0][-1] if net else '', 'part': reference,
                           'width': float(value(stroke[0], 'width', 0)) if stroke else 0.0,
-                          'outline': file_outline(shape)})
+                          'outline': file_outline(shape, place)})
     return found
 
 
@@ -522,6 +543,39 @@ def zone_fills(board):
     return found
 
 
+def zone_key(zone):
+    """What tells a zone apart after KiCad saved the board: net, layers, priority, and outline."""
+    net = children(zone, 'net')
+    points = sorted((round(x, 4), round(y, 4))
+                    for polygon in children(zone, 'polygon')
+                    for pts in children(polygon, 'pts')
+                    for x, y in (xy(point) for point in pts[1:] if point[0] == 'xy'))
+    layers = tuple(layer[1:] for name in ('layer', 'layers') for layer in children(zone, name))
+    return (net[0][-1] if net else '', str(layers), float(value(zone, 'priority', 0)),
+            tuple(points))
+
+
+def never_filled(board):
+    """The `zone_key` of each copper zone that the file holds without a fill, and does not call
+    filled. KiCad fills such a zone for the first time when it fills the board again."""
+    return {zone_key(zone) for zone in children(board, 'zone')
+            if not children(zone, 'keepout') and not children(zone, 'filled_polygon')
+            and not any('yes' in fill[1:] for fill in children(zone, 'fill'))}
+
+
+def without_zones(board, keys):
+    """The board without the zones of these keys."""
+    return [item for item in board
+            if not (isinstance(item, list) and item[:1] == ['zone'] and zone_key(item) in keys)]
+
+
+def unfilled_nets(board):
+    """The names of the nets of the zones that the document holds without a fill."""
+    return {board['nets'][zone['net']['id']]['net_name']
+            for zone in board.get('zones', {}).values()
+            if 'fill' not in zone and (zone.get('net') or {}).get('state') == 'net'}
+
+
 # --- Tracks, vias, and pads in a board file -----------------------------------------------------
 
 def value(node, name, default=None):
@@ -536,16 +590,39 @@ def copper_layers(board):
 
 
 def file_tracks(board):
-    """Every track and arc: layer, net name (empty for none), width, ends, and middle."""
+    """Every track and arc, and every line and arc on copper in a footprint: layer, net name
+    (empty for none), part (empty for a track), width, ends, and middle."""
     found = []
-    for track in children(board, 'segment') + children(board, 'arc'):
-        start, end = xy(children(track, 'start')[0]), xy(children(track, 'end')[0])
-        half = (xy(children(track, 'mid')[0]) if track[0] == 'arc'
+    tracks = [(track, '', lambda x, y: (x, y))
+              for track in children(board, 'segment') + children(board, 'arc')]
+    for shape, reference, place in footprint_shapes(board, 'line', 'arc'):
+        if value(shape, 'layer', '').endswith('.Cu'):
+            tracks.append((shape, reference, place))
+    for track, reference, place in tracks:
+        arc = track[0] in ('arc', 'gr_arc')
+        start, end = (place(*xy(children(track, name)[0])) for name in ('start', 'end'))
+        half = (place(*xy(children(track, 'mid')[0])) if arc
                 else tuple((a + b) / 2 for a, b in zip(start, end)))
-        found.append({'type': 'arc' if track[0] == 'arc' else 'track',
+        width = (value(children(track, 'stroke')[0], 'width') if track[0].startswith('gr_')
+                 else value(track, 'width'))
+        found.append({'type': 'arc' if arc else 'track', 'part': reference,
                       'layer': value(track, 'layer'), 'net': value(track, 'net', ''),
-                      'width': float(value(track, 'width')), 'ends': (start, end), 'middle': half})
+                      'width': float(width), 'ends': (start, end), 'middle': half})
     return found
+
+
+def tracks_alone(tracks, strokes):
+    """The tracks of a board file without the lines of footprints that are `strokes`, drawings of
+    the document on copper. The zones column compares those."""
+    left = list(tracks)
+    for stroke in strokes:
+        same = next((t for t in left if t['part'] and stroke['ends']
+                     and t['part'] == stroke['part'] and t['layer'] == stroke['layer']
+                     and near(t['width'], stroke['width'])
+                     and all(near(a, b) for a, b in zip(t['middle'], stroke['middle']))), None)
+        if same is not None:
+            left = [t for t in left if t is not same]
+    return left
 
 
 def rings(node, layers):
@@ -582,7 +659,7 @@ def joining_copper(board):
             for a, b in zip(points, points[1:] + points[:1]):
                 outline.line(a, b)
             add(value(fill, 'layer'), value(zone, 'net', ''), 'zone', outline, 0.0)
-    for shape in filled_copper(board):
+    for shape in [shape for shape in filled_copper(board) if not shape['part']]:
         add(shape['layer'], shape['net'], 'shape', shape['outline'], 0.0)
     return found
 
@@ -794,9 +871,12 @@ def file_texts(board, own=False):
     return found
 
 
+# KiCad's layers of notes that no side has. A layer of the document with one of these names is
+# that layer in the file.
+NOTE_LAYERS = ('Dwgs.User', 'Cmts.User', 'Eco1.User', 'Eco2.User', 'Margin',
+               *(f'User.{number}' for number in range(1, 46)))
 # The layers of the drawings column.
-DRAWING_LAYERS = ('.SilkS', '.Mask', '.Fab', '.CrtYd',
-                  *(f'User.{number}' for number in range(1, 46)))
+DRAWING_LAYERS = ('.SilkS', '.Mask', '.Fab', '.CrtYd', *NOTE_LAYERS)
 
 
 def via_openings(board):
@@ -857,6 +937,10 @@ def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask'), said=()):
             (x, y), edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
             r = math.dist((x, y), edge)
             x, y = place(x, y)
+            if r <= width / 2 + ROUNDING:
+                # The pen covers the middle, so KiCad plots a disc.
+                item['disc'] = Outline()
+                item['disc'].disc((x, y), r + width / 2)
             pieces = [((x + r, y), (x, y + r), (x - r, y)), ((x - r, y), (x, y - r), (x + r, y))]
         elif shape[0] in ('gr_line', 'gr_arc'):
             start, end = (place(*xy(children(shape, name)[0])) for name in ('start', 'end'))
@@ -976,6 +1060,10 @@ def file_pads(board):
     joining = joining_copper(board)
     general = next((float(value(setup, 'pad_to_mask_clearance', 0))
                     for setup in children(board, 'setup')), 0.0)
+    # A pad's own paste margin counts before its footprint's, and that before the board's.
+    paste = {name: next((float(value(setup, stated, 0)) for setup in children(board, 'setup')), 0.0)
+             for name, stated in (('margin', 'pad_to_paste_clearance'),
+                                  ('ratio', 'pad_to_paste_clearance_ratio'))}
     for part in children(board, 'footprint'):
         reference, _, on_board = part_frame(part)
         drawn = {'F.Mask': [], 'B.Mask': []}
@@ -986,6 +1074,11 @@ def file_pads(board):
             read = file_pad(pad, stack, on_board, joining)
             margin = value(pad, 'solder_mask_margin', value(part, 'solder_mask_margin', general))
             read.update(ref=reference, drawn=drawn, mask_margin=float(margin))
+            read['paste_margin'] = float(value(pad, 'solder_paste_margin', value(
+                part, 'solder_paste_margin', paste['margin'])))
+            read['paste_ratio'] = float(value(pad, 'solder_paste_margin_ratio', value(
+                part, 'solder_paste_margin_ratio', value(
+                    part, 'solder_paste_ratio', paste['ratio']))))
             found.extend(by_face(read) if pad[2] == 'smd' else [read])
     return found
 
@@ -1278,6 +1371,29 @@ def curve_pieces(used):
     return [tuple(at(t) for t in stops[i:i + 3]) for i in range(0, 2 * parts, 2)]
 
 
+def whole_circle(path):
+    """The path as one circle when it is arcs that go once around: KiCad has one drawing for it."""
+    curves = [used['curve'] for used in path]
+    if len(curves) < 2 or any(c['type'] != 'arc' for c in curves):
+        return path
+    first, around, end = curves[0], 0.0, None
+    for used, c in zip(path, curves):
+        a, b = used.get('interval') or (0.0, 1.0)
+        if used.get('reversed'):
+            a, b = b, a
+        sweep = c['sweep'] * (b - a)
+        start, stop = (turned(c['radius'], 0.0, c['start_angle'] + c['sweep'] * t) for t in (a, b))
+        if (math.dist((c['center']['x'], c['center']['y']),
+                      (first['center']['x'], first['center']['y'])) > ROUNDING
+                or abs(c['radius'] - first['radius']) > ROUNDING or sweep * around < 0
+                or end is not None and math.dist(start, end) > ROUNDING):
+            return path
+        around, end = around + sweep, stop
+    if abs(abs(around) - 360) > ROUNDING:
+        return path
+    return [{'curve': {'type': 'circle', 'center': first['center'], 'radius': first['radius']}}]
+
+
 def neutral_tracks(board_id, board):
     """What a board file should hold for each curve of each route. An arc of more than 180
     degrees is two arcs there. A route we cannot compare has no ends."""
@@ -1285,6 +1401,7 @@ def neutral_tracks(board_id, board):
     for route_id, route in board.get('routes', {}).items():
         state = (route.get('net') or {}).get('state', 'unknown')
         track = {'path': f'/boards/{board_id}/routes/{route_id}', 'label': f'track {route_id}',
+                 'part': owner_of(board, route),
                  'layer': copper_name(board, route['layer']), 'state': state,
                  'net': board['nets'][route['net']['id']]['net_name'] if state == 'net' else '',
                  'width': route['width'].get('width')}
@@ -1313,6 +1430,11 @@ def owner_of(board, item):
     if owner.get('kind') != 'component':
         return ''
     return board['components'][owner['id']]['designator']
+
+
+def of_part(item):
+    """Whether an object of the board is part of a component's footprint."""
+    return (item.get('owner') or {}).get('kind') == 'component'
 
 
 def own_items(board, kind):
@@ -1344,7 +1466,7 @@ def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask'), user=None):
                           'holed': bool(region.get('holes'))})
             if width is None or not region.get('holes'):
                 continue
-        pieces = [curve_pieces(used) for contour in contours for used in contour]
+        pieces = [curve_pieces(used) for contour in contours for used in whole_circle(contour)]
         if None in pieces or width is None:
             strokes.append({**item, 'ends': None})
             continue
@@ -1386,21 +1508,68 @@ def neutral_texts(board_id, board, user=None):
     return found
 
 
+def compare_dimensions(document, board, board_file, user):
+    """The dimensions of the document that the file holds as KiCad dimensions, and what is
+    different about them: the board without the lines and texts that draw them, and a cell. A
+    dimension that the file does not hold as one leaves its lines and text to be compared."""
+    records = ((document.get('extensions') or {}).get('board_neutral.dimensions') or {}).get(
+        'value', {}).get('dimensions', [])
+    cell, left = Cell(), children(board_file, 'dimension')
+    lines, texts = set(), set()
+    for record in records:
+        ends = [tuple(record[name]) for name in ('from', 'to')]
+        layer = drawing_layer(board, record['layer'], user)
+        found = next((d for d in left if value(d, 'type') == record['kind']
+                      and value(d, 'layer') == layer
+                      and all(math.dist(a, xy(b)) <= TOLERANCE for a, b in zip(
+                          ends, children(children(d, 'pts')[0], 'xy')))), None)
+        if found is None:
+            continue
+        left = [d for d in left if d is not found]
+        cell.compared += 1
+        lines.update(record['graphics'])
+        label = f'dimension at {where(*ends[0])}'
+        if record['kind'] in ('aligned', 'orthogonal') and not near(
+                float(value(found, 'height')), record['height']):
+            cell.wrong.append(f'{label}: height {value(found, "height")}, expected '
+                              f'{record["height"]:g} mm')
+        if record.get('text'):
+            texts.add(record['text'])
+            wanted = board['texts'][record['text']]['text']
+            shown = [text[1] for text in children(found, 'gr_text')]
+            if shown != [wanted]:
+                cell.wrong.append(f'{label}: shows {shown}, expected {wanted!r}')
+    for extra in left:
+        at = xy(children(children(extra, 'pts')[0], 'xy')[0])
+        cell.wrong.append(f'dimension at {where(*at)} is extra')
+    rest = {**board, **{kind: {i: item for i, item in board.get(kind, {}).items() if i not in out}
+                        for kind, out in (('graphics', lines), ('texts', texts))}}
+    return rest, cell
+
+
 def user_layers(board_file, board):
-    """The user layer of a board file that holds each layer of the document that has no kind of
-    its own in KiCad, by layer ID. KiCad takes a name once, so the second layer of one name has a
-    user layer without a name; those come in the order of the document."""
+    """The layer of notes of a board file that holds each layer of the document that has no kind
+    of its own in KiCad, by layer ID. A layer with the name of one of KiCad's is that layer. The
+    others are user layers: KiCad takes a name once, so the second layer of one name has a user
+    layer without a name; those come in the order of the document."""
+    listed = {str(entry[1]) for table in children(board_file, 'layers') for entry in table[1:]}
+    kept = {}
+    for layer_id, layer in sorted(board['layers'].items()):
+        name = layer.get('name')
+        if (name in NOTE_LAYERS and name in listed and name not in kept.values()
+                and not drawing_layer(board, layer_id)):
+            kept[layer_id] = name
     named, free = {}, []
     for table in children(board_file, 'layers'):
         for entry in table[1:]:
-            if str(entry[1]).startswith('User.'):
+            if str(entry[1]).startswith('User.') and str(entry[1]) not in kept.values():
                 if len(entry) > 3:
                     named[entry[3]] = entry[1]
                 else:
                     free.append(entry[1])
-    found, taken = {}, set()
+    found, taken = dict(kept), set()
     for layer_id, layer in sorted(board['layers'].items()):
-        if drawing_layer(board, layer_id):
+        if layer_id in kept or drawing_layer(board, layer_id):
             continue
         name = layer.get('name')
         if name in named and name not in taken:
@@ -3017,6 +3186,10 @@ def compare_copper(cell, board_id, board, shapes, losses):
             other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
             remaining = [other for other in remaining if other is not shape]
             matched.append(shape)
+            area = board.get('copper_regions', {}).get(path.rsplit('/', 1)[-1], {})
+            if of_part(area):
+                compare_part(cell, {'part': owner_of(board, area), 'path': path}, shape, label,
+                             losses)
             if state == 'unknown':
                 cell.differ(losses, net_path,
                             f'{label}: unknown net became {shape["net"] or "no net"}')
@@ -3078,40 +3251,72 @@ def compare_copper_drawings(cell, board_id, board, saved, shapes, losses):
                      if saved else ([], []))
     # A part's own filled copper can be a drawing of the document, and is never extra here.
     parts = [{**s, 'uncompared': True} for s in filled if s['part']]
-    found = compare_drawings((strokes, fills),
-                             (drawn, [s for s in shapes if not s['net']] + parts), losses)
+    # A part's lines that are routes of the document are compared with the tracks.
+    for track in neutral_tracks(board_id, board):
+        same = next((s for s in drawn if track['part'] and track['ends']
+                     and s['part'] == track['part'] and s['layer'] == track['layer']
+                     and all(near(a, b) for a, b in zip(track['middle'], s['middle']))), None)
+        if same is not None:
+            drawn = [s for s in drawn if s is not same]
+    loose = [s for s in shapes if not s['net'] and not s.get('part')]
+    found = compare_drawings((strokes, fills), (drawn, loose + parts), losses)
     cell.compared += found.compared
     cell.wrong += [text.replace('filled shape on', 'copper on') for text in found.wrong]
     cell.noted += found.noted
     cell.wrong += [f'copper on {shape["layer"]} at {where(*shape["outline"].bounds()[:2])} is extra'
-                   for shape in shapes if shape['net']]
+                   for shape in shapes if shape['net'] and not shape.get('part')]
+    # Filled copper in a footprint is one of the document's areas or drawings. A footprint's own
+    # drawings are not compared.
+    if own_items(board, 'graphics'):
+        return
+    spare = [shape for shape in shapes if shape.get('part')]
+    for area in fills:
+        if not area['part'] or area['outline'] is None:
+            continue
+        found = next((shape for shape in spare if shape['layer'] == area['layer']
+                      and outline_difference(area['outline'], shape['outline']) is None), None)
+        claimed = [found] if found else (pieces_of(area, spare) if area.get('holed') else [])
+        spare = [shape for shape in spare if all(shape is not other for other in claimed)]
+    cell.wrong += [f'copper on {shape["layer"]} of part {shape["part"]} at '
+                   f'{where(*shape["outline"].bounds()[:2])} is extra' for shape in spare]
 
 
-def compare_zones(board_id, board, nets, shapes, losses, saved=None):
+def compare_zones(board_id, board, written, shapes, losses, saved=None):
+    """`written` is the net name and layer of each zone layer of the file, as `zone_layers` gives
+    them."""
     zones = board.get('zones', {})
     cell = Cell(len(zones))
-    remaining = list(nets)
-    # For each net, how many zones more the file may hold, as the notes on zones written by
-    # their boundary regions say.
+    remaining = list(written)
+    # For each net and layer, how many zones more the file may hold, as the notes on zones
+    # written by their boundary regions say.
     split = collections.Counter()
     for zone_id, zone in zones.items():
         state, _ = net_of(board, zone.get('net'))
         name = board['nets'][zone['net']['id']]['net_name'] if state == 'net' else ''
-        # The writer makes a zone for each ring on each layer, and notes both.
         path = f'/boards/{board_id}/zones/{zone_id}'
-        rings = losses.zones.get(f'{path}/boundary', 1)
-        layered = rings > 1 or f'{path}/layers' in losses.paths
-        layers = max(1, len(zone.get('layers', []))) if layered else 1
-        split[name] += rings * layers - 1
-        if name in remaining:
-            remaining.remove(name)
-        else:
-            cell.differ(losses, f'/boards/{board_id}/zones/{zone_id}',
-                        f'zone {zone_id} on {name or "no net"} is missing')
-    for name in remaining:
-        items = cell.noted if split[name] > 0 else cell.wrong
-        split[name] -= 1
-        items.append(f'a zone on {name or "no net"} is extra')
+        several = losses.zones.get(f'{path}/boundary', 1)
+        layers = zone.get('layers', [])
+        wanted = [(f'{path}/layers/{i}', copper_name(board, layer))
+                  for i, layer in enumerate(layers)] or [(path, None)]
+        for _, layer in wanted:
+            split[name, layer] += several - 1
+        missing = []
+        for layer_path, layer in wanted:
+            if (name, layer) in remaining:
+                remaining.remove((name, layer))
+            else:
+                missing.append((layer_path, layer))
+        label = f'zone {zone_id} on {name or "no net"}'
+        if len(missing) == len(wanted):
+            cell.differ(losses, path, f'{label} is missing')
+            continue
+        for layer_path, layer in missing:
+            cell.differ(losses, layer_path,
+                        f'{label} is missing on {layer or "a layer outside the stack"}')
+    for name, layer in remaining:
+        items = cell.noted if split[name, layer] > 0 else cell.wrong
+        split[name, layer] -= 1
+        items.append(f'a zone on {name or "no net"} is extra' + (f' on {layer}' if layer else ''))
     left = compare_copper(cell, board_id, board, shapes, losses)
     compare_copper_drawings(cell, board_id, board, saved, left, losses)
     if saved:
@@ -3394,6 +3599,26 @@ def compare_outline(board_id, board, saved, losses):
 
 # --- Parts ----------------------------------------------------------------------------------
 
+def take_link(model, lines, nodes):
+    """Takes the `model` line that keeps this source model's link out of `lines`: the link as the
+    source has it, or its file name in the project's folder. None when there is none, and else the
+    line's node in a list, which is empty when no nodes are given."""
+    source = model['source']
+    if not isinstance(source, dict) or 'External' not in source:
+        return None
+    file = source['External']['file']
+    name = re.split(r'[/\\]', file)[-1]
+    for link in (file, '${KIPRJMOD}/' + name):
+        if link in lines:
+            # `nodes` are the `model` lines of `lines`, in the same order, when they are given.
+            at = lines.index(link)
+            del lines[at]
+            found = nodes[at:at + 1]
+            del nodes[at:at + 1]
+            return found
+    return None
+
+
 def model_matrix(node):
     """Where a `model` line puts its file, as the twelve numbers of the document's transform:
     scaled, turned about X, Y, and Z by the negated `rotate` angles, then moved."""
@@ -3411,6 +3636,19 @@ def model_matrix(node):
             for v in (*(r * s for r, s in zip(row, scale)), move)]
 
 
+def compare_linked(cell, what, found, models, index, hidden):
+    """The `model` line that keeps a link, against the model of the document: its place, size, and
+    turn, and whether it is hidden. `found` is what `take_link` gave."""
+    model = models[index] if index < len(models) else {}
+    hidden = hidden or model.get('visible') is False
+    for node in found:
+        want = (model.get('transform') or {}).get('matrix')
+        if want and not all(near(a, b) for a, b in zip(want, model_matrix(node))):
+            cell.wrong.append(f'{what} stands elsewhere')
+        if is_yes(node, 'hide') != hidden:
+            cell.wrong.append(f'{what} is {"shown" if hidden else "hidden"}')
+
+
 def compare_placed(cell, what, node, model, folder, resources):
     """One written `model` line against the model of the document that it stands for."""
     want = (model.get('transform') or {}).get('matrix')
@@ -3424,10 +3662,11 @@ def compare_placed(cell, what, node, model, folder, resources):
 
 def compare_models(cell, path, source_path, label, part, lines, folder, notes, placed=None):
     """A part's `model` lines against the models of the source part: each has its STEP file beside
-    the board, or a note says why it has none. `notes` are the notes of NAME.notes.json: those
-    of the document name the part as `source_path`, and those of the writer as `path`.
-    `placed` is the `model` lines themselves, the models of the document's component, and the
-    document's resources: each line must stand where its model does and name its bytes."""
+    the board, or the source's link stays, or a note says why it has neither. `notes` are the
+    notes of NAME.notes.json: those of the document name the part as `source_path`, and those of
+    the writer as `path`. `placed` is the `model` lines themselves, the models of the document's
+    component, and the document's resources: each line of a file beside the board must stand
+    where its model does and name its bytes."""
     written = []
     def noted(stage):
         return {p for note in notes.get(stage, [])
@@ -3435,6 +3674,8 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
                 for p in note['paths']}
     adapter, writer = noted('kicad_document'), noted('kicad')
     expected = document_index = 0
+    lines = list(lines)
+    nodes = list(placed[0]) if placed else []
     for i, model in enumerate(part.get('models', [])):
         cell.compared += 1
         kind = model['source'] if isinstance(model['source'], str) else next(iter(model['source']))
@@ -3443,8 +3684,11 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
             (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is hidden')
         elif f'{source_path}/models/{i}' in adapter:
             cell.noted.append(f'{what} is left out')
-        elif kind != 'Embedded':
-            # A body without a file has its note on the part.
+        elif (found := take_link(model, lines, nodes)) is not None:
+            compare_linked(cell, what, found, placed[1] if placed else [], document_index, False)
+            document_index += 1
+        elif kind != 'Embedded' and not (placed and document_index < len(placed[1])):
+            # A body that the document has no file for has its note on the part.
             (cell.noted if source_path in adapter else cell.wrong).append(f'{what} is left out')
         else:
             if f'{path}/models/{document_index}' in writer:
@@ -3453,10 +3697,20 @@ def compare_models(cell, path, source_path, label, part, lines, folder, notes, p
                 expected += 1
                 written.append((document_index, what))
             document_index += 1
+    for i, model in enumerate(part.get('hidden_models', [])):
+        cell.compared += 1
+        what = f'{label}: hidden 3D model {i + 1}'
+        found = take_link(model, lines, nodes)
+        if found is None:
+            noted_here = f'{path}/models/{document_index}' in writer
+            (cell.noted if noted_here else cell.wrong).append(what)
+        else:
+            compare_linked(cell, what, found, placed[1] if placed else [], document_index, True)
+        document_index += 1
     if len(lines) != expected:
         cell.wrong.append(f'{label}: {len(lines)} model lines, expected {expected}')
     elif placed:
-        nodes, models, resources = placed
+        _, models, resources = placed
         for node, (index, what) in zip(nodes, written):
             if index < len(models):
                 compare_placed(cell, what, node, models[index], folder, resources)
@@ -3487,7 +3741,8 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
             'no part': {'exclude_from_bom', 'exclude_from_pos_files'} <= set(attributes),
             'models': [model[1] for model in children(part, 'model')],
             'model lines': children(part, 'model'),
-            'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), '')})
+            'value': next((p[2] for p in children(part, 'property') if p[1] == 'Value'), ''),
+            'holds': next((p[2] for p in children(part, 'property') if p[1] == 'holds'), '')})
     cell = Cell()
     for component_id, component in board.get('components', {}).items():
         path = f'/boards/{board_id}/components/{component_id}'
@@ -3532,9 +3787,11 @@ def compare_parts(board_id, board, saved, losses, source=None, folder=None, note
         if read['fitted'] != (component.get('fitted') is not False):
             cell.differ(losses, f'{path}/fitted',
                         f'{label}: {"fitted" if read["fitted"] else "not fitted"}')
-    # A hole of the board itself is a footprint without a designator.
+    # A hole of the board itself is a footprint without a designator. The stand-in for the 3D
+    # bodies of no part is made for KiCad only, so no other document of the board has it.
     cell.wrong += [f'part {f["ref"]} at {where(*f["at"])} is extra'
-                   for f in footprints if f['ref']]
+                   for f in footprints
+                   if f['ref'] and not (f['no part'] and f['holds'] == 'bodies_of_no_part')]
     return cell
 
 
@@ -3621,9 +3878,12 @@ def compare_refill(written, refilled, probe=None, original=None):
     difference then needs a fill that adds no copper, and a probe that has the saved area.
     Connections are a column of their own, which this does not change.
 
+    A zone saved without a fill has no saved area, so what KiCad fills there is left out.
+
     `original` gives the source's own board filled again, or None without one. Where KiCad fills
     it as it fills ours, the difference is that the source's saved fill is out of date."""
-    saved, filled = fills_by_net(written), fills_by_net(refilled)
+    never = never_filled(written)
+    saved, filled = fills_by_net(written), fills_by_net(without_zones(refilled, never))
     cell = Cell(len(saved))
     probed, source_fills = None, None
     for (layer, net), outlines in sorted(saved.items()):
@@ -3653,7 +3913,7 @@ def compare_refill(written, refilled, probe=None, original=None):
             cell.wrong.append(text)
             continue
         if probed is None:
-            probed = fills_by_net(probe())
+            probed = fills_by_net(without_zones(probe(), never))
         fine = probed.get((layer, net), [])
         if (sum(len(o.chords) for o in fine) <= MOST_FILL_EDGES
                 and abs(union_of(fine)[0] - area) <= allowed):
@@ -3850,12 +4110,14 @@ def front_copper(stack, rings):
     return [ring for ring in rings if ring[0] == first]
 
 
-def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=()):
+def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=(),
+                 parts_join=False):
     """The pieces of copper of each net of the document, by net name. `fills` are the zone fills
     of the written file. `loose`, when given, gets the pieces that have no net and through which
     KiCad joins others: tracks, vias, and filled shapes, but no pads and no zone fill.
     `front_only` gives an unplated pad its copper on the front-most layer only, as KiCad joins
-    it, unless the file holds its back as a pad of its own (`apart`, by path)."""
+    it, unless the file holds its back as a pad of its own (`apart`, by path). Copper in a
+    footprint joins nothing in KiCad 10.0.9; `parts_join` counts it all the same."""
     found = {}
 
     def add(reference, node, pad=False):
@@ -3866,6 +4128,8 @@ def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=
             loose.append(node)
 
     for route in board.get('routes', {}).values():
+        if of_part(route) and not parts_join:
+            continue
         layer, width = copper_name(board, route['layer']), route['width'].get('width')
         for used in route['path']:
             pieces = curve_pieces(used)
@@ -3911,7 +4175,12 @@ def source_nodes(board_id, board, fills=(), loose=None, front_only=False, apart=
         for node in holed_nodes(rings, barrels):
             add(via.get('net'), node)
     zoned = written_as_zones(board_id, board, fills)
-    for name, layer_id, net, _, _, pieces in saved_copper(board_id, board):
+    held = {f'/boards/{board_id}/copper_regions/{region_id}/regions'
+            for region_id, region in board.get('copper_regions', {}).items()
+            if of_part(region) and not parts_join}
+    for name, layer_id, net, path, _, pieces in saved_copper(board_id, board):
+        if path in held:
+            continue
         layer = copper_name(board, layer_id)
         for piece in pieces:
             outline = neutral_outline(piece)
@@ -3985,7 +4254,7 @@ def source_connections(board_id, board, fills=(), kicad=True, apart=()):
     join their faces."""
     loose = []
     found = source_nodes(board_id, board, fills, loose if kicad else None, front_only=kicad,
-                         apart=apart)
+                         apart=apart, parts_join=not kicad)
     nodes = [node for own in found.values() for node in own] + loose
     names = [name for name, own in found.items() for _ in own] + [None] * len(loose)
     groups = dict.fromkeys(found, 0)
@@ -4031,9 +4300,11 @@ def parse_count(text):
     raise ParseError('KiCad printed no count of its connections')
 
 
-def compare_connections(wanted, written, refilled, lone=None, notes=(), original=None):
+def compare_connections(wanted, written, refilled, lone=None, notes=(), unfilled=(),
+                        original=None):
     """The open connections of each net: in the source, in the board as written, and after KiCad
-    filled its zones again. No loss note explains a difference. `lone` counts, by net, the open
+    filled its zones again. No loss note explains a difference. A net of `unfilled` has a zone
+    without a fill in the source too, so filling may close connections of it, and never open one. `lone` counts, by net, the open
     connections to filled shapes that touch no pad, via, or track: a note of the writer must say
     each one. `original` gives KiCad's count of the source's own board filled again, or None."""
     cell = Cell(len(wanted))
@@ -4047,7 +4318,10 @@ def compare_connections(wanted, written, refilled, lone=None, notes=(), original
         got, after = (counted['nets'].get(name, 0) for counted in (written, refilled))
         if got != want:
             cell.wrong.append(f'net {name}: {got} open in KiCad, {want} in the source')
-        if after != want and after != got:
+        if name in unfilled and got == want and after < want:
+            cell.noted.append(f'net {name}: {after} open in KiCad after a refill, {want} in the '
+                              'source, which has a zone of this net that was never filled')
+        elif after != want and after != got:
             text = f'net {name}: {after} open in KiCad after a refill, {want} in the source'
             theirs = original() if original is not None else None
             if theirs is not None and theirs['nets'].get(name, 0) == after:
@@ -4516,7 +4790,8 @@ def evidence_of(source, board_id, board, stack, names):
         return found
     found = {}
     loose = []
-    for net, nodes in [*source_nodes(board_id, board, loose=loose).items(), ('', loose)]:
+    found_nodes = source_nodes(board_id, board, loose=loose, parts_join=True)
+    for net, nodes in [*found_nodes.items(), ('', loose)]:
         for node in nodes:
             for layer, shape in node:
                 found.setdefault((layer, (names.get(net, net)) or None), []).append(shape)
@@ -4906,7 +5181,9 @@ def check_board(kicad, name, source, work):
         return compare_drills(neutral_holes(board_id, board), holes, losses)
 
     def tracks():
-        return compare_tracks(neutral_tracks(board_id, board), file_tracks(kept), losses)
+        strokes = neutral_drawings(board_id, board, ('.Cu',))[0]
+        return compare_tracks(neutral_tracks(board_id, board),
+                              tracks_alone(file_tracks(kept), strokes), losses)
 
     def vias():
         return compare_vias(neutral_vias(board_id, board), file_vias(kept), losses)
@@ -4935,6 +5212,11 @@ def check_board(kicad, name, source, work):
         filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,), wanted[1])
         drawings = compare_drawings(wanted, filed, losses)
         excused = drawn_openings(wanted[1], filed[1])
+        excused += [(stroke['layer'], stroke['disc']) for stroke in filed[0] if 'disc' in stroke
+                    and (not stroke['part'] or any(
+                        item['ends'] and item['layer'] == stroke['layer']
+                        and math.dist(item['middle'], stroke['middle']) <= TOLERANCE
+                        for item in wanted[0]))]
         texts = {}
         for text in neutral_texts(board_id, board):
             reach = (len(text['text']) + 2) * text['height'] * 1.5
@@ -4955,7 +5237,7 @@ def check_board(kicad, name, source, work):
     def zones():
         # KiCad filled the zones again in its copy, so the saved fills are those we wrote.
         shapes = filled_copper(kept) + zone_fills(written)
-        return compare_zones(board_id, board, zone_nets(kept), shapes, losses, kept)
+        return compare_zones(board_id, board, zone_layers(kept), shapes, losses, kept)
 
     def outline():
         return compare_outline(board_id, board, kept, losses)
@@ -4985,12 +5267,18 @@ def check_board(kicad, name, source, work):
     def refill():
         def original():
             found = original_refilled()
-            return None if found is None else parse_board(found.read_text(encoding='utf-8'))
+            if found is None:
+                return None
+            saved = (source / f'{name}.original.kicad_pcb').read_text(encoding='utf-8')
+            again = parse_board(found.read_text(encoding='utf-8'))
+            return without_zones(again, never_filled(parse_board(saved)))
 
         return compare_refill(written, kept, refill_finer, original)
 
     def texts():
-        wanted = neutral_texts(board_id, board, user_layers(kept, board))
+        user = user_layers(kept, board)
+        rest, _ = compare_dimensions(document, board, kept, user)
+        wanted = neutral_texts(board_id, rest, user)
         ink = kicad.ink(pcb) if original and wanted else None
         filed = file_texts(kept, own_items(board, 'texts'))
         faces = {item['face'] for item in filed if item['face']} if ink is not None else ()
@@ -4998,9 +5286,14 @@ def check_board(kicad, name, source, work):
         return compare_texts(wanted, filed, losses, original, ink, source_losses, lacking)
 
     def drawings():
-        wanted = neutral_drawings(board_id, board, DRAWING_LAYERS, user_layers(kept, board))
+        user = user_layers(kept, board)
+        rest, dimensions = compare_dimensions(document, board, kept, user)
+        wanted = neutral_drawings(board_id, rest, DRAWING_LAYERS, user)
         filed = file_drawings(kept, own_items(board, 'graphics'), DRAWING_LAYERS, wanted[1])
-        return compare_drawings(wanted, filed, losses)
+        cell = compare_drawings(wanted, filed, losses)
+        cell.compared += dimensions.compared
+        cell.wrong += dimensions.wrong
+        return cell
 
     def connections():
         fills = zone_fills(written)
@@ -5010,7 +5303,8 @@ def check_board(kicad, name, source, work):
             return None if found is None else kicad.count(found)
 
         return compare_connections(wanted, kicad.count(pcb), kicad.count(saved),
-                                   source_lone(board_id, board, fills), notes['kicad'], original)
+                                   source_lone(board_id, board, fills), notes['kicad'],
+                                   unfilled_nets(board), original)
 
     def shorts():
         output = as_saved.parent / 'drc.json'

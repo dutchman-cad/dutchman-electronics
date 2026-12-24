@@ -1,0 +1,42 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Written by fixtures/kicad/build_k10_marks.py, then loaded and saved by KiCad 10.0.9
+(`kicad-cli pcb upgrade --force`). Coordinates are millimeters from the board's top left corner at
+page (100, 100), with Y down as KiCad shows it. The board is 44 x 36 mm with 2 copper layers,
+1.6 mm thick, and nets A and B.
+
+Ten parts, each with two surface pads at x = -1 and +1 from the part, 1 x 1.2 mm, pad 1 on net A
+and pad 2 on net B. The words after `smd` in each part's `attr`:
+
+- R1 (6, 6): none. R2 (14, 6): exclude_from_bom. R3 (22, 6): exclude_from_pos_files.
+  R4 (30, 6): board_only.
+- R5 (6, 12): dnp. R6 (14, 12): allow_missing_courtyard. R7 (22, 12): allow_soldermask_bridges.
+- R8 (30, 12): board_only, exclude_from_pos_files, exclude_from_bom, allow_missing_courtyard,
+  and dnp.
+- J1 (38, 6): none; the footprint is locked.
+- NT1 (38, 12): exclude_from_bom; `net_tie_pad_groups` "1,2", and a filled copper polygon of the
+  footprint from x = -1 to 1 and y = -0.25 to 0.25 that joins its two pads.
+
+Copper, all on net A:
+
+- a locked 0.3 mm track from (4, 20) to (14, 20), a locked arc from (14, 20) over (16, 21) to
+  (18, 20), a track from (18, 20) to (24, 20), and a locked via of 0.8 mm with a 0.4 mm drill at
+  (24, 20).
+
+A locked zone "plane" of net B on B.Cu from (28, 18) to (40, 26), never filled. On F.SilkS: a
+locked line from (4, 30) to (12, 30), a line from (4, 32) to (12, 32), and the locked text
+"LOCKED" at (20, 31).
+
+Two groups:
+
+- "Power", locked: R1, the line at y = 32, the track from (18, 20), the via, and the group
+  "Inner".
+- "Inner": R2 and R3.
+
+KiCad locks the members of a locked group when it loads the board, so the saved file also has
+`(locked yes)` on the line at y = 32, on the track from (18, 20), and on the group "Inner".
+
+With KiCad 10.0.9 run as a program, `pcb export pos` of this board lists J1, NT1, R1, R2, R4, R5,
+R6, and R7. The bill of materials of `pcb export ipc2581` has `populate="false"` for NT1, R2, R5,
+and R8, with the category `DOCUMENT` for NT1, R2, and R8. The design rule check reports no short
+at the net tie; on a copy without the `net_tie_pad_groups` line it does.

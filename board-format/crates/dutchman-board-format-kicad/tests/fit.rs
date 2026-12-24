@@ -163,6 +163,37 @@ fn properties_become_hidden_fields() {
 }
 
 #[test]
+fn a_property_that_kicad_has_a_field_for_takes_its_spelling_or_a_number() {
+    let (text, encoded) = written(&document(
+        json!({"properties": {"DATASHEET": "d", "Description": "e", "description": "g",
+            "Footprint": "f", "MPN": "a", "Mpn": "b", "VALUE": "v", "Value": "x",
+            "Value_2": "w"}}),
+        json!([]),
+        json!({}),
+    ));
+    for field in [
+        "\"Datasheet\" \"d\"",
+        "\"Description\" \"e\"",
+        "\"description\" \"g\"",
+        "\"Footprint_2\" \"f\"",
+        "\"MPN\" \"a\"",
+        "\"Mpn\" \"b\"",
+        "\"VALUE\" \"v\"",
+        "\"Value_3\" \"x\"",
+        "\"Value_2\" \"w\"",
+    ] {
+        assert!(text.contains(&format!("(property {field} ")), "{field}");
+    }
+    let path = "/boards/b/components/c/properties";
+    for name in ["Footprint", "Value"] {
+        assert!(noted(&encoded, &format!("{path}/{name}")), "{name}");
+    }
+    for name in ["DATASHEET", "description", "Mpn", "VALUE", "Value_2"] {
+        assert!(!noted(&encoded, &format!("{path}/{name}")), "{name}");
+    }
+}
+
+#[test]
 fn variants_hold_only_what_differs() {
     let variants = json!({
         "v1": {"name": "LITE", "overrides": {"c": {"fitted": false, "value": "1k"}}},

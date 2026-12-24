@@ -188,13 +188,28 @@ fn first_difference(a: &str, b: &str) -> String {
 fn written(outcome: &ReadOutcome) -> ReadOutcome {
     let mut out = outcome.clone();
     let board = &mut out.board;
+    if let Some(stack) = &mut board.stack {
+        stack.assumed = false;
+    }
     board.keepouts.clear();
     board.unplaced_copper.clear();
     board.net_classes.clear();
+    board.differential_pairs.clear();
+    board.part_classes.clear();
     board.nets_stated = false;
+    board.fabrication = Default::default();
+    board.dimensions.clear();
+    board.marks = Default::default();
+    board.appearance.color_words.names_only = Default::default();
+    board.appearance.line_styles.clear();
+    board.appearance.default_colors = false;
+    board.appearance.view_colors = false;
     board.strata.clear();
     board.pad_paste.clear();
     board.hole_paste.clear();
+    board.footprint_mask.clear();
+    board.footprint_paste.clear();
+    board.further_layers.clear();
     board.pours.clear();
     board.pour_notes.clear();
     board.zone_settings = Default::default();

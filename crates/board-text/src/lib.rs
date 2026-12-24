@@ -1023,6 +1023,99 @@ pub fn outline_within(
     Ok(Some(out))
 }
 
+/// How large the ink of a text is, in mm: see [`ink_measures`].
+#[derive(Clone, Copy, Debug)]
+pub struct InkMeasures {
+    /// How far a flat capital (`H`) reaches above its baseline.
+    pub capital: f64,
+    /// The length of the ink of the longest line.
+    pub length: f64,
+    /// The distance between baselines, as [`outline_within`] draws a text that is not KiCad's.
+    pub pitch: f64,
+}
+
+/// The height of the capitals and the length of the longest line of `text` in this font, with the
+/// scales and advances of [`outline_within`]. Lines are those of the content: nothing is wrapped.
+/// `None` when the text cannot be drawn, is longer than [`MAX_CHARS`], has a character the font
+/// lacks or a glyph we do not measure, or has no ink.
+pub fn ink_measures(text: &Text, font: &[u8]) -> Result<Option<InkMeasures>, FontError> {
+    let face = Face::parse(font, 0).map_err(|_| FontError)?;
+    let span = f64::from(face.ascender()) - f64::from(face.descender());
+    let units = f64::from(face.units_per_em());
+    if !positive(span) || !positive(units) {
+        return Err(FontError);
+    }
+    if !usable(text) || text.content.chars().count() > MAX_CHARS {
+        return Ok(None);
+    }
+    let kicad = text.line_pitch.is_some();
+    let scale = if kicad {
+        KICAD_FONT_PIXEL * KICAD_FONT_PPEM * text.height / units
+    } else {
+        text.height / windows_cell(&face).unwrap_or(span)
+    };
+    let Some(capital) = face.glyph_index('H') else {
+        return Ok(None);
+    };
+    let mut needed = vec![capital];
+    for c in text.content.chars().filter(|&c| c != '\n' && c != '\r') {
+        let Some(gid) = face.glyph_index(c) else {
+            return Ok(None);
+        };
+        needed.push(gid);
+    }
+    let refused = refused_composites(&face, &needed)?;
+    if needed.iter().any(|gid| refused.contains(&gid.0)) {
+        return Ok(None);
+    }
+    let mut boxes: HashMap<u16, Option<ttf_parser::Rect>> = HashMap::new();
+    let mut ink = |gid: GlyphId| {
+        *boxes
+            .entry(gid.0)
+            .or_insert_with(|| face.glyph_bounding_box(gid))
+    };
+    let Some(capital) = ink(capital).map(|b| f64::from(b.y_max) * scale) else {
+        return Ok(None);
+    };
+    let mut length = 0.0f64;
+    for row in text.content.split('\n') {
+        let mut pen = 0.0;
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for gid in row
+            .chars()
+            .filter(|&c| c != '\r')
+            .filter_map(|c| face.glyph_index(c))
+        {
+            if let Some(b) = ink(gid) {
+                left = left.min(pen + f64::from(b.x_min));
+                right = right.max(pen + f64::from(b.x_max));
+            }
+            let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+            pen += if kicad {
+                (advance * KICAD_FONT_PPEM / units * 2.0).round() / 2.0 * units / KICAD_FONT_PPEM
+            } else {
+                advance
+            };
+        }
+        length = length.max((right - left) * scale * text.stretch());
+    }
+    let pitch = if text.wrap_width.is_some() && !kicad {
+        face.capital_height()
+            .map_or(span * 1493.0 / 2384.0, f64::from)
+            * scale
+            * 1.2
+    } else {
+        (span + f64::from(face.line_gap().max(0))) * scale
+    };
+    Ok(
+        (positive(capital) && positive(length)).then_some(InkMeasures {
+            capital,
+            length,
+            pitch,
+        }),
+    )
+}
+
 /// The font's Windows cell, `usWinAscent` plus `usWinDescent` in its `OS/2` table, in font units.
 /// `None` when the file states no usable cell.
 fn windows_cell(face: &Face) -> Option<f64> {

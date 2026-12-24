@@ -66,6 +66,18 @@ fn is_uuid(text: &str) -> bool {
         })
 }
 
+/// A zone's ID. KiCad 5 saved a time stamp of up to eight digits, which KiCad 10 makes the end of
+/// an ID (our `k5-board` and `k5-text` with their upgrades). A stamp of zero names nothing.
+fn zone_id(text: &str) -> Option<String> {
+    if is_uuid(text) {
+        return Some(text.into());
+    }
+    let stamp = (1..=8).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_hexdigit())
+        && text.bytes().any(|b| b != b'0');
+    stamp.then(|| format!("00000000-0000-0000-0000-{:0>12}", text.to_ascii_lowercase()))
+}
+
 /// The settings of a zone, or why it cannot be kept as a zone.
 pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
     only(
@@ -122,8 +134,8 @@ pub(crate) fn settings(zone: &Node) -> Result<Settings, &'static str> {
     let id = ["uuid", "tstamp"]
         .iter()
         .find_map(|key| zone.child(key).and_then(|n| n.str_at(0)));
-    if let Some(id) = id.filter(|id| is_uuid(id)) {
-        more.own.insert("kicad.uuid".into(), id.into());
+    if let Some(id) = id.and_then(zone_id) {
+        more.own.insert("kicad.uuid".into(), id);
     }
     // How the outline is drawn on screen. It changes no copper.
     if let Some(hatch) = zone.child("hatch") {
@@ -332,3 +344,25 @@ pub(crate) fn inherited(pad: PadZone, footprint: PadZone) -> PadZone {
 
 /// Zones that could not be kept whole, counted by why.
 pub(crate) type Left = BTreeMap<&'static str, usize>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_time_stamp_becomes_the_id_that_kicad_10_gives() {
+        let long = "50dec2b7-e816-42e6-8a02-6af4a5a03021";
+        for (saved, id) in [
+            ("5F000001", Some("00000000-0000-0000-0000-00005f000001")),
+            ("1", Some("00000000-0000-0000-0000-000000000001")),
+            (long, Some(long)),
+            ("0", None),
+            ("00000000", None),
+            ("", None),
+            ("5F00000G", None),
+            ("5F0000011", None),
+        ] {
+            assert_eq!(zone_id(saved).as_deref(), id, "{saved}");
+        }
+    }
+}

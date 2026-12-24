@@ -1,5 +1,5 @@
-//! `convert` on our CC0 text frame boards and `all-features`: framed texts are written as the
-//! lines Altium sets, and texts lie where Altium draws them in KiCad.
+//! `convert` on our CC0 text boards: framed texts are written as the lines Altium sets, and texts
+//! lie where Altium draws them in KiCad and in Circuit JSON.
 //!
 //! The places follow from the board's numbers (README.txt), KiCad's text placement
 //! (docs/kicad-text-metrics.md), and the side bearings of the first and last letters; KiCad
@@ -14,8 +14,11 @@
 )]
 #![cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
 
+use board_model::{Graphic, InputFormat};
+use dutchman_electronics::convert::{self, Request, Target};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TOLERANCE: f64 = 0.001;
 
@@ -24,9 +27,14 @@ fn converted(board: &str, to: &str) -> String {
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../altium-pcbdoc/tests/boards")
         .join(board);
-    // Its own folder: a project file and 3D models can go beside the board.
-    let folder: PathBuf =
-        std::env::temp_dir().join(format!("de-frames-{board}-{to}-{}", std::process::id()));
+    // Its own folder: a project file and 3D models can go beside the board. Two tests convert
+    // the same board at the same time, so each call has one of its own.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let folder: PathBuf = std::env::temp_dir().join(format!(
+        "de-frames-{board}-{to}-{}-{call}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&folder).unwrap();
     let out = folder.join(match to {
         "kicad" => "board.kicad_pcb",
@@ -204,4 +212,117 @@ fn circuit_json_gets_the_lines() {
         .collect();
     assert_eq!(texts.iter().filter(|t| **t == "SAMPLE\nTEXT").count(), 6);
     assert_eq!(texts.iter().filter(|t| **t == "SAMPLETEXTWORD").count(), 2);
+}
+
+/// The anchor of the one silkscreen text of this string in a Circuit JSON file.
+fn anchor(elements: &[serde_json::Value], content: &str) -> (f64, f64) {
+    let found: Vec<&serde_json::Value> = elements
+        .iter()
+        .filter(|e| e["type"] == "pcb_silkscreen_text" && e["text"] == content)
+        .collect();
+    assert_eq!(found.len(), 1, "{content}");
+    assert_eq!(found[0]["anchor_alignment"], "bottom_left");
+    let at = &found[0]["anchor_position"];
+    (at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap())
+}
+
+fn elements(board: &str) -> Vec<serde_json::Value> {
+    serde_json::from_str(&converted(board, "tscircuit")).unwrap()
+}
+
+fn close(found: (f64, f64), x: f64, y: f64) {
+    assert!(
+        (found.0 - x).abs() <= TOLERANCE && (found.1 - y).abs() <= TOLERANCE,
+        "{found:?}, expected ({x}, {y})"
+    );
+}
+
+#[test]
+fn circuit_json_anchors_a_stroke_text_so_that_it_stands_on_its_line() {
+    // README.txt: "TEST" at (10, 10), "ROT" at (25, 15) turned 90 degrees, and "BOT" at
+    // (40, 10) mirrored, each 2 mm high, so 2.949966 in the file. Half of tscircuit's pen is
+    // 0.045 of that, and its S and O reach 0.012244 of it under the line that T, E, B, and R
+    // stand on.
+    close(
+        anchor(&elements("one-text.PcbDoc"), "TEST"),
+        9.867252,
+        9.831132,
+    );
+    let turned = elements("one-rotated-text.PcbDoc");
+    close(anchor(&turned, "ROT"), 25.168868, 14.867252);
+    let mirrored = elements("one-bottom-text.PcbDoc");
+    close(anchor(&mirrored, "BOT"), 40.132748, 9.831132);
+}
+
+#[test]
+fn circuit_json_anchors_a_truetype_text_so_that_it_stands_on_its_baseline() {
+    // README.txt: "DejaVu" at (10, 10), 2 mm high, ink to x = 15.936. Its capitals' height
+    // asks for a size of 1.6309 and its length, with 9.5 percent more, for 1.6267; its j reaches
+    // 0.191294 of the size under the line that the other letters stand on.
+    let file = elements("one-dejavu-text.PcbDoc");
+    close(anchor(&file, "DejaVu"), 10.0, 9.688826);
+    let text = file.iter().find(|e| e["text"] == "DejaVu").unwrap();
+    let size = text["font_size"].as_f64().unwrap();
+    assert!((size - 1.626681).abs() <= 0.002, "{size}");
+}
+
+#[test]
+fn circuit_json_read_back_has_the_letters_on_the_line() {
+    let file = converted("one-text.PcbDoc", "tscircuit");
+    let read = tscircuit_json::CircuitJson.read(file.as_bytes()).unwrap();
+    let ends: Vec<board_model::Point> = read
+        .board
+        .graphics
+        .iter()
+        .filter_map(|g| match g {
+            Graphic::Line { from, to, .. } => Some([*from, *to]),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let left = ends.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    assert!((left - 10.0).abs() <= TOLERANCE, "{left}");
+    // The bottom of the T, on the line itself, and its top 2 mm above: the source's height.
+    // The T is the first letter, and the E starts 2.04 mm after it.
+    let t: Vec<f64> = ends.iter().filter(|p| p.x < 11.9).map(|p| p.y).collect();
+    let bottom = t.iter().copied().fold(f64::INFINITY, f64::min);
+    let top = t.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!((bottom - 10.0).abs() <= TOLERANCE, "{bottom}");
+    assert!((top - 12.0).abs() <= TOLERANCE, "{top}");
+}
+
+#[test]
+fn only_the_note_with_a_size_stays_for_a_moved_text() {
+    let folder = std::env::temp_dir().join(format!("de-anchor-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let request = Request {
+        input: Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../altium-pcbdoc/tests/boards/one-text.PcbDoc"),
+        target: Target::Tscircuit,
+        out: folder.join("board.circuit.json"),
+        notes: false,
+        strict: false,
+        force: true,
+        board: None,
+        project: None,
+        entry: None,
+    };
+    let mut notes = Vec::new();
+    let outcome = convert::run_seen(&request, &mut |made| notes = made.notes.to_vec());
+    outcome.written.unwrap();
+    std::fs::remove_dir_all(&folder).ok();
+    assert!(notes
+        .iter()
+        .all(|n| !n.message.contains(board_neutral::PLACED_BY_BASELINE)));
+    let said: Vec<&dutchman_board_core::Note> = notes
+        .iter()
+        .filter(|n| {
+            n.message
+                .starts_with("Circuit JSON does not say which point")
+        })
+        .collect();
+    assert_eq!(said.len(), 1, "{notes:?}");
+    // The anchor lies hypot(0.132748, 0.168868) from the text's point.
+    let bound = said[0].error_bound.unwrap();
+    assert!((bound - 0.214799).abs() <= TOLERANCE, "{bound}");
 }

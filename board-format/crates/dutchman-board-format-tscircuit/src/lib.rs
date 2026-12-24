@@ -16,6 +16,7 @@ mod joined;
 mod keepouts;
 mod loose;
 mod mask;
+mod models;
 mod parts;
 mod paste;
 mod pieces;
@@ -28,6 +29,8 @@ mod spans;
 mod surface;
 mod union;
 use growth::{least_bytes, Growth, POINT_BYTES};
+
+pub use dutchman_board_model::{ModelFile, MODEL_FOLDER};
 
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
@@ -696,9 +699,18 @@ fn pads<'a>(
 
 /// A via element has one size. A via whose rings differ is written with the smallest of them on
 /// every layer that has one, so that no copper appears where the board has none.
-fn one_ring<'a>(board: &Board, via: &'a Via, path: &str, notes: &mut Vec<Note>) -> Cow<'a, Via> {
-    // An opening in the solder mask is no ring.
-    let copper = |id: &str| board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Copper);
+fn one_ring<'a>(
+    copper: &areas::Copper<'_>,
+    via: &'a Via,
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Cow<'a, Via> {
+    // An opening in the solder mask is no ring, and a ring of a layer that the file lacks must
+    // not decide the via's one ring.
+    let copper = |id: &str| {
+        let kind = copper.board.layers.get(id).map(|l| l.kind);
+        kind == Some(LayerKind::Copper) && !copper.is_beyond(id)
+    };
     let sizes = via
         .padstack
         .layers
@@ -1073,7 +1085,28 @@ fn thickness(board: &Board, path: &str, notes: &mut Vec<Note>) -> Option<f64> {
 }
 
 /// Validates, plans losses, and encodes one array. Strict mode refuses any inherited or new loss.
+/// The array alone has no 3D models, and notes say so. Use [`encode_with_models`] to get them.
 pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
+    Ok(write(doc, budget, strict, None)?.0)
+}
+
+/// The array of [`encode`] with its parts' 3D models, and the STEP files it links by paths from
+/// its own folder. The caller puts each file at its path beside the array. The files count
+/// against `max_output_bytes` with it.
+pub fn encode_with_models(
+    doc: &Document,
+    budget: &Budget,
+    strict: bool,
+) -> Result<(Encoded, Vec<ModelFile>), Refusal> {
+    write(doc, budget, strict, Some(models::Models::new()))
+}
+
+fn write(
+    doc: &Document,
+    budget: &Budget,
+    strict: bool,
+    mut models: Option<models::Models>,
+) -> Result<(Encoded, Vec<ModelFile>), Refusal> {
     let checked = dutchman_board_model::check(doc, budget)?;
     if !checked.findings.is_empty() {
         return Err(Refusal::new(
@@ -1100,21 +1133,21 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             &mut notes,
         );
     }
-    extras(
-        &serialized(doc),
-        &[
-            "format",
-            "format_version",
-            "units",
-            "tolerances",
-            "boards",
-            "notes",
-            "project",
-            "extensions",
-        ],
-        "",
-        &mut notes,
-    );
+    let mut kept = vec![
+        "format",
+        "format_version",
+        "units",
+        "tolerances",
+        "boards",
+        "notes",
+        "project",
+        "extensions",
+    ];
+    if models.is_some() {
+        // Noted once we know which files go with the array.
+        kept.push("resources");
+    }
+    extras(&serialized(doc), &kept, "", &mut notes);
     envelope::document(doc, &mut notes, &mut growth)?;
     if doc.boards.len() > 1 {
         return Err(Refusal::new(
@@ -1132,8 +1165,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let mut others = reach::Others::new(b);
         let mut tally = beyond::Tally::default();
         let mut elements = ports::Elements::default();
+        let mut said = serialized(b);
+        envelope::component_classes(b, &bp, &mut said, &mut notes, &mut growth)?;
         extras(
-            &serialized(b),
+            &said,
             &[
                 "boundary",
                 "stackup",
@@ -1239,12 +1274,29 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
             fit::mark(c, &mut element);
             let named = parts::footprint_name(footprint, &mut element);
+            // Whether each model of the part is written or has a note of its own.
+            let mut modelled = false;
             if holder {
                 holders.insert(owner.clone());
             } else {
                 out.push(part);
                 out.push(element);
-                out.extend(parts::body(c, footprint, &owner, l, surface));
+                let mut count = 0;
+                if let (Some(models), Some(thickness)) = (&mut models, surface) {
+                    let at = models::Part {
+                        owner: &owner,
+                        path: &source,
+                        half: thickness / 2.0,
+                    };
+                    let limits = (budget, &mut growth);
+                    count = models.part(doc, c, &at, &mut out, &mut notes, limits)?;
+                    modelled = !c.models.is_empty();
+                }
+                // tscircuit's viewer draws the generated body and not the model when both are
+                // named, so a part with a model gets no generated body.
+                if count == 0 {
+                    out.extend(parts::body(c, footprint, &owner, l, surface));
+                }
             }
             if let Some(fp) = footprint {
                 let (lost, copied) = footprints
@@ -1308,6 +1360,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             if c.body_mode == BodyMode::Unknown {
                 kept.push("body_mode");
             }
+            if modelled {
+                kept.push("models");
+                if c.body_mode == BodyMode::Shown {
+                    kept.push("body_mode");
+                }
+            }
             if holder {
                 // The mark says what is written: the pads alone.
                 kept.push("attributes");
@@ -1319,7 +1377,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         for (id, via) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
-            let held = one_ring(b, via, &path, &mut notes);
+            let held = one_ring(&copper, via, &path, &mut notes);
             let v: &Via = &held;
             // The file cannot name the end of this span, so it cannot show the via.
             let ends_beyond =
@@ -1475,6 +1533,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         areas::missing_holes(b, &bp, &out, &mut notes);
         growth.check(&out, &notes)?;
     }
+    let files = match models {
+        Some(models) => models.finish(doc, &mut notes, &mut growth)?,
+        None => Vec::new(),
+    };
     if strict
         && notes
             .iter()
@@ -1488,11 +1550,18 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     }
     unname(&mut out, &holders);
     let bytes = growth.finish(out)?;
-    Ok(Encoded {
+    let beside: u64 = files.iter().map(|file| file.bytes.len() as u64).sum();
+    budget.check(
+        "max_output_bytes",
+        budget.max_output_bytes,
+        (bytes.len() as u64).saturating_add(beside),
+    )?;
+    let encoded = Encoded {
         sha256: sha256_hex(&bytes),
         bytes,
         notes: dutchman_board_core::gather(notes),
-    })
+    };
+    Ok((encoded, files))
 }
 
 #[cfg(test)]

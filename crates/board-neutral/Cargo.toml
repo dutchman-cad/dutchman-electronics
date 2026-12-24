@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 board-model = { path = "../board-model" }
+# The STEP files of part bodies that have no model file.
+board-step = { path = "../board-step" }
 # Text on copper becomes the outlines of its letters.
 board-text = { path = "../board-text" }
 dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
@@ -22,6 +24,7 @@ geo = { version = "0.33", default-features = false }
 
 [dev-dependencies]
 eagle-brd = { path = "../eagle-brd" }
+tscircuit-json = { path = "../tscircuit-json" }
 kicad-pcb = { path = "../kicad-pcb" }
 altium-pcbdoc = { path = "../altium-pcbdoc" }
 # Changes one record of a test board, as the tests of `altium-pcbdoc` do. MIT.

@@ -1,6 +1,8 @@
 //! Board text and graphics, and the text and graphics of footprints, in the forms of our CC0
 //! KiCad 10 boards. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::copper_areas::{filled_graphic, joined_notes, points, rings, Arcs};
+use super::dimensions::Dimension;
+use super::marks::Marks;
 use super::pad_shapes::{num, one_turn};
 use super::{curve, fit, point, quoted, WELD};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
@@ -252,8 +254,18 @@ struct Owned<'a> {
     texts: Vec<(&'a Id, &'a Text)>,
 }
 
+/// An outline that a part owns, in the frame of its footprint.
+pub(super) fn in_footprint(placement: &Placement, path: &[CurveUse]) -> Option<Vec<CurveUse>> {
+    Local::owned(placement).path(path)
+}
+
+/// An area that a part owns, in the frame of its footprint.
+pub(super) fn area_in_footprint(placement: &Placement, region: &Region) -> Option<Region> {
+    Local::owned(placement).region(region)
+}
+
 /// The part whose footprint an object of the board is written in, if it has one.
-fn owner<'a>(board: &'a Board, owner: Option<&'a ObjectRef>) -> Option<&'a Id> {
+pub(super) fn owner<'a>(board: &'a Board, owner: Option<&'a ObjectRef>) -> Option<&'a Id> {
     let owner = owner.filter(|o| o.kind == ObjectKind::Component)?;
     let part = board.components.get(&owner.id)?;
     let placed = matches!(part.placement.side, Side::Top | Side::Bottom)
@@ -267,17 +279,79 @@ struct UserLayer {
     entry: String,
 }
 
-/// The user layer of each mechanical layer that holds a drawing, in ID order. Its own name goes
-/// into the table when it cannot be taken for another layer.
+/// The number in the layer table of one of KiCad's layers of notes that no side has: its own
+/// adhesive, comment, drawing, eco, and margin layers, and `User.1` to `User.45`, as KiCad 10 lists them.
+fn note_layer_number(name: &str) -> Option<usize> {
+    let number = match name {
+        "F.Adhes" => 9,
+        "B.Adhes" => 11,
+        "Dwgs.User" => 17,
+        "Cmts.User" => 19,
+        "Eco1.User" => 21,
+        "Eco2.User" => 23,
+        "Margin" => 27,
+        _ => {
+            let digits = name.strip_prefix("User.")?;
+            let n = (1..=USER_LAYERS).find(|n| n.to_string() == digits)?;
+            n.checked_mul(2)?.checked_add(37)?
+        }
+    };
+    Some(number)
+}
+
+/// The KiCad layer of each mechanical layer that holds a drawing. A layer with the name of one of
+/// KiCad's own layers of notes is that layer, with the name it shows there. The others become
+/// user layers in ID order; a layer's own name goes into the table when it cannot be taken for
+/// another layer.
 fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id, UserLayer> {
-    let mechanical = used.into_iter().filter_map(|id| {
-        let layer = board.layers.get(id)?;
-        (layer.kind == LayerKind::Mechanical).then_some((id, layer))
-    });
+    let mechanical: Vec<_> = used
+        .into_iter()
+        .filter_map(|id| {
+            let layer = board.layers.get(id)?;
+            (layer.kind == LayerKind::Mechanical).then_some((id, layer))
+        })
+        .collect();
+    let mut kicad = BTreeSet::new();
     let mut taken = BTreeSet::new();
     let mut users = BTreeMap::new();
-    for (i, (id, layer)) in mechanical.take(USER_LAYERS).enumerate() {
-        let name = format!("User.{}", i + 1);
+    for (id, layer) in &mechanical {
+        let name = layer.name.as_deref().unwrap_or_default();
+        let Some(number) = note_layer_number(name) else {
+            continue;
+        };
+        if !kicad.insert(name.to_string()) {
+            continue;
+        }
+        let shown = layer.attributes.get("shown_name").map(String::as_str);
+        let own = match shown {
+            Some(own)
+                if !own.is_empty()
+                    && !own.ends_with(".Cu")
+                    && own != "Edge.Cuts"
+                    && note_layer_number(own).is_none()
+                    && taken.insert(own) =>
+            {
+                format!(" {}", quoted(own))
+            }
+            _ => String::new(),
+        };
+        let entry = format!("({number} \"{name}\" user{own})");
+        let name = name.to_string();
+        users.insert(*id, UserLayer { name, entry });
+    }
+    let mut free_names = (1..=USER_LAYERS)
+        .map(|n| format!("User.{n}"))
+        .filter(|name| !kicad.contains(name));
+    for (id, layer) in mechanical {
+        if users.contains_key(id) {
+            continue;
+        }
+        let Some(name) = free_names.next() else {
+            break;
+        };
+        let Some(number) = note_layer_number(&name) else {
+            continue;
+        };
         let given = layer.name.as_deref().map(str::trim).unwrap_or_default();
         let free = !given.is_empty() && !like_kicad(given) && taken.insert(given);
         let own = if free {
@@ -285,10 +359,33 @@ fn user_layers<'a>(board: &'a Board, used: BTreeSet<&'a Id>) -> BTreeMap<&'a Id,
         } else {
             String::new()
         };
-        let entry = format!("({} \"{name}\" user{own})", 39 + 2 * i);
+        let entry = format!("({number} \"{name}\" user{own})");
         users.insert(id, UserLayer { name, entry });
     }
     users
+}
+
+/// The lines of the layer table for the fabrication and courtyard layers that show a name of their
+/// own, by KiCad's name of the layer.
+fn renamed_layers(board: &Board) -> BTreeMap<&'static str, String> {
+    let mut renamed = BTreeMap::new();
+    for (name, number, kind, side) in [
+        ("F.Fab", 35, LayerKind::Fabrication, Side::Top),
+        ("B.Fab", 33, LayerKind::Fabrication, Side::Bottom),
+        ("F.CrtYd", 31, LayerKind::Courtyard, Side::Top),
+        ("B.CrtYd", 29, LayerKind::Courtyard, Side::Bottom),
+    ] {
+        let own = board
+            .layers
+            .values()
+            .filter(|l| l.kind == kind && l.side == side && l.name.as_deref() == Some(name))
+            .find_map(|l| l.attributes.get("shown_name"))
+            .filter(|own| !own.is_empty());
+        if let Some(own) = own {
+            renamed.insert(name, format!("({number} \"{name}\" user {})", quoted(own)));
+        }
+    }
+    renamed
 }
 
 /// Whether a name is one that KiCad gives a layer: `Edge.Cuts`, `In1.Cu`, `User.2`.
@@ -445,7 +542,10 @@ impl<'a> Writer<'a> {
         };
         let (table, objects) = output.split_at(at);
         let mut missing = String::new();
-        let known = LAYER_TABLE.iter().copied();
+        let renamed = renamed_layers(self.board);
+        let known = LAYER_TABLE
+            .iter()
+            .map(|(name, entry)| (*name, renamed.get(name).map_or(*entry, String::as_str)));
         let users = self.users.values();
         let users = users.map(|u| (u.name.as_str(), u.entry.as_str()));
         for (name, entry) in known.chain(users) {
@@ -461,21 +561,59 @@ impl<'a> Writer<'a> {
     /// Writes the graphics and texts that no part owns, in ID order.
     pub(super) fn board(
         &mut self,
+        dimensions: &[Dimension],
+        marks: &mut Marks,
         output: &mut String,
         notes: &mut Vec<Note>,
     ) -> Result<(), Refusal> {
         let board = self.board;
+        // A dimension whose layer KiCad does not get is left to its lines, which say so.
+        let dimensions: Vec<(&Dimension, String)> = dimensions
+            .iter()
+            .filter_map(|d| Some((d, self.layer(&d.layer, None)?)))
+            .collect();
+        let graphics: BTreeSet<&str> = dimensions
+            .iter()
+            .flat_map(|(d, _)| d.graphics.iter().map(String::as_str))
+            .collect();
+        let texts: BTreeSet<&str> = dimensions
+            .iter()
+            .filter_map(|(d, _)| d.text.as_deref())
+            .collect();
         for (id, graphic) in &board.graphics {
-            if owner(board, graphic.owner.as_ref()).is_none() {
+            if owner(board, graphic.owner.as_ref()).is_none() && !graphics.contains(id.as_str()) {
                 let path = format!("{}/graphics/{id}", self.path);
+                let from = output.len();
                 self.graphic(&path, graphic, None, output, notes)?;
+                let locked = graphic.locked == Some(true);
+                marks.stamp(output, from, ObjectKind::Graphic, id, locked);
             }
         }
         for (id, text) in &board.texts {
-            if owner(board, text.owner.as_ref()).is_none() {
+            if owner(board, text.owner.as_ref()).is_none() && !texts.contains(id.as_str()) {
                 let path = format!("{}/texts/{id}", self.path);
+                let from = output.len();
                 self.text(&path, text, None, None, output, notes)?;
+                // A board text's lock is among its own words.
+                marks.stamp(output, from, ObjectKind::Text, id, false);
             }
+        }
+        for (dimension, layer) in dimensions {
+            let mut written = String::new();
+            let held = dimension
+                .text
+                .as_ref()
+                .and_then(|id| Some((id, board.texts.get(id)?)));
+            if let Some((id, text)) = held {
+                let path = format!("{}/texts/{id}", self.path);
+                self.text(&path, text, None, None, &mut written, notes)?;
+            }
+            let from = output.len();
+            output.push_str(&dimension.form(&layer, &written));
+            if let Some(id) = dimension.graphics.first() {
+                marks.stamp(output, from, ObjectKind::Graphic, id, false);
+            }
+            self.check(output, notes)?;
         }
         Ok(())
     }
@@ -647,6 +785,15 @@ impl<'a> Writer<'a> {
             if !layer.ends_with(".CrtYd") {
                 continue;
             }
+            // A layer with KiCad's own name comes from a KiCad board, whose drawings stay where
+            // they are.
+            let source = self.board.layers.get(&graphic.layer);
+            if matches!(
+                source.and_then(|l| l.name.as_deref()),
+                Some("F.CrtYd" | "B.CrtYd")
+            ) {
+                continue;
+            }
             self.meter.spend(curves(&graphic.geometry))?;
             for used in local.path(open).unwrap_or_default() {
                 let Some((a, b)) = used.effective_interval() else {
@@ -749,6 +896,7 @@ impl<'a> Writer<'a> {
             match &graphic.geometry {
                 GraphicGeometry::Path { path: open } => {
                     let placed = local.map_or_else(|| Some(open.clone()), |l| l.path(open));
+                    let placed = placed.map(|p| whole_circle(&p).map_or(p, |circle| vec![circle]));
                     stroked(placed.iter(), width, &mut shapes)
                 }
                 GraphicGeometry::Area { region } => {
@@ -786,6 +934,13 @@ impl<'a> Writer<'a> {
             dropped(notes, path, SHAPE);
             return Ok(());
         }
+        let line = match graphic.stroke.as_ref().and_then(|s| s.style) {
+            None | Some(StrokeStyle::Solid) => "default",
+            Some(StrokeStyle::Dashed) => "dash",
+            Some(StrokeStyle::Dotted) => "dot",
+            Some(StrokeStyle::DashDot) => "dash_dot",
+            Some(StrokeStyle::DashDotDot) => "dash_dot_dot",
+        };
         for (shape, width, filled) in shapes {
             let shape = if local.is_some() {
                 shape.replacen("(gr_", "(fp_", 1)
@@ -800,7 +955,7 @@ impl<'a> Writer<'a> {
                 ""
             };
             output.push_str(&format!(
-                "{shape} (stroke (width {width}) (type default)){fill} (layer \"{layer}\"))\n"
+                "{shape} (stroke (width {width}) (type {line})){fill} (layer \"{layer}\"))\n"
             ));
         }
         self.check(output, notes)?;
@@ -824,14 +979,6 @@ impl<'a> Writer<'a> {
             }
             _ => {}
         }
-        let style = graphic.stroke.as_ref().and_then(|s| s.style);
-        if matches!(style, Some(StrokeStyle::Dashed | StrokeStyle::Dotted)) {
-            dropped(
-                notes,
-                &format!("{path}/stroke/style"),
-                "A dashed or dotted line is solid in the new file",
-            );
-        }
         metadata(
             notes,
             path,
@@ -839,7 +986,7 @@ impl<'a> Writer<'a> {
                 ("name", graphic.name.is_some()),
                 ("attributes", !graphic.attributes.is_empty()),
                 ("source_ref", graphic.source_ref.is_some()),
-                ("locked", graphic.locked.is_some()),
+                ("locked", local.is_some() && graphic.locked.is_some()),
             ],
             graphic.owner.as_ref().filter(|_| !is_owned(local)),
         );
@@ -921,10 +1068,19 @@ impl<'a> Writer<'a> {
             output.push_str(&format!(" (line_spacing {})", num(spacing)));
         }
         match text.pen_width {
-            Some(pen) => output.push_str(&format!(" (thickness {pen})")),
-            // The letters of a TrueType font are outlines, which have no pen.
-            None if face.is_some() => {}
-            None => dropped(notes, &format!("{path}/pen_width"), UNKNOWN),
+            Some(pen) if face.is_none() || pen > 0.0 => {
+                output.push_str(&format!(" (thickness {pen})"));
+            }
+            // The letters of a TrueType font are outlines, which have no pen, but the bar of
+            // `~{CS}` is a line. KiCad 10.0.9 crashes when it saves such a text with no width or
+            // a width of zero, so the file always states one: an eighth of the size, and a fifth for
+            // bold. It does not change the letters (`k10-font-overbar`).
+            _ if face.is_some() => {
+                let parts = if text.bold == Some(true) { 5.0 } else { 8.0 };
+                let pen = num(text.kicad_size() / parts);
+                output.push_str(&format!(" (thickness {pen})"));
+            }
+            _ => dropped(notes, &format!("{path}/pen_width"), UNKNOWN),
         }
         for (token, set) in [("bold", text.bold), ("italic", text.italic)] {
             if set == Some(true) {
@@ -1116,6 +1272,40 @@ fn curves(geometry: &GraphicGeometry) -> u64 {
         GraphicGeometry::Area { region } => contours(region).map(Vec::len).sum(),
     };
     count as u64
+}
+
+/// The circle that a path of two or more arcs goes once around. KiCad has one drawing for it, so
+/// a circle that was read as two halves stays one, with one line pattern around it.
+fn whole_circle(path: &[CurveUse]) -> Option<CurveUse> {
+    const UNIT: f64 = 1e-6;
+    let [first, _, ..] = path else { return None };
+    let Curve::Arc { center, radius, .. } = first.curve else {
+        return None;
+    };
+    let mut end = first.endpoints()?.0;
+    let mut around: f64 = 0.0;
+    for used in path {
+        let Curve::Arc {
+            center: c,
+            radius: r,
+            sweep,
+            ..
+        } = used.curve
+        else {
+            return None;
+        };
+        let (a, b) = used.effective_interval()?;
+        let turned = sweep * (b - a) * if used.reversed { -1.0 } else { 1.0 };
+        let (from, to) = used.endpoints()?;
+        let elsewhere = c.distance(center) > UNIT || (r - radius).abs() > UNIT;
+        // Each arc goes on where the one before it ends, and turns the same way.
+        if elsewhere || from.distance(end) > UNIT || turned * around < 0.0 {
+            return None;
+        }
+        around += turned;
+        end = to;
+    }
+    ((around.abs() - 360.0).abs() <= UNIT).then(|| CurveUse::new(Curve::Circle { center, radius }))
 }
 
 fn contours(region: &Region) -> impl Iterator<Item = &Vec<CurveUse>> {

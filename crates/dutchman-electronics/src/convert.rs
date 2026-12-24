@@ -18,8 +18,9 @@ use dutchman_board_core::{
     put_in_place, Artifact, Budget, CommandReport, Disposition, LossCounts, Note, Refusal,
     RefusalKind, Severity, Stage,
 };
-use dutchman_board_format_kicad::{ModelFile, MODEL_FOLDER};
-use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
+use dutchman_board_model::{
+    Board, Document, ModelFile, NetRef, FORMAT, FORMAT_VERSION, MODEL_FOLDER,
+};
 
 use crate::package;
 
@@ -48,11 +49,13 @@ not converted; we say when there are some.
   kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
               smallest widths and clearances, or text variables, we also write them to the
               KiCad project file something.kicad_pro beside it. The parts' 3D models that
-              the board holds go as STEP files into the folder 3dmodels beside it. When
-              filling a zone again would take it closer to the board's edge or to an unplated
-              hole than its saved fill is, the custom rules file something.kicad_dru keeps that
-              distance
-  tscircuit   a Circuit JSON file; name it something.circuit.json
+              the board holds go as STEP files into the folder 3dmodels beside it. The custom
+              rules file something.kicad_dru holds clearance and track width rules for one net
+              or net class. When filling a zone again would take it closer to the board's edge
+              or to an unplated hole than its saved fill is, it also keeps that distance
+  tscircuit   a Circuit JSON file; name it something.circuit.json. The parts' 3D models that
+              the board holds go as STEP files into the folder 3dmodels beside it, and the
+              file links them by paths from its own folder
   neutral     our own neutral design document (JSON)
 
 --out FILE is the file to write.
@@ -262,16 +265,44 @@ fn convert(
     if request.notes {
         check_source(&beside, opened())?;
     }
-    let (format, outcome) =
+    let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
-    let mut document = board_neutral::convert_read_within(&outcome, &limits(request.target))
-        .map_err(|e| {
-            format!(
-                "cannot convert {}: {}",
-                request.input.display(),
-                shortened(&e.to_string(), MOST_ERROR)
-            )
-        })?;
+    outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
+    // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
+    // hold them for it.
+    #[cfg(feature = "kicad")]
+    let keep_links = format == board_model::InputFormat::name(&kicad_pcb::KiCad)
+        && request.target != Target::Tscircuit;
+    #[cfg(not(feature = "kicad"))]
+    let keep_links = false;
+    let kicad_target = request.target == Target::Kicad;
+    // The KiCad and Circuit JSON writers take model files.
+    let takes_files = request.target != Target::Neutral;
+    // A KiCad board's links to STEP files that are where it links them go with the new board.
+    #[cfg(feature = "kicad")]
+    if format == board_model::InputFormat::name(&kicad_pcb::KiCad)
+        && takes_files
+        && !crate::is_archive(&input.bytes)
+    {
+        let notes = crate::linked::embed_beside(&mut outcome, &input.path);
+        outcome.notes.extend(notes);
+    }
+    let budget = limits(request.target);
+    // Only a target that takes model files gets the ones we make for bodies.
+    let read = if keep_links {
+        board_neutral::convert_read_keeping_links(&outcome, &budget, kicad_target)
+    } else if takes_files {
+        board_neutral::convert_read_with_bodies(&outcome, &budget)
+    } else {
+        board_neutral::convert_read_within(&outcome, &budget)
+    };
+    let mut document = read.map_err(|e| {
+        format!(
+            "cannot convert {}: {}",
+            request.input.display(),
+            shortened(&e.to_string(), MOST_ERROR)
+        )
+    })?;
     document.project.attributes = input.parameters.iter().cloned().collect();
     #[cfg(feature = "kicad")]
     if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
@@ -306,6 +337,14 @@ fn convert(
             )
         })?;
     let mut notes = encoded.notes;
+    if request.target == Target::Kicad {
+        // Notes of the document that are not true of a KiCad board: a board rule that it holds as
+        // its own setting, and the purpose of a layer that it keeps.
+        // Nor is a pad's missing net a loss when the source, a KiCad board, gives it none.
+        let kept = dutchman_board_format_kicad::SharedSettings::new(&document);
+        notes.retain(|n| !kept.keeps(n) && !(own_rules && is_pad_net(n)));
+        board_neutral::leave_out_kept_purposes(&outcome.board, &mut notes);
+    }
     *losses = summary(&document, &notes, request);
     // Shorts that the source has itself are reported apart: nothing is lost, so `--strict` does
     // not refuse them, and they are in the report alone, never in a written board.
@@ -391,6 +430,7 @@ fn convert(
     for (path, _) in &files {
         read.check(path)?;
     }
+    read.check_models(&files)?;
     let made = make_folder(models.folder.as_deref())?;
     if let Err(error) = publish(&files, request.force) {
         if let Some(folder) = made {
@@ -400,6 +440,17 @@ fn convert(
         return Err(error);
     }
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// Whether a note of the KiCad writer is only that pads get no net. A KiCad board gives a pad a
+/// net or none, and the reader notes a net that it cannot find.
+fn is_pad_net(note: &Note) -> bool {
+    note.code == "target.feature_dropped"
+        && !note.field_paths.is_empty()
+        && note
+            .field_paths
+            .iter()
+            .all(|path| path.contains("/pads/") && path.ends_with("/net"))
 }
 
 /// The shorts of the source's own copper, as notes of the report.
@@ -435,7 +486,7 @@ fn own_shorts(format: &str, board: &board_model::Board) -> Vec<Note> {
         .collect()
 }
 
-/// The model files of a KiCad board, sorted by what there is to do.
+/// The model files of the written board, sorted by what there is to do.
 #[derive(Default)]
 struct Placed {
     /// The folder to make before they are written.
@@ -491,11 +542,12 @@ fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
 }
 
 /// The limits of the neutral document for one target. A neutral file must be readable again, so
-/// it holds only the 3D models that fit in the default limits. For a KiCad board the document
-/// between is never written, so it takes all the models that the writer can.
+/// it holds only the 3D models that fit in the default limits. For a KiCad board or a Circuit
+/// JSON file the document between is never written, so it takes all the models that the writer
+/// can.
 pub fn limits(target: Target) -> Budget {
     let mut budget = Budget::default();
-    if target == Target::Kicad {
+    if target != Target::Neutral {
         budget.max_string_bytes = 48 << 20;
         budget.max_input_bytes = 384 << 20;
     }
@@ -509,7 +561,7 @@ struct Encoded {
     project: Option<Vec<u8>>,
     /// The custom rules file beside a KiCad board, when its zones need one to be filled again.
     rules: Option<Vec<u8>>,
-    /// The model files that a KiCad board links.
+    /// The model files that the written board links.
     models: Vec<ModelFile>,
     /// Every note, those the document already carries included.
     notes: Vec<Note>,
@@ -563,12 +615,13 @@ fn encode(
         }
         Target::Tscircuit => {
             // This writer's notes include the document's.
-            let written = dutchman_board_format_tscircuit::encode(document, &budget, false)?;
+            let (written, models) =
+                dutchman_board_format_tscircuit::encode_with_models(document, &budget, false)?;
             Ok(Encoded {
                 bytes: written.bytes,
                 project: None,
                 rules: None,
-                models: Vec::new(),
+                models,
                 notes: written.notes,
             })
         }
@@ -700,8 +753,8 @@ fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Res
 #[derive(Default)]
 struct ReadFiles<'a> {
     files: Vec<PathBuf>,
-    /// The board's folder and the board itself, for a format that names 3D model files.
-    models: Option<(PathBuf, &'a [u8])>,
+    /// The board's path and its content, for a format that names 3D model files.
+    models: Option<(&'a Path, &'a [u8])>,
     /// The folder whose Gerber and drill files are one set.
     gerber: Option<PathBuf>,
     /// The folder of an ODB++ job: everything in its subfolders is the job's.
@@ -746,7 +799,7 @@ impl<'a> ReadFiles<'a> {
         #[cfg(not(feature = "tscircuit"))]
         let links = kicad;
         if links {
-            read.models = folder.canonicalize().ok().map(|f| (f, &input.bytes[..]));
+            read.models = Some((input.path.as_path(), &input.bytes[..]));
         }
         #[cfg(feature = "tscircuit")]
         if has_extension(&request.input, "tsx") {
@@ -794,12 +847,6 @@ impl<'a> ReadFiles<'a> {
                     .is_ok_and(|rest| rest.components().count() > 1)
             });
         let held = held
-            || self.models.as_ref().is_some_and(|(folder, board)| {
-                target
-                    .strip_prefix(folder)
-                    .is_ok_and(|rest| names_model(board, rest))
-            });
-        let held = held
             || self.code.as_ref().is_some_and(|root| {
                 target.starts_with(root)
                     && ["ts", "tsx", "js", "jsx"]
@@ -814,35 +861,22 @@ impl<'a> ReadFiles<'a> {
         }
         Ok(())
     }
-}
 
-/// Whether `board` names the 3D model file at `rest` below its folder, whatever the model's
-/// ending: by its path, or by its name alone where a model is looked for so.
-fn names_model(board: &[u8], rest: &Path) -> bool {
-    if !["step", "stp", "wrl"]
-        .iter()
-        .any(|e| has_extension(rest, e))
-    {
-        return false;
+    /// Refuses to replace a 3D model file that the board names.
+    fn check_models(&self, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+        let Some((board, bytes)) = self.models else {
+            return Ok(());
+        };
+        let paths: Vec<&Path> = files.iter().map(|(path, _)| path.as_path()).collect();
+        match crate::model_names::named_model(board, bytes, &paths) {
+            Some(model) => Err(format!(
+                "{} may be a 3D model file that the board to convert names, so it is not \
+                 replaced; choose an --out file in another folder",
+                model.display()
+            )),
+            None => Ok(()),
+        }
     }
-    let stem = rest.with_extension("");
-    let mut parts: Vec<_> = stem.iter().map(|p| p.to_string_lossy()).collect();
-    let searched = parts.len() == 1
-        || (parts.len() == 2
-            && parts
-                .first()
-                .is_some_and(|p| p.eq_ignore_ascii_case("models")));
-    if searched {
-        parts = parts.split_off(parts.len().saturating_sub(1));
-    }
-    let named = format!("{}.", parts.join("/"));
-    // The name starts after a quote, a separator, or the colon of a link.
-    board
-        .windows(named.len().saturating_add(1))
-        .any(|found| match found.split_first() {
-            Some((before, found)) => b"\"/\\:".contains(before) && found == named.as_bytes(),
-            None => false,
-        })
 }
 
 /// With `--force`, a project or rules file beside `--out` is replaced only together with its board:
@@ -1784,29 +1818,29 @@ mod tests {
 
     #[test]
     fn a_model_file_that_the_board_names_is_one_that_is_read() {
-        let board = br#"(model "${KIPRJMOD}/3dmodels/x.wrl") (model "lib:y.step")"#;
-        for read in ["3dmodels/x.step", "y.step", "Models/y.step"] {
-            assert!(names_model(board, Path::new(read)), "{read}");
-        }
-        for other in [
-            "out/3dmodels/x.step",
-            "x.kicad_pcb",
-            "z.step",
-            "3dmodels/y.step",
-        ] {
-            assert!(!names_model(board, Path::new(other)), "{other}");
-        }
         let dir = std::env::temp_dir().join(format!("dutchman-models-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("3dmodels")).unwrap();
-        let model = dir.join("3dmodels/x.step");
-        std::fs::write(&model, b"mine").unwrap();
-        let read = ReadFiles {
-            models: Some((dir.canonicalize().unwrap(), &board[..])),
-            ..ReadFiles::default()
+        let path = dir.join("a.kicad_pcb");
+        let files = ["x.step", "y.step", "new.step"]
+            .map(|name| (dir.join("3dmodels").join(name), b"ours".to_vec()));
+        for (model, _) in files.iter().take(2) {
+            std::fs::write(model, b"mine").unwrap();
+        }
+        let check = |board: &str| {
+            let read = ReadFiles {
+                models: Some((path.as_path(), board.as_bytes())),
+                ..ReadFiles::default()
+            };
+            read.check_models(&files)
         };
-        let checked = read.check(&model);
+        let named = check(r#"(model "a.step") (model "3DModels\\Y.wrl")"#);
+        // A file that is not there yet replaces nothing.
+        let other = check(r#"(model "3dmodels/new.step") (model "3dmodels/xx.step")"#);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(checked.is_err());
+        let said = named.unwrap_err();
+        assert!(said.contains("y.step"), "{said}");
+        assert!(said.contains("choose an --out file in another folder"));
+        assert_eq!(other, Ok(()));
     }
 
     #[test]

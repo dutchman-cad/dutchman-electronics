@@ -81,7 +81,8 @@ fn the_board_and_its_project_are_written_together() {
             .any(|n| n["field_paths"][0] == path)
     };
     assert_eq!(written["net_settings"]["classes"][1]["clearance"], 0.15);
-    assert!(noted("/boards/b1/differential_pairs/usb_data"));
+    // KiCad pairs USB_P and USB_N by their names, so the pair is not lost.
+    assert!(!noted("/boards/b1/differential_pairs/usb_data"));
     assert!(!noted("/boards/b1/netclasses"));
 }
 

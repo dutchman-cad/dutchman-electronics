@@ -1,0 +1,28 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-dimension-arrows: every kind of dimension, and drawings and texts on the adhesive layers. We wrote it by script, then KiCad 10.0.9's Python loaded and saved it, which computed the dimension texts. No third-party boards were used. We added F.Mask and B.Mask to the saved layer table.
+
+All positions are page coordinates in mm, Y down. Outline: (100,90) to (270,190), 170 x 100. Thickness 1.6 mm, two copper layers, no explicit stack-up; STEP core 1.51 mm.
+
+Thirteen dimensions on Cmts.User, line 0.2, arrow length 1.27, extension offset 0.5 unless given, extension height 0.6:
+- aligned (110,110)-(130,110), height -4.
+- aligned (150,110)-(160,115), height 5, extension offset 0.
+- orthogonal vertical (180,110)-(190,116), height 8, arrows inward.
+- aligned (210,110)-(212,110), height -4.
+- orthogonal horizontal (230,110)-(250,116), height -4, text position mode 1 (text in the line).
+- leaders (110,140)-(118,134), (140,140)-(148,134) with a rectangle frame, (170,140)-(178,134) with a circle frame, and (200,140)-(192,134).
+- radial center (220,140), point (226,136), leader length 5.
+- center (250,140), arm end (253,141).
+- aligned (110,170)-(130,170), height -4, arrows inward, text position mode 2 (placed by hand).
+- a center mark inside a footprint at (160,170) turned 90 degrees: saved points (170,170) and (170,169.5), which are board coordinates.
+On F.Adhes a 0.3 line (110,180)-(130,180) and the text "glue" at (140,180); the same on B.Adhes at y = 184, mirrored.
+
+Measured in KiCad 10.0.9's Gerber export of Cmts.User (run as a program):
+- An arrowhead is two wings, each arrow_length long, at 27.5 degrees to the line. On the first dimension one runs from (110,106) to (111.1265,105.4136) and the other to (111.1265,106.5864).
+- An inward arrow has its wings outside the measured span and a tail of twice the arrow length: (110,166) to (107.46,166).
+- A radius has a cross of +/- arrow_length at the center, no line from the center to the point, the leader from the point on, and an arrowhead at the point that opens away from the center.
+- A leader's arrowhead is at its first point moved by the extension offset: (110.4,139.7).
+- A center mark is a cross of the arm and its perpendicular, also inside a footprint.
+- In text position mode 1 the line is broken around the text, from 238.4226 to 241.5774. We draw it whole.
+- Leaders and the radius also draw a line to the edge of their text, and the frames. We leave these out.
+STROKES in dimension_arrows.rs lists every other stroke of the export, with the broken line as one.

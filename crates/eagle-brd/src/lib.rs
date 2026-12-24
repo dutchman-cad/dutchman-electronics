@@ -1,6 +1,7 @@
 //! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
 use board_model::*;
 mod copper;
+mod dimensions;
 mod layers;
 mod mapping;
 mod mask;
@@ -317,6 +318,8 @@ fn strata(layers: &[Layer], ids: &[u8], isolate: Option<&[f64]>) -> Vec<Stratum>
         dielectric_constant: None,
         loss_tangent: None,
         finish: None,
+        color: None,
+        locked: false,
     };
     let mut strata = Vec::new();
     for (i, (id, layer)) in ids.iter().zip(layers).enumerate() {
@@ -382,7 +385,7 @@ fn read_with_map(
     let mut signal_classes: Vec<(String, String)> = Vec::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
-    let mut saved_dimension_notes = Vec::new();
+    let mut saved_dimensions = dimensions::Saved::default();
     loop {
         match r.read_event().map_err(invalid)? {
             Event::Start(e) | Event::Empty(e) => {
@@ -535,23 +538,7 @@ fn read_with_map(
                     }
                 }
                 if name == "dimension" && path == ["eagle", "drawing", "board", "plain"] {
-                    // Reference points observed in the pinned Artemis board. Keep them in
-                    // a loss note without inventing dimension glyphs or measured values.
-                    let points = ["x1", "y1", "x2", "y2", "x3", "y3"].map(|key| num(get(key)?));
-                    let mut values = Vec::new();
-                    for point in points {
-                        values.push(point?);
-                    }
-                    note(
-                        &mut saved_dimension_notes,
-                        Severity::Dropped,
-                        format!(
-                            "1 dimension annotation on layer {}: reference points {:?} mm; type {}; annotation drawing and style omitted",
-                            get("layer")?,
-                            values,
-                            a.get("dtype").map(String::as_str).unwrap_or("unspecified"),
-                        ),
-                    );
+                    saved_dimensions.capture(&a)?;
                     used = true;
                 }
                 if name == "class" && path == ["eagle", "drawing", "board", "classes"] {
@@ -653,7 +640,6 @@ fn read_with_map(
         return Err(invalid("missing board or incomplete XML"));
     }
     let mut out = ReadOutcome::default();
-    out.notes.append(&mut saved_dimension_notes);
     out.board.design_rules = rules::design_rules(&rules, &mut unused_rules);
     rules::net_classes(classes, signal_classes, &mut out);
     if !unused_rules.is_empty() {
@@ -901,12 +887,23 @@ fn read_with_map(
         }
         out.board.nets_stated = saved_copper.nets_stated();
     }
-    let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
-    saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
+    let layers::Prepared {
+        ids: legend_ids,
+        listed,
+        drawings,
+    } = inventory.prepare(&ids, mapping, &mut out)?;
+    saved_copper.draw(&ids, &legend_ids, &drawings, &rules, &mut out)?;
+    saved_dimensions.draw(&legend_ids, &drawings, &mut out);
     if !mapping.0.is_empty() {
         let original = read(bytes)?;
         let before = out.board.copper.clone();
-        mapping::apply(&mut out, &original.board.layers)?;
+        let drawn = (!out.board.dimensions.is_empty()).then(|| out.board.graphics.clone());
+        mapping::apply(&mut out, &original.board.layers, &drawings)?;
+        // A dimension points at its lines by place. When the mapping changes the drawings, the
+        // lines and texts stay without that link.
+        if drawn.is_some_and(|drawn| drawn != out.board.graphics) {
+            out.board.dimensions.clear();
+        }
         // A pour points at its fill by place, so none stays when the mapping changes copper.
         if before != out.board.copper && !out.board.pours.is_empty() {
             let lost = std::mem::take(&mut out.board.pours).len();

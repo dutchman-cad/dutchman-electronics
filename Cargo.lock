@@ -70,6 +70,7 @@ dependencies = [
  "altium-pcbdoc",
  "base64",
  "board-model",
+ "board-step",
  "board-text",
  "cfb",
  "dutchman-board-core",
@@ -82,6 +83,7 @@ dependencies = [
  "kicad-pcb",
  "serde_json",
  "sha2",
+ "tscircuit-json",
 ]
 
 [[package]]
@@ -241,7 +243,6 @@ dependencies = [
 name = "dutchman-board-format-kicad"
 version = "0.4.0"
 dependencies = [
- "base64",
  "dutchman-board-core",
  "dutchman-board-model",
  "serde_json",

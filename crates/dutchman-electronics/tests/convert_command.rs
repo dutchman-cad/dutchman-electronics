@@ -211,16 +211,23 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
         "{summary}"
     );
     assert!(!summary.contains("pad number"), "{summary}");
+    // R1's extruded body comes as a model file that we make.
     assert_eq!(
         scratch.files(),
-        ["r.kicad_pcb", "r.kicad_pcb.notes.json", "r.kicad_pro"]
+        [
+            "3dmodels",
+            "r.kicad_pcb",
+            "r.kicad_pcb.notes.json",
+            "r.kicad_pro"
+        ]
     );
     let notes = scratch.0.join("r.kicad_pcb.notes.json");
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     assert_eq!(report.command, "convert");
     assert_eq!(report.status, Status::Ok);
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(report.artifacts.len(), 2);
+    // The board, the model file, and the project.
+    assert_eq!(report.artifacts.len(), 3);
     assert_eq!(report.artifacts[0].bytes, bytes.len() as u64);
     assert_eq!(
         report.artifacts[0].sha256,
@@ -238,15 +245,14 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     assert_eq!(report.loss_counts.dropped, of(Severity::Dropped));
     assert_eq!(report.loss_counts.degraded, of(Severity::Degraded));
     // The adapter's notes and the writer's are both there.
-    for path in ["/components/0", "/boards/board/layers/"] {
-        assert!(
-            report
-                .notes
-                .iter()
-                .any(|n| n.field_paths.iter().any(|p| p.starts_with(path))),
-            "{path}"
-        );
-    }
+    assert!(report
+        .notes
+        .iter()
+        .any(|n| n.code == "rule.opaque_retained"));
+    assert!(report.notes.iter().any(|n| n
+        .field_paths
+        .iter()
+        .any(|p| p.starts_with("/boards/board/layers/"))));
     // The document's own notes are listed once, also by the writer that repeats them.
     let out = scratch.0.join("r.circuit.json");
     let done = convert(
@@ -258,13 +264,19 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     assert!(done.status.success(), "{}", text(&done.stderr));
     let notes = scratch.0.join("r.circuit.json.notes.json");
     let report: CommandReport = serde_json::from_slice(&std::fs::read(notes).unwrap()).unwrap();
-    let once = report
+    let places: Vec<(&str, &str)> = report
         .notes
         .iter()
-        .flat_map(|n| &n.field_paths)
-        .filter(|p| *p == "/components/0")
-        .count();
-    assert_eq!(once, 1);
+        .filter(|n| n.code == "rule.opaque_retained")
+        .flat_map(|n| {
+            n.field_paths
+                .iter()
+                .map(|p| (n.message.as_str(), p.as_str()))
+        })
+        .collect();
+    assert!(!places.is_empty());
+    let different: std::collections::BTreeSet<_> = places.iter().collect();
+    assert_eq!(different.len(), places.len(), "{places:?}");
 }
 
 #[test]
@@ -363,15 +375,17 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     assert!(done.status.success(), "{summary}");
     let project = scratch.0.join("dense.kicad_pro");
     let notes = scratch.0.join("dense.kicad_pcb.notes.json");
-    let model = the_model(&scratch.0.join("3dmodels"));
-    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project, &notes]));
+    // Its STEP models, and the files made for its extruded bodies.
+    let models = wrote_with_models(&text(&done.stdout), &out, &[&project, &notes]);
 
     let written = json(&project);
     assert_eq!(written["meta"]["filename"], "dense.kicad_pro");
     let rules = written["board"]["design_settings"]["rules"]
         .as_object()
         .unwrap();
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 4);
+    // Altium's 10 mil between two holes.
+    assert!(near(rules["min_hole_to_hole"].as_f64().unwrap(), 0.254));
     assert!(near(rules["min_clearance"].as_f64().unwrap(), 0.254));
     assert!(near(
         rules["min_through_hole_diameter"].as_f64().unwrap(),
@@ -381,14 +395,17 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
 
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     let artifacts: Vec<_> = report.artifacts.iter().map(|a| a.path.as_str()).collect();
-    assert_eq!(
-        artifacts,
-        [&out, &model, &project].map(|p| p.to_str().unwrap())
-    );
+    let expected: Vec<&str> = std::iter::once(&out)
+        .chain(&models)
+        .chain([&project])
+        .map(|p| p.to_str().unwrap())
+        .collect();
+    assert_eq!(artifacts, expected);
     let bytes = std::fs::read(&project).unwrap();
-    assert_eq!(report.artifacts[2].bytes, bytes.len() as u64);
+    let listed = report.artifacts.last().unwrap();
+    assert_eq!(listed.bytes, bytes.len() as u64);
     assert_eq!(
-        report.artifacts[2].sha256,
+        listed.sha256,
         dutchman_board_format_neutral::sha256_hex(&bytes)
     );
     // What the project holds is not listed as lost; what it has no place for is, by name.
@@ -413,6 +430,75 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     }
     assert!(!summary.contains("design rule details"), "{summary}");
     assert!(!summary.contains("design rule min"), "{summary}");
+}
+
+/// f03's parts have eight empty attributes each. One gets a part number here, and the KiCad file
+/// and the Circuit JSON file state it.
+#[test]
+#[cfg(feature = "eagle")]
+fn fusion_part_attributes_reach_kicad_and_circuit_json() {
+    let saved = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../eagle-brd/tests/boards/fusion/f03-smd/f03-smd.brd");
+    let scratch = Scratch::new("fusion-attributes");
+    let changed = scratch.0.join("parts.brd");
+    let numbered = std::fs::read_to_string(&saved).unwrap().replacen(
+        "name=\"MPN\" value=\"\"",
+        "name=\"MPN\" value=\"TEST-PART-1\"",
+        1,
+    );
+    std::fs::write(&changed, numbered).unwrap();
+
+    let kicad = scratch.0.join("parts.kicad_pcb");
+    let done = convert(&changed, "kicad", &kicad, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let written = std::fs::read_to_string(&kicad).unwrap();
+    assert!(written.contains("(property \"MPN\" \"TEST-PART-1\" "));
+    assert!(written.contains("(property \"VPN\" \"\" "));
+    assert!(written.contains("(property \"Datasheet\" \"\" "));
+
+    let circuit = scratch.0.join("parts.circuit.json");
+    let done = convert(&changed, "tscircuit", &circuit, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let stated: Vec<serde_json::Value> = json(&circuit)
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get("manufacturer_part_number").cloned())
+        .collect();
+    assert_eq!(stated, ["TEST-PART-1"]);
+}
+
+/// The fields of a KiCad board's parts are the same after one and after two conversions.
+#[test]
+#[cfg(feature = "kicad")]
+fn kicad_part_fields_are_the_same_after_two_conversions() {
+    let read = |path: &Path| {
+        let out = kicad_pcb::KiCad
+            .read(&std::fs::read(path).unwrap())
+            .unwrap();
+        let mut parts: Vec<_> = out
+            .board
+            .components
+            .into_iter()
+            // A stand-in for holes of no part has no designator.
+            .filter(|p| !p.designator.is_empty())
+            .map(|p| (p.designator, p.properties))
+            .collect();
+        parts.sort();
+        parts
+    };
+    let scratch = Scratch::new("kicad-fields");
+    let source = kicad("k10-all-features.kicad_pcb");
+    let once = scratch.0.join("once.kicad_pcb");
+    let done = convert(&source, "kicad", &once, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let twice = scratch.0.join("twice.kicad_pcb");
+    let done = convert(&once, "kicad", &twice, &[]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let fields = read(&source);
+    assert!(fields.iter().any(|(_, f)| f.contains_key("MPN")));
+    assert_eq!(read(&once), fields);
+    assert_eq!(read(&twice), fields);
 }
 
 /// Names and values.
@@ -562,9 +648,8 @@ fn an_existing_project_file_stays_unless_forced() {
 
     let done = convert(&board, "kicad", &out, &["--force"]);
     assert!(done.status.success(), "{}", text(&done.stderr));
+    wrote_with_models(&text(&done.stdout), &out, &[&project]);
     let models = scratch.0.join("3dmodels");
-    let model = the_model(&models);
-    assert_eq!(text(&done.stdout), wrote(&[&out, &model, &project]));
     assert_eq!(json(&project)["meta"]["filename"], "b.kicad_pro");
     std::fs::remove_dir_all(&models).unwrap();
 
@@ -637,6 +722,29 @@ fn an_unread_kicad_version_gives_no_empty_board() {
     assert!(said.starts_with("cannot convert "), "{said}");
     assert!(said.contains("20171129"), "{said}");
     assert_eq!(scratch.files(), ["old.kicad_pcb"]);
+}
+
+/// Checks that the command says it wrote the board, then every file in the folder of the
+/// models beside it, then `after`; gives the model files in the order it names them.
+fn wrote_with_models(said: &str, board: &Path, after: &[&Path]) -> Vec<PathBuf> {
+    let folder = board.parent().unwrap().join("3dmodels");
+    let paths: Vec<PathBuf> = said
+        .lines()
+        .map(|line| PathBuf::from(line.strip_prefix("wrote ").unwrap()))
+        .collect();
+    let models = paths[1..paths.len() - after.len()].to_vec();
+    assert_eq!(paths[0], board);
+    assert_eq!(paths[paths.len() - after.len()..], *after);
+    let mut named = models.clone();
+    named.sort();
+    let mut held: Vec<PathBuf> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    held.sort();
+    assert!(held.len() > 1, "{held:?}");
+    assert_eq!(named, held);
+    models
 }
 
 /// The one file in the folder of the models.
@@ -769,5 +877,69 @@ fn force_writes_over_no_project_beside_the_board() {
             text(&done.stderr)
         );
         assert_eq!(std::fs::read(&kept).unwrap(), b"{}");
+    }
+}
+
+/// The model that the board names is a person's own, whichever way the board writes its path.
+#[test]
+fn force_writes_over_no_model_that_the_board_names() {
+    let scratch = Scratch::new("named-model");
+    let folder = scratch.0.join("board");
+    for made in ["board/shapes", "lib"] {
+        std::fs::create_dir_all(scratch.0.join(made)).unwrap();
+    }
+    let source = std::fs::read_to_string(kicad("k10-one-resistor.kicad_pcb")).unwrap();
+    let (before, link) = source.split_once("(model \"").unwrap();
+    let (_, after) = link.split_once('"').unwrap();
+    let board = folder.join("a.kicad_pcb");
+    let inner = folder.join("shapes").join("part.step");
+    let outer = scratch.0.join("lib").join("part.step");
+    let full = outer.display().to_string().replace('\\', "\\\\");
+    for (name, model, kept) in [
+        ("shapes/part.step", &inner, true),
+        (r"shapes\\part.step", &inner, true),
+        ("Shapes/PART.STEP", &inner, true),
+        ("../board/shapes/part.step", &inner, true),
+        (r"D:\\old\\shapes\\part.step", &inner, true),
+        ("../lib/part.step", &outer, true),
+        (full.as_str(), &outer, true),
+        ("shapes/xpart.step", &inner, false),
+    ] {
+        std::fs::write(&board, format!("{before}(model \"{name}\"{after}")).unwrap();
+        std::fs::write(model, b"mine").unwrap();
+        let done = convert(&board, "neutral", model, &["--force"]);
+        let said = text(&done.stderr);
+        assert_eq!(done.status.success(), !kept, "{name}: {said}");
+        let mine = std::fs::read(model).unwrap() == b"mine";
+        assert_eq!(mine, kept, "{name}");
+        if kept {
+            assert!(said.contains("part.step"), "{name}: {said}");
+            assert!(said.contains("in another folder"), "{name}: {said}");
+        }
+    }
+}
+
+/// Our own output is replaced as asked, also when the board converted is one we wrote, and a
+/// model of ours that was changed comes back.
+#[test]
+fn a_second_forced_run_replaces_our_own_output() {
+    let scratch = Scratch::new("again");
+    let first = scratch.0.join("a.kicad_pcb");
+    let second = scratch.0.join("next").join("b.kicad_pcb");
+    std::fs::create_dir_all(scratch.0.join("next")).unwrap();
+    for (board, out) in [
+        (altium("one-step-resistor.PcbDoc"), &first),
+        (first.clone(), &second),
+    ] {
+        let done = convert(&board, "kicad", out, &[]);
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        let model = the_model(&out.parent().unwrap().join("3dmodels"));
+        let held = std::fs::read(&model).unwrap();
+        std::fs::write(&model, b"changed").unwrap();
+        for _ in 0..2 {
+            let done = convert(&board, "kicad", out, &["--force"]);
+            assert!(done.status.success(), "{}", text(&done.stderr));
+            assert_eq!(std::fs::read(&model).unwrap(), held);
+        }
     }
 }

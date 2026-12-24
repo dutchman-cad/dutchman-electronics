@@ -1,0 +1,14 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+line-styles: drawings on F.SilkS with each line pattern that KiCad's published format names (dash, dot, dash_dot, dash_dot_dot), to check that each pattern is kept. We wrote it by hand (file version 20260206). We have not opened it with KiCad.
+
+Coordinates are millimeters as KiCad shows them, with Y pointing down; the reader gives model x = X, model y = -Y.
+
+- Outline: rectangle (0,0) to (30,20) on Edge.Cuts; two copper layers, 1.6 mm.
+- Every pattern line is 0.2 wide.
+- Lines from x = 2 to x = 14: dash at y = 2, dot at y = 4, dash_dot at y = 6, dash_dot_dot at y = 8, solid at y = 10.
+- Rectangle, not filled, dash: corners (16,2) and (22,6). The reader gives its four edges.
+- Circle, dot: center (26,4), radius 2.
+- Arc, dash_dot: from (16,10) through (18,8) to (20,10).
+- Rectangle, filled, dash: corners (24,8) and (28,12). The reader gives the filled area, which has no pattern, and its four edges.
+- Footprint U1 at (8,16): a dash_dot_dot line from (4,16) to (12,16).

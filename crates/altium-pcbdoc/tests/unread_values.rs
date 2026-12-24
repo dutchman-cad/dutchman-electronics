@@ -263,3 +263,71 @@ fn a_pad_with_an_unknown_paste_mode_is_noted() {
         "1 pad(s) have a solder paste setting of a kind that is not read",
     );
 }
+
+/// Sets the vertex count of region record `n` (from 0) of `/Regions6/Data`.
+fn set_region_vertices(data: &mut [u8], n: usize, vertices: u32) {
+    let u32_at =
+        |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 0;
+    for _ in 0..n {
+        at += 5 + u32_at(data, at + 1);
+    }
+    // A type byte and a length, 18 bytes, the text with its length, then the count.
+    let text = at + 5 + 18;
+    let count = text + 4 + u32_at(data, text);
+    data[count..count + 4].copy_from_slice(&vertices.to_le_bytes());
+}
+
+fn poured(out: &ReadOutcome) -> usize {
+    out.board
+        .copper
+        .iter()
+        .filter(|item| matches!(item, CopperItem::Region { .. }))
+        .count()
+}
+
+#[test]
+fn an_unreadable_region_is_noted_with_its_layer_and_the_net_of_its_polygon() {
+    let out = changed("small-board.PcbDoc", &["/Regions6/Data"], |_, data| {
+        set_region_vertices(data, 1, 100_001);
+    });
+    let found = note(&out, "could not be read");
+    assert_eq!(found.severity, Severity::Dropped);
+    assert_eq!(
+        found.message,
+        "/Regions6/Data: 1 region(s) could not be read and are omitted: region 2 (Bottom Layer, \
+         net \"GND\", byte 1516) has 100001 vertices, more than 100000"
+    );
+    // The pour of the other face is read.
+    assert_eq!(poured(&out), 1);
+}
+
+#[test]
+fn an_unreadable_region_is_noted_with_its_own_net() {
+    let whole = changed("teardrops.PcbDoc", &[], |_, _| {});
+    let out = changed("teardrops.PcbDoc", &["/Regions6/Data"], |_, data| {
+        set_region_vertices(data, 0, u32::MAX);
+    });
+    assert_eq!(
+        note(&out, "could not be read").message,
+        "/Regions6/Data: 1 region(s) could not be read and are omitted: region 1 (Top Layer, net \
+         \"SIG\", byte 0) has 4294967295 vertices, more than 100000"
+    );
+    assert_eq!(poured(&out) + 1, poured(&whole));
+}
+
+#[test]
+fn an_unreadable_region_with_no_net_or_a_broken_one_says_so() {
+    // Bytes 3..5 of the body are the net index: none on this board, then one that is not there.
+    for (index, words) in [
+        (u16::MAX, "(Top Layer, no net, byte 0)"),
+        (42, "(Top Layer, a net that the file does not name, byte 0)"),
+    ] {
+        let out = changed("one-region.PcbDoc", &["/Regions6/Data"], |_, data| {
+            data[8..10].copy_from_slice(&index.to_le_bytes());
+            set_region_vertices(data, 0, u32::MAX);
+        });
+        assert!(note(&out, "could not be read").message.contains(words));
+        assert_eq!(poured(&out), 0);
+    }
+}

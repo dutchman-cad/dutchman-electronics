@@ -94,6 +94,19 @@ The `convert` command writes the files. It leaves a file that is there with the 
 replaces any other only with `--force`. In the library, `encode_with_models` gives the files with
 the board; `encode` gives the board alone, without `model` lines, and one note counts the models.
 
+A part body without a model file (an outline with a height, or a ball) comes as a STEP file that
+the [conversion makes](adapters.md#part-bodies-without-a-model-file): `body`, `cylinder`, or
+`ball`, and the start of its digest. The `offset` of its `model` line includes where the shape's
+origin stands. A body with an opacity between zero and one gets `(opacity N)` on its line.
+
+A model that the document only links to (a resource with `storage` `linked`, see
+[the adapter](adapters.md#links-of-a-kicad-board)) keeps its link: the `model` line has the
+`uri` itself, also when the caller takes no files. It may be hidden, `(hide yes)`, and an
+appearance whose `source` is `(opacity N)` gives `(opacity N)`. KiCad 10.0.9, run as a program,
+saved such lines again in the order `hide`, `opacity`, `offset`, `scale`, `rotate`. A file whose
+name already ends with the start of its digest keeps that name, so a board that is converted
+again links the same file.
+
 One model file may have at most 32 MiB, all of them together at most 128 MiB, and a part at most
 64 models. A model that is left out has a note at its part: one over these limits, one that is not
 STEP, a hidden one, one of a mirrored part, one with a unit scale other than 1, and one whose
@@ -116,19 +129,26 @@ what is left out.
 | The project's name or an attribute | Not there; a project file holds attributes | `/project/name`, `/project/attributes/NAME` |
 | An extension | Not there | `/extensions/NAME` |
 | An origin other than (0, 0), or a source transform other than the identity | Not there | `frame/origin`, `frame/source_transform` |
-| A design rule | Not there; a project file holds some | `rules/ID` |
+| A design rule | Not there; a project file holds some, and the [custom rules file](#rules-for-one-net-or-net-class) others | `rules/ID` |
 | A layer name that differs from KiCad's | KiCad's name | `layers/ID/name`, one note for the copper layers and one for the others, each listing the names |
-| A layer that the layer table does not get | Not there | `layers/ID`, one note that lists them |
+| A layer that the layer table does not get | Not there | `layers/ID`, one note that lists those that an object of the board names; a layer that holds nothing is no loss |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
 | A net that no written object is on | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
 | A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B) | The board, counted, `target.intent_flattened` |
 | A footprint that no written part places | Not there | `footprints/ID` |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
-| Appearance, groups, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
+| Appearance, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
+
+A note of the document that the purpose of a layer is lost stays out of the report of a KiCad board
+when nothing is: the layer holds nothing; it is KiCad's own `Dwgs.User`, `Cmts.User`, `Eco1.User`,
+`Eco2.User`, or `Margin`, which stays that layer; or it marks the centers of parts, which KiCad
+takes from the position of each footprint. A layer of names or of values that holds drawings or
+texts keeps its note, since KiCad puts them on a silkscreen layer with everything else there.
+One note can count several layers; it then names and counts only those that lose their purpose.
 
 Paths without a leading slash are below `/boards/ID/`. The ID of the project, like every other
-ID, is an identity and not a loss of the board file; the [project file](#project-file) notes it.
+ID, is an identity and not a loss.
 How a reader learned the kind of a layer (`mapping_origin`) says nothing of the board and has no
 note. Unsupported boundary regions receive a separate path, and each graphic, text, copper
 region, zone, and keepout that is left out does too. Strict mode refuses these losses and
@@ -233,6 +253,15 @@ We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends w
 
 ### What each sheet says
 
+A dielectric sheet's `color` attribute is written as its `color`, in front of its `thickness`,
+and a locked stratum as `(thickness N locked)`. The `material` attribute of a silkscreen layer
+is written on that layer's line. After `copper_finish` come `dielectric_constraints`,
+`edge_connector` (`yes` or `bevelled`), `castellated_pads`, and `edge_plating`, as the stack
+states them. KiCad 10.0.9 leaves `castellated_pads` out when it saves a board
+(`k10-fab-stackup`); we write it because the published format has it. When the sheets cannot be
+written, one note names what the stack says of them. A stack whose copper layers KiCad can list,
+and which says nothing more, gets no note.
+
 A dielectric or mask sheet gets `material`, `epsilon_r`, and `loss_tangent` after its thickness,
 each when the document states it. A sublayer after the first one gets `epsilon_r` and
 `loss_tangent` only with a `material`: without one KiCad 10.0.9 drops them, so each has a note
@@ -245,6 +274,8 @@ top of `F.Cu`, or from the face of the laminate under it, where our KiCad reader
 |---|---|
 | `material`, `epsilon_r`, and `loss_tangent` on a mask and on a dielectric | `stackup-4layer-0p8-resaved.kicad_pcb` |
 | `copper_finish` after the last sheet | `stackup-4layer-0p8-resaved.kicad_pcb` |
+| The `type` of copper and mask lines | `k10-four-layer-stackup.kicad_pcb` |
+| `color` of each dielectric sheet, `locked`, the silkscreen `material`, and the lines after the finish | `k10-fab-stackup.kicad_pcb`; its job file lists the same colors, materials, finish, impedance control, edge plating, and beveled edge connector |
 | Each value on a sheet without a `type` | KiCad 10.0.9, run as a program, saved them again with the same values |
 | No constants on a further sublayer without a material | `k10-sublayer-defaults.kicad_pcb` |
 
@@ -258,11 +289,15 @@ A stratum's `dielectric_type` of `core` or `prepreg` is written as the `type` of
 The sublayers of one dielectric share one type, that of the first; any other type has a note.
 
 The solder mask and silkscreen colors of `appearance` are written as `color` on `F.Mask`,
-`B.Mask`, `F.SilkS`, and `B.SilkS`, with each color's `source` as the word. A word is written
-only when KiCad reads it as the color that the document states, or the document states no
-`rgba` (colors as in [KiCad colors](../kicad-colors.md)). Every other color has a note, as do
-the colors of the surface finish and the board edge, and a color whose layer has no line in the
-stack. A silkscreen that has a color and nothing drawn on it is listed in the layer table, so
+`B.Mask`, `F.SilkS`, and `B.SilkS`. The color's `source` is the word when KiCad reads it as the
+color that the document states (colors as in [KiCad colors](../kicad-colors.md)), or when the
+document states no `rgba`; a KiCad color name is then spelled as KiCad spells it. Every other
+color is written by its numbers, as `#RRGGBBAA`, and a `source` that this replaces has a note.
+KiCad's published format page says only that the `color` is a string. KiCad 10.0.9, run as a
+program, loaded and saved `#RRGGBB` and `#RRGGBBAA` words unchanged, and the Gerber job file that
+it exported gave each as its own red, green, and blue numbers. Its STEP export draws such a color
+lighter than its numbers. The colors of the surface finish and the board edge have a note, as
+does a color whose layer has no line in the stack. A silkscreen that has a color and nothing drawn on it is listed in the layer table, so
 that its line can be in the stack.
 
 A silkscreen has no sheet in the document, so its `material`, `epsilon_r`, `loss_tangent`, and
@@ -439,13 +474,26 @@ Copper on a layer whose side is `none` is never written on another layer. Routes
 drawings, and vias with copper there are left out, and so is a pad with a shape there, each with
 a note at its own path.
 
-A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
-with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
+A zone on several layers stays one zone, with `(layers "F.Cu" "B.Cu")` in place of `(layer "F.Cu")`
+and a `filled_polygon` for each layer that has saved copper, as `k10-zone-settings` and
+`k10-zone-layers` have them. A rule area on several layers is written the same way, so there is one
+for each separate area. The layers are listed from the front to the back. The
+[board format page](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) describes `zone` with
+`layer` and gives each `filled_polygon` its own layer; the `layers` list is what KiCad 10.0.9 saved
+for our boards. The zone of the document has one outline, net, priority, and set of settings for all
+its layers, so no layer needs a zone of its own. Zones stay separate only where the document holds
+them apart, or where the outline has several pieces.
+
+We refilled with KiCad 10.0.9 `k10-zone-layers` (two nets, a zone on two layers under one of a higher
+priority and over one of a lower) written with one zone for each layer and with one zone for both:
+each net had the same filled polygons on each layer, also with a custom rule for zones on one layer
+alone. On larger real boards, the merged zones gave the same polygons as one of two refills
+of the separate ones; where two nets have the same priority, two refills of one file can differ. The hatch
 gap is the neutral pitch less the line width: our hatched board has 0.5 mm lines and
 1 mm gaps, and its saved fill repeats every 1.5 mm.
 
 A zone whose boundary has several regions becomes one KiCad zone for each separate piece of
-them, on each of its layers, with the net, the clearance, the minimum width, and the pad
+them, on all its layers, with the net, the clearance, the minimum width, and the pad
 connections of the zone of the document. Regions that overlap or share an edge are joined first,
 as contours are, so that no two of these zones cover the same area. Regions that are apart, that
 lie in a hole of one another, or that touch in a point stay apart. A `target.intent_flattened`
@@ -778,7 +826,9 @@ We can keep the rings of a pad with a round drill in its middle and circular, ov
 rounded copper. Another pad that needs them gets a `target.feature_dropped` note.
 
 KiCad also draws a ring on a layer that has none in the document where a track or zone of the same
-net joins the hole. A `target.intent_flattened` note reports that.
+net joins the hole. A `target.intent_flattened` note reports that. A line or filled shape of a
+footprint brings no ring back: on a board of our own, KiCad 10.0.9 drew the inner ring of a via for
+a track that reached its hole, and for no footprint line or filled rectangle that did.
 
 We measured the forms on boards made by hand with KiCad 10.0.9. It saved a via's `padstack` with an
 entry for every copper layer but `F.Cu`, for through, blind, and buried vias, and joined copper on
@@ -793,9 +843,9 @@ tokens with the saved file.
 | Neutral value | Written form |
 |---|---|
 | Tented side, or no opening | The pad does not name that mask layer |
-| Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known. A margin that the pad inherits is written as its own, with one counted note for each face |
+| Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known and the pad does not take it from a [shared setting](#margins-that-pads-share) |
 | Drawn mask opening | A filled `fp_poly` or `fp_circle` on the mask layer in the footprint, with a `target.intent_flattened` note |
-| Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known |
+| Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known and not [shared](#margins-that-pads-share) |
 | Paste on a pad with a hole | The same, for each side that states it (pin in paste). The pad has one margin, so a side with another one is left out, with a note |
 | Unknown | No layer is named, and a note at `mask/top`, `mask/bottom`, or `paste` says so. KiCad then shows the pad covered, or without paste |
 
@@ -843,7 +893,8 @@ These stay outside the envelope, each with a note:
 - Mask and paste of a pad without a hole on a face where it has no copper.
 - Different mask margins on the two sides of one pad: KiCad has one value, so we write none, and
   the pad gets 0 mm.
-- Mask margin ratios, paste margin ratios on custom pads, and paste shapes other than the copper.
+- Mask margin ratios, paste margin ratios on custom pads (a KiCad source states none: its reader
+  [keeps millimeters](adapters.md)), and paste shapes other than the copper.
   On a pad with a hole, also paste where the pad is written with a simpler shape than its copper.
 
 The tests read each shape back on the top and the bottom, turned by 0, 90, and 30 degrees, and
@@ -852,6 +903,33 @@ write the pads of `k10-padstack`, `k10-oval-drills`, and part of `k10-pad-shapes
 their README numbers and compare them with the files KiCad saved. The mask drawings on the
 board itself are written with the [text and graphics](#text-and-graphics).
 
+### Margins that pads share
+
+A margin that the document marks `board_rule` or `footprint` is written once, where it was set,
+so a later change there reaches every pad that took it.
+
+| Neutral value | Written form |
+|---|---|
+| Mask and paste margins from the board's rule | `pad_to_mask_clearance`, `pad_to_paste_clearance`, and `pad_to_paste_clearance_ratio` in `setup` |
+| Mask and paste margins from the footprint | `solder_mask_margin`, `solder_paste_margin`, and `solder_paste_margin_ratio` in the `footprint` |
+| A pad that takes one of these | No margin on the pad |
+| A pad with its own margin, or none where a shared one would reach it | Its own margin, which may be 0, and for paste a ratio where the shared one has one |
+
+When the margins that the document marks as the board's, or as one footprint's, are not all the
+same, we cannot tell what the setting was. Each pad then states its margin, and one counted
+`target.intent_flattened` note for each side and kind names those that inherited it. The
+document's notes that a board rule was applied to each pad are left out of the report of a KiCad
+board that holds the rule.
+
+KiCad's published pages define the board's settings
+(https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/) and those of a footprint and of a pad
+(https://dev-docs.kicad.org/en/file-formats/sexpr-intro/). For a footprint the page names the
+ratio `solder_paste_ratio`; KiCad 10.0.9 reads that and `solder_paste_margin_ratio`, which we
+write: with a board ratio of -0.2, a 2 x 1 mm pad was plotted 1.2 x 0.6 mm, and 2 x 1 mm in a
+footprint with either token at 0. We added shared settings by hand to one of our boards and to
+copies of openly licensed boards and plotted `F.Mask`, `B.Mask`, `F.Paste`, and `B.Paste`: every
+flash, draw, and area was the same as with the margin written on each pad.
+
 ### Mask settings of vias
 
 | Neutral value | Written form | Board that shows it |
@@ -859,15 +937,15 @@ board itself are written with the [text and graphics](#text-and-graphics).
 | Tented or open on both sides | `tenting` with `front` and `back`, each `yes` or `no`, after `layers`, on every kind of via | `k10-via-tenting-spans`, `k10-via-fill`, and `k10-via-mask` |
 | Known on one side only | The other side is `none`, which is KiCad's board default: covered in the files we write | `k10-via-mask` |
 | A margin without a word on tenting | The side is `no`, as for a pad | |
-| A mask margin | `pad_to_mask_clearance` in `setup`: one value for the board | `k10-via-mask` |
+| A mask margin | `pad_to_mask_clearance` in `setup`: the board rule's value when the document has one | `k10-via-mask` |
 
 KiCad 10.0.9 has no mask margin of its own for a via in a board file. It refused a hand-made file
 with `solder_mask_margin` on a via. Its Python scripting can set such a margin, but the board it
 then saved did not have it. An open via gets the board's margin, `pad_to_mask_clearance`, around
 its size on each side.
 
-We choose the margin that is right for the most open via faces. When two are right for as many
-faces, we take the smaller one.
+Where no pad or via takes a margin from a board rule, we choose the margin that is right for the
+most open via faces. When two are right for as many faces, we take the smaller one.
 
 A via face with another margin is tented, and its opening is drawn as a filled circle without a
 stroke on the mask layer of that side, about the via's middle. The radius is half the via's ring
@@ -921,6 +999,20 @@ listed the part alone, the silkscreen plot held neither reference, the IPC-2581 
 footprint `populate="false"` with the category `DOCUMENT`, a saved copy kept the field, and the
 design rule check reported nothing.
 
+## Bodies of no part
+
+A component that the document marks as holding only [3D models of no
+part](model.md#components-pads-and-drilling) gets a footprint like the one for pads of no part:
+the same `attr` words without a mounting kind, the hidden fields, and `holds` with the value
+`bodies_of_no_part`. It has no pad, only `model` lines. A hidden model of this footprint is
+written with `(hide yes)`, which our KiCad reader takes as hidden; on any other part a hidden
+model is left out. We have not yet checked such a footprint in KiCad itself.
+
+Our KiCad reader takes such a footprint as no part when it is where we put it (on `F.Cu`, at
+(0, 0), not turned) and has nothing but its models and fields that show nothing. Its models come
+back as bodies of no part; it omits a hidden one, as it does on any footprint. A footprint that
+was moved is read as a part.
+
 ## Fitted state, properties, and variants
 
 | Neutral value | Written form | Board that shows it |
@@ -952,13 +1044,21 @@ A footprint's `variant` entry holds only what differs from the part itself, as o
 override that repeats the part's own state or value therefore writes nothing and needs no note.
 A variant without a name takes its neutral ID as its name.
 
+A property cannot take the name of the designator's field (`Reference`), of the value's field
+(`Value`), or `Footprint`. Such a property is written with a number after its name (`Value_2`)
+and gets a note. KiCad 10.0.9 tells names apart by case: saving a board of ours with such fields
+put in, it kept `MPN` and `mpn`, `VALUE` beside `Value`, and `datasheet` beside `Datasheet`; it
+dropped a field named `Footprint`, and of two fields of one name it kept one. So names that differ
+in case are written as they are. A property whose name is `Datasheet` in another case, such as `DATASHEET`,
+is written as KiCad's own field `Datasheet`, unless its part has that property too. The same holds
+for `Description`.
+
 The place, layer, and text size of a property field are ours, taken from the hidden fields of
 our boards: at the footprint's origin, on the Fab layer of its side, and 1.27 mm high.
 
 These stay outside the envelope, each with a note at its own path:
 
-- Properties named `Reference` or `Value`, because KiCad keeps the designator and the value
-  there, and properties without a name.
+- Properties without a name.
 - A second variant of the same name, or one named `< Default >`, which is what KiCad calls the
   board without a variant.
 - Replacement footprints and models, and the attributes, source reference, and lock of a variant.
@@ -969,6 +1069,75 @@ The tests write `variants-project`, an Altium project, and `k10-dnp`, read them 
 reader, and compare designators, places within 0.001 mm, fitted states, values, and variants
 with their README.txt.
 
+## Marks, net ties, locks, and groups
+
+Each form is on our CC0 board `k10-marks`, which KiCad 10.0.9 saved. The published
+[format](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) lists `board_only`,
+`exclude_from_pos_files`, `exclude_from_bom`, `net_tie_pad_groups`, and `group`; it does not
+list the other two `attr` words.
+
+| Neutral value | Written form |
+|---|---|
+| `exclude_from_bom`, `exclude_from_position_files`, `board_only` | `exclude_from_bom`, `exclude_from_pos_files`, `board_only` among the `attr` words |
+| `allow_missing_courtyard`, `allow_solder_mask_bridges` | `allow_missing_courtyard`, `allow_soldermask_bridges` among the `attr` words |
+| A footprint's `net_tie_pad_groups` | `(net_tie_pad_groups "1,2")`, one string for each entry |
+| A copper region that a part owns | Filled `fp_poly` or `fp_circle` inside its footprint: see [Copper that a part owns](#copper-that-a-part-owns) |
+| `locked` on a part, track, via, drawing, text, copper shape, zone, or keepout | `(locked yes)` in its form |
+| A group | `(group "NAME" (uuid ...) (locked yes) (members ...))` |
+
+A copper shape of a net tie has to be in the footprint: as a drawing of the board, KiCad 10.0.9
+reports it shorting the two nets (`k10-marks`). Only the objects that a group names get a `uuid`, and
+the group lists it; the IDs are numbers of ours, so the same document gives the same file. A KiCad
+zone keeps its own ID (`kicad.uuid`): it gets no second one, and its group lists that ID. KiCad keeps one group for each
+item. A locked pad, or a locked drawing or text inside a footprint, is not locked in the new
+file, and a note says so.
+
+## Copper that a part owns
+
+A route or a copper region whose `owner` is a component is written in the footprint of that
+component too: a route as `fp_line` and `fp_arc` of its width, a region as `fp_poly` or
+`fp_circle`, each with `(net "NAME")` when it has a net. A solder mask opening that a footprint
+draws is a graphic with an owner: see
+[What a part owns](#what-a-part-owns). Without this, moving the part in the new file leaves
+its copper behind.
+
+What KiCad 10.0.9 does with such a shape, measured on small boards of our own:
+
+- It keeps the net that a footprint's shape states: `GetNetname` gives it, and a saved copy
+  states it again, also for a shape that touches no pad and for a net that the pad it touches is
+  not on.
+- Its design rule check and its count of open connections do not use that net. A footprint's
+  shape joins nothing, and one that touches a pad is reported as copper without a net
+  (`shorting_items` or `clearance`). As a drawing of the board, the same shape is on its net.
+
+So a shape of a footprint in a KiCad source is checked in the new file as it was in the source.
+The shapes of `k10-part-copper` come back in their footprints, on a turned part on the front and
+one on the back. A lock of such a shape is not written, and a note says so.
+
+## Component classes
+
+A [component class](model.md) is written in each of its parts' footprints, the names sorted and each
+once: `(component_classes (class "power"))`. The project file needs no entry: KiCad 10.0.9's design
+rule check matched `A.hasComponentClass('variants')` in a `.kicad_dru` against classes that only the
+footprints state.
+
+The published [board format](https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/) does not list
+these words. We learned them from KiCad 10.0.9, run as a program on a board of our own:
+
+- A footprint with a made-up word was refused with a list of the words a footprint can have, which
+  ends in `component_classes`. A made-up word inside that was refused with `Expecting 'class'`.
+- KiCad loaded `(component_classes (class "a") (class "b"))`, saved it sorted and without repeats, and
+  kept quotes, backslashes, and line breaks in a name. An empty `(component_classes)` was dropped.
+- The board `component-classes` of our reader's tests is what it saved.
+
+The [user manual](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html) says of the classes a board
+file holds that they come from the schematic, "persist in the board file", and "do not change unless
+the schematic is modified and the PCB is updated from the schematic". So an update from a schematic
+that does not name the classes may take them off again. Classes can also come from rules in the board
+setup: "PCB-defined classes are not stored per-footprint; they are computed on demand." KiCad 10.0.9
+saves a project with `component_class_settings`, which has `assignments` and
+`sheet_component_classes`. We do not read them: a project with such a rule gets a note.
+
 ## Text and graphics
 
 We write the board's own text and graphics, and those of each footprint occurrence.
@@ -976,11 +1145,15 @@ They go on the KiCad layer of the same kind and side: copper, silkscreen, fabric
 courtyard, solder mask, or paste. The layer table lists each layer that a written
 object names, with the number and user name that all our KiCad 10 boards give it.
 
-A mechanical layer becomes a user layer, `User.1` to `User.45`, in the order of the layer IDs
-that hold a drawing. `User.1` has the number 39, `User.2` the number 41, and so on. KiCad 10.0.9
-opened and saved a board of ours with all 45. The layer table gives a user layer the name of its
-mechanical layer, unless the name is empty, is taken, or is one that KiCad uses itself. Our reader
-brings a user layer back as the same kind. An unclassified layer
+A mechanical layer with the name of one of KiCad's own layers of notes (`Dwgs.User`,
+`Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, or `User.1` to `User.45`) is that layer, with
+the name in its `shown_name` attribute. Their numbers are 17, 19, 21, 23, 27, and 39, 41, and so
+on, as the layer tables of our KiCad 10 boards give them. A fabrication or courtyard layer also
+keeps its `shown_name`. Any other mechanical layer becomes a free user layer, in the order of the
+layer IDs that hold a drawing. KiCad 10.0.9 opened and saved a board of ours with all 45. The
+layer table gives such a user layer the name of its mechanical layer, unless the name is empty,
+is taken, or is one that KiCad uses itself. Our reader brings these layers back as the same kind
+when it reads for a design file. An unclassified layer
 would come back as mechanical, so its drawings are omitted with a note, as are drawings on
 outline layers, on layers without a side, and on a 46th mechanical layer.
 
@@ -990,11 +1163,13 @@ that is no part of a closed figure goes to the fabrication layer of its side, wi
 `target.intent_flattened` note on its `layer`. We take away each line with an end that no
 other one meets within 0.001 mm, and repeat until none is left; a line drawn twice counts once. Board drawings that no part
 owns stay where they are, and so does the courtyard of a footprint with more than 2,000 lines
-and arcs.
+and arcs. A drawing on a layer named `F.CrtYd` or `B.CrtYd` comes from a KiCad board and stays on
+the courtyard.
 
 | Neutral object | Written form | Board that shows it |
 |---|---|---|
 | Line, arc, and circle | `gr_line`, `gr_arc`, and `gr_circle` with `stroke` and `fill no` on a circle | `k10-silkscreen` and `k10-mask-shapes` |
+| Line pattern | The stroke's `type`: `dash`, `dot`, `dash_dot`, `dash_dot_dot`, or `default` for a solid line. KiCad draws the dashes by its own lengths | The [common syntax page](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/), "Stroke Definition" |
 | Filled area | `gr_poly` or `gr_circle` with `fill yes`; stroke width 0 without a stroke | `k10-silk-filled` and `k10-mask-shapes` |
 | Footprint graphics | `fp_line`, `fp_arc`, `fp_circle`, and `fp_poly` | `k10-silk-filled` and `k10-mask-shapes` for the circle, the polygon, and the bottom side; the common syntax page for the line and the arc |
 | Text | `gr_text` with `at`, `layer`, `size`, and `thickness` | `k10-silkscreen` and `k10-text-upright` |
@@ -1049,14 +1224,15 @@ These stay outside the envelope, each with a note:
 - Ellipses, Béziers, and splines, and drawings with an unknown stroke width.
   An area that may or may not be filled is written as its stroke.
 - A filled area with too much to join.
-- Dashed and dotted strokes, which are written solid.
 - Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
   our boards show one only on footprint fields.
 - Wrap width: the text is written with its own line breaks. (`dutchman-electronics convert`
   breaks the lines of a text frame before this writer, where it knows the letters' widths.)
 - Line spacing other than KiCad's own 1.61 text heights on a stroke text, the name of a stroke
   font other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left
-  out, with no note for a TrueType font, whose letters have no pen.
+  out. A text in a named TrueType font always gets a `thickness`, an eighth of its size and a fifth
+  for bold when none is known: its letters have no pen, so there is no note, but KiCad 10.0.9
+  crashes when it saves a bar (`~{CS}`) without one (`k10-font-overbar`).
 - The document's size of a TrueType text is its em. We write it divided by 1.4 x 358 / 358.25,
   rounded to the nanometer, which is the size KiCad states.
 - A TrueType font is named, not embedded, so its letters look right only where it is installed.
@@ -1146,11 +1322,21 @@ expression of another program, a length, or a differential pair keeps its note. 
 preferred and largest track width, a rule's priority, and rules that state different values for
 one minimum.
 
+A clearance or track width rule whose scope is one net or one net class goes to the custom rules
+file instead; see the next section.
+
 A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
 the source allows, so we leave it out with a note. A hole size rule gives
 `min_through_hole_diameter`; its largest size gets a note. A rule for the distance from copper
 to the board's edge gives `min_copper_edge_clearance`. We measure that distance only up to KiCad's
-own 0.5 mm, so a rule above it is written as stated.
+own 0.5 mm, so a rule above it is written as stated. A [smallest size](adapters.md#design-rules-that-state-a-smallest-size)
+for the distance between holes gives `min_hole_to_hole`, and one for the ring gives
+`min_via_annular_width`. These go in the project file only, never in the custom rules file, where a
+rule would replace the board's minimum.
+
+KiCad's PCB editor documentation says of these board settings: "Any minimum value set here is an
+absolute minimum and cannot be overridden with a more specific design rule"
+([constraints](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#board-setup-constraints)).
 
 Where the project file states no minimum, KiCad 10.0.9 uses its own. A correct board with smaller
 objects then gets an error for each of them. So for seven minimums we compare the objects we wrote
@@ -1247,6 +1433,45 @@ arcs in the outline of a custom pad where they are. Our minimum is then a little
 Text on a copper layer is not measured, because only KiCad has the shapes of its letters. Text that
 is closer to a hole or to the edge than everything else is still reported.
 
+### Rules for one net or net class
+
+A net class in the project file holds a clearance and a preferred track width. KiCad's PCB editor
+documentation says of the widths: "They are not minimum or maximum values." So a neutral rule with
+the one selector `net_class` or `net` and a `clearance` or `track_width` constraint goes into
+`<board>.kicad_dru`, in the form that [documentation](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#custom-design-rules)
+shows:
+
+```
+(rule "Width_POWER"
+ (condition "A.hasNetclass('POWER')")
+ (constraint track_width (min 0.2mm) (opt 0.3mm) (max 0.4mm)))
+```
+
+A net has the condition `A.NetName == 'name'`, and a clearance rule the constraint
+`(constraint clearance (min 0.4mm))`. The same page says: "Rules are evaluated in reverse order,
+meaning the last rule in the file is checked first." So we write the rules from the lowest
+priority to the highest.
+
+Seen in `kicad-cli pcb drc` of KiCad 10.0.9:
+
+- A custom rule's clearance takes the place of a net class's, also when it is smaller.
+- A custom rule with a `min` takes the place of the board's minimum track width or clearance,
+  also when it is smaller. The documentation says that no rule may override those minimums. A rule
+  with only `max` or `opt` left the minimum track width in force.
+- `A.NetName` matches a net name without regard to case. `hasNetclass` does not.
+- Brackets, a comma, a space, a slash, and a letter outside ASCII in a name match only that name.
+
+So these rules are left out, each with a note at its path:
+
+- One that asks for less than the rule for the whole board, which it would replace.
+- One that a rule for the whole board ranks as high as or above, or whose priority is unknown.
+- One for a class named `Default`, which KiCad gives every net; for a name with a quote, a
+  backslash, `*`, `?` (wildcards), or `${` (a text variable); and for a net whose name another net
+  has in other letters' case.
+- One ranked below a rule that is left out, for some of the same nets.
+
+The board's minimums in the project file do not change.
+
 ### Zones that are filled again
 
 A zone has settings of its own for the clearance to copper, but none for the distance from the
@@ -1295,9 +1520,11 @@ that are narrower throughout. A fill that another program saved may hold such co
 Each of these gets a `target.feature_dropped` note at its own path:
 
 - Every differential pair. The project file has no place for one: KiCad pairs nets by their names.
-- The attributes, source reference, and lock of a net class, and of a rule we write, and a rule's
-  name.
-- The project's ID and name. The note on the ID also covers the IDs of classes and rules.
+- The attributes, source reference, and lock of a net class, and of a rule we write, and the name
+  of a board-wide rule. A board-wide rule that is named after the KiCad setting that holds it,
+  as one read from a KiCad project is, loses no name.
+- The project's name. Its ID, and those of classes and rules, are the document's own handles and
+  are no loss.
 
 These notes replace the board's general notes on the project, net classes, rules, and
 differential pairs when both files are written.
@@ -1338,6 +1565,7 @@ file named with `--project` that is missing, broken, or too large stops the comm
 | `board.design_settings.rules`: `min_clearance`, `min_track_width`, and `min_through_hole_diameter` | A rule for the whole board each, when above zero | The key, as saved |
 | All `min_*` keys and `solder_mask_to_copper_clearance` | The extension `kicad.design_rules` | The keys of `k10-net-rules.kicad_pro`, as saved |
 | `board.design_settings.rule_severities` | The extension `kicad.design_rules` | The same |
+| `board.design_settings.zones_allow_external_fillets` | The extension `kicad.design_rules` | `k10-external-fillets`, as KiCad fills it: without the setting a zone with fillets has less copper |
 | `drc_exclusions` | A note | Not written |
 | Custom rules, in the `.kicad_dru` of the board's name | A note | Not written |
 

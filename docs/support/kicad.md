@@ -20,8 +20,9 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Embedded TrueType fonts | Approximated | We build glyph outlines by the rules in the [font follow-up][fonts]. No measured bound now. |
 | Named fonts not embedded | Approximated | We look for the family and style locally, then fall back to stroke text. No measured worst difference is documented for that fallback. See [font lookup](../../README.md#license). |
 | Text variables | Read exactly | We resolve the documented title, board, footprint, cross-reference, and project variables. Undefined names stay as typed with a warning. The [text-variable fixture][vars] lists the cases; this does not establish arbitrary expression support. |
-| Components and linked 3D models | Read exactly | We retain placement and model transforms for the [placement fixtures][placement]. We look for usable STEP files through the [documented model search][models], and we read models a board or footprint embeds (`kicad-embed://` links). We placed the bodies of every board in [Component bodies](#component-bodies) to agree with KiCad's own export; that comparison was withdrawn and has no measured bound now. This is no guarantee that a missing model has the right envelope. |
+| Components and linked 3D models | Read exactly | We retain placement and model transforms for the [placement fixtures][placement]. We look for usable STEP files through the [documented model search][models], and we read models a board or footprint embeds (`kicad-embed://` links). We placed the bodies of every board in [Component bodies](#component-bodies) to agree with KiCad's own export; that comparison was withdrawn and has no measured bound now. This is no guarantee that a missing model has the right envelope. A conversion to KiCad [keeps the links][links] to files that the board does not hold. |
 | Mesh-only model links and missing bodies | Approximated | We seek a same-name STEP file for WRL, WRZ, and STL links. Otherwise we use a recognized standard body or leave the part out with a report. No measured worst envelope difference is documented; see [model lookup][models] and [standard bodies](../../README.md#standard-bodies). |
+| Footprint fields | Read exactly | Every field besides `Reference`, `Value`, and `Footprint` is a data field of the part, by name and value, empty ones too, in the [published form](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/) `(property "KEY" "VALUE")`. A shown one is also one text, and a note says that the text no longer shows which field it is. In a KiCad 6 or 7 field without a place, the sheet's name and file, `ki_keywords`, `ki_fp_filters`, and `ki_locked` are no fields, and `ki_description` is `Description`, as KiCad 10.0.9 saves them. A second value under one name takes a number. See the [field tests](../../crates/kicad-pcb/tests/part_fields.rs). |
 | Do-not-populate and variants | Read exactly | We read the DNP flag and the tested LITE variant, including fitted overrides and changed values. Other BOM/position exclusion flags do not imply DNP. See [variant tests][variants] and [package selection](../../README.md#module-interface). |
 | Layer mapping and stack | Approximated | We map named copper layers and saved stack dimensions. With no stack, we assume evenly spaced copper and report it. See the [stack notes][stack] and [layer comparison][layers]. No measured bound now. |
 | Layer list (`layers`) | Read exactly | `dutchman-electronics layers` lists every layer of the board's layer table in stack order, with its name for `--layer`, its default drawing, its type, and user name from the table, and its counts of lines, arcs, areas, texts, pads, bodies, and vias (a via counts on every copper layer of its span; bodies are zero: models belong to footprints on a side and have no layer field; a wildcard such as `*.Cu` counts on each layer it names; dimensions, images, tables, and barcodes are not counted). See the [layer list tests][layerlist]. |
@@ -30,7 +31,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Keepouts | Read exactly | A conversion reads each rule area: its outline, copper layers, and settings. A package leaves it out with a note. |
 | Fabrication/courtyard graphics | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
 | Paste drawings, and pads without copper | Approximated | A pad with no copper and no hole becomes openings in the paste and mask layers it names, of its own size; a number it has is not kept. Paste drawings and texts are kept. A surface pad that names the paste of a side without its copper gets an area there with its margins; with its own outline and a margin, or with a pad stack, it is noted. A read for a package or a picture reads no paste unless a layer mapping names the layer. |
-| Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
+| Footprint marks, net ties, locks, and groups | Read exactly in a conversion | A conversion to KiCad or to a neutral document keeps `exclude_from_bom`, `exclude_from_pos_files`, `board_only`, `allow_missing_courtyard`, `allow_soldermask_bridges`, net-tie groups, locks, and groups, and keeps the copper and solder mask shapes that a footprint draws with their part (not with a layer mapping, and not text that becomes letter outlines; a note names those). Locks of pads and of items inside footprints, and groups inside footprints, are counted in notes. A read for a package counts all of them in notes. See the [mark tests](../../crates/kicad-pcb/tests/marks.rs). |
 
 ## Boards of KiCad 4 and 5
 
@@ -78,6 +79,7 @@ The test boards' `box.step` model is generated by `fixtures/kicad/model_axes/mkb
 [vars]: ../../crates/kicad-pcb/tests/boards/k10-text-vars.README.txt
 [placement]: ../../crates/kicad-pcb/tests/model_placements.rs
 [models]: ../kicad-models.md
+[links]: ../neutral-format/adapters.md#links-of-a-kicad-board
 [variants]: ../../crates/kicad-pcb/tests/variants.rs
 
 We count each via on every copper layer of its resolved span, including through,
@@ -173,7 +175,7 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `barcode` | Read in part | `Reader::barcode` and `barcode.rs`: square QR codes. Other kinds are noted. |
 | `dimension` | Read in part | `Reader::dimension`: its lines and text; a read for a package leaves it out, as KiCad 10 STEP export does. |
 | `image` | Noted | `read`: left out, as KiCad 10 STEP export leaves it out. |
-| `group` | Skipped | `read`: the members are ordinary items and are read; the grouping is not kept. |
+| `group` | Read in part | `marks.rs`: name, lock, and members, kept by a conversion; another read counts it. The members are ordinary items and are read. |
 | `segment` | Read | `Reader::segment`. |
 | `arc` | Read | `Reader::track_arc`. |
 | `via` | Read | `Reader::via` and `layer_list::via_span`. |
@@ -187,8 +189,8 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `layer` | Read | `Reader::footprint`: top or bottom side. |
 | `uuid` | Skipped | `Reader::footprint`: identifier. |
 | `tstamp` | Skipped | `Reader::footprint`: identifier in older files. |
-| `attr` | Read in part | `Reader::footprint`: `dnp`. We skip the other keywords without a note. |
-| `property` | Read | `Reader::footprint`: reference, value, text variables, and shown texts. |
+| `attr` | Read | `Reader::footprint`: `dnp`. `marks.rs`: the other marks, kept by a conversion. A word we do not know is named in a note. |
+| `property` | Read | `Reader::footprint`: reference, value, text variables, and shown texts; `Reader::data_fields`: the part's other fields. |
 | `variant` | Read in part | `Reader::footprint_variants`: `dnp` and the `Value` field. Other settings and fields are noted. |
 | `pad` | Read in part | `Reader::pad`, `padshape.rs`, and `audit_metadata`: copper, holes, mask openings, and which paste layers the pad names, with its paste margin ([paste tests](../../crates/kicad-pcb/tests/paste.rs)). Paste margin ratios are noted; clearance and zone connection settings are read. A pad with no copper layer and no hole is read as paste and mask openings, with a note (`Reader::bare_openings`). |
 | `model` | Read | `Reader::model`: up to 64 shown models. Hidden models are noted. |
@@ -198,13 +200,15 @@ drawings on layers we do not draw. Keep-out zones hold no copper; see below.
 | `fp_text` | Read | `Reader::text`, as for `gr_text`. |
 | `fp_text_box` | Read | `Reader::read_text_box`, as for `gr_text_box`. |
 | `descr`, `tags`, `path` | Skipped | `Reader::footprint`: library words and the link to the schematic. |
-| `locked` | Noted | `audit_metadata`: editor state. |
+| `locked` | Read in part | `marks.rs`: kept by a conversion on footprints and board items; elsewhere counted (`audit_metadata`). |
 | `solder_mask_margin`, `solder_paste_margin`, `solder_paste_margin_ratio` | Read | `Reader::footprint`: the defaults of its pads. |
 | `fp_arc` | Read | `Reader::graphic_item`, as for `gr_arc`. |
 | `fp_curve` | Read | `Reader::graphic_item`, as for `gr_curve`. |
-| `net_tie_pad_groups` | Noted | `audit_metadata`: the pads are read; their electrical grouping is not kept. |
-| `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting. |
+| `component_classes` | Read | `Reader::footprint_classes`: the classes of the part by name. A name we cannot read is noted. A footprint with classes is always read as a part. |
+| `net_tie_pad_groups` | Read | `marks.rs`: kept by a conversion; another read counts it (`audit_metadata`). |
+| `duplicate_pad_numbers_are_jumpers` | Noted | `audit_metadata`: electrical setting, unless it says `no`. |
 | `embedded_fonts` | Skipped | `Reader::footprint`: a yes/no setting. |
+| `dimension` | Read in part | `Reader::footprint`: a dimension of the board when converting, with a note; omitted, with a note, in a read for a package. |
 
 [boards]: ../../crates/kicad-pcb/tests/boards
 [audit]: ../../crates/kicad-pcb/tests/token_audit.rs

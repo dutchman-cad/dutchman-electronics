@@ -21,14 +21,19 @@
 //!   in `OBJECTCLEARANCES`, or for anything but different nets on the same layer. The smaller of
 //!   the two numbers is still handed over as the rule's least clearance, unless the rule exempts
 //!   the pads of one footprint.
+//! - `RULEKIND=HoleToHoleClearance` with `GAP`, from hole edge to hole edge: 10mil on our boards,
+//!   and the smallest gap of nearly every openly licensed board we measured is that or more.
+//! - `RULEKIND=MinimumAnnularRing` with `MINIMUMRING`, from hole edge to copper edge. No board of
+//!   ours has it; on openly licensed boards the smallest ring is that or more.
+//! - `RULEKIND=BoardOutlineClearance` with `GAP` and `GENERICCLEARANCE`, from copper to the board's
+//!   edge. No board of ours has it; openly licensed boards keep it. It is not read when the two
+//!   differ, or when `OBJECTCLEARANCES` asks for less at an edge for some kind of object.
 //!
 //! Every other kind, scope, and value keeps its record as written, and [`DesignRule::constraint`]
 //! or [`DesignRule::board_wide`] says that it was not read. We add no note here: the rules are
 //! handed over whole, and whoever converts them says what the target cannot hold.
-//!
-//! `/DifferentialPairs6/Data` is empty on every test board, so its records are not read.
 
-use board_model::{DesignRule, LeastClearance, Note, RuleConstraint, Severity};
+use board_model::{DesignRule, LeastClearance, RuleConstraint, RuleTarget};
 use std::collections::BTreeSet;
 
 use crate::board::Properties;
@@ -36,6 +41,9 @@ use crate::planes::rule_records;
 
 /// Lengths closer than this, in mm, are the same: the file keeps four decimals of a mil.
 const SAME_LENGTH: f64 = 1e-6;
+
+/// A ten thousandth of a mil in mm.
+const MM_PER_UNIT: f64 = 0.00000254;
 
 /// The numbers of Altium's mid layers.
 const MID_LAYERS: std::ops::RangeInclusive<u8> = 1..=30;
@@ -69,6 +77,11 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         "Width" => width(&record, mid_layers),
         "Clearance" => clearance(&record),
         "HoleSize" => hole_size(&record),
+        "HoleToHoleClearance" => hole_to_hole(&record),
+        "MinimumAnnularRing" => {
+            length(&record, "MINIMUMRING").map(|min| RuleConstraint::AnnularRing { min })
+        }
+        "BoardOutlineClearance" => edge_clearance(&record),
         _ => None,
     };
     let least_clearance = (kind == "Clearance")
@@ -79,6 +92,7 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         name: text("NAME"),
         // Both scopes must be there and say so: a missing one is unknown, not every object.
         board_wide: scopes.len() == 2 && scopes.iter().all(|s| s == "All"),
+        target: target(&scopes),
         enabled: text("ENABLED") == "TRUE",
         // Altium's lowest number wins (`plane-polygon-connect`); here the highest does.
         priority: text("PRIORITY")
@@ -90,6 +104,27 @@ fn rule(record: Properties, mid_layers: &BTreeSet<u8>) -> DesignRule {
         constraint,
         fields: record.into_fields(),
     }
+}
+
+/// The net or net class of a first scope that is exactly `InNet('name')` or `InNetClass('name')`,
+/// beside a second scope of `All`. A scope joined with `And`, `Or`, or `Not` is neither.
+fn target(scopes: &[String]) -> Option<RuleTarget> {
+    let [first, second] = scopes else {
+        return None;
+    };
+    if second != "All" {
+        return None;
+    }
+    let name = |start: &str| {
+        first
+            .strip_prefix(start)?
+            .strip_suffix("')")
+            .filter(|name| !name.is_empty() && !name.contains('\''))
+            .map(str::to_string)
+    };
+    name("InNet('")
+        .map(RuleTarget::Net)
+        .or_else(|| name("InNetClass('").map(RuleTarget::NetClass))
 }
 
 /// A length of zero or more, when the field holds one.
@@ -153,6 +188,46 @@ fn hole_size(record: &Properties) -> Option<RuleConstraint> {
     (min <= max).then_some(RuleConstraint::HoleSize { min, max })
 }
 
+fn hole_to_hole(record: &Properties) -> Option<RuleConstraint> {
+    if !says(record, "NETSCOPE", "AnyNet") || !says(record, "LAYERKIND", "SameLayer") {
+        return None;
+    }
+    let min = length(record, "GAP")?;
+    Some(RuleConstraint::HoleToHole { min })
+}
+
+/// The distance from copper to the board's edge. `OBJECTCLEARANCES` lists pairs of object kinds
+/// with a distance of their own, as whole numbers of a ten thousandth of a mil. A pair with an
+/// edge that asks for less than `GAP` is an exception that one number cannot hold.
+fn edge_clearance(record: &Properties) -> Option<RuleConstraint> {
+    let as_seen = (says(record, "NETSCOPE", "DifferentNets") || says(record, "NETSCOPE", "AnyNet"))
+        && says(record, "LAYERKIND", "SameLayer")
+        && says(record, "IGNOREPADTOPADCLEARANCEINFOOTPRINT", "FALSE");
+    if !as_seen {
+        return None;
+    }
+    let min = length(record, "GAP")?;
+    let generic = length(record, "GENERICCLEARANCE")?;
+    if (min - generic).abs() > SAME_LENGTH {
+        return None;
+    }
+    let table = record.get("OBJECTCLEARANCES")?.trim();
+    let held = table
+        .split(';')
+        .filter(|entry| !entry.is_empty())
+        .all(|entry| {
+            let Some((pair, value)) = entry.rsplit_once(':') else {
+                return false;
+            };
+            // Every file we have names the edge second; an entry the other way round counts too.
+            !pair.contains("Edge")
+                || value
+                    .parse::<u32>()
+                    .is_ok_and(|value| f64::from(value) * MM_PER_UNIT >= min - SAME_LENGTH)
+        });
+    held.then_some(RuleConstraint::EdgeClearance { min })
+}
+
 fn clearance(record: &Properties) -> Option<RuleConstraint> {
     let as_seen = says(record, "NETSCOPE", "DifferentNets")
         && says(record, "LAYERKIND", "SameLayer")
@@ -185,29 +260,6 @@ fn least_clearance(record: &Properties) -> Option<LeastClearance> {
     })
 }
 
-/// The note for differential pairs, or `None` when the file has none. A `Header` stream is a
-/// `u32`, the number of records in the `Data` beside it: so it is for the rules, nets, classes,
-/// polygons, and components of every test board, and it is 0 beside their empty pairs.
-pub(crate) fn pairs_note(header: Option<&[u8]>, data_len: u64) -> Option<Note> {
-    let count = header
-        .and_then(|h| <[u8; 4]>::try_from(h).ok())
-        .map(u32::from_le_bytes)
-        .filter(|&n| n > 0);
-    let pairs = match count {
-        Some(1) => "1 differential pair".to_string(),
-        Some(n) => format!("{n} differential pairs"),
-        None if data_len == 0 => return None,
-        None => "an unknown number of differential pairs".to_string(),
-    };
-    Some(Note {
-        severity: Severity::Dropped,
-        message: format!(
-            "{pairs} omitted: the records in /DifferentialPairs6/Data ({data_len} bytes) are not \
-             read yet"
-        ),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +275,81 @@ mod tests {
         |SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=HoleSize|ENABLED=TRUE|PRIORITY=1\
         |ABSOLUTEVALUES=TRUE|MAXLIMIT=137.7953mil|MINLIMIT=1mil\
         |MAXPERCENT=80.000|MINPERCENT=20.000";
+
+    const HOLE_TO_HOLE: &str = "|RULEKIND=HoleToHoleClearance|NETSCOPE=AnyNet\
+        |LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=HoleToHole\
+        |ENABLED=TRUE|PRIORITY=1|GAP=10mil|ALLOWSTACKEDMICROVIAS=TRUE";
+    const RING: &str = "|RULEKIND=MinimumAnnularRing|NETSCOPE=AnyNet|LAYERKIND=SameLayer\
+        |SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=Ring|ENABLED=TRUE|PRIORITY=1\
+        |MINIMUMRING=7mil";
+    const EDGE: &str = "|RULEKIND=BoardOutlineClearance|NETSCOPE=DifferentNets\
+        |LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=Edge|ENABLED=TRUE\
+        |PRIORITY=1|GAP=10mil|GENERICCLEARANCE=10mil|IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE\
+        |OBJECTCLEARANCES=ClearanceObj_Poly-ClearanceObj_OutlineEdge:300000;\
+        ClearanceObj_Via-ClearanceObj_SplitContinuation:0";
+
+    #[test]
+    fn distances_between_holes_ring_widths_and_edge_distances_are_read() {
+        let value = |text: &str| match parsed(text).constraint {
+            Some(RuleConstraint::HoleToHole { min }) => ("holes", min),
+            Some(RuleConstraint::AnnularRing { min }) => ("ring", min),
+            Some(RuleConstraint::EdgeClearance { min }) => ("edge", min),
+            other => panic!("{other:?}"),
+        };
+        for (text, kind, want) in [
+            (HOLE_TO_HOLE, "holes", 0.254),
+            (RING, "ring", 0.1778),
+            (EDGE, "edge", 0.254),
+        ] {
+            let (found, min) = value(text);
+            assert_eq!(found, kind);
+            assert!((min - want).abs() <= 0.001, "{kind} {min}");
+            let off = parsed(&text.replace("ENABLED=TRUE", "ENABLED=FALSE"));
+            assert!(!off.enabled);
+            let second = parsed(&text.replace("PRIORITY=1", "PRIORITY=2"));
+            assert!(second.priority < parsed(text).priority);
+        }
+        for (text, from, to) in [
+            (HOLE_TO_HOLE, "|GAP=10mil", ""),
+            (HOLE_TO_HOLE, "GAP=10mil", "GAP=-1mil"),
+            (HOLE_TO_HOLE, "NETSCOPE=AnyNet", "NETSCOPE=DifferentNets"),
+            (
+                HOLE_TO_HOLE,
+                "LAYERKIND=SameLayer",
+                "LAYERKIND=AdjacentLayer",
+            ),
+            (RING, "MINIMUMRING=7mil", "MINIMUMRING=NaNmil"),
+            (RING, "|MINIMUMRING=7mil", ""),
+            (EDGE, "GAP=10mil", "GAP=8mil"),
+            (EDGE, "OutlineEdge:300000", "OutlineEdge:0"),
+            (EDGE, "OutlineEdge:300000", "CutoutEdge:99999"),
+            (
+                EDGE,
+                "ClearanceObj_Poly-ClearanceObj_OutlineEdge:300000",
+                "ClearanceObj_OutlineEdge-ClearanceObj_Poly:0",
+            ),
+            (
+                EDGE,
+                "OutlineEdge:300000",
+                "OutlineEdge:99999999999999999999",
+            ),
+            (EDGE, "OutlineEdge:300000", "OutlineEdge"),
+            (EDGE, "FOOTPRINT=FALSE", "FOOTPRINT=TRUE"),
+        ] {
+            let changed = text.replace(from, to);
+            assert_ne!(changed, text, "{from}");
+            assert_eq!(parsed(&changed).constraint, None, "{to}");
+        }
+        // A long table is read to its end: pairs without an edge never matter, and one edge
+        // pair below the gap still counts when it is the last.
+        let long = format!("{EDGE};{}", "a-b:300000;".repeat(100_000));
+        assert!(matches!(
+            parsed(&long).constraint,
+            Some(RuleConstraint::EdgeClearance { .. })
+        ));
+        let low = format!("{long}ClearanceObj_Via-ClearanceObj_OutlineEdge:0");
+        assert_eq!(parsed(&low).constraint, None);
+    }
 
     /// The rule on a board with these mid layers.
     fn parsed_with(text: &str, mid_layers: &[u8]) -> DesignRule {
@@ -367,6 +494,43 @@ mod tests {
     }
 
     #[test]
+    fn only_a_plain_net_or_class_scope_has_a_target() {
+        let of = |first: &str, second: &str| {
+            let text = WIDTH.replace(
+                "SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All",
+                &format!("SCOPE1EXPRESSION={first}|SCOPE2EXPRESSION={second}"),
+            );
+            parsed(&text).target
+        };
+        assert_eq!(
+            of("InNet('GND')", "All"),
+            Some(RuleTarget::Net("GND".into()))
+        );
+        assert_eq!(
+            of("InNetClass('A (1) B')", "All"),
+            Some(RuleTarget::NetClass("A (1) B".into()))
+        );
+        for scope in [
+            "All",
+            "InNet('')",
+            "InNet('A') Or InNet('B')",
+            "(InNet('A'))",
+            "Not InNet('A')",
+            "InNetClass('A') And OnLayer('Top Layer')",
+            "InComponent('U1')",
+            "InDifferentialPairClass('A')",
+            "InNet('A",
+            "InNet(",
+        ] {
+            assert_eq!(of(scope, "All"), None, "{scope}");
+        }
+        assert_eq!(of("All", "InNet('A')"), None);
+        assert_eq!(of("InNet('A')", "InNet('B')"), None);
+        let long = "InNet('A') Or ".repeat(100_000);
+        assert_eq!(of(&long, "All"), None);
+    }
+
+    #[test]
     fn a_rule_is_on_only_when_the_file_says_so() {
         assert!(parsed(WIDTH).enabled);
         assert!(!parsed(&WIDTH.replace("ENABLED=TRUE", "ENABLED=FALSE")).enabled);
@@ -382,20 +546,5 @@ mod tests {
         assert_eq!(read(None, &BTreeSet::new()), Ok(Vec::new()));
         assert!(read(Some(&[2, 0, 255, 255, 255, 255]), &BTreeSet::new()).is_err());
         assert!(read(Some(&[2]), &BTreeSet::new()).is_err());
-    }
-
-    #[test]
-    fn pairs_are_counted() {
-        let message = |header: Option<&[u8]>, len| pairs_note(header, len).map(|n| n.message);
-        assert_eq!(message(None, 0), None);
-        assert_eq!(message(Some(&[0; 4]), 0), None);
-        for (header, len, start) in [
-            (Some(&[1, 0, 0, 0][..]), 200, "1 differential pair omitted"),
-            (Some(&[2, 0, 0, 0][..]), 0, "2 differential pairs omitted"),
-            (Some(&[2][..]), 9, "an unknown number of differential pairs"),
-            (None, 9, "an unknown number of differential pairs"),
-        ] {
-            assert!(message(header, len).is_some_and(|m| m.starts_with(start)));
-        }
     }
 }

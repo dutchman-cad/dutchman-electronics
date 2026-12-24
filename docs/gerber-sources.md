@@ -69,6 +69,15 @@ README.txt says how it was made). Each was checked against the board the file ca
 | A drill hit giving only `X` or only `Y` (`X0022`, `Y0005`) | Altium 26.12.2, `altium-all-features/all-features-RoundHoles-Plated.TXT` | The coordinate left out keeps its last value, so the hit lies on the same row or column as the one before (checked against the board's hole positions). |
 | Round, slot, and square holes in three files (`-RoundHoles-`, `-SlotHoles-`, `-SquareHoles-Plated.TXT`), the square hole as a round tool of its side | Altium 26.12.2, `altium-all-features/` | Every file is read alike. The square hole is square because the X2 drill file of the same plating (`all-features_PTH_Drill.gbr`, `Plated,1,4,PTH,Drill`) flashes `R,0.70000X0.70000` at its center, the tool's diameter (agreed on issue 198); without that flash it would be a round hole of the tool's diameter. |
 
+## What a design file keeps
+
+`convert` reads more than a package draws. From the Layer Format Specification, revision 2026.05:
+
+| What | Layer Format | How the reader uses it |
+|---|---|---|
+| File functions `Paste,(Top\|Bot)`, `AssemblyDrawing,(Top\|Bot)`, and `FabricationDrawing` | 5.6.3 | Paste openings, and drawings on layers of that purpose. No file function is a courtyard. |
+| Component attributes `.CMfr`, `.CMPN`, `.CMnt`, `.CPgN`, `.CPgD`, `.CLbN`, `.CLbD`, and `.CSup` (pairs of a supplier and a part name) | 5.6.16 | Data fields of the part. |
+
 ## Component layers (Gerber X3)
 
 The parts of a set come from its component layers (issue #316). What we took from the Layer

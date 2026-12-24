@@ -359,6 +359,7 @@ mod tests {
             ],
             components: vec![Placement {
                 models_hidden: false,
+                hidden_models: Vec::new(),
                 source_kind: String::new(),
                 designator: "R1".into(),
                 footprint: "R0603".into(),
@@ -369,6 +370,7 @@ mod tests {
                 comment: "10k".into(),
                 fitted: true,
                 height: None,
+                properties: Default::default(),
             }],
             texts,
             ..Board::default()

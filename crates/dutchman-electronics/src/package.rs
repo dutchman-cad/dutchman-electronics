@@ -972,7 +972,7 @@ fn read_design_board(
             .map_err(|e| e.to_string());
     }
     // `read_board` shows KiCad's texts as its STEP export does, which leaves board properties
-    // unexpanded.
+    // unexpanded. A design file also keeps the fabrication, courtyard, and user layers.
     #[cfg(feature = "kicad")]
     if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
         let variables = kicad_pcb::Variables {
@@ -983,7 +983,17 @@ fn read_design_board(
                 .map(str::to_string),
             project: input.parameters.clone(),
         };
-        return kicad_pcb::read_with(&input.bytes, &variables).map_err(|e| e.to_string());
+        return kicad_pcb::read_for_design(&input.bytes, &variables).map_err(|e| e.to_string());
+    }
+    // A design file also keeps a Gerber set's paste, drawings, and part data fields.
+    #[cfg(feature = "gerber")]
+    if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
+        return crate::gerber_set::read_with(
+            &input.path,
+            &input.bytes,
+            selection.entry,
+            &gerber::read_set_for_design,
+        );
     }
     read_board(
         format,
@@ -1008,6 +1018,8 @@ pub fn build_selected(
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
     let odb = odb_board(path, selection)?;
+    #[cfg(feature = "odbpp")]
+    let odb = odb.map(crate::odb_job::without_paste);
     let format = match (&odb, crate::odbpp()) {
         (Some(_), Some(format)) => format,
         _ => crate::detect(head, extension.as_deref())
@@ -1183,6 +1195,13 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
+    // A job's board still has its solder paste, which no package of a job draws.
+    #[cfg(feature = "odbpp")]
+    let outcome = if format.id() == "odbpp" {
+        crate::odb_job::without_paste(outcome)
+    } else {
+        outcome
+    };
     build_outcome_selected(
         outcome,
         format,
@@ -1216,6 +1235,17 @@ fn build_outcome_selected(
     crate::linked::embed_scales(&mut outcome);
     let (connectivity, connectivity_notes) = board_model::connectivity::check(&outcome.board);
     outcome.notes.extend(connectivity_notes);
+    // The solid has one size for a via, whatever its rings are on other layers.
+    let ringed = outcome.board.via_rings.len();
+    if ringed > 0 {
+        outcome.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{ringed} via(s) with ring sizes of their own on some layers: those sizes are \
+                 omitted, and each is drawn at its top size"
+            ),
+        });
+    }
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
@@ -2988,6 +3018,7 @@ mod tests {
     fn part(designator: &str, x: f64, y: f64, rotation_deg: f64, side: Side) -> Placement {
         Placement {
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: designator.into(),
             footprint: "0603".into(),
@@ -3010,6 +3041,7 @@ mod tests {
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         }
     }
 
@@ -6023,6 +6055,42 @@ mod tests {
                 assert!(notes.is_empty(), "{notes:?}");
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "kicad"))]
+#[allow(clippy::unwrap_used)]
+mod via_ring_tests {
+    use super::*;
+
+    /// Our own snippet (CC0-1.0): one via with a wider ring on the back than on the front.
+    const SOURCE: &[u8] = br#"(kicad_pcb (version 20260206)
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1) (type solid)) (fill no)
+            (layer "Edge.Cuts"))
+        (via (at 10 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu")
+            (padstack (mode front_inner_back) (layer "B.Cu" (size 3)))))"#;
+
+    #[test]
+    fn a_package_says_that_a_via_has_one_size_in_the_solid() {
+        let outcome = kicad_pcb::read_for_step(SOURCE, &kicad_pcb::Variables::default()).unwrap();
+        let package = build_outcome(
+            outcome,
+            &kicad_pcb::KiCad,
+            "via",
+            crate::overlay::Copper::Outer,
+            Bodies::default(),
+            Accept { laminate: true },
+        )
+        .unwrap();
+        let said = package.manifest["notes"].as_array().is_some_and(|notes| {
+            notes.iter().any(|n| {
+                n["message"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("1 via(s) with ring sizes of their own"))
+            })
+        });
+        assert!(said, "{}", package.manifest["notes"]);
     }
 }
 

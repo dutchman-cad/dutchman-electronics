@@ -1,6 +1,6 @@
 //! The sheets of the stack-up, and notes for the fabrication data that the geometry does not use.
 use crate::reader::Tally;
-use board_model::{Layer, LayerKind, Severity, Stratum, StratumKind};
+use board_model::{Fabrication, Layer, LayerKind, Severity, Stratum, StratumKind};
 use std::collections::BTreeSet;
 
 use crate::sexpr::Node;
@@ -18,7 +18,11 @@ fn value(node: &Node) -> String {
     }
 }
 
-fn unused(node: &Node, context: &str, tally: &mut Tally) {
+/// The fields that the design keeps. The neutral conversion answers this note.
+const KEPT: &str = "stack-up field(s) not used by the geometry model";
+const OMITTED: &str = "stack-up field(s) not used by the geometry model were omitted";
+
+fn unused(node: &Node, context: &str, kept: bool, tally: &mut Tally) {
     let valid = match node.head() {
         Some("epsilon_r") => node.num(0).is_some_and(|n| n >= 1.0),
         Some("loss_tangent") => node.num(0).is_some_and(|n| (0.0..=1.0).contains(&n)),
@@ -27,7 +31,7 @@ fn unused(node: &Node, context: &str, tally: &mut Tally) {
     };
     let detail = format!("{context}: read {}", value(node));
     if valid {
-        tally.field("stack-up field(s) not used by the geometry model", detail);
+        tally.field(if kept { KEPT } else { OMITTED }, detail);
     } else {
         tally.add(
             Severity::Warning,
@@ -36,10 +40,41 @@ fn unused(node: &Node, context: &str, tally: &mut Tally) {
     }
 }
 
+/// The `type` that KiCad gives the line of a layer other than a dielectric.
+fn usual_type(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "F.SilkS" => "Top Silk Screen",
+        "F.Paste" => "Top Solder Paste",
+        "F.Mask" => "Top Solder Mask",
+        "B.Mask" => "Bottom Solder Mask",
+        "B.Paste" => "Bottom Solder Paste",
+        "B.SilkS" => "Bottom Silk Screen",
+        _ if name.ends_with(".Cu") => "copper",
+        _ => return None,
+    })
+}
+
+/// Whether the design keeps this field of a layer's line. `listed` says that the layer's sheets
+/// are in [`Board::strata`](board_model::Board::strata).
+fn keeps(field: &Node, name: &str, listed: bool) -> bool {
+    let dielectric = name.starts_with("dielectric");
+    let sheet = listed && (dielectric || name.ends_with(".Mask"));
+    let silk = matches!(name, "F.SilkS" | "B.SilkS");
+    match field.head() {
+        Some("type") if dielectric => listed,
+        Some("type") => usual_type(name).is_some() && field.str_at(0) == usual_type(name),
+        Some("material") => sheet || silk,
+        Some("epsilon_r" | "loss_tangent") => sheet,
+        Some("color") => listed && dielectric,
+        _ => false,
+    }
+}
+
 fn fields<'a>(
     nodes: impl Iterator<Item = &'a Node>,
     name: &str,
     physical: bool,
+    listed: bool,
     mut color_seen: bool,
     tally: &mut Tally,
 ) {
@@ -62,15 +97,18 @@ fn fields<'a>(
                 }
             }
             Some("thickness") if physical => {
-                // Placement consumes the number; only its editor lock is lost.
+                // The number places the copper, and a listed sheet keeps it with its lock.
                 for flag in field.args().iter().skip(1) {
+                    if listed && flag.text() == Some("locked") {
+                        continue;
+                    }
                     tally.field(
                         "stack-up field(s) with thickness lock or metadata omitted",
                         format!("{name}: {}", value(flag)),
                     );
                 }
             }
-            _ => unused(field, name, tally),
+            _ => unused(field, name, keeps(field, name, listed), tally),
         }
     }
 }
@@ -127,6 +165,7 @@ fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
                 return None;
             }
             let field = |head: &str| sheet.iter().find(|n| n.head() == Some(head));
+            let locked = field("thickness").is_some_and(|t| t.has_flag("locked"));
             let mut thicknesses = sheet.iter().filter(|n| n.head() == Some("thickness"));
             let thickness = thicknesses
                 .next()
@@ -159,6 +198,11 @@ fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
                     .and_then(|l| l.num(0))
                     .filter(|l| (0.0..=1.0).contains(l)),
                 finish: finish.filter(|_| outer).map(str::to_string),
+                color: field("color")
+                    .and_then(|c| c.str_at(0))
+                    .filter(|c| kind == StratumKind::Dielectric && !c.is_empty())
+                    .map(str::to_string),
+                locked,
             });
         }
     }
@@ -183,11 +227,60 @@ fn list(root: &Node, layers: &[Layer]) -> Option<Vec<Stratum>> {
     whole.then_some(strata)
 }
 
-/// Physical thickness and appearance are handled separately. Retain other fields in grouped notes.
-pub fn read(root: &Node, tally: &mut Tally) {
+/// The marks of the stack-up that the board maker reads, and the silkscreen materials.
+pub(crate) fn fabrication(root: &Node) -> Fabrication {
+    let Some(stack) = root.child("setup").and_then(|s| s.child("stackup")) else {
+        return Fabrication::default();
+    };
+    let word = |name: &str| stack.child(name).and_then(|n| n.str_at(0));
+    let material = |name: &str| {
+        stack
+            .children("layer")
+            .find(|l| l.str_at(0) == Some(name))
+            .and_then(|l| l.child("material"))
+            .and_then(|m| m.str_at(0))
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+    };
+    let edge_connector = word("edge_connector");
+    Fabrication {
+        impedance_controlled: word("dielectric_constraints") == Some("yes"),
+        edge_connector: matches!(edge_connector, Some("yes" | "bevelled")),
+        bevelled_edge_connector: edge_connector == Some("bevelled"),
+        castellated_pads: word("castellated_pads") == Some("yes"),
+        edge_plating: word("edge_plating") == Some("yes"),
+        silkscreen_material: [material("F.SilkS"), material("B.SilkS")],
+    }
+}
+
+/// Whether a field of the stack-up is one [`fabrication`] understands.
+fn mark(entry: &Node) -> bool {
+    let word = entry.str_at(0);
+    match entry.head() {
+        Some("dielectric_constraints") => matches!(word, Some("yes" | "no")),
+        Some("edge_connector") => matches!(word, Some("yes" | "bevelled")),
+        Some("castellated_pads" | "edge_plating") => word == Some("yes"),
+        _ => false,
+    }
+}
+
+/// Physical thickness and appearance are handled separately. Other fields are counted in grouped
+/// notes: those the design keeps apart from those it does not.
+pub(crate) fn read(root: &Node, strata: &[Stratum], tally: &mut Tally) {
     let Some(stack) = root.child("setup").and_then(|s| s.child("stackup")) else {
         return;
     };
+    let thick = |l: &Node| {
+        l.children("thickness")
+            .any(|t| t.num(0).is_some_and(|v| v > 0.0))
+    };
+    if strata.is_empty() && stack.children("layer").any(thick) {
+        tally.add(
+            Severity::Info,
+            "board(s) whose stack-up does not list every sheet from F.Cu to B.Cu: its sheets were \
+             omitted",
+        );
+    }
     let mut finish_seen = false;
     let mut colors = BTreeSet::new();
     for entry in stack.args() {
@@ -217,12 +310,13 @@ pub fn read(root: &Node, tally: &mut Tally) {
                     .skip(usize::from(entry.str_at(0).is_some())),
                 name,
                 physical,
+                strata.iter().any(|s| s.name == name),
                 colors.contains(name),
                 tally,
             );
             colors.insert(name);
         } else {
-            unused(entry, "fabrication", tally);
+            unused(entry, "fabrication", mark(entry), tally);
         }
     }
 }

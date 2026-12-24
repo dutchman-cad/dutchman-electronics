@@ -281,14 +281,98 @@ fn libraries_of_one_name_are_told_apart_by_urn() {
     );
 }
 
+/// One part with these attributes, in the parts `R1` of a board of one layer.
+fn part_with(attributes: &str) -> String {
+    format!(
+        r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"/></packages></library></libraries><elements><element name="R1" library="L" package="P" value="10k" x="1" y="2" smashed="yes">{attributes}</element></elements></board></drawing></eagle>"#
+    )
+}
+
+fn attribute(name: &str, value: &str) -> String {
+    format!(
+        r#"<attribute name="{name}" value="{value}" x="1" y="2" size="1" layer="27" display="off"/>"#
+    )
+}
+
 #[test]
-fn attribute_values_without_a_field_are_counted() {
-    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"/></packages></library></libraries><elements><element name="R1" library="L" package="P" value="10k" x="1" y="2"><attribute name="MPN" value="X-1" x="1" y="2" size="1" layer="27" display="off"/><attribute name="VENDOR" value="" x="1" y="2" size="1" layer="27" display="off"/><attribute name="VALUE" value="10k" x="1" y="2" size="1" layer="27" display="off"/></element></elements></board></drawing></eagle>"#;
-    let r = Eagle.read(xml.as_bytes()).unwrap();
+fn part_attributes_become_the_parts_fields() {
+    let attributes = [
+        attribute("MPN", "X-1"),
+        attribute("VENDOR", ""),
+        attribute("DATASHEET", "a &amp; b"),
+        attribute("Mpn", "other case"),
+        attribute("NAME", "R1"),
+        attribute("VALUE", "10k"),
+    ]
+    .concat();
+    let r = Eagle.read(part_with(&attributes).as_bytes()).unwrap();
+    let fields: Vec<(&str, &str)> = r.board.components[0]
+        .properties
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("DATASHEET", "a & b"),
+            ("MPN", "X-1"),
+            ("Mpn", "other case"),
+            ("VENDOR", ""),
+        ]
+    );
+    assert!(r.board.texts.is_empty(), "{:?}", r.board.texts);
+    assert!(
+        !r.notes.iter().any(|n| n.message.contains("part field")),
+        "{:?}",
+        r.notes
+    );
+}
+
+#[test]
+fn a_repeated_attribute_name_takes_a_number() {
+    let attributes = [
+        attribute("MPN", "a"),
+        attribute("MPN_2", "b"),
+        attribute("MPN", "c"),
+        // Said twice with one value: one field.
+        attribute("MPN", "a"),
+    ]
+    .concat();
+    let r = Eagle.read(part_with(&attributes).as_bytes()).unwrap();
+    let fields = &r.board.components[0].properties;
+    assert_eq!(fields.len(), 3, "{fields:?}");
+    assert_eq!(fields["MPN"], "a");
+    assert_eq!(fields["MPN_2"], "b");
+    assert_eq!(fields["MPN_3"], "c");
     assert!(r
         .notes
         .iter()
-        .any(|n| n.message.starts_with("1 part attribute values omitted")));
+        .any(|n| n.message.starts_with("1 part field(s) numbered")));
+}
+
+#[test]
+fn attributes_past_the_limits_are_counted() {
+    let mut attributes: String = (0..258)
+        .map(|i| attribute(&format!("A{i:03}"), "v"))
+        .collect();
+    attributes.push_str(&attribute("", "no name"));
+    attributes.push_str(&attribute(&"N".repeat(257), "long name"));
+    let r = Eagle.read(part_with(&attributes).as_bytes()).unwrap();
+    assert_eq!(r.board.components[0].properties.len(), 256);
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("4 part field(s) omitted")));
+}
+
+/// A shown attribute is its silkscreen text, once, and the field holds its value.
+#[test]
+fn a_shown_attribute_is_one_text_and_one_field() {
+    let shown = r#"<attribute name="MPN" value="X-1" x="1" y="2" size="1" layer="21"/>"#;
+    let r = Eagle.read(part_with(shown).as_bytes()).unwrap();
+    assert_eq!(r.board.components[0].properties["MPN"], "X-1");
+    let texts: Vec<&str> = r.board.texts.iter().map(|t| t.content.as_str()).collect();
+    assert_eq!(texts, ["X-1"]);
 }
 
 /// A circle on copper in a package is copper, and a polygon that only cuts out a pour is not.

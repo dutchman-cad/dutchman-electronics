@@ -14,7 +14,9 @@ const MAX_OUTLINE_WORK: usize = 50_000_000;
 /// one would be copied and compared for each of them.
 const MAX_NAME_BYTES: usize = 4096;
 /// The attributes that hold such names.
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 20] = [
+    "OEMDesignNumber",
+    "OEMDesignNumberRef",
     "componentRef",
     "fromLayer",
     "geometry",
@@ -442,12 +444,18 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         definition = get(&a, "id")?.into();
                     }
                     "Circle" if path.iter().any(|s| s == "EntryUser") => {
-                        let radius = num(get(&a, "diameter")?)? / 2.0;
-                        if radius <= 0.0
-                            || circle_defs.len() >= 100_000
-                            || circle_defs.insert(definition.clone(), radius).is_some()
-                        {
-                            return Err(bad("invalid or duplicate circle definition"));
+                        // An unusable size is counted with the dictionary shapes, in `copper`.
+                        let radius = a
+                            .get("diameter")
+                            .and_then(|d| num(d).ok())
+                            .map(|d| d / 2.0)
+                            .filter(|r| *r > 0.0);
+                        if let Some(radius) = radius {
+                            if circle_defs.len() >= 100_000
+                                || circle_defs.insert(definition.clone(), radius).is_some()
+                            {
+                                return Err(bad("excessive or duplicate circle definition"));
+                            }
                         }
                     }
                     "Location" if edge_layer => {
@@ -475,6 +483,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                                 clockwise: get(&a, "clockwise")? == "true",
                             }
                         };
+                        // A line of no length draws nothing, and alone it matches no contour.
+                        if matches!(s, Segment::Line { .. }) && near(from, to) {
+                            if !empty {
+                                path.push(name);
+                            }
+                            continue;
+                        }
                         // Chaining exact edges compares each with the rest, so their count is
                         // bounded more tightly than profile points.
                         if edges.len() >= MAX_EXACT_EDGES {
@@ -505,7 +520,18 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                             | "Cutout"
                             | "PolyBegin"
                             | "PolyStepSegment"
+                            | "Polyline"
+                            | "Outline"
+                            | "LineDescRef"
                     )
+                {
+                    used = true;
+                }
+                // A fill is read in an outline only.
+                if feature_kind == "CONDUCTOR"
+                    && name == "FillDesc"
+                    && path.iter().any(|p| p == "LayerFeature")
+                    && path.iter().any(|p| p == "Outline")
                 {
                     used = true;
                 }
@@ -516,6 +542,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         "Line"
                             | "Arc"
                             | "Polyline"
+                            | "Outline"
                             | "Polygon"
                             | "Contour"
                             | "Pad"
@@ -536,6 +563,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         .entry("net assignments outside copper sets and electrical grouping".into())
                         .or_default();
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
+                }
+                // Routed slots and their place, turn and size.
+                if name == "SlotCavity"
+                    || (path.iter().any(|p| p == "SlotCavity")
+                        && matches!(name.as_str(), "Location" | "Xform" | "Oval"))
+                {
+                    used = true;
                 }
                 if matches!(
                     name.as_str(),
@@ -617,6 +651,15 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     || (name == "Textual"
                         && a.get("textualCharacteristicName")
                             .is_some_and(|s| s == "Value"))
+                    // Every other characteristic of a BOM item is a field of its parts, and the
+                    // approved vendor list adds to them.
+                    || (name == "Textual"
+                        && a.contains_key("textualCharacteristicName")
+                        && path.iter().any(|p| p == "BomItem"))
+                    || matches!(
+                        name.as_str(),
+                        "Avl" | "AvlHeader" | "AvlItem" | "AvlVmpn" | "AvlMpn" | "AvlVendor"
+                    )
                 {
                     used = true;
                 }
@@ -650,10 +693,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         || name.starts_with("Dictionary")
                     {
                         "reusable graphic definitions"
-                    } else if matches!(
-                        name.as_str(),
-                        "BomRef" | "AvlRef" | "Avl" | "AvlHeader" | "AvlItem"
-                    ) {
+                    } else if matches!(name.as_str(), "BomRef" | "AvlRef") {
                         "BOM and sourcing references"
                     } else if matches!(name.as_str(), "SpecRef") {
                         "material properties"
@@ -889,6 +929,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         copper,
         mask,
         part_plane: [body + copper[0] + 0.05, -(copper[1] + 0.05)],
+        assumed: stack.is_empty(),
     });
     let ranks: BTreeMap<_, _> = stack
         .iter()
@@ -956,8 +997,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             message: format!("{count} {kind} omitted"),
         });
     }
-    parts::read(bytes, &mut out)?;
-    copper::read(bytes, &mut out)?;
+    let left_out = parts::read(bytes, &mut out)?;
+    copper::read(bytes, &mut out, &left_out)?;
     if out
         .board
         .copper

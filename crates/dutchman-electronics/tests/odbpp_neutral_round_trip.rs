@@ -714,7 +714,9 @@ fn silkscreen_keeps_its_recorded_numbers() {
                 end_deg,
                 ..
             } if close(*c, center) && near(*radius, r) && near(*width, wide) => {
-                Some((end_deg - start_deg).rem_euclid(360.0))
+                // From 0 to 360 is a whole circle, not none.
+                let turn = (end_deg - start_deg).rem_euclid(360.0);
+                Some(if turn == 0.0 { 360.0 } else { turn })
             }
             _ => None,
         });

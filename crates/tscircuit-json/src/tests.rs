@@ -736,10 +736,45 @@ fn cad_models_use_the_cad_center_angle_and_origin_in_the_component_frame() {
     "#,
     );
     let model = &o.board.components[0].models[0];
-    assert!(close(model.rotation_deg[2], -90.0));
-    assert!(close(model.offset[0], 0.0));
-    assert!(close(model.offset[1], 4.0));
+    // Turned a quarter turn counterclockwise, the origin (1, 2) stands at (-2, 1) from the CAD
+    // position, which is at (2, 3) from the part.
+    assert!(close(model.rotation_deg[2], 90.0));
+    assert!(close(model.offset[0], 4.0));
+    assert!(close(model.offset[1], 2.0));
     assert!(close(model.offset[2], -0.5));
+}
+
+#[test]
+fn a_part_with_two_cad_models_gets_both_and_another_part_of_the_source_none() {
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":1,"y":2},"rotation":0,"layer":"top"},
+        {"type":"pcb_component","pcb_component_id":"q","source_component_id":"s","center":{"x":5,"y":2},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_step_url":"a.step","position":{"x":1,"y":2,"z":0.8},"rotation":{"x":0,"y":0,"z":0}},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_step_url":"b.step","position":{"x":2,"y":2,"z":0.8},"rotation":{"x":90,"y":0,"z":90}}
+    "#,
+    );
+    let parts = &o.board.components;
+    assert_eq!((parts[0].models.len(), parts[1].models.len()), (2, 0));
+    let second = &parts[0].models[1];
+    assert!(close(second.offset[0], 1.0));
+    // Rx(90) Rz(90): the neutral turns are about X first, then Y, then Z.
+    for (read, expected) in second.rotation_deg.iter().zip([0.0, -90.0, 90.0]) {
+        assert!((read - expected).abs() < 1e-6, "{:?}", second.rotation_deg);
+    }
+}
+
+#[test]
+fn a_cad_model_of_no_placed_part_is_noted() {
+    let o = with(
+        r#"
+        {"type":"cad_component","source_component_id":"gone","model_step_url":"a.step","position":{"x":1,"y":2,"z":0.8}},
+        {"type":"cad_component","source_component_id":"gone","position":{"x":1,"y":2,"z":0.8}}
+    "#,
+    );
+    let note = "1 3D models that belong to no placed part omitted";
+    assert!(o.notes.iter().any(|n| n.message == note), "{:?}", o.notes);
 }
 
 #[test]
@@ -752,9 +787,11 @@ fn a_bottom_cad_model_keeps_its_y_flip_and_elevation() {
     "#,
     );
     let model = &o.board.components[0].models[0];
-    // These local turns, after the component's Rz(90) Rx(180), give the
-    // viewer frame Ry(180) Rz(-270), with the body 0.5 mm below the bottom face.
-    assert!(model.rotation_deg.iter().all(|v| close(*v, 0.0)));
+    // The viewer draws Ry(180) Rz(270), which is the component's Rz(90) Rx(180) and then half a
+    // turn about Z, with the body 0.5 mm below the bottom face.
+    assert!(close(model.rotation_deg[0], 0.0));
+    assert!(close(model.rotation_deg[1], 0.0));
+    assert!(close(model.rotation_deg[2].abs(), 180.0));
     assert!(close(model.offset[0], 0.0));
     assert!(close(model.offset[1], 0.0));
     assert!(close(model.offset[2], 0.5));
@@ -1440,6 +1477,37 @@ fn a_hostile_value_text_is_kept_whole_or_left_out_with_a_note() {
 }
 
 #[test]
+fn a_manufacturer_part_number_is_a_field_of_the_part() {
+    let read = |number: &str| {
+        read_json(&format!(
+            r#"[{{"type":"pcb_board","width":10,"height":10,"center":{{"x":0,"y":0}}}},
+            {{"type":"source_component","source_component_id":"s","name":"U1","ftype":"simple_chip","manufacturer_part_number":"{number}"}},
+            {{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{{"x":0,"y":0}},"rotation":0,"layer":"top"}}]"#
+        ))
+    };
+    let stated = read("TL072CDR");
+    let fields = &stated.board.components[0].properties;
+    assert_eq!(fields.len(), 1, "{fields:?}");
+    assert_eq!(fields["manufacturer_part_number"], "TL072CDR");
+    assert!(
+        !has_note(
+            &stated,
+            "1 source_component field(s) manufacturer_part_number (not retained in the board model)"
+        ),
+        "{:?}",
+        stated.notes
+    );
+    assert!(read("").board.components[0].properties.is_empty());
+    let long = read(&"9".repeat(257));
+    assert!(long.board.components[0].properties.is_empty());
+    assert!(
+        has_note(&long, "1 part number texts longer than 256 bytes omitted"),
+        "{:?}",
+        long.notes
+    );
+}
+
+#[test]
 fn a_display_value_is_the_value_before_a_typed_display_field() {
     let read = |ftype: &str, fields: &str| {
         let o = read_json(&format!(
@@ -1453,6 +1521,22 @@ fn a_display_value_is_the_value_before_a_typed_display_field() {
     let both = r#","display_value":"10k 1%","display_resistance":"10k""#;
     assert_eq!(read("simple_resistor", both), "10k 1%");
     assert_eq!(read("simple_chip", r#","display_resistance":"10k""#), "");
+}
+
+#[test]
+fn the_letters_of_a_bottom_left_text_lie_where_its_glyphs_say() {
+    // The pen is 0.09 of the size. T and E stand on the line at 0.94897 of the unit box, and g
+    // reaches 1.160601, so it lifts them.
+    let near = |text: &str, up: f64| {
+        let (left, found) = bottom_left_letters(text).unwrap();
+        assert!((left - 0.045).abs() < 1e-9, "{left}");
+        assert!((found - up).abs() < 1e-6, "{text}: {found}");
+    };
+    near("TE", 0.045);
+    near("T g", 0.045 + 0.211631);
+    for none in ["", " T", "T\nE", "T\\nE", "T\u{3a9}"] {
+        assert_eq!(bottom_left_letters(none), None, "{none:?}");
+    }
 }
 
 /// The outline is drawn as the rectangle of the board's size only when the file says nothing
@@ -1649,4 +1733,41 @@ fn one_long_name_is_not_copied_without_end() {
     }
     let dot = silk.replace(&letters, "I");
     assert!(read(&long, &long, &dot, false).is_ok());
+}
+
+#[test]
+fn a_cad_model_goes_by_the_part_it_names_whatever_source_it_states() {
+    // It names the second part of the source `s`, and another source component.
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":1,"y":2},"rotation":0,"layer":"top"},
+        {"type":"pcb_component","pcb_component_id":"q","source_component_id":"s","center":{"x":5,"y":2},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"other","pcb_component_id":"q","model_step_url":"q.step","position":{"x":5,"y":2,"z":0.8}}
+    "#,
+    );
+    let models: Vec<usize> = o.board.components.iter().map(|p| p.models.len()).collect();
+    assert_eq!(models, [0, 1]);
+    assert!(!has_note(&o, "belong to no placed part"), "{:?}", o.notes);
+}
+
+#[test]
+fn models_past_the_first_64_of_a_part_are_counted() {
+    let cad = |link: &str| {
+        format!(
+            r#"{{"type":"cad_component","pcb_component_id":"p",{link}"position":{{"x":1,"y":2,"z":0.8}}}}"#
+        )
+    };
+    let mut elements = vec![
+        r#"{"type":"source_component","source_component_id":"s","name":"U1"}"#.to_string(),
+        r#"{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":1,"y":2},"layer":"top"}"#
+            .to_string(),
+    ];
+    // Components without a model link take none of the 64 places.
+    elements.extend((0..70).map(|_| cad("")));
+    elements.extend((0..66).map(|n| cad(&format!(r#""model_step_url":"{n}.step","#))));
+    let o = with(&elements.join(","));
+    assert_eq!(o.board.components[0].models.len(), 64);
+    let note = "2 3D models past the first 64 of a part omitted";
+    assert!(o.notes.iter().any(|n| n.message == note), "{:?}", o.notes);
 }

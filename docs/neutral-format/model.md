@@ -133,6 +133,20 @@ model assignment without deleting the base design. We do not flatten all variant
 into the selected 3D assembly. Groups reference IDs, allow nesting without cycles,
 and preserve names and locks independently of footprint ownership.
 
+A component may state that it is left out of the bill of materials (`exclude_from_bom`) or of
+the position files (`exclude_from_position_files`), that it has no schematic symbol
+(`board_only`), and that a design check accepts it without a courtyard
+(`allow_missing_courtyard`) or with mask openings that bridge two nets
+(`allow_solder_mask_bridges`). These are apart from `fitted`; absent means unknown. A
+footprint's `net_tie_pad_groups` lists the pad numbers that it joins on purpose although their
+nets differ. A copper region, a route, and a graphic may name the component whose footprint it is
+part of (`owner`). Such a route is a line or an arc that the footprint draws on copper, not a track.
+
+A component class (parts that a design rule may pick by one name) is a group of components with
+that name and the one attribute `kind` with the value `component_class`. A part may be in several.
+A group with that attribute that also has another one, a lock, no name, or a member that is no
+component is an ordinary group: a writer of classes would lose what it says.
+
 A board can have pads that belong to no part, such as a mounting hole drawn on its own, while
 a pad is always held by a footprint. A component that is there only to hold such pads has the
 attribute `holds` with the value `pads_of_no_part`. It is no part of the design: it states no
@@ -140,6 +154,11 @@ value, property, fitted state, schematic identity, or model, and its footprint h
 A writer whose format can hold a pad without a part writes the pads and not the component; see
 [Circuit JSON](tscircuit-writer.md#pads-of-no-part) and [KiCad](kicad-writer.md#pads-of-no-part).
 A component with this attribute and anything more is written as a part.
+
+A component with `holds` set to `bodies_of_no_part` is there only to hold 3D models that belong
+to no part. It states no value, property, fitted state, or schematic identity, and its footprint
+is empty. Its models may be hidden. [The KiCad writer](kicad-writer.md#bodies-of-no-part) keeps
+a hidden one, hidden.
 
 Pads have a pad number or pin name (empty when the source states that the pad has none,
 absent when the source does not supply it, never guessed), optional component owner, net ID, local placement,

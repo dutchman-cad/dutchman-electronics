@@ -1,8 +1,9 @@
 //! The colors of the solder mask and silkscreen, as words in the physical stack.
 //!
 //! A word is written when KiCad reads it as the color that the document states, so a word from
-//! another program never changes the board's look without a note. The colors of the words are
-//! those that we observed from KiCad 10, in `docs/kicad-colors.md`.
+//! another program never changes the board's look without a note. A color that no word gives is
+//! written by its numbers, as `#RRGGBBAA`. The colors of the words are those that we observed
+//! from KiCad 10, in `docs/kicad-colors.md`.
 use super::{annotations, quoted};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::{Board, Color, LayerKind, Side};
@@ -94,19 +95,81 @@ fn shown(word: &str, mask: bool) -> [f64; 4] {
     ]
 }
 
-/// The word to write for a color, when it has one that KiCad reads as that color.
-fn word(color: &Color, mask: bool) -> Option<&str> {
-    let word = color.source.as_deref().filter(|w| !w.is_empty())?;
-    let same = color.rgba.is_none_or(|rgba| {
-        rgba.iter()
-            .zip(shown(word, mask))
-            .all(|(a, b)| (a - b).abs() <= SAME_CHANNEL)
-    });
-    same.then_some(word)
+/// KiCad's own name for a word that differs from it only in case.
+fn name(word: &str) -> &str {
+    ["Green", "Red", "Blue", "Black", "White", "Purple", "Yellow"]
+        .into_iter()
+        .find(|n| n.eq_ignore_ascii_case(word))
+        .unwrap_or(word)
 }
 
-/// Lists a silkscreen that has a color and a layer in the document, though nothing is drawn on
-/// it: its color stands on its line of the stack.
+/// What to write for a color: its word when that says the same color (or the document states no
+/// numbers), and else its numbers as `#RRGGBBAA`. The second value is a word that was replaced.
+fn word(color: &Color, mask: bool) -> Option<(String, Option<&str>)> {
+    let stated = color.source.as_deref().filter(|w| !w.is_empty());
+    let Some(rgba) = color.rgba else {
+        return stated.map(|w| (name(w).to_string(), None));
+    };
+    let same = stated.filter(|w| {
+        rgba.iter()
+            .zip(shown(w, mask))
+            .all(|(a, b)| (a - b).abs() <= SAME_CHANNEL)
+    });
+    if let Some(word) = same {
+        return Some((word.to_string(), None));
+    }
+    let [r, g, b, a] = rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let custom = format!("#{r:02X}{g:02X}{b:02X}{a:02X}");
+    // A `#` word with these numbers is the same color in another spelling.
+    let lost = stated.filter(|w| {
+        !(w.eq_ignore_ascii_case(&custom)
+            || a == u8::MAX && custom.get(..7).is_some_and(|c| w.eq_ignore_ascii_case(c)))
+    });
+    Some((custom, lost))
+}
+
+/// The material of a silkscreen: the `material` attribute of its layer.
+fn material(board: &Board, side: Side) -> Option<(&str, &str)> {
+    board
+        .layers
+        .iter()
+        .filter(|(_, l)| l.kind == LayerKind::Silkscreen && l.side == side)
+        .find_map(|(id, l)| {
+            let material = l.attributes.get("material").filter(|m| !m.is_empty())?;
+            Some((id.as_str(), material.as_str()))
+        })
+}
+
+/// Writes the material of each silkscreen into its line of the stack. Run before [`write`], which
+/// puts the color in front of it.
+pub(super) fn write_materials(
+    board: &Board,
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) {
+    for (side, name, _) in SILK {
+        let Some((id, material)) = material(board, side) else {
+            continue;
+        };
+        if !insert(output, name, &format!("(material {})", quoted(material))) {
+            notes.push(
+                Note::new(
+                    "target.feature_dropped",
+                    Stage::Encode,
+                    format!(
+                        "The layer stack in the new file has no line for the silkscreen, so its \
+                         material {material:?} is left out"
+                    ),
+                )
+                .with_path(format!("{path}/layers/{id}/attributes/material")),
+            );
+        }
+    }
+}
+
+/// Lists a silkscreen that has a color or a material and a layer in the document, though nothing
+/// is drawn on it: both stand on its line of the stack.
 pub(super) fn list_layers(board: &Board, output: &mut String) {
     for (side, name, entry) in SILK {
         let colored = board
@@ -114,11 +177,12 @@ pub(super) fn list_layers(board: &Board, output: &mut String) {
             .silkscreen
             .get(&side)
             .is_some_and(|c| word(c, false).is_some());
+        let said = colored || material(board, side).is_some();
         let layered = board
             .layers
             .values()
             .any(|l| l.kind == LayerKind::Silkscreen && l.side == side);
-        if colored && layered && !output.contains(&format!("\"{name}\" user")) {
+        if said && layered && !output.contains(&format!("\"{name}\" user")) {
             if let Some(at) = output.find(annotations::LAST_LAYER) {
                 output.insert_str(at, &format!("{entry} "));
             }
@@ -126,8 +190,8 @@ pub(super) fn list_layers(board: &Board, output: &mut String) {
     }
 }
 
-/// Adds a color to the line of its layer, after the type. False when the stack has no such line.
-fn insert(output: &mut String, name: &str, word: &str) -> bool {
+/// Adds a token to the line of a layer, after the type. False when the stack has no such line.
+fn insert(output: &mut String, name: &str, token: &str) -> bool {
     let Some(start) = output.find(annotations::STACK_START) else {
         return false;
     };
@@ -146,10 +210,7 @@ fn insert(output: &mut String, name: &str, word: &str) -> bool {
             at = at.saturating_add(close).saturating_add(2);
         }
     }
-    output.insert_str(
-        start.saturating_add(at),
-        &format!(" (color {})", quoted(word)),
-    );
+    output.insert_str(start.saturating_add(at), &format!(" {token}"));
     true
 }
 
@@ -177,15 +238,20 @@ pub(super) fn write(board: &Board, output: &mut String, notes: &mut Vec<Note>, p
                 Side::None => ("none", None),
             };
             let field = format!("{field}/{place}");
-            let Some(word) = word(color, suffix == "Mask") else {
-                lost(
-                    field,
-                    "KiCad names this color by a word, and it has no word for this one, so the \
-                     color is left out",
-                );
+            let Some((word, replaced)) = word(color, suffix == "Mask") else {
                 continue;
             };
-            let written = prefix.is_some_and(|p| insert(output, &format!("{p}.{suffix}"), word));
+            if let Some(replaced) = replaced {
+                lost(
+                    format!("{field}/source"),
+                    &format!(
+                        "KiCad reads its color names its own way, so the new file has this \
+                         color's numbers and not its name {replaced:?}"
+                    ),
+                );
+            }
+            let token = format!("(color {})", quoted(&word));
+            let written = prefix.is_some_and(|p| insert(output, &format!("{p}.{suffix}"), &token));
             if !written {
                 lost(
                     field,

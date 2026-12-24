@@ -29,6 +29,7 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
                 fitted: true,
                 height: None,
                 models_hidden: false,
+                hidden_models: Vec::new(),
                 models: vec![board_model::ModelRef {
                     name: String::new(),
                     source: board_model::ModelSource::Sphere {
@@ -42,6 +43,7 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
                     scale: [1.0; 3],
                     opacity: None,
                 }],
+                properties: Default::default(),
             });
         }
         // We check component planes through packaging, and both mask modes directly below.

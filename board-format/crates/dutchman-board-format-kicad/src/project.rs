@@ -8,13 +8,15 @@
 //! board has something smaller, the file states the smallest size or distance we wrote, with a note
 //! that says that it was measured. No minimum is ever larger than what is on the board.
 use crate::distances;
+use crate::net_rules::{self, Planned};
 use crate::sizes::{self, millimeters, steps, Sizes};
 use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth, ModelFile};
 use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
 use dutchman_board_model::{
-    check, name_net_classes, name_nets, Board, Constraint, Document, NetClass, Selector,
+    check, name_net_classes, name_nets, Board, BoardMinimum, Constraint, Document, NetClass,
+    Selector,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,9 +37,13 @@ const MAX_CLASS_VALUE: f64 = 2000.0;
 const MAX_BOARD_MINIMUM: f64 = 25.0;
 
 /// The document extension that holds what a KiCad project says about its design rule check:
-/// `minimums`, by KiCad's own key, and `severities`, by KiCad's name of each check. They go into
-/// the project file as they are.
+/// `minimums`, by KiCad's own key, `severities`, by KiCad's name of each check, and
+/// [`EXTERNAL_FILLETS`]. They go into the project file as they are.
 pub const DESIGN_RULES: &str = "kicad.design_rules";
+
+/// The part of [`DESIGN_RULES`], and KiCad's own key, that says whether a zone's fillets may add
+/// copper outside its outline. It changes the copper KiCad fills (`k10-external-fillets`).
+pub const EXTERNAL_FILLETS: &str = "zones_allow_external_fillets";
 
 /// The net class attribute that holds KiCad's priority of the class: of two classes of one net,
 /// the one with the lower number wins each value it states.
@@ -85,6 +91,27 @@ fn derived(notes: &mut Vec<Note>, path: String, message: String) {
     notes.push(Note::new("target.setting_derived", Stage::Encode, message).with_path(path));
 }
 
+/// Whether KiCad 10.0.9 takes the two nets as a pair with these sides. It was run as a program on
+/// tracks of nets named in many ways, with a rule for `A.inDiffPair('*')`: `USB_P` and `USB_N`,
+/// `CLK+` and `CLK-`, `DQ_P7` and `DQ_N7`, and `L_P_0` and `L_N_0` are pairs; `u_p` and `u_n`,
+/// `D_P.1` and `D_N.1`, and `MIX+` and `MIX_N` are not.
+fn pairs_by_name(positive: &str, negative: &str) -> bool {
+    // What stands before the sign, the sign, and the digits and underscores after it.
+    fn parts(name: &str) -> Option<(&str, char, &str)> {
+        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
+        let tail = name.get(stem.len()..)?;
+        let mut before = stem.chars();
+        let sign = before.next_back()?;
+        Some((before.as_str(), sign, tail))
+    }
+    match (parts(positive), parts(negative)) {
+        (Some((base, up, tail)), Some((other, down, end))) => {
+            base == other && tail == end && matches!((up, down), ('P', 'N') | ('+', '-'))
+        }
+        _ => false,
+    }
+}
+
 /// A plain file name with a stem, never a path.
 fn is_project_file_name(name: &str) -> bool {
     name.strip_suffix(".kicad_pro")
@@ -105,12 +132,7 @@ fn text_variables(
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let project = &document.project;
-    dropped(
-        notes,
-        "/project/id".into(),
-        "We do not know where a KiCad project file holds the IDs of the project, net classes, \
-         or rules, so they are left out",
-    );
+    // The ID of the project, like those of classes and rules, is the document's own handle.
     if project.name.is_some() {
         dropped(
             notes,
@@ -403,8 +425,8 @@ fn saved_minimums<'a>(
     let base = format!("/extensions/{DESIGN_RULES}");
     let mut saved = Saved::new();
     for (part, value) in extension.value.as_object().into_iter().flatten() {
-        // [`saved_severities`] takes these.
-        if part == "severities" {
+        // [`saved_severities`] takes the first, and [`encode_project`] the second.
+        if part == "severities" || (part == EXTERNAL_FILLETS && value.is_boolean()) {
             continue;
         }
         if part != "minimums" {
@@ -492,9 +514,33 @@ fn minimums(
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let mut stated: BTreeMap<&str, Vec<Minimum>> = BTreeMap::new();
+    let own: BTreeMap<&str, Planned> = net_rules::plan(board).into_iter().collect();
     for (id, rule) in &board.rules {
         growth.report(notes)?;
         let path = format!("{base}/rules/{}", escaped(id));
+        match own.get(id.as_str()) {
+            Some(Planned::Written(_)) => {
+                derived(
+                    notes,
+                    path.clone(),
+                    "A rule for one net or net class goes into the custom rules file \
+                     (.kicad_dru) beside the board. Keep that file there under the board's name"
+                        .into(),
+                );
+                leftover(
+                    serde_json::to_value(rule),
+                    &["scope", "constraint", "priority", "name"],
+                    &path,
+                    notes,
+                )?;
+                continue;
+            }
+            Some(Planned::Left(why)) => {
+                dropped(notes, path, why);
+                continue;
+            }
+            None => {}
+        }
         let whole_board = rule.scope.iter().all(|s| matches!(s, Selector::All));
         let mut state = |key, field: &'static str, value: Option<f64>| {
             if let Some(value) = value {
@@ -505,8 +551,9 @@ fn minimums(
                 });
             }
         };
+        let smallest_size = rule.constraint.as_board_minimum();
         match &rule.constraint {
-            Constraint::Opaque { .. } => {
+            Constraint::Opaque { .. } if smallest_size.is_none() => {
                 dropped(
                     notes,
                     path,
@@ -522,6 +569,16 @@ fn minimums(
                     "KiCad's board minimums hold for the whole board, and this rule has a scope",
                 );
                 continue;
+            }
+            // The guard above left only the smallest sizes that KiCad has a key for.
+            Constraint::Opaque { .. } => {
+                if let Some((minimum, min)) = smallest_size {
+                    let key = match minimum {
+                        BoardMinimum::HoleToHole => sizes::HOLE_TO_HOLE.key,
+                        BoardMinimum::AnnularRing => sizes::RING.key,
+                    };
+                    state(key, "expression", Some(min));
+                }
             }
             Constraint::Clearance { min } => state("min_clearance", "min", Some(*min)),
             Constraint::EdgeClearance { min } => {
@@ -571,12 +628,18 @@ fn minimums(
                 continue;
             }
         }
-        leftover(
-            serde_json::to_value(rule),
-            &["scope", "constraint"],
-            &path,
-            notes,
-        )?;
+        // A rule that is named after KiCad's setting, as one read from a KiCad project is, keeps
+        // its name in that setting.
+        let kicads = rule
+            .name
+            .as_deref()
+            .is_some_and(|name| SAVED_MINIMUMS.contains(&name));
+        let held: &[&str] = if kicads {
+            &["scope", "constraint", "name"]
+        } else {
+            &["scope", "constraint"]
+        };
+        leftover(serde_json::to_value(rule), held, &path, notes)?;
     }
     let mut meter = WorkMeter::new(growth.budget);
     let mut smallest = written.sizes.smallest(&mut meter)?.to_vec();
@@ -686,11 +749,19 @@ fn electrical(
     };
     let (entries, names) = classes(board, clearance, &base, growth, notes)?;
     let assignments = assignments(board, &names, &base, growth, notes)?;
-    for pair in board.differential_pairs.keys() {
+    for (pair_id, pair) in &board.differential_pairs {
+        let name = |net| board.nets.get(net).map(|n| n.net_name.as_str());
+        let names = name(&pair.positive).zip(name(&pair.negative));
+        if names.is_some_and(|(positive, negative)| pairs_by_name(positive, negative)) {
+            continue;
+        }
         dropped(
             notes,
-            format!("{base}/differential_pairs/{}", escaped(pair)),
-            "A KiCad project file has no place for a differential pair; KiCad pairs nets by name",
+            format!("{base}/differential_pairs/{}", escaped(pair_id)),
+            "KiCad will not recognize this differential pair: it pairs nets by name only, where \
+             the names differ by P for the positive and N for the negative net, or by + and -, \
+             before any digits and underscores at the end; a project file has no other place \
+             for a pair",
         );
         growth.report(notes)?;
     }
@@ -711,8 +782,8 @@ fn electrical(
     Ok(())
 }
 
-/// Puts the severities beside the minimums, in `board.design_settings`.
-fn add_severities(root: &mut Map<String, Value>, severities: Map<String, Value>) {
+/// Puts one of the source's settings beside the minimums, in `board.design_settings`.
+fn add_setting(root: &mut Map<String, Value>, key: &str, value: Value) {
     let mut object = root;
     for key in ["board", "design_settings"] {
         let inner = object
@@ -723,7 +794,7 @@ fn add_severities(root: &mut Map<String, Value>, severities: Map<String, Value>)
         };
         object = inner;
     }
-    object.insert("rule_severities".into(), Value::Object(severities));
+    object.insert(key.into(), value);
 }
 
 /// Validates and stages the project file of one board. `file_name` is the name the file will
@@ -839,7 +910,14 @@ fn project(
     }
     let severities = saved_severities(document, &mut growth, &mut notes)?;
     if !severities.is_empty() {
-        add_severities(&mut root, severities);
+        add_setting(&mut root, "rule_severities", Value::Object(severities));
+    }
+    let fillets = document
+        .extensions
+        .get(DESIGN_RULES)
+        .and_then(|extension| extension.value.get(EXTERNAL_FILLETS));
+    if let Some(Value::Bool(allowed)) = fillets {
+        add_setting(&mut root, EXTERNAL_FILLETS, Value::Bool(*allowed));
     }
     growth.report(&notes)?;
     if strict

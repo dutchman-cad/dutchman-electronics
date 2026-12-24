@@ -3,8 +3,8 @@
 use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{
-    Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride, HOLDS_ATTRIBUTE,
-    PADS_OF_NO_PART,
+    Board, Component, Footprint, Id, Placement, Plating, Side, VariantOverride, BODIES_OF_NO_PART,
+    HOLDS_ATTRIBUTE, PADS_OF_NO_PART,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,12 +16,16 @@ const BASE: &str = "< Default >";
 pub(super) const NOT_A_PART: [&str; 3] =
     ["board_only", "exclude_from_pos_files", "exclude_from_bom"];
 
+/// The names a data field cannot take: the fields that the designator and the value fill, and
+/// `Footprint`, which KiCad 10.0.9 keeps for itself and drops from a footprint that it saves.
+/// KiCad tells names apart by case, so `VALUE` is a name of its own.
+const OWN_FIELDS: [&str; 3] = ["Reference", "Value", "Footprint"];
+
+/// KiCad's own fields for a data sheet and a description, in its spelling.
+const KICAD_FIELDS: [&str; 2] = ["Datasheet", "Description"];
 /// The note of a designator or a value that names a variable.
 pub(super) const VARIABLE: &str = "KiCad reads part of this text as a variable, so it can show \
                                    other words. Check it there";
-
-/// The fields that the designator and the value fill.
-const OWN_FIELDS: [&str; 2] = ["Reference", "Value"];
 
 fn dropped(notes: &mut Vec<Note>, path: &str, message: &str) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
@@ -171,6 +175,9 @@ pub(super) fn part(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
+    // Every name that the part has, so that a number never takes one.
+    let mut taken: BTreeSet<String> = component.properties.keys().cloned().collect();
+    taken.extend(OWN_FIELDS.map(String::from));
     for (name, text) in &component.properties {
         growth.check(output, notes)?;
         // A JSON pointer escapes these two characters, which an ID rarely has and a name may.
@@ -180,34 +187,77 @@ pub(super) fn part(
             dropped(notes, &field, "A data field with no name is missing from the new file, because KiCad needs a name");
             continue;
         }
+        let mut written = name.clone();
         if OWN_FIELDS.contains(&name.as_str()) {
-            dropped(
-                notes,
-                &field,
-                "KiCad uses this field name for the part's label or value, so your data field \
-                 of that name is left out",
+            // At most one more number than the part has names is tried.
+            let mut number = 2usize;
+            written = format!("{name}_{number}");
+            while !taken.insert(written.clone()) {
+                number = number.saturating_add(1);
+                written = format!("{name}_{number}");
+            }
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "KiCad already has a field of this name, so your data field has a number \
+                     after its name",
+                )
+                .with_path(&field),
             );
-            continue;
+        } else if let Some(own) = KICAD_FIELDS
+            .into_iter()
+            .find(|own| own.eq_ignore_ascii_case(name))
+        {
+            // A data sheet that another program names in capitals goes where KiCad looks for
+            // it, unless the part has that field too.
+            if taken.insert(own.to_string()) {
+                written = own.to_string();
+            }
         }
         if text.contains("${") {
             dropped(notes, &field, "KiCad reads part of this text as a variable, so it can show other words. Check it \
              there");
         }
-        output.push_str(&hidden_field(name, text, "Fab", &component.placement));
+        output.push_str(&hidden_field(&written, text, "Fab", &component.placement));
     }
     let mut words: Vec<&str> = mounting(footprint).into_iter().collect();
-    if component.holds_only_pads_of_no_part(Some(footprint)) {
-        // KiCad needs a footprint to hold a pad. This one is no part, and the hidden field says
+    let holds = if component.holds_only_pads_of_no_part(Some(footprint)) {
+        Some(PADS_OF_NO_PART)
+    } else if component.holds_only_bodies_of_no_part(Some(footprint)) {
+        Some(BODIES_OF_NO_PART)
+    } else {
+        None
+    };
+    if let Some(holds) = holds {
+        // KiCad needs a footprint to hold a pad or a 3D model. This one is no part, and the hidden field says
         // what it is to a reader. The footprint has no value, and KiCad 10.0.9 shows a field that
         // it has to add.
         output.push_str(&hidden_field("Value", "", "Fab", &component.placement));
         output.push_str(&hidden_field(
             HOLDS_ATTRIBUTE,
-            PADS_OF_NO_PART,
+            holds,
             "Fab",
             &component.placement,
         ));
         words.extend(NOT_A_PART);
+    }
+    for (word, marked) in [
+        ("board_only", component.board_only),
+        (
+            "exclude_from_pos_files",
+            component.exclude_from_position_files,
+        ),
+        ("exclude_from_bom", component.exclude_from_bom),
+        ("allow_missing_courtyard", component.allow_missing_courtyard),
+        (
+            "allow_soldermask_bridges",
+            component.allow_solder_mask_bridges,
+        ),
+    ] {
+        if marked == Some(true) {
+            words.push(word);
+        }
     }
     if component.fitted == Some(false) {
         words.push("dnp");

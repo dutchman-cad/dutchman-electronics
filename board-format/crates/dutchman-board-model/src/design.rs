@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::annotations::{Graphic, Text};
 use crate::common::Color;
-use crate::common::{object, Id, ObjectRef, Placement, Transform3};
+use crate::common::{object, Id, ObjectKind, ObjectRef, Placement, Transform3};
 use crate::geometry::{Point, Region};
 use crate::pads::Pad;
 use crate::routing::Keepout;
@@ -133,6 +133,60 @@ pub enum Constraint {
     },
 }
 
+/// The `language` of a [`Constraint::Opaque`] rule that states a smallest size for which the
+/// model has no constraint of its own. Its `expression` is the name of the size, a space, and the
+/// millimeters, as in `hole_to_hole 0.254` or `annular_ring 0.15`.
+pub const BOARD_MINIMUM_LANGUAGE: &str = "board-minimum";
+
+/// What a rule in [`BOARD_MINIMUM_LANGUAGE`] bounds from below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardMinimum {
+    /// The distance between the edges of two holes.
+    HoleToHole,
+    /// The copper ring around a plated hole, from the hole's edge to the copper's edge.
+    AnnularRing,
+}
+
+impl BoardMinimum {
+    fn word(self) -> &'static str {
+        match self {
+            Self::HoleToHole => "hole_to_hole",
+            Self::AnnularRing => "annular_ring",
+        }
+    }
+}
+
+impl Constraint {
+    /// A smallest size, in millimeters.
+    pub fn board_minimum(minimum: BoardMinimum, min: f64) -> Self {
+        Self::Opaque {
+            language: BOARD_MINIMUM_LANGUAGE.into(),
+            expression: format!("{} {min}", minimum.word()),
+        }
+    }
+
+    /// What a rule in [`BOARD_MINIMUM_LANGUAGE`] states, when its size is a finite number of
+    /// zero or more.
+    pub fn as_board_minimum(&self) -> Option<(BoardMinimum, f64)> {
+        let Self::Opaque {
+            language,
+            expression,
+        } = self
+        else {
+            return None;
+        };
+        if language != BOARD_MINIMUM_LANGUAGE {
+            return None;
+        }
+        let (word, min) = expression.split_once(' ')?;
+        let minimum = [BoardMinimum::HoleToHole, BoardMinimum::AnnularRing]
+            .into_iter()
+            .find(|m| m.word() == word)?;
+        let min = min.parse::<f64>().ok()?;
+        (min.is_finite() && min >= 0.0).then_some((minimum, min))
+    }
+}
+
 object! {
     /// A design rule. Storing a rule does not run a design-rule checker.
     pub struct Rule {
@@ -167,6 +221,10 @@ object! {
         pub rule_areas: BTreeMap<Id, Keepout>,
         #[serde(default)]
         pub anchors: Vec<FootprintAnchor>,
+        /// Net ties: each entry is the numbers of pads that the footprint joins on purpose,
+        /// although their nets differ.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub net_tie_pad_groups: Vec<Vec<String>>,
     }
 }
 
@@ -225,6 +283,24 @@ object! {
         /// Whether the part is fitted. Absent means unknown.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fitted: Option<bool>,
+        /// Whether the part is left out of the bill of materials. Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exclude_from_bom: Option<bool>,
+        /// Whether the part is left out of the position (pick-and-place) files. Absent means
+        /// unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exclude_from_position_files: Option<bool>,
+        /// Whether the part is on the board only, with no schematic symbol. Absent means
+        /// unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub board_only: Option<bool>,
+        /// Whether a design check accepts that the part has no courtyard. Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub allow_missing_courtyard: Option<bool>,
+        /// Whether a design check accepts mask openings of this part that bridge two nets.
+        /// Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub allow_solder_mask_bridges: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub schematic: Option<SchematicIdentity>,
         /// Net of each pad, by footprint pad ID. A missing pad is unknown.
@@ -240,8 +316,47 @@ object! {
 pub const HOLDS_ATTRIBUTE: &str = "holds";
 /// The value of [`HOLDS_ATTRIBUTE`] on a component that is there only to hold pads of no part.
 pub const PADS_OF_NO_PART: &str = "pads_of_no_part";
+/// The value of [`HOLDS_ATTRIBUTE`] on a component that is there only to hold 3D models that
+/// belong to no part, such as an enclosure.
+pub const BODIES_OF_NO_PART: &str = "bodies_of_no_part";
 
 impl Component {
+    /// Whether an assembly or check mark is stated.
+    fn is_marked(&self) -> bool {
+        [
+            self.exclude_from_bom,
+            self.exclude_from_position_files,
+            self.board_only,
+            self.allow_missing_courtyard,
+            self.allow_solder_mask_bridges,
+        ]
+        .iter()
+        .any(Option::is_some)
+    }
+
+    /// Whether this is no part of the design and only holds 3D models that belong to none: it
+    /// says so, and neither it nor its footprint states anything else about a part.
+    pub fn holds_only_bodies_of_no_part(&self, footprint: Option<&Footprint>) -> bool {
+        self.attributes.len() == 1
+            && self
+                .attributes
+                .get(HOLDS_ATTRIBUTE)
+                .is_some_and(|holds| holds == BODIES_OF_NO_PART)
+            && self.value.is_none()
+            && self.properties.is_empty()
+            && self.fitted.is_none()
+            && !self.is_marked()
+            && self.schematic.is_none()
+            && self.pad_nets.is_empty()
+            && footprint.is_some_and(|f| {
+                f.pads.is_empty()
+                    && f.graphics.is_empty()
+                    && f.texts.is_empty()
+                    && f.rule_areas.is_empty()
+                    && f.anchors.is_empty()
+            })
+    }
+
     /// Whether this is no part of the design and only holds pads that belong to none: it says so,
     /// and neither it nor its footprint states anything else about a part. A component that says
     /// so and states more is read as a part, so that nothing of it is lost.
@@ -254,6 +369,7 @@ impl Component {
             && self.value.is_none()
             && self.properties.is_empty()
             && self.fitted.is_none()
+            && !self.is_marked()
             && self.schematic.is_none()
             && self.models.is_empty()
             && footprint.is_some_and(|f| {
@@ -294,6 +410,26 @@ object! {
     pub struct Group {
         /// Members, a sorted unique set.
         pub members: BTreeSet<ObjectRef>,
+    }
+}
+
+/// The attribute that says what kind of group this is, when it is more than a plain group.
+pub const GROUP_KIND_ATTRIBUTE: &str = "kind";
+/// The value of [`GROUP_KIND_ATTRIBUTE`] on a group that is a component class: parts that the
+/// designer grouped under the group's name, which design rules may pick them by.
+pub const COMPONENT_CLASS: &str = "component_class";
+
+impl Group {
+    /// The name of the component class this group is. `None` when it says anything else than
+    /// that: it has no name, another attribute, a lock, no member, or one that is no component. Such
+    /// a group is an ordinary one, so that a writer of classes drops nothing of it silently.
+    pub fn component_class(&self) -> Option<&str> {
+        let name = self.name.as_deref().filter(|name| !name.is_empty())?;
+        let marked = self.attributes.len() == 1
+            && (self.attributes.get(GROUP_KIND_ATTRIBUTE))
+                .is_some_and(|kind| kind == COMPONENT_CLASS);
+        let parts = (self.members.iter()).all(|member| member.kind == ObjectKind::Component);
+        (marked && parts && !self.members.is_empty() && self.locked.is_none()).then_some(name)
     }
 }
 

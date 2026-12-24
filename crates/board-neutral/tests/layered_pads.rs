@@ -77,10 +77,12 @@ fn board(side: Side, copper: Vec<CopperItem>) -> Board {
             side,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         }],
         copper,
         ..Board::default()
@@ -215,6 +217,9 @@ fn an_unplated_pad_no_wider_than_its_hole_has_no_copper() {
             !plated,
             "{diameter} {plated}"
         );
+        // The ring of 1.8 mm stays in the file.
+        let ring = text.contains("(size 1.8 1.8)");
+        assert_eq!(ring, diameter > 1.5, "{text}");
         let written = dutchman_board_format_tscircuit::encode(&doc, &budget, false).unwrap();
         let elements: Vec<serde_json::Value> = serde_json::from_slice(&written.bytes).unwrap();
         let holes: Vec<_> = elements

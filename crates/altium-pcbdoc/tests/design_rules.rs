@@ -127,7 +127,7 @@ fn scopes_and_priorities_stay_as_written() {
 fn other_kinds_are_kept_but_not_read() {
     // docs/altium-design-rules.md has the reason for each kind.
     let rules = read("dense-board.PcbDoc").board.design_rules;
-    for name in ["RoutingVias", "DiffPairsRouting", "HoleToHoleClearance"] {
+    for name in ["RoutingVias", "DiffPairsRouting"] {
         let rule = named(&rules, name);
         assert_eq!(rule.constraint, None, "{name}");
         assert_eq!(rule.fields["RULEKIND"], name);
@@ -142,6 +142,46 @@ fn the_via_rule_does_not_bound_the_vias_of_our_boards() {
     let rule = named(&board.design_rules, "RoutingVias");
     assert!(rule.board_wide && rule.enabled);
     assert_eq!(rule.constraint, None);
+}
+
+/// One `/DifferentialPairs6/Data` record in the form of openly licensed boards.
+fn pair_record(name: &str, positive: &str, negative: &str) -> Vec<u8> {
+    let text = format!(
+        "|SELECTION=FALSE|LAYER=TOP|POSITIVENETNAME={positive}|NEGATIVENETNAME={negative}\
+         |NAME={name}|GATHERCONTROL=FALSE|UNIQUEID=ABCDEFGH\0"
+    );
+    let mut out = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+    out.extend(text.into_bytes());
+    out
+}
+
+#[test]
+fn differential_pairs_have_their_names_and_two_nets() {
+    // `all-features` has the nets `AIN1`, `AIN2`, `SDA`, and `SCL`, and no pair of its own.
+    let mut data = pair_record("AIN", "AIN1", "AIN2");
+    data.extend(pair_record("I2C", "SDA", "SCL"));
+    data.extend(pair_record("GONE", "AIN3", "nothing"));
+    let changed = with_pairs("all-features.PcbDoc", &3u32.to_le_bytes(), &data);
+    let out = Altium.read(&changed).unwrap();
+    let pairs: Vec<_> = (out.board.differential_pairs.iter())
+        .map(|p| [p.name.as_str(), &p.positive, &p.negative])
+        .collect();
+    assert_eq!(pairs, [["AIN", "AIN1", "AIN2"], ["I2C", "SDA", "SCL"]]);
+    let notes: Vec<_> = (out.notes.iter())
+        .filter(|n| n.message.contains("differential pair"))
+        .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0]
+        .message
+        .starts_with("1 differential pair omitted: "));
+    // The package has no place for the two that are read. A conversion takes this note out.
+    let left = "2 differential pairs omitted (not supported yet)";
+    assert_eq!(notes[1].message, left);
+    assert!(out.board.marks.read_notes.contains(left));
+    assert!(read("all-features.PcbDoc")
+        .board
+        .differential_pairs
+        .is_empty());
 }
 
 /// The board with these two streams of its (empty) differential pairs.
@@ -161,7 +201,7 @@ fn with_pairs(name: &str, header: &[u8], data: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn unread_differential_pairs_get_a_counted_note() {
+fn differential_pairs_that_cannot_be_read_get_a_counted_note() {
     let about = |out: &ReadOutcome| {
         out.notes
             .iter()

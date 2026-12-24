@@ -227,7 +227,7 @@ The fields come from the vendored `src/source/base/source_component_base.ts`,
 | Neutral content | Circuit JSON output | Definition |
 | --- | --- | --- |
 | Value of any part | `display_value`, the text unchanged | Base line 32, `display_value: z.string().optional(),` |
-| Property `manufacturer_part_number` | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
+| Property `manufacturer_part_number`, `MANUFACTURER_PART_NUMBER`, or `MPN`, the first of these that holds text | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
 | Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value also in `display_resistance` | Resistor lines 11 and 12, `resistance,` and `display_resistance: z.string().optional(),` |
 | Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value also in `display_capacitance` | Capacitor lines 11 and 13, `capacitance,` and `display_capacitance: z.string().optional(),` |
 | Property `source_kind` of `simple_inductor`, and a value that is an inductance | That `ftype`, with `inductance` in henries and the value also in `display_inductance` | Inductor, `inductance,` and `display_inductance: z.string().optional(),` |
@@ -240,8 +240,12 @@ those of our CC0 board
 R1 at z 0.8 on a 1.6 mm board, C1 turned 90 degrees, and R2 on the bottom at z -0.8, turned 180
 degrees about Y.
 
+Every other property that holds text gets a note at its own path; an empty one states nothing and
+gets none.
+
 We never guess a kind from a designator, and we write a part number only where the document
-states one under that name. A typed value must be a quantity from end to end: digits with at most
+states one under a name that says it plainly. `supplier_part_numbers` is keyed by supplier names
+that the vendored definitions import and do not include, so we do not write it. A typed value must be a quantity from end to end: digits with at most
 one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, a capacitance
 must end in `F`, and an inductance in `H`. A value over 32 bytes is not read as a quantity. Every other part stays a
 `simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.
@@ -257,6 +261,56 @@ turned part on the bottom, get no `cad_component`: our board shows only an untur
 
 A part's height has no place: `width` and `height` of `pcb_component.ts` (lines 56 and 57) are
 lengths in the plane of the board, and the neutral component states no height.
+
+## 3D models
+
+Each model of a part that the document holds as a STEP file gets a `cad_component` of its own,
+and its file goes into the folder `3dmodels` beside the Circuit JSON file, each different file
+once, named as in [the KiCad output](kicad-writer.md#3d-models). The command also makes files
+for bodies without one, and on a KiCad board takes the STEP files that the board's links lead
+to. A part with a written model gets no `footprinter_string`: tscircuit's 3D viewer 0.0.611
+draws the generated body then, and not the model. Its footprint name stays in `metadata`.
+
+| Field | What we write |
+| --- | --- |
+| `model_step_url` | `./3dmodels/name-digest.step`, from the folder of the file |
+| `position` | Where the STEP file's origin stands, in the board's millimeters, z from the middle of the board |
+| `rotation` | Degrees; the point `v` of the file lands at `position + Rx Ry Rz (scale v - model_origin_position)`, so the turn about Z comes first |
+| `model_origin_position` | Zero, always written: without it, programs guess an origin from the model's box |
+| `model_unit_to_mm_scale_factor` | A scale other than 1 that is the same on all three axes |
+
+We write no `size`: tscircuit fits a model to it. On the bottom, a part is turned half round
+about X, so a part that is only turned reads `{"x": 180, "y": 0, "z": -turn}`. One case
+differs: the 3D viewer moves a CAD component of a bottom part whose `position.z` is 0 or more
+to the other side. A model whose origin stands there keeps `position.z` on the board's face,
+and `model_origin_position` takes the height.
+
+**The link.** `circuit-json` types `model_step_url` as any text (`model_step_url:
+z205.string().optional(),` in `dist/index.mjs` of 0.0.574). `circuit-json-to-gltf` 0.0.169
+takes a relative one: `resolveModelUrl` joins it to the caller's `projectBaseUrl`, or under
+Node to the current folder. The tscircuit CLI's `build --glbs` turns it into a `file://`
+address first ([cli#5876](https://github.com/tscircuit/cli/pull/5876): "That turns a relative
+model path like `./libraries/cap.step` into a `file://` URL the converter can `fetch()`.").
+So the link works for a tool that is told the board's folder. A program that reads the array
+alone does not know the folder: a web viewer resolves the link against its own page, and Node's
+own `fetch` reads no `file://` address. A `data:` address would need no folder, but it repeats
+the whole file, a third larger, for every part that uses it, so we do not write one.
+
+**Frame and turns, checked.** We loaded STEP files through `circuit-json-to-gltf` 0.0.169 with
+known angles, origin, and scale and compared the vertices of its glTF: the file's axes are the
+board's, `Rx Ry Rz` as above, `position` in board millimeters, and the origin subtracted after
+the scale. Its glTF is `(-x, z, y)` of the board. The 3D viewer 0.0.611 sets the same angles on
+a three.js object, whose default order is the same. Then on three openly licensed boards, all
+written models loaded (top and bottom), and every corner of each model's box was within
+0.001 mm of where the document puts it.
+
+**What differs.** `circuit-json-to-step`, tscircuit's STEP export, applies the turn about X
+first and Z last. It agrees where only one angle is not zero, as for a part on the top that is
+turned about Z. For a turned part on the bottom it draws the model turned the other way. No
+angles give the same place in both, and we write what the viewer and the glTF export draw.
+
+Models that are only linked, and are not beside a KiCad board, stay a note at the part, and
+no path of the source goes into the file.
 
 Our reader takes `display_value` as the part's value, or else `display_resistance` or
 `display_capacitance`.
@@ -714,8 +768,9 @@ The document holds these, and we write no element or field for them. Each has a 
 | Tracks of changing width | The wire points of `pcb_trace.ts` have `start_width`, `end_width`, and `width_interpolation_mode`; we have not established how our width stations map to them |
 | Keepouts, drawings, and texts that a footprint holds | Not written yet. Our conversions put these on the board |
 | Courtyard texts, areas with holes, splines, and ellipses | No element: see [Other drawings](#other-drawings) |
-| Height of a part, and a part's 3D models | No field takes a height, and we write no model |
-| Variants, free properties, and groups | No vendored element for them |
+| Height of a part | No field takes a height |
+| A 3D model that the board only links to, is not STEP, is bent or stretched, or is hidden | See [3D models](#3d-models) |
+| Variants, free properties, and groups | No vendored element for them. One note names the component classes |
 
 ## Drawings on copper
 

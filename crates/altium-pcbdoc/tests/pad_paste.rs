@@ -132,15 +132,101 @@ fn a_layer_mapping_keeps_the_paste_of_the_pads_it_leaves_alone() {
     assert_eq!(paste(&drawing.board), plain);
     assert!(lost(&drawing).is_empty());
 
-    let moved = mapped("Top Layer = silkscreen-top");
-    assert!(moved.board.pad_paste.is_empty());
+    // A mapping that takes the pads off the copper leaves their paste without a pad.
+    for role in ["silkscreen-top", "paste-top", "left-out"] {
+        let gone = mapped(&format!("Top Layer = {role}"));
+        assert!(gone.board.pad_paste.is_empty(), "{role}");
+        assert_eq!(lost(&gone), [paste_lost(5)], "{role}");
+    }
+    // Every copper layer at once is no face, and no certain answer.
+    let everywhere = mapped("Top Layer = copper-Multi-Layer");
+    assert!(everywhere.board.pad_paste.is_empty());
+    assert_eq!(lost(&everywhere), [paste_lost(5)]);
+
+    // The other outer layer takes the paste along: the same settings and margins, on the bottom.
+    let moved = mapped("Top Layer = copper-2");
+    assert_eq!(paste(&moved.board), plain);
+    assert!(lost(&moved).is_empty(), "{:?}", moved.notes);
+    for i in moved.board.pad_paste.keys() {
+        let (_, _, side, drilled) = pad(&moved.board, &moved.board.copper[*i]).unwrap();
+        assert_eq!((side, drilled), (Some(Side::Bottom), false));
+    }
+
+    // The board has two copper layers, so the mapping has no other place to put a pad.
+    let beyond = LayerMap::parse("Top Layer = copper-3").unwrap();
+    assert!(Altium.read_mapped(&bytes, &beyond).is_err());
+}
+
+fn paste_lost(count: usize) -> (Severity, String) {
+    (
+        Severity::Dropped,
+        format!("{count} pad(s) that the layer mapping changes: their solder paste was omitted"),
+    )
+}
+
+/// `all-features` has 87 surface pads on the top and 20 on the bottom, pads with a hole, and two
+/// inner layers. Every surface pad follows the board's rule of 0.
+#[test]
+fn paste_follows_the_side_a_mapping_puts_each_pad_on() {
+    let bytes = std::fs::read(boards().join("all-features.PcbDoc")).unwrap();
+    // How many pads with paste are on the top and on the bottom, and the notes on lost paste.
+    let sides = |text: &str| {
+        let mapping = LayerMap::parse(text).unwrap();
+        let out = Altium.read_mapped(&bytes, &mapping).unwrap();
+        let (mut top, mut bottom) = (0, 0);
+        for (i, paste) in &out.board.pad_paste {
+            assert!(near(*paste, PadPaste::Rule(0.0)), "{paste:?}");
+            let (_, _, side, drilled) = pad(&out.board, &out.board.copper[*i]).unwrap();
+            assert!(!drilled);
+            match side {
+                Some(Side::Top) => top += 1,
+                Some(Side::Bottom) => bottom += 1,
+                None => panic!("paste on a pad without a face"),
+            }
+        }
+        let lost: Vec<(Severity, String)> = out
+            .notes
+            .iter()
+            .filter(|n| n.message.contains("their solder paste was omitted"))
+            .map(|n| (n.severity, n.message.clone()))
+            .collect();
+        (top, bottom, lost)
+    };
+    assert_eq!(sides("Top Overlay = silkscreen-top"), (87, 20, vec![]));
+    // One side moves to the other, and both change places.
+    assert_eq!(sides("Top Layer = copper-4"), (0, 107, vec![]));
+    assert_eq!(sides("Bottom Layer = copper-1"), (107, 0, vec![]));
     assert_eq!(
-        lost(&moved),
-        [(
-            Severity::Dropped,
-            "5 pad(s) that the layer mapping changes: their solder paste was omitted".to_string()
-        )]
+        sides("Top Layer = copper-4\nBottom Layer = copper-1"),
+        (20, 87, vec![])
     );
+    // A pad on an inner layer has no paste, so nothing is lost.
+    assert_eq!(sides("Top Layer = copper-2"), (0, 20, vec![]));
+    assert_eq!(sides("Bottom Layer = copper-3"), (87, 0, vec![]));
+    // Only the side that leaves the copper loses its paste.
+    assert_eq!(
+        sides("Bottom Layer = silkscreen-bottom"),
+        (87, 0, vec![paste_lost(20)])
+    );
+    // The pads through the board have no paste setting, wherever the mapping puts them.
+    assert_eq!(sides("Multi-Layer = copper-1"), (87, 20, vec![]));
+}
+
+/// A board read with no mapping, or with one that names no copper, keeps every paste setting at
+/// the same pad.
+#[test]
+fn a_mapping_of_no_copper_leaves_the_board_as_it_was() {
+    for (file, overlay) in [
+        ("paste.PcbDoc", "Top Overlay = silkscreen-top"),
+        ("all-features.PcbDoc", "Bottom Overlay = silkscreen-bottom"),
+    ] {
+        let bytes = std::fs::read(boards().join(file)).unwrap();
+        let mapping = LayerMap::parse(overlay).unwrap();
+        let mapped = Altium.read_mapped(&bytes, &mapping).unwrap().board;
+        let plain = read(file);
+        assert_eq!(mapped.pad_paste, plain.pad_paste, "{file}");
+        assert_eq!(mapped.copper, plain.copper, "{file}");
+    }
 }
 
 /// The places where a Gerber file flashes an aperture. Altium writes these files in millimeters

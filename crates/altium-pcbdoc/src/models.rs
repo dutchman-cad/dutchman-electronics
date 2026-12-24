@@ -94,6 +94,8 @@
 //!   2, box (28, 13) to (38, 17), standoff 0, height 0.508) is a free body, read the same way in
 //!   board coordinates (from the board's top face up). One projected onto the bottom
 //!   (`BODYPROJECTION=1`) has no test board yet and is left out with a note.
+//!   A free body whose `BODYOPACITY3D` is zero says so also when it is a model file, so a writer
+//!   can keep it hidden. No test board of ours has such a model file.
 //! - `/ShapeBasedComponentBodies6/Data` repeats the bodies; see `shape_based.rs`. Where it has
 //!   arcs, an extruded body's outline is read from there: on `body-arc-outline` R1's body is a
 //!   rounded slot, box (24.2, 14.6) to (25.8, 15.4) with ends of radius 0.4 about (24.6, 15) and
@@ -158,6 +160,7 @@ static NOT_LISTED: Linked = Linked {
 fn board_frame() -> Placement {
     Placement {
         models_hidden: false,
+        hidden_models: Vec::new(),
         source_kind: String::new(),
         designator: String::new(),
         footprint: String::new(),
@@ -168,6 +171,7 @@ fn board_frame() -> Placement {
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     }
 }
 
@@ -247,7 +251,12 @@ pub(crate) fn attach(
                 &linked,
                 &mut straightened,
             ) {
-                Ok((m, color_read)) => {
+                Ok((mut m, color_read)) => {
+                    // A model file brings its own colors, so its body's color is not read. A
+                    // fully see-through body of no part is still said to be one.
+                    if m.color.is_none() && see_through(body)? {
+                        m.opacity = Some(0.0);
+                    }
                     if !color_read {
                         no_color += 1;
                     }
@@ -499,6 +508,13 @@ fn unpack_within(
     }
     free.retain(usable);
     models
+}
+
+/// Whether a body's `BODYOPACITY3D` is zero.
+fn see_through(body: &[u8]) -> Result<bool, String> {
+    let (props, _) = body_props(body)?;
+    let opacity = props.get("BODYOPACITY3D");
+    Ok(opacity.and_then(|v| v.trim().parse::<f64>().ok()) == Some(0.0))
 }
 
 /// A body record's properties, and where its text ends (the outline follows).
@@ -1027,6 +1043,34 @@ mod tests {
         assert_eq!(stored_checksum(None), None);
     }
 
+    /// No test board has a fully see-through model file, so we build the body record: a linked
+    /// model of no component, laid out as the module comment says.
+    #[test]
+    fn a_see_through_model_of_no_part_says_so() -> Result<(), String> {
+        for (opacity, want) in [("0.000", Some(0.0)), ("1.000", None)] {
+            let text = format!(
+                "|BODYOPACITY3D={opacity}|MODEL.MODELTYPE=1|MODEL.EMBED=FALSE|\
+                 MODEL.NAME=case.step|MODEL.2D.X=100mil|MODEL.2D.Y=200mil|\
+                 MODEL.3D.ROTX=0.000|MODEL.3D.ROTY=0.000|MODEL.3D.ROTZ=0.000|MODEL.3D.DZ=0mil"
+            );
+            let mut body = vec![0u8; COMPONENT_AT];
+            body.extend_from_slice(&NO_COMPONENT.to_le_bytes());
+            body.resize(BODY_SKIPPED, 0);
+            body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            body.extend_from_slice(text.as_bytes());
+            let mut data = vec![BODY_RECORD];
+            data.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            data.extend(body);
+            let mut components = Components::default();
+            attach(&data, &[], None, None, &mut components, &mut Vec::new())?;
+            let [model] = components.free_models.as_slice() else {
+                return Err(format!("{:?}", components.free_models));
+            };
+            assert_eq!(model.opacity, want);
+        }
+        Ok(())
+    }
+
     #[test]
     fn hostile_streams_are_errors_or_notes_not_panics() {
         let mut components = Components::default();
@@ -1117,6 +1161,7 @@ mod tests {
     fn part(designator: &str, id: &str) -> Placement {
         Placement {
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             designator: designator.into(),
             footprint: String::new(),
@@ -1135,6 +1180,7 @@ mod tests {
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         }
     }
 

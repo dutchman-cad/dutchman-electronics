@@ -3586,7 +3586,7 @@ mod system_fonts;
 pub use system_fonts::SystemFonts;
 mod fit;
 pub(crate) use fit::fit_texts;
-pub use fit::frame_layout;
+pub use fit::{frame_layout, letter_measures, LetterMeasures};
 mod silk;
 mod step_outline;
 mod text;

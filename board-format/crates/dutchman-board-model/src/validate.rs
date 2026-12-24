@@ -498,6 +498,9 @@ impl V<'_> {
             self.id(&p, id);
             self.layer_ref(&j(&p, "layer"), b, &c.layer, Some(LayerKind::Copper));
             self.net_ref(&j(&p, "net"), b, &c.net);
+            if let Some(o) = &c.owner {
+                self.object_ref(&j(&p, "owner"), b, o);
+            }
             if c.regions.is_empty() {
                 self.err(
                     "path.empty",
@@ -1525,6 +1528,7 @@ impl V<'_> {
                 Constraint::Length { min, max } | Constraint::HoleSize { min, max } => {
                     range(self, "min", *min, *max);
                 }
+                Constraint::Opaque { .. } if r.constraint.as_board_minimum().is_some() => {}
                 Constraint::Opaque { .. } => self.notes.push(
                     Note::new(
                         "rule.opaque_retained",
@@ -1744,6 +1748,9 @@ impl V<'_> {
         self.layer_ref(&j(&p, "layer"), b, &r.layer, Some(LayerKind::Copper));
         self.net_ref(&j(&p, "net"), b, &r.net);
         self.path_(&j(&p, "path"), &r.path, Closure::Open);
+        if let Some(o) = &r.owner {
+            self.object_ref(&j(&p, "owner"), b, o);
+        }
         let wp = j(&p, "width");
         match &r.width {
             Width::Fixed { width } => self.pos(&j(&wp, "width"), *width),

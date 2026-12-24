@@ -165,6 +165,14 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
     })
 }
 
+/// The color name of a job file color, when it is one of the Job Format's names.
+pub(crate) fn color_name(text: &str) -> Option<&str> {
+    let name = text.split(',').next()?.trim();
+    ["Red", "Yellow", "Green", "Blue", "White", "Black"]
+        .contains(&name)
+        .then_some(name)
+}
+
 /// A job file color (`Green`, `R12G34B56`, either with a finish after a comma) as 8-bit sRGB.
 /// The named colors are plain sRGB primaries and mixes; the Job Format names no values for them.
 pub(crate) fn color(text: &str) -> Option<(u8, u8, u8)> {

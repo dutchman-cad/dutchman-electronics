@@ -239,7 +239,8 @@ class JobAndBoardTests(unittest.TestCase):
     def test_reads_zones_without_rule_areas(self):
         text = r'''(kicad_pcb (zone (net "A \"(1)\"")) (zone (keepout)) (zone (layer "F.Cu"))
             (footprint "f" (zone (net "B"))))'''
-        self.assertEqual(check.zone_nets(check.parse_board(text)), ['A "(1)"', ''])
+        self.assertEqual(check.zone_layers(check.parse_board(text)),
+                         [('A "(1)"', None), ('', 'F.Cu')])
         self.assertEqual(check.parse_board(r'(kicad_pcb "a\r\nb\\n")')[1], 'a\r\nb\\n')
         for bad in ['', '(kicad_pcb', '(kicad_pcb))', '(other)', '(kicad_pcb "x)']:
             with self.subTest(bad=bad), self.assertRaises(check.ParseError):
@@ -412,7 +413,9 @@ class CompareTests(unittest.TestCase):
 
     def test_zones(self):
         data = board()
-        compare = lambda nets: check.compare_zones('b', data, nets, [], losses()).result()['text']
+        on = lambda nets: [(net, None) for net in nets]
+        compare = lambda nets: check.compare_zones(
+            'b', data, on(nets), [], losses()).result()['text']
         self.assertEqual(compare([]), 'right')
         data['zones'] = {'z': {'net': {'state': 'net', 'id': 'n1'}}}
         self.assertEqual(compare([]), 'wrong: zone z on sig is missing')
@@ -423,21 +426,40 @@ class CompareTests(unittest.TestCase):
         noted = check.Losses([{
             'paths': ['/boards/b/zones/z/boundary'],
             'message': 'The 2 boundary regions of one zone are written as 2 separate zones'}])
-        split = lambda nets: check.compare_zones('b', data, nets, [], noted).result()['text']
+        split = lambda nets: check.compare_zones('b', data, on(nets), [], noted).result()['text']
         self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
         # As many as the note says, and no more.
         self.assertTrue(split(['sig', 'sig', 'sig']).startswith('wrong: a zone on sig is extra'))
-        # Two rings on two layers are four zones.
+        # Two rings on two layers are two zones on each layer.
         data['zones']['z']['layers'] = ['top', 'bottom']
-        self.assertEqual(split(['sig'] * 4).count('extra'), 3)
-        self.assertTrue(split(['sig'] * 4).startswith('noted'))
-        self.assertTrue(split(['sig'] * 5).startswith('wrong'))
-        # So are the two layers of one ring, by the note on the layers.
+        each = [('sig', 'F.Cu'), ('sig', 'B.Cu')]
+        both = lambda written: check.compare_zones('b', data, written, [], noted).result()['text']
+        self.assertEqual(both(each * 2).count('extra'), 2)
+        self.assertTrue(both(each * 2).startswith('noted'))
+        self.assertTrue(both(each * 2 + each[:1]).startswith('wrong'))
+        # One ring on two layers is one zone on each, with or without the note on the layers.
         noted = losses('/boards/b/zones/z/layers')
-        self.assertTrue(split(['sig'] * 2).startswith('noted'))
-        self.assertTrue(split(['sig'] * 3).startswith('wrong'))
+        self.assertEqual(both(each), 'right')
+        self.assertTrue(both(each + each[:1]).startswith('wrong'))
+        del data['zones']['z']['layers']
         self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
         self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
+
+    def test_zones_count_each_layer(self):
+        data = board()
+        data['zones'] = {'z': {'net': {'state': 'net', 'id': 'n1'}, 'layers': ['top', 'bottom']}}
+
+        def compare(layers, *paths):
+            text = f'(kicad_pcb (zone (net "sig") {layers}))'
+            written = check.zone_layers(check.parse_board(text))
+            return check.compare_zones('b', data, written, [], losses(*paths)).result()['text']
+
+        self.assertEqual(compare('(layers "F.Cu" "B.Cu")'), 'right')
+        lost = 'zone z on sig is missing on B.Cu'
+        self.assertEqual(compare('(layer "F.Cu")'), f'wrong: {lost}')
+        self.assertEqual(compare('(layer "F.Cu")', '/boards/b/zones/z/layers/1'), f'noted: {lost}')
+        self.assertEqual(compare('(layers "F.Cu" "B.Cu" "In1.Cu")'),
+                         'wrong: a zone on sig is extra on In1.Cu')
 
     # A 10 by 8 plate at (30, 20) with a round hole of radius 1 at (35, 24), and a half disc of
     # radius 2 on net GND: 80 - pi and 2 pi mm2. KiCad's file has Y down.
@@ -530,7 +552,7 @@ class CompareTests(unittest.TestCase):
 
     def test_zone_fills(self):
         data = {**board(), 'copper_regions': {}, 'zones': {'z': {
-            'net': {'state': 'net', 'id': 'n2'},
+            'net': {'state': 'net', 'id': 'n2'}, 'layers': ['bottom'],
             'fill': {'validity': 'current', 'regions': {'bottom': self.COPPER['half']['regions']}},
         }}}
         fill = self.HALF.replace('gr_poly', 'filled_polygon').replace('(fill yes) ', '') \
@@ -538,7 +560,7 @@ class CompareTests(unittest.TestCase):
         def compare(text, net='GND'):
             written = check.parse_board(f'(kicad_pcb (zone (net "{net}") (layer "B.Cu") {text}))')
             found = check.zone_fills(written)
-            return check.compare_zones('b', data, check.zone_nets(written), found,
+            return check.compare_zones('b', data, check.zone_layers(written), found,
                                        losses()).result()
         right = compare(fill)
         self.assertEqual((right['text'], right['compared']), ('right', 2))
@@ -569,6 +591,26 @@ class CompareTests(unittest.TestCase):
         self.assertIn('wrong', compare(filled((0, 10)), filled((0, 10.02))))
         # A board with no saved fill has nothing to compare.
         self.assertEqual(compare(filled(), filled((0, 10))), 'right')
+
+    def test_refill_of_a_zone_without_a_fill(self):
+        def zone(left, fill, pieces=''):
+            return (f'(zone (net "GND") (layer "F.Cu") {fill} (polygon (pts (xy {left} 0) '
+                    f'(xy {left + 10} 0) (xy {left + 10} 10) (xy {left} 10))) {pieces})')
+
+        def piece(left, width=10):
+            return (f'(filled_polygon (layer "F.Cu") (pts (xy {left} 0) (xy {left + width} 0) '
+                    f'(xy {left + width} 10) (xy {left} 10)))')
+
+        def parsed(*zones):
+            return check.parse_board(f'(kicad_pcb {" ".join(zones)})')
+
+        written = parsed(zone(0, '(fill yes)', piece(0)), zone(20, '(fill)'))
+        # KiCad fills the second zone for the first time, which is no copper we added.
+        again = parsed(zone(0, '(fill yes)', piece(0)), zone(20, '(fill yes)', piece(20)))
+        self.assertEqual(check.compare_refill(written, again).result()['text'], 'right')
+        # What the filled zone loses stays a loss, however much the other one gains.
+        lost = parsed(zone(0, '(fill yes)', piece(0, 5)), zone(20, '(fill yes)', piece(20)))
+        self.assertEqual(check.compare_refill(written, lost).result()['result'], 'wrong')
 
     def test_refill_probe(self):
         def filled(width, net='GND'):
@@ -703,6 +745,60 @@ class CompareTests(unittest.TestCase):
             cell = check.Cell()
             check.compare_copper_drawings(cell, 'b', data, tree, [], losses())
             self.assertEqual(cell.result()['text'], expected)
+
+    def test_other_filled_copper_of_a_part_is_extra(self):
+        saved = parsed('(footprint "f" (layer "F.Cu") (at 5 -5) (property "Reference" "R1") '
+                       '(fp_circle (center 0 0) (end 1 0) '
+                       '(stroke (width 0)) (fill yes) (layer "F.Cu") (net "A")))')
+        data = {**board(), 'components': {'c': {'designator': 'R1'}}}
+        cell = check.Cell()
+        check.compare_copper_drawings(cell, 'b', data, saved, check.filled_copper(saved), losses())
+        self.assertEqual(cell.result()['text'], 'wrong: copper on F.Cu of part R1 at (4, 4) is extra')
+        # The drawing of the document that the shape is does account for it.
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 5.0}, 'radius': 1.0}}
+        data['graphics'] = {'g': {'layer': 'top', 'filled': True,
+                                  'owner': {'kind': 'component', 'id': 'c'},
+                                  'geometry': {'type': 'area', 'region': {'outer': [disc]}}}}
+        cell = check.Cell()
+        check.compare_copper_drawings(cell, 'b', data, saved, check.filled_copper(saved), losses())
+        self.assertEqual(cell.result()['text'], 'right')
+
+    def test_copper_in_a_footprint_is_found_as_a_part_s_tracks_and_areas(self):
+        owner = {'kind': 'component', 'id': 'c'}
+        line = {'curve': {'type': 'line', 'start': {'x': 5.0, 'y': 5.0},
+                          'end': {'x': 7.0, 'y': 5.0}}}
+        disc = {'curve': {'type': 'circle', 'center': {'x': 5.0, 'y': 9.0}, 'radius': 1.0}}
+        data = {**board(), 'components': {'c': {'designator': 'R1'}},
+                'routes': {'r': {'layer': 'top', 'path': [line], 'width': {'width': 0.2},
+                                 'net': {'state': 'unknown'}, 'owner': owner}},
+                'copper_regions': {'a': {'layer': 'top', 'owner': owner,
+                                         'net': {'state': 'unconnected'},
+                                         'regions': [{'outer': [disc]}]}}}
+        saved = parsed('(footprint "f" (layer "F.Cu") (at 5 -5) (property "Reference" "R1") '
+                       '(fp_line (start 0 0) (end 2 0) (stroke (width 0.2)) (layer "F.Cu")) '
+                       '(fp_circle (center 0 -4) (end 1 -4) (stroke (width 0)) (fill yes) '
+                       '(layer "F.Cu")))')
+        tracks = check.file_tracks(saved)
+        self.assertEqual([(t['part'], t['ends']) for t in tracks],
+                         [('R1', ((5.0, 5.0), (7.0, 5.0)))])
+        filled = check.filled_copper(saved)
+        self.assertEqual([shape['part'] for shape in filled], ['R1'])
+        cell = check.Cell()
+        left = check.compare_copper(cell, 'b', data, filled, losses())
+        check.compare_copper_drawings(cell, 'b', data, saved, left, losses())
+        self.assertEqual(cell.result()['text'], 'right')
+
+    def test_copper_in_a_footprint_connects_nothing_in_kicad(self):
+        line = {'curve': {'type': 'line', 'start': {'x': 0.0, 'y': 0.0},
+                          'end': {'x': 2.0, 'y': 0.0}}}
+        route = {'layer': 'top', 'path': [line], 'width': {'width': 0.2},
+                 'net': {'state': 'net', 'id': 'n'}}
+        layers = {key: board()[key] for key in ('layers', 'stackup')}
+        data = {**layers, 'nets': {'n': {'net_name': 'A'}}, 'routes': {'r': route}}
+        self.assertEqual(list(check.source_nodes('b', data)), ['A'])
+        route['owner'] = {'kind': 'component', 'id': 'c'}
+        self.assertEqual(check.source_nodes('b', data), {})
+        self.assertEqual(list(check.source_nodes('b', data, parts_join=True)), ['A'])
 
     def test_an_inner_layer_is_named_by_the_stack(self):
         data = {'layers': {name: {'kind': 'copper', 'side': 'internal'} for name in 'abc'},
@@ -1220,6 +1316,67 @@ class ObjectTests(unittest.TestCase):
         self.assertTrue(drawings(text[:text.index('(gr_circle')], '/boards/b/graphics/a',
                                  '/boards/b/graphics/a2', '/boards/b/graphics/l',
                                  '/boards/b/graphics/l2').startswith('noted'))
+
+    def test_arcs_around_a_circle_are_one_circle(self):
+        def arc(start, sweep, x=9):
+            return {'curve': {'type': 'arc', 'center': {'x': x, 'y': 9}, 'radius': 1,
+                              'start_angle': start, 'sweep': sweep}}
+
+        def drawn(path, width=0.15):
+            data = {**board(), 'graphics': {'g': {
+                'layer': 'silk', 'stroke': {'width': width},
+                'geometry': {'type': 'path', 'path': path}}}}
+            text = (f'(gr_circle (center 9 -9) (end 10 -9) (stroke (width {width})) (fill no) '
+                    '(layer "F.SilkS"))')
+            filed = check.file_drawings(parsed(text))
+            found = check.compare_drawings(check.neutral_drawings('b', data), filed, losses())
+            return found.result()['result'], 'disc' in filed[0][0]
+        quarters = [arc(45 + turn, 90) for turn in (0, 90, 180, 270)]
+        self.assertEqual(drawn(quarters), ('right', False))
+        self.assertEqual(drawn([arc(30, 180), arc(210, 180)], 2), ('right', True))
+        backward = [{**arc(45 + turn, 90), 'reversed': True} for turn in (270, 180, 90, 0)]
+        self.assertEqual(drawn(backward), ('right', False))
+        self.assertEqual(drawn(quarters[:3]), ('wrong', False))
+        self.assertEqual(drawn([*quarters[:3], arc(315, 90, x=9.01)]), ('wrong', False))
+
+    def test_a_copper_line_of_a_part_is_no_extra_track(self):
+        data = {**board(), 'routes': {}, 'graphics': {'g': {
+            'layer': 'top', 'stroke': {'width': 0.2}, 'owner': {'kind': 'component', 'id': 'c'},
+            'geometry': {'type': 'path', 'path': [line((1, 5), (3, 5))]}}}}
+        ref = data['components']['c']['designator']
+        text = (f'(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" "{ref}") '
+                '(fp_line (start 1 -5) (end 3 -5) (stroke (width 0.2)) (layer "F.Cu")) {more})')
+
+        def tracks(more=''):
+            found = check.file_tracks(parsed(text.replace('{more}', more)))
+            alone = check.tracks_alone(found, check.neutral_drawings('b', data, ('.Cu',))[0])
+            return check.compare_tracks([], alone, losses()).result()
+        self.assertEqual(tracks()['result'], 'right', tracks())
+        # A second line that the document does not have is extra.
+        other = '(fp_line (start 1 -7) (end 3 -7) (stroke (width 0.2)) (layer "F.Cu"))'
+        self.assertEqual(tracks(other)['wrong'], ['track on F.Cu at (2, 7) is extra'])
+
+    def test_a_dimension_stands_for_its_lines_and_text(self):
+        data = {**board(), 'texts': {'t': {'text': '57.15'}, 'u': {'text': 'other'}},
+                'graphics': {'a': {}, 'b': {}, 'c': {}}}
+        record = {'kind': 'aligned', 'layer': 'silk', 'from': [1, 2], 'to': [5, 2], 'height': -3,
+                  'graphics': ['a', 'b'], 'text': 't'}
+        document = {'extensions': {'board_neutral.dimensions': {'value': {
+            'dimensions': [record]}}}}
+        text = ('(dimension (type aligned) (pts (xy 1 -2) (xy 5 -2)) (height -3) '
+                '(layer "F.SilkS") (gr_text "57.15" (at 3 -5 0) (layer "F.SilkS")))')
+
+        def found(written):
+            rest, cell = check.compare_dimensions(document, data, parsed(written), {})
+            return sorted(rest['graphics']), sorted(rest['texts']), cell.wrong
+        self.assertEqual(found(text), (['c'], ['u'], []))
+        # Without a dimension in the file, its lines and text are still compared.
+        self.assertEqual(found(''), (['a', 'b', 'c'], ['t', 'u'], []))
+        self.assertEqual(found(text.replace('57.15', '58'))[2],
+                         ["dimension at (1, 2): shows ['58'], expected '57.15'"])
+        self.assertEqual(found(text.replace('height -3', 'height -4'))[2],
+                         ['dimension at (1, 2): height -4, expected -3 mm'])
+        self.assertEqual(found(text + text)[2], ['dimension at (1, 2) is extra'])
 
     def test_an_area_that_its_hole_cuts_apart(self):
         def ring(*corners):
@@ -1942,6 +2099,21 @@ class ConnectionTests(unittest.TestCase):
             check.compare_connections({}, counted(), counted(a=2)).result()['text'],
             'wrong: net a: 2 open in KiCad after a refill, 0 in the source')
 
+    def test_a_net_with_a_zone_without_a_fill_may_close_on_a_refill(self):
+        def counted(**nets):
+            return {'total': sum(nets.values()), 'nets': nets}
+
+        def compare(written, refilled, unfilled=('a',)):
+            return check.compare_connections({'a': 1}, written, refilled,
+                                             unfilled=unfilled).result()
+
+        closed = compare(counted(a=1), counted())
+        self.assertEqual((closed['result'], closed['wrong']), ('noted', []))
+        # Without such a zone, after it is written wrong, or with more open: a real loss.
+        self.assertEqual(compare(counted(a=1), counted(), ())['result'], 'wrong')
+        self.assertEqual(compare(counted(), counted())['result'], 'wrong')
+        self.assertEqual(compare(counted(a=1), counted(a=2))['result'], 'wrong')
+
     def test_lone_filled_shapes_are_counted_by_group(self):
         route = self.route((10, 0), (15, 0))
         pieces = {'a': self.region(0, 0, 2, 2), 'b': self.region(1, 1, 3, 3)}
@@ -2040,7 +2212,8 @@ class UnseenLossTests(unittest.TestCase):
         def found(layer='F.Cu', right=4, clearance=0.25):
             zone = (f'(zone (net "GND") (layer "{layer}") (connect_pads (clearance {clearance}))'
                     f' (polygon (pts (xy 1 -1) (xy {right} -1) (xy {right} -4) (xy 1 -4))))')
-            return check.compare_zones('b', data, ['GND'], [], losses(), kicad(zone)).result()
+            written = [('GND', 'F.Cu')]
+            return check.compare_zones('b', data, written, [], losses(), kicad(zone)).result()
         data['nets']['n2']['net_name'] = 'GND'
         self.assertEqual(found()['result'], 'right', found())
         for changes in ({'layer': 'B.Cu'}, {'right': 4.3}, {'clearance': 0.15}):
@@ -2426,6 +2599,17 @@ class SourceTests(unittest.TestCase):
             drawn = {'source': {'Extruded': {}}}
             self.assertEqual(found([drawn], [], 'kicad_document', '/of/source'), 'noted')
             self.assertEqual(found([drawn], [], 'kicad_document', '/c'), 'wrong')
+
+            # A link that the KiCad board keeps, also a hidden one.
+            def kept(part, lines):
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', part, lines, folder, {})
+                return cell.result()['result']
+            self.assertEqual(kept({'models': [linked]}, ['x.step']), 'right')
+            self.assertEqual(kept({'models': [linked]}, ['${KIPRJMOD}/x.step']), 'right')
+            self.assertEqual(kept({'models': [linked]}, ['y.step']), 'wrong')
+            self.assertEqual(kept({'hidden_models': [linked]}, ['x.step']), 'right')
+            self.assertEqual(kept({'hidden_models': [linked]}, []), 'wrong')
             # The second model is the document's first when the first is left out.
             self.assertEqual(found([linked, embedded], ['a.step'], 'kicad_document'), 'noted')
 
@@ -2492,7 +2676,45 @@ class SharperTests(unittest.TestCase):
                 return cell.result()['text']
             self.assertEqual(judged(-90), 'right')
             self.assertIn('stands elsewhere', judged(90))
+
+            # A linked model that keeps its link is held to its place and whether it shows.
+            def link(rotate, hide='', visible=None, key='models'):
+                node = check.parse_board(
+                    f'(kicad_pcb (model "x.step" {hide} (offset (xyz 1 2 3)) '
+                    f'(scale (xyz 1 1 1)) (rotate (xyz 0 0 {rotate}))))')[1]
+                linked = {key: [{'source': {'External': {'file': 'x.step'}}}]}
+                there = model if visible is None else {**model, 'visible': visible}
+                cell = check.Cell()
+                check.compare_models(cell, '/c', '/of/source', 'part R1', linked, ['x.step'],
+                                     folder, {}, ([node], [there], resources))
+                return cell.result()['text']
+            self.assertEqual(link(-90), 'right')
+            self.assertIn('stands elsewhere', link(90))
+            self.assertIn('is hidden', link(-90, '(hide yes)'))
+            self.assertIn('is shown', link(-90, visible=False))
+            self.assertEqual(link(-90, '(hide yes)', visible=False), 'right')
+            self.assertIn('is shown', link(-90, key='hidden_models'))
             self.assertIn('holds another model', judged(-90, step + b'other'))
+
+            # A body that the source only draws has a file that we make, held to the same.
+            part['models'] = [{'source': {'Extruded': {}}}]
+            self.assertEqual(judged(-90), 'right')
+            self.assertIn('stands elsewhere', judged(90))
+
+    def test_the_paste_margin_of_the_board_counts_last(self):
+        def margins(board, part, pad):
+            [read] = check.file_pads(check.parse_board(
+                f'(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) (setup {board}) '
+                f'(footprint "R" (layer "F.Cu") (at 0 0) {part} (pad "1" smd rect (at 0 0) '
+                f'(size 1 1) (layers "F.Cu" "F.Paste") {pad})))'))
+            return read['paste_margin'], read['paste_ratio']
+        board = '(pad_to_paste_clearance -0.05) (pad_to_paste_clearance_ratio -0.1)'
+        part = '(solder_paste_margin -0.02) (solder_paste_ratio -0.2)'
+        pad = '(solder_paste_margin 0) (solder_paste_margin_ratio 0)'
+        self.assertEqual(margins('', '', ''), (0, 0))
+        self.assertEqual(margins(board, '', ''), (-0.05, -0.1))
+        self.assertEqual(margins(board, part, ''), (-0.02, -0.2))
+        self.assertEqual(margins(board, part, pad), (0, 0))
 
     def zone(self, thermal):
         square = {'outer': [line((0, 0), (4, 0)), line((4, 0), (4, 2)),
@@ -2507,7 +2729,8 @@ class SharperTests(unittest.TestCase):
                 f'(kicad_pcb (zone (net "GND") (layer "B.Cu") (connect_pads {pads}) (fill yes) '
                 '(polygon (pts (xy 0 0) (xy 4 0) (xy 4 -2) (xy 0 -2)))))')
             data = self.zone({'mode': mode})
-            return check.compare_zones('b', data, ['GND'], [], losses(), written).result()['text']
+            return check.compare_zones('b', data, check.zone_layers(written), [], losses(),
+                                       written).result()['text']
         for mode, word in (('solid', 'yes'), ('none', 'no'), ('relief', '')):
             self.assertEqual(judged(mode, word), 'right')
         self.assertIn('pads join by spokes, expected solid', judged('solid', ''))

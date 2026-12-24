@@ -96,6 +96,9 @@ fn only_the_known_gaps_are_warned_about() {
     let known = [
         "6 text(s) on layer F.Fab (only silkscreen and copper texts are read)",
         "1 text(s) on layer B.Fab (only silkscreen and copper texts are read)",
+        // The MPN fields of R1 and R2.
+        "2 shown footprint field(s) besides Reference and Value are kept as fields: where one is \
+         drawn, it is plain text, and its link to the field is omitted",
         "1 title block company field(s) (omitted)",
         "1 title block revision field(s) (omitted)",
     ];

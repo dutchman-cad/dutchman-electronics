@@ -125,6 +125,29 @@ fn older_net_settings_list_nets_in_the_class_and_rank_classes_by_their_order() {
 }
 
 #[test]
+fn a_class_without_settings_says_how_many_nets_it_leaves_at_the_other_values() {
+    let project = br#"{"net_settings":{"classes":[{"name":"Default","clearance":0.2},
+            {"name":"Power","clearance":0.3}],
+        "netclass_assignments":{"SIG":["Gone","Power"],"NOT_ON_BOARD":["Gone"]},
+        "netclass_patterns":[{"pattern":"USB_*","netclass":"Gone"},
+            {"pattern":"SIG","netclass":"Gone"},{"pattern":"ZZZ","netclass":"Empty"}]}}"#;
+    let rules = project_rules(project, &BTreeSet::from(NETS)).unwrap();
+    // USB_P, USB_N, and SIG, each once.
+    let said = |words: &str| rules.problems.iter().any(|p| p.contains(words));
+    assert_eq!(rules.problems.len(), 2, "{:?}", rules.problems);
+    assert!(
+        said("3 net(s) in the net class \"Gone\""),
+        "{:?}",
+        rules.problems
+    );
+    assert!(said("\"Empty\", which it holds no settings for. No net"));
+    // The class that does have settings keeps its net, and no class is made up.
+    assert_eq!(rules.classes.len(), 2);
+    let power = rules.classes.iter().find(|c| c.name == "Power").unwrap();
+    assert!(power.nets.iter().eq(["SIG"].iter()));
+}
+
+#[test]
 fn a_value_we_cannot_take_is_named() {
     let project = br#"{"board":{"design_settings":{"rules":{"min_clearance":"0.2"},
         "rule_severities":{"clearance":2}}},
@@ -144,4 +167,50 @@ fn a_value_we_cannot_take_is_named() {
             rules.problems
         );
     }
+}
+
+#[test]
+fn a_project_says_whether_fillets_may_leave_a_zone() {
+    let fillets = include_bytes!("boards/k10-external-fillets.kicad_pro");
+    let nets = BTreeSet::from(["GND"]);
+    assert!(project_rules(fillets, &nets).unwrap().external_fillets);
+    assert!(!project_rules(PROJECT, &nets).unwrap().external_fillets);
+}
+
+#[test]
+fn a_class_whose_pattern_we_did_not_evaluate_is_not_said_to_hold_no_net() {
+    let long = "?".repeat(513);
+    let project = format!(
+        r#"{{"net_settings":{{"classes":[],"netclass_patterns":[
+            {{"pattern":"(?:GND|VCC)","netclass":"Choice"}},
+            {{"pattern":"{long}","netclass":"Long"}}]}}}}"#
+    );
+    let rules = project_rules(project.as_bytes(), &BTreeSet::from(NETS)).unwrap();
+    for name in ["Choice", "Long"] {
+        let note = rules
+            .problems
+            .iter()
+            .find(|p| p.contains(&format!("\"{name}\"")))
+            .unwrap();
+        assert!(note.contains("We matched no net to it"), "{note}");
+        assert!(!note.contains("No net of this board"), "{note}");
+    }
+}
+
+/// 1,025 classes: the last one is past the 1,024 read, so the project does hold its settings.
+#[test]
+fn a_class_past_the_limit_is_not_said_to_have_no_settings() {
+    let classes: Vec<String> = (0..1025).map(|i| format!(r#"{{"name":"C{i}"}}"#)).collect();
+    let project = format!(
+        r#"{{"net_settings":{{"classes":[{}],"netclass_assignments":{{"SIG":["C1024"]}}}}}}"#,
+        classes.join(",")
+    );
+    let rules = project_rules(project.as_bytes(), &BTreeSet::from(NETS)).unwrap();
+    let note = rules
+        .problems
+        .iter()
+        .find(|p| p.contains("\"C1024\""))
+        .unwrap();
+    assert!(note.contains("past the 1024 net classes"), "{note}");
+    assert!(!note.contains("holds no settings"), "{note}");
 }

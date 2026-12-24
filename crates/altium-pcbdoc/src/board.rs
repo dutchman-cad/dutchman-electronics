@@ -504,15 +504,52 @@ pub(crate) struct OtherRegion {
     pub pad_index: Option<usize>,
 }
 
+/// The most unreadable regions described one by one in the note; the rest are only counted.
+const MAX_UNREAD_NAMED: usize = 20;
+
+/// A region of `/Regions6/Data` whose outline could not be read, with what its record still says.
+#[derive(Debug, PartialEq)]
+pub(crate) struct UnreadRegion {
+    /// The record's number in the stream, from 1.
+    pub record: usize,
+    /// Where in the stream the record starts (its type byte).
+    pub at: usize,
+    /// As in [`OtherRegion`].
+    pub layer: u8,
+    pub net_index: Option<u16>,
+    pub polygon_index: Option<u16>,
+    pub keepout: bool,
+    /// What is wrong with it, to follow "region 3".
+    pub why: String,
+}
+
+/// The regions that could not be read: how many, and the first [`MAX_UNREAD_NAMED`] of them.
+#[derive(Debug, Default)]
+pub(crate) struct UnreadRegions {
+    pub count: usize,
+    pub first: Vec<UnreadRegion>,
+}
+
+impl UnreadRegions {
+    fn add(&mut self, region: UnreadRegion) {
+        self.count = self.count.saturating_add(1);
+        if self.first.len() < MAX_UNREAD_NAMED {
+            self.first.push(region);
+        }
+    }
+}
+
 /// The regions of `/Regions6/Data`: board cutouts, and every other region for `copper.rs`.
 #[derive(Debug, Default)]
 pub(crate) struct Regions {
     pub cutouts: Vec<Contour>,
     pub others: Vec<OtherRegion>,
+    pub unread: UnreadRegions,
 }
 
 /// Reads `/Regions6/Data`. A board cutout that cannot be read is an error (the board shape would
-/// be wrong); any other region that cannot be read is left out with a Dropped note. `shaped`
+/// be wrong); any other region that cannot be read is left out and listed in [`Regions::unread`],
+/// for the note that names its layer and net (`copper::note_unread_regions`). `shaped`
 /// holds, by record number, the outline with arcs from `/ShapeBasedRegions6/Data` where that
 /// copy has arcs: a region (a cutout or any other) takes it instead of its polygon.
 pub(crate) fn regions(
@@ -521,8 +558,8 @@ pub(crate) fn regions(
     notes: &mut Vec<Note>,
 ) -> Result<Regions, String> {
     let mut found = Regions::default();
-    let mut unreadable = 0usize;
     let mut bad_holes = 0usize;
+    let mut no_area = 0usize;
     let mut at = 0usize;
     let mut count = 0usize;
     while at < data.len() {
@@ -585,15 +622,19 @@ pub(crate) fn regions(
                     _ => bad_holes += 1,
                 }
             }
+            let layer = body.first().copied().unwrap_or(0);
+            let net_index = crate::copper::read_u16(body, 3).filter(|&i| i != u16::MAX);
+            let polygon_index = crate::copper::read_u16(body, 5).filter(|&i| i != u16::MAX);
+            let keepout = body.get(crate::copper::KEEPOUT_AT) == Some(&crate::copper::KEEPOUT);
             match corners {
                 Ok(points) => found.others.push(OtherRegion {
-                    keepout: body.get(crate::copper::KEEPOUT_AT) == Some(&crate::copper::KEEPOUT),
+                    keepout,
                     pad_index: props
                         .get("PADINDEX")
                         .and_then(|v| v.trim().parse::<usize>().ok()),
-                    layer: body.first().copied().unwrap_or(0),
-                    net_index: crate::copper::read_u16(body, 3).filter(|&i| i != u16::MAX),
-                    polygon_index: crate::copper::read_u16(body, 5).filter(|&i| i != u16::MAX),
+                    layer,
+                    net_index,
+                    polygon_index,
                     kind: props.get("KIND").map(str::to_string),
                     poured: props
                         .get("SUBPOLYINDEX")
@@ -605,15 +646,27 @@ pub(crate) fn regions(
                     },
                     holes,
                 }),
-                Err(_) => unreadable += 1,
+                Err(_) if arcs.is_none() && has_no_area(body, text_end) => no_area += 1,
+                Err(why) => found.unread.add(UnreadRegion {
+                    record: count,
+                    at,
+                    layer,
+                    net_index,
+                    polygon_index,
+                    keepout,
+                    why,
+                }),
             }
         }
         at = body_end;
     }
-    if unreadable > 0 {
+    if no_area > 0 {
         notes.push(Note {
-            severity: Severity::Dropped,
-            message: format!("/Regions6/Data: {unreadable} region(s) could not be read"),
+            severity: Severity::Info,
+            message: format!(
+                "/Regions6/Data: {no_area} region(s) have fewer than 3 corners, so they cover no \
+                 area and are omitted"
+            ),
         });
     }
     if bad_holes > 0 {
@@ -626,6 +679,19 @@ pub(crate) fn regions(
         });
     }
     Ok(found)
+}
+
+/// True when the corner count at `at` is below 3 and the record holds that many corners: a whole
+/// record with nothing to draw, not a damaged one.
+fn has_no_area(body: &[u8], at: usize) -> bool {
+    let Some(n) = read_u32(body, at).filter(|&n| n < 3) else {
+        return false;
+    };
+    let first = at.saturating_add(4);
+    (0..n.saturating_mul(2)).all(|k| {
+        read_f64(body, first.saturating_add(k.saturating_mul(8)))
+            .is_some_and(|v| unit_to_mm(v).is_ok())
+    })
 }
 
 /// The holes of a region record, each a closed contour of lines: the `u32` count at
@@ -658,7 +724,7 @@ pub(crate) fn region_points(body: &[u8], at: usize) -> Result<Vec<Point>, String
         return Err(format!("has {n} vertices, more than {MAX_VERTICES}"));
     }
     if n < 3 {
-        return Err(format!("has {n} vertices; it needs at least 3"));
+        return Err(format!("has {n} vertices, fewer than the 3 it needs"));
     }
     let mut points = Vec::with_capacity(n);
     for k in 0..n {
@@ -666,11 +732,17 @@ pub(crate) fn region_points(body: &[u8], at: usize) -> Result<Vec<Point>, String
         let x = read_f64(body, p).ok_or("has its vertices cut short")?;
         let y = read_f64(body, p + 8).ok_or("has its vertices cut short")?;
         points.push(Point {
-            x: unit_to_mm(x)?,
-            y: unit_to_mm(y)?,
+            x: corner_to_mm(x)?,
+            y: corner_to_mm(y)?,
         });
     }
     Ok(points)
+}
+
+/// [`unit_to_mm`] for a region's corner. A damaged number may have hundreds of digits, so the
+/// message gives it with an exponent.
+fn corner_to_mm(v: f64) -> Result<f64, String> {
+    unit_to_mm(v).map_err(|_| format!("has a coordinate out of range ({v:e})"))
 }
 
 pub(crate) fn read_u32(data: &[u8], at: usize) -> Option<usize> {
@@ -699,6 +771,8 @@ pub(crate) struct ShapeAndThickness {
     pub thickness: Option<f64>,
     /// The regions that are not board cutouts, for `copper.rs`.
     pub other_regions: Vec<OtherRegion>,
+    /// The regions left out because they could not be read.
+    pub unread_regions: UnreadRegions,
 }
 
 /// Reads the board shape, cutouts and thickness from the `/Board6/Data` record and the regions.
@@ -712,7 +786,11 @@ pub(crate) fn read(
 ) -> Result<ShapeAndThickness, String> {
     let outer = outline(board, notes)?;
     let thickness = thickness(board, stack, notes)?;
-    let Regions { cutouts, others } = match regions6 {
+    let Regions {
+        cutouts,
+        others,
+        unread,
+    } = match regions6 {
         Some(data) => regions(data, shaped, notes)?,
         None => Regions::default(),
     };
@@ -734,6 +812,7 @@ pub(crate) fn read(
         outline: Outline { outer, cutouts },
         thickness,
         other_regions: others,
+        unread_regions: unread,
     })
 }
 
@@ -792,7 +871,9 @@ mod tests {
         // An empty text is a region that is not a cutout; without corners it is a note, not an error.
         let mut plain = vec![REGION_RECORD, 30, 0, 0, 0];
         plain.extend_from_slice(&[0u8; 30]);
-        assert!(regions(&plain, &[], &mut notes).unwrap().cutouts.is_empty());
+        let found = regions(&plain, &[], &mut notes).unwrap();
+        assert!(found.cutouts.is_empty() && found.others.is_empty());
+        assert_eq!(found.unread.count, 0);
         // A cutout whose vertex count runs past the record.
         let text = b"|ISBOARDCUTOUT=TRUE\0";
         let mut body = vec![0u8; REGION_SKIPPED];
@@ -1020,6 +1101,110 @@ mod tests {
         assert_eq!(found.others.len(), 1);
         assert!(found.others[0].holes.is_empty());
         assert!(notes[0].message.contains("could not be read"), "{notes:?}");
+    }
+
+    /// Bottom Layer, polygon record 1: the first bytes of the second region of `small-board`.
+    const POUR_PIECE: [u8; 7] = [0x20, 0x0c, 0, 0xff, 0xff, 1, 0];
+
+    /// A region record that starts with [`POUR_PIECE`], counts `count` vertices, and holds
+    /// `corners`.
+    fn poured_region(count: u32, corners: &[(f64, f64)]) -> Vec<u8> {
+        let text = b"|KIND=0|SUBPOLYINDEX=0";
+        let mut body = vec![0u8; REGION_SKIPPED];
+        body[..POUR_PIECE.len()].copy_from_slice(&POUR_PIECE);
+        body.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        body.extend_from_slice(text);
+        body.extend_from_slice(&count.to_le_bytes());
+        for (x, y) in corners {
+            body.extend_from_slice(&x.to_le_bytes());
+            body.extend_from_slice(&y.to_le_bytes());
+        }
+        let mut data = vec![REGION_RECORD];
+        data.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        data.extend_from_slice(&body);
+        data
+    }
+
+    #[test]
+    fn an_unreadable_region_keeps_its_place_layer_and_reason() {
+        let corners = [(0.0, 0.0), (1e5, 0.0), (1e5, 1e5)];
+        let good = poured_region(3, &corners);
+        for (bad, why) in [
+            // Two vertices counted, one held: damaged, not just a region with no area.
+            (
+                poured_region(2, &corners[..1]),
+                "has 2 vertices, fewer than the 3 it needs",
+            ),
+            (poured_region(4, &corners), "has its vertices cut short"),
+            (
+                poured_region(u32::MAX, &corners),
+                "has 4294967295 vertices, more than 100000",
+            ),
+            (
+                poured_region(3, &[(0.0, 0.0), (1e300, 0.0), (1e5, 1e5)]),
+                "has a coordinate out of range (1e300)",
+            ),
+            (
+                poured_region(3, &[(0.0, 0.0), (1e5, f64::NAN), (1e5, 1e5)]),
+                "has a coordinate out of range (NaN)",
+            ),
+        ] {
+            // The regions before and after it are read.
+            let data = [good.as_slice(), &bad, &good].concat();
+            let mut notes = Vec::new();
+            let found = regions(&data, &[], &mut notes).unwrap();
+            assert_eq!(found.others.len(), 2, "{why}");
+            assert_eq!(found.unread.count, 1, "{why}");
+            assert_eq!(
+                found.unread.first,
+                [UnreadRegion {
+                    record: 2,
+                    at: good.len(),
+                    layer: 0x20,
+                    net_index: None,
+                    polygon_index: Some(1),
+                    keepout: false,
+                    why: why.to_string(),
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn a_region_with_fewer_than_three_corners_is_empty_not_unreadable() {
+        let corners = [(0.0, 0.0), (1e5, 0.0), (1e5, 1e5)];
+        let good = poured_region(3, &corners);
+        let data = [
+            good.as_slice(),
+            &poured_region(0, &[]),
+            &poured_region(1, &corners[..1]),
+            &poured_region(2, &corners[..2]),
+        ]
+        .concat();
+        let mut notes = Vec::new();
+        let found = regions(&data, &[], &mut notes).unwrap();
+        assert_eq!((found.others.len(), found.unread.count), (1, 0));
+        let messages: Vec<_> = notes.iter().map(|n| (n.severity, &n.message[..])).collect();
+        assert_eq!(
+            messages,
+            [(
+                Severity::Info,
+                "/Regions6/Data: 3 region(s) have fewer than 3 corners, so they cover no area and \
+                 are omitted"
+            )]
+        );
+        // A corner that is no number is damage.
+        let data = poured_region(1, &[(f64::NAN, 0.0)]);
+        let found = regions(&data, &[], &mut Vec::new()).unwrap();
+        assert_eq!(found.unread.count, 1);
+    }
+
+    #[test]
+    fn only_the_first_unreadable_regions_are_described() {
+        let data = poured_region(4, &[]).repeat(MAX_UNREAD_NAMED + 5);
+        let found = regions(&data, &[], &mut Vec::new()).unwrap();
+        assert_eq!(found.unread.count, MAX_UNREAD_NAMED + 5);
+        assert_eq!(found.unread.first.len(), MAX_UNREAD_NAMED);
     }
 
     #[test]

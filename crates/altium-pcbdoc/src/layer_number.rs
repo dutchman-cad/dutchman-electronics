@@ -97,6 +97,12 @@ pub(crate) fn is_mechanical(number: u8) -> bool {
     (57..=72).contains(&number)
 }
 
+/// Whether the number is that of Drill Guide (55) or Drill Drawing (73). Every board in
+/// `tests/boards/` names the two so in `LAYER55NAME` and `LAYER73NAME`.
+pub(crate) fn is_drill_drawing(number: u8) -> bool {
+    matches!(number, 55 | 73)
+}
+
 /// The side of a paste layer.
 pub(crate) fn paste_side(number: u8) -> Option<Side> {
     match number {
@@ -158,6 +164,13 @@ mod tests {
         for name in ["PLANE0", "PLANE17", "PLANE255", "PLANE", "TOP"] {
             assert_eq!(of_plane(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn the_two_drill_layers_are_no_mechanical_layers() {
+        let found: Vec<u8> = (0..=u8::MAX).filter(|&n| is_drill_drawing(n)).collect();
+        assert_eq!(found, [55, 73]);
+        assert!(!found.iter().any(|&n| is_mechanical(n)));
     }
 
     #[test]

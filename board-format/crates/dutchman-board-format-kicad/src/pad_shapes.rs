@@ -9,9 +9,9 @@ use super::unused_layers::{self, Joins, Place};
 use super::{dropped, point, quoted, Growth};
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Drill, DrillProfile,
-    DrillSpan, LayerKind, LayerShape, Margin, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp,
-    Side, ThermalMode,
+    point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Document, Drill,
+    DrillProfile, DrillSpan, Inheritance, LayerKind, LayerShape, Margin, NetRef, Pad, Path,
+    Plating, Point, Shape, ShapeOp, Side, ThermalMode,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,8 +42,11 @@ pub(super) struct Layers<'a> {
     mask: BTreeMap<Side, Vec<&'a String>>,
     /// The paste layers of both faces.
     paste: Vec<(&'a String, Side)>,
-    /// The mask margin of the board: see `mask_settings::board_margin`.
+    /// The mask margin of the board: the one its pads and vias take from the board's rule, else
+    /// see `mask_settings::board_margin`.
     mask_margin: f64,
+    /// What the pads and vias take from the board's rule.
+    rule: Shared,
     /// How many layers one pad may look at.
     looked_at: u64,
 }
@@ -58,9 +61,15 @@ impl<'a> Layers<'a> {
             copper: BTreeMap::new(),
             mask: BTreeMap::new(),
             paste: Vec::new(),
-            mask_margin: super::mask_settings::board_margin(board, stack),
+            mask_margin: 0.0,
+            rule: Shared::default(),
             looked_at: 0,
         };
+        layers.rule = Shared::of_board_rule(board);
+        layers.mask_margin = layers
+            .rule
+            .mask
+            .map_or_else(|| super::mask_settings::board_margin(board, stack), num);
         for (id, layer) in &board.layers {
             match layer.kind {
                 // KiCad has no place for an inner layer that is not in the stack.
@@ -85,6 +94,11 @@ impl<'a> Layers<'a> {
 
     pub(super) fn mask_margin(&self) -> f64 {
         self.mask_margin
+    }
+
+    /// The paste margin and ratio of the board's rule, when it has one for every pad that takes it.
+    pub(super) fn paste_rule(&self) -> Option<(f64, f64)> {
+        self.rule.paste
     }
 
     /// Whether an inner copper layer has a track, a zone, or a filled area.
@@ -200,6 +214,108 @@ impl<'a> Layers<'a> {
     }
 }
 
+/// What pads take from one shared setting of the board or of a footprint: the mask margin, and
+/// the paste margin with its ratio. `None` when no pad takes it, or when pads that do disagree,
+/// so that we cannot tell what the setting is.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Shared {
+    mask: Option<f64>,
+    paste: Option<(f64, f64)>,
+}
+
+/// Whether every board of the document has the mask expansion and the paste margin of its rule as
+/// settings of its own.
+pub(super) fn board_rules(document: &Document) -> (bool, bool) {
+    document
+        .boards
+        .values()
+        .map(Shared::of_board_rule)
+        .fold((true, true), |(mask, paste), rule| {
+            (mask && rule.mask.is_some(), paste && rule.paste.is_some())
+        })
+}
+
+/// Whether a note of the document says that a board rule was applied to each pad, and the KiCad
+/// board has that rule as its own setting, so that nothing of it is flattened there. `rules` gives
+/// [`board_rules`].
+pub(super) fn keeps_the_rule(note: &Note, rules: impl FnOnce() -> (bool, bool)) -> bool {
+    if note.code != "target.intent_flattened" {
+        return false;
+    }
+    let [path] = note.field_paths.as_slice() else {
+        return false;
+    };
+    match path.as_str() {
+        "/solder_mask_expansion" => rules().0,
+        "/pad_paste" => rules().1,
+        _ => false,
+    }
+}
+
+/// Keeps `value` while every value seen is the same.
+fn agree<T: Copy + PartialEq>(seen: &mut Option<Option<T>>, value: T) {
+    match seen {
+        None => *seen = Some(Some(value)),
+        Some(kept) if *kept != Some(value) => *kept = None,
+        Some(_) => {}
+    }
+}
+
+impl Shared {
+    /// What the pads and vias of a board take from its rule.
+    pub(super) fn of_board_rule(board: &Board) -> Shared {
+        let pads = board.footprints.values().flat_map(|f| f.pads.values());
+        let margins = pads
+            .map(|pad| &pad.padstack)
+            .chain(board.vias.values().map(|via| &via.padstack))
+            .flat_map(|stack| &stack.margins);
+        Shared::of(board, margins, Inheritance::BoardRule)
+    }
+
+    /// What the margins that come from `from` say.
+    fn of<'m>(
+        board: &Board,
+        margins: impl Iterator<Item = (&'m String, &'m Margin)>,
+        from: Inheritance,
+    ) -> Shared {
+        let (mut mask, mut paste) = (None, None);
+        for (id, margin) in margins {
+            if margin.inherited_from != Some(from) {
+                continue;
+            }
+            let Some(absolute) = margin.absolute else {
+                continue;
+            };
+            match board.layers.get(id).map(|layer| layer.kind) {
+                Some(LayerKind::SolderMask) => agree(&mut mask, absolute),
+                Some(LayerKind::Paste) => {
+                    agree(&mut paste, (absolute, margin.ratio.unwrap_or(0.0)));
+                }
+                _ => {}
+            }
+        }
+        Shared {
+            mask: mask.flatten(),
+            paste: paste.flatten(),
+        }
+    }
+}
+
+/// Whether a pad that writes nothing gets `value`: from its footprint when it takes it from
+/// there, or from the board when its footprint sets nothing.
+fn follows<T: PartialEq>(
+    from: Inheritance,
+    value: &T,
+    footprint: Option<&T>,
+    board: Option<&T>,
+) -> bool {
+    match from {
+        Inheritance::Footprint => footprint == Some(value),
+        Inheritance::BoardRule => footprint.is_none() && board == Some(value),
+        Inheritance::Instance => false,
+    }
+}
+
 /// What the pad says about the zones around it: its clearance and its connection. KiCad has one
 /// connection for a pad, on every layer. A pad that `away` already names gets no second one.
 fn zone_tokens(
@@ -302,6 +418,22 @@ pub(super) fn write_pads(
         mirror: placement.mirror == Some(true),
         bottom: placement.side == Side::Bottom,
     };
+    // The footprint keeps a setting that its pads take from it, so one change there reaches them.
+    let shared = Shared::of(
+        board,
+        pads.values().flat_map(|pad| &pad.padstack.margins),
+        Inheritance::Footprint,
+    );
+    if let Some(margin) = shared.mask {
+        output.push_str(&format!("(solder_mask_margin {})\n", num(margin)));
+    }
+    if let Some((margin, ratio)) = shared.paste {
+        output.push_str(&format!("(solder_paste_margin {})\n", num(margin)));
+        // A footprint without a ratio takes the board's.
+        if ratio != layers.rule.paste.map_or(0.0, |(_, ratio)| ratio) {
+            output.push_str(&format!("(solder_paste_margin_ratio {})\n", num(ratio)));
+        }
+    }
     let mut drawn = String::new();
     let grown = abutting::growth(board, component, pads, meter)?;
     for (id, pad) in pads {
@@ -362,7 +494,7 @@ pub(super) fn write_pads(
         let joined = if away { " (zone_connect 0)" } else { "" };
         let zones = zone_tokens(layers, pad, away, notes, &path);
         for built in &parts {
-            let opening = openings(layers, pad, flip, built, notes, &path);
+            let opening = openings((layers, shared), pad, flip, built, notes, &path);
             let unused = if built.bare && built.kind == "thru_hole" {
                 NO_RINGS.to_string()
             } else if built.rings {
@@ -1550,7 +1682,14 @@ fn custom(
     let (anchor, room) = inside(&paths, wanted)
         .ok_or("This pad shape is too thin for KiCad, so it is missing from the new file")?;
     let mut extra = String::from(" (options (clearance outline) (anchor circle)) (primitives");
+    // A contour that is the anchor's own circle is there already. As a primitive too, it would
+    // be in the pad twice after a read, and once more after each further trip. A pad of nothing
+    // else keeps it, so that its list of primitives is not empty.
+    let more = paths.iter().any(|p| !is_circle(p, anchor, room / 2.0));
     for path in &paths {
+        if more && is_circle(path, anchor, room / 2.0) {
+            continue;
+        }
         let points = corners(path, |p| flip.apply(turned(sub(p, anchor), turn))).ok_or(CURVES)?;
         extra.push_str(&format!(" (gr_poly {points} (width 0) (fill yes))"));
     }
@@ -1716,6 +1855,19 @@ fn circular(used: &CurveUse) -> Option<(Point, f64, f64, f64)> {
     }
 }
 
+/// Whether a closed contour is the circle of this radius about this point, to a nanometer.
+fn is_circle(path: &[CurveUse], center: Point, radius: f64) -> bool {
+    const UNIT: f64 = 1e-6;
+    let mut around = 0.0;
+    let on_it = path.iter().all(|used| {
+        circular(used).is_some_and(|(c, r, _, sweep)| {
+            around += sweep.abs();
+            length(sub(c, center)) <= UNIT && (r - radius).abs() <= UNIT
+        })
+    });
+    on_it && around >= 360.0 - UNIT
+}
+
 /// A closed contour as a KiCad `pts` list with every corner moved by `map`, which must not bend
 /// anything. `None` for a curve KiCad's list cannot hold.
 fn corners(path: &[CurveUse], map: impl Fn(Point) -> Point) -> Option<String> {
@@ -1861,7 +2013,7 @@ struct Openings {
 }
 
 fn openings(
-    layers: &Layers,
+    (layers, shared): (&Layers, Shared),
     pad: &Pad,
     flip: Flip,
     built: &Built,
@@ -1894,8 +2046,8 @@ fn openings(
             Mask::Margin(field, value, inherited) => {
                 open.push(flip.front(side));
                 margins.push((field, value));
-                if let Some(path) = inherited {
-                    from_elsewhere.push((flip.front(side), path, value));
+                if let Some((from, path)) = inherited {
+                    from_elsewhere.push((flip.front(side), from, path, value));
                 }
             }
         }
@@ -1913,16 +2065,31 @@ fn openings(
         .first()
         .copied()
         .filter(|first| known.iter().all(|m| m == first));
+    // What the pad gets when it states no margin.
+    let unstated = shared.mask.map_or(layers.mask_margin, num);
     if let Some(margin) = common {
-        out.margins
-            .push_str(&format!(" (solder_mask_margin {})", num(margin)));
-        for (front, path, value) in from_elsewhere {
-            if value == common {
-                inherited(notes, &path, INHERITED_MASK, front);
+        let followed = from_elsewhere.len() == margins.len()
+            && from_elsewhere.iter().all(|(_, from, _, value)| {
+                *value == common
+                    && follows(
+                        *from,
+                        &margin,
+                        shared.mask.as_ref(),
+                        layers.rule.mask.as_ref(),
+                    )
+            });
+        if !followed {
+            out.margins
+                .push_str(&format!(" (solder_mask_margin {})", num(margin)));
+            for (front, _, path, value) in from_elsewhere {
+                if value == common {
+                    inherited(notes, &path, INHERITED_MASK, front);
+                }
             }
         }
-    } else if layers.mask_margin != 0.0 && !open.is_empty() {
-        // The margin of the board is for vias: this pad keeps what KiCad gave it without one.
+    } else if unstated != 0.0 && !open.is_empty() {
+        // A shared margin must not reach a pad that states none: this one keeps what KiCad gave it
+        // without one.
         out.margins.push_str(" (solder_mask_margin 0)");
     }
     for (field, margin) in &margins {
@@ -1945,7 +2112,7 @@ fn openings(
         note(notes, "target.feature_dropped", field, message);
     }
     if drilled || built.half.is_some() {
-        holed_paste(layers, pad, flip, built, &mut out, notes, path);
+        holed_paste((layers, shared), pad, flip, built, &mut out, notes, path);
     } else {
         // A pad with copper on both faces has a KiCad pad for the settings of each.
         let has_copper = |side: Side| {
@@ -1972,7 +2139,7 @@ fn openings(
                 }
             }
         }
-        paste(layers, pad, flip, built, &mut out, notes, path);
+        paste((layers, shared), pad, flip, built, &mut out, notes, path);
     }
     out
 }
@@ -1980,9 +2147,9 @@ fn openings(
 enum Mask {
     Closed,
     Open,
-    /// Open, with the field path of the margin, its value when it is known, and the path that says
-    /// where a written value is inherited from.
-    Margin(String, Option<f64>, Option<String>),
+    /// Open, with the field path of the margin, its value when it is known, and, for an inherited
+    /// one, where it comes from and the path that says so.
+    Margin(String, Option<f64>, Option<(Inheritance, String)>),
 }
 
 /// What the mask does over the pad on one footprint-local side. A drawn opening wins over a
@@ -2087,8 +2254,7 @@ fn mask_side(
     }
     let inherited = margin
         .inherited_from
-        .is_some()
-        .then(|| format!("{margin_path}/inherited_from"));
+        .map(|from| (from, format!("{margin_path}/inherited_from")));
     Mask::Margin(
         format!("{margin_path}/absolute"),
         margin.absolute,
@@ -2139,7 +2305,7 @@ pub(super) fn count_inherited(notes: &mut Vec<Note>) {
 /// The paste over a pad with a hole (pin in paste): the paste layer of each side whose opening
 /// is the copper KiCad has there with a margin. A KiCad pad has one margin for both sides.
 fn holed_paste(
-    layers: &Layers,
+    (layers, shared): (&Layers, Shared),
     pad: &Pad,
     flip: Flip,
     built: &Built,
@@ -2151,6 +2317,8 @@ fn holed_paste(
     let mut common = None;
     // Whether the front and the back of the board name their paste layer.
     let mut named = [false; 2];
+    // The sides whose margin is inherited: front, origin, path, and value.
+    let mut taken = Vec::new();
     let sides = [Side::Top, Side::Bottom];
     for side in sides
         .into_iter()
@@ -2231,9 +2399,12 @@ fn holed_paste(
         let front = flip.front(side);
         let [on_front, on_back] = &mut named;
         *(if front { on_front } else { on_back }) = true;
-        if drawn.is_none() && margin.is_some_and(|m| m.inherited_from.is_some()) {
+        if let Some(from) = margin
+            .filter(|_| drawn.is_none())
+            .and_then(|m| m.inherited_from)
+        {
             let path = format!("{margin_path}/inherited_from");
-            inherited(notes, &path, INHERITED_PASTE, front);
+            taken.push((front, from, path, value));
         }
     }
     for (named, layer) in named.into_iter().zip([" \"F.Paste\"", " \"B.Paste\""]) {
@@ -2241,11 +2412,31 @@ fn holed_paste(
             out.layers.push_str(layer);
         }
     }
+    let sides_named = named.iter().filter(|named| **named).count();
+    if sides_named == 0 {
+        return;
+    }
+    let unstated = shared.paste.or(layers.rule.paste).unwrap_or((0.0, 0.0));
     // A drawn opening is the copper itself, which is a margin of zero.
-    if let Some((value, ratio)) = common.filter(|_| named.contains(&true)) {
-        out.margins
-            .push_str(&format!(" (solder_paste_margin {})", num(value)));
-        push_ratio(out, ratio);
+    let Some(value) = common else {
+        keep_unstated(out, unstated);
+        return;
+    };
+    let followed = taken.len() == sides_named
+        && taken.iter().all(|(_, from, _, own)| {
+            *own == common
+                && follows(
+                    *from,
+                    &value,
+                    shared.paste.as_ref(),
+                    layers.rule.paste.as_ref(),
+                )
+        });
+    if !followed {
+        push_paste(out, value, unstated);
+        for (front, _, path, _) in taken {
+            inherited(notes, &path, INHERITED_PASTE, front);
+        }
     }
 }
 
@@ -2258,11 +2449,21 @@ fn unmeasured_ratio(built: &Built, margin: Option<&Margin>) -> bool {
     built.copper.name == "custom" && margin.and_then(|m| m.ratio).is_some_and(|r| r != 0.0)
 }
 
-/// The pad's paste margin ratio, a fraction of its size along each axis.
-fn push_ratio(out: &mut Openings, ratio: f64) {
-    if ratio != 0.0 {
+/// The pad's own paste margin and ratio, a fraction of its size along each axis. A ratio of zero
+/// is written only to keep a shared one, in `unstated`, off the pad.
+fn push_paste(out: &mut Openings, (margin, ratio): (f64, f64), unstated: (f64, f64)) {
+    out.margins
+        .push_str(&format!(" (solder_paste_margin {})", num(margin)));
+    if ratio != 0.0 || unstated.1 != 0.0 {
         out.margins
             .push_str(&format!(" (solder_paste_margin_ratio {})", num(ratio)));
+    }
+}
+
+/// Keeps a shared setting off a pad whose paste is its copper.
+fn keep_unstated(out: &mut Openings, unstated: (f64, f64)) {
+    if unstated != (0.0, 0.0) {
+        push_paste(out, (0.0, 0.0), unstated);
     }
 }
 
@@ -2287,7 +2488,7 @@ fn drawing(shape: &Shape, map: impl Fn(Point) -> Point, layer: &str) -> Option<S
 
 /// The paste over a surface pad: a layer name, and the pad's own margin when it is known.
 fn paste(
-    layers: &Layers,
+    (layers, shared): (&Layers, Shared),
     pad: &Pad,
     flip: Flip,
     built: &Built,
@@ -2346,24 +2547,34 @@ fn paste(
     } else {
         " \"B.Paste\""
     });
+    let unstated = shared.paste.or(layers.rule.paste).unwrap_or((0.0, 0.0));
     let Some(margin) = margin.filter(|_| !stack.layers.contains_key(id)) else {
+        keep_unstated(out, unstated);
         return;
     };
     match margin.absolute {
-        Some(value) => {
-            out.margins
-                .push_str(&format!(" (solder_paste_margin {})", num(value)));
-            if margin.inherited_from.is_some() {
+        Some(absolute) => {
+            let value = (absolute, margin.ratio.unwrap_or(0.0));
+            if let Some(from) = margin.inherited_from {
+                if follows(
+                    from,
+                    &value,
+                    shared.paste.as_ref(),
+                    layers.rule.paste.as_ref(),
+                ) {
+                    return;
+                }
                 let path = format!("{margin_path}/inherited_from");
                 inherited(notes, &path, INHERITED_PASTE, flip.front(built.face));
             }
-            push_ratio(out, margin.ratio.unwrap_or(0.0));
+            push_paste(out, value, unstated);
         }
         None => {
             dropped(notes, &format!("{margin_path}/absolute"));
             if margin.ratio.is_some() {
                 dropped(notes, &format!("{margin_path}/ratio"));
             }
+            keep_unstated(out, unstated);
         }
     }
 }

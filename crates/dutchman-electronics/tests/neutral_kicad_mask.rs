@@ -65,12 +65,21 @@ impl Written {
             .find(|p| p.str_at(0) == Some(number))
             .unwrap();
         let layers = token.child("layers").unwrap().args().iter();
-        let paste = layers
+        let paste: Vec<String> = layers
             .filter_map(Node::text)
             .filter(|l| l.ends_with(".Paste"))
             .map(str::to_string)
             .collect();
-        let margin = token.child("solder_paste_margin").and_then(|m| m.num(0));
+        // A pad that states no margin takes the board's.
+        let shared = self
+            .tree
+            .child("setup")
+            .and_then(|s| s.child("pad_to_paste_clearance"))
+            .and_then(|m| m.num(0));
+        let margin = token
+            .child("solder_paste_margin")
+            .and_then(|m| m.num(0))
+            .or((!paste.is_empty()).then(|| shared.unwrap_or(0.0)));
         (paste, margin)
     }
 
@@ -83,7 +92,7 @@ impl Written {
             .find(|p| p.str_at(0) == Some(number))
             .unwrap();
         let layers = token.child("layers").unwrap().args().iter();
-        let masks = layers
+        let masks: Vec<String> = layers
             .filter_map(Node::text)
             .filter(|l| l.ends_with(".Mask"))
             .map(str::to_string)
@@ -103,7 +112,10 @@ impl Written {
             .unwrap();
         // One KiCad value serves both sides.
         assert_eq!(margin[0], margin[1], "{number}");
-        (masks, margin[0])
+        // A pad that states no margin takes the board's.
+        let shared = self.back.solder_mask_expansion;
+        let margin = margin[0].or(shared.filter(|_| !masks.is_empty()));
+        (masks, margin)
     }
 }
 
@@ -177,7 +189,8 @@ fn pad_overrides_come_back_or_are_named() {
         ("P2", vec!["F.Mask"], Some(0.0)),
         ("P3", vec!["F.Mask"], Some(0.2)),
         ("P4", vec![], None),
-        ("P5", vec!["*.Mask"], None),
+        // It states 0, so that the board's 0.1 does not reach it.
+        ("P5", vec!["*.Mask"], Some(0.0)),
         ("P6", vec!["F.Mask"], Some(0.1)),
         ("P7", vec!["F.Mask"], Some(0.1)),
         ("P8", vec!["*.Mask"], Some(-0.4)),

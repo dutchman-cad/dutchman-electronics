@@ -8,8 +8,11 @@
 //! size of each opening against the copper under it is measured and reported in a note; when
 //! every opening on copper is larger by the same amount, that is the board's expansion rule.
 use super::*;
-use crate::copper::{parse_as, Shape};
-use board_model::{Contour, CopperItem, MaskOpening, PadShape, Point, Segment};
+use crate::copper::{contour, parse_as, Shape};
+use board_model::{
+    unsay_tenting, Contour, CopperItem, MaskOpening, MaskReach, PadShape, Point, Segment,
+    MAX_MASK_REACH_TESTS,
+};
 
 /// Positions this close, in mm, are the same position.
 const TOLERANCE: f64 = 0.001;
@@ -20,9 +23,71 @@ const MAX_CANDIDATES: usize = 64;
 /// How every note of this module begins.
 const NOTE: &str = "ODB++:";
 
-const SURFACE_LINE: &str =
-    "a line, an arc, or a surface, which a solder mask layer has in none of \
-                            our exports";
+const NOT_DRAWN: &str = "an arc with a stroke as wide as the circle it follows, which is not drawn";
+/// The most openings drawn as lines, arcs, rings, and surfaces on the mask layers of one job.
+const MAX_DRAWN: usize = 1_000_000;
+
+/// The opening a drawing makes: a line with its round ends (the outline of an oval of its length
+/// and width), an arc with its round ends, a ring, or a surface with its holes. `None` for a pad,
+/// and for an arc whose stroke reaches its center.
+fn drawing(shape: &Shape) -> Option<(Contour, Vec<Contour>)> {
+    match shape {
+        Shape::Track { from, to, width } => {
+            let (dx, dy) = (to.x - from.x, to.y - from.y);
+            let middle = Point {
+                x: f64::midpoint(from.x, to.x),
+                y: f64::midpoint(from.y, to.y),
+            };
+            let turn = dy.atan2(dx).to_degrees();
+            let outline = pad_outline(PadShape::Oval, dx.hypot(dy) + width, *width, middle, turn);
+            Some((outline, Vec::new()))
+        }
+        Shape::Arc {
+            from,
+            to,
+            center,
+            width,
+        } => arc_outline(*from, *to, *center, *width).map(|outline| (outline, Vec::new())),
+        Shape::Ring { at, outer, inner } => Some((circle(*at, *outer), vec![circle(*at, *inner)])),
+        Shape::Region { outer, holes } => {
+            Some((contour(outer), holes.iter().map(|h| contour(h)).collect()))
+        }
+        Shape::Pad { .. } => None,
+    }
+}
+
+fn circle(at: Point, diameter: f64) -> Contour {
+    pad_outline(PadShape::Round, diameter, diameter, at, 0.0)
+}
+
+/// The outline of an arc's stroke. The record runs clockwise from `from`, so the same arc runs
+/// counter-clockwise from `to`.
+fn arc_outline(from: Point, to: Point, center: Point, width: f64) -> Option<Contour> {
+    let radius = (from.x - center.x).hypot(from.y - center.y);
+    let half = width / 2.0;
+    if radius - half <= TOLERANCE {
+        return None;
+    }
+    let angle = |p: Point| (p.y - center.y).atan2(p.x - center.x).to_degrees();
+    let start = angle(to);
+    let sweep = (angle(from) - start).rem_euclid(360.0);
+    let end = start + sweep;
+    let arc = |center, radius, start_deg, end_deg, clockwise| Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg,
+        clockwise,
+    };
+    Some(Contour {
+        segments: vec![
+            arc(center, radius + half, start, end, false),
+            arc(from, half, end, end + 180.0, false),
+            arc(center, radius - half, end, start, true),
+            arc(to, half, start + 180.0, start + 360.0, false),
+        ],
+    })
+}
 
 /// One opening: where it is and the pad shape it was written as.
 struct Opening {
@@ -193,6 +258,7 @@ pub(super) fn read(
     let signals = job.signals();
     let mut present = [false; 2];
     let mut openings: Vec<Opening> = Vec::new();
+    let mut drawn: Vec<MaskOpening> = Vec::new();
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut unplaced = 0usize;
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "SOLDER_MASK") {
@@ -205,7 +271,7 @@ pub(super) fn read(
             unplaced = unplaced.saturating_add(1);
             continue;
         };
-        let read = parse_as(&bytes, false, true).map_err(|e| match e {
+        let read = parse_as(&bytes, true, true).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", layer.name)),
             other => other,
         })?;
@@ -233,9 +299,20 @@ pub(super) fn read(
                         rotation_deg,
                     });
                 }
-                _ => {
-                    let n = lost.entry(SURFACE_LINE).or_default();
-                    *n = n.saturating_add(1);
+                other => {
+                    let Some((outline, holes)) = drawing(&other) else {
+                        let n = lost.entry(NOT_DRAWN).or_default();
+                        *n = n.saturating_add(1);
+                        continue;
+                    };
+                    if drawn.len() >= MAX_DRAWN {
+                        return Err(bad("the solder mask has too many drawings"));
+                    }
+                    drawn.push(MaskOpening {
+                        side,
+                        contour: outline,
+                        holes,
+                    });
                 }
             }
         }
@@ -257,6 +334,12 @@ pub(super) fn read(
             holes: Vec::new(),
         });
     }
+
+    let reaches: Vec<MaskReach> = drawn
+        .iter()
+        .filter_map(|m| MaskReach::of(m.side, &m.contour.segments, 0.0))
+        .collect();
+    board.mask_openings.append(&mut drawn);
 
     // A via is tented on a side where the mask has no opening at its center.
     let mut unknown = 0usize;
@@ -280,6 +363,17 @@ pub(super) fn read(
         notes.push(note(
             Severity::Dropped,
             format!("{NOTE} {unknown} via tenting sides unavailable without a solder-mask layer"),
+        ));
+    }
+
+    let unsaid = unsay_tenting(&mut board.copper, &reaches, MAX_MASK_REACH_TESTS);
+    if unsaid > 0 {
+        notes.push(note(
+            Severity::Dropped,
+            format!(
+                "{NOTE} {unsaid} via tenting side(s) omitted: a drawn area or line on the solder \
+                 mask may lie over the via"
+            ),
         ));
     }
 
@@ -517,6 +611,25 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
     }
 
     #[test]
+    fn a_surface_over_a_via_takes_back_that_it_is_tented() {
+        // A 2 x 2 surface on the top mask around the via at (5, 5); the other via is at (10, 5).
+        let surface = "S P 0\nOB 4 4 I\nOS 6 4\nOS 6 6\nOS 4 6\nOS 4 4\nOE\nSE\n";
+        let (board, notes, result) = run(MATRIX, Some(surface), Some(""));
+        assert!(result.is_ok());
+        assert_eq!(board.mask_openings.len(), 1);
+        assert_eq!(
+            tented(&board),
+            vec![[None, Some(true)], [Some(true), Some(true)]]
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.message.contains("1 via tenting side(s) omitted")),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
     fn a_side_without_a_mask_layer_leaves_its_tenting_unknown() {
         let matrix = MATRIX.replace("NAME=B.MASK", "NAME=B.SILK").replace(
             "TYPE=SOLDER_MASK\nNAME=B.SILK",
@@ -535,25 +648,27 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
 
     #[test]
     fn what_is_not_understood_is_counted_never_guessed() {
+        // A negative line, pad, and surface; a symbol of an unknown name; the orientation 3;
+        // and a mirrored pad turned by 45 degrees.
         let (board, notes, result) = run(
             MATRIX,
-            Some("$3 donut_r3100.0x2900.0\nL 0 0 1 1 0 P 0\nP 5 5 0 N 0 8 0.0\nP 6 5 3 P 0 8 0.0\nP 7 5 0 P 0 3 0.0\nP 5 5 1 P 0 8 45.0\n"),
-            Some("S P 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n"),
+            Some("$3 thermal3100x2900\nL 0 0 1 1 0 N 0\nP 5 5 0 N 0 8 0.0\nP 6 5 3 P 0 8 0.0\nP 7 5 0 P 0 3 0.0\nP 5 5 1 P 0 9 45.0\n"),
+            Some("S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n"),
         );
         assert!(result.is_ok());
         assert!(board.mask_openings.is_empty());
         let text: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
-        assert!(
-            text.iter()
-                .any(|t| t.contains("2 solder mask record(s) are omitted: a line")),
-            "{text:?}"
-        );
-        assert!(text
-            .iter()
-            .any(|t| t.contains("omitted: negative polarity")));
-        assert!(text
-            .iter()
-            .any(|t| t.contains("omitted: a symbol that is not understood")));
+        for wanted in [
+            "3 solder mask record(s) are omitted: negative polarity",
+            "1 solder mask record(s) are omitted: a symbol that is not understood",
+            "1 solder mask record(s) are omitted: a pad orientation other than 8 and 9",
+            "1 solder mask record(s) are omitted: a mirrored pad turned by an angle",
+        ] {
+            assert!(
+                text.iter().any(|t| t.contains(wanted)),
+                "{wanted}: {text:?}"
+            );
+        }
         // Nothing is open, so a side with a mask layer tents the vias.
         assert_eq!(
             tented(&board),

@@ -58,7 +58,7 @@ there are `noted`, not `wrong`.
 | pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
 | mask | `pcb export gerbers` of `F.Mask` and `B.Mask`, and the saved copy | [Every opening](#mask-and-paste) over a pad or via, and the drawings on the mask |
 | paste | `pcb export gerbers` of `F.Paste` and `B.Paste`, and the saved copy | [Every opening](#mask-and-paste) over a pad, and the drawings on the paste layers |
-| zones | The saved copy | Number of copper zones and the net of each, [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
+| zones | The saved copy | The net of each copper zone on each of its layers (a zone on two layers counts once on each, however the file divides them), [every copper region](#copper-regions) and drawing on copper, the layers, edge, clearance, smallest width, priority, and thermal gap and spoke width of each zone, and each prohibiting keepout as a rule area with its layer, edge, and what it keeps out |
 | refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces. A difference is `noted` when KiCad's [width and arcs explain it](kicad-writer.md#what-a-refill-still-leaves-out) |
 | texts | The saved copy, and KiCad's Python module for the ink | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part. Also [against the source board](#texts-against-the-source): the letters, the lines of a frame, and where the letters start |
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen, solder mask, fabrication, courtyard, and mechanical layers, with or without a part. A mechanical layer is the `User` layer that the file gives its name. A circle that is [a via's own opening](kicad-writer.md#mask-settings-of-vias) is left to the mask column |
@@ -330,7 +330,9 @@ with the document alone. A difference is `noted` when a note stands at the text'
 ## 3D models
 
 For each 3D model of a source part, the part in KiCad's copy has a `model` line, its path starts with
-`${KIPRJMOD}/`, and the file it names lies beside the board and starts as a STEP file does. A model
+`${KIPRJMOD}/`, and the file it names lies beside the board and starts as a STEP file does. A link
+of a KiCad source may also stay: the line is the link as the source has it, or its file name after
+`${KIPRJMOD}/`, and hidden models have their lines too. A model
 without a line is `noted` when a note says why: at the model, or at the part for a body that has no
 file or is hidden. Otherwise the cell is `wrong`. Each line's `offset`, `scale`, and `rotate` must
 give the model's transform in the document, and its file must hold the document's bytes.
@@ -452,6 +454,13 @@ saved copy, exactly. We read no other column.
 For drill files and the job file we follow [the Gerber sources page](../gerber-sources.md).
 
 ## What this does not check
+
+A pad's paste margin is its own, else its footprint's, else the board's. A 3D body that the source
+only draws has a STEP file that we make, and it is compared like any other model.
+
+Arcs that go once around are one circle. A line of a part on copper is compared once, as a drawing or
+as a track. A dimension that the file holds as a KiCad dimension is compared by its kind, layer, two
+points, height, and text, and stands for the lines and text that draw it in the document.
 
 - [Shorts](#shorts) of copper texts beyond what KiCad reports.
 - The thermal and connection settings of pads, the hatch and island removal of zones, and whether

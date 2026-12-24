@@ -1,0 +1,22 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board k10-mask-arcs.kicad_pcb.
+
+The source is a 50 x 30 mm two-layer board written by hand for arcs and rings on the mask and paste
+layers, with no parts and no nets. Positions are KiCad's (the export writes Y negated):
+  F.Mask: a 0.5 wide quarter arc about (110,110), radius 4, from (114,110) to (110,114); a circle of
+      radius 3 about (110,122), 0.3 wide, not filled; a filled circle of radius 2 about (130,122).
+  F.Paste: a 0.5 wide quarter arc about (120,110), radius 4, from (124,110) to (120,106); a circle of
+      radius 3 about (120,122), 0.3 wide, not filled.
+  B.Mask: a 0.4 wide arc about (134,110), radius 3, from (137,110) through three quarters to (134,107).
+  B.Paste: a filled circle of radius 2 about (138,122) with a 0.2 stroke.
+
+Source:   k10-mask-arcs.kicad_pcb
+Source SHA-256: 505294e9829447c5c6970538b98edadd3eba1ccd84b22397e08ea20f94d057c0
+Output:   k10-mask-arcs/ (58 files, 6223 bytes, not counting fonts/standard)
+Output tree SHA-256: cb7a007fe8ff661a2f25d2309c8306ba698e3df3c41b5912a9ba9408dd1cabe2
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-mask-arcs k10-mask-arcs.kicad_pcb
+Left out: fonts/standard, the stroke font table KiCad writes into every export.

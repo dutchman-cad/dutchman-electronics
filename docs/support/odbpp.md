@@ -14,7 +14,7 @@ context, and polarity, what the reader does with it, and its feature counts. Dra
 (numbered from the top, the outer ones with their side), solder mask (`mask-top`, `mask-bottom`),
 silkscreen, drill layers (`plated-holes`, or `unplated-holes` when every tool is unplated, with the
 hits counted as pads) and the `EDGE.CUTS` outline. Counted but not drawn (`left-out`, with their
-counts): solder paste (read as openings, not drawn), documents (`F.FAB`, `USER.1` and the like) and other layers; component
+counts): solder paste (read as openings; a conversion keeps them, a package does not draw them), documents (`F.FAB`, `USER.1` and the like) and other layers; component
 layers are read as parts and dielectrics into the stack. `--json` gives the same fields as for the
 other formats, with `role_source` carrying the matrix row, context, polarity, and what the reader
 does. We read millimeter exports only; other units are refused as not yet supported.
@@ -28,19 +28,29 @@ lines, arcs, and circles, they replace the profile's straight segments, and a no
 cannot. A job whose stack cannot be read gets a default 1.6 mm stack and a warning.
 
 `read` also reads the copper of each signal layer: tracks (width from the symbol), exact arcs,
-pads (round, rectangle, and oval symbols, turned by multiples of 90 degrees), the saved pour fill
+pads (round, rectangle, rounded rectangle, and oval symbols, at any angle; a mirrored pad,
+orientation 9, only by multiples of 90 degrees), the saved pour fill
 (surfaces, with holes), and the net names of tracks, arcs, pads, vias, and pours from `eda/data`. `layers` gives
 each copper layer's counts. A record we cannot place (an unknown symbol, a negative polarity, an
-arc that is not `Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in
-a note.
+arc that is not `Y`) is counted in
+a note. So are a surface with a contour inside another, a component or pin record we cannot read,
+and a cadnet netlist or a document layer's attributes that cannot be counted; none of them
+refuses the job.
 
-We read round finished drill holes, their plating, and via spans from the drill layers and
+We read round finished drill holes and oval slots, their plating, and via spans from the drill layers and
 their tools, using the export coordinates and finished sizes, as for the IPC-2581 holes. A hole
-at a through pad's center gives that pad its hole and plating; a via takes its ring diameter
-from the via pads at its center; a hole with no copper pad becomes a round pad of the hole's
-size. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
-and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
-records are counted in notes.
+at a through pad's center gives that pad its hole and plating; a via takes its ring diameters,
+layer by layer, from the via pads at its center (a package draws each via at its top size, with a
+note); a hole with no copper pad becomes a pad of the hole's
+size and shape. A via and a pad drilled with one size are told apart by the hit's `.drill`
+attribute. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
+and a hit with no pad, are counted in notes. Unrecognized drill
+records are counted in notes. A drill tool whose drill size is not the
+finished size keeps its holes at the finished size, with a note; a hit may name either size. A tool
+without a readable finished size or a type is not used: its hits are left out and counted, as are
+hits that match no one tool. Second types other than the standard one, tolerances, bit names, and other tool header lines are counted
+and left out. A note about a left-out hit says that it can open a net. A missing drill file or
+span still refuses the job.
 
 `read` also reads the silkscreen of the top and bottom silkscreen layers: lines, exact arcs,
 circles (ring symbols), pads and surfaces, as drawings on the layer (the layer's side comes from its
@@ -49,6 +59,8 @@ are already strokes, so text is drawn as those strokes, exactly as in our IPC-25
 counts the strokes and names the first strings (for example "27 silkscreen stroke(s) spell text
 (HELLO)"). The text's font, height, and anchor are not read, and a text that spells the designator of a part on its side belongs to that part, and the rest of the
 silkscreen has no owner. `layers` lists each silkscreen layer as such, with counts.
+
+Every other `PRP` property is a data field of its part ([format notes](../odbpp/format-notes.md#part-fields)).
 
 We read component references, footprint names, quoted BOM values, positions, rotations,
 and sides from the measured top and bottom component layers. Explicit pin-to-feature
@@ -61,12 +73,14 @@ without them.
 We read the solder mask layers' pads as the mask's openings, kept as drawn (the board's expansion rule is set to the measured one when it is the same everywhere; none is
 added otherwise), and tent a via on each side where no opening lies at its center. A note gives the
 number of openings per side and how much larger each is than the copper pad or via under it (our
-exports: exactly as large). A mask line, arc, or surface, a mask layer between copper layers, and
-a side with no mask layer (its vias' tenting is unknown) are counted in notes.
+exports: exactly as large). Lines, arcs, rings, and surfaces on a mask layer are openings too; a via
+in the box of one is not said to be tented on that side. A mask layer between copper layers, a side
+with no mask layer (its vias' tenting is unknown), and a via in such a box are counted in notes.
 
 The reader reads the pads of the solder paste layers as the stencil's openings, on a paste layer of
-the board for each side. The package does not draw them, because a layer mapping does not apply to a
-job yet, and a note counts them.
+the board for each side. A conversion to KiCad, Circuit JSON, or the neutral document keeps them.
+The package does not draw them, because a layer mapping does not apply to a job yet, and a note
+counts them.
 
 A note counts what each other kind of
 layer declares (for example "28 documentation feature(s) on 1 layer(s) are not read yet"), and says when
@@ -105,7 +119,7 @@ The descriptions above give the supported cases and limits.
 | Region | read |
 | Pours | read |
 | Holes | read |
-| Slots | noted |
+| Slots | read |
 | Mask | read |
 | Paste | read |
 | Silkscreen | read |

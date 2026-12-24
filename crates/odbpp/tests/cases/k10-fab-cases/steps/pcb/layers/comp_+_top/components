@@ -1,0 +1,60 @@
+UNITS=MM
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 0 110.0 -110.0 0 N J1 test_Hole ;0=0
+PRP Datasheet 'see the maker'
+PRP Description ''
+PRP Value 'pin'
+TOP 0 110.0 -110.0 0.0 N 0 0 1
+#
+# CMP 1
+CMP 1 116.0 -110.0 0 N J2 test_Turned ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value 'turned'
+TOP 0 116.0 -110.0 330.0 N 0 1 1
+TOP 1 119.0 -110.0 225.0 N 0 2 2
+#
+# CMP 2
+CMP 2 126.0 -110.0 0 N J3 test_Slots ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value 'slots'
+TOP 0 126.0 -110.0 0.0 N 0 3 1
+TOP 1 130.0 -110.0 330.0 N 0 4 2
+TOP 2 134.0 -110.0 270.0 N 0 5 3
+TOP 3 138.0 -110.0 315.0 N 0 6 NPTH3
+#
+# CMP 3
+CMP 3 112.0 -118.0 0 N R1 test_Round ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value '10k'
+TOP 0 112.0 -118.0 0.0 N 0 7 1
+TOP 1 115.0 -118.0 330.0 N 0 8 2
+TOP 2 118.0 -118.0 270.0 N 0 9 3
+TOP 3 121.0 -118.0 330.0 N 0 10 4
+TOP 4 124.0 -118.0 330.0 N 0 11 5
+#
+# CMP 4
+CMP 4 132.0 -118.0 0 N REF** test_Mark ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value 'mark'
+TOP 0 132.0 -118.0 0.0 N 0 12 1
+#
+# CMP 5
+CMP 4 136.0 -118.0 0 N REF**_1 test_Mark ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value 'mark'
+TOP 0 136.0 -118.0 0.0 N 0 13 1
+#

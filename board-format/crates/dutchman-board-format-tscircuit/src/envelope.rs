@@ -56,7 +56,9 @@ pub(super) fn document(
         let message = format!("Circuit JSON has no place for the project attribute {key:?}");
         lost(notes, growth, [path], message)?;
     }
-    for key in doc.extensions.keys() {
+    // The dimensions' lines and texts are in the file, and the reader's note says the rest.
+    let keys = doc.extensions.keys();
+    for key in keys.filter(|k| k.as_str() != "board_neutral.dimensions") {
         let path = format!("/extensions/{}", step(key));
         let message = format!(
             "The extension {key:?} is not in the file: we do not know what it holds, and we have \
@@ -65,6 +67,46 @@ pub(super) fn document(
         lost(notes, growth, [path], message)?;
     }
     Ok(())
+}
+
+/// The most component classes one note names; it counts the rest.
+const NAMED_CLASSES: usize = 8;
+
+/// One note for the component classes, which the file has no place for. Takes their groups out
+/// of `said`, the board as a value, so that they get no second note as groups.
+pub(super) fn component_classes(
+    board: &Board,
+    path: &str,
+    said: &mut Value,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    let classes: Vec<(&str, &str)> = (board.groups.iter())
+        .filter_map(|(id, group)| Some((id.as_str(), group.component_class()?)))
+        .collect();
+    if classes.is_empty() {
+        return Ok(());
+    }
+    if let Some(groups) = said.get_mut("groups").and_then(Value::as_object_mut) {
+        for (id, _) in &classes {
+            groups.remove(*id);
+        }
+    }
+    let mut names: Vec<String> = (classes.iter().take(NAMED_CLASSES))
+        .map(|(_, name)| format!("{name:?}"))
+        .collect();
+    let more = classes.len().saturating_sub(names.len());
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    let message = format!(
+        "Circuit JSON has no component classes, so these are not in the file: {}",
+        listed(&names)
+    );
+    let paths = classes
+        .iter()
+        .map(|(id, _)| format!("{path}/groups/{}", step(id)));
+    lost(notes, growth, paths, message)
 }
 
 /// A color as the file writes it: `#rrggbb` or `#rrggbbaa`, or else the source's own word for it.
@@ -256,7 +298,8 @@ impl<'a> Fields<'a> {
                 let Some(rgba) = color.rgba else {
                     continue;
                 };
-                if let Some(word) = color.source.as_deref().filter(|s| !s.trim().is_empty()) {
+                let name = color.source.as_deref().map(str::trim);
+                if let Some(word) = name.filter(|s| !s.is_empty() && !s.starts_with('#')) {
                     let message = format!(
                         "The file holds the {what} color by its red, green, and blue, not by its \
                          name {word:?}"
@@ -309,7 +352,11 @@ impl<'a> Fields<'a> {
                     Constraint::Via { .. } => "via sizes",
                     Constraint::DifferentialPair { .. } => "a differential pair",
                     Constraint::Length { .. } => "track lengths",
-                    Constraint::Opaque { .. } => "what only its source program reads",
+                    Constraint::Opaque { .. } => match rule.constraint.as_board_minimum() {
+                        Some((BoardMinimum::HoleToHole, _)) => "the distance between holes",
+                        Some((BoardMinimum::AnnularRing, _)) => "the copper ring around holes",
+                        None => "what only its source program reads",
+                    },
                 };
                 let message = format!(
                     "The design rule for {what} is not in the file, so a program that opens it \
@@ -425,6 +472,39 @@ impl<'a> Fields<'a> {
                      the board as FR-4"
                 ));
             }
+            lost(notes, growth, fields, message)?;
+        }
+        let mut fields = Vec::new();
+        let mut words = Vec::new();
+        for (asked, field, word) in [
+            (
+                stackup.impedance_controlled,
+                "impedance_controlled",
+                "impedance control",
+            ),
+            (stackup.edge_connector, "edge_connector", "edge connector"),
+            (
+                stackup.bevelled_edge_connector,
+                "bevelled_edge_connector",
+                "beveled edge",
+            ),
+            (
+                stackup.castellated_pads,
+                "castellated_pads",
+                "castellated pads",
+            ),
+            (stackup.edge_plating, "edge_plating", "edge plating"),
+        ] {
+            if asked == Some(true) {
+                fields.push(format!("{path}/{field}"));
+                words.push(word.to_string());
+            }
+        }
+        if !fields.is_empty() {
+            let message = format!(
+                "Circuit JSON does not say what the board maker is asked for: {}",
+                listed(&words)
+            );
             lost(notes, growth, fields, message)?;
         }
         Ok(())

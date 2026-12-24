@@ -95,10 +95,12 @@ fn crowded(count: usize) -> Board {
             side: Side::Top,
             models: Vec::new(),
             models_hidden: false,
+            hidden_models: Vec::new(),
             source_kind: String::new(),
             comment: String::new(),
             fitted: true,
             height: None,
+            properties: Default::default(),
         });
         board.copper.push(CopperItem::Pad {
             number: Some("1".into()),

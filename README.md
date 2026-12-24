@@ -12,7 +12,7 @@ We record large-board conversion time and peak memory in [the performance measur
 | Altium project (`.PrjPcb`) | Supported: reads the project's board and fills in the texts that refer to project parameters |
 | tscircuit (`.circuit.json`, `.tsx`) | Supported: Circuit JSON directly, or a `.tsx` board through the tscircuit CLI ([tscircuit boards](#tscircuit-boards)) |
 | KiCad (`.kicad_pcb`, KiCad 4 through 10) | Supported (reader in `crates/kicad-pcb`, scope: issue 75); more scope depends on the SolidCraft maintainers' answer on [tangency-labs/solidcraft#21320](https://github.com/tangency-labs/solidcraft/issues/21320) |
-| Gerber X2 (`.gbrjob`, `.gbr`) | Supported from 0.2.0: reader in `crates/gerber` (issue 198). Reads a board's fab outputs from one folder or from a ZIP, tar, or gzip-compressed tar archive of them (issue 309): the Gerber X2 layers, the Gerber job file when there is one, and the Excellon (XNC) drill files; a square hole from the X2 drill file's square flash over the drill file's round tool. Gerber X3 component layers (`.FileFunction` `Component`, issue 316) place the parts: designator, footprint, value, side, place, and rotation from each `ComponentMain` flash, a part's height from `.CHgt` for its standard body, and its SMD pads (`.P` on its copper layer) so the package can recognize it; no 3D models. A plated through hole with flashed lands on both outer layers is one through-hole pad, and a via takes the ring its layers flash. A plain set, with no X2 attributes and no job file, is read too: each layer file's role comes from its name (KiCad's default names, Protel-style extensions such as `.gtl`, and the observed Altium X2 mask, legend, paste, profile, and drill names), with a note listing them. Drills of unknown plating take it from a KiCad `-PTH` / `-NPTH` file name, or else are read as unplated, with a warning; layer mappings override this. Sources and terms: [docs/gerber-sources.md](docs/gerber-sources.md). Altium copper without layer attributes uses its physical-order comment, including negative planes, with a note. A set where no copper file can be told is refused, with the file endings to rename to. Where the copper states no nets, copper that touches is one net (`Net-1` and on), and a flash under a solder mask opening is a pad. |
+| Gerber X2 (`.gbrjob`, `.gbr`) | Supported from 0.2.0: reader in `crates/gerber` (issue 198). Reads a board's fab outputs from one folder or from a ZIP, tar, or gzip-compressed tar archive of them (issue 309): the Gerber X2 layers, the Gerber job file when there is one, and the Excellon (XNC) drill files; a square hole from the X2 drill file's square flash over the drill file's round tool. Gerber X3 component layers (`.FileFunction` `Component`, issue 316) place the parts: designator, footprint, value, side, place, and rotation from each `ComponentMain` flash, a part's height from `.CHgt` for its standard body, and its SMD pads (`.P` on its copper layer) so the package can recognize it; no 3D models. A plated through hole with flashed lands on both outer layers is one through-hole pad, and a via takes the ring its layers flash. A plain set, with no X2 attributes and no job file, is read too: each layer file's role comes from its name (KiCad's default names, Protel-style extensions such as `.gtl`, and the observed Altium X2 mask, legend, paste, profile, and drill names), with a note listing them. Drills of unknown plating take it from a KiCad `-PTH` / `-NPTH` file name, or else are read as unplated, with a warning; layer mappings override this. `convert` also keeps the solder paste (on pads where an opening is the pad's shape), the assembly and fabrication drawings, and the parts' data fields (manufacturer, part number, mount type, and the like). Sources and terms: [docs/gerber-sources.md](docs/gerber-sources.md). Altium copper without layer attributes uses its physical-order comment, including negative planes, with a note. A set where no copper file can be told is refused, with the file endings to rename to. Where the copper states no nets, copper that touches is one net (`Net-1` and on), and a flash under a solder mask opening is a pad. |
 | IPC-2581 | In progress: measured revision C millimeter exports: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
 | Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline, cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
@@ -209,19 +209,31 @@ so in the notes, and KiCad checks the new board with other numbers than the desi
 you name with `--project` that we cannot read stops the command instead. Custom rules
 (`board.kicad_dru`) are not converted: the notes say when there are some, and you can copy that
 file next to the new board, under the new board's name.
+An Altium board's width and clearance rules for one net or net class go into the new board's
+`board.kicad_dru`, so keep that file beside the board too.
 The parameters of an Altium project become KiCad text variables. A board with nothing for the
 project file gets the board file only. If something goes wrong, we write neither file. We write
 no schematic.
 
 The 3D models that the board holds come along as STEP files in a folder `3dmodels` beside the
-board, so KiCad's 3D view shows the parts. Keep that folder with the board. We replace a
-different file of the same name only with `--force`. Even then we never replace a file that the
-conversion reads, or a project or rules file beside `--out` when the board itself is not there, and
-a conversion that fails leaves the old files as they were.
+board, so KiCad's 3D view shows the parts. A part that your board draws only as a flat outline
+with a height, or as a ball, gets such a file too, made by us. 3D bodies that belong to no part, such as a case,
+are there too, on an added stand-in part that is in no parts list; one that your board shows fully
+see-through is hidden. Keep that folder with the board.
+We replace a different file of the same name only with `--force`. Even then we never replace a file
+that the conversion reads, a 3D model file that a KiCad or Circuit JSON board names, in whatever
+way it writes the path, or a project or rules file beside `--out` when the board itself is not
+there, and a conversion that fails leaves the old files as they were.
+
+A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
+folder, so keep them together. A tool has to be told that folder, or run in it, to load them.
 
 In the KiCad board, the silkscreen, courtyard, and assembly drawing of a part are in its footprint,
 so they move with it. Its designator is the footprint's own reference, where your board shows it.
-Drawings and texts on the mechanical layers of an Altium board come along too.
+Drawings and texts on the mechanical and drill layers of an Altium board come along too, and so do
+those on its paste layers, which are openings of the solder paste stencil. So do those on the
+fabrication, courtyard, comment, drawing, eco, margin, and user layers of a KiCad board, which
+keep their layer and its name in a KiCad board. The adhesive layers do not come along yet.
 
 **This is an early version, and part of a board can stay behind.** For example, a design rule
 for only some of the nets does not come along yet. After each conversion we print how many

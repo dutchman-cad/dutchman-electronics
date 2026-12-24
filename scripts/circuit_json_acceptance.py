@@ -352,12 +352,23 @@ def full_circle(arcs):
     return (*middle, size) if once else None
 
 
+def as_drawn(kind, g):
+    """A drawing or track as what it draws: a line without a length is a dot, a filled circle as
+    wide as its pen."""
+    if kind not in ('Line', 'Track') or g['from'] != g['to'] or not g['width']:
+        return kind, g
+    halves = [{'Arc': {'center': g['from'], 'radius': g['width'] / 2, 'start_deg': start,
+                       'end_deg': start + 180.0, 'clockwise': False}} for start in (0.0, 180.0)]
+    rest = {name: said for name, said in g.items() if name not in ('from', 'to', 'width')}
+    return 'Area', {**rest, 'contour': {'segments': halves}, 'holes': []}
+
+
 def source_copper(graphics, layers, names):
     """The drawings on copper, which are on no net: each piece of a line or arc as a track, and
     each filled shape as an area."""
     tracks, areas = [], []
     for i, graphic in enumerate(graphics):
-        kind, g = variant(graphic)
+        kind, g = as_drawn(*variant(graphic))
         if layers[g['layer']]['kind'] not in ('Copper', 'Plane'):
             continue
         item = {'key': f'/graphics/{i}', 'layer': names.get(g['layer']), 'net': None,
@@ -384,7 +395,7 @@ def source_silk(graphics, layers):
     the fields that the neutral document gives it."""
     drawings = []
     for i, graphic in enumerate(graphics):
-        kind, g = variant(graphic)
+        kind, g = as_drawn(*variant(graphic))
         layer = layers[g['layer']]
         if layer['kind'] != 'Silkscreen':
             continue
@@ -432,7 +443,7 @@ def source_drawings(graphics, layers):
     """The courtyard, fabrication, and mechanical drawings, each as the pieces of its edge."""
     drawings = []
     for i, graphic in enumerate(graphics):
-        kind, g = variant(graphic)
+        kind, g = as_drawn(*variant(graphic))
         sheet = sheet_of(layers[g['layer']])
         if not sheet:
             continue
@@ -688,23 +699,131 @@ def compare_look(cell, text, read, label, notes):
                     f'{label}: {words}')
 
 
-def placed_text(text, fonts):
-    """The height and place that the written file should give a text of a source board. Only a
-    TrueType text differs from the source. A source that states a line pitch is KiCad, whose size
-    and place we keep. Else the source states the height of the font's cell and we write KiCad's
-    size, and a one-line text placed by its baseline moves down to its bottom."""
+def tscircuit_letters():
+    """The lowest point of each letter of Circuit JSON's font in its unit box (y down), and the
+    pen and the line the capitals stand on, from the tables of the reader's alphabet."""
+    source = (Path(__file__).resolve().parent.parent
+              / 'crates/tscircuit-json/src/alphabet.rs').read_text(encoding='utf-8')
+    numbers = {name: float(re.search(rf'const {name}: f64 = ([0-9.]+);', source)[1])
+               for name in ('STROKE_WIDTH_RATIO', 'BASELINE', 'CAP_TOP', 'ADVANCE_RATIO',
+                            'LINE_HEIGHT_RATIO')}
+    lowest, across = {}, {}
+    for letter, path in re.findall(r"""\(\s*'(\\.|[^'\\])',\s*"([^"]*)",?\s*\)""", source):
+        lows = [float(y) for y in re.findall(r'[ML]\s*\S+\s+([0-9.+-]+)', path)]
+        if lows:
+            lowest[letter[-1]] = max(lows)
+            wide = [float(x) for x in re.findall(r'[ML]\s*([0-9.+-]+)\s', path)]
+            across[letter[-1]] = (min(wide), max(wide))
+    return lowest, across, numbers
+
+
+TSCIRCUIT_LOWEST, TSCIRCUIT_ACROSS, TSCIRCUIT = tscircuit_letters()
+# How much longer than the source's a text may be before its letters are lowered.
+LENGTH_TOLERANCE = 0.095
+
+
+def circuit_length(content):
+    """The length of the pen lines of the longest line in Circuit JSON's font, in font sizes.
+    None for a letter the font lacks, or for no length."""
+    longest = 0.0
+    for line in content.split('\n'):
+        edges = []
+        for i, c in enumerate(line.replace('\r', '')):
+            if c in TSCIRCUIT_ACROSS:
+                edges += [i * TSCIRCUIT['ADVANCE_RATIO'] + x for x in TSCIRCUIT_ACROSS[c]]
+            elif not c.isspace():
+                return None
+        if edges:
+            longest = max(longest, max(edges) - min(edges))
+    return longest or None
+
+
+def letter_size(today, truetype, letters, content):
+    """The font size for a source text whose letters measure `letters`
+    (docs/neutral-format/adapters.md, "How large a text is in Circuit JSON")."""
+    pen = TSCIRCUIT['STROKE_WIDTH_RATIO'] if truetype else 0.0
+    capital = TSCIRCUIT['BASELINE'] - TSCIRCUIT['CAP_TOP'] + pen
+    sizes = [letters['capital'] / capital]
+    share = circuit_length(content)
+    if letters.get('length') and share:
+        sizes.append(letters['length'] * (1 + LENGTH_TOLERANCE) / (share + pen))
+    if letters.get('block'):
+        below = content.count('\n') * TSCIRCUIT['LINE_HEIGHT_RATIO']
+        sizes.append(letters['block'] / (capital + below))
+    return max(today, min(sizes))
+
+
+def anchor_from_line(text, content, sheet):
+    """Where the `bottom_left` anchor lies from the position of a source text that is placed by
+    the left end of the line its letters stand on, in font sizes and in the text's own frame (y
+    up). None when the file keeps the place another way (docs/neutral-format/adapters.md,
+    "Where a text stands in Circuit JSON")."""
+    lowest = TSCIRCUIT_LOWEST
+    pen, baseline = TSCIRCUIT['STROKE_WIDTH_RATIO'], TSCIRCUIT['BASELINE']
+    anchor = text.get('anchor')
+    if not anchor:
+        return None
+    if (anchor['vertical'], anchor.get('horizontal', 'Left')) != ('Baseline', 'Left'):
+        return None
+    if ('frame' in text or text.get('wrap_width') is not None
+            or text.get('line_pitch') is not None or text.get('knockout')):
+        return None
+    kind = sheet[0] if sheet else None
+    if (kind == 'courtyard' or (kind == 'fabrication' and text.get('mirrored'))
+            or (kind == 'mechanical' and text['rotation_deg'])):
+        return None
+    if (not content or content[0].isspace() or '\n' in content or '\r' in content
+            or '\\n' in content):
+        return None
+    if any(c not in lowest and not c.isspace() for c in content):
+        return None
+    lows = [lowest[c] for c in content if c in lowest]
+    if not lows:
+        return None
+    below = max(lows) - baseline
+    if isinstance(text.get('font'), dict) and 'TrueType' in text['font']:
+        return 0.0, -below
+    return -pen / 2, -below - pen / 2
+
+
+def placed_text(text, fonts, sheet=None):
+    """The height and place that the written file should give a text of a source board, on a
+    drawing layer of the kind and side `sheet` or on silkscreen or copper.
+
+    A text whose letters the source board measures (`letters`: Altium and KiCad) is as large as
+    `letter_size` says. Without that, a TrueType text has another height than the source's: a
+    source that states a line pitch is KiCad, whose size we keep, and else the source states the
+    height of the font's cell and we write KiCad's size. A
+    text placed by the line its letters stand on has its anchor where the letters of Circuit
+    JSON's font stand on that line. Else a one-line TrueType text placed by its baseline moves
+    down to its bottom."""
     at, height = xy(text['at']), text['height']
     font = (text.get('font') or {}).get('TrueType') if isinstance(text.get('font'), dict) else None
-    if not font or not font['name'].strip() or text.get('line_pitch') is not None:
-        return {'at': at, 'height': height}
-    wanted = (font['name'].lower(), font['bold'], font['italic'])
-    data = next((bytes(f['data']) for f in fonts
-                 if (f['family'].lower(), f['bold'], f['italic']) == wanted), b'')
-    size = height * (em_per_height(data) or EM_PER_HEIGHT) / KICAD_EM_PER_SIZE
-    if text['anchor']['vertical'] == 'Baseline' and '\n' not in text['content']:
-        down, turn = size * BASELINE_ABOVE_BOTTOM, math.radians(text['rotation_deg'])
-        at = at[0] + down * math.sin(turn), at[1] - down * math.cos(turn)
-    return {'at': at, 'height': round(size, 6)}
+    truetype = bool(font and font['name'].strip() and text.get('line_pitch') is None)
+    if truetype:
+        wanted = (font['name'].lower(), font['bold'], font['italic'])
+        data = next((bytes(f['data']) for f in fonts
+                     if (f['family'].lower(), f['bold'], f['italic']) == wanted), b'')
+        height = height * (em_per_height(data) or EM_PER_HEIGHT) / KICAD_EM_PER_SIZE
+    size = height
+    if 'letters' in text:
+        kind = isinstance(text.get('font'), dict) and 'TrueType' in text['font']
+        height = letter_size(height, kind, text['letters'], framed_content(text))
+    offset = anchor_from_line(text, framed_content(text), sheet)
+    if offset:
+        x, y = offset[0] * height, offset[1] * height
+    elif (truetype and '\n' not in text['content']
+          and text.get('anchor', {}).get('vertical') == 'Baseline'):
+        # The adapter put it by its bottom before the size for Circuit JSON was chosen.
+        x, y = 0.0, -size * BASELINE_ABOVE_BOTTOM
+    else:
+        x, y = 0.0, 0.0
+    if x or y:
+        x = -x if text.get('mirrored') else x
+        turn = math.radians(text['rotation_deg'])
+        at = (at[0] + x * math.cos(turn) - y * math.sin(turn),
+              at[1] + x * math.sin(turn) + y * math.cos(turn))
+    return {'at': at, 'height': round(height, 6)}
 
 
 def framed_content(text):
@@ -734,7 +853,10 @@ def source_board(source):
         kind, c = variant(item)
         key = f'/copper/{i}'
         net = {'net': c['net'], 'known': stated or c['net'] is not None}
-        if kind in ('Track', 'TrackArc'):
+        if kind == 'Track' and as_drawn(kind, c)[0] == 'Area':
+            areas.append({'key': key, 'layer': names.get(c['layer']),
+                          'contours': [contour_of(as_drawn(kind, c)[1]['contour'])], **net})
+        elif kind in ('Track', 'TrackArc'):
             points = ([xy(c['from']), xy(c['to'])] if kind == 'Track' else
                       arc(*xy(c['center']), c['radius'], c['start_deg'],
                           (c['end_deg'] - c['start_deg']) % 360 or 360))
@@ -800,13 +922,13 @@ def source_board(source):
     areas += loose_areas
     outline = board['outline']
     drawing_texts = [
-        {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'],
-         'layer': sheet_of(layers[t['layer']]), 'text': framed_content(t), **placed_text(t, fonts),
-         **source_look(t),
+        {'key': f'/boards/board/texts/text-{i}', 'group': t['layer'], 'layer': sheet,
+         'text': framed_content(t), **placed_text(t, fonts, sheet), **source_look(t),
          'part': '' if t.get('component') is None else
          board['components'][t['component']]['designator']}
         for i, t in enumerate(board['texts'])
-        if sheet_of(layers[t['layer']]) and t['content'].strip()]
+        for sheet in [sheet_of(layers[t['layer']])]
+        if sheet and t['content'].strip()]
     return {'parts': source_parts(board),
             'drawings': source_drawings(board.get('graphics', []), layers),
             'drawing_texts': drawing_texts,
@@ -838,9 +960,14 @@ def source_parts(board):
              'at': xy(c['at']) if c.get('at') else None, 'side': c.get('side', '').lower(),
              'fitted': c.get('fitted'), 'turn': c.get('rotation_deg'),
              'value': c.get('comment') or None, 'footprint': c.get('footprint') or None,
-             'part number': None,
+             'part number': stated_part_number(c.get('properties') or {}),
              'kind': c.get('source_kind') or None}
-            for i, c in enumerate(board['components'])]
+            for i, c in enumerate(board['components'])] + [
+        # The 3D bodies of no part are on parts that only hold them, 64 on each.
+        {'key': f'/boards/board/components/free-component-{i}', 'ref': f'free-bodies-{i}',
+         'at': (0.0, 0.0), 'side': 'top', 'value': None, 'footprint': None, 'part number': None,
+         'kind': None, 'holds bodies': True}
+        for i in range(math.ceil(len(board.get('free_models') or []) / 64))]
 
 
 def fits(shape, hole):
@@ -1029,6 +1156,12 @@ def holds_no_part(component):
     return component.get('attributes', {}).get('holds') == 'pads_of_no_part'
 
 
+def stated_part_number(properties):
+    """The part number that the Circuit JSON writer takes from a part's properties."""
+    names = ('manufacturer_part_number', 'MANUFACTURER_PART_NUMBER', 'MPN')
+    return next((properties[name] for name in names if properties.get(name)), None)
+
+
 def neutral_source(document):
     """What the Circuit JSON should hold, from a neutral document that is itself the source."""
     board_id, board = the_board(document)
@@ -1158,7 +1291,7 @@ def neutral_source(document):
               'at': xy(c['placement']['position']), 'side': c['placement']['side'],
               'fitted': c.get('fitted'), 'turn': c['placement'].get('rotation', 0.0),
               'value': c.get('value'),
-              'part number': c.get('properties', {}).get('manufacturer_part_number'),
+              'part number': stated_part_number(c.get('properties', {})),
               'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
               'kind': c.get('properties', {}).get('source_kind')}
              for i, c in board.get('components', {}).items() if not holds_no_part(c)]
@@ -2338,6 +2471,11 @@ def compare_silk(source, texts, elements, notes):
     that it is left out: such a note is as wrong as a missing one."""
     edges, circles, areas, written_texts = written_silk(elements)
     cell = Cell(len(source) + len(texts))
+    # A drawing without a width gets one, and the note on that drawing says how wide it is.
+    widened = {item['key']: notes.bounds[item['key']] for item in source
+               if item.get('width') == 0 and not item['area'] and item['key'] in notes.bounds}
+    source = [{**item, 'width': widened[item['key']]} if item['key'] in widened else item
+              for item in source]
 
     def label_of(item):
         kind, at = (('area', center(item['area'][:1])) if item['area'] else
@@ -2435,6 +2573,9 @@ def compare_silk(source, texts, elements, notes):
                    f'{describe(a["shape"])}' for a in left_over.rest()]
     for item in whole:
         there(item, label_of(item))
+        if item['key'] in widened:
+            cell.noted.append(f'{label_of(item)} has no width, and is drawn '
+                              f'{widened[item["key"]]:g} mm wide')
 
     pairs, missing, extra = pair(
         texts, written_texts, lambda t: t['at'], TOLERANCE,
@@ -3225,6 +3366,9 @@ def compare_parts(source, written, notes):
         key, label = part['key'], f'part {part["ref"] or "without a designator"}'
         near_it = [p for p in left if p['side'] == part['side'] and p['at'] and part['at']
                    and math.dist(p['at'], part['at']) <= TOLERANCE]
+        if part.get('holds bodies') and part['ref'] not in (p['ref'] for p in near_it):
+            # It is there only when a body is. We do not compare 3D models here.
+            continue
         cell.compared += 1
         if not near_it:
             cell.differ(notes.left_out(key, ''), f'{label}: missing')

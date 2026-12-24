@@ -22,6 +22,7 @@ mod embedded_models;
 mod fonts;
 mod geom;
 mod kicad5;
+mod marks;
 mod outline;
 mod padshape;
 mod project;
@@ -88,7 +89,7 @@ impl InputFormat for KiCad {
         bytes: &[u8],
         mapping: &board_model::LayerMap,
     ) -> Result<ReadOutcome, ReadError> {
-        read_for_display(bytes, &Variables::default(), false, mapping)
+        read_for_display(bytes, &Variables::default(), false, false, mapping)
     }
 
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
@@ -110,7 +111,27 @@ impl InputFormat for KiCad {
 /// Reads a board file like [`KiCad`]'s `read`, filling in its texts' text variables with what
 /// `variables` adds to the board file (its file name and its project's variables).
 pub fn read_with(bytes: &[u8], variables: &Variables) -> Result<ReadOutcome, ReadError> {
-    read_for_display(bytes, variables, false, &board_model::LayerMap::default())
+    read_for_display(
+        bytes,
+        variables,
+        false,
+        false,
+        &board_model::LayerMap::default(),
+    )
+}
+
+/// Reads a board file as [`read_with`] does, and also the drawings and texts on its fabrication,
+/// courtyard, comment, drawing, eco, margin, and user layers. Each stays on its own layer of kind
+/// [`board_model::LayerKind::Other`]. A design file keeps them; the solid of a board does not
+/// show them.
+pub fn read_for_design(bytes: &[u8], variables: &Variables) -> Result<ReadOutcome, ReadError> {
+    read_for_display(
+        bytes,
+        variables,
+        false,
+        true,
+        &board_model::LayerMap::default(),
+    )
 }
 
 /// Reads texts as KiCad STEP displays them: board-level properties are not expanded.
@@ -125,17 +146,20 @@ pub fn read_for_step_mapped(
     variables: &Variables,
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
-    read_for_display(bytes, variables, true, mapping)
+    read_for_display(bytes, variables, true, false, mapping)
 }
 
 fn read_for_display(
     bytes: &[u8],
     variables: &Variables,
     step: bool,
+    design: bool,
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
     match parse(bytes)? {
-        Parsed::Board(root, old) => reader::read(root, old.as_ref(), variables, step, mapping),
+        Parsed::Board(root, old) => {
+            reader::read(root, old.as_ref(), variables, step, design, mapping)
+        }
         // The command line reports a Dropped note on an empty board as the reason.
         Parsed::Unsupported(message) => Ok(ReadOutcome {
             notes: vec![board_model::Note {

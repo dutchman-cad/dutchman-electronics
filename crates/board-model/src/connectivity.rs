@@ -452,6 +452,10 @@ fn contacts(
         {
             return Err("an item has no copper shape");
         }
+        // A custom pad is several shapes drilled as one: a shape whose edge the drill crosses is
+        // sound where another shape of the pad on that layer holds the whole drill.
+        let mut held = BTreeSet::new();
+        let mut crossed = BTreeSet::new();
         for (layer, contour, holes, plated, implied) in shapes {
             if !layers.contains(&layer) {
                 return Err("an item refers to a nonphysical copper layer");
@@ -486,6 +490,9 @@ fn contacts(
                         drill.holds(&solid, &mut budget)?,
                     )
                 };
+                if in_land || over_land {
+                    held.insert(layer);
+                }
                 if over_land {
                     if !plated {
                         continue;
@@ -493,13 +500,16 @@ fn contacts(
                     polygon = drill.polygon.clone();
                 } else if !in_land {
                     if meets {
-                        return Err("a drill partly crosses its land boundary");
+                        if !plated {
+                            return Err("a drill partly crosses its land boundary");
+                        }
+                        crossed.insert(layer);
                     }
-                    // The hole is elsewhere, so it cuts nothing from this shape.
+                    // The hole is elsewhere, or another shape has it: nothing is cut from this one.
                     polygon = solid.polygon;
                 }
                 // A detached custom-pad shape does not touch its pad's barrel.
-                if plated && (in_land || over_land) {
+                if plated && (in_land || over_land || meets) {
                     barrel = Some(drill);
                 }
             }
@@ -557,6 +567,9 @@ fn contacts(
                 }
             }
             tree.insert(piece);
+        }
+        if crossed.iter().any(|layer| !held.contains(layer)) {
+            return Err("a drill partly crosses its land boundary");
         }
     }
     Ok(Contacts {
@@ -1205,6 +1218,27 @@ mod contact_tests {
 
     fn circle(diameter: f64) -> Contour {
         Hole::Round { diameter }.outline(Point { x: 0.0, y: 0.0 }, 0.0)
+    }
+
+    /// A custom pad whose 0.8 hole lies inside its 1.6 anchor and across the edge of a second
+    /// shape: one pad, one net, and nothing left unchecked. An unplated hole has no barrel to say
+    /// so, and is still not judged.
+    #[test]
+    fn a_hole_inside_one_shape_of_a_custom_pad_may_cross_another() {
+        for plated in [true, false] {
+            let mut board = through_board();
+            let crossing = Hole::Round { diameter: 0.8 }.outline(Point { x: 0.4, y: 0.0 }, 0.0);
+            board.copper.push(pad(
+                vec![circle(1.6), crossing],
+                Some(Hole::Round { diameter: 0.8 }),
+                plated,
+            ));
+            let (result, notes) = check(&board);
+            assert_eq!(result.complete, plated, "{notes:?}");
+            if plated {
+                assert_eq!(result.nets.get("A"), Some(&1));
+            }
+        }
     }
 
     #[test]

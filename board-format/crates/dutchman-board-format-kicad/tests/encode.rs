@@ -445,8 +445,9 @@ const BOTTOM: (Option<&str>, f64) = (Some("bot_cu"), 0.035);
 fn dielectrics_that_touch_are_the_sheets_of_one() {
     let (text, notes) = stacked(&[MASK, TOP, (None, 0.25), (None, 0.5), (None, 0.75), BOTTOM]);
     assert!(text.contains(
-        "(setup (stackup\n(layer \"F.SilkS\" (type \"Top Silk Screen\"))\n\
-         (layer \"F.Paste\" (type \"Top Solder Paste\"))\n(layer \"F.Mask\" (thickness 0.01))\n\
+        "(setup (stackup\n(layer \"F.SilkS\" (type \"Top Silk Screen\") (color \"#FFFFFFFF\"))\n\
+         (layer \"F.Paste\" (type \"Top Solder Paste\"))\n\
+         (layer \"F.Mask\" (type \"Top Solder Mask\") (color \"#00661AE6\") (thickness 0.01))\n\
          (layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n\
          (layer \"dielectric 1\" (thickness 0.25) addsublayer (thickness 0.5) addsublayer (thickness 0.75))\n\
          (layer \"B.Cu\" (type \"copper\") (thickness 0.035))\n"
@@ -466,17 +467,20 @@ fn the_stack_lists_the_layers_of_the_table() {
     for (strata, mask) in [
         (
             vec![MASK, TOP, (None, 1.5), BOTTOM],
-            "(layer \"F.Mask\" (thickness 0.01))",
+            "(layer \"F.Mask\" (type \"Top Solder Mask\") (color \"#00661AE6\") (thickness 0.01))",
         ),
         // A mask without a sheet has a line without a thickness, and a note.
         (
             vec![TOP, (None, 1.5), BOTTOM],
-            "(layer \"F.Mask\" (type \"Top Solder Mask\"))",
+            "(layer \"F.Mask\" (type \"Top Solder Mask\") (color \"#00661AE6\"))",
         ),
     ] {
         let (text, notes) = stacked(&strata);
         let (table, rest) = text.split_once("(setup (stackup\n").unwrap();
-        let (stack, _) = rest.split_once("\n))\n").unwrap();
+        // The example's vias state the mask margin that follows the stack in `setup`.
+        let (stack, _) = rest
+            .split_once("\n)\n(pad_to_mask_clearance 0.05))\n")
+            .unwrap();
         for name in [
             "F.SilkS", "F.Paste", "F.Mask", "B.Mask", "B.Paste", "B.SilkS",
         ] {
@@ -545,19 +549,8 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     let path = format!("/boards/{id}/layers/a-unused");
     let (text, notes) = encoded(value.clone());
     assert_eq!(text, before);
-    // No copper is lost with the layer; the layer itself is not in KiCad's table.
-    let about: Vec<_> = notes
-        .iter()
-        .filter(|n| n.field_paths.contains(&path))
-        .collect();
-    assert_eq!(about.len(), 1);
-    assert!(
-        about[0]
-            .message
-            .starts_with("KiCad's layer table does not get"),
-        "{}",
-        about[0].message
-    );
+    // The layer holds nothing, so nothing is lost when KiCad's table does not have it.
+    assert!(notes.iter().all(|n| !n.field_paths.contains(&path)));
 
     let board = &mut value["boards"][&id];
     board["vias"]["through"]["padstack"]["layers"]["a-unused"] =
@@ -638,4 +631,33 @@ fn a_very_short_outline_segment_is_joined_to_the_line_beside_it() {
     assert!(edges[1].starts_with("(gr_line (start 10.0000025 0) (end 10.0000025 -5)"));
     assert!(notes.iter().any(|n| n.code == "target.intent_flattened"
         && n.field_paths.iter().any(|p| p == "/boards/b1/boundary/0")));
+}
+
+/// A layer that the table does not get is noted only when something is on it.
+#[test]
+fn only_a_layer_that_holds_something_is_missed_in_the_table() {
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/six-layer-board.json")).unwrap();
+    let id = value["boards"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let board = &mut value["boards"][&id];
+    for spare in ["spare", "used"] {
+        board["layers"][spare] =
+            serde_json::json!({"kind":"unclassified","side":"none","name": spare});
+    }
+    board["graphics"]["stray"] = serde_json::json!({"layer": "used", "filled": false,
+        "stroke": {"width": 0.1}, "geometry": {"type": "path", "path": [
+            {"curve": {"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 1, "y": 0}}}]}});
+    let (_, notes) = encoded(value);
+    let missed: Vec<_> = notes
+        .iter()
+        .filter(|n| n.message.starts_with("KiCad's layer table does not get"))
+        .collect();
+    assert_eq!(missed.len(), 1, "{missed:?}");
+    assert_eq!(missed[0].field_paths, [format!("/boards/{id}/layers/used")]);
 }

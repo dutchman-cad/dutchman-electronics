@@ -1,0 +1,13 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-dots: lines and a track that end where they start.
+
+Written by hand, then saved with KiCad 10.0.9 (pcbnew LoadBoard and SaveBoard). Positions are page positions, Y down.
+
+- Outline from (100, 100) to (120, 110).
+- Footprint U1 at (110, 105) with one SMD pad of 0.5 x 0.5, net A.
+- Lines of no length in U1: width 0.3 on F.SilkS at (109, 105), and on F.Fab at (111, 105).
+- Board lines of no length, width 0.4: F.SilkS at (104, 104), F.Cu at (106, 104), F.Mask at (107, 104).
+- A track of no length on F.Cu, net A, width 0.5, at (110.4, 105), on the pad.
+- KiCad keeps all six when it saves the board, and plots each as one stroke from the point to itself: a dot of the width.
+- A zone on F.Cu filled by KiCad 10.0.9 around such a track has the same area as around a filled circle of radius 0.25 at the same place, both when the two have the zone's net and when they have another.

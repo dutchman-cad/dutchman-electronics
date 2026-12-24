@@ -60,6 +60,9 @@ one net without a name takes the new name.
 | shorts | Copper of two nets that touches in the written file. See [Shorts](#shorts) |
 | keepouts | For each keepout of the neutral document: the edge of each area, its layers, `allow_traces`, and `allow_placements`. A `pcb_keepout` that the document does not have, one with `warning_only` or excluded parts, and one with other rules are wrong. A keepout whose rules the fields cannot hold must be missing |
 
+A line or track without a length counts as the dot it draws: a filled circle as wide as its pen.
+The part that only holds 3D bodies of no part is expected when the source has such bodies.
+
 The last four columns compare with `NAME.neutral.json`, the neutral document, also for the test
 boards, and reuse what [the KiCad check](kicad-acceptance.md) works out from it. Without that file
 they have nothing to compare.
@@ -284,6 +287,15 @@ so two identical lines need two identical lines in the file, and one more is ext
 | Filled areas | Side, place, and shape |
 | Texts | Side, content, place, height, turn, mirroring, knockout, and anchor |
 
+The place of an Altium text that stands on a line is compared by that line: from the source's
+point we take the anchor at which the letters of Circuit JSON's font stand on it
+([Where a text stands in Circuit JSON](adapters.md#where-a-text-stands-in-circuit-json)). The
+lowest point of each letter comes from the reader's alphabet. The height of an
+Altium or KiCad text is the size of
+[How large a text is in Circuit JSON](adapters.md#how-large-a-text-is-in-circuit-json), which the
+check works out again from the measures of the source's letters in `NAME.source.json` (the
+converter measures them; the rule is the check's own).
+
 A TrueType text of a source board is not written as tall as the source states it, unless the source is
 KiCad. We work out its size and place from the rule in [Fonts](adapters.md#fonts), with the font's
 file when the board embeds it. In a document written by hand, the size of such a text is the font's
@@ -294,6 +306,9 @@ lines. A filled area that the file gives only as an edge is therefore missing, a
 When a `geometry.approximated` note at a silkscreen area states an `error_bound`, its filled shapes
 may reach that far past the edge of the area, and may differ from it by at most that bound times the
 length of the edge. Without the note, the shapes must draw the area itself.
+
+A line or circle whose width is zero in the source needs a `geometry.approximated` note at that drawing.
+It must then be exactly as wide as the note's `error_bound`, and the cell is noted.
 
 Notes are checked in both directions. A missing drawing needs a note that says it is left out. A drawing
 that is in the file must not have such a note, or the cell is wrong: a reader of the notes would look for

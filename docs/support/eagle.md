@@ -71,6 +71,23 @@ We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
 is controlled by DRAW_NAMES_VALUES in the reader. Smashed name/value attributes
 use board coordinates; unsmashed placeholders use package coordinates.
 We draw copper text only on stacked layers. Fixed-font text is counted and omitted.
+
+## Other layers
+
+Drawings and texts on Measures (47), Document (48), Reference (49), tDocu, bDocu (51, 52), and
+the layers a user or a program made (numbers above 52) are kept on a layer of the same name:
+tDocu and bDocu as assembly drawings of their side, the others as mechanical layers. A user
+layer whose name starts with a small `t` or `b` before a capital letter (`tArt`, `_bSilk`) has
+that side. Circuit JSON has note layers only for the top and the bottom, so a layer without a
+side is not in that file, with a note.
+
+Each keepout and restrict layer (39 to 43) is left out with a note of its own, which names the
+layer and the count: we do not know what it keeps out, so nothing is checked there. Drawings on
+Milling (46), and on the Dimension layer (20) other than the outline, get a warning, because
+they may cut the board and we cut nothing there. Everything else that is not drawn is counted by
+kind, layer, and reason: the layer, the fixed font, or a shape that we cannot read (among them
+turned rectangles and lines without a width). A text with an empty value, such as the value of a
+part that has none, is not written; one Info note counts them.
 We substitute the repository's Roman Simplex stroke font. Text size and explicit
 stroke ratio are retained; absent ratio uses an unverified 8 percent approximation.
 The nine anchors use the neutral model's text box, so glyph metrics, spin, and
@@ -90,8 +107,14 @@ limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
 
 What reaches Circuit JSON, element by element, is in
-[the Circuit JSON table](../neutral-format/eagle-to-tscircuit.md). A part keeps its name, value,
-and package; the values of its other attributes are counted in a Dropped note.
+[the Circuit JSON table](../neutral-format/eagle-to-tscircuit.md). Each other attribute of
+a part is kept as a data field of the part, by name and value, also when the value is empty.
+`display` rules its silkscreen text alone, so a shown attribute is drawn once. In KiCad the field
+is hidden; in Circuit JSON only a manufacturer part number has a place
+([KiCad writer](../neutral-format/kicad-writer.md#fitted-state-properties-and-variants),
+[Circuit JSON writer](../neutral-format/tscircuit-writer.md#values-and-footprint-names)). A name
+that a part has already, with another value, takes a number. An attribute without a name, with a
+name over 256 bytes, or past the first 256 of its part is counted in a Dropped note.
 
 ## Signal polygon pours
 
@@ -252,7 +275,7 @@ are read structurally; that does not imply support for their children.
 | `contactref` (Public) | `element`, `pad` | — | Read: `copper.rs`: `Saved::capture` → `Saved::draw`. |
 | `description` (Fusion, Public) | — | `language` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
 | `designrules` (Fusion, Public) | — | `name` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
-| `dimension` (Public) | `dtype`, `layer`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3` | `textratio`, `textsize`, `unit`, `visible`, `width` | Read in part: `lib.rs::read_with_map` (reference-point loss note); annotation drawing and style are explicitly noted as omitted. |
+| `dimension` (Public) | `dtype`, `layer`, `textratio`, `textsize`, `unit`, `width`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3` | `visible` | Read in part: `dimensions.rs::Saved::{capture,draw}`; one with a `dtype`, slanted ends, or a layer we do not draw is noted as omitted, and so are other settings. |
 | `drawing` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
 | `drill` (Fusion) | — | `diameter` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
 | `drillsymbolsettings` (Fusion) | — | `symboldiameter`, `symbolwidth` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |

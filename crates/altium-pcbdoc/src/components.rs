@@ -230,6 +230,7 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
     };
     Ok(Placement {
         models_hidden: false,
+        hidden_models: Vec::new(),
         source_kind: String::new(),
         designator,
         footprint: record.get("PATTERN").unwrap_or_default().to_string(),
@@ -240,6 +241,7 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     })
 }
 

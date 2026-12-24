@@ -43,16 +43,10 @@ fn custom(value: &str, scale: f64) -> Option<Color> {
     })
 }
 
-fn color(value: Option<&str>, mask: bool, notes: &mut Vec<Note>) -> Color {
-    let fallback = if mask { [0x50, 0x7c, 0x69] } else { [255; 3] };
-    let Some(value) = value.filter(|v| !v.is_empty()) else {
-        return rgb(fallback);
-    };
-    if let Some(c) = custom(value, if mask { 0.8 } else { 1.0 }) {
-        return c;
-    }
+/// The color KiCad shows for one of its own color names.
+fn named(value: &str, mask: bool) -> Option<[u8; 3]> {
     let key = value.to_ascii_lowercase();
-    let named = if mask {
+    if mask {
         match key.as_str() {
             "green" => Some([0x47, 0x6f, 0x5e]),
             "red" => Some([0xc6, 0x45, 0x49]),
@@ -73,7 +67,23 @@ fn color(value: Option<&str>, mask: bool, notes: &mut Vec<Note>) -> Color {
             "blue" => Some([0x16, 0x84, 0xd1]),
             _ => None,
         }
+    }
+}
+
+/// Whether a word gives no color that KiCad knows.
+fn unknown(word: &str, mask: bool) -> bool {
+    custom(word, 1.0).is_none() && named(word, mask).is_none()
+}
+
+fn color(value: Option<&str>, mask: bool, notes: &mut Vec<Note>) -> Color {
+    let fallback = if mask { [0x50, 0x7c, 0x69] } else { [255; 3] };
+    let Some(value) = value.filter(|v| !v.is_empty()) else {
+        return rgb(fallback);
     };
+    if let Some(c) = custom(value, if mask { 0.8 } else { 1.0 }) {
+        return c;
+    }
+    let named = named(value, mask);
     if named.is_none() {
         let kind = if mask { "solder mask" } else { "silkscreen" };
         notes.push(Note {
@@ -127,11 +137,19 @@ pub fn read(root: &Node, notes: &mut Vec<Note>) -> Appearance {
             bottom_solder_mask: stated("B.Mask"),
             top_silkscreen: stated("F.SilkS"),
             bottom_silkscreen: stated("B.SilkS"),
+            names_only: [
+                ("F.Mask", true),
+                ("B.Mask", true),
+                ("F.SilkS", false),
+                ("B.SilkS", false),
+            ]
+            .map(|(name, mask)| stated(name).is_some_and(|w| unknown(&w, mask))),
         },
         top_solder_mask: layer_color("F.Mask", true, notes),
         bottom_solder_mask: layer_color("B.Mask", true, notes),
         top_silkscreen: layer_color("F.SilkS", false, notes),
         bottom_silkscreen: layer_color("B.SilkS", false, notes),
+        finish_names: [finish.as_ref(), finish.as_ref()].map(|f| f.map(|f| f.material.clone())),
         top_finish: finish.clone(),
         bottom_finish: finish,
         top_mask_over_copper: None,
@@ -139,5 +157,8 @@ pub fn read(root: &Node, notes: &mut Vec<Note>) -> Appearance {
         top_mask_over_pour: None,
         bottom_mask_over_pour: None,
         board_edge: None,
+        line_styles: Default::default(),
+        default_colors: true,
+        view_colors: false,
     }
 }

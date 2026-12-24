@@ -1,0 +1,26 @@
+UNITS=MM
+#
+#Num Features
+#
+F 3
+
+#
+#Feature symbol names
+#
+$0 r500.0
+$1 donut_r6300.0x5700.0
+$2 r4000.0
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+A 114.0 -110.0 110.0 -114.0 110.0 -110.0 0 P 0 Y 
+P 110.0 -122.0 1 P 0 8 0.0 
+P 130.0 -122.0 2 P 0 8 0.0 

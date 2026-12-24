@@ -11,6 +11,12 @@
     "notes": [],
     "shorts": []
   },
+  "component-classes.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "copper-rule-chord-0.001-graphic.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -153,6 +159,12 @@
     "notes": [],
     "shorts": []
   },
+  "fab-layers.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "four-layer-stackup.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -204,6 +216,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-dimension-arrows.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-dims-tables.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -216,7 +234,25 @@
     "notes": [],
     "shorts": []
   },
+  "k10-dots.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-empty-outline.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-external-fillets.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-fab-stackup.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -229,6 +265,12 @@
     "shorts": []
   },
   "k10-feature-sweep.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-font-overbar.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -276,6 +318,23 @@
     "notes": [],
     "shorts": []
   },
+  "k10-marks.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": [
+      [
+        "A",
+        "B"
+      ]
+    ]
+  },
+  "k10-mask-faces.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-mask-shapes.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -289,6 +348,12 @@
     "shorts": []
   },
   "k10-one-bottom-resistor.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-model-links.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -341,14 +406,24 @@
     "shorts": []
   },
   "k10-pad-shapes.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a drill partly crosses its land boundary"
-    ],
+    "notes": [],
+    "shorts": []
+  },
+  "k10-pad-strokes.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
     "shorts": []
   },
   "k10-padstack.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-part-copper.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -452,7 +527,19 @@
     "notes": [],
     "shorts": []
   },
+  "k10-zone-drawn.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-zone-ids.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zone-layers.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -463,6 +550,14 @@
     "isolated": {
       "A": 2,
       "GND": 4
+    },
+    "notes": [],
+    "shorts": []
+  },
+  "k10-zone-unfilled.kicad_pcb": {
+    "complete": true,
+    "isolated": {
+      "GND": 1
     },
     "notes": [],
     "shorts": []
@@ -519,7 +614,19 @@
     "notes": [],
     "shorts": []
   },
+  "k9-custom-paste.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k9-paste-ratio.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "line-styles.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],
@@ -738,11 +845,9 @@
     "shorts": []
   },
   "pad-shapes.kicad_pcb": {
-    "complete": false,
+    "complete": true,
     "isolated": {},
-    "notes": [
-      "Copper connectivity was not checked: a drill partly crosses its land boundary"
-    ],
+    "notes": [],
     "shorts": []
   },
   "rim-glyph-1-10.kicad_pcb": {

@@ -168,14 +168,24 @@ pub(crate) fn settle(
                 let Some(board) = doc.boards.get_mut("board") else {
                     return Err(refused(&found));
                 };
-                if !unzone(board, source, &id, &mut limits.work)? {
+                let Some(pieces) = unzone(board, source, &id, &mut limits.work)? else {
                     return Err(refused(&found));
-                }
-                let message =
-                    "The outline or saved copper of this zone cannot make a zone, so the new file \
-                 holds the copper as plain shapes. You cannot fill it again there. Draw the \
-                 zone again if you need to.";
-                let note = Note::new("target.intent_flattened", Stage::Encode, message);
+                };
+                let (code, message) = if pieces == 0 {
+                    (
+                        "target.feature_dropped",
+                        "The outline of this zone cannot make a zone, and it has no saved copper, \
+                         so it is missing from the new file. Draw the zone again there.",
+                    )
+                } else {
+                    (
+                        "target.intent_flattened",
+                        "The outline or saved copper of this zone cannot make a zone, so the new \
+                         file holds the copper as plain shapes. You cannot fill it again there. \
+                         Draw the zone again if you need to.",
+                    )
+                };
+                let note = Note::new(code, Stage::Encode, message);
                 doc.notes.push(note.with_path(object.path()));
                 continue;
             }
@@ -212,7 +222,7 @@ fn refused(findings: &[&Finding]) -> Refusal {
 }
 
 /// ` near (1.0000, 2.0000) mm`, or nothing.
-fn near(place: Option<b::Point>) -> String {
+pub(crate) fn near(place: Option<b::Point>) -> String {
     // Adding zero turns a negative zero into zero.
     let round = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
     place.map_or(String::new(), |p| {
@@ -853,6 +863,9 @@ fn remove(board: &mut n::Board, object: &Object) {
             }
             for variant in board.variants.values_mut() {
                 variant.overrides.remove(id);
+            }
+            for group in board.groups.values_mut() {
+                (group.members).retain(|m| m.kind != n::ObjectKind::Component || m.id != *id);
             }
         }
     }

@@ -1,5 +1,6 @@
 //! Copper observed in the pinned SparkFun boards; see docs/eagle/format-notes.md.
 use super::*;
+use board_model::PartFields;
 pub(super) type Attrs = BTreeMap<String, String>;
 type PackageShape = (String, Attrs, Vec<Attrs>);
 const LIMIT: usize = 200_000;
@@ -74,6 +75,22 @@ fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadErro
     }
     Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
 }
+
+/// The data fields of a part, from its saved attributes. `NAME` and `VALUE` only place the part's
+/// name and value on the board. Whether an attribute shows, `display`, stays with its text in
+/// `silk.rs`, so a field never draws anything.
+fn part_properties(attributes: &[Attrs], tally: &mut PartFields) -> BTreeMap<String, String> {
+    let mut fields = BTreeMap::new();
+    for a in attributes {
+        let name = a.get("name").map(String::as_str).unwrap_or_default();
+        if !matches!(name, "NAME" | "VALUE") {
+            let value = a.get("value").map(String::as_str).unwrap_or_default();
+            tally.add(&mut fields, name, value);
+        }
+    }
+    fields
+}
+
 /// A full circle as two arcs. `pour.rs` reads a pad's inner ring back from the first one.
 fn circle(center: Point, radius: f64) -> Contour {
     let half = |start_deg| Segment::Arc {
@@ -288,6 +305,7 @@ impl Saved {
         self,
         ids: &[u8],
         legend_ids: &[u8],
+        drawings: &BTreeSet<usize>,
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
@@ -335,25 +353,6 @@ impl Saved {
                 );
             }
         }
-        // NAME and VALUE become the part's name and value. No other attribute has a field.
-        let values = self
-            .attributes
-            .values()
-            .flatten()
-            .filter(|a| {
-                !matches!(a.get("name").map(String::as_str), Some("NAME" | "VALUE"))
-                    && a.get("value").is_some_and(|v| !v.is_empty())
-            })
-            .count();
-        if values > 0 {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!(
-                    "{values} part attribute values omitted as part data: a part keeps its name, value, and package, and a shown attribute stays as silkscreen text only"
-                ),
-            );
-        }
         let mask = super::mask::Rules::new(rules, out);
         // The parts come before all drawing, so that what a part draws can name it. For each
         // element: the index of its part, when it can be placed.
@@ -361,7 +360,8 @@ impl Saved {
         // Counted per kind and reason, one note each after the pads.
         let mut dropped = BTreeMap::<String, usize>::new();
         let mut placed = Vec::new();
-        for el in &self.elements {
+        let mut field_tally = PartFields::default();
+        for (index, el) in self.elements.iter().enumerate() {
             let parsed = (|| {
                 Ok::<_, ReadError>((
                     get(el, "name")?.to_string(),
@@ -384,6 +384,12 @@ impl Saved {
                 continue;
             };
             *names.entry(owner.clone()).or_default() += 1;
+            // `capture` files an attribute under the number of elements read by then.
+            let properties = self
+                .attributes
+                .get(&index.saturating_add(1))
+                .map(|attributes| part_properties(attributes, &mut field_tally))
+                .unwrap_or_default();
             for field in el.keys().filter(|k| {
                 if k.as_str() == "smashed"
                     && el
@@ -424,10 +430,12 @@ impl Saved {
                 side: if mirror { Side::Bottom } else { Side::Top },
                 models: Vec::new(),
                 models_hidden: false,
+                hidden_models: Vec::new(),
                 source_kind: String::new(),
                 comment: el.get("value").cloned().unwrap_or_default(),
                 fitted: true,
                 height: None,
+                properties,
             });
             placed.push(Some((
                 out.board.components.len().saturating_sub(1),
@@ -447,6 +455,7 @@ impl Saved {
             &owners,
             &self.attributes,
             legend_ids,
+            drawings,
             &mut unkept,
             &mut copied,
             out,
@@ -982,7 +991,7 @@ impl Saved {
                             "layer".into(),
                             if side == Side::Top { "31" } else { "32" }.into(),
                         );
-                        match super::silk::layer(&attrs, false, ids, out) {
+                        match super::silk::layer(&attrs, false, ids, &BTreeSet::new(), out) {
                             Ok(paste_layer) => {
                                 // A layer map may send the cream layer to another role; the
                                 // opening is then drawn there.
@@ -1044,6 +1053,7 @@ impl Saved {
                 ),
             );
         }
+        out.notes.extend(field_tally.notes());
         let repeats = names.values().filter(|n| **n > 1).count();
         if repeats > 0 {
             note(

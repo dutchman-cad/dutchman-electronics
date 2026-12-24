@@ -14,7 +14,9 @@
 //!   edge. The arc runs counter-clockwise from its start to its end angle, like an outline arc of
 //!   `/Board6/Data` (see `board.rs`).
 //!
-//! Where every edge is straight, the vertices are the n pairs of `f64` of the plain record. The
+//! Where every edge is straight, the vertices are the n pairs of `f64` of the plain record,
+//! rounded to the nearest whole unit. A number halfway between two units goes either way (openly
+//! licensed boards have both), so the two may differ by exactly a half. The
 //! round board cutout of `outline-with-arcs` is two half circles here (center (40, 15) mm,
 //! radius 2, 0 to 180 and 180 to 360 degrees, the last vertex with byte 0) but a polygon of 35
 //! corners in `/Regions6/Data`. So the reader reads the plain streams, takes the arcs from here
@@ -116,7 +118,7 @@ fn same_record(plain: &[u8], shaped: &[u8]) -> Option<Option<Vec<Vertex>>> {
             let int: [u8; 4] = v.get(offset..offset + 4)?.try_into().ok()?;
             let float: [u8; 8] = plain.get(coord_at..coord_at + 8)?.try_into().ok()?;
             let diff = f64::from_le_bytes(float) - f64::from(i32::from_le_bytes(int));
-            if diff.abs() >= 0.5 {
+            if diff.abs() > 0.5 {
                 return None;
             }
         }
@@ -215,6 +217,26 @@ mod tests {
         assert!(!repeats(&shaped[..shaped.len() - 3], &plain, KIND));
         assert!(!repeats(&[0x42, 1, 2], &plain, KIND));
         assert!(!repeats(&[KIND, 0xff, 0xff, 0xff, 0x7f], &plain, KIND));
+    }
+
+    #[test]
+    fn a_corner_halfway_between_two_units_may_be_rounded_either_way() {
+        let square = [(0, 0), (1000, 0), (1000, 1000), (0, 1000)];
+        let plain = record(&square, false);
+        let shaped = record(&square, true);
+        // The x of the second corner of the plain record.
+        let x = plain.len() - 3 * 16;
+        for (value, same) in [
+            (999.5, true),
+            (1000.5, true),
+            (999.75, true),
+            (999.375, false),
+            (1000.625, false),
+        ] {
+            let mut moved = plain.clone();
+            moved[x..x + 8].copy_from_slice(&f64::to_le_bytes(value));
+            assert_eq!(repeats(&shaped, &moved, KIND), same, "{value}");
+        }
     }
 
     #[test]

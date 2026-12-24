@@ -3,12 +3,14 @@
 //! A plain copper region becomes a filled graphic, never a zone. A zone keeps its designed
 //! boundary and known settings; its saved fill is written only when it is current. A keepout
 //! becomes a rule area. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
+use super::annotations::{area_in_footprint, owner as part_of};
+use super::marks::Marks;
 use super::{point, quoted};
 use dutchman_board_core::{not_written, Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
-    FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region,
-    Restriction, Side, Thermal, ThermalMode, Zone,
+    FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, ObjectKind, Point,
+    Region, Restriction, Side, Thermal, ThermalMode, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,7 +45,7 @@ pub(super) fn write(
     board: &Board,
     copper: &[(String, String)],
     budget: &Budget,
-    output: &mut String,
+    (output, marks): (&mut String, &mut Marks),
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<Vec<String>, Refusal> {
@@ -61,18 +63,107 @@ pub(super) fn write(
     };
     for (id, region) in &board.copper_regions {
         writer.check()?;
+        // A shape of a part is in its footprint.
+        if part_of(board, region.owner.as_ref()).is_some() {
+            continue;
+        }
+        let from = writer.output.len();
         writer.copper_region(&format!("{path}/copper_regions/{id}"), region, false)?;
+        let locked = region.locked == Some(true);
+        marks.stamp(writer.output, from, ObjectKind::CopperRegion, id, locked);
     }
     for (id, zone) in &board.zones {
         writer.check()?;
+        let from = writer.output.len();
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
+        // A KiCad zone has its lock among its own words.
+        let own = has_kicad_settings(zone) && !written_as_shapes(zone);
+        let locked = !own && zone.locked == Some(true);
+        marks.stamp(writer.output, from, ObjectKind::Zone, id, locked);
     }
     writer.unordered_zones()?;
     for (id, keepout) in &board.keepouts {
         writer.check()?;
+        let from = writer.output.len();
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
+        let locked = keepout.locked == Some(true);
+        marks.stamp(writer.output, from, ObjectKind::Keepout, id, locked);
     }
     Ok(writer.shapes)
+}
+
+/// The copper shapes of each part that owns some, as they stand in its footprint: in its frame,
+/// with the net of each. KiCad keeps the net that a shape of a footprint states.
+pub(super) fn footprint_shapes(
+    board: &Board,
+    copper: &[(String, String)],
+    budget: &Budget,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<BTreeMap<Id, String>, Refusal> {
+    let mut output = String::new();
+    // Where the text of each shape is, and whose it is.
+    let mut spans: Vec<(&Id, std::ops::Range<usize>)> = Vec::new();
+    let mut writer = Writer {
+        board,
+        layers: layer_names(board, copper),
+        stacked: !copper.is_empty(),
+        meter: WorkMeter::new(budget),
+        report: NoteMeter::default(),
+        budget,
+        output: &mut output,
+        notes,
+        placed: Vec::new(),
+        shapes: Vec::new(),
+    };
+    for (id, region) in &board.copper_regions {
+        let Some(part) = part_of(board, region.owner.as_ref()) else {
+            continue;
+        };
+        let Some(component) = board.components.get(part) else {
+            continue;
+        };
+        writer.check()?;
+        let path = format!("{path}/copper_regions/{id}");
+        let turned: Option<Vec<_>> = region
+            .regions
+            .iter()
+            .map(|area| area_in_footprint(&component.placement, area))
+            .collect();
+        let Some(regions) = turned else {
+            writer.dropped(
+                &path,
+                "This copper shape of a part has a curve that we cannot turn with the part, so \
+                 it is missing from the new file",
+            );
+            continue;
+        };
+        let local = CopperRegion {
+            regions,
+            ..region.clone()
+        };
+        let from = writer.output.len();
+        writer.copper_region(&path, &local, false)?;
+        spans.push((part, from..writer.output.len()));
+        if region.locked == Some(true) {
+            writer.left_out(&format!("{path}/locked"));
+        }
+    }
+    let mut held: BTreeMap<Id, String> = BTreeMap::new();
+    for (part, span) in spans {
+        let text = held.entry(part.clone()).or_default();
+        // Each shape is one line.
+        for line in output.get(span).unwrap_or_default().split_inclusive('\n') {
+            match line.strip_prefix("(gr_") {
+                Some(rest) => {
+                    text.push_str("(fp_");
+                    text.push_str(rest);
+                }
+                None => text.push_str(line),
+            }
+        }
+    }
+    Ok(held)
 }
 
 /// The written name of each copper layer. Internal layers have one only in the layer table.
@@ -346,12 +437,13 @@ impl Writer<'_> {
         if net.is_empty() && copper.net != NetRef::Unconnected && !of_zone {
             self.dropped(&format!("{path}/net"), UNKNOWN);
         }
+        // The lock is added to the written shapes.
         self.metadata(
             path,
             &copper.name,
             &copper.attributes,
             &copper.source_ref,
-            copper.locked,
+            None,
         );
         Ok(())
     }
@@ -398,13 +490,9 @@ impl Writer<'_> {
         if layers.is_empty() {
             return Ok(());
         }
-        if layers.len() > 1 {
-            self.flattened(
-                &format!("{path}/layers"),
-                "A zone on several layers becomes one zone on each layer, so a later change \
-                 must be made to each",
-            );
-        }
+        // One KiCad zone holds all the layers: the document gives them one outline, net, priority,
+        // and set of settings, and only the saved fill differs.
+        layers.sort_by_key(|(_, name)| rank(name));
         for (i, region) in zone.boundary.iter().enumerate() {
             self.check()?;
             if !region.holes.is_empty() && holes.is_empty() {
@@ -434,13 +522,7 @@ impl Writer<'_> {
                  does not give every fill setting and a new fill could break connections. You \
                  cannot fill or reshape it in KiCad",
             );
-            self.metadata(
-                path,
-                &zone.name,
-                &zone.attributes,
-                &zone.source_ref,
-                zone.locked,
-            );
+            self.metadata(path, &zone.name, &zone.attributes, &zone.source_ref, None);
             return self.fill_as_copper(path, zone, &BTreeMap::new());
         }
         let settings = self.zone_settings(path, zone);
@@ -459,16 +541,17 @@ impl Writer<'_> {
         };
         let fills = self.current_fill(path, zone)?;
         self.fill_as_copper(path, zone, &fills)?;
-        let written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
+        let mut written: Vec<String> = layers.iter().map(|(_, name)| name.clone()).collect();
+        written.dedup();
+        let on = layer_token(&written);
         let id = zone.attributes.get(UUID);
         let id = id.filter(|value| kicad && written_attribute(UUID, value));
-        let alone = layers.len() == 1 && boundary.rings.len() == 1;
-        let mut copy = 0_u8;
+        let alone = boundary.rings.len() == 1;
+        // The saved rings of each layer, each with the zone of the piece that has most of its
+        // corners.
+        let mut saved_fills = Vec::with_capacity(layers.len());
         for (layer, name) in layers {
-            let name = quoted(&name);
-            let empty = Vec::new();
-            let saved = fills.get(layer).unwrap_or(&empty);
-            // A saved ring goes into the zone of the piece that has most of its corners.
+            let saved = fills.get(layer).map_or(&[][..], Vec::as_slice);
             let mut owners = Vec::with_capacity(saved.len());
             for ring in saved {
                 // One region in one piece has nothing to choose between.
@@ -485,44 +568,39 @@ impl Writer<'_> {
                      missing there. Fill the zones again and check it",
                 );
             }
-            for (piece, outline) in boundary.rings.iter().enumerate() {
-                let uuid = id.map(|id| copy_uuid(id, (!alone).then_some(copy)));
-                copy = copy.wrapping_add(1);
-                let uuid = uuid.unwrap_or_default();
-                self.output.push_str(&format!(
-                    "(zone{net}{locked} (layer {name}){named}{uuid} {display}{settings}\n(polygon {})\n",
-                    points(&outline.corners)
-                ));
-                for hole in &holes {
-                    self.output
-                        .push_str(&format!("(polygon {})\n", points(hole)));
-                }
-                for (ring, _) in saved
-                    .iter()
-                    .zip(&owners)
-                    .filter(|(_, o)| **o == Some(piece))
-                {
+            saved_fills.push((quoted(&name), saved, owners));
+        }
+        let mut copy = 0_u8;
+        for (piece, outline) in boundary.rings.iter().enumerate() {
+            let uuid = id.map(|id| copy_uuid(id, (!alone).then_some(copy)));
+            copy = copy.wrapping_add(1);
+            let uuid = uuid.unwrap_or_default();
+            self.output.push_str(&format!(
+                "(zone{net}{locked} {on}{named}{uuid} {display}{settings}\n(polygon {})\n",
+                points(&outline.corners)
+            ));
+            for hole in &holes {
+                self.output
+                    .push_str(&format!("(polygon {})\n", points(hole)));
+            }
+            for (name, saved, owners) in &saved_fills {
+                for (ring, _) in saved.iter().zip(owners).filter(|(_, o)| **o == Some(piece)) {
                     self.output.push_str(&format!(
                         "(filled_polygon (layer {name}) {})\n",
                         points(ring)
                     ));
                 }
-                self.output.push_str(")\n");
                 self.check()?;
             }
+            self.output.push_str(")\n");
+            self.check()?;
         }
         if kicad {
             let mut attributes = zone.attributes.clone();
             attributes.retain(|key, value| !written_attribute(key, value));
             self.metadata(path, &None, &attributes, &zone.source_ref, None);
         } else {
-            self.metadata(
-                path,
-                &zone.name,
-                &zone.attributes,
-                &zone.source_ref,
-                zone.locked,
-            );
+            self.metadata(path, &zone.name, &zone.attributes, &zone.source_ref, None);
         }
         self.placed.push(Placed {
             path: path.to_string(),
@@ -590,6 +668,7 @@ impl Writer<'_> {
                 continue;
             }
             let copper = CopperRegion {
+                owner: None,
                 name: None,
                 attributes: BTreeMap::new(),
                 source_ref: None,
@@ -939,7 +1018,11 @@ impl Writer<'_> {
             };
             rules.push_str(&format!(" ({token} {value})"));
         }
-        let mut written = false;
+        let mut layers: Vec<String> = layers.into_iter().collect();
+        layers.sort_by_key(|name| rank(name));
+        let on = layer_token(&layers);
+        // The rule areas written so far.
+        let mut areas = 0_usize;
         for (i, region) in keepout.regions.iter().enumerate() {
             self.check()?;
             let region_path = format!("{path}/regions/{i}");
@@ -959,26 +1042,23 @@ impl Writer<'_> {
             } else {
                 self.chorded(&region_path, boundary.deviation());
             }
-            for name in &layers {
-                for piece in &boundary.rings {
-                    self.output.push_str(&format!(
-                        "(zone (layer {}) {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
-                        quoted(name),
-                        points(&piece.corners)
-                    ));
-                    self.check()?;
-                }
+            for piece in &boundary.rings {
+                self.output.push_str(&format!(
+                    "(zone {on} {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
+                    points(&piece.corners)
+                ));
+                areas = areas.saturating_add(1);
+                self.check()?;
             }
-            written = true;
         }
-        if !written {
+        if areas == 0 {
             return Ok(());
         }
-        if layers.len() > 1 || keepout.regions.len() > 1 {
+        if areas > 1 {
             self.flattened(
                 path,
-                "A keepout on several layers or areas becomes one KiCad rule area for each, so \
-                 a later change must be made to each",
+                "A keepout with several areas becomes one KiCad rule area for each, so a later \
+                 change must be made to each",
             );
         }
         if !keepout.rule_overrides.is_empty() {
@@ -989,9 +1069,37 @@ impl Writer<'_> {
             &keepout.name,
             &keepout.attributes,
             &keepout.source_ref,
-            keepout.locked,
+            None,
         );
         Ok(())
+    }
+}
+
+/// The place of a written copper layer in KiCad's stack, from the front to the back.
+fn rank(name: &str) -> u32 {
+    let inner = name
+        .strip_prefix("In")
+        .and_then(|rest| rest.strip_suffix(".Cu"))
+        .and_then(|number| number.parse().ok());
+    match name {
+        "F.Cu" => 0,
+        _ => inner.unwrap_or(u32::MAX),
+    }
+}
+
+/// The layer token of a zone or a rule area: `layer` for one layer, `layers` for several.
+fn layer_token(names: &[String]) -> String {
+    match names {
+        [name] => format!("(layer {})", quoted(name)),
+        _ => {
+            let mut token = String::from("(layers");
+            for name in names {
+                token.push(' ');
+                token.push_str(&quoted(name));
+            }
+            token.push(')');
+            token
+        }
     }
 }
 
@@ -1001,7 +1109,7 @@ pub(super) fn has_kicad_settings(zone: &Zone) -> bool {
 }
 
 /// The attribute that holds the ID of a KiCad zone.
-const UUID: &str = "kicad.uuid";
+pub(super) const UUID: &str = "kicad.uuid";
 
 const TEARDROP: &str = "A teardrop becomes an ordinary zone, so that KiCad keeps it when you fill \
      the zones. KiCad's teardrop tool does not change it any more";

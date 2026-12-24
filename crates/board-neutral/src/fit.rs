@@ -14,6 +14,20 @@ pub const SOURCE_KIND: &str = "source_kind";
 /// does not separate "marked as fitted" from "no such mark", so both become fitted.
 pub(crate) fn part(source: &b::Placement, out: &mut n::Component) {
     out.fitted = Some(source.fitted);
+    for (name, value) in &source.properties {
+        // The document gives this name a meaning of its own, so a source's field of the same
+        // name takes a number.
+        let mut written = name.clone();
+        if name == SOURCE_KIND {
+            let mut number = 2usize;
+            written = format!("{name}_{number}");
+            while source.properties.contains_key(&written) {
+                number = number.saturating_add(1);
+                written = format!("{name}_{number}");
+            }
+        }
+        out.properties.insert(written, value.clone());
+    }
     if !source.source_kind.is_empty() {
         out.properties
             .insert(SOURCE_KIND.into(), source.source_kind.clone());
@@ -99,5 +113,46 @@ pub(crate) fn variants(board: &b::Board, out: &mut n::Board, doc: &mut n::Docume
                 overrides,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_field_cannot_take_a_name_the_document_gives_a_meaning(
+    ) -> Result<(), serde_json::Error> {
+        let fields = [("MPN", "a"), ("source_kind", "b"), ("source_kind_2", "c")];
+        let source = b::Placement {
+            designator: "R1".into(),
+            footprint: "0603".into(),
+            at: b::Point { x: 0.0, y: 0.0 },
+            rotation_deg: 0.0,
+            side: b::Side::Top,
+            models: Vec::new(),
+            models_hidden: false,
+            hidden_models: Vec::new(),
+            source_kind: String::new(),
+            comment: String::new(),
+            fitted: true,
+            height: None,
+            properties: fields.map(|(k, v)| (k.to_string(), v.to_string())).into(),
+        };
+        let mut part: n::Component = serde_json::from_value(serde_json::json!({
+            "footprint": "f", "designator": "R1",
+            "placement": {"position": {"x": 0, "y": 0}, "side": "top"},
+            "body_mode": "unknown"}))?;
+        super::part(&source, &mut part);
+        let written: Vec<(&str, &str)> = part
+            .properties
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            written,
+            [("MPN", "a"), ("source_kind_2", "c"), ("source_kind_3", "b")]
+        );
+        Ok(())
     }
 }

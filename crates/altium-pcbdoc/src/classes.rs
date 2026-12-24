@@ -1,4 +1,5 @@
-//! Net classes: the nets a designer grouped under one name, from `/Classes6/Data`.
+//! Net and component classes: the nets and parts a designer grouped under one name, from
+//! `/Classes6/Data`.
 //!
 //! Worked out from our own CC0 test boards and from openly licensed boards whose terms allow
 //! inspection (see LEGAL.md); `docs/altium-design-rules.md` lists the evidence for each field. The
@@ -21,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use board_model::{english_list, Conjunction, NetClass, Note, Severity};
+use board_model::{english_list, Conjunction, NetClass, Note, PartClass, Severity};
 
 use crate::board::{Properties, MAX_NAME_BYTES};
 use crate::components::text_records;
@@ -29,7 +30,10 @@ use crate::components::text_records;
 /// The most net classes read from one board.
 const MAX_NET_CLASSES: usize = 10_000;
 
-/// The most members read from one board, all net classes together.
+/// The most component classes read from one board.
+const MAX_PART_CLASSES: usize = 10_000;
+
+/// The most members read from one board, all classes of one kind together.
 const MAX_MEMBERS: usize = 200_000;
 
 /// The most names one note gives; it counts the rest.
@@ -41,19 +45,23 @@ const MAX_NAMED_CHARS: usize = 64;
 /// What becomes of a class record.
 enum Class {
     Nets(NetClass),
+    /// A component class of the designer's: its name and the designators of its members.
+    Parts(String, BTreeSet<String>),
     /// One that Altium makes itself. It holds nothing the designer chose.
     Altium,
     /// One of the designer's that holds something else, by what it holds.
     Other(&'static str, &'static str),
     /// A net class in a form that no board shows.
     Unproved,
+    /// A component class in a form that no board shows.
+    UnprovedParts,
 }
 
-/// The designer's classes that hold no nets, for one and for several. The kinds follow from the
-/// names of Altium's own classes, such as `All Polygons`. No board of ours tells another kind.
+/// The designer's classes that hold neither nets nor parts, for one and for several. The kinds
+/// follow from the names of Altium's own classes, such as `All Polygons`. No board of ours tells
+/// another kind.
 fn other(kind: &str) -> Class {
     let (one, several) = match kind {
-        "1" => ("component class", "component classes"),
         "2" => ("from-to class", "from-to classes"),
         "3" => ("pad class", "pad classes"),
         "4" => ("layer class", "layer classes"),
@@ -82,7 +90,7 @@ fn class(record: &Properties) -> Class {
     if whole_kind || by_place {
         return Class::Altium;
     }
-    if kind != "0" {
+    if kind != "0" && kind != "1" {
         return other(kind);
     }
     let name = text("NAME");
@@ -91,11 +99,19 @@ fn class(record: &Properties) -> Class {
         && !name.is_empty()
         && name.len() <= MAX_NAME_BYTES;
     if !as_seen {
-        return Class::Unproved;
+        return if kind == "1" {
+            Class::UnprovedParts
+        } else {
+            Class::Unproved
+        };
+    }
+    let members = members().map(|member| member.trim().to_string()).collect();
+    if kind == "1" {
+        return Class::Parts(name.to_string(), members);
     }
     Class::Nets(NetClass {
         name: name.to_string(),
-        nets: members().map(|net| net.trim().to_string()).collect(),
+        nets: members,
     })
 }
 
@@ -113,10 +129,76 @@ fn counted(count: usize, one: &str, several: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { several })
 }
 
-/// Reads the designer's net classes, in the file's order, with those of their members that are in
-/// `nets`, the names of `/Nets6/Data`. What is left out gets a counted note, and so does a stream
-/// that cannot be read: a board without its classes is still the same board.
-pub(crate) fn read(data: Option<&[u8]>, nets: &[String], notes: &mut Vec<Note>) -> Vec<NetClass> {
+/// Notes what we read and only a conversion to another board format keeps. Every other output, such
+/// as the package for SolidCraft, has no place for it, so its report says that it is left out. The
+/// message also goes to `kept`, and a conversion takes the note out.
+pub(crate) fn only_converted(
+    (count, one, several): (usize, &str, &str),
+    notes: &mut Vec<Note>,
+    kept: &mut BTreeSet<String>,
+) {
+    if count == 0 {
+        return;
+    }
+    let message = format!(
+        "{} omitted (not supported yet)",
+        counted(count, one, several)
+    );
+    kept.insert(message.clone());
+    notes.push(Note {
+        severity: Severity::Dropped,
+        message,
+    });
+}
+
+/// The note about members of `what` that `stream` does not have.
+struct Unknown {
+    count: usize,
+    named: Vec<String>,
+}
+
+impl Unknown {
+    fn new() -> Self {
+        Unknown {
+            count: 0,
+            named: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, member: &str, class: &str) {
+        self.count = self.count.saturating_add(1);
+        if self.named.len() < MAX_NAMED {
+            let named = format!("{} in {}", quoted(member), quoted(class));
+            self.named.push(named);
+        }
+    }
+
+    fn message(mut self, one: &str, several: &str, missing: &str) -> Option<String> {
+        if self.count == 0 {
+            return None;
+        }
+        let more = self.count.saturating_sub(self.named.len());
+        if more > 0 {
+            self.named.push(format!("{more} more"));
+        }
+        Some(format!(
+            "{} omitted: {missing}: {}",
+            counted(self.count, one, several),
+            english_list(&self.named, Conjunction::And)
+        ))
+    }
+}
+
+/// Reads the designer's net classes and component classes, each kind in the file's order, with
+/// those of their members that are in `nets`, the names of `/Nets6/Data`, or in `parts`, the
+/// designators of the board's parts in their order. What is left out gets a counted note, and so
+/// does a stream that cannot be read: a board without its classes is still the same board.
+pub(crate) fn read(
+    data: Option<&[u8]>,
+    nets: &[String],
+    parts: &[&str],
+    notes: &mut Vec<Note>,
+) -> (Vec<NetClass>, Vec<PartClass>) {
     let mut omitted = |message: String| {
         notes.push(Note {
             severity: Severity::Dropped,
@@ -127,49 +209,71 @@ pub(crate) fn read(data: Option<&[u8]>, nets: &[String], notes: &mut Vec<Note>) 
         Some(Ok(records)) => records,
         Some(Err(why)) => {
             omitted(format!("the classes of the board are omitted: {why}"));
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
-        None => return Vec::new(),
+        None => return (Vec::new(), Vec::new()),
     };
     let known: BTreeSet<&str> = (nets.iter().map(String::as_str))
         .filter(|name| !name.is_empty())
         .collect();
-    let mut classes = Vec::new();
-    let mut others: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    let (mut unproved, mut past, mut members, mut unknown) = (0usize, 0usize, 0usize, 0usize);
-    let mut unknown_names = Vec::new();
-    for record in &records {
-        let mut class = match class(record) {
-            Class::Altium => continue,
-            Class::Other(one, several) => {
-                *others.entry((one, several)).or_default() += 1;
-                continue;
-            }
-            Class::Unproved => {
-                unproved += 1;
-                continue;
-            }
-            Class::Nets(class) => class,
-        };
-        // A class with only some of its nets would say something the file does not.
-        let with_these = members.saturating_add(class.nets.len());
-        if classes.len() >= MAX_NET_CLASSES || with_these > MAX_MEMBERS {
-            past += 1;
-            continue;
+    let mut designators: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, &name) in parts.iter().enumerate() {
+        if !name.is_empty() {
+            designators.entry(name).or_default().push(i);
         }
-        members = with_these;
-        let name = &class.name;
-        class.nets.retain(|net| {
-            let found = known.contains(net.as_str());
-            if !found {
-                unknown += 1;
-                if unknown_names.len() < MAX_NAMED {
-                    unknown_names.push(format!("{} in {}", quoted(net), quoted(name)));
+    }
+    let mut classes = Vec::new();
+    let mut part_classes = Vec::new();
+    let mut others: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let (mut unproved, mut past, mut members) = (0usize, 0usize, 0usize);
+    let (mut unproved_parts, mut past_parts, mut held) = (0usize, 0usize, 0usize);
+    let mut unknown = Unknown::new();
+    let mut unknown_parts = Unknown::new();
+    for record in &records {
+        match class(record) {
+            Class::Altium => {}
+            Class::Other(one, several) => *others.entry((one, several)).or_default() += 1,
+            Class::Unproved => unproved += 1,
+            Class::UnprovedParts => unproved_parts += 1,
+            Class::Nets(mut class) => {
+                // A class with only some of its nets would say something the file does not.
+                let with_these = members.saturating_add(class.nets.len());
+                if classes.len() >= MAX_NET_CLASSES || with_these > MAX_MEMBERS {
+                    past += 1;
+                    continue;
                 }
+                members = with_these;
+                let name = &class.name;
+                class.nets.retain(|net| {
+                    let found = known.contains(net.as_str());
+                    if !found {
+                        unknown.add(net, name);
+                    }
+                    found
+                });
+                classes.push(class);
             }
-            found
-        });
-        classes.push(class);
+            Class::Parts(name, designated) => {
+                // Parts that share a designator are all members, so they count one by one.
+                let with_these = designated.iter().fold(held, |sum, member| {
+                    let parts = designators.get(member.as_str()).map_or(1, Vec::len);
+                    sum.saturating_add(parts)
+                });
+                if part_classes.len() >= MAX_PART_CLASSES || with_these > MAX_MEMBERS {
+                    past_parts += 1;
+                    continue;
+                }
+                held = with_these;
+                let mut found = BTreeSet::new();
+                for member in &designated {
+                    match designators.get(member.as_str()) {
+                        Some(at) => found.extend(at.iter().copied()),
+                        None => unknown_parts.add(member, &name),
+                    }
+                }
+                part_classes.push(PartClass { name, parts: found });
+            }
+        }
     }
     if !others.is_empty() {
         let list: Vec<String> = others
@@ -181,31 +285,47 @@ pub(crate) fn read(data: Option<&[u8]>, nets: &[String], notes: &mut Vec<Note>) 
             english_list(&list, Conjunction::And)
         ));
     }
-    if unproved > 0 {
-        omitted(format!(
-            "{} omitted: the record has a form that is not supported yet",
-            counted(unproved, "net class", "net classes")
-        ));
-    }
-    if past > 0 {
-        omitted(format!(
-            "{} omitted: past the limit of {MAX_NET_CLASSES} net classes with {MAX_MEMBERS} \
-             members",
-            counted(past, "net class", "net classes")
-        ));
-    }
-    if unknown > 0 {
-        let more = unknown.saturating_sub(unknown_names.len());
-        if more > 0 {
-            unknown_names.push(format!("{more} more"));
+    for (count, one, several) in [
+        (unproved, "net class", "net classes"),
+        (unproved_parts, "component class", "component classes"),
+    ] {
+        if count > 0 {
+            omitted(format!(
+                "{} omitted: the record has a form that is not supported yet",
+                counted(count, one, several)
+            ));
         }
-        omitted(format!(
-            "{} omitted: /Nets6/Data does not have the net: {}",
-            counted(unknown, "member of a net class", "members of net classes"),
-            english_list(&unknown_names, Conjunction::And)
-        ));
     }
-    classes
+    for (count, one, several, limit) in [
+        (past, "net class", "net classes", MAX_NET_CLASSES),
+        (
+            past_parts,
+            "component class",
+            "component classes",
+            MAX_PART_CLASSES,
+        ),
+    ] {
+        if count > 0 {
+            omitted(format!(
+                "{} omitted: past the limit of {limit} {several} with {MAX_MEMBERS} members",
+                counted(count, one, several)
+            ));
+        }
+    }
+    let unknown = unknown.message(
+        "member of a net class",
+        "members of net classes",
+        "/Nets6/Data does not have the net",
+    );
+    let unknown_parts = unknown_parts.message(
+        "member of a component class",
+        "members of component classes",
+        "no part of the board has the designator",
+    );
+    for message in unknown.into_iter().chain(unknown_parts) {
+        omitted(message);
+    }
+    (classes, part_classes)
 }
 
 #[cfg(test)]
@@ -228,7 +348,7 @@ mod tests {
         let data: Vec<u8> = records.iter().flat_map(|r| record(r)).collect();
         let nets: Vec<String> = nets.iter().map(|n| n.to_string()).collect();
         let mut notes = Vec::new();
-        let classes = read(Some(&data), &nets, &mut notes);
+        let (classes, _) = read(Some(&data), &nets, &[], &mut notes);
         assert!(notes.iter().all(|n| n.severity == Severity::Dropped));
         (classes, notes.into_iter().map(|n| n.message).collect())
     }
@@ -268,7 +388,7 @@ mod tests {
     fn other_classes_are_counted_by_what_they_hold() {
         let (classes, notes) = read_all(
             &[
-                "NAME=a|KIND=1|SUPERCLASS=FALSE|M0=R1",
+                "NAME=a|KIND=3|SUPERCLASS=FALSE|M0=R1-1",
                 "NAME=b|KIND=6|SUPERCLASS=FALSE|M0=USB",
                 "NAME=c|KIND=6|SUPERCLASS=FALSE",
                 "NAME=d|KIND=5|SUPERCLASS=FALSE",
@@ -280,7 +400,7 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "2 classes of an unknown kind, 1 component class, and 2 differential pair classes \
+                "2 classes of an unknown kind, 2 differential pair classes, and 1 pad class \
                  omitted (not supported yet)"
             ]
         );
@@ -325,6 +445,36 @@ mod tests {
     }
 
     #[test]
+    fn component_classes_hold_the_parts_by_designator() {
+        let data: Vec<u8> = [
+            "NAME=Analog|KIND=1|SUPERCLASS=FALSE|M0=U1|M1=R1|M2=gone",
+            "NAME=Old|KIND=1|M0=R1",
+            "NAME=Empty|KIND=1|SUPERCLASS=FALSE",
+        ]
+        .iter()
+        .flat_map(|r| record(r))
+        .collect();
+        let mut notes = Vec::new();
+        // Two parts share the designator R1; the part without one is nobody's member.
+        let (nets, parts) = read(Some(&data), &[], &["R1", "U1", "", "R1"], &mut notes);
+        assert!(nets.is_empty());
+        let held = |name: &str, parts: &[usize]| PartClass {
+            name: name.into(),
+            parts: parts.iter().copied().collect(),
+        };
+        assert_eq!(parts, [held("Analog", &[0, 1, 3]), held("Empty", &[])]);
+        let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "1 component class omitted: the record has a form that is not supported yet",
+                "1 member of a component class omitted: no part of the board has the designator: \
+                 \"gone\" in \"Analog\"",
+            ]
+        );
+    }
+
+    #[test]
     fn hostile_streams_are_bounded() {
         // One class with more members than we read is left out whole; the next one stays.
         let many: String = (0..=MAX_MEMBERS).map(|i| format!("|M{i}=n{i}")).collect();
@@ -344,12 +494,12 @@ mod tests {
         assert!(notes[0].starts_with("2 net classes omitted: past"));
 
         let mut notes = Vec::new();
-        assert!(read(None, &[], &mut notes).is_empty());
-        assert!(read(Some(&[]), &[], &mut notes).is_empty());
+        assert!(read(None, &[], &[], &mut notes).0.is_empty());
+        assert!(read(Some(&[]), &[], &[], &mut notes).0.is_empty());
         assert!(notes.is_empty());
         for broken in [&[1][..], &[255, 255, 255, 255, b'|']] {
             let mut notes = Vec::new();
-            assert!(read(Some(broken), &[], &mut notes).is_empty());
+            assert!(read(Some(broken), &[], &[], &mut notes).0.is_empty());
             assert_eq!(notes.len(), 1);
             assert!(notes[0].message.contains("omitted"), "{notes:?}");
         }

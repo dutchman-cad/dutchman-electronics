@@ -116,27 +116,27 @@ We do not claim full layer-boundary parity.
 
 ## Dimension reference drawings
 
-We read aligned, orthogonal, radial, leader, and center reference strokes in
-ordinary display. We use the saved points, height, extension height, extension
-offset, and line thickness. Center marks are symmetric crosses about the first
-point. Aligned strokes use the perpendicular to the measured segment;
-orthogonal strokes use the saved orientation. Radial strokes continue by the
-saved leader length. We retain each saved `gr_text` without regenerating its
-number, units, or position. The radial and leader records in this board save
-text at page (0,0); we retain that position rather than inferring a new one.
-Center records have no text or arrows.
+We read aligned, orthogonal, radial, leader, and center dimensions, of the board
+and of footprints, whose dimension points are board coordinates. We draw what
+KiCad 10.0.9 plots for our CC0 `k10-dimension-arrows`: extension lines, the
+dimension line, arrowheads (two wings at 27.5 degrees, each `arrow_length`
+long, and a tail of twice that behind an inward arrow), the center cross and
+leader of a radius, and the cross of a center mark. We keep each saved `gr_text`
+without computing its number, units, or position again.
 
-We test extension endpoints, reference strokes at arrow tips, and saved text
-positions within 0.001 mm in `tests/dimensions.rs`. The tests cite the original
-README values and the saved board fields. We also check all six columns reach
-their silk, copper, or mask destinations, while STEP display retains its measured
-omission. Malformed geometry and unsupported dimension kinds receive Dropped
-notes instead of partial strokes.
+We leave out the line from a leader's or a radius dimension's end to its text,
+and the frame around that text: they follow the text's extent in KiCad's font.
+A dimension line with its text in it (text position mode 1) is drawn whole.
 
-We still omit arrowhead wings and their direction settings: neither the board
-nor its README establishes the default wing angle. Arrow tips are retained as
-reference-stroke endpoints; wing-end parity is not established. We also omit
-automatic radial/leader text connections and frames. Each omission receives a
-Dropped note. These are reference drawings, not complete dimension rendering;
-we need independent geometry measurements before claiming full parity. We have
-not changed the board or its README.
+A converted KiCad board gets real dimensions again, with the tokens of KiCad's
+published format, for dimensions on silkscreen and note layers. So does an Eagle
+board, for the dimensions that [its reader keeps](dimensions.md). The neutral
+document keeps each one in the `board_neutral.dimensions` extension beside its
+lines and text; a record whose lines were changed is not used. Dimensions on
+copper and mask layers, and every dimension in other formats, are fixed lines
+and text, and a counted note says that they no longer follow the board.
+Circuit JSON gets the lines and text, not its own dimension elements.
+
+`tests/dimensions.rs` and `tests/dimension_arrows.rs` check the strokes within
+0.001 mm. STEP display keeps its measured omission. Malformed geometry and
+unsupported dimension kinds receive Dropped notes instead of partial strokes.

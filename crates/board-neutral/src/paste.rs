@@ -55,9 +55,10 @@ impl<'a> Pastes<'a> {
     /// are described as if it were placed on the top.
     pub(crate) fn pad(&mut self, pad: usize, flip: bool, stack: &mut n::Padstack) {
         let mut ruled = false;
+        let footprint = self.board.footprint_paste.contains(&pad);
         if let Some(paste) = self.board.pad_paste.get(&pad) {
             if let Some(side) = face(self.board, pad) {
-                ruled |= self.on_side(*paste, side, flip, stack);
+                ruled |= self.on_side(*paste, side, (flip, footprint), stack);
             } else if *paste != b::PadPaste::Off {
                 self.faceless += 1;
             }
@@ -65,7 +66,7 @@ impl<'a> Pastes<'a> {
         if let Some(faces) = self.board.hole_paste.get(&pad) {
             for (paste, side) in faces.iter().zip(SIDES) {
                 if let Some(paste) = paste {
-                    ruled |= self.on_side(*paste, side, flip, stack);
+                    ruled |= self.on_side(*paste, side, (flip, footprint), stack);
                 }
             }
         }
@@ -80,7 +81,7 @@ impl<'a> Pastes<'a> {
         &mut self,
         paste: b::PadPaste,
         side: b::Side,
-        flip: bool,
+        (flip, footprint): (bool, bool),
         stack: &mut n::Padstack,
     ) -> bool {
         let [top, bottom] = &self.layers;
@@ -97,7 +98,15 @@ impl<'a> Pastes<'a> {
                 stack.layers.insert(layer.clone(), n::LayerShape::NoCopper);
                 return false;
             }
-            b::PadPaste::Own(expansion) => (expansion, None, None),
+            b::PadPaste::Own(expansion) => (
+                expansion,
+                None,
+                footprint.then_some(n::Inheritance::Footprint),
+            ),
+            // A footprint that sets a ratio of zero still has the board's expansion.
+            b::PadPaste::Rule(expansion) if footprint => {
+                (expansion, None, Some(n::Inheritance::Footprint))
+            }
             b::PadPaste::Rule(expansion) => {
                 self.rule = Some(expansion);
                 (expansion, None, Some(n::Inheritance::BoardRule))
@@ -111,7 +120,11 @@ impl<'a> Pastes<'a> {
                     self.rule = Some(expansion);
                     self.rule_ratio = Some(ratio);
                 }
-                let from = ruled.then_some(n::Inheritance::BoardRule);
+                let from = if ruled {
+                    Some(n::Inheritance::BoardRule)
+                } else {
+                    footprint.then_some(n::Inheritance::Footprint)
+                };
                 (expansion, Some(ratio), from)
             }
         };
@@ -124,7 +137,7 @@ impl<'a> Pastes<'a> {
                 inherited_from,
             },
         );
-        inherited_from.is_some()
+        inherited_from == Some(n::Inheritance::BoardRule)
     }
 
     /// Says what became of the board's expansion, which the document has no field for.

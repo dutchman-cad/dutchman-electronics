@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use dutchman_board_core::{Note, Stage};
-use dutchman_board_format_kicad::{CLASS_PRIORITY, DESIGN_RULES};
+use dutchman_board_format_kicad::{CLASS_PRIORITY, DESIGN_RULES, EXTERNAL_FILLETS};
 use dutchman_board_model as n;
 use kicad_pcb::{ProjectClass, ProjectRules};
 use serde_json::{json, Map, Value};
@@ -179,14 +179,19 @@ fn add(project: ProjectRules, document: &mut n::Document) {
             );
         }
     }
-    if !project.minimums.is_empty() || !project.severities.is_empty() {
+    let fillets = project.external_fillets;
+    if !project.minimums.is_empty() || !project.severities.is_empty() || fillets {
         let minimums: Map<String, Value> = project.minimums.into_iter().collect();
+        let mut value = json!({ "minimums": minimums, "severities": project.severities });
+        if let (true, Some(value)) = (fillets, value.as_object_mut()) {
+            value.insert(EXTERNAL_FILLETS.into(), Value::Bool(true));
+        }
         document.extensions.insert(
             DESIGN_RULES.into(),
             n::Extension {
                 version: "1".into(),
                 required: false,
-                value: json!({ "minimums": minimums, "severities": project.severities }),
+                value,
             },
         );
     }

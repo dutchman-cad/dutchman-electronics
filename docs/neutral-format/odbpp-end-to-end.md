@@ -22,7 +22,7 @@ so this page says nothing about jobs that other programs write.
 | Parts | Designator, footprint name, value, place, turn, and side. The job has no 3D models |
 | Silkscreen | Lines, arcs, rings, and filled shapes. A text is only its strokes |
 | Solder mask | A filled shape for each opening |
-| Solder paste | Left out, with a note that counts the openings |
+| Solder paste | Kept: the openings are drawings on the paste layers |
 
 ## What is kept
 

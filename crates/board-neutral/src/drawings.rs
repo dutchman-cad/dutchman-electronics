@@ -59,10 +59,64 @@ pub(crate) fn layer_losses(board: &b::Board, index: usize, layer: &b::Layer) -> 
     if lost.is_empty() {
         return None;
     }
-    Some(format!(
-        "The new file loses this about the layer: {}. Check the layer there.",
-        b::english_list(&lost, b::Conjunction::Or)
-    ))
+    Some(layer_note(&b::english_list(&lost, b::Conjunction::Or)))
+}
+
+fn layer_note(lost: &str) -> String {
+    format!("The new file loses this about the layer: {lost}. Check the layer there.")
+}
+
+/// Takes out of `notes` what is not true of a KiCad board made from `board`: that the purpose of
+/// a layer is lost, where the layer holds nothing, where it is KiCad's own layer of that purpose,
+/// or where the purpose is the centers of parts, which KiCad takes from the position of each
+/// footprint. One note may count several layers: it keeps those that lose their purpose, and goes
+/// when none is left.
+pub fn leave_out_kept_purposes(board: &b::Board, notes: &mut Vec<Note>) {
+    notes.retain_mut(|note| {
+        let before = note.field_paths.len();
+        let message = &note.message;
+        note.field_paths.retain(|path| {
+            let index = path
+                .strip_prefix("/layers/")
+                .and_then(|i| i.parse::<usize>().ok());
+            !index.is_some_and(|i| keeps(board, i, message))
+        });
+        let gone = before.saturating_sub(note.field_paths.len());
+        note.count = note.count.saturating_sub(gone as u64);
+        gone == 0 || !note.field_paths.is_empty()
+    });
+}
+
+fn keeps(board: &b::Board, index: usize, message: &str) -> bool {
+    let Some(layer) = board.layers.get(index) else {
+        return false;
+    };
+    let Some(purpose) = &layer.purpose else {
+        return false;
+    };
+    let only = layer_note(&format!("its purpose ({})", purpose.words()));
+    if message != only || matches!(layer.kind, b::LayerKind::Copper | b::LayerKind::Plane) {
+        return false;
+    }
+    // What KiCad's own layers of notes are for, as the KiCad reader says.
+    let kicad = match layer.name.as_str() {
+        "Dwgs.User" => Some("drawings"),
+        "Cmts.User" => Some("comments"),
+        "Eco1.User" => Some("eco 1"),
+        "Eco2.User" => Some("eco 2"),
+        "Margin" => Some("margin"),
+        _ => None,
+    };
+    let own = layer.kind == b::LayerKind::Other && kicad == Some(purpose.words());
+    let holds = board.texts.iter().any(|text| text.layer == index)
+        || board.graphics.iter().any(|graphic| {
+            let (b::Graphic::Path { layer, .. }
+            | b::Graphic::Area { layer, .. }
+            | b::Graphic::Line { layer, .. }
+            | b::Graphic::Arc { layer, .. }) = graphic;
+            *layer == index
+        });
+    own || !holds || *purpose == b::LayerPurpose::ComponentCenter
 }
 
 /// Gives a text the font, the pen, and the style that the document can hold. A TrueType font is

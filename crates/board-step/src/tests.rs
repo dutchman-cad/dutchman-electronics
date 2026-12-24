@@ -2146,6 +2146,7 @@ fn explicit_body_plane_overrides_the_general_thickness() {
             copper: [0.035; 2],
             mask: [0.01; 2],
             part_plane: [1.595, -0.085],
+            assumed: false,
         }),
         ..Board::default()
     };
@@ -2528,10 +2529,12 @@ fn part_designator_step_names_round_trip() {
         side: Side::Top,
         models: vec![],
         models_hidden: false,
+        hidden_models: Vec::new(),
         source_kind: String::new(),
         comment: String::new(),
         fitted: true,
         height: None,
+        properties: Default::default(),
     });
     let name = &board.components[0].designator;
     let encoded = "'R''\\X2\\00E9\\X0\\\\\\\\X4\\00010400\\X0\\'";

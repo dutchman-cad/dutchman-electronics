@@ -474,6 +474,8 @@ struct PadName<'t> {
 
 /// Copper that KiCad compares as one object.
 struct Copper<'t> {
+    /// A drawing inside a footprint. KiCad reports no open connection for one.
+    of_part: bool,
     kind: Kind,
     net: &'t str,
     layers: u64,
@@ -561,6 +563,7 @@ impl<'t> Parts<'t> {
             }
         }
         self.copper.push(Copper {
+            of_part: false,
             kind,
             net,
             layers,
@@ -690,7 +693,14 @@ impl<'t> Parts<'t> {
         for part in lists(form) {
             match word(part, 0) {
                 Some("pad") => self.pad(part, &at),
-                Some(name) if name.starts_with("fp_") => self.drawing(part, &at),
+                Some(name) if name.starts_with("fp_") => {
+                    let first = self.copper.len();
+                    let drawn = self.drawing(part, &at);
+                    for shape in self.copper.iter_mut().skip(first) {
+                        shape.of_part = true;
+                    }
+                    drawn
+                }
                 _ => None,
             };
         }

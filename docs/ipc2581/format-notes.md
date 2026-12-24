@@ -85,6 +85,9 @@ when mapped to the neutral counterclockwise track arc.
 F3 and F4 (`k10-via-tenting-spans.xml`) repeat via pads on copper layers,
 while one drill-layer Hole supplies the drill. Set geometry names the padstack;
 Layer Span names its endpoints. We join by padstack and exact exported center.
+A via's size is that of its round pad on the topmost layer of its span that has
+one, and each other layer whose pad has another size keeps that size. A layer of
+the span without a pad is not listed, so it has the via's size.
 F7 (`k10-one-thru-hole-pads.xml`) distinguishes PLATED and NONPLATED holes.
 Its standard dictionary has Circle and Oval sizes; F5/F6/F11 standard
 RectCenter entries give the rectangular pad sizes. LayerFeature pads carry
@@ -140,7 +143,7 @@ records seen elsewhere in them: a StandardPrimitiveRef outside a pad resolves in
 dictionary as in a pad; an Xform rotation turns the shape as it turns a pad; and a polyline may
 carry its own LineDesc, as F3's Line does. A standard shape on a copper layer is copper of its
 Set's net. A PolyStepCurve in a polyline keeps a straight line to its end, as on a pour's edge,
-because no export gives its bulge. Mirrors, scales, and offsets of an Xform here, turns of lines and
+because no export gives its bulge. Mirrors and other Xform settings here, turns of lines and
 fills, and standard shapes of other kinds are counted in notes.
 
 ## Step 5: measured placement and BOM joins
@@ -154,7 +157,7 @@ F11 pins are (-2,-0.5) and (1,1.5). Top rotation is counterclockwise.
 Bottom mirror=true together with the same exported rotation matches the
 model's local Y flip followed by board rotation. F6 uses 90 degrees; F11 uses
 90 and 270 degrees on bottom, 0 and 90 on top. We normalize 270 to -90.
-Other mirror/scale combinations are rejected. No body records were observed.
+A part with another mirror/scale combination is left out with a note. No body records were observed.
 
 F5/F6 BomItem Characteristics/Textual names Value and contains 10k.
 F11 Value is empty. RefDes name joins Component refDes; BOM packageRef is
@@ -166,6 +169,8 @@ create components. Procurement and unrepresented package outlines remain losses.
 Copper Pad PinRef identifies componentRef and pin; ownership retains designator, and pin
 is the pad number. k10-one-thru-hole-pads writes pin NPTH0 for the pad its board leaves
 unnumbered, so NPTH and a count is read as no number.
+A via's pads (their padstack's hole says VIA) name no PinRef (k10-one-track-arc-via).
+That is no loss; only other copper pads without one are counted.
 
 ## Steps 6–7: silk strokes and explicit mask pads
 
@@ -238,3 +243,47 @@ declaration or per-via protection attributes in this export.
 The fixture README's statement that the XML carries no protection disagrees
 with these layer features. We preserve the README unchanged and base this
 mapping on the actual XML and its known via list. We consulted no standard or XSD.
+
+## Part fields
+
+KiCad 10.0.9 exported our board `k10-all-features`, with a manufacturer, a distributor number,
+and an empty field put on two parts, with `--bom-col-mfg`, `--bom-col-mfg-pn`, `--bom-col-dist`,
+and `--bom-col-dist-pn`:
+
+- each field of a part is a `Textual` of its `BomItem`'s `Characteristics`, an empty one too;
+- the `Avl` has an `AvlItem` whose `OEMDesignNumber` is the `BomItem`'s `OEMDesignNumberRef`;
+- it holds one `AvlVmpn` for the manufacturer's number and one for the distributor's, each with
+  `AvlMpn name` and `AvlVendor enterpriseRef`;
+- `LogisticHeader` names each referenced company as an `Enterprise` with `id` and `name`. The
+  distributor's name is the `--bom-col-dist` argument.
+
+The export does not say which entry is the manufacturer's, so the field names say only that
+they are from this list. Other elements of a vendor list are not established.
+
+## Real-size boards: `k10-fab-cases`
+
+Read from `crates/ipc2581/tests/cases/k10-fab-cases.xml` against its source board; openly licensed
+boards agree for the first three.
+
+- A routed slot is a `SlotCavity` (`platingStatus` `PLATED` or `NONPLATED`) on a `ROUT` layer,
+  with `Location`, `Xform rotation` and `Oval width height`. Width is the length along x, the
+  rotation counter-clockwise, on the board. It has no `Hole`. An unplated slot has no copper pad.
+- A filled dictionary shape is two contours: the plain polygon and a second one marked
+  `fillProperty="HOLLOW"`, with a `LineDesc` when stroked. We take the plain one as the area and
+  the hollow one, when it has a width, as the stroke.
+- Text in an outline font is `UserSpecial`, `Outline`, `Polygon`, with a `LineDescRef` of width 0:
+  each polygon is a filled letter. A zero `lineWidth` also appears inside dictionary entries, and
+  means no stroke.
+- A `Contour` in a `SOLDERMASK` layer (a zone there, on an openly licensed board) is a drawing on
+  that layer, not copper.
+- On openly licensed boards, via pads have no `PinRef` (they belong to no part), and the outline
+  layer can hold a `Line` whose ends are equal.
+- A `RectRound` with a radius has all four corner settings true, one without has all four false,
+  and a pad's `Xform` holds only `rotation` (our boards and openly licensed boards). Square
+  corners beside a radius, and a mirror or any other Xform setting on a pad, are counted in notes:
+  nothing we have shows what they draw.
+- Not seen in any of these, so left out or counted: a `Cutout` in a dictionary shape (the whole
+  shape is left out), and a `LineDesc` written inside an `Outline` (no stroke is drawn from it). A
+  `HOLLOW` fill there is read as it is in the dictionaries: the outline is not filled.
+- A via's center inside the box of an area or line drawn on a mask layer may be open there, so
+  that side is not said to be tented.
