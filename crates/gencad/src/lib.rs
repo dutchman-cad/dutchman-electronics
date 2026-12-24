@@ -6,6 +6,7 @@
 mod geometry;
 mod header;
 mod outline;
+mod pads;
 mod text;
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, Severity, MAX_INPUT_BYTES};
@@ -93,6 +94,7 @@ impl InputFormat for Gencad {
 struct File {
     header: Header,
     outline: outline::Drawing,
+    pads: pads::Records,
 }
 
 impl File {
@@ -100,6 +102,8 @@ impl File {
         match section {
             "HEADER" => self.header.record(line, tally),
             "BOARD" => self.outline.record(&self.header, line, tally),
+            "PADS" => self.pads.pad(&self.header, line, tally),
+            "PADSTACKS" => self.pads.padstack(&self.header, line, tally),
             other => {
                 tally.unread(line.keyword(), other);
                 Ok(())
@@ -135,6 +139,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         "the drawings have too many pieces at one point",
     );
     out.board.outline = file.outline.finish(&mut joins, &mut tally)?;
+    let pads = file.pads.finish(&file.header, &mut joins, &mut tally)?;
     out.notes.extend(tally.into_notes());
     Ok(out)
 }
