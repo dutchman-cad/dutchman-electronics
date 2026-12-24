@@ -15,10 +15,11 @@ known one is gone, 2 when the check itself broke.
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -29,7 +30,8 @@ from kicad_acceptance import (AREA_TOLERANCE, KICAD_EM_PER_SIZE, ParseError, Sha
                               source_connections, the_board, turned, where, with_spot)
 
 COLUMNS = ('nets', 'drills', 'pads', 'areas', 'outline', 'tracks', 'silkscreen', 'drawings',
-           'paste', 'parts', 'mask', 'connections', 'shorts', 'keepouts', 'references')
+           'paste', 'parts', 'mask', 'connections', 'shorts', 'keepouts', 'models',
+           'references')
 # The layers whose drawings are not silkscreen, and the elements that hold them.
 SHEETS = ('courtyard', 'fabrication', 'mechanical')
 ELEMENTS = {'courtyard': 'pcb_courtyard_', 'fabrication': 'pcb_fabrication_note_',
@@ -3327,6 +3329,244 @@ def compare_keepouts(document, elements, notes):
     return cell
 
 
+# --- 3D models ------------------------------------------------------------------------------
+
+# The points of a model file by which we compare where it stands: its origin, and 10 mm along
+# each of its axes. Three axes say its turn and its scale.
+MODEL_POINTS = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0))
+# The fields that link a file of another kind than STEP. Our writer writes STEP files alone.
+OTHER_MODELS = ('model_obj_url', 'model_stl_url', 'model_3mf_url', 'model_gltf_url',
+                'model_glb_url', 'model_wrl_url', 'model_asset', 'model_jscad')
+
+
+def wanted_stand(component, model, half):
+    """Where the document puts `MODEL_POINTS`: through the model's transform into the frame of
+    the part, and with the part onto its face of the board, `half` the thickness from the
+    middle. The frame of a part on the bottom is turned over about its X axis."""
+    matrix, place = model['transform']['matrix'], component['placement']
+    face = -1.0 if place['side'] == 'bottom' else 1.0
+    found = []
+    for point in MODEL_POINTS:
+        x, y, z = (sum(m * v for m, v in zip(matrix[4 * row:4 * row + 3], point))
+                   + matrix[4 * row + 3] for row in range(3))
+        found.append((*placed(place, x, y), face * (half + z)))
+    return found
+
+
+def written_stand(e):
+    """Where a `cad_component` puts `MODEL_POINTS`: a point v of the file lands at position +
+    Rx Ry Rz (scale v - model_origin_position), so the turn about Z comes first
+    (docs/neutral-format/tscircuit-writer.md, "3D models")."""
+    def xyz(field):
+        said = e.get(field) or {}
+        return [said.get(axis, 0.0) for axis in 'xyz']
+    position, turns, origin = map(xyz, ('position', 'rotation', 'model_origin_position'))
+    scale = e.get('model_unit_to_mm_scale_factor', 1.0)
+    found = []
+    for point in MODEL_POINTS:
+        x, y, z = (scale * v - o for v, o in zip(point, origin))
+        x, y = turned(x, y, turns[2])
+        z, x = turned(z, x, turns[1])
+        y, z = turned(y, z, turns[0])
+        found.append((x + position[0], y + position[1], z + position[2]))
+    return found
+
+
+def stand_text(points):
+    """The place, the turns about X, Y, and Z, and the scale of a model, for a report. The turns
+    are the angles of Rx Ry Rz, whose columns are the model's axes on the board."""
+    origin, *ends = points
+    sizes = [math.dist(origin, end) for end in ends]
+    x, y, z = ([(e - o) / (size or 1.0) for e, o in zip(end, origin)]
+               for end, size in zip(ends, sizes))
+    level = math.hypot(x[0], y[0])
+    if level > 1e-9:
+        turns = math.atan2(-z[1], z[2]), math.atan2(z[0], level), math.atan2(-y[0], x[0])
+    else:
+        # Turned a quarter about Y, X and Z turn about one line.
+        turns = math.atan2(y[2], y[1]), math.atan2(z[0], level), 0.0
+    degrees = (round(math.degrees(t), 3) + 0.0 for t in turns)
+    turns = ', '.join(f'{180.0 if t == -180 else t:g}' for t in degrees)
+    scales = sorted({round(size / 10, 6) for size in sizes})
+    scale = '' if scales == [1.0] else f' scaled {" and ".join(f"{s:g}" for s in scales)}'
+    return f'{where3(origin)} turned ({turns}) degrees{scale}'
+
+
+def where3(point):
+    return f'({", ".join(f"{round(v, 3) + 0.0:g}" for v in point)})'
+
+
+def same_stand(a, b):
+    return all(math.dist(p, q) <= TOLERANCE for p, q in zip(a, b))
+
+
+def linked_file(url, folder, digests):
+    """The digest of the file that a `model_step_url` links, and what is wrong with the link.
+    The link must lead from the folder of the Circuit JSON file to one inside it."""
+    path = PurePosixPath(str(url))
+    if path.is_absolute() or '..' in path.parts or ':' in str(url) or '\\' in str(url):
+        return None, f'the link {url!r} does not lead into the folder of the file'
+    if folder is None:
+        return None, None
+    if url not in digests:
+        file = Path(folder).joinpath(*path.parts)
+        digests[url] = hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else None
+    return digests[url], None if digests[url] else f'no file {url!r} beside the Circuit JSON file'
+
+
+def compare_model_counts(cell, raw, board, notes):
+    """Each 3D model of the source board is in the document, or a note names it. A body that is
+    only drawn has its note at the part."""
+    raw, components = raw['board'], board.get('components', {})
+
+    def judge(label, models, there, key, field):
+        gone = len(models) - there
+        if gone <= 0:
+            return
+        bare = [i for i in range(len(models))
+                if not notes.on(key, f'{field}/{i}', f'{field}/{i}/opacity')]
+        named = len(models) - len(bare)
+        if notes.on(key, ''):
+            named += sum(variant(models[i].get('source', 'none'))[0] in ('Extruded', 'Sphere')
+                         for i in bare)
+        cell.differ(named >= gone, f'{label}: {gone} of its {len(models)} 3D models did not get '
+                                   'into the document')
+
+    for i, part in enumerate(raw.get('components', [])):
+        models = part.get('models') or []
+        key = f'/boards/board/components/component-{i}'
+        at = f' at {where(*xy(part["at"]))}' if part.get('at') else ''
+        label = (f'part {part.get("designator") or "without a designator"}{at} on '
+                 f'{str(part.get("side")).lower()}')
+        held = components.get(f'component-{i}')
+        if part.get('models_hidden'):
+            if models:
+                cell.differ(notes.on(key, ''), f'{label}: its {len(models)} 3D models are hidden')
+        elif models and held is not None:
+            judge(label, models, len(held.get('models', [])), key, '/models')
+    free = raw.get('free_models') or []
+    held = sum(len(c.get('models', [])) for i, c in components.items()
+               if i.startswith('free-component-'))
+    judge('the bodies of no part', free, held, '', '/free_models')
+
+
+def compare_models(document, elements, notes, raw=None, folder=None):
+    """Each 3D model of the document's parts has a `cad_component` that puts the same file in the
+    same place, with the same turn and scale, on the same part, or a note at that model says that
+    it is left out. A body that tscircuit draws from a footprint name stands at its part."""
+    board_id, board = the_board(document)
+    cell = Cell()
+    if raw:
+        compare_model_counts(cell, raw, board, notes)
+    sheet = next((e for e in elements if e['type'] == 'pcb_board'), {})
+    thickness = sheet.get('thickness') or (board.get('stackup') or {}).get('nominal_thickness')
+    half = (thickness or 0.0) / 2
+    names = {e.get('source_component_id'): e.get('name', '') for e in elements
+             if e['type'] == 'source_component'}
+    parts = {e.get('pcb_component_id'): e for e in elements if e['type'] == 'pcb_component'}
+    resources, digests = document.get('resources', {}), {}
+
+    wanted = []
+    for component_id, component in board.get('components', {}).items():
+        path = f'/boards/{board_id}/components/{component_id}'
+        for i, model in enumerate(component.get('models', [])):
+            stand = wanted_stand(component, model, half)
+            wanted.append({
+                'part': component['designator'], 'side': component['placement']['side'],
+                'stand': stand,
+                'digest': resources.get(model['resource'], {}).get('sha256'),
+                'label': f'3D model {i + 1} of part '
+                         f'{component["designator"] or "without a designator"} on '
+                         f'{component["placement"]["side"]}',
+                'named': f'{path}/models/{i}' in notes.document,
+                'left out': not {path, f'{path}/models', f'{path}/models/{i}'}.isdisjoint(
+                    notes.document)})
+    cell.compared += len(wanted)
+
+    written = []
+    for e in elements:
+        if e['type'] != 'cad_component':
+            continue
+        part = parts.get(e.get('pcb_component_id'))
+        called = names.get((part or e).get('source_component_id'), '')
+        side = (part or {}).get('layer')
+        label = f'3D model of part {called or "without a designator"} on {side or "no side"}'
+        other = [field for field in OTHER_MODELS if e.get(field) is not None]
+        if other:
+            cell.wrong.append(f'{label} at {where3(written_stand(e)[0])}: links a file in '
+                              f'{", ".join(other)}, expected only STEP files')
+        if e.get('model_step_url') is None:
+            if e.get('footprinter_string') is not None:
+                cell.compared += 1
+                compare_generated(cell, e, part, half, called)
+            elif not other:
+                cell.wrong.append(f'{label} at {where3(written_stand(e)[0])}: has no model')
+            continue
+        digest, problem = linked_file(e['model_step_url'], folder, digests)
+        if problem:
+            cell.wrong.append(f'{label} at {where3(written_stand(e)[0])}: {problem}')
+        written.append({'part': called, 'side': side, 'stand': written_stand(e), 'digest': digest,
+                        'label': label})
+
+    def same_file(a, b):
+        return None in (a['digest'], b['digest']) or a['digest'] == b['digest']
+
+    pairs, missing, extra = pair(
+        wanted, written, lambda m: m['stand'][0][:2], TOLERANCE,
+        lambda a, b: 8 * same_stand(a['stand'], b['stand']) + 4 * same_file(a, b)
+        + 2 * ((a['part'], a['side']) == (b['part'], b['side'])) + (not a['left out']))
+    # A model that is not at its place is looked for among the others of its part.
+    away = {}
+    for model in extra:
+        away.setdefault((model['part'], model['side']), []).append(model)
+    lost = []
+    for model in missing:
+        own = [] if model['left out'] else away.get((model['part'], model['side']), [])
+        moved = next((m for m in own if same_file(model, m)), None)
+        if moved is None:
+            lost.append(model)
+        else:
+            pairs.append((model, moved))
+            own.remove(moved)
+    for a, b in pairs:
+        if not same_stand(a['stand'], b['stand']):
+            cell.wrong.append(f'{a["label"]}: at {stand_text(b["stand"])}, expected '
+                              f'{stand_text(a["stand"])}')
+        at = where3(a['stand'][0])
+        if not same_file(a, b):
+            cell.wrong.append(f'{a["label"]} at {at}: its file has the digest {b["digest"][:12]}, '
+                              f'expected {a["digest"][:12]}')
+        if (a['part'], a['side']) != (b['part'], b['side']):
+            cell.wrong.append(f'{a["label"]} at {at}: on part '
+                              f'{b["part"] or "without a designator"} on {b["side"]}')
+        if a['named']:
+            cell.wrong.append(f'{a["label"]} at {at} is there, but a note says that it is left out')
+    for model in lost:
+        cell.differ(model['left out'],
+                    f'{model["label"]} at {where3(model["stand"][0])} is missing')
+    for models in away.values():
+        cell.wrong += [f'{m["label"]} at {where3(m["stand"][0])} is extra' for m in models]
+    return cell
+
+
+def compare_generated(cell, e, part, half, called):
+    """The place and the turn of a body that tscircuit draws from a footprint name: those of its
+    part, half the board's thickness from the middle, and half a turn about Y on the bottom
+    (docs/neutral-format/tscircuit-writer.md, "Values and footprint names")."""
+    label = f'generated body of part {called or "without a designator"}'
+    if part is None:
+        cell.wrong.append(f'{label}: on no part of the file')
+        return
+    below = part.get('layer') == 'bottom'
+    x, y = xy(part['center'])
+    want = {'position': {'x': x, 'y': y, 'z': -half if below else half},
+            'rotation': {'x': 0.0, 'y': 180.0 if below else 0.0, 'z': part.get('rotation') or 0.0}}
+    got = written_stand(e)
+    if not same_stand(got, written_stand(want)):
+        cell.wrong.append(f'{label} on {part.get("layer")}: at {stand_text(got)}, expected '
+                          f'{stand_text(written_stand(want))}')
+
+
 # --- References inside the file -------------------------------------------------------------
 
 # The elements that others name. Their definitions either ask for an ID, or make one up that
@@ -3643,6 +3883,8 @@ def compare(source, elements, notes, misnamed=()):
         cells[name] = column(document, elements, notes) if document else Cell()
     cells['shorts'] = (compare_shorts(source.get('raw'), document, elements,
                                       source.get('renamed', {})) if document else Cell())
+    cells['models'] = (compare_models(document, elements, notes, source.get('raw'),
+                                      source.get('folder')) if document else Cell())
     cells['references'] = references
     return {name: cell.result() for name, cell in cells.items()}
 
@@ -3711,6 +3953,7 @@ def check_board(path):
             notes = Notes([(note['code'], path, note.get('error_bound'))
                            for note in report for path in note['field_paths']], False,
                           counted(report, 'field_paths'))
+        source['folder'] = path.parent
         row['cells'] = compare(source, load(path), notes, misnamed)
     except Exception as error:  # Report every other board before we fail.
         row['error'] = f'{type(error).__name__}: {error}'

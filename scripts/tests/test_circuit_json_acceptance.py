@@ -1,6 +1,7 @@
 """We check the Circuit JSON comparison on one small hand-written board and on faults in it."""
 
 import contextlib
+import hashlib
 import importlib
 import io
 import json
@@ -191,13 +192,14 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual({name: c['result'] for name, c in found.items()},
                          {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
                              ('tracks', 'silkscreen', 'drawings', 'paste', 'parts', 'mask',
-                              'connections', 'shorts', 'keepouts'),
+                              'connections', 'shorts', 'keepouts', 'models'),
                              'nothing to compare')},
                          found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
                           'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0, 'mask': 0,
-                          'connections': 0, 'shorts': 0, 'keepouts': 0, 'references': 12})
+                          'connections': 0, 'shorts': 0, 'keepouts': 0, 'models': 0,
+                          'references': 12})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -210,7 +212,7 @@ class ComparisonTests(unittest.TestCase):
             'parts': 'nothing to compare',
             'mask': 'nothing to compare', 'connections': 'nothing to compare',
             'shorts': 'nothing to compare', 'keepouts': 'nothing to compare',
-            'references': 'nothing to compare'})
+            'models': 'nothing to compare', 'references': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -1978,6 +1980,183 @@ class KeepoutTests(unittest.TestCase):
         document = self.document(['pour'])
         self.assertEqual(self.result(document, [], self.KEY), 'noted')
         self.assertEqual(self.result(document, [self.element()], self.KEY), 'wrong')
+
+
+class ModelTests(unittest.TestCase):
+    """A board 1.6 mm thick with two parts, each with one STEP file. U1 is on the top at
+    (10, 5), turned 90 degrees, its model 1 mm along the part's X and 0.5 mm above the board:
+    (10, 6, 1.3), turned 90 degrees. U2 is on the bottom at (20, 5), turned 30 degrees: its
+    model reads (180, 0, -30), as docs/neutral-format/tscircuit-writer.md says."""
+    FILES = {'one.step': b'ISO-10303-21; one', 'two.step': b'ISO-10303-21; two'}
+
+    def document(self):
+        def component(name, x, side, turn, resource, offset):
+            matrix = [1, 0, 0, offset[0], 0, 1, 0, offset[1], 0, 0, 1, offset[2]]
+            return {'designator': name, 'footprint': 'fp',
+                    'placement': {'position': xy(x, 5), 'side': side, 'rotation': turn},
+                    'models': [{'resource': resource, 'transform': {'matrix': matrix}}]}
+        return {
+            'resources': {name[:3]: {'sha256': hashlib.sha256(data).hexdigest()}
+                          for name, data in self.FILES.items()},
+            'boards': {'b': {'components': {
+                'u1': component('U1', 10, 'top', 90, 'one', (1, 0, 0.5)),
+                'u2': component('U2', 20, 'bottom', 30, 'two', (0, 0, 0))}}}}
+
+    def elements(self):
+        def model(part, file, position, rotation):
+            return {'type': 'cad_component', 'cad_component_id': f'{part}/model/0',
+                    'pcb_component_id': part, 'source_component_id': part,
+                    'position': dict(zip('xyz', position)), 'rotation': dict(zip('xyz', rotation)),
+                    'model_origin_position': {'x': 0, 'y': 0, 'z': 0},
+                    'model_step_url': f'./3dmodels/{file}'}
+        elements = [{'type': 'pcb_board', 'pcb_board_id': 'b', 'thickness': 1.6}]
+        for part, x, side, turn in (('U1', 10, 'top', 90), ('U2', 20, 'bottom', 30)):
+            elements += [{'type': 'source_component', 'source_component_id': part, 'name': part},
+                         {'type': 'pcb_component', 'pcb_component_id': part, 'layer': side,
+                          'source_component_id': part, 'center': xy(x, 5), 'rotation': turn}]
+        return elements + [model('U1', 'one.step', (10, 6, 1.3), (0, 0, 90)),
+                           model('U2', 'two.step', (20, 5, -0.8), (180, 0, -30))]
+
+    def compare(self, change=lambda elements: None, *paths, document=None, raw=None, files=None):
+        elements = self.elements()
+        change(elements)
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / '3dmodels').mkdir()
+            for name, data in (self.FILES if files is None else files).items():
+                (folder / '3dmodels' / name).write_bytes(data)
+            notes = check.Notes([('target.feature_dropped', path) for path in paths], True)
+            return check.compare_models(document or self.document(), elements, notes, raw,
+                                        folder)
+
+    def test_both_models_stand_where_the_document_puts_them(self):
+        cell = self.compare()
+        self.assertEqual((cell.wrong, cell.noted, cell.compared), ([], [], 2))
+
+    def test_the_height_may_be_in_the_origin_of_the_model(self):
+        # The same place, as our writer states it for a model at or above the middle.
+        def raised(elements):
+            elements[-1].update(position={'x': 20, 'y': 5, 'z': -0.8},
+                                model_origin_position={'x': 0, 'y': 0, 'z': -2})
+        document = self.document()
+        document['boards']['b']['components']['u2']['models'][0]['transform']['matrix'][11] = -2
+        # The model's Z points down on the bottom, so 2 mm under the part is 2 mm up: 1.2.
+        cell = self.compare(raised, document=document)
+        self.assertEqual(cell.wrong, [
+            '3D model 1 of part U2 on bottom: at (20, 5, -2.8) turned (180, 0, -30) degrees, '
+            'expected (20, 5, 1.2) turned (180, 0, -30) degrees'])
+
+        def right(elements):
+            raised(elements)
+            elements[-1]['model_origin_position']['z'] = 2
+        self.assertEqual(self.compare(right, document=document).wrong, [])
+
+    def test_each_fault_is_named_with_its_place(self):
+        def change(**fields):
+            return lambda elements: elements[-2].update(fields)
+
+        def swap(elements):
+            first, second = elements[-2:]
+            first['model_step_url'], second['model_step_url'] = (
+                second['model_step_url'], first['model_step_url'])
+
+        name = '3D model 1 of part U1 on top'
+        for fault, words in (
+                (change(position={'x': 10, 'y': 6.002, 'z': 1.3}),
+                 [f'{name}: at (10, 6.002, 1.3) turned (0, 0, 90) degrees, expected (10, 6, 1.3) '
+                  'turned (0, 0, 90) degrees']),
+                (change(rotation={'x': 0, 'y': 0, 'z': -90}),
+                 [f'{name}: at (10, 6, 1.3) turned (0, 0, -90) degrees, expected (10, 6, 1.3) '
+                  'turned (0, 0, 90) degrees']),
+                (change(model_unit_to_mm_scale_factor=25.4),
+                 [f'{name}: at (10, 6, 1.3) turned (0, 0, 90) degrees scaled 25.4, expected '
+                  '(10, 6, 1.3) turned (0, 0, 90) degrees']),
+                (lambda elements: elements.pop(-2), [f'{name} at (10, 6, 1.3) is missing']),
+                (lambda elements: elements.append(dict(elements[-2])),
+                 ['3D model of part U1 on top at (10, 6, 1.3) is extra']),
+                (change(pcb_component_id='U2'), [f'{name} at (10, 6, 1.3): on part U2 on bottom']),
+                (change(model_step_url='https://example.com/one.step'),
+                 ['3D model of part U1 on top at (10, 6, 1.3): the link '
+                  "'https://example.com/one.step' does not lead into the folder of the file"]),
+                (change(model_step_url='./3dmodels/gone.step'),
+                 ["3D model of part U1 on top at (10, 6, 1.3): no file './3dmodels/gone.step' "
+                  'beside the Circuit JSON file'])):
+            self.assertEqual(self.compare(fault).wrong, words)
+        found = self.compare(swap).wrong
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(all('its file has the digest' in text for text in found), found)
+        # The right name with the bytes of another model.
+        files = {'one.step': self.FILES['two.step'], 'two.step': self.FILES['two.step']}
+        self.assertEqual(len(self.compare(files=files).wrong), 1)
+
+    def test_only_a_note_at_the_model_explains_that_it_is_missing(self):
+        def without(elements):
+            elements.pop(-2)
+        for path, result in (('/boards/b/components/u1/models/0', 'noted'),
+                             ('/boards/b/components/u1/models', 'noted'),
+                             ('/boards/b/components/u2/models/0', 'wrong'),
+                             ('/boards/b/components/u1/models/1', 'wrong'),
+                             ('/boards/b/components', 'wrong')):
+            self.assertEqual(self.compare(without, path).result()['result'], result, path)
+        found = self.compare(lambda elements: None, '/boards/b/components/u1/models/0').wrong
+        self.assertEqual(found, ['3D model 1 of part U1 on top at (10, 6, 1.3) is there, but a '
+                                 'note says that it is left out'])
+
+    def test_two_models_at_one_place_keep_their_own_file_and_turn(self):
+        document = self.document()
+        models = document['boards']['b']['components']['u1']['models']
+        # The second model of U1 stands at the same place, turned back by 90 degrees.
+        models.append({'resource': 'two', 'transform': {
+            'matrix': [0, 1, 0, 1, -1, 0, 0, 0, 0, 0, 1, 0.5]}})
+
+        def both(elements):
+            elements.insert(-2, {**elements[-2], 'model_step_url': './3dmodels/two.step',
+                                 'rotation': {'x': 0, 'y': 0, 'z': 0}})
+        self.assertEqual(self.compare(both, document=document).wrong, [])
+
+        def turned(elements):
+            both(elements)
+            elements[-3]['rotation'], elements[-2]['rotation'] = (
+                elements[-2]['rotation'], elements[-3]['rotation'])
+        self.assertEqual(len(self.compare(turned, document=document).wrong), 2)
+
+    def test_a_generated_body_stands_at_its_part(self):
+        def generated(**fields):
+            def change(elements):
+                del elements[-1]['model_step_url'], elements[-1]['model_origin_position']
+                elements[-1].update(footprinter_string='res0603', **fields)
+                elements[-3]['rotation'] = 0
+            return change
+        document = self.document()
+        del document['boards']['b']['components']['u2']['models']
+        right = {'position': {'x': 20, 'y': 5, 'z': -0.8}, 'rotation': {'x': 0, 'y': 180, 'z': 0}}
+        self.assertEqual(self.compare(generated(**right), document=document).wrong, [])
+        up = {**right, 'rotation': {'x': 0, 'y': 0, 'z': 0}}
+        [found] = self.compare(generated(**up), document=document).wrong
+        self.assertIn('generated body of part U2 on bottom: at (20, 5, -0.8)', found)
+
+    def test_a_model_that_the_document_lacks_needs_its_note(self):
+        def raw(*sources, **more):
+            part = {'designator': 'U1', 'side': 'Top', 'at': xy(10, 5),
+                    'models': [{'source': source} for source in sources], **more}
+            return {'board': {'components': [part]}}
+        document = self.document()
+        components = document['boards']['b']['components']
+        components['component-0'] = components.pop('u1')
+        file, drawn = {'Embedded': {'id': 'a'}}, {'Extruded': {'height': 1}}
+
+        def wrong(sources, *paths, **more):
+            return self.compare(lambda elements: None, *paths, document=document,
+                                raw=raw(*sources, **more)).wrong
+        self.assertEqual(wrong([file]), [])
+        self.assertEqual(wrong([file, file]), [
+            'part U1 at (10, 5) on top: 1 of its 2 3D models did not get into the document'])
+        self.assertEqual(wrong([file, file], '/components/0/models/1'), [])
+        # A note at the part stands for a body that is only drawn, not for a file.
+        self.assertEqual(wrong([file, drawn], '/components/0'), [])
+        self.assertEqual(len(wrong([file, file], '/components/0')), 1)
+        self.assertEqual(len(wrong([file], models_hidden=True)), 1)
+        self.assertEqual(wrong([file], '/components/0', models_hidden=True), [])
 
 
 class ReportTests(unittest.TestCase):
