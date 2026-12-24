@@ -1023,8 +1023,9 @@ fn fill(
     Ok(())
 }
 
-/// A net's name in a note about two nets, of which there can be one for each pair of pours.
-fn short(net: &str) -> &str {
+/// A name in a note that can hold several, such as one about two nets, of which there can be one
+/// for each pair of pours.
+pub(super) fn short(net: &str) -> &str {
     net.char_indices()
         .nth(200)
         .and_then(|(end, _)| net.get(..end))

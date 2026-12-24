@@ -51,6 +51,115 @@ pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
         lost("hatched drawing polygon(s) drawn solid: their hatch was omitted");
     }
 }
+/// The hatched copper polygons of no signal. The file gives the width and the spacing of their
+/// lines, and nothing we have shows the angle of the lines or where the grid starts, so we draw
+/// them solid and say where ("Hatched copper of no signal" in docs/eagle/format-notes.md).
+#[derive(Default)]
+pub(super) struct Hatches {
+    count: usize,
+    /// What the first of them are and where they lie.
+    places: Vec<String>,
+}
+impl Hatches {
+    /// How many the note names one by one.
+    const NAMED: usize = 10;
+    /// Counts a drawn shape when it is one of them. `placed` is the origin, the turn, and the
+    /// mirror of what it belongs to.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn add(
+        &mut self,
+        tag: &str,
+        a: &Attrs,
+        vertices: &[Attrs],
+        placed: (Point, f64, bool),
+        owner: &str,
+        ids: &[u8],
+        board: &Board,
+    ) {
+        let (origin, angle, mirror) = placed;
+        let id = super::silk::placed_on(a, mirror).filter(|id| (1..=16).contains(id));
+        let Some(id) = id else {
+            return;
+        };
+        if tag != "polygon" || a.get("pour").is_none_or(|v| v != "hatch") {
+            return;
+        }
+        self.count = self.count.saturating_add(1);
+        if self.places.len() >= Self::NAMED {
+            return;
+        }
+        let layer = ids
+            .iter()
+            .position(|v| *v == id)
+            .and_then(|i| board.layers.get(i))
+            .map(|l| super::pour::short(&l.name))
+            .filter(|name| !name.is_empty())
+            .map_or_else(
+                || format!("layer {id}"),
+                |name| format!("layer {id} ({name})"),
+            );
+        // Rounded to 0.001 mm, without the sign of a zero.
+        let mm = |v: f64| match (v * 1000.0).round() / 1000.0 {
+            0.0 => 0.0,
+            v => v,
+        };
+        let far = f64::INFINITY;
+        let (low, high) = vertices
+            .iter()
+            .filter_map(|v| point(v).ok())
+            .map(|p| transform(p, origin, angle, mirror))
+            .fold(
+                (Point { x: far, y: far }, Point { x: -far, y: -far }),
+                |(low, high), p| {
+                    (
+                        Point {
+                            x: low.x.min(p.x),
+                            y: low.y.min(p.y),
+                        },
+                        Point {
+                            x: high.x.max(p.x),
+                            y: high.y.max(p.y),
+                        },
+                    )
+                },
+            );
+        let size = |key: &str| {
+            a.get(key)
+                .and_then(|v| num(v).ok())
+                .map_or_else(|| "not stated".to_string(), |v| format!("{} mm", mm(v)))
+        };
+        self.places.push(format!(
+            "{} on {layer}, corners from x {} to {} and y {} to {} mm (line width {}, spacing {})",
+            super::pour::short(owner),
+            mm(low.x),
+            mm(high.x),
+            mm(low.y),
+            mm(high.y),
+            size("width"),
+            size("spacing"),
+        ));
+    }
+    fn note(self, out: &mut ReadOutcome) {
+        if self.count == 0 {
+            return;
+        }
+        let more = self.count.saturating_sub(self.places.len());
+        let more = if more > 0 {
+            format!("; and {more} more")
+        } else {
+            String::new()
+        };
+        note(
+            &mut out.notes,
+            Severity::Warning,
+            format!(
+                "{} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more}",
+                self.count,
+                self.places.join("; "),
+            ),
+        );
+    }
+}
 fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
     a.get(k)
         .map(String::as_str)
@@ -391,7 +500,7 @@ impl Saved {
                 .map(|attributes| part_properties(attributes, &mut field_tally))
                 .unwrap_or_default();
             for field in el.keys().filter(|k| {
-                if k.as_str() == "smashed"
+                if matches!(k.as_str(), "smashed" | "locked")
                     && el
                         .get(*k)
                         .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
@@ -414,6 +523,10 @@ impl Saved {
                 *dropped
                     .entry(format!("element {field} attributes not interpreted"))
                     .or_default() += 1;
+            }
+            if el.get("locked").is_some_and(|v| v == "yes") {
+                let part = MarkedItem::Part(out.board.components.len());
+                out.board.marks.locked.insert(part);
             }
             out.board.components.push(Placement {
                 designator: owner.clone(),
@@ -442,11 +555,19 @@ impl Saved {
                 (owner, origin, (mirror, angle), key),
             )));
         }
+        let locks = out.board.marks.locked.len();
+        if locks > 0 {
+            // An output that keeps marks leaves this note out.
+            let message = format!("{locks} locked flag(s) (editor state is not retained)");
+            out.board.marks.read_notes.insert(message.clone());
+            note(&mut out.notes, Severity::Info, message);
+        }
         let owners: Vec<Option<usize>> = placed
             .iter()
             .map(|p| p.as_ref().map(|(index, _)| *index))
             .collect();
         let mut unkept = Unkept::new();
+        let mut hatches = Hatches::default();
         let mut copied = crate::NameCopies::default();
         super::silk::draw(
             &self.plain,
@@ -457,6 +578,7 @@ impl Saved {
             legend_ids,
             drawings,
             &mut unkept,
+            &mut hatches,
             &mut copied,
             out,
         )?;
@@ -759,6 +881,15 @@ impl Saved {
                     match result {
                         Ok(g) => {
                             count_unkept(tag, a, &mut unkept);
+                            hatches.add(
+                                tag,
+                                a,
+                                vertices,
+                                (origin, angle, mirror),
+                                &owner,
+                                ids,
+                                &out.board,
+                            );
                             out.board.graphics.extend(g);
                         }
                         Err(why) => {
@@ -1041,6 +1172,7 @@ impl Saved {
         for (what, count) in unkept {
             note(&mut out.notes, Severity::Warning, format!("{count} {what}"));
         }
+        hatches.note(out);
         for (what, count) in dropped {
             note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
         }

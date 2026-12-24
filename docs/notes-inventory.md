@@ -88,6 +88,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
+| `crates/eagle-brd/src/copper.rs` | {} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more} |
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
@@ -207,6 +208,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/models.rs:335` | {} component 3D bod(ies) not read: {why}; of {} |
 | `crates/altium-pcbdoc/src/project.rs:230` | variant \"{}\" has a variation of {designator} of kind {}, not read |
 | `crates/kicad-pcb/src/reader.rs:93` | locked flag(s) (editor state is not retained) |
+| `crates/eagle-brd/src/copper.rs` | {locks} locked flag(s) (editor state is not retained) |
 | `crates/kicad-pcb/src/reader.rs:100` | net-tie pad group(s) (electrical grouping is not retained) |
 | `crates/kicad-pcb/src/reader.rs:119` | {} field(s) (source metadata is not retained) |
 | `crates/kicad-pcb/src/reader.rs:129` | {} footprint setting(s) (source metadata is not retained) |
