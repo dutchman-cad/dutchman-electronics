@@ -2,8 +2,8 @@
 //! Roadmap steps 1 and 2 are done: open the container and list its streams; read the board
 //! outline, its cutouts and the board thickness (`board.rs`). Step 3 has started: tracks, track
 //! arcs, pads, vias, fills and copper regions (`copper.rs`). Step 5 has started: component placements
-//! (`components.rs`) and their 3D models (`models.rs`). Step 4 has started: texts on overlay and copper layers (`texts.rs`) and their embedded fonts (`fonts.rs`). Everything else in the file is reported as a "not read yet"
-//! note.
+//! (`components.rs`) and their 3D models (`models.rs`). Step 4 has started: texts on overlay and copper layers (`texts.rs`) and their embedded fonts (`fonts.rs`). Of dimensions, only the numbers are drawn
+//! (`dimensions.rs`). Everything else in the file is reported as a "not read yet" note.
 //!
 //! A `.PcbDoc` is an OLE / Compound File Binary container: a small file system inside one file,
 //! with folders ("storages") and files ("streams"). The board's data lives in streams such as
@@ -18,6 +18,7 @@ mod classes;
 mod components;
 mod container;
 mod copper;
+mod dimensions;
 mod flex;
 mod fonts;
 mod keepouts;
@@ -43,10 +44,6 @@ use board_model::{
     Board, CopperItem, Detection, InputFormat, Layer, Note, PadPaste, ReadError, ReadOutcome,
     Severity, MAX_INPUT_BYTES,
 };
-
-/// Streams holding board objects that this version does not read yet. Each one that has data
-/// gets a Dropped note, so nothing is lost silently.
-const NOT_READ_YET: &[(&str, &str)] = &[("/Dimensions6/Data", "dimensions")];
 
 /// The first eight bytes of every OLE / Compound File Binary file.
 pub const OLE_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -232,7 +229,7 @@ impl Altium {
         mapping: &board_model::LayerMap,
         mechanical: bool,
     ) -> Result<ReadOutcome, ReadError> {
-        let streams = list_streams(bytes)?;
+        list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
         let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
             .map_err(|e| ReadError::Invalid(e.to_string()))?;
@@ -517,7 +514,9 @@ impl Altium {
             Some(data) => components::wide_strings(data).map_err(ReadError::Invalid)?,
             None => Default::default(),
         };
-        let texts = match &texts6 {
+        // The strings that a text record shows; a dimension's is none of them.
+        let mut used_strings = Default::default();
+        let mut texts = match &texts6 {
             Some(data) => {
                 let read = texts::read(data, &wide, &components, &mut layers, &mut notes)
                     .map_err(ReadError::Invalid)?;
@@ -526,10 +525,20 @@ impl Altium {
                         p.comment = comment;
                     }
                 }
+                used_strings = read.used_strings;
                 read.texts
             }
             None => Vec::new(),
         };
+        if let Some(data) = read_stream(&mut container, "/Dimensions6/Data")? {
+            texts.extend(dimensions::read(
+                &data,
+                &wide,
+                &used_strings,
+                &mut layers,
+                &mut notes,
+            ));
+        }
         if !mapping.0.is_empty() {
             let after = board_model::map_pad_roles_tracked_with_unplaced(
                 &mut copper,
@@ -579,14 +588,6 @@ impl Altium {
         .ok();
         layers.complete(&record, tally.as_ref());
         let strata = strata::read(&record, stack_id, &layers, &mut notes);
-        for (path, what) in NOT_READ_YET {
-            if let Some(s) = streams.iter().find(|s| s.path == *path && s.len > 0) {
-                notes.push(Note {
-                    severity: Severity::Dropped,
-                    message: format!("{what} ({} bytes in {path}) are not read yet", s.len),
-                });
-            }
-        }
         let pairs_header = read_stream(&mut container, "/DifferentialPairs6/Header")?;
         let pairs6 = read_stream(&mut container, "/DifferentialPairs6/Data")?;
         let differential_pairs = pairs::read(

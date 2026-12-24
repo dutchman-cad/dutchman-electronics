@@ -38,7 +38,7 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 | Other design rules and narrower scopes | Noted and left out | They stay as written in the neutral document, with a note that names the kinds. Via and silkscreen rules are among them. No test board records the size of a via rule, the width or gap of a differential pair rule, or a scope by net or class; [design rules](../altium-design-rules.md) names the boards we need. |
 | Net classes | Read exactly | We read the names and nets of the designer's net classes. They go into the neutral document and the KiCad project file, and are not in the JSON of `read`. No test board has one, so [our tests][netclasses] build the records. A class has no width or clearance: those are in rules with a scope by class, which we do not read, and a note says so. Classes of parts, pads, and other things get a counted note. |
 | Differential pairs | Noted and left out | A board that has some gets a note with their number. No test board has one. |
-| Dimensions | Noted and left out | We report a populated dimensions stream as unread. The [reader's unread-stream inventory][reader] records this limit; no dimensional annotation rendering is claimed. |
+| Dimensions | Read in part | Where mechanical layers are drawn, we draw the number of each dimension that we can check against its measured points. We omit lines, arrows, and the link to the points, with a note. See [dimensions](../dimensions.md#altium). |
 
 [comparison]: ../altium-step-comparison.md
 [cli]: ../../crates/dutchman-electronics/tests/cli.rs
@@ -129,7 +129,7 @@ mean every fixture triggers every note. Code paths below are in
 | Classes6 | Read in part | classes::read | The designer's net classes with their nets, and component classes with their parts. Classes of other things, records in a form we do not know, and unknown nets or parts get counted Dropped notes. Altium's own classes, such as `All Nets`, get none: they hold nothing the designer chose. See [net and component classes](../altium-design-rules.md#net-and-component-classes). |
 | DifferentialPairs6 | Noted as dropped | rules::pairs_note | Records get a Dropped note with the count from the Header stream. Our fixtures have none, so no field layout is established. |
 | BoardRegions | Read in part | flex::read, flex::note | Regions, stacks, and bend descriptions are reported as degraded: the board remains flat and uses one stack. |
-| Dimensions6 | Noted as dropped | NOT_READ_YET in lib.rs | A nonempty Data stream gets a Dropped note. Our fixtures have only empty Data streams, so no dimension layout or rendering is established. |
+| Dimensions6 | Read in part | dimensions::read | The shown number, taken from WideStrings6, for the forms in [dimensions](../dimensions.md#altium). A Dropped note counts the dimensions, names their layers, and says how many numbers are drawn and omitted. Our fixtures have only empty Data streams. |
 
 We also find the following container families. None has an object decoder in
 `Altium::read_mapped`; `list_streams` lists them, but reading a board emits no
