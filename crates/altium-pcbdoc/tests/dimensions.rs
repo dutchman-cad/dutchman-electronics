@@ -72,13 +72,16 @@ fn check(
     mechanical: bool,
     expected: &[&str],
 ) -> Result<Board, Box<dyn std::error::Error>> {
-    let original = board("small-board.PcbDoc")?;
-    let before = Altium.read(&original)?;
-    let mut file = cfb::CompoundFile::open(Cursor::new(original))?;
-    file.create_stream("/Dimensions6/Data")?.write_all(data)?;
+    let mut file = cfb::CompoundFile::open(Cursor::new(board("small-board.PcbDoc")?))?;
     file.create_stream("/Texts6/Data")?;
     file.create_stream("/WideStrings6/Data")?
         .write_all(&wide(strings))?;
+    file.flush()?;
+    // Without its texts the board has no designators, so its pads name no part.
+    let plain = file.into_inner().into_inner();
+    let before = Altium.read(&plain)?;
+    let mut file = cfb::CompoundFile::open(Cursor::new(plain))?;
+    file.create_stream("/Dimensions6/Data")?.write_all(data)?;
     file.flush()?;
     let bytes = file.into_inner().into_inner();
     let out = if mechanical {
