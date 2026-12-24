@@ -919,6 +919,10 @@ impl RTreeObject for Placed {
     }
 }
 
+/// Copper without a net that meets copper with one: their two nodes in that order, the net, the
+/// layer, the place, and whether both are in one part.
+type Met<'a> = ([usize; 2], &'a str, usize, Coord<f64>, bool);
+
 fn compare<'a>(
     layers: BTreeMap<usize, Vec<Piece<'a>>>,
     owners: &[Option<&str>],
@@ -928,8 +932,7 @@ fn compare<'a>(
     let Found { pairs, joins } = found;
     // Which pieces of copper without a net touch each other, and which nets each of them meets.
     let mut joined = BTreeMap::new();
-    // The nodes are the one without a net, then the one with it.
-    let mut met: Vec<([usize; 2], &'a str, usize, Coord<f64>, bool)> = Vec::new();
+    let mut met: Vec<Met<'a>> = Vec::new();
     // Copper without a net that touches such copper of another part, or of none.
     let mut mixed: Vec<usize> = Vec::new();
     let same_part = |a: usize, b: usize| {
