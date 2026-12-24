@@ -39,7 +39,9 @@ numbers that are not finite) are in `crates/tscircuit-json/tests/hostile_element
 | `default_via_plugged` | R | N | - | The writer notes what it cannot hold |
 | `solder_mask_color`, `silkscreen_color` | R | N | - | The appearance is noted where the document cannot hold it |
 | `material` | R | - | - | Info note |
-| `default_nominal_trace_width`, `is_via_in_pad_allowed`, `allow_blind_and_buried_vias`, `position_mode`, and the `min_*` limits | - | - | - | counted, L. The board model holds rules with the objects they are for, and these fields name none |
+| `default_nominal_trace_width` | - | - | - | counted, L. It is a wish for new tracks, and every track states its own width. The board settings we write for KiCad hold only the smallest width, so it would not get there |
+| `is_via_in_pad_allowed`, `allow_blind_and_buried_vias`, `position_mode` | - | - | - | counted, L. The board model has no field for them |
+| the `min_*` limits | - | - | - | counted, L: see Unsourced |
 | `pcb_panel_id`, `carrier_pcb_board_id`, `subcircuit_id`, `is_subcircuit`, `is_mounted_to_carrier_board`, `anchor_position`, `anchor_alignment`, `display_offset_x`, `display_offset_y`, `shape` | R | - | - | Used to choose the board, or layout data of the editor; the outline is already placed |
 
 Tests: `crates/dutchman-electronics/tests/circuit_json_board.rs`.
@@ -235,8 +237,10 @@ and are not read; `pcb_panel_id` and `pcb_board_id` only choose the board.
 - A `path` cutout: the definitions give the path and the slot sizes, not how ends and joints look.
 - An `outline` keepout: the definitions do not say whether it is the area inside or the stroked line.
 - A `pcb_courtyard_pill`: no definition is vendored, so it is counted as omitted.
-- `pcb_silkscreen_oval` and `pcb_silkscreen_pill`: read as pills from earlier exports. No definition
-  is vendored, so nothing more is read from them.
+- `pcb_silkscreen_oval` and `pcb_silkscreen_pill`: read as pills. No definition is vendored and no board
+  of ours has one, so nothing more is read from them.
+- The `min_*` limits of a board: `pcb_board.ts` takes them from `manufacturing_drc_properties`, which
+  is not vendored, so we do not know what each one measures.
 - The size of the box of a knockout text: `knockout_padding` is around the text, and the definitions
   do not say whether around its ink or its line box.
 - KiCad's paste margin ratio is used only when an opening scales both sides of its pad alike.
