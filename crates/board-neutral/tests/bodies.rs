@@ -196,7 +196,8 @@ fn a_body_that_is_partly_see_through_keeps_its_opacity() {
 
 #[test]
 fn a_cylinder_and_a_ball_are_solids_at_the_center_of_the_part() {
-    // Radius 0.5: a cylinder 1 tall on the top face, and a ball centered on it.
+    // Radius 0.5: a cylinder 1 tall on the top face, and a ball centered on it. The files state
+    // the radius as 19.685mil, which is 0.499999 mm.
     for (name, surface, height) in [
         ("body-cylinder", "CYLINDRICAL_SURFACE", 1.0),
         ("body-sphere", "SPHERICAL_SURFACE", 0.0),
@@ -208,7 +209,10 @@ fn a_cylinder_and_a_ball_are_solids_at_the_center_of_the_part() {
             panic!("{name}: {:?}", r1.models);
         };
         let step = linked(model, &files);
-        assert!(step.contains(surface) && step.contains(",0.5)"), "{step}");
+        assert!(
+            step.contains(surface) && step.contains(",0.499999)"),
+            "{step}"
+        );
         assert!(step.contains("STYLED_ITEM"), "{step}");
         near(&model.offset, &[0.0, 0.0, 0.0]);
         let z = vertices(step).iter().fold(0.0_f64, |top, p| top.max(p[2]));
