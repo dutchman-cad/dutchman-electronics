@@ -1,6 +1,6 @@
 # Reader note inventory
 
-We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations, and so were two IPC-2581 messages about holes without a pad. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations, and so were two IPC-2581 messages about holes without a pad. So were two Altium messages that count what is past a limit. So were the messages of the LibrePCB reader. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
@@ -137,6 +137,49 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2883` | {count} pad(s) on a layer without a side: their solder paste was omitted |
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) have no body drawn: each footprint has one pad or none and its  name does not tell what it is: {parts} |
 | `crates/dutchman-electronics/src/package.rs` | {count} component(s) are named as bare copper or print, such as a test point, a solder  jumper, or a logo, and have no 3D body: {parts} |
+| `crates/librepcb/src/library.rs` | {n} pad function(s), such as a test pad or a fiducial: omitted; the pads are kept |
+| `crates/librepcb/src/library.rs` | {n} drawing(s) marked as a place to click on in the editor: the mark is omitted |
+| `crates/librepcb/src/library.rs` | {n} library item(s) with facts about themselves (description, keywords, author, parts to order): omitted |
+| `crates/librepcb/src/library.rs` | {n} copper clearance(s) of a package: omitted |
+| `crates/librepcb/src/circuit.rs` | {n} bus(es): omitted; their nets are kept |
+| `crates/librepcb/src/circuit.rs` | {n} more assembly variant(s): omitted; every part is kept |
+| `crates/librepcb/src/circuit.rs` | {n} rule(s) of a net class: omitted |
+| `crates/librepcb/src/circuit.rs` | {n} order part(s) of a component (part number and manufacturer): omitted |
+| `crates/librepcb/src/lib.rs` | {n} fact(s) about the project (author and date): omitted |
+| `crates/librepcb/src/texts.rs` | {n} letter spacing(s) of texts: omitted |
+| `crates/librepcb/src/board.rs` | {n} setting(s) of the editor (grid, font, preferred footprints, width of new traces): omitted |
+| `crates/librepcb/src/board.rs` | {n} group(s) of export settings: omitted |
+| `crates/librepcb/src/board.rs` | {n} group(s) of limits of the design check: omitted |
+| `crates/librepcb/src/board.rs` | {n} accepted warning(s) of the design check: omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) that the circuit does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) with a setting for glue: the setting is omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) with a 3D model in the project: the model is omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) whose device, package, or footprint is not in the project's library: their pads and drawings are omitted |
+| `crates/librepcb/src/board.rs` | {n} bent slot(s) of pads: the hole is omitted, and the pad is kept |
+| `crates/librepcb/src/board.rs` | {n} pad(s) whose outline holds no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} pad(s) with a paste setting in millimeters, which no file explains: omitted |
+| `crates/librepcb/src/board.rs` | {n} bent slot(s) without plating: omitted |
+| `crates/librepcb/src/board.rs` | {n} drawing(s) on a layer we cannot place: omitted |
+| `crates/librepcb/src/board.rs` | {n} hidden grab area(s) of the editor: omitted |
+| `crates/librepcb/src/board.rs` | {n} plated cutout(s): cut out, and the plating of the edge is omitted |
+| `crates/librepcb/src/board.rs` | {n} filled drawing(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} drawing(s) with lines of no width and no filling: omitted |
+| `crates/librepcb/src/board.rs` | {n} text(s) on the mask, on an outline, or on a layer we cannot place: omitted |
+| `crates/librepcb/src/board.rs` | {n} trace(s) on a layer the board does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} trace(s) with an end we cannot find, such as a pad of a part that is not in the library: omitted |
+| `crates/librepcb/src/board.rs` | {n} trace(s) without a length: omitted |
+| `crates/librepcb/src/board.rs` | {n} plane(s) without an area or on a layer the board does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} layer(s) of a keepout zone that the board does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s) that keep mask openings out: that setting is omitted |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s) on no copper layer of the board: omitted |
+| `crates/librepcb/src/board.rs` | {n} outline(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} cutout(s) of a board without an outline: omitted |
+| `crates/librepcb/src/board.rs` | {n} outline(s) beside the board's largest one: omitted |
+| `crates/librepcb/src/board.rs` | {n} cutout(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} lock(s) of drawings, zones, and pads against moving: omitted |
+| `crates/librepcb/src/board.rs` | {n} plane(s): the file never holds their copper, and no copper is made up, so it is omitted |
+| `crates/dutchman-electronics/src/librepcb_project.rs` | LibrePCB: {n} drawing(s) on solder paste are omitted |
 
 ## Assumed values
 
@@ -223,6 +266,21 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
 | `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
+| `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
+| `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
+| `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |
+| `crates/librepcb/src/texts.rs` | {n} text(s) that turn themselves upright, at a turn that no file proves: assumed |
+| `crates/librepcb/src/texts.rs` | {n} text(s) of several lines: the distance between the lines is assumed |
+| `crates/librepcb/src/board.rs` | {n} board thickness not in the file: 1.6 mm assumed |
+| `crates/librepcb/src/board.rs` | {n} object(s) on a net that the circuit does not have: read without a net |
+| `crates/librepcb/src/board.rs` | {n} pad(s) with a shape of their own on inner layers, which the file does not give: the outer shape is used there |
+| `crates/librepcb/src/board.rs` | {n} pad(s) of version 0.1, which says nothing of a pad's paste: paste by the board's rule is assumed |
+| `crates/librepcb/src/board.rs` | {n} outline(s) that do not end where they start: closed with a straight line |
+| `crates/librepcb/src/board.rs` | {n} drawing(s) of a documentation layer with lines of no width: drawn 0.05 mm wide |
+| `crates/librepcb/src/board.rs` | {n} square or octagonal via(s): read as round |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s): what each setting keeps out is taken from its name |
+| `crates/librepcb/src/board.rs` | {n} board without an outline: its shape is not known |
+| `crates/librepcb/src/board.rs` | {n} outline(s) inside the board's outline: read as cutouts |
 
 ## Unsupported records
 
@@ -309,6 +367,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs` | no component layer: {} part(s) were made from the .P attributes of the copper layers, each at the middle of its pads at rotation 0, with no footprint name or value |
 | `crates/kicad-pcb/src/reader.rs:1988` | footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained) |
 | `crates/kicad-pcb/src/reader.rs` | footprint(s) marked to pass a design check without a courtyard or with bridged mask openings (the marks are not retained) |
+| `crates/librepcb/src/notes.rs` | {n} unknown record(s) {record} in {parent}: omitted |
+| `crates/librepcb/src/notes.rs` | {n} more unknown record(s): omitted |
+| `crates/librepcb/src/board.rs` | {n} locked flag(s) (editor state is not retained) |
 
 ## Limits reached
 
@@ -611,3 +672,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model checksum(s) were not checked |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model(s) with no checksum, which KiCad 10 reports as an error |
+| `crates/librepcb/src/texts.rs` | {n} empty text(s): nothing to draw |
+| `crates/librepcb/src/board.rs` | {n} copper layer(s) whose depth and thickness are not in the file: 0.035 mm thick and evenly spaced |
+| `crates/librepcb/src/board.rs` | {n} further hole(s) of a pad: each is read as a pad of its own |
+| `crates/librepcb/src/board.rs` | {n} plane(s) kept without copper: they have none until you fill them |

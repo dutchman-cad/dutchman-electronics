@@ -2,7 +2,7 @@
 //! Module interface for Dutchman: `info --json`, `detect <file> --json` and
 //! `read <file> --out <dir> --json`. `read` also takes `--param NAME=VALUE` (repeatable) for
 //! the texts that refer to project parameters, `--board NAME` (or the link the project lists)
-//! to choose the board of an Altium project (`.PrjPcb`) that holds several, and
+//! to choose the board of an Altium project (`.PrjPcb`) or a LibrePCB project that holds several, and
 //! `--project FILE` to use a project's parameters (an Altium `.PrjPcb`, or a KiCad `.kicad_pro`
 //! for its text variables) for a board passed on its own, and
 //! `--models <dir>` (repeatable) for folders that hold linked model files, and `--copper all` to
@@ -17,7 +17,7 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
-//! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
+//! `layers <file> [--board NAME] [--json]` lists every layer an Altium, KiCad, or LibrePCB board defines:
 //! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
 //! pair, and how many lines, arcs, areas, texts and pads lie on it.
 //! `convert <file> --to kicad|tscircuit|neutral --out FILE` writes the board as another

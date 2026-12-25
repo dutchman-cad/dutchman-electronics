@@ -14,6 +14,8 @@ pub mod download;
 mod gerber_set;
 #[cfg(feature = "kicad")]
 mod kicad_project;
+#[cfg(feature = "librepcb")]
+mod librepcb_project;
 pub mod linked;
 pub mod look;
 mod model_format;
@@ -35,7 +37,9 @@ mod tsc_bodies;
 #[cfg(feature = "tscircuit")]
 mod tsx;
 mod variant;
-#[cfg(any(feature = "gerber", feature = "odbpp"))]
+#[cfg(any(feature = "gerber", feature = "odbpp", feature = "librepcb"))]
+// A build with LibrePCB alone reads whole files only.
+#[cfg_attr(not(any(feature = "gerber", feature = "odbpp")), allow(dead_code))]
 mod zip;
 use board_model::{Detection, InputFormat};
 
@@ -96,6 +100,14 @@ fn odbpp() -> Option<Box<dyn InputFormat>> {
     None
 }
 
+/// The LibrePCB project (a folder or a `.lppz` archive), when this build includes it.
+fn librepcb() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "librepcb")]
+    return Some(Box::new(::librepcb::LibrePcb));
+    #[cfg(not(feature = "librepcb"))]
+    None
+}
+
 /// Every input format compiled into this build.
 fn ipc2581() -> Option<Box<dyn InputFormat>> {
     #[cfg(feature = "ipc2581")]
@@ -122,6 +134,7 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         ipc2581(),
         odbpp(),
         easyeda(),
+        librepcb(),
     ]
     .into_iter()
     .flatten()
@@ -141,11 +154,11 @@ pub fn extension_of(path: &std::path::Path) -> Option<String> {
 }
 
 /// True when a file's first bytes are a ZIP archive's. A ZIP is read as a Gerber set (a ZIP of
-/// fab outputs) or an ODB++ job, when this build reads them.
+/// fab outputs), an ODB++ job, or a LibrePCB project, when this build reads them.
 pub fn is_zip(head: &[u8]) -> bool {
-    #[cfg(any(feature = "gerber", feature = "odbpp"))]
+    #[cfg(any(feature = "gerber", feature = "odbpp", feature = "librepcb"))]
     return zip::is_zip(head);
-    #[cfg(not(any(feature = "gerber", feature = "odbpp")))]
+    #[cfg(not(any(feature = "gerber", feature = "odbpp", feature = "librepcb")))]
     {
         let _ = head;
         false
@@ -157,10 +170,7 @@ pub fn is_archive(head: &[u8]) -> bool {
     #[cfg(any(feature = "gerber", feature = "odbpp"))]
     return zip::is_zip(head) || tar::is_tar(head);
     #[cfg(not(any(feature = "gerber", feature = "odbpp")))]
-    {
-        let _ = head;
-        false
-    }
+    return is_zip(head);
 }
 
 /// How many bytes from the start of a file [`detect`] is given. Eagle boards put `<board>`
@@ -218,7 +228,8 @@ mod tests {
         feature = "eagle",
         feature = "ipc2581",
         feature = "odbpp",
-        feature = "easyeda"
+        feature = "easyeda",
+        feature = "librepcb"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -233,7 +244,8 @@ mod tests {
                 "eagle_brd",
                 "ipc2581",
                 "odbpp",
-                "easyeda_std"
+                "easyeda_std",
+                "librepcb"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
@@ -275,4 +287,15 @@ mod mutation_tests;
 #[cfg(feature = "odbpp")]
 pub fn read_odbpp_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutcome>, String> {
     odb_job::read_archive(bytes)
+}
+
+/// Reads one board of a LibrePCB project from the bytes of a `.lppz` archive, without reading or
+/// writing files. `board` names the board when the project has more than one. Returns `Ok(None)`
+/// when the archive holds no project.
+#[cfg(feature = "librepcb")]
+pub fn read_librepcb_archive(
+    bytes: &[u8],
+    board: Option<&str>,
+) -> Result<Option<board_model::ReadOutcome>, String> {
+    librepcb_project::read_archive(bytes, board)
 }

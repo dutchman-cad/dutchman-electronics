@@ -116,6 +116,9 @@ fn layer_formats() -> Vec<&'static str> {
     // An ODB++ job lists its layers through the command's folder and ZIP path.
     #[cfg(feature = "odbpp")]
     ids.push(board_model::InputFormat::id(&odbpp::Odbpp));
+    // So does a LibrePCB project.
+    #[cfg(feature = "librepcb")]
+    ids.push(board_model::InputFormat::id(&librepcb::LibrePcb));
     #[cfg(feature = "altium")]
     if ids.contains(&board_model::InputFormat::id(&altium_pcbdoc::Altium)) {
         ids.push(PROJECT.0);
@@ -224,10 +227,14 @@ pub fn detect(head: &[u8], extension: Option<&str>) -> Value {
     })
 }
 
-/// The `detect <file> --json` reply for a ZIP, read whole: `yes` and `gerber_x2` when it holds
-/// a Gerber set, else `no`. A `message` says what was found when it is not a Gerber set, or that
+/// The `detect <file> --json` reply for a ZIP, read whole: `yes` and `librepcb`, `odbpp`, or
+/// `gerber_x2` when it holds a LibrePCB project, an ODB++ job, or a Gerber set, else `no`. A `message` says what was found when it is not a Gerber set, or that
 /// `read` needs `--entry` when the ZIP holds more than one candidate.
 pub fn detect_zip(bytes: &[u8]) -> Value {
+    #[cfg(feature = "librepcb")]
+    if crate::librepcb_project::archive_holds_project(bytes) {
+        return detected("librepcb");
+    }
     #[cfg(feature = "odbpp")]
     match crate::odb_job::archive_holds_job(bytes) {
         Ok(true) => return detected("odbpp"),
@@ -261,7 +268,7 @@ pub fn detect_zip(bytes: &[u8]) -> Value {
 }
 
 /// A `yes` reply for a format found by its contents.
-#[cfg(feature = "odbpp")]
+#[cfg(any(feature = "odbpp", feature = "librepcb"))]
 fn detected(format: &str) -> Value {
     json!({
         "schema": DETECT_SCHEMA,
@@ -273,8 +280,14 @@ fn detected(format: &str) -> Value {
 
 /// The `detect <folder> --json` reply for a folder that holds an ODB++ job (`matrix/matrix` and
 /// `misc/info`, in it or in its one subfolder): `yes` and `odbpp`, or `no` with the reason when
-/// it holds several. `None` for any other folder, which `detect` cannot read like any non-file.
+/// it holds several. A path to a LibrePCB project (its folder, its `.lpp` file, or the `board.lp`
+/// of one of its boards) gives `yes` and `librepcb`. `None` for any other path, which `detect`
+/// looks into itself.
 pub fn detect_dir(path: &std::path::Path) -> Option<Value> {
+    #[cfg(feature = "librepcb")]
+    if crate::librepcb_project::root_of(path).is_some() {
+        return Some(detected("librepcb"));
+    }
     #[cfg(feature = "odbpp")]
     {
         match crate::odb_job::locate_dir(path) {
@@ -350,6 +363,7 @@ mod tests {
             ("ipc2581", cfg!(feature = "ipc2581")),
             ("gerber_x2", cfg!(feature = "gerber")),
             ("odbpp", cfg!(feature = "odbpp")),
+            ("librepcb", cfg!(feature = "librepcb")),
             ("altium_prjpcb", cfg!(feature = "altium")),
         ]
         .into_iter()
@@ -377,7 +391,8 @@ mod tests {
         feature = "eagle",
         feature = "ipc2581",
         feature = "odbpp",
-        feature = "easyeda"
+        feature = "easyeda",
+        feature = "librepcb"
     ))]
     #[test]
     fn info_lists_altium_and_kicad() {
@@ -423,9 +438,11 @@ mod tests {
         assert_eq!(v["formats"][6]["extensions"], json!([]));
         assert_eq!(v["formats"][7]["id"], "easyeda_std");
         assert_eq!(v["formats"][7]["extensions"], json!(["json"]));
-        assert_eq!(v["formats"][8]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][8]["extension"], "prjpcb");
-        assert_eq!(v["formats"][8]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][8]["id"], "librepcb");
+        assert_eq!(v["formats"][8]["extensions"], json!([]));
+        assert_eq!(v["formats"][9]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][9]["extension"], "prjpcb");
+        assert_eq!(v["formats"][9]["name"], "Altium PCB project (.PrjPcb)");
     }
 
     #[cfg(feature = "gerber")]
