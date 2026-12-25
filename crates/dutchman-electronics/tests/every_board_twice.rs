@@ -19,6 +19,7 @@ use dutchman_board_core::Budget;
 use dutchman_electronics::convert::Target;
 use every_board::{command, every_format, Scratch, Source};
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 #[path = "support/every_board.rs"]
@@ -94,8 +95,10 @@ fn check(source: &Source, target: Target) -> Vec<String> {
         ),
         Err(why) => wrong.push(format!("the second run is refused: {why}")),
     }
-    // The board is the last file.
-    let board = shown.written.last().unwrap();
+    let board = shown.board();
+    let mut first = first;
+    // A KiCad board brings its own rules file, so the command writes none for one and says so.
+    first.retain(|name, _| name.extension() != Some(OsStr::new("kicad_dru")));
     let again = match target {
         Target::Neutral => neutral_again(board),
         _ => run(board, "again").map(|(again, _)| again),

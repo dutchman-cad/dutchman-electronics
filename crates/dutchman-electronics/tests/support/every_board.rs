@@ -15,6 +15,7 @@ use dutchman_electronics::package;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many wrong things one failing test prints. The rest is counted.
 const MOST_PRINTED: usize = 60;
@@ -288,7 +289,7 @@ pub struct New {
 pub fn write(read: &ReadOutcome, from_kicad: bool, target: Target) -> Result<New, String> {
     let mut read = read.clone();
     let to_kicad = target == Target::Kicad;
-    read.keep_zone_notes(to_kicad);
+    read.keep_zone_notes(target != Target::Tscircuit);
     let budget = convert::limits(target);
     let document = if from_kicad && to_kicad {
         board_neutral::convert_read_keeping_links(&read, &budget, true)
@@ -353,13 +354,15 @@ pub fn read_back(bytes: &[u8], target: Target) -> Result<ReadOutcome, String> {
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {
-    /// `tag` must differ between tests that run at the same time.
+    /// `tag` is only for people: a count keeps two folders apart whose tags differ in a sign.
     pub fn new(tag: &str) -> Self {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let count = MADE.fetch_add(1, Ordering::Relaxed);
         let safe: String = tag
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        let name = format!("de-every-board-{safe}-{}", std::process::id());
+        let name = format!("de-every-board-{safe}-{}-{count}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::remove_dir_all(&folder).ok();
         std::fs::create_dir_all(&folder).unwrap();
@@ -387,8 +390,15 @@ pub struct Shown {
     pub source: ReadOutcome,
     pub document: Document,
     pub notes: Vec<Note>,
-    /// The new files, the board last.
+    /// The new files, the board first: the command puts it in place last and lists it first.
     pub written: Vec<PathBuf>,
+}
+
+impl Shown {
+    /// The new board.
+    pub fn board(&self) -> &Path {
+        self.written.first().unwrap()
+    }
 }
 
 /// Runs the command itself on a file, into `folder`.
