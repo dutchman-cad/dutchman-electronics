@@ -541,6 +541,52 @@ fn a_cutout_around_the_whole_board_is_not_left_out() {
 }
 
 #[test]
+fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
+    let arc = |start_deg: f64, end_deg: f64| Segment::Arc {
+        center: p(1.0, 1.0),
+        radius: 1.0,
+        start_deg,
+        end_deg,
+        clockwise: false,
+    };
+    let a = 0.0008;
+    // The arc's own end, `a` before its lowest point, and there the outline goes to the lowest
+    // point and back. At the right it steps back under the line that it came along, so the line
+    // that comes next crosses that one.
+    let stop = 270.0 - f64::to_degrees(a);
+    let low = p(1.0 - f64::sin(a), 1.0 - f64::cos(a));
+    let mut source = board(vec![track(0, 0.2)]);
+    source.outline.outer = Contour {
+        segments: vec![
+            arc(180.0, stop),
+            arc(stop, 270.0),
+            line(p(1.0, 0.0), low),
+            arc(stop, 270.0),
+            line(p(1.0, 0.0), p(9.0, 0.0)),
+            line(p(9.0, 0.0), p(9.0 - 0.9 * a, -0.8 * a)),
+            line(p(9.0 - 0.9 * a, -0.8 * a), p(12.0, 4.0 - a)),
+            line(p(12.0, 4.0 - a), p(12.0, 8.0)),
+            line(p(12.0, 8.0), p(0.0, 8.0)),
+            line(p(0.0, 8.0), p(0.0, 1.0)),
+        ],
+    };
+    let doc = converted(&source);
+    let outer = &doc.boards["board"].boundary[0].outer;
+    assert!(outer.len() < 10, "{outer:?}");
+    // The rectangle of 12 by 8 mm, less the corner at the lower right (6 square millimeters)
+    // and what the quarter circle leaves out of the lower left one.
+    let area = signed_area(&sample_path(outer, 200));
+    let wanted = 96.0 - 6.0 - (1.0 - std::f64::consts::FRAC_PI_4);
+    assert!((area - wanted).abs() < 0.02, "{area} != {wanted}");
+    says(
+        &doc,
+        "/boards/board/boundary/0",
+        "target.setting_derived",
+        &["crossed itself", "0.01 mm", "stays the same"],
+    );
+}
+
+#[test]
 fn an_outline_that_is_not_certain_refuses_and_says_where_it_crosses() {
     let mut hourglass = board(Vec::new());
     hourglass.outline.outer = polygon(&[(0.0, 0.0), (20.0, 10.0), (20.0, 0.0), (0.0, 10.0)]);

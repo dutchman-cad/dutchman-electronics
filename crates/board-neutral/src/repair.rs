@@ -4,6 +4,8 @@
 //! where every fill rule gives the same area. Every other object that is not valid is left out.
 //! Both get a note with the finding's code and path, and we validate again. Only the outline,
 //! the layers, and the stack can refuse a board, and a valid document passes unchanged.
+mod steps;
+
 use super::copper::{contour_of, separate, untangle, Untangled};
 use super::pours::unzone;
 use super::{invalid, Limits, MAX_NAMED_FINDINGS, SOURCE_RULES};
@@ -387,17 +389,65 @@ impl Repair<'_> {
         region: &mut n::Region,
         path: &str,
     ) -> Result<Attempt<()>, BudgetExceeded> {
-        let mut parts = match self.region(region, path)? {
-            Ok(parts) => parts,
-            Err(stuck) => return Ok(Err(stuck)),
-        };
-        Ok(match (parts.pop(), parts.is_empty()) {
-            (Some(part), true) => {
-                *region = part;
-                Ok(())
+        let before = self.notes.len();
+        let stuck = match self.region(region, path)? {
+            Ok(mut parts) if parts.len() == 1 => {
+                if let Some(part) = parts.pop() {
+                    *region = part;
+                }
+                return Ok(Ok(()));
             }
-            _ => Err(None),
+            Ok(_) => None,
+            Err(stuck) => stuck,
+        };
+        self.notes.truncate(before);
+        if !self.smooth(region, path)? {
+            return Ok(Err(stuck));
+        }
+        Ok(match self.region(region, path)? {
+            Ok(mut parts) => match (parts.pop(), parts.is_empty()) {
+                (Some(part), true) => {
+                    *region = part;
+                    Ok(())
+                }
+                _ => Err(None),
+            },
+            Err(stuck) => Err(stuck),
         })
+    }
+
+    /// Takes the tiniest steps out of each contour of the board that crosses itself, when it does
+    /// not cross without them. False when no contour changed.
+    fn smooth(&mut self, region: &mut n::Region, path: &str) -> Result<bool, BudgetExceeded> {
+        let mut changed = false;
+        let holes = region.holes.iter_mut().enumerate();
+        let holes = holes.map(|(k, hole)| (hole, format!("{path}/holes/{k}")));
+        for (contour, path) in std::iter::once((&mut region.outer, path.to_string())).chain(holes) {
+            if !self.crossing.contains(path.as_str()) {
+                continue;
+            }
+            let Some(smooth) = steps::without(contour) else {
+                continue;
+            };
+            let points = self.sampled(&smooth)?;
+            if points.len() < 3 || n::crossing_place(&points, self.work)?.is_some() {
+                continue;
+            }
+            let place = sampled_place(contour, self.work)?;
+            let gone = contour.len().saturating_sub(smooth.len());
+            *contour = smooth;
+            self.crossing.remove(path.as_str());
+            changed = true;
+            let message = format!(
+                "The board outline crossed itself{} in steps shorter than {} mm. We took {gone} \
+                 such step(s) out of it, and its shape stays the same.",
+                near(place),
+                steps::LONGEST
+            );
+            let note = Note::new("target.setting_derived", Stage::Encode, message);
+            self.notes.push(note.with_path(path));
+        }
+        Ok(changed)
     }
 
     /// A filled copper area. Its holes are joined where they meet, and that step takes every
