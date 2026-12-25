@@ -76,7 +76,13 @@ impl Shape {
     /// The edges of the shape as chains of points, in its own axes.
     pub fn chains(&self, budget: &mut Budget) -> Option<Vec<Chain>> {
         let path = match &self.geometry {
-            Geometry::Path(pieces) => return Some(pieces.clone()),
+            // Each part of a kind gets a copy of the drawing, so the copies count too.
+            Geometry::Path(pieces) => {
+                let points = pieces
+                    .iter()
+                    .fold(1_usize, |n, piece| n.saturating_add(piece.points.len()));
+                return budget.take(points).then(|| pieces.clone());
+            }
             Geometry::Circle { center, radius } => {
                 let (left, right) = (center.x - radius, center.x + radius);
                 let y = center.y;

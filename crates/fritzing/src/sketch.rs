@@ -637,6 +637,14 @@ impl<'t> Reader<'t> {
             let Some(part) = self.parts.get(item.module) else {
                 continue;
             };
+            // A sketch may use one part many times, and a part file may list many pins.
+            let members = part
+                .buses
+                .iter()
+                .fold(0_usize, |n, bus| n.saturating_add(bus.len()));
+            if !self.budget.take(members) {
+                break;
+            }
             let pins: BTreeMap<&str, &'t str> = self.pins_of(item);
             for bus in &part.buses {
                 let mut ids = bus.iter().filter_map(|id| pins.get(id.as_str()).copied());
@@ -1116,6 +1124,15 @@ impl<'t> Reader<'t> {
         pad: &Pad,
     ) -> Result<PlacedPad, &'static str> {
         let [top, bottom] = &pad.faces;
+        let points = pad.faces.iter().flatten().fold(0_usize, |n, piece| {
+            n.saturating_add(match piece {
+                Piece::Area(points) => points.len(),
+                _ => 1,
+            })
+        });
+        if !self.budget.take(points) {
+            return Err("the sketch holds too much detail");
+        }
         let mut total = *total;
         if item.on_bottom {
             if !same_pieces(top, bottom) {
@@ -1139,16 +1156,6 @@ impl<'t> Reader<'t> {
         } else {
             [top, bottom]
         };
-        let points = faces.iter().flat_map(|face| face.iter()).map(|piece| {
-            if let Piece::Area(points) = piece {
-                points.len()
-            } else {
-                1
-            }
-        });
-        if !self.budget.take(points.sum()) {
-            return Err("the sketch holds too much detail");
-        }
         Ok(PlacedPad {
             at: total.apply(pad.at()),
             hole: pad.hole.map(|(_, diameter)| diameter * scale),
@@ -1285,6 +1292,9 @@ impl<'t> Reader<'t> {
         kind: Kind,
         owner: Option<&str>,
     ) {
+        if !self.budget.take(1) {
+            return;
+        }
         self.curved = self.curved || shape.is_curved();
         match ink(shape, matrix, &mut self.budget) {
             Ok(all) => {
