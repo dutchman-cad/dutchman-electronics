@@ -10,11 +10,14 @@
 )]
 #![cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
 use board_model::{Board, CopperItem, Hole, InputFormat, PadShape, Point, Segment, Side};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
 use neutral_round_trip::{area_and_edge, close, files, near, same_angle, Target, Trip, TOLERANCE};
+#[path = "support/board_difference.rs"]
+mod board_difference;
 
 const BOTH: [Target; 2] = [Target::Kicad, Target::Circuit];
 
@@ -109,6 +112,31 @@ fn every_board_survives_kicad_or_says_what_it_lost() {
 fn every_board_survives_circuit_json_or_says_what_it_lost() {
     for path in boards() {
         trip(&path, Target::Circuit).check();
+    }
+}
+
+/// Runs a check on every board, and names every board that fails and not only the first.
+fn every_board(target: Target, check: fn(&Trip)) {
+    let failed: Vec<String> = boards()
+        .into_iter()
+        .filter(|path| catch_unwind(AssertUnwindSafe(|| check(&trip(path, target)))).is_err())
+        .map(|path| path.display().to_string())
+        .collect();
+    assert!(failed.is_empty(), "{target:?}: {failed:#?}");
+}
+
+#[test]
+fn what_the_shared_checks_leave_out_is_kept_or_named_too() {
+    for target in BOTH {
+        every_board(target, board_difference::check_the_rest);
+    }
+}
+
+/// Circuit JSON goes on to KiCad, and KiCad to Circuit JSON and to KiCad a second time.
+#[test]
+fn what_comes_back_goes_on_without_a_silent_loss() {
+    for target in BOTH {
+        every_board(target, board_difference::check_the_next_trip);
     }
 }
 

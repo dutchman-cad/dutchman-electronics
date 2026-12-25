@@ -8,6 +8,9 @@ folder under `crates/eagle-brd/tests/boards/fusion/` and compares the model with
 that folder's `expected.json` within 0.001 mm. Features we do not read yet are
 recorded, not failed; the test lists the features that must be complete.
 
+What becomes of these boards in KiCad and in Circuit JSON is on its own page:
+[Fusion boards end to end](../neutral-format/fusion-end-to-end.md).
+
 ## What we read, per feature
 
 Designs present: f01-outline, f02-track-via, f03-smd, f04-tht,
@@ -44,7 +47,7 @@ the measurement assertions. The assertions define the expected reader output.
 | Pad sizes, shapes, and drills as saved | 99 of 99 |
 | Pad sides (SMD, top, or bottom) | 83 of 83 |
 | Unplated board holes | 8 of 8 |
-| Plated pad drills against expected.json | 0 of 16 |
+| Plated pad drills against Fusion's STEP exports | 16 of 16 |
 | Saved polygon boundary plus half-width against scripted outer edge (XML evidence) | 6 of 6 |
 | Polygon pours drawn as copper | 6 of 6 |
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
@@ -62,11 +65,11 @@ pour clearance policy.
 
 | New board | Measured | Matched against the saved XML | Known gaps |
 |---|---|---|---|
-| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, and expected pad drills |
-| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, and expected pad drills |
+| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness and total thickness |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness and total thickness |
 | f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
 | f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
-| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, and schematic gaps; blind-via diameter and general design rules |
+| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack and schematic gaps; blind-via diameter and general design rules |
 
 Additional gaps exposed by these boards:
 
@@ -106,19 +109,24 @@ The gaps:
   One f13 via is saved with a 0.254 mm ring on a 0.508 mm hole. The hole removes
   that ring, so we draw the hole without one and say so in a note. Our model has
   one diameter per via, so a different ring on the inner layers is a note too.
-- **Plated pad drills** (0 of 16) is not a reader gap. The expected 0.9 mm drill
-  is not what the file holds: `f04-tht.brd` saves the package TH2 as
+- **Plated pad drills** (16 of 16) are read as saved, and the saved size is not
+  the scripted one. The scripts ask for a 0.9 mm drill, but `f04-tht.brd` saves
+  the package TH2 as
   `<pad name="1" x="0" y="0" drill="0.022859375" diameter="0.040640625"/>`.
   Every length in the saved library is 0.0254 times the number in
   `lib/fixtures.scr` (the SMD `0.8 x 0.95` of R0603 is `dx="0.02031875"
   dy="0.02413125"`; the wire width `0.12` is `0.003046875`; pad 2 sits at
   `x="0.12903125"`, which is 5.08 x 0.0254), as if the script's millimeter
-  numbers had been read as mils. Fusion's own 3D export agrees with the file,
-  not with expected.json: in `f04-tht.step` (centimeters) the TH2 hole
-  cylinders have radius 0.00114281, a drill of 0.0229 mm, and the long pad's
-  copper spans 8.06807 to 8.18999 mm in x. We read the file as saved, so the
-  pad sizes and drills match the `.brd` (the "pad sizes" row), and the expected
-  0.9 is left as the design table gives it.
+  numbers had been read as mils. Fusion's own 3D export agrees with the file: in
+  all eight boards with TH2 the STEP hole cylinders have radius 0.0011428125 cm,
+  a drill of 0.02285625 mm, and in `f04-tht.step` the long pad's copper spans
+  8.06807 to 8.18999 mm in x. Our earlier 0 of 16 compared the reader with the
+  scripted 0.9 mm, which is in neither file. Each `expected.json` now also
+  records the STEP measurement as `diameters_in_fusion_step`, and the test
+  compares the reader with it within 0.00001 mm, because 0.001 mm would be 4% of
+  such a small drill. The scripted 0.9 stays as the design table gives it. The
+  reader does not scale anything: a board with library parts of the right size
+  reads at that size.
 - **Polygon pours** are computed top-layer regions carrying GND. We expand
   the boundary by half its width and subtract other-net copper clearances.
   The saved XML boundary still receives its independent outer-edge check.
