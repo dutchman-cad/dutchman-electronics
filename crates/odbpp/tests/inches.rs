@@ -159,9 +159,15 @@ fn an_export_in_inches_is_the_board_of_its_twin() {
         for ((field, x), (_, y)) in numbers_a.iter().zip(&numbers_b) {
             assert!(same(field, *x, *y), "{name}: {field}: {x} and {y}");
         }
-        // Nothing is left out of one that is not left out of the other.
+        // Nothing is left out of one that is not left out of the other. A symbol's name holds its
+        // size in the job's own unit, so the names are not compared, only the count before them.
         let said = |notes: &[board_model::Note]| -> Vec<String> {
-            notes.iter().map(|n| n.message.clone()).collect()
+            let named = "that is not understood (";
+            let without_names = |m: &str| match m.split_once(named) {
+                Some((said, names)) => format!("{said}{named}{} names", names.split(", ").count()),
+                None => m.to_string(),
+            };
+            notes.iter().map(|n| without_names(&n.message)).collect()
         };
         assert_eq!(said(&inches.notes), said(&millimeters.notes), "{name}");
     }
