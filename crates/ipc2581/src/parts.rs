@@ -86,6 +86,7 @@ const BAD_XFORM: &str = "components with an unsupported Xform mirror, rotation, 
 /// Reads the parts and returns the designators of those that are left out.
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<String>, ReadError> {
     let mut r = Reader::from_reader(bytes);
+    let mut units = Units::default();
     let layers: BTreeMap<_, _> = out
         .board
         .layers
@@ -123,9 +124,15 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
     let mut bad_populate = 0usize;
     let mut duplicate_bom = 0usize;
     loop {
-        match r.read_event().map_err(bad)? {
+        let event = r.read_event().map_err(bad)?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
             Event::Start(e) | Event::Empty(e) => {
-                let a = attrs(&e, r.decoder())?;
+                let mut a = attrs(&e, r.decoder())?;
+                let name = std::str::from_utf8(e.name().as_ref())
+                    .map_err(bad)?
+                    .to_string();
+                units.open(&name, &mut a, empty)?;
                 match e.name().as_ref() {
                     b"PinRef" => {
                         if let Some((part, pin)) = a.get("componentRef").zip(a.get("pin")) {
@@ -281,49 +288,53 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
                     _ => (),
                 }
             }
-            Event::End(e) => match e.name().as_ref() {
-                b"Component" => current = None,
-                b"BomItem" => {
-                    if quantity.is_some_and(|q| q != refs.len()) {
-                        bad_quantity = bad_quantity.saturating_add(1);
-                    }
-                    let index = items.len();
-                    if index >= 100_000 {
-                        return Err(bad("BOM item limit"));
-                    }
-                    items.push(std::mem::take(&mut item));
-                    for (id, fitted) in refs.drain(..) {
-                        if bom.len() >= 100_000 {
-                            return Err(bad("BOM reference limit"));
+            Event::End(e) => {
+                units.close();
+                match e.name().as_ref() {
+                    b"Component" => current = None,
+                    b"BomItem" => {
+                        if quantity.is_some_and(|q| q != refs.len()) {
+                            bad_quantity = bad_quantity.saturating_add(1);
                         }
-                        // The first entry for a designator is kept.
-                        match bom.entry(id) {
-                            std::collections::btree_map::Entry::Occupied(_) => {
-                                duplicate_bom = duplicate_bom.saturating_add(1);
+                        let index = items.len();
+                        if index >= 100_000 {
+                            return Err(bad("BOM item limit"));
+                        }
+                        items.push(std::mem::take(&mut item));
+                        for (id, fitted) in refs.drain(..) {
+                            if bom.len() >= 100_000 {
+                                return Err(bad("BOM reference limit"));
                             }
-                            std::collections::btree_map::Entry::Vacant(v) => {
-                                v.insert((values.copy(&value)?, fitted, index));
+                            // The first entry for a designator is kept.
+                            match bom.entry(id) {
+                                std::collections::btree_map::Entry::Occupied(_) => {
+                                    duplicate_bom = duplicate_bom.saturating_add(1);
+                                }
+                                std::collections::btree_map::Entry::Vacant(v) => {
+                                    v.insert((values.copy(&value)?, fitted, index));
+                                }
+                            }
+                        }
+                        in_bom = false;
+                    }
+                    b"AvlVmpn" => {
+                        if let Some(v) = vendor.take() {
+                            match listed.as_ref() {
+                                Some(design) if vendor_count < MAX_VENDOR_ENTRIES => {
+                                    vendor_count = vendor_count.saturating_add(1);
+                                    vendors.entry(design.clone()).or_default().push(v);
+                                }
+                                _ => {
+                                    unplaced_vendor_entries =
+                                        unplaced_vendor_entries.saturating_add(1);
+                                }
                             }
                         }
                     }
-                    in_bom = false;
+                    b"AvlItem" => listed = None,
+                    _ => (),
                 }
-                b"AvlVmpn" => {
-                    if let Some(v) = vendor.take() {
-                        match listed.as_ref() {
-                            Some(design) if vendor_count < MAX_VENDOR_ENTRIES => {
-                                vendor_count = vendor_count.saturating_add(1);
-                                vendors.entry(design.clone()).or_default().push(v);
-                            }
-                            _ => {
-                                unplaced_vendor_entries = unplaced_vendor_entries.saturating_add(1);
-                            }
-                        }
-                    }
-                }
-                b"AvlItem" => listed = None,
-                _ => (),
-            },
+            }
             Event::Eof => break,
             _ => (),
         }

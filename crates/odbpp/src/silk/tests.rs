@@ -224,7 +224,7 @@ fn hostile_silkscreen_is_refused_not_crashed_on() {
         }
     };
     assert!(err(b"UNITS=MM\n\xff\xfe\n").contains("UTF-8"));
-    assert!(err(b"UNITS=INCH\nF 0\n").contains("MM"));
+    assert!(err(b"UNITS=MICRON\nF 0\n").contains("MICRON"));
     let long = format!("UNITS=MM\nL {}\n", "1 ".repeat(3000));
     assert!(err(long.as_bytes()).contains("line longer"));
     let symbols: String = (0..4100).map(|i| format!("${i} r100.0\n")).collect();

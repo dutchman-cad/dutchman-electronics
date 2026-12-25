@@ -1699,6 +1699,11 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "bodies": {"values": ["standard", "file", "none"], "default": "standard"},
             "copper": {"values": ["outer", "all"], "default": "outer"},
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
+            "mask_color": {"flag": "--mask-color", "values": ["green", "black", "matte black", "blue", "red", "purple", "white", "yellow"], "syntax": "#rrggbb"},
+            "silk_color": {"flag": "--silk-color", "values": ["green", "black", "matte black", "blue", "red", "purple", "white", "yellow"], "syntax": "#rrggbb"},
+            "model_map": {"flag": "--model-map", "format": "csv"},
+            "fail_on_boxes": {"flag": "--fail-on-boxes"},
+            "finish": {"flag": "--finish", "values": ["gold", "tin", "copper"]},
             "accept_overlay": {"values": ["laminate"]},
             "accept_model": {"values": ["sldprt", "iges", "parasolid_text"]},
             "layer": {
@@ -3027,4 +3032,73 @@ fn exact_round_via_drill() {
         .to_string();
     source.push_str("(via (at 120 115) (size 7) (drill 5) (layers \"F.Cu\" \"B.Cu\")))");
     exact_ring_case("via", source, "copper", &[2.487254, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn colors_given_by_the_user_win_in_read_and_convert() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = std::env::temp_dir().join(format!("user-colors-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let board = kicad_board("k10-dnp.kicad_pcb");
+    let board = board.to_str().ok_or("path")?;
+    let look = [
+        "--mask-color",
+        "matte-black",
+        "--silk-color",
+        "#ffee00",
+        "--finish",
+        "tin",
+    ];
+
+    let package = folder.join("package");
+    let mut words = vec!["read", board, "--json", "--out"];
+    words.push(package.to_str().ok_or("path")?);
+    words.extend(look);
+    let (ok, manifest) = run(&words)?;
+    assert!(ok, "{manifest}");
+    let overlays = manifest["overlays"].as_array().ok_or("overlays")?;
+    let mut masks = 0;
+    for overlay in overlays {
+        match overlay["kind"].as_str() {
+            Some("mask") => {
+                masks += 1;
+                assert_eq!(overlay["color"], "#1d1d1f");
+                assert_eq!(overlay["roughness"], 0.85);
+            }
+            Some("silkscreen") => assert_eq!(overlay["color"], "#ffee00"),
+            _ if overlay["finish"] == "bare" => assert_eq!(overlay["color"], "#c9ccd1"),
+            _ => {}
+        }
+    }
+    assert!(masks >= 2);
+    let said = |n: &serde_json::Value| {
+        n["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("Look given by the user"))
+    };
+    assert!(manifest["notes"]
+        .as_array()
+        .ok_or("notes")?
+        .iter()
+        .any(said));
+
+    // A KiCad file keeps these colors in its layer stack, so this board has one.
+    let out = folder.join("out.kicad_pcb");
+    let done = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .arg("convert")
+        .arg(kicad_board("stackup-4layer-0p8.kicad_pcb"))
+        .args(["--to", "kicad", "--out"])
+        .arg(&out)
+        .args(["--mask-color", "black", "--silk-color", "#ffee00"])
+        .output()?;
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    let text = std::fs::read_to_string(&out)?;
+    assert!(text.contains("(color \"Black\")"));
+    assert!(text.contains("(color \"#FFEE00FF\")"));
+    std::fs::remove_dir_all(&folder)?;
+    Ok(())
 }

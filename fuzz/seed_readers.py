@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import tarfile
+import zipfile
 
 
 def seed(root, corpus, cap):
@@ -17,12 +18,24 @@ def seed(root, corpus, cap):
 
     for crate, target, pattern in (
         ("eagle-brd", "eagle_brd", "*.brd"),
+        ("fritzing", "fritzing", "*.fz"),
         ("ipc2581", "ipc2581", "*.xml"),
+        ("gencad", "gencad", "*.cad"),
     ):
         base = root / "crates" / crate / "tests"
         for path in sorted(base.rglob(pattern)):
             if path.stat().st_size <= cap:
                 put(target, path.relative_to(base).as_posix().replace("/", "_"), path.read_bytes())
+
+    # A sketch with its parts is one archive, which the repository keeps unpacked.
+    base = root / "crates/fritzing/tests/boards"
+    for sketch in sorted(base.glob("*/sketch.fz")):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+            for path in sorted(sketch.parent.iterdir()):
+                if path.suffix in (".fz", ".fzp", ".svg"):
+                    out.writestr(zipfile.ZipInfo(path.name), path.read_bytes())
+        put("fritzing", sketch.parent.name + ".fzz", archive.getvalue())
 
     base = root / "crates/odbpp/tests"
     for path in sorted(base.rglob("*")):
@@ -56,6 +69,28 @@ def seed(root, corpus, cap):
         put("odbpp", key + ".files", framed)
         put("odbpp", key + ".tar", archive.getvalue())
         put("odbpp", key + ".tar.gz", gzip.compress(archive.getvalue(), mtime=0))
+
+    base = root / "crates/librepcb/tests/boards"
+    for version in sorted(base.glob("*/.librepcb-project")):
+        project = version.parent
+        paths = sorted(p for p in project.rglob("*") if p.is_file())
+        size = 2 + sum(6 + len(p.relative_to(project).as_posix().encode()) + p.stat().st_size for p in paths)
+        if len(paths) > 1024 or size > cap:
+            continue
+        framed = bytearray(struct.pack("<H", len(paths)))
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as packed:
+            for path in paths:
+                name = path.relative_to(project).as_posix()
+                data = path.read_bytes()
+                framed.extend(struct.pack("<HI", len(name.encode()), len(data)))
+                framed.extend(name.encode())
+                framed.extend(data)
+                # A fixed date, so that the seeds do not change from run to run.
+                packed.writestr(zipfile.ZipInfo(name), data)
+        put("librepcb", project.name + ".files", framed)
+        if archive.tell() <= cap:
+            put("librepcb", project.name + ".lppz", archive.getvalue())
 
 
 if __name__ == "__main__":

@@ -153,6 +153,8 @@ fn run(
         board: None,
         project: project.map(Path::to_path_buf),
         entry: None,
+        look: Default::default(),
+        model_map: None,
     };
     let altium = input
         .extension()

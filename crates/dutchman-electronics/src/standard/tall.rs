@@ -13,7 +13,7 @@
 
 use board_step::{Axis, Solid};
 
-use super::{boxed, has, kind_of, rect, Kind, Look, Standard, StdPad, GOLD, MOLD, TIN};
+use super::{boxed, has, kind_of, names_led, rect, Kind, Look, Standard, StdPad, GOLD, MOLD, TIN};
 
 /// How far the pin tails of a through-hole part stand below the board face, mm.
 const TAIL: f64 = 3.0;
@@ -216,6 +216,7 @@ fn usb_b(pads: &[StdPad]) -> Option<Standard> {
         leads,
         leads_look: TIN,
         notes: vec!["a nominal 12.0 x 16.0 x 10.9 mm envelope, without its mouth".to_string()],
+        extras: Vec::new(),
     })
 }
 
@@ -285,6 +286,7 @@ fn tact_right_angle(designator: &str, pads: &[StdPad]) -> Option<Standard> {
              say which side it faces"
                 .to_string(),
         ],
+        extras: Vec::new(),
     })
 }
 
@@ -327,10 +329,8 @@ const TERMINALS: [Terminal; 2] = [
 fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
     if !(2..=3).contains(&pads.len())
         || refused_designator(designator)
-        || has(
-            name,
-            &["cap", "cp_", "radial", "led", "res", "fuse", "relay"],
-        )
+        || has(name, &["cap", "cp_", "radial", "res", "fuse", "relay"])
+        || names_led(name)
     {
         return None;
     }
@@ -378,6 +378,7 @@ fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
              are not drawn",
             family.depth, family.height
         )],
+        extras: Vec::new(),
     })
 }
 
@@ -449,6 +450,7 @@ fn locking_header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
              side it is on"
                 .to_string(),
         ],
+        extras: Vec::new(),
     })
 }
 
@@ -514,5 +516,6 @@ pub(super) fn power_inductor(designator: &str, name: &str, pads: &[StdPad]) -> O
         leads: vec![terminal(-apart / 2.0), terminal(apart / 2.0)],
         leads_look: TIN,
         notes: vec![format!("a nominal height of {height:.1} mm")],
+        extras: Vec::new(),
     })
 }

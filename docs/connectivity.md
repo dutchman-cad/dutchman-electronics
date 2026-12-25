@@ -4,6 +4,10 @@ Every successful `dutchman-electronics read` package checks the neutral board's
 copper before choosing which layers to draw. The check adds Warning notes:
 
 - `OPEN: net SIG has 2 copper islands` means the named net has disconnected copper.
+- `OPEN for want of a fill: 12 net(s) are in separate copper islands` means that the file holds
+  no fill for the zones of these nets, so the copper that joins them is missing. They share one
+  note. Fill the zones in your design program, save, and read the file again. A zone that was
+  filled and stayed empty does not count, and its net keeps a line of its own.
 - `SHORT: copper island joins nets GND and SIG` means different named nets touch.
 
 An island counts toward an open only when it holds a pad, via, track, or arc. An

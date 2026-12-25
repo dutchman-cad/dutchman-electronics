@@ -64,6 +64,11 @@ pub const MASK_FINISH: Finish = Finish {
     metallic: 0.0,
     roughness: 0.35,
 };
+/// A matte solder mask, when the person asks for one.
+pub const MATTE_MASK_FINISH: Finish = Finish {
+    metallic: 0.0,
+    roughness: 0.85,
+};
 /// Bare pads and plating: gold, a little less glossy than the mask.
 pub const GOLD_FINISH: Finish = Finish {
     metallic: 0.0,
@@ -252,6 +257,7 @@ mod tests {
         const { assert!(MASK_OPACITY > 0.0 && MASK_OPACITY <= 1.0) };
         for f in [
             MASK_FINISH,
+            MATTE_MASK_FINISH,
             GOLD_FINISH,
             SILVER_FINISH,
             COPPER_FINISH,

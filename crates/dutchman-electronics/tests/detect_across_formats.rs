@@ -39,6 +39,9 @@ fn expected_format(path: &Path) -> Option<&'static str> {
         Some("circuit.json" | "tsx") => Some("tscircuit_circuit_json"),
         Some("brd") => Some("eagle_brd"),
         Some("xml") => Some("ipc2581"),
+        Some("cad") => Some("gencad"),
+        // The parts of a sketch (.fzp, .svg) are not boards.
+        Some("fz" | "fzz") => Some("fritzing"),
         Some(
             "gbrjob" | "gbr" | "gto" | "gtp" | "gts" | "gtl" | "gm1" | "gbo" | "gbp" | "gbs"
             | "gbl" | "g1" | "g2" | "gta" | "gba",
@@ -47,7 +50,8 @@ fn expected_format(path: &Path) -> Option<&'static str> {
         Some("tgz" | "zip" | "gz" | "tar") => Some("gerber_x2"),
         // A drill file alone is not a board: Gerber detection deliberately says No to it,
         // and the drill is read as part of its set.
-        // ODB++ members are not standalone boards: their detector deliberately returns No.
+        // ODB++ members are not standalone boards: their detector deliberately returns No. Nor are
+        // the files of a LibrePCB project.
         _ => None,
     }
 }

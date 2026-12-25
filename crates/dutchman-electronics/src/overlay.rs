@@ -53,7 +53,8 @@ use serde_json::{json, Value};
 
 use crate::colors::{
     hex, pad_look, Finish, BOARD_FINISH, COPPER_COLOR, COPPER_FINISH, LAMINATE_COLOR, MASK_COLOR,
-    MASK_FINISH, MASK_OPACITY, SILKSCREEN_COLOR, SILKSCREEN_FINISH, TSCIRCUIT_SUBSTRATE_COLOR,
+    MASK_FINISH, MASK_OPACITY, MATTE_MASK_FINISH, SILKSCREEN_COLOR, SILKSCREEN_FINISH,
+    TSCIRCUIT_SUBSTRATE_COLOR,
 };
 use crate::package::PLATING_THICKNESS;
 
@@ -2787,6 +2788,11 @@ fn overlays_with_system_fonts_and_budget(
                 )
             };
             let mask_color = mask_file.as_ref().map_or(MASK_COLOR.to_string(), hex);
+            let mask_finish = if board.appearance.matte_mask {
+                MATTE_MASK_FINISH
+            } else {
+                MASK_FINISH
+            };
             let mask_opacity = mask_file
                 .as_ref()
                 .and_then(|c| c.opacity)
@@ -3195,7 +3201,7 @@ fn overlays_with_system_fonts_and_budget(
                             flat_mask,
                             height,
                             shape,
-                            (color.clone(), MASK_FINISH),
+                            (color.clone(), mask_finish),
                         )
                     });
                 }
