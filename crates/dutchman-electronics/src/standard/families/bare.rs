@@ -4,7 +4,7 @@
 use super::Part;
 
 /// Names that say it, whatever the pads are.
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 16] = [
     "fiducial",
     "logo",
     "mount-hole",
@@ -18,7 +18,9 @@ const NAMES: [&str; 14] = [
     "solderjumper",
     "test point",
     "testpoint",
+    "wave-hole",
     "wave_hole",
+    "oshw",
 ];
 
 /// Whether nobody can solder a part here: the footprint has no pad or a single one, or its name
@@ -29,6 +31,11 @@ pub(in super::super) fn is_bare(part: &Part<'_>) -> bool {
     }
     let name = part.footprint.as_str();
     if NAMES.iter().any(|n| name.contains(n)) {
+        return true;
+    }
+    // "jumper2-0402_nc", "pad-jumper-3", and "jump_3way": flat pads with nothing on them.
+    let flat = part.pads.iter().all(|p| !p.through);
+    if flat && (name.contains("jumper") || name.starts_with("jump_")) {
         return true;
     }
     // "sj", "sj_2s-no", "sj_3_connected": pads that a drop of solder joins. A jumper with pins
@@ -70,6 +77,8 @@ mod tests {
             "sj2w",
             "solderjumper-2_p1.3mm_open",
             "nettie-2_smd_pad0.5mm",
+            "jumper2-0402_nc",
+            "jump_3way - small",
         ] {
             assert!(bare(name, &flat), "{name}");
         }
@@ -78,6 +87,6 @@ mod tests {
         for name in ["sja1000", "d_sma", "r_0603"] {
             assert!(!bare(name, &flat), "{name}");
         }
-        assert!(!bare("sj_2pin", &holes));
+        assert!(!bare("sj_2pin", &holes) && !bare("jumper2", &holes));
     }
 }

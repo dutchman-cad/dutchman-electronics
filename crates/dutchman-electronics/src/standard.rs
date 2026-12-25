@@ -521,18 +521,19 @@ impl<'a> Recognizer<'a> {
             return None;
         }
         let pads = self.pads_of(part);
-        if part.footprint.to_ascii_lowercase().contains("jst") {
-            if !self.kicad {
-                return None;
-            }
-            let header = jst::Header::parse(&part.footprint)?;
-            header.check(&pads).ok()?;
-            return Some(header.body());
-        }
-        recognize(&part.designator, &part.footprint, &pads).or_else(|| {
+        let family = || {
             let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
             families::recognize(&families::Part::new(part, &pads, drawn))
-        })
+        };
+        if part.footprint.to_ascii_lowercase().contains("jst") {
+            // A name that says exactly which header it is gives its exact body.
+            if let Some(header) = jst::Header::parse(&part.footprint).filter(|_| self.kicad) {
+                header.check(&pads).ok()?;
+                return Some(header.body());
+            }
+            return family();
+        }
+        recognize(&part.designator, &part.footprint, &pads).or_else(family)
     }
 }
 
