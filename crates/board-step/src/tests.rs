@@ -2037,6 +2037,52 @@ fn a_slot_is_kept_clear_of_the_edge_and_cutouts_by_its_own_outline() {
 }
 
 #[test]
+fn each_board_of_a_file_is_a_solid_with_its_own_holes() {
+    // A 50 by 30 board with a cutout, and a 20 by 10 one beside it with a cutout of its own. The
+    // second board's hole at x 60 runs across its edge, and the one at x 57 lies between the two.
+    let mut b = board(
+        rect(0.0, 0.0, 50.0, 30.0),
+        vec![rect(5.0, 5.0, 10.0, 10.0)],
+        vec![
+            hole(20.0, 20.0, 1.0),
+            hole(70.0, 5.0, 1.0),
+            hole(60.0, 5.0, 1.0),
+            hole(57.0, 5.0, 1.0),
+        ],
+    );
+    let alone = write(&b, "pair").unwrap();
+    assert_eq!(alone.text.matches("MANIFOLD_SOLID_BREP").count(), 1);
+    b.more_outlines = vec![Outline {
+        outer: rect(60.0, 0.0, 80.0, 10.0),
+        cutouts: vec![rect(74.0, 4.0, 76.0, 6.0)],
+    }];
+    let out = write(&b, "pair").unwrap();
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP").count(), 2);
+    assert!(out.text.contains("'pair 2'"));
+    let cut: Vec<f64> = out.holes.iter().map(|h| h.at.x).collect();
+    assert_eq!(cut, [20.0, 70.0]);
+    assert_eq!(out.edge_holes.len(), 1);
+    let messages: Vec<&str> = out.notes.iter().map(|n| n.message.as_str()).collect();
+    assert!(
+        messages
+            .iter()
+            .all(|m| m.starts_with("board 2 of the file: ")),
+        "{messages:?}"
+    );
+    check_topology(&out.text);
+
+    // A further board that encloses nothing costs only itself.
+    b.more_outlines[0].outer = rect(60.0, 0.0, 80.0, 0.0);
+    b.more_outlines[0].cutouts.clear();
+    let out = write(&b, "pair").unwrap();
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP").count(), 1);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("board 2 of the file has no solid")));
+}
+
+#[test]
 fn overlapping_slots_and_squares_are_cut_as_exact_unions() {
     // The formerly omitted slot/round pair and square pair each add one opening.
     // The isolated slot and round hole stay separate, as does the existing round union.

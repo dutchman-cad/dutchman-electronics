@@ -5392,15 +5392,27 @@ pub(crate) fn read(
             ),
         );
     }
+    if !joined.more.is_empty() {
+        r.tally.counts.insert(
+            (
+                2,
+                "further board(s) with an outline of their own on Edge.Cuts were read beside the \
+                 biggest one"
+                    .into(),
+            ),
+            joined.more.len(),
+        );
+    }
     if joined.outside > 0 {
         let (x0, y0, x1, y1) = joined.outside_box.unwrap_or_default();
         // In KiCad's own coordinates, Y down, so that the shape can be found there.
         let message = format!(
             "closed Edge.Cuts shape(s) outside the outline were omitted, so this part of the \
-             drawing is missing from the board's outline. We read one board, the one with the \
-             biggest box; other boards of a panel are not separate results, and what is drawn on \
-             them is still read, off the board. The biggest one omitted is {:.3} by {:.3} mm, \
-             with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+             drawing is missing from the board's outline. A shape beside a board is a board of its \
+             own only when the boxes around the two do not touch, and we read at most {} boards. \
+             What is drawn on an omitted one is still read, off the board. The biggest one omitted \
+             is {:.3} by {:.3} mm, with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+            outline::MAX_MORE + 1,
             x1 - x0,
             y1 - y0,
             0.0 - y1,
@@ -5720,6 +5732,7 @@ pub(crate) fn read(
             stack: Some(stack),
             layers: r.layers,
             outline: joined.outline,
+            more_outlines: joined.more,
             copper: r.copper,
             keepouts: r.keepouts,
             unplaced_copper: Vec::new(),

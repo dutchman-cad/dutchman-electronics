@@ -11,11 +11,14 @@ pub const MAX_PIECES: usize = 5_000;
 #[derive(Debug, Default)]
 pub struct Joined {
     pub outline: Outline,
+    /// The outlines of further boards beside the biggest one, largest first.
+    pub more: Vec<Outline>,
     /// The line width of each segment of the outline: the outer contour's, then each cutout's.
     pub widths: Vec<Vec<f64>>,
     /// Chains of pieces that never came back to their start, and so were left out.
     pub open_chains: usize,
-    /// Closed contours left out of the outline because they lie outside the biggest one.
+    /// Closed contours left out: they reach over the edge of a board's box, or are past the most
+    /// boards we read.
     pub outside: usize,
     /// The box of the biggest of those, as `(x0, y0, x1, y1)`.
     pub outside_box: Option<(f64, f64, f64, f64)>,
@@ -26,6 +29,9 @@ pub struct Joined {
     /// The widest gap between two pieces that was closed, in mm.
     pub widest_gap: f64,
 }
+
+/// The most boards read beside the biggest one.
+pub const MAX_MORE: usize = 63;
 
 /// The widest gap between the ends of two pieces that still counts as a slip of the pen, in mm:
 /// when nothing on `Edge.Cuts` closes otherwise, we join across it, and say so.
@@ -184,16 +190,46 @@ fn join_within(open: Vec<(Segment, f64)>, closed: Vec<(Contour, f64)>, tolerance
     out.widths.push(outer_widths);
     let bounds = contour_bounds(&outer);
     let eps = JOIN_TOLERANCE;
+    type Bounds = Option<(f64, f64, f64, f64)>;
+    let within = |b: Bounds, o: Bounds| match (b, o) {
+        (Some(b), Some(o)) => {
+            b.0 >= o.0 - eps && b.1 >= o.1 - eps && b.2 <= o.2 + eps && b.3 <= o.3 + eps
+        }
+        _ => false,
+    };
+    let apart = |b: Bounds, o: Bounds| match (b, o) {
+        (Some(b), Some(o)) => {
+            b.0 > o.2 + eps || b.2 < o.0 - eps || b.1 > o.3 + eps || b.3 < o.1 - eps
+        }
+        _ => false,
+    };
+    let mut beside: Vec<Contour> = Vec::new();
     for (c, widths) in contours {
-        let inside = match (contour_bounds(&c), bounds) {
-            (Some(b), Some(o)) => {
-                b.0 >= o.0 - eps && b.1 >= o.1 - eps && b.2 <= o.2 + eps && b.3 <= o.3 + eps
-            }
-            _ => false,
-        };
-        if inside {
+        if within(contour_bounds(&c), bounds) {
             out.outline.cutouts.push(c);
             out.widths.push(widths);
+        } else {
+            beside.push(c);
+        }
+    }
+    // What lies beside the biggest shape is a board of its own when its box touches no other
+    // board's box. The biggest come first, so that a board's cutouts find it.
+    beside.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let mut boxes: Vec<Bounds> = Vec::new();
+    for c in beside {
+        let here = contour_bounds(&c);
+        let holder = boxes.iter().position(|b| within(here, *b));
+        if let Some(board) = holder.and_then(|i| out.more.get_mut(i)) {
+            board.cutouts.push(c);
+        } else if out.more.len() < MAX_MORE
+            && apart(here, bounds)
+            && boxes.iter().all(|b| apart(here, *b))
+        {
+            boxes.push(here);
+            out.more.push(Outline {
+                outer: c,
+                cutouts: Vec::new(),
+            });
         } else {
             out.outside += 1;
             if let Some(b) = contour_bounds(&c) {
