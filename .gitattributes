@@ -19,6 +19,7 @@ crates/gerber/tests/boards/** -text
 crates/eagle-brd/tests/boards/fusion/** -text
 # IPC-2581 test boards: tests edit their text, so keep the exporter's line endings.
 crates/ipc2581/tests/boards/** -text
+crates/ipc2581/tests/twins/** -text
 # ODB++ test exports: kept byte for byte.
 crates/odbpp/tests/boards/** -text
 *.tgz binary

@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "altium-pcbdoc"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "cfb",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "board-model"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "geo",
  "rstar",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "board-neutral"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "altium-pcbdoc",
  "base64",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "board-step"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "rstar",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "board-text"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "geo",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-board-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dutchman-board-core",
  "dutchman-board-format-kicad",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-board-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "schemars",
  "serde",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-board-format-kicad"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dutchman-board-core",
  "dutchman-board-model",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-board-format-neutral"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dutchman-board-core",
  "dutchman-board-model",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-board-format-tscircuit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dutchman-board-core",
  "dutchman-board-format-neutral",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-board-model"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "dutchman-board-core",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-electronics"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "altium-pcbdoc",
  "board-model",
@@ -324,7 +324,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "eagle-brd"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "geo",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "easyeda"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "serde_json",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "gencad"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "kicad-pcb",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "gerber"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "geo",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "ipc2581"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "kicad-pcb",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "kicad-pcb"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "geo",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "odbpp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "kicad-pcb",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "tscircuit-json"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "board-model",
  "serde_json",

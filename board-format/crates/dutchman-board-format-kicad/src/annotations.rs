@@ -1068,10 +1068,19 @@ impl<'a> Writer<'a> {
             output.push_str(&format!(" (line_spacing {})", num(spacing)));
         }
         match text.pen_width {
-            Some(pen) => output.push_str(&format!(" (thickness {pen})")),
-            // The letters of a TrueType font are outlines, which have no pen.
-            None if face.is_some() => {}
-            None => dropped(notes, &format!("{path}/pen_width"), UNKNOWN),
+            Some(pen) if face.is_none() || pen > 0.0 => {
+                output.push_str(&format!(" (thickness {pen})"));
+            }
+            // The letters of a TrueType font are outlines, which have no pen, but the bar of
+            // `~{CS}` is a line. KiCad 10.0.9 crashes when it saves such a text with no width or
+            // a width of zero, so the file always states one: an eighth of the size, and a fifth for
+            // bold. It does not change the letters (`k10-font-overbar`).
+            _ if face.is_some() => {
+                let parts = if text.bold == Some(true) { 5.0 } else { 8.0 };
+                let pen = num(text.kicad_size() / parts);
+                output.push_str(&format!(" (thickness {pen})"));
+            }
+            _ => dropped(notes, &format!("{path}/pen_width"), UNKNOWN),
         }
         for (token, set) in [("bold", text.bold), ("italic", text.italic)] {
             if set == Some(true) {
