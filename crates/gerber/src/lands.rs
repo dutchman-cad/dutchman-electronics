@@ -272,7 +272,7 @@ impl Join<'_, '_> {
     }
 
     /// The lands of copper layer `number` at a hole; empty for a layer that gives none. Looking at
-    /// a layer is a check too: a pad holds something for each inner layer.
+    /// a layer without lands there is a check too: a pad holds something for each inner layer.
     fn at(
         &self,
         number: u32,
@@ -280,18 +280,22 @@ impl Join<'_, '_> {
         joined: &mut Joined,
         checks: &mut Checks,
     ) -> Vec<&Land<'_>> {
-        checks.lands = checks.lands.saturating_add(1);
-        if checks.lands > MAX_PAD_CHECKS {
-            joined.over_limit = true;
-            return Vec::new();
-        }
-        let Some(lands) = self.lands.get(&number) else {
-            return Vec::new();
+        let before = checks.lands;
+        let found = match self.lands.get(&number) {
+            Some(lands) => centered(lands, at, self.tolerance, &mut checks.lands),
+            None => Some(Vec::new()),
         };
-        centered(lands, at, self.tolerance, &mut checks.lands).unwrap_or_else(|| {
-            joined.over_limit = true;
-            Vec::new()
-        })
+        // A layer whose lands were compared has paid already.
+        if checks.lands == before {
+            checks.lands = checks.lands.saturating_add(1);
+        }
+        match found {
+            Some(found) if checks.lands <= MAX_PAD_CHECKS => found,
+            _ => {
+                joined.over_limit = true;
+                Vec::new()
+            }
+        }
     }
 
     /// The diameter and net of a via whose lands, the same circle on every layer it spans, leave
