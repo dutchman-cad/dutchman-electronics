@@ -79,7 +79,8 @@ fn a_rounded_corner_and_three_cutouts() {
     for p in corners(&outline.outer) {
         if p.x > 146.0 && p.y > -104.0 {
             let r = (p.x - 146.0).hypot(p.y + 104.0);
-            assert!((r - 4.0).abs() < 0.001, "{r}");
+            // KiCad wrote the arc as short lines, whose ends lie a little beside it.
+            assert!((r - 4.0).abs() < 0.003, "{r}");
         }
     }
     assert!(has(&outline.outer, 100.0, -130.0));
@@ -99,7 +100,9 @@ fn a_rounded_corner_and_three_cutouts() {
 
 #[test]
 fn an_empty_outline_is_said() {
-    let out = read(include_str!("boards/k10-empty-outline.cad"));
+    let (before, rest) = RESISTOR.split_once("$BOARD").unwrap();
+    let (_, after) = rest.split_once("$ENDBOARD").unwrap();
+    let out = read(&format!("{before}$BOARD\n$ENDBOARD{after}"));
     assert_eq!(out.board.outline, Outline::default());
     assert!(out
         .notes

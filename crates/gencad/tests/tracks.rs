@@ -121,7 +121,8 @@ fn tracks_arcs_and_vias_are_those_of_the_boards() {
     assert_eq!(pair!("k10-one-track-arc-via", 0), 4);
     assert_eq!(pair!("k10-copper-nets", 1), 4);
     assert_eq!(pair!("k10-buried-via", 0), 4);
-    assert!(pair!("k10-all-features", 0) > 5);
+    // The four edges of its copper trapezoid are the drawings.
+    assert_eq!(pair!("k10-all-features", 4), 11);
 }
 
 #[test]

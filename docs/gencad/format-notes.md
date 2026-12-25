@@ -27,7 +27,7 @@ One program wrote every one of these files. What another program writes differen
 
 ## Outline
 
-`$BOARD` holds `LINE x1 y1 x2 y2`. KiCad 10 writes a curve as short straight lines; the longest distance from the curve is that of KiCad's own polygon, not ours. An `ARC` there is read as in pads and tracks. A board with no outline has an empty `$BOARD` (`k10-empty-outline`).
+`$BOARD` holds `LINE x1 y1 x2 y2`. KiCad 10 writes a curve as short straight lines; the longest distance from the curve is that of KiCad's own polygon, not ours. An `ARC` there is read as in pads and tracks. None of our exports has an empty `$BOARD`; the reader takes one as a board without an outline and says so.
 
 ## Pads
 

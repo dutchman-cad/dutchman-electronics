@@ -11,7 +11,7 @@ All are in `crates/kicad-pcb/tests/boards/`. Each README.txt has the numbers to 
 | Board | Used for roadmap step |
 |---|---|
 | `k10-outline-shapes.kicad_pcb` | 1: outline lines and arcs |
-| `k10-empty-outline.kicad_pcb` | 1: empty `$BOARD` |
+| `k10-empty-outline.kicad_pcb` | 1: a plain rectangle (the export has its four lines) |
 | `k10-pad-shapes.kicad_pcb` | 2: pad shapes |
 | `k10-pad-shapes-turned.kicad_pcb` | 2 and 4: rotated pads and rotation direction |
 | `k10-oval-drills.kicad_pcb` | 2: drills |

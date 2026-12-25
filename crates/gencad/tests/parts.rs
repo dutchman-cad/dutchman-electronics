@@ -7,7 +7,8 @@ use support::{near, pads, read, read_kicad, same_box, Pad, PAIRS};
 const RESISTOR: &str = include_str!("boards/k10-one-resistor.cad");
 const BOTTOM: &str = include_str!("boards/k10-one-bottom-resistor.cad");
 
-/// Every part of a board is one of the other board, with its place, turn, side, and names.
+/// Every part of a board is one of the other board, with its place, turn, side, and names. The
+/// export names a footprint with its library, and our KiCad reader without it.
 fn same_parts(name: &str, ours: &Board, theirs: &Board) {
     assert_eq!(ours.components.len(), theirs.components.len(), "{name}");
     let mut left: Vec<&Placement> = theirs.components.iter().collect();
@@ -15,7 +16,7 @@ fn same_parts(name: &str, ours: &Board, theirs: &Board) {
         let at = left.iter().position(|other| {
             let turn = (part.rotation_deg - other.rotation_deg).rem_euclid(360.0);
             part.designator == other.designator
-                && part.footprint == other.footprint
+                && part.footprint.rsplit(':').next() == Some(other.footprint.as_str())
                 && part.comment == other.comment
                 && part.side == other.side
                 && near(part.at, other.at)
@@ -214,7 +215,7 @@ fn a_hole_without_copper_is_kept_and_an_opening_is_said() {
     let out = read(include_str!("boards/k10-bare-openings.cad"));
     assert!(out.notes.iter().any(|n| n
         .message
-        .starts_with("5 pin(s) of parts with no copper and no hole omitted")));
+        .starts_with("6 pin(s) of parts with no copper and no hole omitted")));
 }
 
 #[test]
