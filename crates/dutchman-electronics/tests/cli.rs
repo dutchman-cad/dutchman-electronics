@@ -3082,9 +3082,12 @@ fn colors_given_by_the_user_win_in_read_and_convert() -> Result<(), Box<dyn std:
         .iter()
         .any(said));
 
+    // A KiCad file keeps these colors in its layer stack, so this board has one.
     let out = folder.join("out.kicad_pcb");
     let done = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
-        .args(["convert", board, "--to", "kicad", "--out"])
+        .arg("convert")
+        .arg(kicad_board("stackup-4layer-0p8.kicad_pcb"))
+        .args(["--to", "kicad", "--out"])
         .arg(&out)
         .args(["--mask-color", "black", "--silk-color", "#ffee00"])
         .output()?;
