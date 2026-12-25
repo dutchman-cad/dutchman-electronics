@@ -6331,13 +6331,8 @@ mod model_resolution_tests {
             assert!(placed.parts[0]["notes"]
                 .to_string()
                 .contains("footprint box of assumed height 1.000 mm"));
-            let from_file = components_with(
-                &unknown.components,
-                &[],
-                1.6,
-                &[],
-                Some((&r, Bodies::File)),
-            );
+            let from_file =
+                components_with(&unknown.components, &[], 1.6, &[], Some((&r, Bodies::File)));
             assert!(from_file.parts.is_empty());
             let text = std::str::from_utf8(&placed.models[0].2).unwrap();
             let (lo, hi) = crate::standard::tests::extent(text);
