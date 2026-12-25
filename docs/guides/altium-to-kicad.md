@@ -23,8 +23,8 @@ Your Altium file is only read. It is never changed, and nothing is uploaded.
    |---|---|
    | Windows | `x86_64-pc-windows-msvc.zip` |
    | Mac | `macos-universal.tar.gz` |
-   | Linux, Intel or AMD | `x86_64-unknown-linux-gnu.tar.gz` |
-   | Linux, ARM | `aarch64-unknown-linux-gnu.tar.gz` |
+   | Linux on Intel or AMD | `x86_64-unknown-linux-gnu.tar.gz` |
+   | Linux on ARM | `aarch64-unknown-linux-gnu.tar.gz` |
 
 3. Unpack it. Inside is a folder with the program: `dutchman-electronics.exe` on Windows, and
    `dutchman-electronics` on a Mac or Linux.

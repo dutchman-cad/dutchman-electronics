@@ -15,7 +15,7 @@ you would send to the board maker.
 | File | Needed? | What it gives |
 |---|---|---|
 | Copper layers | Yes | All copper |
-| Outline, also called profile or `Edge_Cuts` | Yes | The board's shape |
+| Outline (its name may be profile or `Edge_Cuts`) | Yes | The board's shape |
 | Drill files (`.drl`, `.TXT`) | Yes, all of them | Holes, slots, and vias |
 | Solder mask and silkscreen | If you have them | Mask openings and printing |
 | Solder paste | If you have it | Paste openings |

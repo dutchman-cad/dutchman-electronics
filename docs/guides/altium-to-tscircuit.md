@@ -31,7 +31,7 @@ run in that folder, or be told where it is, to find the models.
 
 ## What arrives
 
-The outline, tracks, vias, pads, pours and planes as copper, net names, parts with their values and
+The outline, tracks, vias, pads, pours, and planes as copper, net names, parts with their values and
 places, silkscreen, solder mask openings of pads, solder paste, and 3D models. A part that has only a
 simple body in Altium, an outline with a height, gets a STEP file that we make.
 
