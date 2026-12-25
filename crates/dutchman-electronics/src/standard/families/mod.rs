@@ -459,8 +459,7 @@ fn cylinder(x: f64, y: f64, radius: f64, z: (f64, f64)) -> Solid {
 }
 
 /// The box (x0, y0, x1, y1) that solids cover on the board.
-#[cfg(test)]
-fn footprint(solids: &[Solid]) -> (f64, f64, f64, f64) {
+pub(super) fn footprint(solids: &[Solid]) -> (f64, f64, f64, f64) {
     let mut out = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for s in solids {
         let mut take = |a: f64, b: f64| {

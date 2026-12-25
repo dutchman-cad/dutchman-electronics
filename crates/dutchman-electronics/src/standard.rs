@@ -23,6 +23,11 @@ mod tall;
 
 pub(crate) use families::Bare;
 
+/// The box (x0, y0, x1, y1) that the solids of a standard body cover on the board.
+pub(crate) fn seen_from_above(solids: &[Solid]) -> (f64, f64, f64, f64) {
+    families::footprint(solids)
+}
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{Board, Contour, CopperItem, Placement, Point, Segment, Side};
@@ -516,8 +521,8 @@ impl<'a> Recognizer<'a> {
     }
 
     /// The standard body that replaces a part's plain extruded body, when its pads are a package
-    /// we know. The families, which give typical bodies, stand in only for a box, never for a
-    /// body that the file has.
+    /// we know. The families, which give typical bodies, are not among these: where this finds
+    /// none, the package writer weighs a family's body against the file's.
     pub fn recognize_over_body(&self, part: &Placement) -> Option<Standard> {
         self.recognize_with(part, false)
     }

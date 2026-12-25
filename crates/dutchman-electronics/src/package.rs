@@ -31,6 +31,8 @@ pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Bare, Recognizer, Standard};
 
+mod over_block;
+
 /// Schema of the package manifest.
 pub const PARTS_SCHEMA: &str = "dutchman.parts/1";
 /// The longest parameter value taken, in bytes, from `--param` and from a project: every text
@@ -2121,6 +2123,8 @@ fn components_accepting(
     let mut generic: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     // The same, for parts whose plain extruded body the standard one replaced.
     let mut replaced: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    // The same, for parts whose extruded body could not be built.
+    let mut stood_in: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let mut used =
         std::collections::BTreeSet::from([BOARD_PART.to_string(), PLATING_PART.to_string()]);
     // Equal extruded bodies share one model file; so do parts naming the same embedded model.
@@ -2206,24 +2210,41 @@ fn components_accepting(
                     .notes
                     .push(json!({"severity": "Degraded", "message": message}));
             }
-            let found = if extruded_body {
-                recognizer.recognize_over_body(p)
-            } else {
-                recognizer.recognize(p)
+            // Sized once, so that the extra bodies below sit on the body as written. A body
+            // comes with what its note says about its size, and whether it stands in for one
+            // that could not be built.
+            let older = |found| {
+                let (found, note) = sized(p, found);
+                (found, note, false)
             };
-            if let Some(found) = found {
-                // Sized once, so that the extra bodies below sit on the body as written.
-                let (found, height_note) = sized(p, found);
+            let found = if extruded_body {
+                recognizer.recognize_over_body(p).map(older).or_else(|| {
+                    let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
+                    Some((chosen.found, Some(chosen.note), chosen.stands_in))
+                })
+            } else {
+                recognizer.recognize(p).map(older)
+            };
+            if let Some((found, height_note, stands_in)) = found {
+                let origin = if stands_in {
+                    "standing in for the board's extruded body, which could not be built"
+                } else if extruded_body {
+                    "replacing the board's plain extruded body (--bodies standard)"
+                } else {
+                    "no usable 3D model in the file"
+                };
                 match standard_parts(
                     &name,
                     (p, thickness),
-                    (&found, extruded_body, height_note.as_ref()),
+                    (&found, origin, height_note.as_ref()),
                     &mut standard_models,
                     &mut placed,
                     &mut used,
                 ) {
                     Ok(()) => {
-                        let list = if extruded_body {
+                        let list = if stands_in {
+                            &mut stood_in
+                        } else if extruded_body {
                             &mut replaced
                         } else {
                             &mut recognized
@@ -2231,7 +2252,7 @@ fn components_accepting(
                         list.entry(found.package.clone())
                             .or_default()
                             .push(name.clone());
-                        if !extruded_body || p.models.len() == 1 {
+                        if !extruded_body || stands_in || p.models.len() == 1 {
                             record_component_status(
                                 &mut placed,
                                 p,
@@ -2476,6 +2497,17 @@ fn components_accepting(
             "message": format!(
                 "{} component(s) had a plain extruded body, replaced by a standard {package} \
                  body (--bodies standard): {}",
+                parts.len(),
+                named(parts)
+            ),
+        }));
+    }
+    for (package, parts) in &stood_in {
+        placed.notes.push(json!({
+            "severity": "Degraded",
+            "message": format!(
+                "{} component(s) have a 3D body in the file that could not be built; each got a \
+                 standard {package} body (recognized from its pads): {}",
                 parts.len(),
                 named(parts)
             ),
@@ -2752,7 +2784,7 @@ fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
 fn standard_parts(
     name: &str,
     (p, thickness): (&Placement, f64),
-    (found, replaces_extruded, height_note): (&Standard, bool, Option<&Value>),
+    (found, origin, height_note): (&Standard, &str, Option<&Value>),
     models: &mut std::collections::BTreeMap<String, String>,
     placed: &mut Placed,
     used: &mut std::collections::BTreeSet<String>,
@@ -2805,11 +2837,6 @@ fn standard_parts(
         Side::Bottom => GROUP_BOTTOM,
     };
     let transform = part_frame(p, thickness);
-    let origin = if replaces_extruded {
-        "replacing the board's plain extruded body (--bodies standard)"
-    } else {
-        "no usable 3D model in the file"
-    };
     for (model, (_, look, what)) in ids.iter().zip(&pieces) {
         let mut part = name.to_string();
         if *what != "body" {
@@ -5289,7 +5316,7 @@ mod tests {
         }
     }
 
-    /// A family's typical body stands in for a box alone, never for the file's own body.
+    /// A family's typical body does not replace a block of the file that is of another size.
     #[test]
     fn a_family_body_does_not_replace_the_files_own_body() {
         let own = part("SW1", 0.0, 0.0, 0.0, Side::Top);
@@ -5319,6 +5346,65 @@ mod tests {
         assert!(serde_json::Value::from(found.notes)
             .to_string()
             .contains("push button"),);
+    }
+
+    /// A family's body takes the place of one plain block that agrees with it, and of a block
+    /// that cannot be built.
+    #[test]
+    fn a_family_body_takes_the_place_of_a_plain_block_that_agrees_with_it() {
+        let block = |corners: [(f64, f64); 4]| {
+            let mut d = part("D1", 0.0, 0.0, 0.0, Side::Top);
+            d.footprint = "sma".into();
+            let point = |(x, y): (f64, f64)| Point { x, y };
+            let segments = (0..4).map(|i| Segment::Line {
+                from: point(corners[i]),
+                to: point(corners[(i + 1) % 4]),
+            });
+            d.models[0].source = ModelSource::Extruded {
+                outline: Contour {
+                    segments: segments.collect(),
+                },
+                standoff: 0.0,
+                height: 2.4,
+            };
+            d
+        };
+        let placed = |d: &Placement| {
+            let board = Board {
+                components: vec![d.clone()],
+                copper: vec![smd_pad("D1", -2.0, 0.0), smd_pad("D1", 2.0, 0.0)],
+                ..Board::default()
+            };
+            components_with(
+                std::slice::from_ref(d),
+                &[],
+                1.6,
+                &[],
+                Some((&Recognizer::new(&board), Bodies::Standard)),
+            )
+        };
+        let said = |placed: &Placed| serde_json::Value::from(placed.notes.clone()).to_string();
+        let body = |placed: &Placed| serde_json::Value::from(placed.parts.clone()).to_string();
+
+        let plain = placed(&block([(-2.2, -1.3), (2.2, -1.3), (2.2, 1.3), (-2.2, 1.3)]));
+        assert!(said(&plain).contains("replaced by a standard SMA diode body"));
+        assert!(body(&plain).contains("the height is the block's"));
+
+        let crossed = placed(&block([(-2.2, -1.3), (2.2, 1.3), (2.2, -1.3), (-2.2, 1.3)]));
+        assert!(
+            said(&crossed).contains("could not be built"),
+            "{}",
+            said(&crossed)
+        );
+        assert!(body(&crossed).contains("crosses itself"));
+        assert!(crossed
+            .parts
+            .iter()
+            .all(|p| p["model_source"] == "standard"));
+
+        let small = placed(&block([(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]));
+        assert_eq!(small.parts.len(), 1, "{:?}", small.parts);
+        assert_eq!(small.parts[0]["model_source"], "board");
     }
 
     #[test]
