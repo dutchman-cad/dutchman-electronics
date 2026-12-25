@@ -32,7 +32,7 @@ pub(super) fn listed(items: &[String]) -> String {
 }
 
 /// A map key as one step of a JSON pointer.
-fn step(key: &str) -> String {
+pub(super) fn step(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
