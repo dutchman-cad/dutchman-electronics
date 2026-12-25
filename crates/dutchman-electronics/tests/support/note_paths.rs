@@ -20,18 +20,41 @@ pub fn parts(path: &str) -> Vec<String> {
     parts.collect()
 }
 
+/// Fields of an object that say nothing of where it has copper or ink. A note about one of these
+/// does not excuse that the object is gone.
+const NOT_THE_SHAPE: &[&str] = &[
+    "attributes",
+    "clearance",
+    "locked",
+    "margins",
+    "min_width",
+    "name",
+    "net",
+    "number",
+    "owner",
+    "priority",
+    "size_meaning",
+    "source_ref",
+    "style",
+    "thermal",
+    "tie",
+];
+
 /// The objects of the source that notes name, by their places there.
 #[derive(Debug, Default)]
 pub struct Named {
+    /// The copper that may be gone, or have another shape.
     pub copper: BTreeSet<usize>,
+    /// The copper that may be on no net.
+    pub netless: BTreeSet<usize>,
     pub graphics: BTreeSet<usize>,
     pub texts: BTreeSet<usize>,
+    /// The parts that may be gone, or have another designator.
     pub parts: BTreeSet<usize>,
     /// The parts among them that a note names whole. What belongs to them goes with them.
     pub whole_parts: BTreeSet<usize>,
+    /// The layers that are left out with all that is on them.
     pub layers: BTreeSet<usize>,
-    /// By the names in the source.
-    pub nets: BTreeSet<String>,
 }
 
 impl Named {
@@ -52,28 +75,17 @@ impl Named {
     }
 
     fn add(&mut self, parts: &[String], board: &Board) {
-        if let [list, place, ..] = parts {
+        if let [list, place, fields @ ..] = parts {
             if let Ok(place) = place.parse::<usize>() {
-                let whole = parts.len() == 2;
-                match list.as_str() {
-                    "copper" => self.copper.extend([place]),
-                    "graphics" => self.graphics.extend([place]),
-                    "texts" => self.texts.extend([place]),
-                    "components" => {
-                        self.parts.extend([place]);
-                        self.whole_parts.extend(whole.then_some(place));
-                    }
-                    "layers" if whole => self.layers.extend([place]),
-                    "pours" if whole => self.pour(place, board),
-                    _ => {}
-                }
+                self.in_source(list, place, fields);
                 return;
             }
         }
         for (i, part) in parts.iter().enumerate() {
-            let last = i + 1 == parts.len();
-            if let Some(net) = part.strip_prefix("net-").filter(|_| last) {
-                self.nets.insert(net.to_string());
+            let fields = parts.get(i + 1..).unwrap_or_default();
+            // The name of a net may look like the ID of another object.
+            if part.starts_with("net-") {
+                return;
             }
             let Some((kind, place)) = part.rsplit_once('-') else {
                 continue;
@@ -81,21 +93,68 @@ impl Named {
             let Ok(place) = place.parse::<usize>() else {
                 continue;
             };
+            let shape = !fields
+                .iter()
+                .any(|field| NOT_THE_SHAPE.contains(&field.as_str()));
             match kind {
-                "copper" | "pad" | "loose-component" | "loose-footprint" => {
+                "copper" | "pad" if fields.last().is_some_and(|field| field == "net") => {
+                    self.netless.insert(place);
+                }
+                "copper" | "pad" if shape => {
                     self.copper.insert(place);
                 }
-                "graphic" => self.graphics.extend([place]),
-                "text" | "copper-text" => self.texts.extend([place]),
-                "component" if last => {
-                    self.parts.extend([place]);
-                    self.whole_parts.extend([place]);
+                // The part or the footprint that is added for a pad, whole.
+                "loose-component" | "loose-footprint" if fields.is_empty() => {
+                    self.copper.insert(place);
                 }
-                "component" if parts[i + 1] == "designator" => self.parts.extend([place]),
-                "layer" if last => self.layers.extend([place]),
-                "pour" => self.pour(place, board),
+                "graphic" if shape => {
+                    self.graphics.insert(place);
+                }
+                "text" | "copper-text" if shape => {
+                    self.texts.insert(place);
+                }
+                "component" if fields.is_empty() => {
+                    self.parts.insert(place);
+                    self.whole_parts.insert(place);
+                }
+                "component" if fields.iter().any(|field| field == "designator") => {
+                    self.parts.insert(place);
+                }
+                "layer" if fields.is_empty() => {
+                    self.layers.insert(place);
+                }
+                "pour" if shape => self.pour(place, board),
                 _ => {}
             }
+        }
+    }
+
+    /// A path that starts at the source: `/copper/3`, with the fields that follow.
+    fn in_source(&mut self, list: &str, place: usize, fields: &[String]) {
+        let whole = fields.is_empty();
+        let field = fields.first().map(String::as_str);
+        match list {
+            // The other fields that notes name, such as the owner, the number, the protection, and
+            // the layers of a via whose kind is unknown, leave the copper as it is.
+            "copper" if whole || matches!(field, Some("inner" | "size")) => {
+                self.copper.insert(place);
+            }
+            "graphics" if whole => {
+                self.graphics.insert(place);
+            }
+            "texts" if whole => {
+                self.texts.insert(place);
+            }
+            "components" if whole => {
+                self.parts.insert(place);
+                self.whole_parts.insert(place);
+            }
+            "components" if field == Some("designator") => {
+                self.parts.insert(place);
+            }
+            // A note about a layer of the source is about its purpose or its place in the stack,
+            // and one about a pour is about its settings. The copper on both stays.
+            _ => {}
         }
     }
 
@@ -104,8 +163,8 @@ impl Named {
         self.copper.extend(copper.into_iter().flatten());
     }
 
-    /// Whoever names a layer or a net names what is on it, and whoever names a part names its
-    /// pads and its texts.
+    /// Whoever names a layer names what is on it, and whoever names a part names its pads and its
+    /// texts. A note about a net does not: it says that the net loses copper, and not which.
     fn follow(&mut self, board: &Board) {
         let gone: BTreeSet<&str> = self
             .whole_parts
@@ -128,8 +187,7 @@ impl Named {
                 }
                 _ => false,
             };
-            let on_net = item.net().is_some_and(|net| self.nets.contains(net));
-            if of_part || on_net || layer.is_some_and(|layer| self.layers.contains(layer)) {
+            if of_part || layer.is_some_and(|layer| self.layers.contains(layer)) {
                 self.copper.insert(i);
             }
         }

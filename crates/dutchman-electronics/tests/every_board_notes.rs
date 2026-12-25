@@ -1,6 +1,6 @@
 //! Every note about a conversion is true and says something: its paths exist, it counts as many
-//! things as it has paths, it does not call an object lost that is in the new file, and its
-//! sentence says what is lost.
+//! things as it lists and as it says it did not list, it does not call an object lost that is in
+//! the new file, and its sentence says what is lost.
 //!
 //! This runs the command itself on every test board.
 #![cfg(all(
@@ -339,6 +339,14 @@ fn kind_of(path: &str) -> String {
     kind
 }
 
+/// Whether a note counts what it lists and what it says it did not list. It may list the paths of
+/// the objects, or their names with one path to the list that holds all of them.
+fn counts_what_it_names(note: &Note) -> bool {
+    let counts = |listed: usize| (listed as u64).saturating_add(note.omitted_examples);
+    note.count == counts(note.field_paths.len())
+        || (!note.objects.is_empty() && note.count == counts(note.objects.len()))
+}
+
 fn compare(shown: &Shown, back: Option<&ReadOutcome>) -> Vec<String> {
     let board = &shown.source.board;
     let document = serde_json::to_value(&shown.document).unwrap();
@@ -351,12 +359,13 @@ fn compare(shown: &Shown, back: Option<&ReadOutcome>) -> Vec<String> {
             wrong.entry(what).or_insert(example);
         };
         // What a reader says about its file has no path; `notes_wording.rs` checks its words.
+        // Only a short of the source itself has some: one short, and all the copper it joins.
         let of_reader = note.stage == Stage::Decode;
         if note.field_paths.is_empty() {
             if !of_reader {
                 say(format!("a note {} has no path", note.code));
             }
-        } else if note.count != note.field_paths.len() as u64 {
+        } else if !of_reader && !counts_what_it_names(note) {
             say(format!(
                 "a note {} counts {} and has {} path(s)",
                 note.code,
@@ -410,7 +419,11 @@ fn check(source: &Source, target: Target) -> Vec<String> {
     };
     let back = match target {
         Target::Neutral => None,
-        _ => Some(every_board::read(shown.written.last().unwrap()).unwrap()),
+        _ => Some(every_board::read(shown.board())),
+    };
+    let back = match back.transpose() {
+        Ok(back) => back,
+        Err(why) => return vec![format!("{target:?}: the new file cannot be read: {why}")],
     };
     compare(&shown, back.as_ref())
         .into_iter()

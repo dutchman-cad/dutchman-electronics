@@ -94,6 +94,14 @@ fn is_named(notes: &[Note], name: &str, ids: &[String]) -> bool {
     // The writers show a name as JSON or as Rust does.
     let shown = [Value::from(name).to_string(), format!("{name:?}")];
     let in_path = |path: &String| {
+        // A path whose ID is not escaped still tells people which object it is about.
+        let plain = |id: &String| {
+            let own = format!("/{id}");
+            path.ends_with(&own) || path.contains(&format!("{own}/"))
+        };
+        if ids.iter().any(|id| !id.starts_with('/') && plain(id)) {
+            return true;
+        }
         let parts = note_paths::parts(path);
         ids.iter().any(|id| match id.strip_prefix('/') {
             Some(_) => parts.starts_with(&note_paths::parts(id)),
@@ -229,7 +237,11 @@ fn nets_with_names_alike_stay_apart() {
             let back = &new.back.board;
             let nets = [nets_at(back, AT), nets_at(back, from)];
             let apart = nets[0] != nets[1] && nets.iter().all(|net| matches!(net[..], [Some(_)]));
-            if !apart {
+            // A name that cannot stay may go, when a note says so.
+            let named = [first, second]
+                .iter()
+                .any(|name| is_named(&new.notes, name, &[format!("net-{name}")]));
+            if !apart && !named {
                 wrong.push(format!(
                     "{target:?}, {first:?} and {second:?}: they are {nets:?}"
                 ));
