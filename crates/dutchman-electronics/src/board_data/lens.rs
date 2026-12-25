@@ -163,13 +163,7 @@ pub(super) fn body(
             .iter()
             .all(|m| matches!(m.source, ModelSource::Extruded { .. }));
     if no_file || (extruded && bodies == Bodies::Standard) {
-        let found = if extruded {
-            recognizer.recognize_over_body(part)
-        } else {
-            recognizer.recognize(part)
-        };
-        if let Some(found) = found {
-            let (found, _) = crate::package::sized(part, found);
+        if let Some((found, _, _)) = crate::package::standard_body(recognizer, part, extruded) {
             return Body {
                 top: standard_top(&found).ok_or("the height of its standard body is not known"),
                 off: Some((found.body_look.color.to_string(), 1.0)),
@@ -216,4 +210,89 @@ pub(super) fn on_board(part: &Placement, (x, y, z): (f64, f64, f64), planes: [f6
     };
     let (s, c) = part.rotation_deg.to_radians().sin_cos();
     [part.at.x + x * c - y * s, part.at.y + x * s + y * c, z]
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    use super::*;
+    use board_model::{Board, Contour, CopperItem, Hole, PadShape};
+
+    fn hole(x: f64) -> CopperItem {
+        CopperItem::Pad {
+            number: None,
+            net: None,
+            inner: Vec::new(),
+            bottom: None,
+            layer: 0,
+            at: Point { x, y: 0.0 },
+            shape: PadShape::Round,
+            size_x: 1.8,
+            size_y: 1.8,
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 0.9 }),
+            plated: true,
+            owner: Some("D1".into()),
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }
+    }
+
+    fn lamp(corners: [(f64, f64); 4], height: f64) -> Placement {
+        let point = |(x, y): (f64, f64)| Point { x, y };
+        let segments = (0..4).map(|i| Segment::Line {
+            from: point(corners[i]),
+            to: point(corners[(i + 1) % 4]),
+        });
+        Placement {
+            models_hidden: false,
+            hidden_models: Vec::new(),
+            source_kind: String::new(),
+            designator: "D1".into(),
+            footprint: "led_d5.0mm".into(),
+            at: Point { x: 0.0, y: 0.0 },
+            rotation_deg: 0.0,
+            side: Side::Top,
+            models: vec![ModelRef {
+                scale: [1.0; 3],
+                opacity: None,
+                name: String::new(),
+                source: ModelSource::Extruded {
+                    outline: Contour {
+                        segments: segments.collect(),
+                    },
+                    standoff: 0.0,
+                    height,
+                },
+                offset: [0.0; 3],
+                rotation_deg: [0.0; 3],
+                color: None,
+            }],
+            comment: String::new(),
+            fitted: true,
+            height: None,
+            properties: Default::default(),
+        }
+    }
+
+    fn top_of(part: &Placement) -> (f64, f64, f64) {
+        let board = Board {
+            components: vec![part.clone()],
+            copper: vec![hole(-1.27), hole(1.27)],
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let how = (Bodies::Standard, AcceptModels::default());
+        body(part, &[], &recognizer, how).top.unwrap()
+    }
+
+    /// The lens sits on the body that is written: a family's, when it stands in for a block that
+    /// cannot be built or takes the place of one that agrees with it.
+    #[test]
+    fn the_top_follows_a_family_body_over_a_block() {
+        let crossed = lamp([(-2.9, -2.9), (2.9, 2.9), (2.9, -2.9), (-2.9, 2.9)], 2.4);
+        assert!((top_of(&crossed).2 - 8.6).abs() < 1e-6);
+        let agreeing = lamp([(-2.9, -2.9), (2.9, -2.9), (2.9, 2.9), (-2.9, 2.9)], 8.0);
+        assert!((top_of(&agreeing).2 - 8.6).abs() < 1e-6);
+    }
 }

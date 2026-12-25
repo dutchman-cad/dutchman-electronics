@@ -1,0 +1,29 @@
+UNITS=INCH
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 0 4.330709 -4.251969 0 N U1 test_Turned ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value ''
+TOP 0 4.330709 -4.251969 330.0 N 0 0 1
+TOP 1 4.566929 -4.251969 270.0 N 0 1 2
+TOP 2 4.803150 -4.251969 270.0 N 0 2 3
+TOP 3 5.039370 -4.251969 330.0 N 0 3 4
+#
+# CMP 1
+CMP 1 4.330709 -4.724409 330.0 N U2 test_Turned ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value ''
+TOP 0 4.330709 -4.724409 330.0 N 0 4 1
+TOP 1 4.535282 -4.606299 330.0 N 0 5 2
+TOP 2 4.739855 -4.488189 330.0 N 0 6 3
+#

@@ -2,7 +2,7 @@
 
 We make a mechanical view of your board. Choose your file format:
 
-- [IPC-2581](ipc2581.md): revision C millimeter exports: outline, cutouts, stack, copper, drills, placements, silkscreen, and mask.
+- [IPC-2581](ipc2581.md): revision C exports in millimeters or inches: outline, cutouts, stack, copper, drills, placements, silkscreen, and mask.
 - [ODB++](odbpp.md): a folder, ZIP, tar, or gzip-compressed tar export: outline, stack, copper, drills, placements, silkscreen, mask, and retained paste openings.
 - [KiCad](kicad.md): `.kicad_pcb`, KiCad 4 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
 - [KiCad schematics](kicad-schematic.md): `.kicad_sch`, KiCad 6 through 10: a list of the parts and nets. This is not a board, so no view comes from it.

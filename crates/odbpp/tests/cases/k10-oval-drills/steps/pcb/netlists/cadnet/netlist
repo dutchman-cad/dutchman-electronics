@@ -1,0 +1,14 @@
+H optimize n staggered n
+$0 $NONE$
+#
+#Netlist points
+#
+0 1.0 141.0 -110.0 B e e staggered 0 0 0
+0 0.80 110.0 -110.0 B e e staggered 0 0 0
+0 0.80 118.0 -110.0 B e e staggered 0 0 0
+0 0.80 126.0 -110.0 B e e staggered 0 0 0
+0 0.80 134.0 -110.0 B e e staggered 0 0 0
+0 0.80 110.0 -118.0 B e e staggered 0 0 0
+0 0.80 128.464102 -124.0 B e e staggered 0 0 0
+0 0.80 121.535898 -120.0 B e e staggered 0 0 0
+0 0.80 122.50 -126.330127 B e e staggered 0 0 0

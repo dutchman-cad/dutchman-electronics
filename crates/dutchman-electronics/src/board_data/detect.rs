@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::{LedColor, Lens};
+use crate::standard::names_led;
 
 /// The words of a part that could say what it is, and which file each comes from.
 #[derive(Debug, Default)]
@@ -112,36 +113,8 @@ pub(super) fn colors(words: &Words<'_>) -> Colors {
     found.map_or(Colors::None, Colors::Named)
 }
 
-fn is_led_word(word: &str) -> bool {
-    word.starts_with("led")
-        || ["chipled", "smdled", "smtled", "rgbled", "smartled"]
-            .iter()
-            .any(|w| word.contains(w))
-}
-
-/// Whether the letters "led" of a footprint's name are only the end of another word, as in
-/// "filled" or "sealed". The body code looks for them anywhere in a name, so its answer does not
-/// count then.
-pub(super) fn only_inside_other_words(footprint: &str) -> bool {
-    const OTHER: [&str; 6] = [
-        "filled",
-        "unfilled",
-        "sealed",
-        "unsealed",
-        "controlled",
-        "pulled",
-    ];
-    let mut with = words(footprint)
-        .into_iter()
-        .filter(|w| w.contains("led"))
-        .peekable();
-    with.peek().is_some() && with.all(|w| OTHER.contains(&w.as_str()))
-}
-
-fn has_led_word(texts: &[&str]) -> bool {
-    texts
-        .iter()
-        .any(|t| words(t).iter().any(|w| is_led_word(w)))
+fn any_names_led(texts: &[&str]) -> bool {
+    texts.iter().any(|t| names_led(t))
 }
 
 /// The protocol of an addressable LED that a name or a value names.
@@ -169,10 +142,8 @@ const NOT_LEDS: [&str; 22] = [
 /// The most pads an LED has here; a display of many segments is something else.
 const MAX_LED_PADS: usize = 8;
 
-/// Whether a part is an LED. `drawn_as_led` is the answer of the code that draws bodies, when it
-/// took the part's footprint and pads for an LED package; `pads` is the number of different pad
-/// numbers.
-pub(super) fn is_led(reference: &str, words: &Words<'_>, drawn_as_led: bool, pads: usize) -> bool {
+/// Whether a part is an LED; `pads` is the number of different pad numbers.
+pub(super) fn is_led(reference: &str, words: &Words<'_>, pads: usize) -> bool {
     let letters = letters(reference);
     let mut every = words.names.iter().chain(&words.values);
     let controls = every.any(|t| {
@@ -194,10 +165,10 @@ pub(super) fn is_led(reference: &str, words: &Words<'_>, drawn_as_led: bool, pad
         .chars()
         .nth(letters.len())
         .is_some_and(|c| c.is_ascii_digit());
-    if drawn_as_led || (letters == "LED" && numbered) {
+    if letters == "LED" && numbered {
         return true;
     }
-    if has_led_word(&words.names) || has_led_word(&words.values) {
+    if any_names_led(&words.names) || any_names_led(&words.values) {
         return true;
     }
     // A diode whose whole value is a color.
@@ -264,17 +235,14 @@ mod tests {
 
     #[test]
     fn a_plain_diode_reference_is_not_enough() {
-        assert!(!is_led("D1", &of("D_0603", "1N4148"), false, 2));
-        assert!(is_led("D1", &of("D_0603", "LED"), false, 2));
-        assert!(is_led("D1", &of("D_0603", "GREEN"), false, 2));
-        assert!(is_led("PWR", &of("CHIPLED_0805", ""), false, 2));
-        assert!(!is_led("R1", &of("R_0603", "LED"), false, 2));
-        assert!(!is_led("U1", &of("SOIC-8", "LED driver"), false, 8));
-        assert!(!is_led("D1", &of("FILLED_SEALED", "BAT54"), false, 2));
-        assert!(only_inside_other_words("D_0603_Filled"));
-        assert!(!only_inside_other_words("LED_0603_Filled"));
-        assert!(!only_inside_other_words("D_0603"));
-        assert!(is_led("U3", &of("WS2812B", ""), false, 4));
+        assert!(!is_led("D1", &of("D_0603", "1N4148"), 2));
+        assert!(is_led("D1", &of("D_0603", "LED"), 2));
+        assert!(is_led("D1", &of("D_0603", "GREEN"), 2));
+        assert!(is_led("PWR", &of("CHIPLED_0805", ""), 2));
+        assert!(!is_led("R1", &of("R_0603", "LED"), 2));
+        assert!(!is_led("U1", &of("SOIC-8", "LED driver"), 8));
+        assert!(!is_led("D1", &of("FILLED_SEALED", "BAT54"), 2));
+        assert!(is_led("U3", &of("WS2812B", ""), 4));
     }
 
     #[test]

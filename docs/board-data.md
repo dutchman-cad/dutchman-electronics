@@ -15,6 +15,9 @@ JSON Schema.
 | `read <board> --out DIR` | `DIR/board-data.json`. The manifest names it: `"board_data": {"schema": "dutchman.board-data/1", "file": "board-data.json"}` |
 | `convert <board> --to … --out FILE` | `<name>.board-data.json` beside `FILE`, where `<name>` is the output's file name without its ending |
 
+An existing file of that name with exactly the same bytes is left as it is. A different one is
+replaced only with `--force`.
+
 We look for LEDs in KiCad boards (`.kicad_pcb`) and in Eagle and Fusion Electronics boards
 (`.brd`). For every other format we write no file. A board in which we find no LED gets no file
 either, and its output is what it would be without this feature.
