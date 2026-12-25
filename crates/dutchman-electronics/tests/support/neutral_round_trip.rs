@@ -2198,13 +2198,15 @@ impl Trip {
                     return false;
                 };
                 let got = outline_of(*s, *x, *y);
+                // A padstack names its back shape also where it is the front one.
+                let other = other.filter(|o| *o != (*s, *x, *y));
                 (self.same_number(name, number) || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && (more.is_empty() || behind.is_some() || !inner.is_empty())
                     && match (behind, other) {
                         (None, None) => true,
                         (Some((s, x, y)), Some((t, w, h))) => {
-                            let (a, b) = (outline_of(s, x, y), outline_of(*t, *w, *h));
+                            let (a, b) = (outline_of(s, x, y), outline_of(t, w, h));
                             a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3)
                         }
                         _ => false,

@@ -704,7 +704,11 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
         MarkedItem::Group(_) => "group".into(),
     };
     for item in &board.marks.locked {
-        say("locks", Fact::new("").word(kind(item)));
+        // Every read holds a zone's lock with the zone, where it is compared. Only a read for a
+        // design has a list of locks.
+        if !matches!(item, MarkedItem::Pour(_)) {
+            say("locks", Fact::new("").word(kind(item)));
+        }
     }
     for group in &board.marks.groups {
         let mut members: Vec<String> = group.members.iter().map(kind).collect();
@@ -996,14 +1000,35 @@ pub fn check_the_next_trip(there: &Trip) {
     }
 }
 
+/// A KiCad board, with the board's own mask margin on each open via that has none of its own:
+/// that is the opening KiCad gives it, so a via that states the same margin says nothing else.
+fn with_the_mask_of_open_vias(mut board: Board) -> Board {
+    let margin = board.solder_mask_expansion.unwrap_or(0.0);
+    for item in &mut board.copper {
+        if let CopperItem::Via {
+            tented,
+            mask_expansion,
+            ..
+        } = item
+        {
+            for (covered, own) in tented.iter().zip(mask_expansion) {
+                if *covered == Some(false) {
+                    own.get_or_insert(margin);
+                }
+            }
+        }
+    }
+    board
+}
+
 /// Reads the KiCad board of a trip as the `convert` command does, writes it a second time, and
 /// checks that the second board says the same as the first, or that a note names what differs.
 pub fn written_a_second_time(first: &Trip) -> Trip {
     let second = first.onward(Target::Kicad);
     second.check();
     let found = unexplained(
-        &first.reread().board,
-        &second.reread().board,
+        &with_the_mask_of_open_vias(first.reread().board),
+        &with_the_mask_of_open_vias(second.reread().board),
         &second.notes,
         &[],
     );
