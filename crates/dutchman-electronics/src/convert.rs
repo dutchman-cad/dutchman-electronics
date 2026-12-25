@@ -29,6 +29,7 @@ pub const USAGE: &str =
     "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
        dutchman-electronics convert --help";
 
 /// What `convert --help` prints.
@@ -73,6 +74,12 @@ options:
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
   --entry NAME     which file of a ZIP of Gerber files to start from
+  --mask-color COLOR
+                   the solder mask's color, whatever the board file says: green, black,
+                   matte-black, blue, red, purple, white, yellow, or numbers such as #101010
+  --silk-color COLOR
+                   the silkscreen's color, in the same way
+  --finish NAME    the finish of the bare pads: gold, tin, or copper
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -144,6 +151,8 @@ pub struct Request {
     pub board: Option<String>,
     pub project: Option<PathBuf>,
     pub entry: Option<String>,
+    /// The colors that win over the file's.
+    pub look: crate::look::Look,
 }
 
 /// Parses the words after `convert`, or says what is wrong.
@@ -153,6 +162,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut input, mut target, mut out) = (None, None, None);
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
+    let mut look = crate::look::Look::default();
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match *word {
@@ -177,6 +187,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
                     .ok_or("--entry needs a file name inside the ZIP")?;
                 entry = Some(name.to_string());
             }
+            flag if look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if input.is_none() => input = Some(PathBuf::from(file)),
             extra => return Err(format!("unexpected {extra}")),
@@ -201,6 +212,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         board,
         project,
         entry,
+        look,
     })
 }
 
@@ -267,6 +279,7 @@ fn convert(
     }
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    request.look.apply(&mut outcome);
     outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
     // hold them for it.
@@ -1570,6 +1583,7 @@ mod tests {
                 board: Some("main".into()),
                 project: Some("q.PrjPcb".into()),
                 entry: Some("a.gbr".into()),
+                look: crate::look::Look::default(),
             }
         );
     }

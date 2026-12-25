@@ -15,6 +15,7 @@ mod gerber_set;
 #[cfg(feature = "kicad")]
 mod kicad_project;
 pub mod linked;
+pub mod look;
 mod model_format;
 mod model_names;
 pub mod module;

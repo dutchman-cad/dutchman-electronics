@@ -836,6 +836,8 @@ pub struct Selection<'a> {
     pub entry: Option<&'a str>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
+    /// The colors the person asks for, which win over the file's.
+    pub look: Option<&'a crate::look::Look>,
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
     /// and reads no cache: such a model keeps its generic body.
     #[cfg(feature = "tscircuit")]
@@ -1086,6 +1088,9 @@ pub fn build_selected(
     }
     let selected_notes = crate::variant::apply(&mut outcome.board, selection.variant)?;
     outcome.notes.extend(selected_notes);
+    if let Some(look) = selection.look {
+        look.apply(&mut outcome);
+    }
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
         let notes = altium_pcbdoc::special_strings::resolve_texts(&mut outcome.board, parameters);

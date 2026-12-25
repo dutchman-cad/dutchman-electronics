@@ -50,10 +50,12 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--bodies file|standard|none] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
+                                [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
        dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
@@ -269,6 +271,8 @@ struct ReadArgs {
     board: Option<String>,
     project: Option<String>,
     variant: Option<String>,
+    /// The colors that win over the file's.
+    look: dutchman_electronics::look::Look,
     tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
     /// Do not download the 3D models a tscircuit board links by URL (the cache is still read).
     no_downloads: bool,
@@ -389,6 +393,7 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.parameters
                     .push((name.trim().to_string(), value.to_string()));
             }
+            flag if args.look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if path.is_none() => path = Some(file.to_string()),
             extra => return Err(format!("unexpected {extra}")),
@@ -437,6 +442,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 entry: args.entry.as_deref(),
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
+                look: Some(&args.look),
                 system_paths: system.as_ref(),
                 #[cfg(feature = "tscircuit")]
                 downloads: Some(&downloader),
