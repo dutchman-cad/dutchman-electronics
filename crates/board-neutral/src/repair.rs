@@ -426,13 +426,22 @@ impl Repair<'_> {
             if !self.crossing.contains(path.as_str()) {
                 continue;
             }
-            let Some(smooth) = steps::without(contour) else {
+            // Only the steps that turn back at first, and all of them when that is not enough.
+            let mut smooth = None;
+            for any in [false, true] {
+                self.work.spend(contour.len() as u64)?;
+                let Some(found) = steps::without(contour, any) else {
+                    continue;
+                };
+                let points = self.sampled(&found)?;
+                if points.len() >= 3 && n::crossing_place(&points, self.work)?.is_none() {
+                    smooth = Some(found);
+                    break;
+                }
+            }
+            let Some(smooth) = smooth else {
                 continue;
             };
-            let points = self.sampled(&smooth)?;
-            if points.len() < 3 || n::crossing_place(&points, self.work)?.is_some() {
-                continue;
-            }
             let place = sampled_place(contour, self.work)?;
             let gone = contour.len().saturating_sub(smooth.len());
             *contour = smooth;
@@ -440,8 +449,9 @@ impl Repair<'_> {
             changed = true;
             let message = format!(
                 "The board outline crossed itself{} in steps shorter than {} mm. We took {gone} \
-                 such step(s) out of it, and its shape stays the same.",
+                 such step(s) out of it, and no part of it moved by more than {} mm.",
                 near(place),
+                steps::LONGEST,
                 steps::LONGEST
             );
             let note = Note::new("target.setting_derived", Stage::Encode, message);
