@@ -444,7 +444,7 @@ struct Reader {
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
     /// What is left for widening the zone fills of an old board.
-    widening: crate::kicad5::Widening,
+    widening: board_model::widen::Widening,
     /// What the board's barcodes may still cost.
     barcode_budget: crate::barcode::Budget,
     /// The dimensions that can be written again.
@@ -2961,7 +2961,7 @@ impl Reader {
         let grown = half.filter(|_| !whole).and_then(|half| {
             self.widening
                 .allows(&piece.outer, &piece.holes, half)
-                .then(|| crate::kicad5::grow(&piece.outer, &piece.holes, half))?
+                .then(|| board_model::widen::grow(&piece.outer, &piece.holes, half))?
         });
         match grown {
             Some(pieces) => pieces,

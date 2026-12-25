@@ -11,6 +11,9 @@ publish = false
 [dependencies]
 board-model = { path = "../board-model" }
 # Generic streaming XML tokenizer, MIT (verified in 0.41.0 Cargo metadata), as in eagle-brd.
+# Unpacks the saved copper of pours. MIT, Zlib, or Apache-2.0; the same version as in
+# dutchman-electronics.
+miniz_oxide = "0.9"
 quick-xml = { version = "=0.41.0", default-features = false }
 
 [lints]

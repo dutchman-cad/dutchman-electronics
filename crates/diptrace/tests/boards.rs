@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use board_model::{
-    Board, CopperItem, Detection, Graphic, Hole, InputFormat, LayerKind, PadPaste, PadShape, Point,
-    ReadError, ReadOutcome, Segment, Side, TextFont,
+    Board, Contour, CopperItem, Detection, Graphic, Hole, InputFormat, LayerKind, PadPaste,
+    PadShape, Point, ReadError, ReadOutcome, Segment, Side, TextFont,
 };
 use diptrace::DipTrace;
 
@@ -298,6 +298,82 @@ fn tracks_change_width_and_layer_where_the_file_says() {
 }
 
 #[test]
+fn only_the_vias_in_the_drill_files_are_holes() {
+    // The drill files have the through holes (42, 14), (42, 4), and (30, 26), and the one from
+    // the top to the plane at (46, 14). Three marks of the file are no holes.
+    let board = read("10-via-marks/b10.dipxml").board;
+    let mut found: Vec<(i64, i64, Option<(usize, usize)>)> = (board.copper.iter())
+        .filter_map(|item| match item {
+            CopperItem::Via { at, layers, .. } => {
+                Some((at.x.round() as i64, at.y.round() as i64, *layers))
+            }
+            _ => None,
+        })
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            (30, 26, None),
+            (42, 4, None),
+            (42, 14, None),
+            (46, 14, Some((0, 1)))
+        ]
+    );
+    // Traces that only touch, on two layers, joined to nothing: no hole in the drill file.
+    assert!(vias(&read("13-via-joins/b13.dipxml").board).is_empty());
+}
+
+#[test]
+fn more_pad_shapes_and_sides_are_the_ones_in_the_gerber() {
+    let board = read("11-parts/b11.dipxml").board;
+    let on = |x: f64, y: f64| {
+        (board.copper.iter())
+            .find(|item| match item {
+                CopperItem::Pad { at: p, .. } | CopperItem::PolygonPad { at: p, .. } => {
+                    at(*p, x, y)
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("no pad at {x}, {y}"))
+    };
+    // A part on the top with one pad on each side.
+    for (x, face) in [(8.6, 0), (11.4, 1)] {
+        assert!(matches!(on(x, 20.0), CopperItem::Pad { layer, .. } if *layer == face));
+    }
+    // An ellipse of 3 x 2: the same corners as in the Gerber lie on it.
+    let CopperItem::PolygonPad { shapes, .. } = on(10.0, 26.0) else {
+        panic!("not drawn")
+    };
+    for s in &shapes[0].segments {
+        let Segment::Line { from, .. } = s else {
+            panic!("{s:?}")
+        };
+        let on_it = ((from.x - 10.0) / 1.5).powi(2) + (from.y - 26.0).powi(2);
+        assert!((on_it - 1.0).abs() < 1e-9);
+    }
+    // A corner of 25 percent of the shorter side.
+    let CopperItem::Pad { shape, .. } = on(14.0, 26.0) else {
+        panic!("not plain")
+    };
+    assert_eq!(*shape, PadShape::RoundedRectangle { radius_ratio: 0.25 });
+    // A D-shape of 1.2 x 2: straight up to 0.4 above the middle.
+    let CopperItem::PolygonPad { shapes, .. } = on(18.9, 26.0) else {
+        panic!("not drawn")
+    };
+    let center = shapes[0].segments.iter().find_map(|s| match s {
+        Segment::Arc { center, radius, .. } => Some((*center, *radius)),
+        Segment::Line { .. } => None,
+    });
+    let (center, radius) = center.unwrap();
+    assert!(at(center, 18.9, 26.4) && near(radius, 0.6));
+    // The fiducial states only its width.
+    assert!(
+        matches!(on(44.0, 22.0), CopperItem::Pad { shape: PadShape::Round, size_y, .. } if near(*size_y, 1.0))
+    );
+}
+
+#[test]
 fn a_via_mark_where_no_layer_changes_is_no_hole() {
     // The same mark on the point (20, 10), where both pieces are on the top.
     let out = changed(
@@ -309,19 +385,67 @@ fn a_via_mark_where_no_layer_changes_is_no_hole() {
     assert_eq!(vias(&out.board).len(), 2);
 }
 
+/// The area of a contour of straight pieces.
+fn area(contour: &Contour) -> f64 {
+    let sum: f64 = (contour.segments.iter())
+        .map(|s| match s {
+            Segment::Line { from, to } => from.x * to.y - to.x * from.y,
+            Segment::Arc { .. } => panic!("{s:?}"),
+        })
+        .sum();
+    (sum / 2.0).abs()
+}
+
+fn pour_area(board: &Board) -> f64 {
+    let regions = board.pours[0]
+        .copper
+        .iter()
+        .map(|i| match &board.copper[*i] {
+            CopperItem::Region { contour, holes, .. } => {
+                area(contour) - holes.iter().map(area).sum::<f64>()
+            }
+            other => panic!("{other:?}"),
+        });
+    regions.sum()
+}
+
 #[test]
-fn a_pour_keeps_its_boundary_and_says_that_its_copper_is_missing() {
-    for name in ["06-pour/b6.dipxml", "06-pour/b6u.dipxml"] {
-        let out = read(name);
-        let [pour] = out.board.pours.as_slice() else {
-            panic!("{:?}", out.board.pours)
-        };
-        assert_eq!(pour.net.as_deref(), Some("GND"));
-        assert_eq!(pour.outline.segments.len(), 4);
-        assert_eq!((pour.clearance, pour.copper.len()), (Some(0.3), 0));
-        assert!(said(&out, "filled copper of 1 copper pour(s) is left out"));
-        assert!(!(out.board.copper.iter()).any(|c| matches!(c, CopperItem::Region { .. })));
-    }
+fn a_pour_has_the_copper_that_diptrace_draws() {
+    let out = read("06-pour/b6.dipxml");
+    let pour = &out.board.pours[0];
+    assert_eq!(pour.net.as_deref(), Some("GND"));
+    assert_eq!(
+        (pour.outline.segments.len(), pour.clearance),
+        (4, Some(0.3))
+    );
+    // A track of another net cuts the pour in two.
+    assert_eq!(pour.copper.len(), 2);
+    // The area that the lines in DipTrace's Gerber file cover, counted in squares of 0.04 mm.
+    let drawn = pour_area(&out.board);
+    assert!((drawn - 918.65).abs() < 0.5, "{drawn}");
+    assert!(!said(&out, "filled copper"), "{:?}", out.notes);
+
+    // The hatched pour of the other board: 23 lines and the edge, 0.3 mm wide.
+    let out = read("12-layers/b12.dipxml");
+    let drawn = pour_area(&out.board);
+    assert!((drawn - 112.90).abs() < 0.2, "{drawn}");
+    let hatch = out.board.zone_settings.pours[&0].hatch.unwrap();
+    assert_eq!(hatch, [0.3, 1.0, 0.0]);
+}
+
+#[test]
+fn a_pour_without_saved_copper_says_so() {
+    let out = read("06-pour/b6u.dipxml");
+    assert!(out.board.pours[0].copper.is_empty());
+    assert!(said(
+        &out,
+        "filled copper of 1 copper pour(s) is not in the file"
+    ));
+    // A packed text that is no fill is a note, not a crash.
+    let from = "<CopperPourFillsZ>";
+    let out = changed("06-pour/b6.dipxml", from, "<CopperPourFillsZ>AAAA").unwrap();
+    assert!(said(&out, "not in the form we read"), "{:?}", out.notes);
+    assert!(out.board.pours[0].copper.is_empty());
 }
 
 #[test]

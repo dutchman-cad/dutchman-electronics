@@ -11,6 +11,7 @@
 
 use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};
 
+mod fill;
 mod geom;
 mod notes;
 mod read;

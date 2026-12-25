@@ -291,7 +291,10 @@ mod tests {
             mirrored: true,
         };
         assert!(distance(place.point(p(-1.27, 0.0)), p(36.0143, 20.7643)) < 1e-3);
-        assert_eq!(tidy_turn(1.5708_f64.to_degrees()), 90.0);
+        assert_eq!(
+            tidy_turn("1.5708".parse::<f64>().unwrap().to_degrees()),
+            90.0
+        );
         assert_eq!(tidy_turn(-0.0001), 0.0);
     }
 }

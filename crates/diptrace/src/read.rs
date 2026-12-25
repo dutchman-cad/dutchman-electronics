@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use board_model::widen::{self, Widening};
 use board_model::{
     Board, Contour, CopperItem, Graphic, Hole, HorizontalAnchor, Layer, LayerKind, MaskOpening,
     NetClass, Outline, PadPaste, PadShape, Placement, Point, Pour, PourFill, PourSettings,
@@ -10,6 +11,7 @@ use board_model::{
     StratumKind, StrokeFont, Text, TextAnchor, TextFont, VerticalAnchor, ViaProtection,
 };
 
+use crate::fill;
 use crate::geom::{self, distance, Corner, Place};
 use crate::invalid;
 use crate::notes::{Kind, Notes};
@@ -23,6 +25,8 @@ const MAX_ITEMS: usize = 2_000_000;
 const MAX_COPPER: usize = 64;
 /// The most loose pieces of cutouts, which are joined end to end.
 const MAX_PIECES: usize = 5_000;
+/// The most spokes from pours to pads.
+const MAX_SPOKES: usize = 100_000;
 /// Places and sizes beyond this, in millimeters, are not from a real board.
 const MAX_PLACE: f64 = 1e5;
 /// Longer names and values are cut.
@@ -45,6 +49,10 @@ const DRAWING: Kind = ("drawing", "drawings");
 const TEXT: Kind = ("text", "texts");
 const CUTOUT: Kind = ("piece of a board cutout", "pieces of board cutouts");
 const POUR: Kind = ("copper pour", "copper pours");
+const MASK: Kind = (
+    "solder mask or paste setting of a pad style",
+    "solder mask or paste settings of pad styles",
+);
 const LIST: Kind = ("object", "objects");
 
 const NO_PLACE: &str = "its place or size is missing or unreadable";
@@ -152,6 +160,8 @@ struct Reader<'t> {
     /// Millimeters for each unit of the file.
     unit: f64,
     on: Drawn,
+    /// The copper layers that are planes.
+    planes: BTreeSet<usize>,
     /// The nets' names, by `Id`.
     nets: HashMap<&'t str, String>,
     vias: Vec<Option<ViaStyle>>,
@@ -191,6 +201,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         board,
         unit,
         on: Drawn { copper: 0 },
+        planes: BTreeSet::new(),
         nets: HashMap::new(),
         vias: Vec::new(),
         styles: HashMap::new(),
@@ -291,6 +302,7 @@ impl<'t> Reader<'t> {
                 ));
             }
             if lay.attribute("Type") == Some("Plane") {
+                self.planes.insert(i);
                 self.notes.add(
                     Severity::Dropped,
                     format!(
@@ -470,6 +482,7 @@ impl<'t> Reader<'t> {
         if let Some(styles) = tree.find(library, &["PadStyles"]) {
             for style in tree.all(styles, "PadStyle") {
                 if let Some(name) = style.attribute("Name") {
+                    self.unknown_mask(style);
                     // Every file has an unused style with sizes below zero.
                     self.styles.insert(name, self.pad_style(style));
                 }
@@ -484,12 +497,36 @@ impl<'t> Reader<'t> {
         }
     }
 
+    /// Says when a pad style asks for a solder mask or paste that no board of ours shows.
+    fn unknown_mask(&mut self, style: &'t Node) {
+        let Some(mask) = self.tree.find(style, &["MaskPaste"]) else {
+            return;
+        };
+        for (name, known) in [
+            ("TopMask", "Open"),
+            ("BotMask", "Open"),
+            ("TopPaste", "No Solder"),
+            ("BotPaste", "No Solder"),
+        ] {
+            let word = mask.attribute(name).unwrap_or("N");
+            if word != "N" && word != known {
+                let what = format!("its value {} is not one we read", words(word));
+                self.notes.omit(MASK, &what);
+            }
+        }
+    }
+
     fn pad_style(&self, style: &'t Node) -> Option<PadStyle> {
         let stack = self.tree.find(style, &["MainStack"])?;
-        let (w, h) = (self.size(stack, "Width")?, self.size(stack, "Height")?);
+        let w = self.size(stack, "Width")?;
+        let h = match stack.attribute("Shape") {
+            Some("Fiducial") => w,
+            _ => self.size(stack, "Height")?,
+        };
         let is_round = (w - h).abs() < 1e-6;
         let shape = match stack.attribute("Shape")? {
-            "Ellipse" if is_round => Shape::Plain(PadShape::Round, w, h),
+            // A fiducial states its width only.
+            "Fiducial" | "Ellipse" if is_round => Shape::Plain(PadShape::Round, w, h),
             "Ellipse" => Shape::Drawn(ellipse(w, h)?),
             "Obround" if is_round => Shape::Plain(PadShape::Round, w, h),
             "Obround" => Shape::Plain(PadShape::Oval, w, h),
@@ -522,11 +559,9 @@ impl<'t> Reader<'t> {
         let word = |name: &str| mask.and_then(|m| m.attribute(name));
         let tented = |name: &str| match word(name) {
             Some("Open") => Some(false),
-            Some("Tented") => Some(true),
             _ => None,
         };
         let paste = |name: &str| match word(name) {
-            Some("Solder") => Some(true),
             Some("No Solder") => Some(false),
             _ => None,
         };
@@ -786,9 +821,23 @@ impl<'t> Reader<'t> {
 
     /// Tracks and vias. A piece's layer, width, and arc stand on the point where it ends. The
     /// mark of a via is left on points where nothing changes, so it is a via only where pieces
-    /// on two layers meet (plan.md, "Vias").
+    /// on two layers meet, and two traces meet only where the file joins one of them to something
+    /// (plan.md, "Vias").
     fn traces(&mut self) -> Result<(), ReadError> {
         let tree = self.tree;
+        // A via that the file also lists as an object, or a pad with a hole, is there already.
+        let drilled: BTreeSet<(i64, i64)> = (self.out.copper.iter())
+            .filter_map(|item| match item {
+                CopperItem::Via { at, .. }
+                | CopperItem::Pad {
+                    at, hole: Some(_), ..
+                }
+                | CopperItem::PolygonPad {
+                    at, hole: Some(_), ..
+                } => Some(cell(*at)),
+                _ => None,
+            })
+            .collect();
         for net in self.list("Nets", "Net") {
             let name = net
                 .attribute("Id")
@@ -801,8 +850,9 @@ impl<'t> Reader<'t> {
                 self.room()?;
                 self.trace(trace, name.as_deref(), &mut meeting);
             }
-            for place in meeting.into_values() {
-                if let (Some(style), true) = (place.style, place.layers.len() > 1) {
+            for (cell, place) in meeting {
+                let is_via = place.is_joined && place.layers.len() > 1 && !drilled.contains(&cell);
+                if let (Some(style), true) = (place.style, is_via) {
                     self.via(Some(style), place.at, name.clone());
                 }
             }
@@ -825,12 +875,18 @@ impl<'t> Reader<'t> {
             let Some(at) = self.at(point) else { continue };
             let next = points.get(i.saturating_add(1));
             let place = meeting.entry(cell(at)).or_insert_with(|| Meeting::new(at));
-            if i > 0 {
-                place.layers.extend(index(point, "Lay"));
-            }
-            place
-                .layers
-                .extend(next.and_then(|next| index(next, "Lay")));
+            let before = (i > 0).then(|| index(point, "Lay")).flatten();
+            let after = next.and_then(|next| index(next, "Lay"));
+            place.layers.extend(before);
+            place.layers.extend(after);
+            let end = match (i, next) {
+                (0, _) => Some("Connected1"),
+                (_, None) => Some("Connected2"),
+                _ => None,
+            };
+            let is_linked =
+                end.is_some_and(|end| !matches!(trace.attribute(end), None | Some("Free")));
+            place.is_joined |= is_linked || (end.is_none() && before != after);
             place.style = place.style.or_else(|| index(point, "ViaStyle"));
         }
         let mut rest = points.iter();
@@ -873,11 +929,29 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// A pour's boundary and settings. DipTrace fills it again; the file has no filled copper.
+    /// The pours: their boundaries, their settings, and the copper that DipTrace saved for them.
     fn pours(&mut self) -> Result<(), ReadError> {
         let mut without_copper = 0usize;
-        for pour in self.list("CopperPours", "CopperPour") {
+        let pours = self.list("CopperPours", "CopperPour");
+        let packed = self.tree.find(self.board, &["CopperPourFillsZ"]);
+        let mut fills = Vec::new();
+        if let Some(packed) = packed {
+            fills = (!packed.is_cut)
+                .then(|| fill::unpack(&packed.text, pours.len()))
+                .flatten()
+                .unwrap_or_else(|| {
+                    self.notes.add(
+                        Severity::Warning,
+                        "the saved copper of the pours is not in the form we read",
+                    );
+                    Vec::new()
+                });
+        }
+        let mut fills = fills.into_iter();
+        let mut limits = Limits::default();
+        for pour in pours {
             self.room()?;
+            let fill = fills.next().unwrap_or_default();
             let outline = self.corners(pour).and_then(|c| geom::outline(&c));
             let Some(outline) = outline else {
                 self.notes.omit(POUR, NO_PLACE);
@@ -887,11 +961,13 @@ impl<'t> Reader<'t> {
                 self.notes.omit(POUR, NO_LAYER);
                 continue;
             };
-            if pour.attribute("Type") != Some("Solid") {
-                self.notes.omit(POUR, "it is filled with lines, not solid");
-                continue;
+            let net = self.net(pour);
+            let width = self.size(pour, "LineWidth");
+            let copper = self.pour_copper(&fill, width, layer, net.as_deref(), &mut limits);
+            let is_filled = !copper.is_empty();
+            if !is_filled {
+                without_copper = without_copper.saturating_add(1);
             }
-            without_copper = without_copper.saturating_add(1);
             let clearance = if is_yes(pour, "UseNetClearance") {
                 None
             } else {
@@ -904,6 +980,7 @@ impl<'t> Reader<'t> {
                 _ => None,
             };
             let thermal = match (spokes, clearance, spoke_width) {
+                _ if pour.attribute("Spoke") == Some("Direct") => Some(PourThermal::Solid),
                 (Some(spoke_count), Some(gap), Some(spoke_width)) => Some(PourThermal::Relief {
                     gap,
                     spoke_width,
@@ -911,34 +988,52 @@ impl<'t> Reader<'t> {
                 }),
                 _ => None,
             };
+            let kind = pour.attribute("Type").unwrap_or("");
+            let turn = match kind {
+                "Cross 90" => Some(0.0),
+                "Cross 45" => Some(45.0),
+                _ => None,
+            };
+            if turn.is_none() && kind != "Solid" {
+                self.notes.add(
+                    Severity::Warning,
+                    format!(
+                        "a copper pour is filled with lines ({}): its saved copper is read, but \
+                         a program that fills it again makes it solid",
+                        words(kind)
+                    ),
+                );
+            }
             let settings = PourSettings {
                 locked: is_yes(pour, "Locked"),
                 thermal_gap: clearance,
                 spoke_width,
+                hatch: (turn.zip(width).zip(self.size(pour, "LineSpacing")))
+                    .map(|((turn, width), gap)| [width, gap, turn]),
                 ..PourSettings::default()
             };
             (self.out.zone_settings.pours).insert(self.out.pours.len(), settings);
             self.out.pours.push(Pour {
                 outline,
                 layers: BTreeSet::from([layer]),
-                net: self.net(pour),
+                net,
                 fill: PourFill::Solid,
-                copper: Vec::new(),
+                copper,
                 clearance,
                 thermal,
-                min_width: self.size(pour, "LineWidth"),
+                min_width: width,
                 islands: None,
                 priority: None,
             });
         }
         if without_copper > 0 {
             let left_out = format!(
-                "the filled copper of {without_copper} copper pour(s) is left out: DipTrace does \
-                 not save it in the file"
+                "the filled copper of {without_copper} copper pour(s) is not in the file: fill \
+                 the pours in DipTrace and save the board again"
             );
             let kept = format!(
                 "DipTrace: {without_copper} copper pour(s) come without their filled copper, \
-                 which DipTrace does not save: fill the zones"
+                 which is not in the file: fill the zones"
             );
             let read = self.notes.add(Severity::Dropped, left_out);
             self.out.zone_settings.unfilled_read_notes.insert(read);
@@ -949,6 +1044,69 @@ impl<'t> Reader<'t> {
             });
         }
         Ok(())
+    }
+
+    /// Adds what DipTrace draws for a pour, merged into areas, and gives back their indexes.
+    fn pour_copper(
+        &mut self,
+        fill: &fill::Fill,
+        width: Option<f64>,
+        layer: usize,
+        net: Option<&str>,
+        limits: &mut Limits,
+    ) -> Vec<usize> {
+        let unit = self.unit;
+        let Some(width) = width.filter(|_| !fill.lines.is_empty() || !fill.edges.is_empty()) else {
+            return Vec::new();
+        };
+        let mm = |p: &Point| Point {
+            x: p.x * unit,
+            y: p.y * unit,
+        };
+        let lines: Vec<(Point, Point)> = fill.lines.iter().map(|(a, b)| (mm(a), mm(b))).collect();
+        let mut runs: Vec<(Vec<Point>, f64)> = (fill.edges.iter())
+            .map(|edge| (edge.iter().map(mm).collect(), width))
+            .collect();
+        let edges: Vec<(Point, Point)> = (runs.iter())
+            .flat_map(|(run, _)| run.windows(2))
+            .filter_map(|pair| match pair {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            })
+            .collect();
+        runs.extend(lines.iter().map(|(a, b)| (vec![*a, *b], width)));
+        let mut spokes: Vec<(Vec<Point>, f64)> = (fill.spokes.iter())
+            .map(|(a, b, width)| (vec![mm(a), mm(b)], width * unit))
+            .collect();
+        spokes.sort_by(|a, b| a.1.total_cmp(&b.1));
+        limits.spokes = limits.spokes.saturating_add(spokes.len());
+        runs.extend(spokes);
+        let by = width / 2.0;
+        let is_plain = runs
+            .iter()
+            .all(|(run, _)| (run.iter()).all(|p| p.x.abs() <= MAX_PLACE && p.y.abs() <= MAX_PLACE))
+            && limits.spokes <= MAX_SPOKES
+            && limits.lines.allows_lines(&lines, by)
+            && limits.edges.allows_lines(&edges, by);
+        let Some(pieces) = is_plain.then(|| widen::draw(&runs)).flatten() else {
+            self.notes.add(
+                Severity::Warning,
+                "the saved copper of a pour is too large or too tangled to read",
+            );
+            return Vec::new();
+        };
+        let first = self.out.copper.len();
+        self.out.copper.extend(
+            pieces
+                .into_iter()
+                .map(|(contour, holes)| CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    net: net.map(str::to_owned),
+                }),
+        );
+        (first..self.out.copper.len()).collect()
     }
 
     fn shapes(&mut self) -> Result<(), ReadError> {
@@ -1002,6 +1160,13 @@ impl<'t> Reader<'t> {
             "Bottom Mask" => Target::Mask(facing(Side::Bottom)),
             "Signal/Plane" if is_yes(shape, "AllLayers") => {
                 Target::Copper((0..self.on.copper).collect())
+            }
+            "Signal/Plane" if index(shape, "LayId").is_some_and(|l| self.planes.contains(&l)) => {
+                self.notes.omit(
+                    DRAWING,
+                    "it is on a plane layer, and no board of ours shows if it is copper there",
+                );
+                return Ok(());
             }
             "Signal/Plane" => match index(shape, "LayId").filter(|l| *l < self.on.copper) {
                 Some(l) if side == Side::Bottom => {
@@ -1231,6 +1396,14 @@ impl<'t> Reader<'t> {
     }
 }
 
+/// What is left for merging the pours of one board: a file made for it could take hours.
+#[derive(Default)]
+struct Limits {
+    lines: Widening,
+    edges: Widening,
+    spokes: usize,
+}
+
 /// What a drawing is on.
 enum Target {
     Silk(Side),
@@ -1241,6 +1414,8 @@ enum Target {
 /// The pieces of one net's traces that meet at a place.
 struct Meeting {
     at: Point,
+    /// Whether one trace goes on here on another layer, or a trace ends here joined to something.
+    is_joined: bool,
     layers: BTreeSet<usize>,
     style: Option<usize>,
 }
@@ -1249,6 +1424,7 @@ impl Meeting {
     fn new(at: Point) -> Self {
         Self {
             at,
+            is_joined: false,
             layers: BTreeSet::new(),
             style: None,
         }

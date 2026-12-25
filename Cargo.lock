@@ -212,6 +212,7 @@ name = "diptrace"
 version = "0.5.0"
 dependencies = [
  "board-model",
+ "miniz_oxide 0.9.1",
  "quick-xml",
 ]
 
@@ -712,7 +713,6 @@ name = "kicad-pcb"
 version = "0.5.0"
 dependencies = [
  "board-model",
- "geo",
  "qrcodegen",
  "ruzstd",
  "serde_json",

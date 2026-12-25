@@ -15,6 +15,8 @@ const MAX_ATTRIBUTES: usize = 256;
 const MAX_ALL_ATTRIBUTES: usize = 8_000_000;
 /// The most bytes of text kept for one element: labels and board texts are short.
 const MAX_TEXT_BYTES: usize = 10_000;
+/// The most bytes of the packed copper of the pours.
+const MAX_PACKED_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct Node {
@@ -147,7 +149,13 @@ impl Tree {
         let Some(node) = open.last().and_then(|n| self.nodes.get_mut(*n)) else {
             return;
         };
-        if node.text.len().saturating_add(text.len()) <= MAX_TEXT_BYTES {
+        // The saved copper of all pours is one text.
+        let most = if node.name == "CopperPourFillsZ" {
+            MAX_PACKED_BYTES
+        } else {
+            MAX_TEXT_BYTES
+        };
+        if node.text.len().saturating_add(text.len()) <= most {
             node.text.push_str(text);
         } else {
             node.is_cut = true;
@@ -156,10 +164,6 @@ impl Tree {
 
     pub fn root(&self) -> Option<&Node> {
         self.nodes.first()
-    }
-
-    pub fn node(&self, id: usize) -> Option<&Node> {
-        self.nodes.get(id)
     }
 
     /// The children of a node with this name.
