@@ -29,6 +29,18 @@ const SAMPLES: usize = 64;
 const SEARCHED: usize = 16;
 /// The layers of a pad that has copper on every copper layer.
 const ALL_COPPER: &str = "\"*.Cu\"";
+/// KiCad's name for the two outer copper layers. A plated pad on it has copper on every layer, as
+/// one on [`ALL_COPPER`] has: KiCad 10.0.9 plots both alike (`k10-pad-layers`).
+const OUTER_COPPER: &str = "\"F&B.Cu\"";
+
+/// Whether the document says that its source named the two outer copper layers for this pad.
+pub(super) fn names_outer_copper(pad: &Pad) -> bool {
+    !pad.drills.is_empty()
+        && pad
+            .attributes
+            .get("kicad.pad_layers")
+            .is_some_and(|v| v == "F&B.Cu")
+}
 
 /// The copper, mask, and paste layers of a board by side, in ID order. We find them once,
 /// because every pad asks for them.
@@ -1223,13 +1235,16 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     let ring = measured
         .then(|| bore.ring(std::iter::once(&copper).chain(&others), turn))
         .flatten();
+    let both_faces = [&top, &bottom]
+        .iter()
+        .all(|face| !face.is_empty() && face.iter().filter(ringed).count() == face.len());
     let mut built = vec![Built {
         kind,
         copper,
         listed: named.as_ref().is_some_and(|names| names.len() > 1),
         layers: match named {
             Some(names) => names.join(" ").into(),
-            None if outer_only => "\"F&B.Cu\"".into(),
+            None if outer_only || (both_faces && names_outer_copper(pad)) => OUTER_COPPER.into(),
             None => ALL_COPPER.into(),
         },
         drill: bore.token(turn, moved),

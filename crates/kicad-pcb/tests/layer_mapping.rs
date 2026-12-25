@@ -102,7 +102,8 @@ fn pad_copper_follows_roles_and_drills_survive() {
                 .collect();
             assert_eq!(
                 pads.len(),
-                usize::from(source == "*.Cu") + usize::from(role == "copper-B.Cu"),
+                // KiCad gives a plated pad copper on every layer, whichever it names.
+                1 + usize::from(role == "copper-B.Cu"),
                 "{source} {role}"
             );
             for (layer, x, y) in pads {

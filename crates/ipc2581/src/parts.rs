@@ -386,6 +386,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<BTreeSet<Strin
             }
         }
         kinds.insert(package.to_string());
+        // The file turns a back part by its number and then mirrors it left to right. The model
+        // mirrors it top to bottom and then turns it, so its number is another one (`k10-drawings`).
+        let rotation = match side {
+            Side::Top => rotation,
+            Side::Bottom => 180.0 - rotation,
+        };
         out.board.components.push(Placement {
             designator: id,
             footprint: package.into(),

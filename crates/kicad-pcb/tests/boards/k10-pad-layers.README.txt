@@ -1,0 +1,24 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-pad-layers: pads that name some copper layers only, and pads that name none.
+
+Written by hand and not saved by KiCad, because KiCad 10.0.9 changes the layers and the numbers when
+it saves the board. Positions are relative to the board's top-left corner at page position
+(100, 100), Y down. The outline is 40 x 20, with four copper layers: F.Cu, In1.Cu, In2.Cu, B.Cu.
+
+Part J1 is at (5, 10), with these pads on one line. Drilled pads are round, 2 across, with a hole
+of 1. The others are 1 x 2.
+
+- Pad 1 at x = 5: plated, on F&B.Cu. Pad 2 at x = 10: plated, on F.Cu. Pad 3 at x = 15: plated,
+  on *.Cu.
+- A pad without a number at x = 20: unplated, on F&B.Cu.
+- Pad 5 at x = 25: no hole, on F&B.Cu.
+- Pad 6 at x = 29: on F.Paste only. Pad 7 at x = 32: on B.Mask only. A pad without a number at
+  x = 35: on F.Paste only.
+
+What KiCad 10.0.9 does (`kicad-cli pcb export gerbers`, then `kicad-cli pcb upgrade --force`):
+
+- It plots plated pads on all four copper layers, whichever of them they name. It plots the pad
+  without a hole on the two outer layers.
+- It saves every pad that names F&B.Cu, and every plated pad, with *.Cu.
+- It saves pads 6 and 7 with an empty number.

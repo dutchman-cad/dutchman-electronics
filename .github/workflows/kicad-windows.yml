@@ -33,7 +33,7 @@ jobs:
       INSTALLER_SHA256: ${{ inputs.installer_sha256 || '0542f21d8f33d4bc530768c97bfe1ecd495a88050b361d1864c12b1e7c9430cd' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - name: Download and verify the exact official installer
         run: |

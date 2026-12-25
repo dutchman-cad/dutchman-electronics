@@ -303,11 +303,22 @@ pub(crate) fn pad_attributes(board: &b::Board, pad: usize) -> BTreeMap<String, S
         .pads
         .get(&pad)
         .and_then(|z| z.connection);
+    let mut out = BTreeMap::new();
     if connection == Some(b::PadConnection::ReliefThroughHoles) {
-        BTreeMap::from([("kicad.zone_connect".to_string(), "3".to_string())])
-    } else {
-        BTreeMap::new()
+        out.insert("kicad.zone_connect".to_string(), "3".to_string());
     }
+    // The padstack says where the copper is; this says that the file named the outer layers only.
+    let drilled = board.copper.get(pad).is_some_and(|item| {
+        matches!(
+            item,
+            b::CopperItem::Pad { hole: Some(_), .. }
+                | b::CopperItem::PolygonPad { hole: Some(_), .. }
+        )
+    });
+    if drilled && board.outer_pads.contains(&pad) {
+        out.insert("kicad.pad_layers".to_string(), "F&B.Cu".to_string());
+    }
+    out
 }
 
 fn zone_id(pour: usize) -> n::Id {
