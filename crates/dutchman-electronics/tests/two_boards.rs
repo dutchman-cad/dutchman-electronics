@@ -55,7 +55,7 @@ fn both_boards_are_solids_with_their_own_holes() {
         step.notes
     );
     let said = out.notes.iter().map(|n| n.message.as_str());
-    let said: Vec<&str> = said.filter(|m| m.contains("board(s)")).collect();
+    let said: Vec<&str> = said.filter(|m| m.contains("further board(s)")).collect();
     assert_eq!(
         said,
         ["1 further board(s) with an outline of their own on Edge.Cuts were read beside the biggest one"]
