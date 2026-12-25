@@ -304,7 +304,7 @@ fn holes_that_cannot_be_cut_are_reported() {
         .all(|n| n.severity == Severity::Dropped || n.severity == Severity::Info));
     assert!(messages
         .iter()
-        .any(|m| m.starts_with("1 drilled hole(s) touch or cross the board edge")));
+        .any(|m| m.starts_with("1 drilled hole(s) lie wholly outside the board")));
     assert!(messages
         .iter()
         .any(|m| m.starts_with("1 drilled hole(s) touch or fall inside a cutout")));
@@ -1024,10 +1024,9 @@ fn only_the_vias_actually_drilled_count_as_unplaced() {
         .notes
         .iter()
         .any(|n| n.message.starts_with("1 blind or buried via(s)")));
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.message.contains("touch or cross the board edge")));
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .starts_with("the drilled hole at (0, 5) was not cut")));
 }
 
 /// The (min, max) of the vertices of a STEP file, per axis.
