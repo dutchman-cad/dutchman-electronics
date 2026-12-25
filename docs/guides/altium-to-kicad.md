@@ -10,8 +10,7 @@ Your Altium file is only read. It is never changed, and nothing is uploaded.
 
 - Your board, such as `board.PcbDoc`.
 - [KiCad 10](https://www.kicad.org/download/). Older versions can't open the new board.
-- The program `dutchman-electronics`, in a version that has `convert`. Version 0.4.0 doesn't have it
-  yet. Step 3 shows how to check yours.
+- The program `dutchman-electronics`, version 0.5.0 or later. Step 3 shows how to check yours.
 
 ## 1. Get the program
 
@@ -30,9 +29,6 @@ Your Altium file is only read. It is never changed, and nothing is uploaded.
    `dutchman-electronics` on a Mac or Linux.
 
 [INSTALL.md](../../INSTALL.md) shows how to check that the download arrived whole.
-
-If the newest version is still 0.4.0, wait for the next one, or build the program from its source
-as [CONTRIBUTING.md](../../CONTRIBUTING.md#build-and-test) describes.
 
 ## 2. Make a folder for the job
 
