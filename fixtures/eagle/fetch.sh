@@ -18,7 +18,8 @@ while IFS=$'\t' read -r name repo commit path sum license; do
   out="$dir/$name.brd"
   if [ -f "$out" ] && [ "$(sha256 "$out")" = "$sum" ]; then continue; fi
   tmp="$out.part"
-  curl -fsSL --retry 3 -o "$tmp" "https://raw.githubusercontent.com/$repo/$commit/$(urlpath "$path")"
+  # GitHub now and then answers 503 for a while, so try for up to five minutes a file.
+  curl -fsSL --retry 8 --retry-max-time 300 -o "$tmp" "https://raw.githubusercontent.com/$repo/$commit/$(urlpath "$path")"
   got=$(sha256 "$tmp")
   if [ "$got" != "$sum" ]; then
     echo "fetch.sh: $name: SHA-256 $got, expected $sum; refused" >&2
