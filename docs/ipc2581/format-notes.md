@@ -284,6 +284,13 @@ boards agree for the first three.
   and a pad's `Xform` holds only `rotation` (our boards and openly licensed boards). Square
   corners beside a radius, and a mirror or any other Xform setting on a pad, are counted in notes:
   nothing we have shows what they draw.
+- A `RectCham` is a rectangle of `width` x `height` that loses `chamfer` along both sides of each
+  corner it names with `true`: `upperLeft`, `upperRight`, `lowerRight`, `lowerLeft`, before the
+  pad's turn and as seen from the front, also on the back (`tests/cases/k10-cut-corners-b.xml` and
+  `-c.xml`, against KiCad's own Gerber files of the board). A corner that is not cut is not named.
+  KiCad can round the other corners of such a pad, and the file does not say so
+  (`tests/cases/k10-pad-kinds-c.xml`: rounded by 0.2 on the board), so they are read as sharp, with
+  a note. A `RectCham` that names no corner is in none of our files and is left out.
 - Not seen in any of these, so left out or counted: a `Cutout` in a dictionary shape (the whole
   shape is left out), and a `LineDesc` written inside an `Outline` (no stroke is drawn from it). A
   `HOLLOW` fill there is read as it is in the dictionaries: the outline is not filled.
