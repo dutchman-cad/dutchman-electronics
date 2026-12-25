@@ -17,6 +17,7 @@ mod drawn;
 mod fit;
 mod keepouts;
 mod letters;
+mod loose;
 mod marks;
 pub use marks::CopperPaths;
 mod mask;
@@ -72,6 +73,8 @@ struct Lookup<'a> {
     masks: Vec<(usize, b::Side)>,
     /// The drilled pads that are drawn layer by layer.
     drawings: drawn::Drawings<'a>,
+    /// The name of the stand-in part of each pad of no part.
+    loose: BTreeMap<usize, String>,
 }
 
 impl<'a> Lookup<'a> {
@@ -87,9 +90,11 @@ impl<'a> Lookup<'a> {
         }
         let places: BTreeMap<usize, usize> =
             stack.iter().enumerate().map(|(p, l)| (*l, p)).collect();
+        let drawings = drawn::Drawings::new(board, &places);
         Lookup {
             board,
-            drawings: drawn::Drawings::new(board, &places),
+            loose: loose::names(board, &components, &drawings.later),
+            drawings,
             places,
             stack,
             components,
@@ -532,12 +537,14 @@ fn pad(
         let side = if flip { "bottom" } else { "top" };
         let fid = format!("loose-footprint-{i}");
         let cid = format!("loose-component-{i}");
+        let name = lookup.loose.get(&i).map_or("", String::as_str);
         out.footprints.insert(
             fid.clone(),
-            serde_json::from_value(json!({"attributes":{},"pads":{}})).map_err(invalid)?,
+            serde_json::from_value(json!({"name":name,"attributes":{},"pads":{}}))
+                .map_err(invalid)?,
         );
         let holds = json!({(n::HOLDS_ATTRIBUTE): n::PADS_OF_NO_PART});
-        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":holds,"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(invalid)?);
+        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":holds,"footprint":fid,"designator":name,"placement":{"position":{"x":0.0,"y":0.0},"side":side},"body_mode":"unknown"})).map_err(invalid)?);
         dropped(
             doc,
             &format!("/copper/{i}/owner"),

@@ -743,10 +743,12 @@ We do not make up a pad number that a source does not give. Such a KiCad pad get
 name and keeps its net. Such a Circuit JSON pad on a net gets a port with a generated name, such
 as `unnumbered-pad-3`, that keeps the net. The conversion notes it at the pad's `number`. Every
 pad on our Altium test boards has one. A pad without a component is held by a generated
-component named `loose-pad-` and its index, which the document marks as
+component named `loose-pad-` and a number, which the document marks as
 [holding only pads of no part](model.md#components-pads-and-drilling), with a note at the pad's
-`owner`. Circuit JSON gets the pad without a part, and KiCad a footprint that is out of the bill
-of materials and the position files.
+`owner`. The numbers go by the places of the pads on the board, from left to right, so they stay the
+same when the source lists its objects in another order, and they skip a name that a real part has.
+Circuit JSON gets the pad without a part, and KiCad a footprint that is out of the bill of materials
+and the position files.
 
 ## KiCad end to end
 
