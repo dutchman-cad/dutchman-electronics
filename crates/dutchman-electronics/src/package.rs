@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
 pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
-use crate::standard::{Recognizer, Standard};
+use crate::standard::{Bare, Recognizer, Standard};
 
 /// Schema of the package manifest.
 pub const PARTS_SCHEMA: &str = "dutchman.parts/1";
@@ -2189,6 +2189,8 @@ fn components_accepting(
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // Test points, solder jumpers, logos, and the like.
     let mut bare = Vec::new();
+    // Parts with one pad or none whose names tell nothing.
+    let mut untold = Vec::new();
     let mut bodies_placed = 0usize;
     let mut over_part = Vec::new();
     let mut total_over = 0usize;
@@ -2262,7 +2264,12 @@ fn components_accepting(
                     .notes
                     .push(json!({"severity": "Degraded", "message": message}));
             }
-            if let Some(found) = recognizer.recognize(p) {
+            let found = if extruded_body {
+                recognizer.recognize_over_body(p)
+            } else {
+                recognizer.recognize(p)
+            };
+            if let Some(found) = found {
                 // Sized once, so that the extra bodies below sit on the body as written.
                 let (found, height_note) = sized(p, found);
                 match standard_parts(
@@ -2314,9 +2321,17 @@ fn components_accepting(
         }
         if all_external {
             if let Some((recognizer, Bodies::Standard)) = standard {
-                if p.models.is_empty() && recognizer.is_bare(p) {
-                    bare.push(name);
-                    continue;
+                match recognizer.bare(p).filter(|_| p.models.is_empty()) {
+                    Some(Bare::Named) => {
+                        bare.push(name);
+                        continue;
+                    }
+                    Some(Bare::FewPads) => {
+                        untold.push(name);
+                        record_component(&mut placed, p, None);
+                        continue;
+                    }
+                    None => {}
                 }
                 if let Some(solid) = recognizer.footprint_box(p) {
                     let id = format!("model-{}", placed.models.len().saturating_add(1));
@@ -2472,10 +2487,21 @@ fn components_accepting(
         placed.notes.push(json!({
             "severity": "Info",
             "message": format!(
-                "{} component(s) are only copper or print, such as a test point, a solder jumper, \
-                 or a logo, and have no 3D body: {}",
+                "{} component(s) are named as bare copper or print, such as a test point, a solder \
+                 jumper, or a logo, and have no 3D body: {}",
                 bare.len(),
                 named(&bare)
+            ),
+        }));
+    }
+    if !untold.is_empty() {
+        placed.notes.push(json!({
+            "severity": "Degraded",
+            "message": format!(
+                "{} component(s) have no body drawn: each footprint has one pad or none and its \
+                 name does not tell what it is: {}",
+                untold.len(),
+                named(&untold)
             ),
         }));
     }
@@ -5331,6 +5357,38 @@ mod tests {
         }
     }
 
+    /// A family's typical body stands in for a box alone, never for the file's own body.
+    #[test]
+    fn a_family_body_does_not_replace_the_files_own_body() {
+        let own = part("SW1", 0.0, 0.0, 0.0, Side::Top);
+        let mut own = own;
+        own.footprint = "sw_tactile".into();
+        let board = Board {
+            components: vec![own.clone()],
+            copper: vec![smd_pad("SW1", -4.0, 0.0), smd_pad("SW1", 4.0, 0.0)],
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = |p: &Placement| {
+            components_with(
+                std::slice::from_ref(p),
+                &[],
+                1.6,
+                &[],
+                Some((&recognizer, Bodies::Standard)),
+            )
+        };
+        let kept = placed(&own);
+        assert_eq!(kept.parts.len(), 1, "{:?}", kept.parts);
+        assert_eq!(kept.parts[0]["model_source"], "board");
+        // Without a body of its own the part gets the family's.
+        let found = placed(&without_model(own));
+        assert!(found.parts.iter().all(|p| p["model_source"] == "standard"));
+        assert!(serde_json::Value::from(found.notes)
+            .to_string()
+            .contains("push button"),);
+    }
+
     #[test]
     fn jst_names_generate_manifest_sources_on_both_sides_and_refuse_mismatches() {
         for (family, suffix, pitch) in [("XH", "XH-A", 2.5), ("PH", "PH-K", 2.0)] {
@@ -6457,8 +6515,16 @@ mod model_resolution_tests {
                 &[],
                 Some((&recognizer, mode)),
             );
-            // J1 has a single pad: nobody can solder a part there, so it gets no box.
+            // J1 has a single pad and a name that tells nothing: it gets no body, and we say so.
             assert!(placed.parts.is_empty(), "{:?}", placed.parts);
+            assert_eq!(placed.without_model.len(), 1);
+            assert_eq!(placed.without_model[0]["body"], "none");
+            let notes = serde_json::Value::from(placed.notes.clone()).to_string();
+            assert_eq!(
+                notes.contains("has one pad or none"),
+                mode == Bodies::Standard,
+                "{notes}"
+            );
         }
     }
 

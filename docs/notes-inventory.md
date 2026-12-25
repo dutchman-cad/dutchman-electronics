@@ -135,6 +135,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/lib.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was  omitted |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) that the layer mapping changes: their zone connection settings were omitted |
 | `crates/kicad-pcb/src/reader.rs:2883` | {count} pad(s) on a layer without a side: their solder paste was omitted |
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) have no body drawn: each footprint has one pad or none and its  name does not tell what it is: {parts} |
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) are named as bare copper or print, such as a test point, a solder  jumper, or a logo, and have no 3D body: {parts} |
 
 ## Assumed values
 
@@ -206,6 +208,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:505` | vias saved with a ring smaller than their hole, drawn without a ring |
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
 | `crates/gerber/src/assemble.rs` | we read {name} as the board outline: no file says that it is the outline, and the lines of this one alone run around all of the copper |
+| `crates/gerber/src/assemble.rs` | ; {inside} closed path(s) inside it were not read as cutouts |
+| `crates/gerber/src/assemble.rs` | {name} was not taken for the board outline, although its lines run around all of the copper: we could not read {files}, which could be the outline too |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
 | `crates/gerber/src/assemble.rs` | {name} states no polarity (.FilePolarity): it was read as positive, so what it draws is solder mask and the rest of the board is open |
 | `crates/gerber/src/lib.rs` | {name} states no polarity (.FilePolarity): what it draws was read as the openings of the solder mask |
@@ -221,6 +225,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
 | `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
 | `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
 
 ## Unsupported records
 

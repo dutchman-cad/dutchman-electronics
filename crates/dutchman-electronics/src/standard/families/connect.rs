@@ -517,6 +517,17 @@ const FAMILIES: [Family; 8] = [
     ),
 ];
 
+/// Whether the name names a family of wire headers. A word with a hyphen at one end, such as
+/// "-ph", is a word of the name: "-phoenix" and "graph-" have it inside.
+fn says_family(part: &Part<'_>, words: &[&str]) -> bool {
+    words.iter().any(
+        |w| match w.strip_prefix('-').or_else(|| w.strip_suffix('-')) {
+            Some(code) => part.word(&[code]),
+            None => part.footprint.contains(w),
+        },
+    )
+}
+
 fn wire_header(part: &Part<'_>) -> Option<Standard> {
     let holes: Vec<StdPad> = part.pads.iter().filter(|p| p.through).copied().collect();
     let name = part.footprint.as_str();
@@ -532,7 +543,7 @@ fn wire_header(part: &Part<'_>) -> Option<Standard> {
     let pitch = view.pitch()?;
     let f = FAMILIES
         .iter()
-        .find(|f| has(name, f.words) && (pitch - f.pitch).abs() < 0.06)?;
+        .find(|f| says_family(&part, f.words) && (pitch - f.pitch).abs() < 0.06)?;
     if n > 20 {
         return None;
     }
@@ -806,6 +817,21 @@ mod tests {
             check(f);
         }
         found
+    }
+
+    #[test]
+    fn a_family_of_headers_is_a_word_of_the_name() {
+        let says = |footprint: &str| {
+            let part = Part {
+                letters: String::new(),
+                footprint: footprint.into(),
+                pads: &[],
+                drawn: None,
+            };
+            says_family(&part, &["jst_ph", "jst-ph", "ph-", "-ph"])
+        };
+        assert!(says("jst_ph_b2b-ph-k") && says("s2b-ph-k"));
+        assert!(!says("conn-phoenix_2") && !says("graph-paper"));
     }
 
     #[test]

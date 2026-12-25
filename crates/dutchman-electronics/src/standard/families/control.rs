@@ -248,13 +248,15 @@ fn socket(part: &Part<'_>) -> Option<Standard> {
 
 fn button(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
-    let named = has(
-        name,
-        &[
-            "tact", "sw_6x6", "b3f", "b3u", "kmr2", "pts645", "tl3340", "sw_spst", "sw_side",
-            "button", "push", "evq", "skhh",
-        ],
-    );
+    // "tact" and "tactile" start a word: "contact" has them inside.
+    let named = part.starts_word(&["tact"])
+        || has(
+            name,
+            &[
+                "sw_6x6", "b3f", "b3u", "kmr2", "pts645", "tl3340", "sw_spst", "sw_side", "button",
+                "push", "evq", "skhh",
+            ],
+        );
     if !named || part.pads.len() > 10 {
         return None;
     }
@@ -297,20 +299,9 @@ fn button(part: &Part<'_>) -> Option<Standard> {
 
 fn fuse(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
-    let named = has(
-        name,
-        &[
-            "fuse",
-            "fcb-26",
-            "atc",
-            "3557",
-            "3568",
-            "littelfuse",
-            "omni",
-            "nano2",
-            "blok",
-        ],
-    );
+    // The short ones count as words: "atc" is in "patch", "omni" in "omnidirectional".
+    let named = has(name, &["fuse", "fcb-26", "littelfuse"])
+        || part.word(&["atc", "3557", "3568", "omni", "nano2", "blok"]);
     let other = !part.letters.starts_with('F') && has(name, &["match", "latch", "catch"]);
     if !named || other || part.pads.len() > 6 {
         return None;
@@ -377,15 +368,11 @@ fn crystal(part: &Part<'_>) -> Option<Standard> {
             "crystal",
             "oscillator",
             "resonator",
-            "445c",
-            "403c",
             "csm-",
             "cstcr",
-            "ecs-",
-            "abm",
             "hc49",
         ],
-    );
+    ) || part.coded(&["abm", "ecs", "445c", "403c"]);
     // "X" is as often a connector.
     let lettered = ["Y", "XTAL"].contains(&part.letters.as_str());
     if !(named || lettered) || !part.is_flat() || part.pads.len() > 4 {
@@ -488,13 +475,13 @@ fn trimmer(part: &Part<'_>) -> Option<Standard> {
 /// Coils and chokes on two or four flat pads: a dark core as large as the drawing.
 fn inductor(part: &Part<'_>) -> Option<Standard> {
     let name = part.footprint.as_str();
+    // "l_" starts a word: "terminal_" and "coil_" end with it.
     let named = has(
         name,
-        &[
-            "we-tpc", "we-hcc", "hcc-", "bourns", "sdr", "nr80", "inductor", "choke", "l_", "srn",
-            "srr",
-        ],
-    );
+        &["we-tpc", "we-hcc", "hcc-", "bourns", "inductor", "choke"],
+    ) || part.coded(&["sdr", "nr80", "srn", "srr"])
+        || name.starts_with("l_")
+        || name.contains("_l_");
     let lettered = ["L", "T", "FL"].contains(&part.letters.as_str());
     if !(named || lettered) || !part.is_flat() || !matches!(part.pads.len(), 2 | 4) {
         return None;
@@ -507,7 +494,7 @@ fn inductor(part: &Part<'_>) -> Option<Standard> {
     let at = center(b);
     let (w, d) = (b.2 - b.0, b.3 - b.1);
     let p = Place::new(at, true);
-    if has(name, &["sdr"]) {
+    if part.coded(&["sdr"]) {
         // A drum: two round plates and the wire between them.
         let r = w.max(d).min(14.0) / 2.0;
         let h = (1.1 * r).clamp(2.0, 8.0);
@@ -578,6 +565,34 @@ mod tests {
             check(f);
         }
         found
+    }
+
+    #[test]
+    fn a_short_word_is_not_looked_for_inside_longer_ones() {
+        let flat = [pad(-3.0, 0.0, 2.0, 3.0, 0.0), pad(3.0, 0.0, 2.0, 3.0, 0.0)];
+        // "atc" in "patch" and "batch", "omni" in "omnidirectional", "tact" in "contact", "l_"
+        // in "terminal_", and "abm" in "cabm".
+        for footprint in [
+            "patch_antenna",
+            "batch_marker",
+            "omnidirectional_antenna",
+            "contact_pads",
+            "terminal_pair",
+            "cabmount",
+        ] {
+            assert!(found("J", footprint, &flat, None).is_none(), "{footprint}");
+        }
+        for (letters, footprint) in [
+            ("F", "fuseholder_atc"),
+            ("SW", "sw_tactile"),
+            ("L", "l_0805"),
+            ("Y", "abm3"),
+        ] {
+            assert!(
+                found(letters, footprint, &flat, None).is_some(),
+                "{footprint}"
+            );
+        }
     }
 
     #[test]

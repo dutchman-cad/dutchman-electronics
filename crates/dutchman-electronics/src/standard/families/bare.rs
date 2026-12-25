@@ -3,8 +3,18 @@
 
 use super::Part;
 
-/// Names that say it, whatever the pads are.
-const NAMES: [&str; 17] = [
+/// Why a part gets no body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bare {
+    /// Its name says that it is a mark, a test point, a hole, or a joint of solder.
+    Named,
+    /// Its footprint has one pad or none, so we find no body in its pads, and its name does not
+    /// tell what it is.
+    FewPads,
+}
+
+/// Names that say it.
+const NAMES: [&str; 19] = [
     "barcode",
     "fiducial",
     "logo",
@@ -18,15 +28,18 @@ const NAMES: [&str; 17] = [
     "solder_jumper",
     "solderjumper",
     "test point",
+    "test-point",
+    "test_point",
     "testpoint",
     "wave-hole",
     "wave_hole",
     "oshw",
 ];
 
-/// Whether the name alone says it: one of the names above, or "tp", "tp_via", and "tpx3".
-pub(in super::super) fn is_named_bare(part: &Part<'_>) -> bool {
-    let name = part.footprint.as_str();
+/// Whether the name says it: "tp", "tp_via", "tpx3", or one of the names above. The names above
+/// are looked for `anywhere`, or else at the start alone: a connector with "MountingHoles" in
+/// its name is still a connector.
+fn names_bare(name: &str, anywhere: bool) -> bool {
     let point = name.strip_prefix("tp").is_some_and(|rest| {
         rest.is_empty()
             || rest.starts_with(['_', '-'])
@@ -34,30 +47,52 @@ pub(in super::super) fn is_named_bare(part: &Part<'_>) -> bool {
                 .strip_prefix('x')
                 .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
     });
-    point || NAMES.iter().any(|n| name.contains(n))
+    point
+        || NAMES.iter().any(|n| {
+            if anywhere {
+                name.contains(n)
+            } else {
+                name.starts_with(n)
+            }
+        })
 }
 
-/// Whether nobody can solder a part here: the footprint has no pad or a single one, or its name
-/// says that it is a mark, a hole, or a joint of solder.
-pub(in super::super) fn is_bare(part: &Part<'_>) -> bool {
-    if part.pads.len() <= 1 {
-        return true;
-    }
-    if is_named_bare(part) {
-        return true;
-    }
+/// Whether the pads and the name say that this is a joint of solder.
+fn joint(part: &Part<'_>, anywhere: bool) -> bool {
     let name = part.footprint.as_str();
     // "jumper2-0402_nc", "pad-jumper-3", and "jump_3way": flat pads with nothing on them.
     let flat = part.pads.iter().all(|p| !p.through);
-    if flat && (name.contains("jumper") || name.starts_with("jump_")) {
+    let jumper = name.starts_with("jumper")
+        || name.starts_with("pad-jumper")
+        || name.starts_with("jump_")
+        || (anywhere && name.contains("jumper"));
+    if flat && jumper {
         return true;
     }
     // "sj", "sj_2s-no", "sj_3_connected": pads that a drop of solder joins. A jumper with pins
     // has holes in all of its pads.
-    let jumper = name.strip_prefix("sj").is_some_and(|rest| {
+    let sj = name.strip_prefix("sj").is_some_and(|rest| {
         rest.is_empty() || rest.starts_with(['_', '-']) || rest.starts_with(char::is_numeric)
     });
-    jumper && !part.pads.iter().all(|p| p.through)
+    sj && !part.pads.iter().all(|p| p.through)
+}
+
+/// Whether the name alone says it, when we cannot tell which pads are the part's.
+pub(in super::super) fn is_named_bare(part: &Part<'_>) -> bool {
+    names_bare(&part.footprint, false)
+}
+
+/// Why the part gets no body, `None` when it gets one. With two or more pads the names count at
+/// the start of the footprint's name alone.
+pub(in super::super) fn bare(part: &Part<'_>) -> Option<Bare> {
+    let few = part.pads.len() <= 1;
+    // A part without a pad says nothing with its pads, so they say nothing against a joint.
+    let joined = !part.pads.is_empty() && joint(part, few);
+    if names_bare(&part.footprint, few) || joined {
+        Some(Bare::Named)
+    } else {
+        few.then_some(Bare::FewPads)
+    }
 }
 
 #[cfg(test)]
@@ -77,14 +112,15 @@ mod tests {
         };
         let flat = [pad(-0.5, false), pad(0.5, false)];
         let holes = [pad(-1.27, true), pad(1.27, true)];
-        let bare = |footprint: &str, pads: &[StdPad]| {
-            is_bare(&Part {
+        let why = |footprint: &str, pads: &[StdPad]| {
+            bare(&Part {
                 letters: String::new(),
                 footprint: footprint.into(),
                 pads,
                 drawn: None,
             })
         };
+        let named = |name: &str, pads: &[StdPad]| why(name, pads) == Some(Bare::Named);
         for name in [
             "sj",
             "sj_2s-no",
@@ -94,14 +130,28 @@ mod tests {
             "jumper2-0402_nc",
             "jump_3way - small",
         ] {
-            assert!(bare(name, &flat), "{name}");
+            assert!(named(name, &flat), "{name}");
         }
-        assert!(bare("anything", &flat[..1]) && bare("anything", &[]));
-        assert!(bare("mountinghole_4.3mm_m4_pad_via", &holes));
-        assert!(bare("tpx3", &holes) && bare("tp_via", &holes));
+        assert!(named("mountinghole_4.3mm_m4_pad_via", &holes));
+        assert!(named("tpx3", &holes) && named("tp_via", &holes));
         for name in ["sja1000", "d_sma", "r_0603", "tps62", "tpd4e"] {
-            assert!(!bare(name, &flat), "{name}");
+            assert_eq!(why(name, &flat), None, "{name}");
         }
-        assert!(!bare("sj_2pin", &holes) && !bare("jumper2", &holes));
+        assert!(why("sj_2pin", &holes).is_none() && why("jumper2", &holes).is_none());
+        // With two or more pads a name counts at its start alone.
+        for name in [
+            "dsub-9_female_horizontal_p2.77x2.84mm_mountingholesoffset4.94mm",
+            "usb_c_with_testpoint",
+            "conn_logo",
+        ] {
+            assert_eq!(why(name, &holes), None, "{name}");
+        }
+        // With one pad or none it counts anywhere, and the other names tell nothing.
+        for pads in [&flat[..1], &holes[..1], &flat[..0]] {
+            assert!(named("pad_mountinghole", pads) && named("testpoint_loop", pads));
+            for name in ["anything", "heatsink_38mm", "pinheader_1x01"] {
+                assert_eq!(why(name, pads), Some(Bare::FewPads), "{name}");
+            }
+        }
     }
 }

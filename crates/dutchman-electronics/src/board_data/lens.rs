@@ -163,7 +163,12 @@ pub(super) fn body(
             .iter()
             .all(|m| matches!(m.source, ModelSource::Extruded { .. }));
     if no_file || (extruded && bodies == Bodies::Standard) {
-        if let Some(found) = recognizer.recognize(part) {
+        let found = if extruded {
+            recognizer.recognize_over_body(part)
+        } else {
+            recognizer.recognize(part)
+        };
+        if let Some(found) = found {
             let (found, _) = crate::package::sized(part, found);
             return Body {
                 top: standard_top(&found).ok_or("the height of its standard body is not known"),
@@ -171,7 +176,12 @@ pub(super) fn body(
             };
         }
         if no_file {
-            return if recognizer.footprint_box(part).is_some() {
+            // The package writer draws a box only for `--bodies standard`, and none for a part
+            // without a model that gets no body at all.
+            let boxed = bodies == Bodies::Standard
+                && !(part.models.is_empty() && recognizer.bare(part).is_some())
+                && recognizer.footprint_box(part).is_some();
+            return if boxed {
                 Body {
                     top: Err("its body is a box over the footprint, of an assumed height"),
                     off: Some(("#26262a".to_string(), 1.0)),
