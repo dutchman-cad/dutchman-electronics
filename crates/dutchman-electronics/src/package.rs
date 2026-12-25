@@ -2717,7 +2717,14 @@ fn standard_parts(
     // Write both models before adding either, so a failure leaves nothing behind.
     let mut ids: Vec<String> = Vec::new();
     let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
-    for (solids, what) in [(&found.body, "body"), (&found.leads, "leads")] {
+    let mut pieces = vec![
+        (&found.body, found.body_look, "body"),
+        (&found.leads, found.leads_look, "leads"),
+    ];
+    pieces.extend(found.extras.iter().map(|e| (&e.solids, e.look, e.name)));
+    // A part without leads of its own, such as a mounting hole's spacer, has no second model.
+    pieces.retain(|(solids, _, what)| *what == "body" || !solids.is_empty());
+    for (solids, _, what) in &pieces {
         let key = format!("{solids:?}");
         let cached = models.get(&key).cloned().or_else(|| {
             fresh
@@ -2750,16 +2757,6 @@ fn standard_parts(
             .push((id.clone(), format!("{id}.step"), bytes));
         models.insert(key, id);
     }
-    let (Some(body_id), Some(leads_id)) = (ids.first(), ids.get(1)) else {
-        return Err("no model ids".into());
-    };
-    let mut leads_name = format!("{name} leads");
-    let mut n = 2usize;
-    while used.contains(&leads_name) {
-        leads_name = format!("{name} leads ({n})");
-        n = n.saturating_add(1);
-    }
-    used.insert(leads_name.clone());
     let group = match p.side {
         Side::Top => GROUP_TOP,
         Side::Bottom => GROUP_BOTTOM,
@@ -2770,10 +2767,17 @@ fn standard_parts(
     } else {
         "no usable 3D model in the file"
     };
-    for (part, model, look, what) in [
-        (name, body_id, found.body_look, "body"),
-        (leads_name.as_str(), leads_id, found.leads_look, "leads"),
-    ] {
+    for (model, (_, look, what)) in ids.iter().zip(&pieces) {
+        let mut part = name.to_string();
+        if *what != "body" {
+            part = format!("{name} {what}");
+            let mut n = 2usize;
+            while used.contains(&part) {
+                part = format!("{name} {what} ({n})");
+                n = n.saturating_add(1);
+            }
+            used.insert(part.clone());
+        }
         let mut notes = vec![json!({
             "severity": "Info",
             "message": format!(
@@ -2787,7 +2791,7 @@ fn standard_parts(
                 "message": format!("{}: {extra}", found.package),
             }));
         }
-        if let (Some(note), "body") = (height_note, what) {
+        if let (Some(note), "body") = (height_note, *what) {
             notes.push(note.clone());
         }
         placed.parts.push(json!({

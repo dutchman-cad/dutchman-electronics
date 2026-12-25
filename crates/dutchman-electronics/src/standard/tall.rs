@@ -216,6 +216,7 @@ fn usb_b(pads: &[StdPad]) -> Option<Standard> {
         leads,
         leads_look: TIN,
         notes: vec!["a nominal 12.0 x 16.0 x 10.9 mm envelope, without its mouth".to_string()],
+        extras: Vec::new(),
     })
 }
 
@@ -285,6 +286,7 @@ fn tact_right_angle(designator: &str, pads: &[StdPad]) -> Option<Standard> {
              say which side it faces"
                 .to_string(),
         ],
+        extras: Vec::new(),
     })
 }
 
@@ -378,6 +380,7 @@ fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
              are not drawn",
             family.depth, family.height
         )],
+        extras: Vec::new(),
     })
 }
 
@@ -449,6 +452,7 @@ fn locking_header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
              side it is on"
                 .to_string(),
         ],
+        extras: Vec::new(),
     })
 }
 
@@ -514,5 +518,6 @@ pub(super) fn power_inductor(designator: &str, name: &str, pads: &[StdPad]) -> O
         leads: vec![terminal(-apart / 2.0), terminal(apart / 2.0)],
         leads_look: TIN,
         notes: vec![format!("a nominal height of {height:.1} mm")],
+        extras: Vec::new(),
     })
 }

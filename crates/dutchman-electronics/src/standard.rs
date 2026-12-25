@@ -17,6 +17,7 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
+mod families;
 mod jst;
 mod tall;
 
@@ -74,6 +75,15 @@ pub struct Look {
     pub roughness: f64,
 }
 
+/// A piece of a package that is neither its body nor its leads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Extra {
+    /// What it is, in one or two words: it names the part "<designator> <name>".
+    pub name: &'static str,
+    pub solids: Vec<Solid>,
+    pub look: Look,
+}
+
 /// The body of a recognized package, in the part's own frame (z up from the board face).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Standard {
@@ -84,16 +94,24 @@ pub struct Standard {
     /// Leads, terminations or pins: a second model, since a part has one color.
     pub leads: Vec<Solid>,
     pub leads_look: Look,
+    /// Further pieces of another color, such as the metal can over a capacitor's plastic base.
+    pub extras: Vec<Extra>,
     /// Things left out or assumed, for an Info note on the parts.
     pub notes: Vec<String>,
 }
 
 impl Standard {
-    /// How high the body stands: the top of its highest solid above the board face, in mm.
+    /// How high the body stands: the top of its highest solid above the board face, in mm. The
+    /// pieces of another color count too.
     pub fn height(&self) -> f64 {
+        let extras = self.extras.iter().flat_map(|e| &e.solids);
         self.body
             .iter()
-            .map(|s| s.from.max(s.to))
+            .chain(extras)
+            .map(|s| match s.axis {
+                Axis::Z => s.from.max(s.to),
+                _ => sideways_top(s),
+            })
             .fold(0.0, f64::max)
     }
 
@@ -106,6 +124,9 @@ impl Standard {
     pub fn with_height(&self, height: f64) -> Result<Standard, String> {
         if !height.is_finite() || height <= 0.0 {
             return Err(format!("{height} mm is not a height"));
+        }
+        if !self.extras.is_empty() {
+            return Err("the body is made of several pieces".into());
         }
         if self.body.is_empty() || self.body.iter().any(|s| s.axis != Axis::Z) {
             return Err("the body is not drawn upward from the board".into());
@@ -491,7 +512,10 @@ impl<'a> Recognizer<'a> {
             header.check(&pads).ok()?;
             return Some(header.body());
         }
-        recognize(&part.designator, &part.footprint, &pads)
+        recognize(&part.designator, &part.footprint, &pads).or_else(|| {
+            let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
+            families::recognize(&families::Part::new(part, &pads, drawn))
+        })
     }
 }
 
@@ -595,6 +619,21 @@ fn in_part_frame_exact(item: &CopperItem, part: &Placement) -> StdPad {
 // ---------------------------------------------------------------------------------------------
 // Solids
 // ---------------------------------------------------------------------------------------------
+
+/// The corners (x0, y0, x1, y1) of the box around a contour of straight lines.
+fn extent(contour: &Contour) -> Option<(f64, f64, f64, f64)> {
+    let mut out: Option<(f64, f64, f64, f64)> = None;
+    for segment in &contour.segments {
+        let Segment::Line { from, to } = segment else {
+            return None;
+        };
+        for p in [from, to] {
+            let (x0, y0, x1, y1) = out.unwrap_or((p.x, p.y, p.x, p.y));
+            out = Some((x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)));
+        }
+    }
+    out
+}
 
 fn pt(x: f64, y: f64) -> Point {
     Point { x, y }
@@ -1075,6 +1114,7 @@ fn chip(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
         leads: vec![end_a, end_b],
         leads_look: TIN,
         notes: Vec::new(),
+        extras: Vec::new(),
     })
 }
 
@@ -1162,6 +1202,7 @@ fn sot23(pads: &[StdPad]) -> Option<Standard> {
             leads,
             leads_look: TIN,
             notes: Vec::new(),
+            extras: Vec::new(),
         });
     }
     None
@@ -1286,6 +1327,7 @@ fn dual(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
                 } else {
                     Vec::new()
                 },
+                extras: Vec::new(),
             });
         }
         // A DFN: short pads, fine pitch, rows close together; or a name that says so.
@@ -1343,6 +1385,7 @@ fn dual(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
             leads,
             leads_look: TIN,
             notes: Vec::new(),
+            extras: Vec::new(),
         });
     }
     None
@@ -1519,6 +1562,7 @@ fn quad(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
             leads,
             leads_look: TIN,
             notes: Vec::new(),
+            extras: Vec::new(),
         });
     }
     if !(0.3..=1.0).contains(&p) || n < 8 || length > 1.2 {
@@ -1563,6 +1607,7 @@ fn quad(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
         leads,
         leads_look: TIN,
         notes: Vec::new(),
+        extras: Vec::new(),
     })
 }
 
@@ -1724,6 +1769,7 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
             leads: pins,
             leads_look: GOLD,
             notes,
+            extras: Vec::new(),
         });
     }
     None
