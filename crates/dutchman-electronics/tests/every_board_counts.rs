@@ -24,7 +24,7 @@ use dutchman_board_model::{name_nets, sample_path, CurveUse, Document};
 use dutchman_electronics::convert::Target;
 use every_board::{command, every_format, Scratch, Shown, Source};
 use geo::{Area, BooleanOps, Coord, LineString, MultiPolygon, Polygon};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "support/board_pieces.rs"]
 mod board_pieces;
@@ -33,7 +33,7 @@ mod every_board;
 #[path = "support/note_paths.rs"]
 mod note_paths;
 
-use board_pieces::{measures, on_circle, start_of, TOLERANCE};
+use board_pieces::{has_no_ring, measures, on_circle, start_of, TOLERANCE};
 use note_paths::Named;
 
 /// Millimeters: how far the straight edges we put in the place of a curve stray from it. Half of
@@ -42,6 +42,9 @@ const CHORD: f64 = TOLERANCE / 2.0;
 
 /// A copper layer by its face or its place between the faces, and a net.
 type Place = (String, String);
+
+/// What stands for the net of copper that is on none, or whose net the file does not say.
+const NO_NET: &str = "no net";
 
 /// Copper, and the number of the source object it comes from. `None` is copper that may be there
 /// and need not: the letters of a text, which the document holds as copper of their own.
@@ -187,7 +190,9 @@ fn bow(arc: &Segment, width: f64) -> Vec<Polygon> {
 
 /// The name of a copper layer that both boards know it by.
 fn face(board: &Board, layer: usize) -> String {
-    let row = &board.layers[layer];
+    let Some(row) = board.layers.get(layer) else {
+        return format!("no layer {layer}");
+    };
     match (row.side, copper_number(&board.layers, layer)) {
         (Some(Side::Top), _) => "the top".into(),
         (Some(Side::Bottom), _) => "the bottom".into(),
@@ -196,15 +201,26 @@ fn face(board: &Board, layer: usize) -> String {
     }
 }
 
-/// The rows of single copper layers, from the top down as far as their places are known.
+/// The rows of the copper layers of the stack, from the top down. A layer with neither a side nor
+/// a place in the stack is not among them: nothing says that a hole or a pad on all copper meets
+/// it, and the conversion says so.
 fn copper_rows(board: &Board) -> Vec<usize> {
     let mut rows: Vec<usize> = (0..board.layers.len())
         .filter(|&i| {
-            matches!(board.layers[i].kind, LayerKind::Copper | LayerKind::Plane)
-                && !board.is_all_copper(i)
+            let row = &board.layers[i];
+            matches!(row.kind, LayerKind::Copper | LayerKind::Plane)
+                && (row.side.is_some() || row.position.is_some())
         })
         .collect();
-    rows.sort_by_key(|&i| copper_number(&board.layers, i));
+    // A face may have a side and no place.
+    rows.sort_by_key(|&i| {
+        let face = match board.layers[i].side {
+            Some(Side::Top) => 0,
+            None => 1,
+            Some(Side::Bottom) => 2,
+        };
+        (face, copper_number(&board.layers, i))
+    });
     rows
 }
 
@@ -234,16 +250,26 @@ impl Inventory {
                 let new = nets.get(net).map_or(net, String::as_str);
                 format!("net {new:?}")
             });
-            let net = net.unwrap_or("no net".into());
+            let net = net.unwrap_or(NO_NET.into());
             let known = named.copper.contains(&i);
             all.copper(board, &rows, (i, item), &net, known);
+            if named.netless.contains(&i) && item.net().is_some() {
+                let mut other = Inventory::default();
+                other.copper(board, &rows, (i, item), NO_NET, true);
+                all.add_possible(other);
+            }
         }
         for (i, item) in board.graphics.iter().enumerate() {
             all.graphic(board, i, item);
         }
         for (i, part) in board.components.iter().enumerate() {
             let what = format!("parts {:?} on the {:?}", part.designator, part.side);
-            all.count(what, named.parts.contains(&i));
+            let known = named.parts.contains(&i);
+            all.count(what, known);
+            if known {
+                // The first part with a designator keeps it, and a later one has none.
+                all.count(format!("parts \"\" on the {:?}", part.side), true);
+            }
         }
         for (i, text) in board.texts.iter().enumerate() {
             let what = format!(
@@ -260,6 +286,21 @@ impl Inventory {
         let (all, unnamed) = self.counts.entry(what).or_default();
         *all += 1;
         *unnamed += usize::from(!named);
+    }
+
+    /// Adds what may be in the new file in the place of something that is already in this list. The
+    /// holes are the same ones.
+    fn add_possible(&mut self, other: Inventory) {
+        for (place, shapes) in other.shapes {
+            for shape in shapes {
+                self.put(place.clone(), None, shape.drawn, shape.polygon);
+            }
+        }
+        for (what, (count, _)) in other.counts {
+            for _ in 0..count {
+                self.count(what.clone(), true);
+            }
+        }
     }
 
     fn put(&mut self, place: Place, copper: Option<usize>, drawn: bool, polygon: Polygon) {
@@ -329,8 +370,9 @@ impl Inventory {
                 for &layer in on {
                     let own = rings.into_iter().flatten().find(|(row, _)| *row == layer);
                     let ring = own.map_or(*diameter, |(_, ring)| *ring);
-                    // The board model: a ring no larger than the drill is no ring.
-                    if ring > *drill {
+                    // The board model: a ring no larger than the drill is no ring, and a via has
+                    // none on an internal plane.
+                    if ring > *drill && !has_no_ring(board, layer, true) {
                         self.put(place(layer), Some(i), false, circle(*at, ring));
                     }
                     let hole = (i, circle(*at, *drill));
@@ -399,7 +441,11 @@ impl Inventory {
         let on: &[usize] = if through { rows } else { &own };
         for &layer in on {
             let said = pad.inner.iter().find(|(row, _)| *row == layer);
-            let bottom = through && board.layers[layer].side == Some(Side::Bottom);
+            if through && said.is_none() && has_no_ring(board, layer, pad.hole.is_some()) {
+                continue;
+            }
+            let row = board.layers.get(layer);
+            let bottom = through && row.is_some_and(|row| row.side == Some(Side::Bottom));
             let shapes = match (said, &pad.bottom) {
                 (Some((_, shapes)), _) => shapes,
                 (None, Some(shapes)) if bottom => shapes,
@@ -484,7 +530,7 @@ impl Inventory {
         };
         for layer in on {
             for polygon in &polygons {
-                let place = (face(board, layer), "no net".to_string());
+                let place = (face(board, layer), NO_NET.to_string());
                 self.put(place, Some(i), true, polygon.clone());
             }
         }
@@ -508,7 +554,7 @@ impl Inventory {
                     };
                     let holes = region.holes.iter().map(|hole| run(ring(hole), true));
                     let polygon = Polygon::new(run(ring(&region.outer), false), holes.collect());
-                    let place = (face(board, layer), "no net".to_string());
+                    let place = (face(board, layer), NO_NET.to_string());
                     self.put(place, None, false, polygon);
                 }
             }
@@ -526,8 +572,14 @@ impl Inventory {
         }
     }
 
-    /// The area at one place, with its edge. `keep` says which objects are there.
-    fn area(&self, place: &Place, keep: &dyn Fn(Option<usize>, bool) -> bool) -> (f64, f64) {
+    /// The area at one place, with its edge. `keep` says which objects are there, and `drilled`
+    /// which copper objects have their holes.
+    fn area(
+        &self,
+        place: &Place,
+        keep: &dyn Fn(Option<usize>, bool) -> bool,
+        drilled: &dyn Fn(usize) -> bool,
+    ) -> (f64, f64) {
         let shapes = self.shapes.get(place);
         let shapes = shapes.into_iter().flatten();
         let own: Vec<&Polygon> = shapes
@@ -535,7 +587,10 @@ impl Inventory {
             .map(|shape| &shape.polygon)
             .collect();
         let holes = self.holes.get(&place.0).into_iter().flatten();
-        let holes: Vec<&Polygon> = holes.map(|(_, hole)| hole).collect();
+        let holes: Vec<&Polygon> = holes
+            .filter(|(copper, _)| drilled(*copper))
+            .map(|(_, hole)| hole)
+            .collect();
         let mut copper: MultiPolygon = geo::unary_union(own);
         if !holes.is_empty() {
             copper = copper.difference(&geo::unary_union(holes));
@@ -611,21 +666,25 @@ fn compare(shown: &Shown, back: &ReadOutcome) -> Vec<String> {
     let mut places: Vec<&Place> = before.shapes.keys().chain(after.shapes.keys()).collect();
     places.sort();
     places.dedup();
+    // The layers that a note leaves out with all their copper, also that of pads and vias that go
+    // through them.
+    let gone: BTreeSet<String> = named.layers.iter().map(|&l| face(source, l)).collect();
     for place in places {
-        let (now, edge) = after.area(place, &|_, _| true);
-        let (most, most_edge) = before.area(place, &|_, _| true);
-        let all_sure = before
-            .shapes
-            .get(place)
-            .into_iter()
-            .flatten()
-            .all(|shape| sure(shape.copper, shape.drawn, &named));
-        let least = if all_sure {
+        let (now, edge) = after.area(place, &|_, _| true, &|_| true);
+        // The most is there when no copper is lost, and the holes that may be lost are.
+        let holes_stay = |copper: usize| !named.copper.contains(&copper);
+        let (most, most_edge) = before.area(place, &|_, _| true, &holes_stay);
+        // The least is there when all copper that may be lost is, and no hole.
+        let stays = |copper, drawn| sure(copper, drawn, &named);
+        let mut shapes = before.shapes.get(place).into_iter().flatten();
+        let all_stay = shapes.all(|s| stays(s.copper, s.drawn));
+        let least = if gone.contains(&place.0) {
+            0.0
+        } else if all_stay && named.copper.is_empty() {
+            // The same copper and the same holes.
             most
         } else {
-            before
-                .area(place, &|copper, drawn| sure(copper, drawn, &named))
-                .0
+            before.area(place, &stays, &|_| true).0
         };
         // Every point of both edges may be off by the tolerance and by what a chord strays.
         let near = edge.max(most_edge) * (TOLERANCE + CHORD);
@@ -654,11 +713,13 @@ fn sure(copper: Option<usize>, drawn: bool, named: &Named) -> bool {
 
 fn check(source: &Source, target: Target) -> Vec<String> {
     let scratch = Scratch::new(&format!("counts-{}-{target:?}", source.name));
-    // A board that is refused has no copper to compare. The other tests look at refusals.
-    let Ok(shown) = command(&source.path, target, &scratch.0) else {
-        return Vec::new();
+    // A board that its reader takes and that no file is written for loses everything. No other of
+    // these tests says so.
+    let shown = match command(&source.path, target, &scratch.0) {
+        Ok(shown) => shown,
+        Err(why) => return vec![format!("{target:?}: the board is refused: {why}")],
     };
-    let back = every_board::read(shown.written.last().unwrap());
+    let back = every_board::read(shown.board());
     let wrong = match back {
         Ok(back) => compare(&shown, &back),
         Err(why) => vec![format!("the new file cannot be read: {why}")],
