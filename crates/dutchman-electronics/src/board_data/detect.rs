@@ -119,6 +119,25 @@ fn is_led_word(word: &str) -> bool {
             .any(|w| word.contains(w))
 }
 
+/// Whether the letters "led" of a footprint's name are only the end of another word, as in
+/// "filled" or "sealed". The body code looks for them anywhere in a name, so its answer does not
+/// count then.
+pub(super) fn only_inside_other_words(footprint: &str) -> bool {
+    const OTHER: [&str; 6] = [
+        "filled",
+        "unfilled",
+        "sealed",
+        "unsealed",
+        "controlled",
+        "pulled",
+    ];
+    let mut with = words(footprint)
+        .into_iter()
+        .filter(|w| w.contains("led"))
+        .peekable();
+    with.peek().is_some() && with.all(|w| OTHER.contains(&w.as_str()))
+}
+
 fn has_led_word(texts: &[&str]) -> bool {
     texts
         .iter()
@@ -252,6 +271,9 @@ mod tests {
         assert!(!is_led("R1", &of("R_0603", "LED"), false, 2));
         assert!(!is_led("U1", &of("SOIC-8", "LED driver"), false, 8));
         assert!(!is_led("D1", &of("FILLED_SEALED", "BAT54"), false, 2));
+        assert!(only_inside_other_words("D_0603_Filled"));
+        assert!(!only_inside_other_words("LED_0603_Filled"));
+        assert!(!only_inside_other_words("D_0603"));
         assert!(is_led("U3", &of("WS2812B", ""), false, 4));
     }
 
