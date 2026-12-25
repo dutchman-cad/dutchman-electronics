@@ -700,6 +700,10 @@ has the paste, of its own face. KiCad lists an open connection between them; the
 them, and a `target.intent_flattened` note at `padstack/layers` says so. Where no ring reaches past
 the hole, the copper is drilled away and the pad stays one pad on `F&B.Cu`.
 
+A pad with a hole whose source names the two outer layers has the attribute `kicad.pad_layers` with
+the value `F&B.Cu`, and we write that name again. For a plated pad the name changes nothing: KiCad
+10.0.9 plots such a pad of `k10-pad-layers` on all four copper layers, and saves it as `*.Cu`.
+
 For an unplated pad that lacks copper on other layers, we asked KiCad 10.0.9 with a board written by
 hand. A pad that named `F.Cu`, `In1.Cu`, and `B.Cu`, two inner layers, one outer layer, or one outer
 and one inner layer of four kept those names when saved, was plotted on those layers only, and had

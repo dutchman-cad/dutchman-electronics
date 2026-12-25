@@ -66,6 +66,7 @@
   "k10-one-zone": [50.0, 30.0, 1.51],
   "k10-outline-shapes": [50.0, 30.0, 1.51],
   "k10-oval-drills": [50.0, 30.0, 1.51],
+  "k10-pad-layers": [40.0, 20.0, 1.51],
   "k10-pad-shapes": [50.0, 30.0, 1.51],
   "k10-pad-shapes-turned": [50.0, 30.0, 1.51],
   "k10-pad-strokes": [65.0, 90.0, 1.51],
