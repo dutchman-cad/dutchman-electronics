@@ -39,6 +39,9 @@ const COPPER_THICKNESS: f64 = 0.035;
 /// size (plan.md, "Texts").
 const CAPITAL_PER_POINT: f64 = 0.255_23;
 const PEN_PER_POINT: f64 = 0.039_216;
+/// The height of the box around one line of text, about the middle of its capitals. A text whose
+/// anchor is its top or bottom hangs on this box, not on its letters.
+const BOX_PER_POINT: f64 = 0.493_5;
 
 const TRACK: Kind = ("piece of a trace", "pieces of traces");
 const VIA: Kind = ("via", "vias");
@@ -46,6 +49,10 @@ const PART: Kind = ("part", "parts");
 const PAD: Kind = ("pad", "pads");
 const HOLE: Kind = ("hole", "holes");
 const DRAWING: Kind = ("drawing", "drawings");
+const NAME: Kind = (
+    "name or value beside a part",
+    "names and values beside parts",
+);
 const TEXT: Kind = ("text", "texts");
 const CUTOUT: Kind = ("piece of a board cutout", "pieces of board cutouts");
 const POUR: Kind = ("copper pour", "copper pours");
@@ -162,6 +169,8 @@ struct Reader<'t> {
     on: Drawn,
     /// The copper layers that are planes.
     planes: BTreeSet<usize>,
+    /// The width of silkscreen lines that state none.
+    silk_pen: Option<f64>,
     /// The nets' names, by `Id`.
     nets: HashMap<&'t str, String>,
     vias: Vec<Option<ViaStyle>>,
@@ -202,6 +211,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         unit,
         on: Drawn { copper: 0 },
         planes: BTreeSet::new(),
+        silk_pen: None,
         nets: HashMap::new(),
         vias: Vec::new(),
         styles: HashMap::new(),
@@ -354,6 +364,12 @@ impl<'t> Reader<'t> {
         layers.push(layer("Top Silk".into(), silk, Some(Side::Top)));
         layers.push(layer("Bottom Silk".into(), silk, Some(Side::Bottom)));
         self.out.layers = layers;
+        self.silk_pen = self
+            .tree
+            .find(self.board, &["Settings", "LineWidth", "Silk"])
+            .and_then(|n| number(&n.text))
+            .map(|v| v * self.unit)
+            .filter(|v| *v > 1e-6 && *v <= MAX_PLACE);
         self.out.solder_mask_expansion = self
             .tree
             .find(self.board, &["Settings", "SolderMaskSwell"])
@@ -502,14 +518,12 @@ impl<'t> Reader<'t> {
         let Some(mask) = self.tree.find(style, &["MaskPaste"]) else {
             return;
         };
-        for (name, known) in [
-            ("TopMask", "Open"),
-            ("BotMask", "Open"),
-            ("TopPaste", "No Solder"),
-            ("BotPaste", "No Solder"),
-        ] {
+        for name in ["TopMask", "BotMask", "TopPaste", "BotPaste"] {
             let word = mask.attribute(name).unwrap_or("N");
-            if word != "N" && word != known {
+            if !matches!(
+                word,
+                "N" | "Common" | "Open" | "Tented" | "Solder" | "No Solder"
+            ) {
                 let what = format!("its value {} is not one we read", words(word));
                 self.notes.omit(MASK, &what);
             }
@@ -559,9 +573,11 @@ impl<'t> Reader<'t> {
         let word = |name: &str| mask.and_then(|m| m.attribute(name));
         let tented = |name: &str| match word(name) {
             Some("Open") => Some(false),
+            Some("Tented") => Some(true),
             _ => None,
         };
         let paste = |name: &str| match word(name) {
+            Some("Solder") => Some(true),
             Some("No Solder") => Some(false),
             _ => None,
         };
@@ -662,6 +678,9 @@ impl<'t> Reader<'t> {
             let owner = kind
                 .is_none()
                 .then(|| self.place_part(part, pattern, &place, side));
+            if owner.is_some() {
+                self.part_names(part, pattern, &place, side);
+            }
             self.pads(part, pattern, &place, side, owner.as_deref());
             self.pattern_drawings(pattern, &place, side, owner.as_deref())?;
         }
@@ -1158,6 +1177,14 @@ impl<'t> Reader<'t> {
             "Bottom Silk" => Target::Silk(facing(Side::Bottom)),
             "Top Mask" => Target::Mask(facing(Side::Top)),
             "Bottom Mask" => Target::Mask(facing(Side::Bottom)),
+            "Top" | "Bottom" => {
+                let face = if layer == "Top" {
+                    Side::Top
+                } else {
+                    Side::Bottom
+                };
+                Target::Copper(vec![self.on.outer(facing(face))])
+            }
             "Signal/Plane" if is_yes(shape, "AllLayers") => {
                 Target::Copper((0..self.on.copper).collect())
             }
@@ -1191,7 +1218,11 @@ impl<'t> Reader<'t> {
             self.shape_text(shape, &corners, place, &target);
             return Ok(());
         }
-        let width = self.size(shape, "LineWidth");
+        // A drawing without a width of its own has the width of its layer.
+        let width = self.size(shape, "LineWidth").or_else(|| match target {
+            Target::Silk(_) => self.silk_pen,
+            _ => None,
+        });
         let filled = matches!(kind, "FillRect" | "FillObround" | "Polygon");
         let area = closed_shape(kind, &corners, place);
         if filled {
@@ -1325,9 +1356,14 @@ impl<'t> Reader<'t> {
             }
         };
         let height = points * CAPITAL_PER_POINT;
+        let half = self
+            .size(shape, "TextHeight")
+            .unwrap_or(points * BOX_PER_POINT * f64::from(u32::try_from(lines.len()).unwrap_or(1)))
+            / 2.0;
         let scale = plain(shape, "FontScale").filter(|s| *s > 0.0 && (s - 1.0).abs() > 1e-6);
         let mirrored = face == Side::Bottom;
-        let angle = degrees(shape, "Angle");
+        let angle = geom::tidy_turn(place.turn_deg + degrees(shape, "Angle"));
+        let at = hung(place.point(*at), angle, half, shape.attribute("VertAlign"));
         for layer in layers {
             self.out.texts.push(Text {
                 knockout: is_yes(shape, "Inverted"),
@@ -1335,28 +1371,172 @@ impl<'t> Reader<'t> {
                 knockout_shape: None,
                 knockout_frame: None,
                 layer,
-                at: place.point(*at),
+                at,
                 content: content.clone(),
                 height,
                 width: scale.map(|s| s * height),
-                rotation_deg: geom::tidy_turn(place.turn_deg + angle),
+                rotation_deg: angle,
                 mirrored,
                 anchor: TextAnchor {
-                    horizontal: match shape.attribute("HorzAlign") {
-                        Some("Center") => HorizontalAnchor::Center,
-                        Some("Right") => HorizontalAnchor::Right,
-                        _ => HorizontalAnchor::Left,
-                    },
-                    vertical: match shape.attribute("VertAlign") {
-                        Some("Center") => VerticalAnchor::Center,
-                        Some("Bottom") => VerticalAnchor::Bottom,
-                        _ => VerticalAnchor::Top,
-                    },
+                    horizontal: across(shape.attribute("HorzAlign")),
+                    vertical: VerticalAnchor::Center,
                 },
                 line_pitch: None,
                 wrap_width: None,
                 font: font.clone(),
                 component: None,
+            });
+        }
+    }
+
+    /// The name, value, and so on that DipTrace prints beside a part (plan.md, "Names beside
+    /// parts").
+    fn part_names(&mut self, part: &'t Node, pattern: &'t Node, place: &Place, side: Side) {
+        let tree = self.tree;
+        let Some(rules) = tree.find(self.board, &["Settings", "Markings"]) else {
+            return;
+        };
+        let turns = self.text(rules, "CompRotate") == "Y";
+        let turn = if turns { place.turn_deg } else { 0.0 };
+        // Half of the part's box, seen along the axes that its texts follow.
+        let half = |name: &str| self.length(pattern, name).unwrap_or(0.0).abs() / 2.0;
+        let (mut w, mut h) = (half("Width"), half("Height"));
+        if !turns {
+            let (sin, cos) = place.turn_deg.to_radians().sin_cos();
+            (w, h) = (
+                (w * cos).abs() + (h * sin).abs(),
+                (w * sin).abs() + (h * cos).abs(),
+            );
+        }
+        // The size that a part states holds only when it has a font of its own.
+        let own = is_yes(part, "CustomMarkingFont")
+            .then(|| plain(part, "MarkingFontSizeFloat"))
+            .flatten();
+        let global = |name: &str| tree.find(rules, &[name]).and_then(|n| number(&n.text));
+        let Some(points) = own
+            .or_else(|| global("FontSizeFloat"))
+            .or_else(|| global("FontSize"))
+            .filter(|p| *p > 0.0 && *p < 1e4)
+        else {
+            return;
+        };
+        let line = points * BOX_PER_POINT / 2.0;
+        let mut has_side_text = false;
+        for field in [
+            "RefDes",
+            "Name",
+            "Value",
+            "Pattern",
+            "Manufacturer",
+            "Datasheet",
+        ] {
+            let content = if field == "Pattern" {
+                self.text(pattern, "Name")
+            } else {
+                self.text(part, field)
+            };
+            let marking = format!("{field}Marking");
+            let rule = format!("{field}Global");
+            let mark = (tree.children(part).find(|n| n.name == marking))
+                .and_then(|mark| tree.find(mark, &["Silk"]));
+            let rule = tree.children(rules).find(|n| n.name == rule);
+            let (Some(mark), Some(rule)) = (mark, rule) else {
+                continue;
+            };
+            let either = |name: &str, rule_name: &str| match mark.attribute(name) {
+                None | Some("Common") => rule.attribute(rule_name).unwrap_or(""),
+                Some(own) => own,
+            };
+            match either("Show", "SilkShow") {
+                _ if content.is_empty() => continue,
+                "Show" => {}
+                "Hide" => continue,
+                _ => {
+                    self.notes
+                        .omit(NAME, "the board does not say if it is printed");
+                    continue;
+                }
+            }
+            let align = either("Align", "SilkAlign");
+            let anchor = match align {
+                "Position" => across(mark.attribute("Horz")),
+                "Corner" => HorizontalAnchor::Left,
+                _ => HorizontalAnchor::Center,
+            };
+            let (x, y, own_turn) = match align {
+                "Position" => {
+                    let Some(at) = self.at(mark) else {
+                        self.notes.omit(NAME, NO_PLACE);
+                        continue;
+                    };
+                    (at.x, at.y, degrees(mark, "Angle"))
+                }
+                "Top" | "Auto" => (0.0, h + line, 0.0),
+                "Bottom" => (0.0, -h - line, 0.0),
+                "Left" => (-w - line, 0.0, 90.0),
+                "Right" => (w + line, 0.0, 270.0),
+                "Center" => (0.0, 0.0, 0.0),
+                "Corner" => (w, h + line, 0.0),
+                other => {
+                    let what = format!("its place ({}) is not one we read", words(other));
+                    self.notes.omit(NAME, &what);
+                    continue;
+                }
+            };
+            if align != "Position" && std::mem::replace(&mut has_side_text, true) {
+                self.notes
+                    .omit(NAME, "no board of ours shows two of them beside one part");
+                continue;
+            }
+            // The place turns with the part, but a part on the bottom does not mirror it.
+            let around = Place {
+                at: place.at,
+                turn_deg: turn,
+                mirrored: false,
+            };
+            let angle = geom::tidy_turn(turn + own_turn);
+            let mut at = around.point(Point { x, y });
+            if align == "Position" {
+                at = hung(at, angle, line, mark.attribute("Vert"));
+            }
+            let pen = global("FontWidth")
+                .filter(|w| *w > 0.0)
+                .map_or(points * PEN_PER_POINT, |w| w * self.unit);
+            let font = if self.text(rules, "FontVector") == "N" {
+                TextFont::TrueType {
+                    name: self.text(rules, "FontName"),
+                    bold: false,
+                    italic: false,
+                }
+            } else {
+                TextFont::Stroke {
+                    width: pen,
+                    font: StrokeFont::Default,
+                }
+            };
+            let height = points * CAPITAL_PER_POINT;
+            self.out.texts.push(Text {
+                knockout: false,
+                knockout_margin: None,
+                knockout_shape: None,
+                knockout_frame: None,
+                layer: self.on.silk(side),
+                at,
+                content,
+                height,
+                width: global("FontScale")
+                    .filter(|s| *s > 0.0 && (s - 1.0).abs() > 1e-6)
+                    .map(|s| s * height),
+                rotation_deg: angle,
+                mirrored: side == Side::Bottom,
+                anchor: TextAnchor {
+                    horizontal: anchor,
+                    vertical: VerticalAnchor::Center,
+                },
+                line_pitch: None,
+                wrap_width: None,
+                font,
+                component: self.out.components.len().checked_sub(1),
             });
         }
     }
@@ -1375,12 +1555,6 @@ impl<'t> Reader<'t> {
             for _ in self.list(list, item) {
                 self.notes.omit(LIST, what);
             }
-        }
-        if !self.out.components.is_empty() {
-            self.notes.add(
-                Severity::Dropped,
-                "the names and values that DipTrace prints beside its parts are omitted",
-            );
         }
         let texts = self.out.texts.iter();
         if texts
@@ -1402,6 +1576,29 @@ struct Limits {
     lines: Widening,
     edges: Widening,
     spokes: usize,
+}
+
+fn across(word: Option<&str>) -> HorizontalAnchor {
+    match word {
+        Some("Center") => HorizontalAnchor::Center,
+        Some("Right") => HorizontalAnchor::Right,
+        _ => HorizontalAnchor::Left,
+    }
+}
+
+/// The middle of a text that hangs on its place by the top or bottom of its box, `half` a box
+/// away.
+fn hung(at: Point, turn_deg: f64, half: f64, word: Option<&str>) -> Point {
+    let up = match word {
+        Some("Center") => 0.0,
+        Some("Bottom") => half,
+        _ => -half,
+    };
+    let (sin, cos) = turn_deg.to_radians().sin_cos();
+    Point {
+        x: at.x - up * sin,
+        y: at.y + up * cos,
+    }
 }
 
 /// What a drawing is on.

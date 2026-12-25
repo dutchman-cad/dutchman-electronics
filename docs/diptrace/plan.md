@@ -44,7 +44,8 @@ To confirm: `HorzFlip`. No board has it. We place the part as if it had none, wi
 | A D-shape is a half circle over its whole width on top of straight sides | `03-pads`, `11-parts` |
 | `XOff` and `YOff` move the copper. The hole stays on the pad's place | `03-pads` |
 | A mounting hole states its drill and a keepout. It is not plated | `03-pads` |
-| `TopMask="Open"` with `CustomSwell` opens the mask that far, and `TopPaste="No Solder"` leaves out the paste. Other words give a note | `07-drawings` |
+| `TopMask="Open"` with `CustomSwell` opens the mask that far, and `TopPaste="No Solder"` leaves out the paste | `07-drawings` |
+| `Tented` closes the mask, and `Solder` puts paste on the pad. Other words give a note | Pattern specification |
 
 ## Traces and vias
 
@@ -55,7 +56,7 @@ A `ViaStyle` on a point is a mark, not always a hole. DipTrace leaves the mark b
 1. Pieces on two copper layers meet at the point.
 2. One trace goes on there on the other layer, or a trace ends there joined to something (`Connected1` or `Connected2` is not `Free`).
 
-`10-via-marks` and `13-via-joins` show it: the drill files have exactly the holes that this rule gives, and none for the other marks. A via that the file lists as an object of its own is always a hole.
+`10-via-marks`, `13-via-joins`, and `14-via-joined` show it: the drill files have exactly the holes that this rule gives, and none for the other marks. A via that the file lists as an object of its own is always a hole.
 
 ## The copper of a pour
 
@@ -72,12 +73,32 @@ In `06-pour` (solid) and `12-layers` (crossed lines) each of these lines is in D
 
 A pour that was not filled when the board was saved has no copper in the file (`06-pour`, second board). A note says so.
 
+## Names beside parts
+
+`Settings/Markings` holds the font and the rule for each kind of name: `RefDesGlobal`, `NameGlobal`, `ValueGlobal`, `PatternGlobal`, `ManufacturerGlobal`, and `DatasheetGlobal`. A part's own `RefDesMarking/Silk` (and so on) replaces the rule where it does not say `Common`. `15-part-names` has 19 parts in two files that differ only in `CompRotate`, and its `README.txt` lists where the Gerber has each name:
+
+| `Align` | Where the name is, for a part that is not turned |
+|---|---|
+| `Position` | At the part's place plus `X` and `Y`, turned by `Angle`. `Horz` and `Vert` say which side or middle of the text's box is there |
+| `Top`, `Auto` | Centered above the pattern's box (`Width` and `Height`) |
+| `Bottom` | Centered below it |
+| `Left`, `Right` | Centered beside it, turned by 90 and 270 degrees |
+| `Center` | On the part's place |
+| `Corner` | Above the box, starting at its right edge |
+
+- With `CompRotate="Y"`, the place and the text turn with the part. With `N`, both stay upright, and the box is the one around the turned part.
+- On the bottom, the letters are mirrored but the place is not.
+- The box of a text is 0.4935 mm high for each point, with the capitals in its middle.
+- To confirm: the named places on the bottom, `Left` and `Right` of a turned part with `CompRotate="N"`, and a name on the bottom that is not centered. We use the same rules there. Two names on named places of one part: we read the first and leave out the rest, with a note.
+
 ## Texts
+
+A drawing on the silkscreen without a `LineWidth` has the width in `Settings/LineWidth/Silk` (both specifications). A drawing of a pattern on `Top` or `Bottom` is copper of that side (pattern specification).
 
 The height of a capital is 0.25523 mm for each point of the font size, measured in the Gerber between the middles of the pen, and the pen is 0.039216 mm for each point when `FontWidth` is -2 (`07-drawings`). We draw the texts in our own letters.
 
 ## Not read yet
 
-- Names and values that DipTrace prints beside its parts, dimensions, tables, pictures, and keepouts. Notes count them.
+- Dimensions, tables, pictures, and keepouts. Notes count them.
 - 3D models. The file names a model file on the designer's computer; we keep that name as a field of the part.
 - The binary `.dip` format.

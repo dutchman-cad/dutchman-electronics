@@ -138,7 +138,6 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/diptrace/src/read.rs` | DipTrace: omitted {count} {things}: {why} |
 | `crates/diptrace/src/read.rs` | DipTrace: the copper of plane layer {} is omitted: DipTrace does not save it |
 | `crates/diptrace/src/read.rs` | DipTrace: the filled copper of {without_copper} copper pour(s) is omitted: it is not in the file. Fill the pours in DipTrace and save the board again |
-| `crates/diptrace/src/read.rs` | DipTrace: the names and values that DipTrace prints beside its parts are omitted |
 | `crates/diptrace/src/read.rs` | DipTrace: the saved copper of the pours is not in the form we read |
 | `crates/diptrace/src/read.rs` | DipTrace: the saved copper of a pour is too large or too tangled to read |
 

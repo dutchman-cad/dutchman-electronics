@@ -9,9 +9,19 @@ X right, Y up, origin at the outline's lower left corner. Each .png is the progr
 
 Nets (join point): JA 9 24 branch Bottom, ViaStyle on branch end; JB 25 24 branch Bottom, ViaStyle on host point;
 JC 41 24 branch Bottom, no ViaStyle; JD 9 10 branch Top, ViaStyle on branch end; JE 25 10 branch Bottom, ViaStyle on both.
-NONE is drilled: Through.drl holds only the two J1 holes and Layout Information says Vias 0. DipTrace kept the
-Connected2="Trace" joins as written and added no ViaStyle. These joins came from XML import; joins routed by hand
-in the program were not tried.
+Our input wrote each branch with Connected2="Trace" Object2=0 SubObject2=-1 Point2=1. DipTrace did NOT keep the join:
+it saved Connected2="Free" (leaving Object2="0" Point2="1" behind). So these are unconnected traces that only touch,
+and none is drilled (Layout Information: Vias 0). See 14-via-joined for a real join.
+
+Holes in the drill files of b13 (X Y diameter, mm):
+  Through.drl: 33.73 20.00 1.0
+  Through.drl: 36.27 20.00 1.0
+Via marks in the file that are NOT drilled: 
+  net JA trace 1 point at 9 24, Lay=1
+  net JB trace 0 point at 25 24, Lay=0
+  net JD trace 1 point at 9 10, Lay=0
+  net JE trace 0 point at 25 10, Lay=0
+  net JE trace 1 point at 25 10, Lay=1
 
 File b13.dipxml: DipTrace 5.3.5.1, Units=mm
 Outline points (X Y; Arc=Y marks the middle point of a three-point arc):

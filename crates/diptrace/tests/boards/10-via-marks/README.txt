@@ -21,6 +21,19 @@ NOT DRILLED (although a point there carries ViaStyle="0")
   30 4    net ND: last point of a free-ending trace
 Layout Information: Vias 4 (NB, NG, V1, V2), Holes 6, Through 5, Blind/Buried 1.
 
+Holes in the drill files of b10 (X Y diameter, mm):
+  1-2 (Top-Plane1).drl: 46.00 14.00 0.4
+  Through.drl: 42.00 14.00 0.5
+  Through.drl: 42.00 4.00 0.5
+  Through.drl: 30.00 26.00 0.5
+  Through.drl: 33.73 20.00 1.0
+  Through.drl: 36.27 20.00 1.0
+Via marks in the file that are NOT drilled: 
+  net NA trace 0 point at 12 26, Lay=0
+  net NC trace 0 point at 12 4, Lay=0
+  net NC trace 1 point at 12 4, Lay=2
+  net ND trace 0 point at 30 4, Lay=0
+
 File b10.dipxml: DipTrace 5.3.5.1, Units=mm
 Outline points (X Y; Arc=Y marks the middle point of a three-point arc):
   0 0 Arc=N

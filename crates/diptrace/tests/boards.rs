@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use board_model::{
-    Board, Contour, CopperItem, Detection, Graphic, Hole, InputFormat, LayerKind, PadPaste,
-    PadShape, Point, ReadError, ReadOutcome, Segment, Side, TextFont,
+    Board, Contour, CopperItem, Detection, Graphic, Hole, HorizontalAnchor, InputFormat, LayerKind,
+    PadPaste, PadShape, Point, ReadError, ReadOutcome, Segment, Side, TextFont,
 };
 use diptrace::DipTrace;
 
@@ -320,6 +320,9 @@ fn only_the_vias_in_the_drill_files_are_holes() {
             (46, 14, Some((0, 1)))
         ]
     );
+    // Neither trace changes its layer, but one is joined to the other: a hole at 20.08, 10.
+    let joined = vias(&read("14-via-joined/b14.dipxml").board);
+    assert!(joined.len() == 1 && at(joined[0].0, 20.0833, 10.0));
     // Traces that only touch, on two layers, joined to nothing: no hole in the drill file.
     assert!(vias(&read("13-via-joins/b13.dipxml").board).is_empty());
 }
@@ -546,4 +549,90 @@ fn broken_files_are_refused_or_noted_and_never_crash() {
         broken[i] = b'9';
         let _ = DipTrace.read(&broken);
     }
+}
+
+/// Text, middle, turn, whether it is mirrored, and which end is on its place.
+type Printed = (&'static str, f64, f64, f64, bool, HorizontalAnchor);
+
+/// The middles of the names' boxes in the Gerber files, from README.txt. A name that starts or
+/// ends at its place has that end here, half a pen outside the box.
+#[test]
+fn part_names_are_where_the_gerber_has_them() {
+    let turned: [Printed; 19] = [
+        ("F1", 11.0, 45.988, 0.0, false, HorizontalAnchor::Center),
+        ("F4", 18.012, 47.0, 90.0, false, HorizontalAnchor::Center),
+        ("F7", 33.341, 47.221, 30.0, false, HorizontalAnchor::Center),
+        ("F11", 47.0, 45.988, 0.0, true, HorizontalAnchor::Center),
+        ("F14", 54.012, 47.0, 90.0, true, HorizontalAnchor::Center),
+        ("F17", 11.0, 35.222, 0.0, false, HorizontalAnchor::Left),
+        ("F41", 23.0, 32.754, 0.0, false, HorizontalAnchor::Right),
+        ("F44", 35.012, 34.0, 90.0, false, HorizontalAnchor::Center),
+        ("F47", 40.988, 30.0, 270.0, false, HorizontalAnchor::Center),
+        ("F71", 56.0, 34.422, 0.0, false, HorizontalAnchor::Center),
+        ("F74", 8.0, 17.554, 0.0, false, HorizontalAnchor::Center),
+        ("F77", 16.778, 20.0, 90.0, false, HorizontalAnchor::Center),
+        ("F111", 35.222, 20.0, 270.0, false, HorizontalAnchor::Center),
+        ("F114", 44.0, 19.988, 0.0, false, HorizontalAnchor::Center),
+        ("F117", 56.0, 22.422, 0.0, false, HorizontalAnchor::Center),
+        ("F141", 10.0, 10.422, 0.0, false, HorizontalAnchor::Left),
+        ("F144", 17.578, 8.0, 90.0, false, HorizontalAnchor::Center),
+        ("F147", 34.446, 8.0, 90.0, false, HorizontalAnchor::Center),
+        ("LF14", 44.0, 5.988, 0.0, false, HorizontalAnchor::Center),
+    ];
+    let upright: [Printed; 19] = [
+        ("F1", 11.0, 45.988, 0.0, false, HorizontalAnchor::Center),
+        ("F4", 23.0, 45.988, 0.0, false, HorizontalAnchor::Center),
+        ("F7", 35.0, 45.988, 0.0, false, HorizontalAnchor::Center),
+        ("F11", 47.0, 45.988, 0.0, true, HorizontalAnchor::Center),
+        ("F14", 59.0, 45.988, 0.0, true, HorizontalAnchor::Center),
+        ("F17", 11.0, 35.222, 0.0, false, HorizontalAnchor::Left),
+        ("F41", 23.0, 32.754, 0.0, false, HorizontalAnchor::Right),
+        ("F44", 35.012, 34.0, 90.0, false, HorizontalAnchor::Center),
+        ("F47", 47.012, 34.0, 90.0, false, HorizontalAnchor::Center),
+        ("F71", 56.0, 34.422, 0.0, false, HorizontalAnchor::Center),
+        ("F74", 8.0, 17.554, 0.0, false, HorizontalAnchor::Center),
+        ("F77", 16.778, 20.0, 90.0, false, HorizontalAnchor::Center),
+        ("F111", 35.222, 20.0, 270.0, false, HorizontalAnchor::Center),
+        ("F114", 44.0, 19.988, 0.0, false, HorizontalAnchor::Center),
+        ("F117", 56.0, 22.422, 0.0, false, HorizontalAnchor::Center),
+        ("F141", 10.0, 10.422, 0.0, false, HorizontalAnchor::Left),
+        ("F144", 20.0, 11.222, 0.0, false, HorizontalAnchor::Center),
+        ("F147", 32.0, 4.754, 0.0, false, HorizontalAnchor::Center),
+        ("LF14", 44.0, 5.988, 0.0, false, HorizontalAnchor::Center),
+    ];
+    for (name, printed) in [
+        ("15-part-names/b15r.dipxml", turned),
+        ("15-part-names/b15n.dipxml", upright),
+    ] {
+        let board = read(name).board;
+        assert_eq!(board.texts.len(), 19);
+        for (words, x, y, turn, mirrored, end) in printed {
+            let text = board.texts.iter().find(|t| t.content == words).unwrap();
+            // DipTrace sets the capitals 0.012 mm off the middle of their box.
+            let off = (text.at.x - x).hypot(text.at.y - y);
+            assert!(
+                off < 0.02,
+                "{name} {words}: {:?} is not at {x}, {y}",
+                text.at
+            );
+            assert_eq!(text.rotation_deg, turn, "{name} {words}");
+            assert_eq!((text.mirrored, text.anchor.horizontal), (mirrored, end));
+            assert_eq!(text.layer, if mirrored { 4 } else { 3 });
+            assert!(near(text.height, 1.2762), "{}", text.height);
+            assert!(text.component.is_some());
+        }
+    }
+}
+
+#[test]
+fn a_silk_line_without_a_width_has_the_board_s() {
+    let from = "Layer=\"Top Silk\" LineWidth=\"0.15\"";
+    let out = changed("01-base/b1.dipxml", from, "Layer=\"Top Silk\"").unwrap();
+    let pens: Vec<f64> = (out.board.graphics.iter())
+        .filter_map(|g| match g {
+            Graphic::Line { width, .. } => Some(*width),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pens, [0.127, 0.127]);
 }

@@ -17,7 +17,7 @@ We learned the format from the maker's published specification and from boards o
 | Parts | Read exactly | Name, value, pattern, place, turn, side, and data fields. The name of a 3D model file is kept as a field |
 | Nets and net classes | Read exactly | |
 | Silkscreen drawings and texts | Approximated | Texts are drawn in our own letters, with DipTrace's height and pen |
-| Names and values that DipTrace prints beside its parts | Noted and left out | |
+| Names and values that DipTrace prints beside its parts | Approximated | In our own letters, at the places where DipTrace prints them |
 | Copper of plane layers, and drawings on them | Noted and left out | The file does not hold the copper |
 | Drawings on assembly, courtyard, and keepout layers | Noted and left out | |
 | Dimensions, tables, pictures, and differential pairs | Noted and left out | |

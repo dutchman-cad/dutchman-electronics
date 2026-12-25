@@ -14,6 +14,13 @@ is a negative. Do not use it as evidence of the plane's connections.
 The route keepout is in no Gerber file.
 The dimension was saved with XD=0 (we wrote 25), ArrowSize="1" (we wrote Size="1.5") and an empty PointerText.
 
+Holes in the drill files of b12 (X Y diameter, mm):
+  Through.drl: 8.00 24.00 0.5
+  Through.drl: 14.00 24.00 0.5
+  Through.drl: 33.73 20.00 1.0
+  Through.drl: 36.27 20.00 1.0
+Via marks in the file that are NOT drilled: none (the file has 2 via marks)
+
 File b12.dipxml: DipTrace 5.3.5.1, Units=mm
 Outline points (X Y; Arc=Y marks the middle point of a three-point arc):
   0 0 Arc=N

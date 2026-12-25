@@ -19,6 +19,10 @@ The only drilled hole is T1 at 36 20 (0.8). Reference designators are on silk fo
 (RefDesGlobal SilkShow="Show"), so Show on S1 changes nothing visible.
 The input's format has no separate bottom or inner pad shape, so none could be tried.
 
+Holes in the drill files of b11 (X Y diameter, mm):
+  Through.drl: 36.00 20.00 0.8
+Via marks in the file that are NOT drilled: none (the file has 0 via marks)
+
 File b11.dipxml: DipTrace 5.3.5.1, Units=mm
 Outline points (X Y; Arc=Y marks the middle point of a three-point arc):
   0 0 Arc=N

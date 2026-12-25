@@ -6,15 +6,16 @@ We read DipTrace boards saved as XML (`.dipxml`). This page records what we lear
 
 ### The published specification
 
-DipTrace's maker publishes the format on its own site:
+DipTrace's maker publishes the format on its own site, in two documents:
 
 | Document | Address | SHA-256 of our copy |
 |---|---|---|
 | DipTrace PCB Layout — XML Format Specification | `https://diptrace.com/books/xml_specs/DipTrace_PCB_XML_Specification.md` | `ec70cb9ecc5766c500cad4ed7c99e1d712d6e02b9e4075a59bd02ede965916b9` |
+| DipTrace Pattern Editor Library — XML Format Specification ("pattern specification") | `https://diptrace.com/books/xml_specs/DipTrace_PattEdit_XML_Specification.md` | `b000a248bdbf7a2f17d24a12b9453928c8a4c1a2b96388800b085aa52838bdf3` |
 
-The document states no license and no restriction on use, and the site's terms do not mention it. We found no sentence that allows or forbids anything. So we use it as [LEGAL.md](../../LEGAL.md) allows for public vendor documentation: we learn facts from it, quote single lines beside the fact they prove, and do not commit or copy the document.
+Neither document states a license or a restriction on use, and the site's terms do not mention them. We found no sentence that allows or forbids anything. So we use them as [LEGAL.md](../../LEGAL.md) allows for public vendor documentation: we learn facts from it, quote single lines beside the fact they prove, and do not commit or copy the documents.
 
-What we took from it, in its own words:
+What we took from them, in their own words:
 
 | Subject | Quoted words | Used for |
 |---|---|---|
@@ -30,6 +31,8 @@ What we took from it, in its own words:
 | Shapes | "Line/Rectangle/Obround = 2 pts, Arc = 3, Polyline/Polygon = n" | Drawings and cutouts |
 | Text pens | "negative = ratio to size, positive = absolute" | Pen of a text |
 | Mask and paste | `CustomSwell`: "Mask swell override (absent = inherit)" | Solder mask of a pad |
+| Mask and paste words | "Mask sides use `Common`/`Open`/`Tented`/`By Paste`; paste sides use `Common`/`Solder`/`No Solder`/`Segments`" (pattern specification) | Solder mask and paste of a pad |
+| Silkscreen pens | `LineWidth`: "present only when the object overrides the layer's common width" (pattern specification), and `Silk`: "Default line widths per class" | Drawings without a width |
 | Unfilled pours | "absent means unpoured" (`Poured`) | Pours without copper |
 
 ### Our own boards

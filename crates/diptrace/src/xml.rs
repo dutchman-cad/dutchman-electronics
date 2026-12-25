@@ -166,12 +166,14 @@ impl Tree {
         self.nodes.first()
     }
 
+    /// The children of a node.
+    pub fn children<'t>(&'t self, node: &'t Node) -> impl Iterator<Item = &'t Node> {
+        node.children.iter().filter_map(move |id| self.nodes.get(*id))
+    }
+
     /// The children of a node with this name.
     pub fn all<'t>(&'t self, node: &'t Node, name: &'t str) -> impl Iterator<Item = &'t Node> {
-        node.children
-            .iter()
-            .filter_map(move |id| self.nodes.get(*id))
-            .filter(move |child| child.name == name)
+        self.children(node).filter(move |child| child.name == name)
     }
 
     /// The first node on a path of names below a node.
