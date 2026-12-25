@@ -468,7 +468,9 @@ pub(crate) fn read_set(
         .saturating_add(1);
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // A drawing without a role that turns out to be the outline.
-    let found: Option<(String, LayerFile)>;
+    let found: Option<(String, LayerFile, usize)>;
+    // Whether it is, so that only its edge is read.
+    let mut edge_alone = false;
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
     let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
@@ -601,27 +603,38 @@ pub(crate) fn read_set(
             .filter_map(|(_, _, file)| copper_box(file))
             .reduce(Bounds::join);
         // Of a file without a role we have read the attributes alone, so draw it now.
-        let mut around = files
+        let mut around = Vec::new();
+        for f in files
             .iter()
             .filter(|f| copper.is_some() && no_role.contains(&f.name))
-            .filter_map(|f| {
-                let file = layer::read_in_set(&f.bytes, &mut set_budget).ok()?;
-                copper
-                    .is_some_and(|copper| runs_around(&file, &copper))
-                    .then(|| (f.name.clone(), file))
-            });
+        {
+            let Ok(file) = layer::read_in_set(&f.bytes, &mut set_budget) else {
+                continue;
+            };
+            let inside = copper.and_then(|copper| runs_around(&file, &copper));
+            if let Some(inside) = inside {
+                around.push((f.name.clone(), file, inside));
+            }
+        }
+        let mut around = around.into_iter();
         found = match (around.next(), around.next()) {
             (Some(one), None) => Some(one),
             _ => None,
         };
-        if let Some((name, file)) = &found {
+        if let Some((name, file, inside)) = &found {
+            // Part outlines and letters of a drawing are no holes in the board.
+            let not_read = match inside {
+                0 => String::new(),
+                _ => format!("; {inside} closed path(s) inside it were not read as cutouts"),
+            };
             notes.add(
                 Severity::Warning,
                 format!(
                     "we read {name} as the board outline: no file says that it is the outline, \
-                     and the lines of this one alone run around all of the copper"
+                     and the lines of this one alone run around all of the copper{not_read}"
                 ),
             );
+            edge_alone = true;
             no_role.retain(|other| other != name);
             by_role.insert("profile".into(), (Role::Profile, name.as_str(), file));
         }
@@ -883,7 +896,10 @@ pub(crate) fn read_set(
     // The profile first: negative layers need it.
     if let Some((_, name, file)) = by_role.get("profile") {
         let outline = profile(file, name, &mut notes);
-        if let Some(o) = outline {
+        if let Some(mut o) = outline {
+            if edge_alone {
+                o.cutouts.clear();
+            }
             board.outline = o;
         }
         board.layers.push(Layer {
@@ -1669,21 +1685,22 @@ fn copper_box(file: &LayerFile) -> Option<Bounds> {
 
 /// Whether a file is drawn with lines and arcs alone, and the largest path they close runs around
 /// this copper closely enough to be the edge of its board, not the frame of a drawing sheet.
-fn runs_around(file: &LayerFile, copper: &Bounds) -> bool {
+/// The number of closed paths inside the edge when the drawing runs around the copper, `None`
+/// when it does not.
+fn runs_around(file: &LayerFile, copper: &Bounds) -> Option<usize> {
     /// How far copper may reach over the edge, such as contacts and half holes, in mm.
     const OVER: f64 = 1.0;
     /// The most times larger than the copper's box that the edge's may be.
     const LARGER: f64 = 4.0;
     let lines = |o: &Object| matches!(o.path, Some(Path::Stroke(_)));
     if file.objects.is_empty() || !file.objects.iter().all(lines) {
-        return false;
+        return None;
     }
     let size = |b: &Bounds| (b.max.x - b.min.x) * (b.max.y - b.min.y);
-    profile(file, "", &mut Notes::default())
-        .and_then(|outline| shape::contour_extent(&outline.outer))
-        .is_some_and(|edge| {
-            edge.contains(copper, OVER) && size(&edge) <= LARGER * size(copper).max(1.0)
-        })
+    let outline = profile(file, "", &mut Notes::default())?;
+    let edge = shape::contour_extent(&outline.outer)?;
+    (edge.contains(copper, OVER) && size(&edge) <= LARGER * size(copper).max(1.0))
+        .then_some(outline.cutouts.len())
 }
 
 /// The board outline from the profile: the closed paths its draws and regions trace, the

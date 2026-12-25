@@ -2268,6 +2268,22 @@ fn the_only_drawing_around_the_copper_is_the_outline() {
     assert!(said("say what they are for: notes.xyz"));
 }
 
+/// A drawing without a role can hold the outlines of parts beside the board's edge.
+#[test]
+fn only_the_edge_is_taken_from_a_drawing_without_a_role() {
+    let part = "X50000Y40000D02*\nX70000Y40000D01*\nX70000Y50000D01*\nX50000Y50000D01*\n\
+                X50000Y40000D01*\n";
+    let drawing = format!("{EDGE}{part}");
+    let out = unnamed(&[("board.xyz", drawing.as_str())]);
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    assert!(out.board.outline.cutouts.is_empty());
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "1 closed path(s) inside it were not read as cutouts"
+    ));
+}
+
 #[test]
 fn an_outline_that_is_not_certain_stays_unread() {
     let frame = "X0Y0D02*\nX990000Y0D01*\nX990000Y990000D01*\nX0Y990000D01*\nX0Y0D01*\n";
