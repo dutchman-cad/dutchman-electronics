@@ -170,6 +170,8 @@ See [recognition limits and test-board request](docs/model-formats.md).
 
 ## Convert a board to another program's file
 
+New to this? The [guides](docs/guides/README.md) go step by step from your file to the opened board.
+
 `convert` reads any board that `read` takes and writes it as a KiCad 10 board, a tscircuit
 Circuit JSON file, or our own [neutral design document](docs/neutral-format/README.md). To open
 an Altium board in KiCad:
