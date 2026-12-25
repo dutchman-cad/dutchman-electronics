@@ -599,6 +599,11 @@ def copper_layers(board):
     return [entry[1] for entry in children(board, 'layers')[0][1:] if entry[1].endswith('.Cu')]
 
 
+def has_stack(board):
+    """Whether a board file states the sheets of its stack."""
+    return any(children(setup, 'stackup') for setup in children(board, 'setup'))
+
+
 def file_tracks(board):
     """Every track and arc, and every line and arc on copper in a footprint: layer, net name
     (empty for none), part (empty for a track), width, ends, and middle."""
@@ -3343,7 +3348,47 @@ def compare_colors(cell, board_id, board, saved, losses):
                             f'{name} has the color {found.get(name)}, expected {word}')
 
 
-def compare_stackup(board_id, board, job, written, losses, saved=None):
+def states_no_stack(board):
+    """Whether the document only lists the copper layers in their order, and says nothing of them
+    or of what lies between: one sheet without a layer stands for all the rest. This is the
+    document of a source that states no stack."""
+    stackup = board.get('stackup') or {}
+    strata = stackup.get('strata', [])
+    inside = [stratum for stratum in strata if not stratum.get('layer')]
+    said = [stackup.get(key) for key in stackup if key not in ('nominal_thickness', 'strata')]
+    said += [stratum[key] for stratum in strata for key in stratum if key not in ('id', 'layer')]
+    return (len(inside) == 1 and len(strata) > 1
+            and all(board['layers'][stratum['layer']]['kind'] == 'copper'
+                    for stratum in strata if stratum.get('layer'))
+            and all(thing is None or thing is False or thing in ('', {}) for thing in said))
+
+
+def compare_layer_table(cell, board, copper, job, saved):
+    """The copper layers of a file without a stack, by number, order, and shown name."""
+    cell.compared += len(copper)
+    if job['copper_layers'] != len(copper):
+        cell.wrong.append(f'{job["copper_layers"]} copper layers, expected {len(copper)}')
+    if not saved:
+        return
+    names = [copper_name(board, stratum['layer']) for stratum in copper]
+    wanted = [(board['layers'][stratum['layer']].get('attributes') or {}).get('shown_name') or name
+              for stratum, name in zip(copper, names)]
+    table = {entry[1]: entry[3] if len(entry) > 3 and isinstance(entry[3], str) else entry[1]
+             for entry in children(saved, 'layers')[0][1:]}
+    found = copper_layers(saved)
+    if found != names:
+        cell.wrong.append(f'the copper layers are {", ".join(found)}, expected '
+                          f'{", ".join(map(str, names))}')
+        return
+    for name, want in zip(names, wanted):
+        if table[name] != want:
+            cell.wrong.append(f'{table[name]} in place of {want}')
+
+
+def compare_stackup(board_id, board, job, written, losses, saved=None, stated=False):
+    """`written` says whether our file has a stack, and `stated` whether the source's own KiCad
+    file is known to have one. A source without a stack gives a file without one: that is right
+    when the thickness of the board and its copper layers agree."""
     stackup = board.get('stackup') or {}
     strata = stackup.get('strata', [])
     cell = Cell()
@@ -3355,11 +3400,12 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
     if not strata:
         return cell
     if not written:
-        cell.differ(losses, f'/boards/{board_id}/stackup', 'no stack in the file')
+        if states_no_stack(board) and not stated:
+            compare_layer_table(cell, board, copper, job, saved)
+        else:
+            cell.differ(losses, f'/boards/{board_id}/stackup', 'no stack in the file')
         return cell
     kinds = {'copper': 'Copper', 'solder_mask': 'SolderMask', 'dielectric': 'Dielectric'}
-    copper = [s for s in strata
-              if s.get('layer') and board['layers'][s['layer']]['kind'] == 'copper']
     expected = []
     for i, stratum in enumerate(strata):
         kind = board['layers'][stratum['layer']]['kind'] if stratum.get('layer') else 'dielectric'
@@ -3389,6 +3435,8 @@ def compare_stackup(board_id, board, job, written, losses, saved=None):
     if kinds_written != [e[2] for e in expected]:
         cell.wrong.append(f'{len(kinds_written)} layers ({", ".join(kinds_written)}), expected '
                           f'{len(expected)} ({", ".join(e[2] for e in expected)})')
+    copper = [s for s in strata
+              if s.get('layer') and board['layers'][s['layer']]['kind'] == 'copper']
         return cell
     dielectrics = iter(saved_dielectrics(saved) if saved else [])
     for (i, path, kind, name, thickness), layer in zip(expected, job['layers']):
@@ -5714,9 +5762,11 @@ def check_board(kicad, name, source, work):
         output = folder / f'{name}-job.gbrjob'
         kicad.make(output, 'pcb', 'export', 'gerbers', '--layers', 'F.Cu,B.Cu',
                    '-o', f'{folder}/', str(pcb))
-        has_stackup = any(children(setup, 'stackup') for setup in children(written, 'setup'))
+        beside = source / f'{name}.original.kicad_pcb'
+        # The source's own file tells a stack that we failed to read from one that is not there.
+        stated = beside.exists() and has_stack(parse_board(beside.read_text(encoding='utf-8')))
         return compare_stackup(board_id, board, parse_job(output.read_text(encoding='utf-8')),
-                               has_stackup, losses, kept)
+                               has_stack(written), losses, kept, stated)
 
     def drills():
         folder = work / 'drills'

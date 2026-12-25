@@ -471,6 +471,50 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.stackup(named, job=renamed)['text'], 'right')
         self.assertIn('F.Cu in place of Top side', self.stackup(named)['text'])
 
+    def test_a_source_without_a_stack(self):
+        def bare(**changes):
+            data = board()
+            data['stackup'] = {'nominal_thickness': 1.6, 'strata': [
+                {'id': 'a', 'layer': 'top', 'attributes': {}},
+                {'id': 'c', 'layer': 'bottom', 'attributes': {}},
+                {'id': 'unresolved-interior', 'attributes': {}}], **changes}
+            return data
+
+        def result(data, saved=None, stated=False, **general):
+            job = {**JOB, 'GeneralSpecs': {**JOB['GeneralSpecs'], **general}}
+            return check.compare_stackup('b', data, check.parse_job(json.dumps(job)), False,
+                                         losses(), saved, stated).result()
+        found = result(bare(), parsed())
+        self.assertEqual((found['text'], found['compared']), ('right', 3))
+        # The thickness and the copper layers must still agree.
+        self.assertEqual(result(bare(), BoardThickness=1.0)['text'],
+                         'wrong: board thickness 1.0 mm, expected 1.6 mm')
+        self.assertEqual(result(bare(), LayerNumber=4)['text'],
+                         'wrong: 4 copper layers, expected 2')
+        four = check.parse_board('(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) '
+                                 '(2 "B.Cu" signal)))')
+        self.assertIn('the copper layers are F.Cu, In1.Cu, B.Cu', result(bare(), four)['text'])
+        named = check.parse_board('(kicad_pcb (layers (0 "F.Cu" signal "Top side") '
+                                  '(2 "B.Cu" signal)))')
+        self.assertEqual(result(bare(), named)['text'], 'wrong: Top side in place of F.Cu')
+        data = bare()
+        data['layers']['top']['attributes'] = {'shown_name': 'Top side'}
+        self.assertEqual(result(data, named)['text'], 'right')
+        # Anything that the source does say of its stack is lost without one.
+        gone = 'wrong: no stack in the file'
+        strata = bare()['stackup']['strata']
+        self.assertEqual(result(bare(), stated=True)['text'], gone)
+        self.assertEqual(result(bare(edge_plating=True))['text'], gone)
+        self.assertEqual(result(bare(strata=strata[:2]))['text'], gone)
+        self.assertEqual(result(bare(strata=[*strata, {'id': 'd'}]))['text'], gone)
+        for key, value in [('thickness', 0.035), ('material', 'FR4'), ('finish', 'ENIG')]:
+            for i in range(3):
+                said = [{**sheet, key: value} if j == i else sheet
+                        for j, sheet in enumerate(strata)]
+                self.assertEqual(result(bare(strata=said))['text'], gone, (key, i))
+        self.assertTrue(check.has_stack(parsed(STACK)))
+        self.assertFalse(check.has_stack(parsed('(setup (pad_to_mask_clearance 0))')))
+
     def test_zones(self):
         data = board()
         on = lambda nets: [(net, None) for net in nets]
