@@ -1995,7 +1995,7 @@ class Losses:
     def __init__(self, notes):
         # A note on lone copper says how KiCad checks it, and no difference. One on a refill or on
         # a short of the source explains one kind of difference only: see `refill_zones` and
-        # `short_nets`.
+        # `short_nets`. So does one on a net that the source does not state: see `unknown_net`.
         self.paths = {path for note in notes for path in note['paths']
                       if not (LONE_NOTE.match(note.get('message', ''))
                               or IN_PIECES in note.get('message', '')
@@ -2017,6 +2017,9 @@ class Losses:
 
     def cover_gone(self, path):
         """Whether a note says that the thing at `path` is left out."""
+# What a note starts with that names copper whose net the source does not state: the writer's note,
+# and the one of the command for the pads of a KiCad board.
+UNKNOWN_NET = re.compile(r'The original does not say which net this (?:copper|pad) is on')
         parts = path.split('/')
         return any('/'.join(parts[:n]) in self.left_out for n in range(5, len(parts) + 1))
 
@@ -2041,7 +2044,11 @@ class Losses:
 
 class Cell:
     """One comparison: how much we compared, what is wrong, and what a loss note explains."""
+                              or UNKNOWN_NET.match(note.get('message', ''))
 
+        # The nets that a note says the source does not state.
+        self.unknown_nets = {path for note in notes if UNKNOWN_NET.match(note.get('message', ''))
+                             for path in note['paths']}
     def __init__(self, compared=0):
         self.compared = compared
         self.wrong = []
@@ -2096,6 +2103,13 @@ def pair(expected, actual, position, tolerance, score):
     left, right, pairs = set(range(len(expected))), set(range(len(actual))), []
     for _, i, j in sorted(options):
         if i in left and j in right:
+    def unknown_net(self, losses, path, text):
+        """`differ` for copper whose net the document does not know. `path` is that of the net."""
+        if path in losses.unknown_nets:
+            self.noted.append(text)
+        else:
+            self.differ(losses, path, text)
+
             left.remove(i)
             right.remove(j)
             pairs.append((expected[i], actual[j]))
@@ -2135,7 +2149,9 @@ def short_nets(board_id, board, notes):
 
 def compare_nets(expected, actual, losses, shorted=None):
     """`shorted` is what `short_nets` gives. KiCad gives a via the net of other copper that
-    it touches, so that net is noted where a note names both, and any other net is wrong."""
+    it touches, so that net is noted where a note names both, and any other net is wrong. A net
+    that the document does not know is noted where a note names that very pad or via. KiCad gives
+    a pad no net of its own accord, so a pad of an unknown net must have none."""
     cell = Cell(len(expected))
 
     def same(point, record):
@@ -2157,8 +2173,11 @@ def compare_nets(expected, actual, losses, shorted=None):
             cell.differ(losses, point['path'] + '/number',
                         f'{label}: pin {record["pin"] or "empty"}, expected {point["pin"]}')
         if point['state'] == 'unknown':
-            cell.differ(losses, point['path'] + '/net',
-                        f'{label}: unknown net became {record["net"] or "no net"}')
+            text = f'{label}: unknown net became {record["net"] or "no net"}'
+            if record['net'] and point['ref'] != 'VIA':
+                cell.wrong.append(text)
+            else:
+                cell.unknown_net(losses, point['path'] + '/net', text)
         elif not net:
             text = f'{label}: net {record["net"] or "none"}, expected {point["net"] or "none"}'
             if point['ref'] == 'VIA' and record['net'] in (shorted or {}).get(point['path'], ()):
@@ -2312,8 +2331,8 @@ def compare_tracks(expected, actual, losses, once=False, settings=None):
             cell.differ(losses, f'{path}/width', f'{label}: {read["width"]:g} mm wide, expected '
                                                  f'{track["width"]:g} mm')
         if track['state'] == 'unknown':
-            cell.differ(losses, f'{path}/net',
-                        f'{label}: unknown net became {read["net"] or "no net"}')
+            cell.unknown_net(losses, f'{path}/net',
+                             f'{label}: unknown net became {read["net"] or "no net"}')
         elif not net:
             cell.differ(losses, f'{path}/net', f'{label}: net {read["net"] or "none"}, expected '
                                                f'{track["net"] or "none"}')
@@ -3485,8 +3504,8 @@ def compare_copper(cell, board_id, board, shapes, losses, settings=None):
                 compare_part(cell, {'part': owner_of(board, area), 'path': path}, shape, label,
                              losses)
             if state == 'unknown':
-                cell.differ(losses, net_path,
-                            f'{label}: unknown net became {shape["net"] or "no net"}')
+                cell.unknown_net(losses, net_path,
+                                 f'{label}: unknown net became {shape["net"] or "no net"}')
             elif other_net:
                 cell.differ(losses, net_path, f'{label}: net {shape["net"] or "none"}, '
                                                    f'expected {net or "none"}')

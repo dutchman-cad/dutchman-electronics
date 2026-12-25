@@ -373,6 +373,33 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.nets([bare, via], data=data)['result'], 'wrong')
         self.assertEqual(self.nets([bare, via], self.PAD + '/net', data=data)['result'], 'noted')
 
+    def test_the_note_on_unknown_nets_accepts_the_objects_that_it_names(self):
+        data = board()
+        data['vias']['v']['net'] = {'state': 'unknown'}
+        data['components']['c']['pad_nets'] = {}
+        via, pad = record(None, 'VIA', '', 10, 20), record(None, 'R1', '2', 30, 21)
+
+        def nets(records, *paths, of=data, words='The original does not say which net this copper '
+                                                 'is on, so it has no net in the KiCad board.'):
+            said = check.Losses([{'message': words, 'paths': [f'{path}/net' for path in paths]}])
+            return check.compare_nets(check.neutral_points('b', of), records, said).result()
+
+        both = nets([via, pad], self.VIA, self.PAD)
+        self.assertEqual((both['result'], both['wrong'], len(both['noted'])), ('noted', [], 2))
+        # The command's own words for the pads of a KiCad board.
+        words = 'The original does not say which net this pad is on, and the new file says the same'
+        self.assertEqual(nets([via, pad], self.VIA, self.PAD, words=words)['wrong'], [])
+        # An object that the note does not name.
+        self.assertEqual(nets([via, pad], self.VIA)['wrong'],
+                         ['R1 p at (30, 21): unknown net became no net'])
+        # The note says that the pad has no net, so one that it has is made up.
+        self.assertEqual(nets([via, {**pad, 'net': 'GND'}], self.VIA, self.PAD)['wrong'],
+                         ['R1 p at (30, 21): unknown net became GND'])
+        # It is no excuse for a net that the document states and the file does not have.
+        self.assertEqual(nets([via, pad], self.VIA, self.PAD, of=board())['wrong'],
+                         ['R1 p at (30, 21): net none, expected GND',
+                          'via v at (10, 20): net none, expected SIG'])
+
     def test_bottom_parts_are_mirrored(self):
         placement = {'position': {'x': 5, 'y': 5}, 'rotation': 90, 'side': 'bottom'}
         x, y = check.placed(placement, 1, 2)
