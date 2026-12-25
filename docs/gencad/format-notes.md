@@ -18,7 +18,8 @@ One program wrote every one of these files. What another program writes differen
 
 | Fact | Proof |
 |---|---|
-| `GENCAD 1.4`, `USER "KiCad 10.0.9"`, `DRAWING "<file name>"`, `REVISION " "`, `UNITS INCH`, `INTERTRACK 0`. | Every export |
+| `GENCAD 1.4`, `USER "KiCad 10.0.9"`, `DRAWING "<file name>"`, `UNITS INCH`, `INTERTRACK 0`. | Every export |
+| `REVISION` has the board's revision and a space. It is not read, and a note says so when it is not empty. | `k10-all-features`: `"C1 "`; `" "` in every other export |
 | With `UNITS INCH` every length is in units of 25.4 mm, sizes included. | Every pair |
 | X runs right and Y runs up. A point of KiCad's page at (X, Y) mm is written as (X, -Y) / 25.4. | `k10-one-resistor`: (125, 115) is `PLACE 4.921… -4.527…`; `gencad-negative`: (-25, -15) is `PLACE -0.984… 0.590…` |
 | `ORIGIN x y` is the point to subtract from each board coordinate to get the page point. It is not subtracted from pads and pins. | `gencad-origin.stored`: drill origin (110, 125), `ORIGIN -4.330… 4.921…`, `PLACE 0.590… 0.393…`, and the same part without that option at `PLACE 4.921… -4.527…` |
@@ -38,7 +39,7 @@ One program wrote every one of these files. What another program writes differen
 | Copper that is set off from its hole has its own center; the pad's zero point is the hole. | `k10-round-drill-offset` |
 | `PADSTACK name drill`, then `PAD padname layer 0 0` for each copper layer. `0 0` is all we have seen after the layer. | Every export with pads |
 | A padstack with no `PAD` line has no copper: a bare hole, or with a drill of 0 an opening in the mask or paste. | `k10-mask-faces`, `k10-bare-openings` |
-| Two pads or padstacks may have one name when they are the same. | `k10-all-features`: vias with the same size and different protection |
+| Two pads or padstacks may have one name when they are the same. | `k10-all-features`: vias with the same size and different protection. When they differ, we keep the first one and count the others in a note. |
 
 ## Layers
 
@@ -72,7 +73,7 @@ One program wrote every one of these files. What another program writes differen
 These are faults of the file, so no reader can undo them. A note says so for the pads drawn as polygons.
 
 - **Trapezoids are upside down.** `k10-pad-shapes` pad 2 is 2 mm wide at the top; the export is 4 mm wide there. All trapezoids of one size are one pad in the file, whichever side is the short one.
-- **Pads with cut corners are turned twice** when the pad or its part is turned: the drawing has the turn already, and `PIN` or `ROTATION` adds it again (`k10-pad-shapes-turned`, U1 pad 4 and U2 pad 3).
+- **Pads with cut corners are turned twice** when the pad or its part is turned: the drawing has the turn already, and `PIN` or `ROTATION` adds it again (`k10-pad-shapes-turned`: pad 4 of U1; pad 3 of U2).
 - **A slot has only one size**, along the pad's own X axis (`k10-oval-drills`), so it reads as a round hole.
 - **A pad has one shape for all layers**, the front one (`k10-padstack`). In the same file the pad of U2, a rectangle of 3 x 1.5 mm on the front, uses the drawing of U1's pad 4, a rounded rectangle of 2 x 1.6 mm.
 - Copper pours, copper graphics, silkscreen, solder mask, paste, plating, the thickness, and the stack are not in the file.
