@@ -11,6 +11,11 @@ const BESIDE: f64 = 1e-5;
 /// nearly the same circle, as the round ends of a stroked curve have, leave slivers thinner than
 /// the first pair can tell apart.
 const FINE: (f64, f64) = (1e-8, 1e-7);
+/// [`SNAP`] and [`BESIDE`] for the last try, on edges that are cut until none crosses another.
+const CUT: (f64, f64) = (SNAP, 1e-8);
+/// How often the last try cuts the edges. Moving a cut to its corner can make a new crossing, but
+/// hardly ever more than once.
+const ROUNDS: usize = 8;
 /// A pad with more edges than this is not joined into one outline.
 const MOST_EDGES: usize = 20_000;
 
@@ -145,23 +150,25 @@ pub(super) fn loops(
     steps: &[Step],
     work: &mut WorkMeter,
 ) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
-    match loops_at(steps, (SNAP, BESIDE), work)? {
-        Some(found) => Ok(Some(found)),
-        None => loops_at(steps, FINE, work),
+    for sizes in [(SNAP, BESIDE), FINE] {
+        if let Some(found) = loops_at(&edges(steps, sizes.0), steps, sizes, work)? {
+            return Ok(Some(found));
+        }
+    }
+    match cut_apart(edges(steps, 0.0), CUT.0, work)? {
+        Some(edges) => loops_at(&edges, steps, CUT, work),
+        None => Ok(None),
     }
 }
 
-fn loops_at(
-    steps: &[Step],
-    (snap, beside_by): (f64, f64),
-    work: &mut WorkMeter,
-) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
+/// The edges of all contours that are longer than `least`.
+fn edges(steps: &[Step], least: f64) -> Vec<Edge> {
     let mut edges = Vec::new();
     let contours = steps.iter().flat_map(|step| &step.contours);
     for (contour, points) in contours.enumerate() {
         let ends = points.iter().cycle().skip(1);
         for (a, b) in points.iter().zip(ends) {
-            if a.distance(*b) > snap {
+            if a.distance(*b) > least {
                 edges.push(Edge {
                     a: *a,
                     b: *b,
@@ -170,6 +177,70 @@ fn loops_at(
             }
         }
     }
+    edges
+}
+
+/// The same edges between corners, cut where they meet, until none crosses another. A cut moves to
+/// its corner, and that can make two edges cross that did not cross before: circles that are
+/// nearly the same have chords that cross at almost no angle. `None` when they do not come apart.
+fn cut_apart(
+    mut edges: Vec<Edge>,
+    snap: f64,
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Edge>>, BudgetExceeded> {
+    let mut corners = Corners {
+        snap,
+        ..Corners::default()
+    };
+    for edge in &mut edges {
+        let (a, b) = (corners.number(edge.a), corners.number(edge.b));
+        (edge.a, edge.b) = (corners.place(a), corners.place(b));
+    }
+    edges.retain(|e| e.a != e.b);
+    for _ in 0..ROUNDS {
+        if edges.len() > MOST_EDGES {
+            return Ok(None);
+        }
+        work.spend(edges.len() as u64)?;
+        let index = BoxIndex::new(edges.iter().map(Edge::bounds));
+        let mut pieces = Vec::with_capacity(edges.len());
+        let mut whole = true;
+        for (i, edge) in edges.iter().enumerate() {
+            let mut cuts = Vec::new();
+            for j in index.near(&edge.bounds().grown(snap), work)? {
+                if let Some(other) = edges.get(j).filter(|_| j != i) {
+                    cuts.extend(edge.meetings(other, snap));
+                }
+            }
+            cuts.sort_by(f64::total_cmp);
+            let mut a = edge.a;
+            for t in cuts {
+                let number = corners.number(edge.at(t));
+                let b = corners.place(number);
+                if b != a && b != edge.b {
+                    pieces.push(Edge { a, b, ..*edge });
+                    a = b;
+                    whole = false;
+                }
+            }
+            if a != edge.b {
+                pieces.push(Edge { a, ..*edge });
+            }
+        }
+        edges = pieces;
+        if whole {
+            return Ok(Some(edges));
+        }
+    }
+    Ok(None)
+}
+
+fn loops_at(
+    edges: &[Edge],
+    steps: &[Step],
+    (snap, beside_by): (f64, f64),
+    work: &mut WorkMeter,
+) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
     if edges.len() > MOST_EDGES {
         return Ok(None);
     }
@@ -203,8 +274,8 @@ fn loops_at(
                     (a.y + b.y) / 2.0 + (b.x - a.x) * away * way,
                 )
             };
-            let left = covered(beside(1.0), &edges, &index, steps, work)?;
-            let right = covered(beside(-1.0), &edges, &index, steps, work)?;
+            let left = covered(beside(1.0), edges, &index, steps, work)?;
+            let right = covered(beside(-1.0), edges, &index, steps, work)?;
             // Copper lies to the left of every piece we keep.
             if left && !right {
                 kept.insert((*from, *to));
@@ -341,6 +412,25 @@ mod tests {
         let left: Vec<Point> = left.iter().map(|(x, y)| Point::new(*x, *y)).collect();
         let right = left.iter().map(|p| Point::new(3.0 - p.x, p.y)).collect();
         same(&areas(&[left, right]), &[-2.0, 12.0]);
+    }
+
+    /// Circles that are almost the same, as KiCad's rounded coordinates leave them where a circle
+    /// lies on the round end of a stroke. Their chords cross again and again at almost no angle.
+    #[test]
+    fn circles_that_are_nearly_the_same_have_one_edge() {
+        let circle = |x: f64, y: f64, turn: f64| -> Vec<Point> {
+            let at = |k: u32| (turn + 5.0 * f64::from(k)).to_radians().sin_cos();
+            let on = |(sin, cos): (f64, f64)| Point::new(x + 0.1 * cos, y + 0.1 * sin);
+            (0..72).map(|k| on(at(k))).collect()
+        };
+        for shift in [1e-7, 3e-7, 1e-6, 2e-6, 3e-6, 5e-6, 1e-5] {
+            for turn in [0.0, 1e-4, 1e-3, 0.01, 0.1, 0.5] {
+                let mut circles = vec![circle(0.0, 0.0, 0.0), circle(shift, 0.0, turn)];
+                same(&areas(&circles), &[0.031376]);
+                circles.push(circle(0.0, shift, -turn));
+                same(&areas(&circles), &[0.031376]);
+            }
+        }
     }
 
     #[test]
