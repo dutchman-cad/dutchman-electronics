@@ -31,12 +31,12 @@ so much of what a design file holds is not there to be kept.
 |---|---|---|
 | Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
 | Thickness | Kept. When the set gives none, the file gives none either | Kept. When the set gives none, the distance between the outer copper faces, with a `source.recovery_applied` note |
-| Copper shapes | Kept on every layer. Holes join the edge through zero-width bridges. Our KiCad reader does not read the net back | Kept on every layer, with exact holes and the net |
+| Copper shapes | Kept on every layer. Holes join the edge through zero-width bridges. The net is kept | Kept on every layer, with exact holes and the net |
 | Vias | Through, blind, and buried | The same |
 | Unplated round holes and slots | Each is a pad of the hole's own size, without copper | Each is a `pcb_hole`, which our reader gives back as a cutout |
 | Plated holes that no via and no pad takes | Each is a pad of the hole's own size, without a ring. **A square one is left out, with a note** | Each is a plated hole with a pad of the hole's own size, with a note. The copper around them is kept. **A square one is left out, with a note** |
 | Surface pads of parts | Kept with number, net, and outline | Kept with number, net, and outline. The arcs of a drawn pad become chords, with a note |
-| Parts | Designator, footprint name, value, place, turn, and side | Designator, place, turn, and side. The footprint name and the value get notes |
+| Parts | Designator, footprint name, value, place, turn, and side | The same. A footprint name of more than 256 bytes gets a note |
 | Holes without a part | Each comes back without one. In KiCad, a footprint marked as no part holds it | Each comes back without one, and no part is written |
 | Silkscreen | Kept as filled shapes | Filled rectangles at any turn and whole circles are kept. Every other shape is left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
@@ -44,6 +44,14 @@ so much of what a design file holds is not there to be kept.
 `convert` also keeps the solder paste (on the pads whose own shape an opening is, else as filled
 shapes), the assembly and fabrication drawings, and the part data fields of the component layers
 (`crates/dutchman-electronics/tests/gerber_design_convert.rs`).
+
+## The second trip
+
+What comes back is converted again: a board from Circuit JSON goes on to KiCad, and a board from
+KiCad goes on to Circuit JSON and to KiCad a second time. The same checks hold for the second trip.
+A KiCad board that is written again must say the same as the first one, or a note must name what
+differs: also part fields, locks, groups, settings of mask, paste, and zones, stack sheets, and
+drawings on other layers (`crates/dutchman-electronics/tests/support/board_difference.rs`).
 
 ## The plated holes
 
