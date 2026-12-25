@@ -86,6 +86,7 @@ def kicad(parts):
     out = ['(kicad_pcb', '\t(version 20260206)', '\t(generator "pcbnew")',
            '\t(generator_version "10.0")', '\t(general (thickness 1.6))', '\t(paper "A4")',
            '\t(layers', '\t\t(0 "F.Cu" signal)', '\t\t(2 "B.Cu" signal)',
+           '\t\t(1 "F.Mask" user)', '\t\t(3 "B.Mask" user)',
            '\t\t(5 "F.SilkS" user "F.Silkscreen")', '\t\t(7 "B.SilkS" user "B.Silkscreen")',
            '\t\t(25 "Edge.Cuts" user)', '\t)']
     for ref, footprint, value, x, y, pads, side in parts:
