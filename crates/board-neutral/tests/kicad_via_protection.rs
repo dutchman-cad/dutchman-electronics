@@ -155,6 +155,33 @@ fn a_side_that_says_nothing_stays_unknown() {
     assert_eq!(back, source);
 }
 
+/// `default_via_plugged` of Circuit JSON says that every via is plugged. It goes to KiCad and back
+/// to Circuit JSON without a note.
+#[test]
+fn vias_that_circuit_json_plugs_are_plugged_in_kicad() {
+    let source = br#"[
+        {"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":20,"height":10,
+            "thickness":1.6,"num_layers":2,"default_via_plugged":true},
+        {"type":"pcb_via","pcb_via_id":"v","x":2,"y":1,"outer_diameter":0.6,
+            "hole_diameter":0.3,"layers":["top","bottom"]}]"#;
+    let read_circuit = |bytes: &[u8]| tscircuit_json::CircuitJson.read(bytes).unwrap();
+    let doc = board_neutral::convert_read(&read_circuit(source)).unwrap();
+    let plugged = ViaProtection {
+        plugged: [Some(true); 2],
+        ..ViaProtection::default()
+    };
+    let kicad = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let circuit = dutchman_board_format_tscircuit::encode(&doc, &Budget::default(), false).unwrap();
+    for (board, notes) in [
+        (read(&kicad.bytes).board, kicad.notes),
+        (read_circuit(&circuit.bytes).board, circuit.notes),
+    ] {
+        let found: Vec<_> = vias(&board).iter().map(|v| v.1).collect();
+        assert_eq!(found, [plugged]);
+        assert!(!named(&notes));
+    }
+}
+
 /// Circuit JSON has no element for the settings of one via, so each one that is stated has a note.
 #[test]
 fn circuit_json_names_each_setting_it_loses() {
