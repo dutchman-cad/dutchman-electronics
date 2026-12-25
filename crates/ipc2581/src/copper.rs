@@ -2,15 +2,18 @@
 use super::*;
 
 fn size(a: &Attrs, key: &str) -> Result<f64, ReadError> {
-    let v = num(get(a, key)?)?;
+    let v = length(a, key)?;
     if v <= 0.0 || v > 10_000.0 {
         return Err(bad("size outside limits"));
     }
     Ok(v)
 }
+/// How far, in mm, two numbers of the file that state one length may differ, each rounded to the
+/// six decimals of an inch that our exports have.
+const ROUNDED: f64 = 0.0001;
 /// A width: zero or a size. KiCad writes zero-width lines around filled shapes.
 fn width_of(a: &Attrs) -> Result<f64, ReadError> {
-    let v = num(get(a, "lineWidth")?)?;
+    let v = length(a, "lineWidth")?;
     if !(0.0..=10_000.0).contains(&v) {
         return Err(bad("line width outside limits"));
     }
@@ -91,10 +94,18 @@ fn shape_of(name: &str, a: &Attrs) -> Option<(PadShape, f64, f64)> {
     let shape = match name {
         "Oval" => PadShape::Oval,
         "RectRound" => {
-            let radius = num(a.get("radius")?).ok()?;
-            if radius < 0.0 || radius > x.min(y) / 2.0 {
+            let radius = length(a, "radius").ok()?;
+            // An end that is a half circle has a radius of half the shorter side, and the file
+            // rounds both numbers: 0.035433 and 0.017717 inch for sides of 0.9 mm.
+            let half = x.min(y) / 2.0;
+            if radius < 0.0 || radius > half + ROUNDED {
                 return None;
             }
+            let radius = if radius > half - ROUNDED {
+                half
+            } else {
+                radius
+            };
             PadShape::RoundedRectangle {
                 radius_ratio: radius / x.min(y),
             }
@@ -194,6 +205,7 @@ pub(super) fn read(
     let mut names = Budget::new(MAX_COPIED_NAME_BYTES, "copied net and part name limit");
     let mut copied = Budget::new(MAX_COPIED_SEGMENTS, "copied primitive segment limit");
     let mut r = Reader::from_reader(bytes);
+    let mut units = Units::default();
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
     let mut polygons = BTreeMap::<String, Vec<Part>>::new();
@@ -264,7 +276,8 @@ pub(super) fn read(
                 let name = std::str::from_utf8(e.name().as_ref())
                     .map_err(bad)?
                     .to_string();
-                let a = attrs(e, r.decoder())?;
+                let mut a = attrs(e, r.decoder())?;
+                units.open(&name, &mut a, empty)?;
                 // A Set of negative polarity counts once, and only when it draws something.
                 if negative_set
                     && matches!(
@@ -1049,6 +1062,7 @@ pub(super) fn read(
                 }
             }
             Event::End(e) => {
+                units.close();
                 match e.name().as_ref() {
                     b"Polygon"
                         if path

@@ -56,7 +56,7 @@ pub(super) fn read(
             ));
             continue;
         }
-        let parsed = copper::parse(&bytes)?;
+        let parsed = copper::parse(&bytes, job.info.units)?;
         let span = layer.span.as_ref().and_then(|(first, last)| {
             Some((
                 signals.iter().position(|l| l.name == *first)?,
