@@ -122,6 +122,12 @@ fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
             line = line.saturating_add(1);
         }
         match c {
+            // A line that starts with # says nothing, whatever follows. A quoted # is a letter
+            // of its cell.
+            '#' if !quoted && cells.is_empty() && cell.trim().is_empty() => {
+                cell.clear();
+                while letters.next_if(|&next| next != '\n').is_some() {}
+            }
             '"' if quoted && letters.peek() == Some(&'"') => {
                 cell.push('"');
                 letters.next();
@@ -152,13 +158,8 @@ fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
         cells.push(cell);
         out.push((start, cells));
     }
-    // An empty line, and a line that starts with #, says nothing.
-    out.retain(|(_, cells)| {
-        cells.iter().any(|c| !c.trim().is_empty())
-            && !cells
-                .first()
-                .is_some_and(|c| c.trim_start().starts_with('#'))
-    });
+    // An empty line says nothing.
+    out.retain(|(_, cells)| cells.iter().any(|c| !c.trim().is_empty()));
     Ok(out)
 }
 
@@ -245,6 +246,8 @@ impl ModelMap {
         // The id and name of each file, so that it is read once.
         let mut files: BTreeMap<&Path, (String, String)> = BTreeMap::new();
         let (mut given, mut bare) = (Vec::new(), Vec::new());
+        // The lines of the table that some part took.
+        let mut used = BTreeSet::new();
         for part in &mut outcome.board.components {
             let [reference, footprint, value] =
                 [&part.designator, &part.footprint, &part.comment].map(|t| t.trim().to_lowercase());
@@ -260,6 +263,7 @@ impl ModelMap {
                 .chunk_by(|a, b| a.same_part(b))
                 .next()
                 .unwrap_or_default();
+            used.extend(same.iter().map(|row| row.line));
             part.hidden_models.clear();
             part.models.clear();
             for (i, row) in same.iter().enumerate() {
@@ -334,6 +338,20 @@ impl ModelMap {
         }
         if given.is_empty() && bare.is_empty() {
             say("No row of the user's model map matches a part of this board".into());
+        } else {
+            let unused: Vec<String> = rows
+                .iter()
+                .filter(|row| !used.contains(&row.line))
+                .map(|row| row.line.to_string())
+                .collect();
+            if !unused.is_empty() {
+                say(format!(
+                    "{} row(s) of the user's model map were used for no part of this board, at \
+                     line(s) {}",
+                    unused.len(),
+                    named(&unused)
+                ));
+            }
         }
         if !self.unused.is_empty() {
             say(format!(
@@ -397,6 +415,12 @@ fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Resul
     }
     let model = match cell("model") {
         none if none.is_empty() || none.eq_ignore_ascii_case("none") => None,
+        // A link in a board may name a mesh beside its STEP file. A line of this table names the
+        // very file that it means.
+        file if crate::linked::stem_of_mesh(file).is_some() => {
+            let short: String = file.chars().take(80).collect();
+            return Err(format!("model is {short:?}, a mesh: name a STEP file"));
+        }
         file => Some(folder.join(file)),
     };
     let [dx, dy, dz, rx, ry, rz] = PLACES;
@@ -456,6 +480,30 @@ mod tests {
         assert_eq!((first.turn, first.offset), ([0.0, 0.0, 90.0], [0.0; 3]));
         assert_eq!((second.model.as_ref(), second.line), (None, 5));
         assert_eq!((third.model.as_ref(), third.line), (None, 6));
+    }
+
+    #[test]
+    fn only_a_hash_that_starts_a_line_and_is_not_quoted_is_a_comment() {
+        let table = map("reference,footprint,value,model\n\
+             # 1, \"not closed\n\
+             \x20 # more\n\
+             \"#PWR01\",,,none\n\
+             ,,\"#6-32 nut\",none\n\
+             R1,,#2,none\n")
+        .unwrap();
+        let lines: Vec<usize> = table.rows.iter().map(|r| r.line).collect();
+        assert_eq!(lines, [4, 5, 6]);
+    }
+
+    #[test]
+    fn a_mesh_is_refused_with_its_line() {
+        for name in ["part.stl", "part.WRL", "a/part.wrz", "part.obj", "part.glb"] {
+            let error = map(&format!("reference,model\nR1,ok.step\nR2,{name}\n")).unwrap_err();
+            assert!(
+                error.contains("line 3") && error.contains("mesh"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -545,5 +593,24 @@ mod tests {
         let error = map.apply("other.brd", &mut outcome).unwrap_err();
         assert!(error.contains("line 2"), "{error}");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn lines_that_no_part_used_are_counted_and_numbered() {
+        let table = map("footprint,model,board\n\
+             1X04*,none,\n\
+             TYPO*,none,\n\
+             x,none,other.brd\n\
+             1X*,none,\n")
+        .unwrap();
+        let mut outcome = ReadOutcome::default();
+        outcome.board.components = vec![part("J1", "1X04", "")];
+        table.apply("mine.brd", &mut outcome).unwrap();
+        // The line for another board says nothing about this one.
+        let said = |words: &str| outcome.notes.iter().any(|n| n.message.contains(words));
+        assert!(said(
+            "2 row(s) of the user's model map were used for no part of this board, at line(s) 3 \
+             and 5"
+        ));
     }
 }
