@@ -6328,6 +6328,17 @@ mod model_resolution_tests {
             );
             assert_eq!(placed.parts.len(), 1);
             assert_eq!(placed.parts[0]["name"], "X1");
+            assert!(placed.parts[0]["notes"]
+                .to_string()
+                .contains("footprint box of assumed height 1.000 mm"));
+            let from_file = components_with(
+                &unknown.components,
+                &[],
+                1.6,
+                &[],
+                Some((&r, Bodies::File)),
+            );
+            assert!(from_file.parts.is_empty());
             let text = std::str::from_utf8(&placed.models[0].2).unwrap();
             let (lo, hi) = crate::standard::tests::extent(text);
             for (actual, expected) in lo.into_iter().zip([-1.25, -0.475, 0.0]) {
@@ -6383,13 +6394,8 @@ mod model_resolution_tests {
                 &[],
                 Some((&recognizer, mode)),
             );
-            assert_eq!(placed.parts.len(), usize::from(mode == Bodies::Standard));
-            if mode == Bodies::Standard {
-                assert_eq!(placed.parts[0]["name"], "J1");
-                assert!(placed.parts[0]["notes"]
-                    .to_string()
-                    .contains("footprint box of assumed height 3.000 mm"));
-            }
+            // J1 has a single pad: nobody can solder a part there, so it gets no box.
+            assert!(placed.parts.is_empty(), "{:?}", placed.parts);
         }
     }
 
