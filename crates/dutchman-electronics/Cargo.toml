@@ -11,8 +11,12 @@ publish = false
 [dependencies]
 ipc2581 = { path = "../ipc2581", optional = true }
 odbpp = { path = "../odbpp", optional = true }
+librepcb = { path = "../librepcb", optional = true }
 eagle-brd = { path = "../eagle-brd", optional = true }
 easyeda = { path = "../easyeda", optional = true }
+gencad = { path = "../gencad", optional = true }
+fritzing = { path = "../fritzing", optional = true }
+diptrace = { path = "../diptrace", optional = true }
 # Pure-Rust bounded PNG/JPEG decoding for face texture colors; MIT OR Apache-2.0.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Spatial candidate filtering for geometry checks; MIT or Apache-2.0.
@@ -63,15 +67,20 @@ version = "0.10"
 default-features = false
 
 [features]
-default = ["altium", "kicad", "tscircuit", "gerber", "eagle", "ipc2581", "odbpp", "easyeda"]
+default = ["altium", "kicad", "tscircuit", "gerber", "eagle", "ipc2581", "odbpp", "librepcb", "easyeda", "gencad", "fritzing", "diptrace"]
 # One feature per input format, so a build can leave a format out.
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb", "dep:kicad-sch"]
 ipc2581 = ["dep:ipc2581"]
 # Reads a job from a folder or a ZIP; the ZIP is read by our own code (src/zip.rs).
 odbpp = ["dep:odbpp", "dep:miniz_oxide"]
+# Reads a project from its folder or a .lppz archive; the ZIP is read by our own code (src/zip.rs).
+librepcb = ["dep:librepcb", "dep:miniz_oxide"]
 eagle = ["dep:eagle-brd"]
 easyeda = ["dep:easyeda"]
+gencad = ["dep:gencad"]
+fritzing = ["dep:fritzing"]
+diptrace = ["dep:diptrace"]
 tscircuit = ["dep:tscircuit-json", "dep:ureq"]
 gerber = ["dep:gerber", "dep:miniz_oxide"]
 

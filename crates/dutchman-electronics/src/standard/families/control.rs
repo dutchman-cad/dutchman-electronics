@@ -557,6 +557,7 @@ mod tests {
         let part = Part {
             letters: letters.into(),
             footprint: footprint.into(),
+            led: crate::standard::names_led(footprint),
             pads,
             drawn,
         };

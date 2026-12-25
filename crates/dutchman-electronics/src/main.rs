@@ -2,7 +2,7 @@
 //! Module interface for Dutchman: `info --json`, `detect <file> --json` and
 //! `read <file> --out <dir> --json`. `read` also takes `--param NAME=VALUE` (repeatable) for
 //! the texts that refer to project parameters, `--board NAME` (or the link the project lists)
-//! to choose the board of an Altium project (`.PrjPcb`) that holds several, and
+//! to choose the board of an Altium project (`.PrjPcb`) or a LibrePCB project that holds several, and
 //! `--project FILE` to use a project's parameters (an Altium `.PrjPcb`, or a KiCad `.kicad_pro`
 //! for its text variables) for a board passed on its own, and
 //! `--models <dir>` (repeatable) for folders that hold linked model files, and `--copper all` to
@@ -17,7 +17,7 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
-//! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
+//! `layers <file> [--board NAME] [--json]` lists every layer an Altium, KiCad, or LibrePCB board defines:
 //! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
 //! pair, and how many lines, arcs, areas, texts and pads lie on it.
 //! `schematic <file.kicad_sch> [--json]` lists the parts and nets of a KiCad schematic, with the
@@ -240,8 +240,9 @@ fn detect(path: &str, json: bool) -> ExitCode {
     }
     let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
     // A ZIP keeps its list of files at its end: it is read whole to say whether it holds a
-    // Gerber set.
-    let reply = if dutchman_electronics::is_archive(&head) {
+    // Gerber set. A Fritzing sketch is a ZIP that its first file or its name tells apart.
+    let is_sketch = dutchman_electronics::is_fritzing_archive(&head, extension.as_deref());
+    let reply = if dutchman_electronics::is_archive(&head) && !is_sketch {
         match dutchman_electronics::package::read_file(std::path::Path::new(path)) {
             Ok(bytes) => module::detect_zip(&bytes),
             Err(message) => module::detect_zip_error(&message),

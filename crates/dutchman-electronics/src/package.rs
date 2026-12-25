@@ -199,6 +199,21 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             notes: Vec::new(),
         });
     }
+    // So is a LibrePCB project, whose board `--board` chooses.
+    #[cfg(feature = "librepcb")]
+    if crate::librepcb_project::is_project(path) {
+        if with.project.is_some() {
+            return Err("--project does not apply to a LibrePCB project".into());
+        }
+        return Ok(Input {
+            circuit_json_source: None,
+            path: path.to_path_buf(),
+            bytes: Vec::new(),
+            parameters: with.parameters.to_vec(),
+            variants: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
         let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
@@ -276,6 +291,10 @@ pub fn list_layers(
     #[cfg(feature = "odbpp")]
     if let Some(listed) = crate::odb_job::layers_of(path)? {
         return Ok(("odbpp", listed));
+    }
+    #[cfg(feature = "librepcb")]
+    if let Some(listed) = crate::librepcb_project::layers_of(path, board)? {
+        return Ok(("librepcb", listed));
     }
     let input = open(
         path,
@@ -593,6 +612,12 @@ fn read_board(
     if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
         return crate::gerber_set::read(path, bytes, entry);
     }
+    if let (Some(name), "fritzing") = (entry, format.id()) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP of fab outputs, but {} is a Fritzing sketch",
+            path.display()
+        ));
+    }
     let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }
@@ -874,6 +899,28 @@ fn odb_board(
     Ok(None)
 }
 
+/// The board of a path that holds a tree of files, an ODB++ job or a LibrePCB project, with its
+/// format; `Ok(None)` when it holds neither.
+#[allow(clippy::type_complexity)]
+fn tree_board(
+    path: &Path,
+    selection: &Selection<'_>,
+) -> Result<Option<(Box<dyn board_model::InputFormat>, board_model::ReadOutcome)>, String> {
+    #[cfg(feature = "librepcb")]
+    if let Some(outcome) = crate::librepcb_project::read(path, selection.board)? {
+        if selection.layer_map.is_some() {
+            return Err("--layer does not apply to a LibrePCB project yet".into());
+        }
+        if let Some(name) = selection.entry {
+            return Err(format!(
+                "--entry {name} picks a file inside a ZIP of Gerber files, not of a LibrePCB project; choose a board with --board"
+            ));
+        }
+        return Ok(crate::librepcb().map(|format| (format, outcome)));
+    }
+    Ok(crate::odbpp().zip(odb_board(path, selection)?))
+}
+
 /// Reads an opened board for `convert`, as the design holds it: the texts as the editor shows
 /// them, every part whether fitted or not, and no 3D models looked for. Gives the format's name
 /// and the board, with the notes on how it was opened.
@@ -891,10 +938,10 @@ pub fn read_design(
         .bytes
         .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let odb = odb_board(&input.path, &selection)?;
-    let format = match (&odb, crate::odbpp()) {
-        (Some(_), Some(format)) => format,
-        _ => {
+    let (tree_format, tree) = tree_board(&input.path, &selection)?.unzip();
+    let format = match tree_format {
+        Some(format) => format,
+        None => {
             let extension = crate::extension_of(&input.path).map(|e| {
                 if e == "tsx" {
                     "circuit.json".into()
@@ -906,13 +953,13 @@ pub fn read_design(
                 .ok_or_else(|| "not a board file this module reads".to_string())?
         }
     };
-    if let (Some(name), false, None) = (entry, crate::is_archive(head), &odb) {
+    if let (Some(name), false, None) = (entry, crate::is_archive(head), &tree) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             input.path.display()
         ));
     }
-    let mut outcome = match odb {
+    let mut outcome = match tree {
         Some(outcome) => outcome,
         None => read_design_board(format.as_ref(), input, &selection)?,
     };
@@ -1027,15 +1074,13 @@ pub fn build_selected(
     let head = bytes
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let odb = odb_board(path, selection)?;
-    #[cfg(feature = "odbpp")]
-    let odb = odb.map(crate::odb_job::without_paste);
-    let format = match (&odb, crate::odbpp()) {
-        (Some(_), Some(format)) => format,
-        _ => crate::detect(head, extension.as_deref())
+    let (tree_format, tree) = tree_board(path, selection)?.unzip();
+    let format = match tree_format {
+        Some(format) => format,
+        None => crate::detect(head, extension.as_deref())
             .ok_or_else(|| "not a board file this module reads".to_string())?,
     };
-    if let (Some(name), false, None) = (selection.entry, crate::is_archive(head), &odb) {
+    if let (Some(name), false, None) = (selection.entry, crate::is_archive(head), &tree) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             path.display()
@@ -1065,8 +1110,8 @@ pub fn build_selected(
             None::<board_model::ReadOutcome>
         }
     };
-    let mut outcome = if let Some(outcome) = odb {
-        outcome
+    let mut outcome = if let Some(outcome) = tree {
+        without_paste(outcome, format.as_ref())
     } else if let Some(outcome) = selected_tscircuit {
         outcome
     } else if let Some(mapping) = selection.layer_map {
@@ -1207,6 +1252,21 @@ pub fn build_selected(
     Ok(package)
 }
 
+/// Leaves out the solder paste that the board of an ODB++ job or a LibrePCB project still has: no
+/// package of one draws it.
+fn without_paste(
+    outcome: board_model::ReadOutcome,
+    format: &dyn board_model::InputFormat,
+) -> board_model::ReadOutcome {
+    match format.id() {
+        #[cfg(feature = "odbpp")]
+        "odbpp" => crate::odb_job::without_paste(outcome),
+        #[cfg(feature = "librepcb")]
+        "librepcb" => crate::librepcb_project::without_paste(outcome),
+        _ => outcome,
+    }
+}
+
 /// Builds a package from an already read board, including its notes, models and fonts.
 /// Linked models and text parameters must be resolved before calling this function.
 pub fn build_outcome(
@@ -1217,13 +1277,7 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
-    // A job's board still has its solder paste, which no package of a job draws.
-    #[cfg(feature = "odbpp")]
-    let outcome = if format.id() == "odbpp" {
-        crate::odb_job::without_paste(outcome)
-    } else {
-        outcome
-    };
+    let outcome = without_paste(outcome, format);
     build_outcome_selected(
         outcome,
         format,
