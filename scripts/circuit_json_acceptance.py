@@ -4110,19 +4110,19 @@ def linked_file(url, folder, digests):
 
 def compare_model_counts(cell, raw, board, notes):
     """Each 3D model of the source board is in the document, or a note names it. A body that is
-    only drawn has its note at the part."""
+    only a shape has its note at the part, or at its opacity when nobody can see it. The opacity
+    of a file is a loss of its own: that model is in the document."""
     raw, components = raw['board'], board.get('components', {})
 
     def judge(label, models, there, key, field):
         gone = len(models) - there
         if gone <= 0:
             return
-        bare = [i for i in range(len(models))
-                if not notes.on(key, f'{field}/{i}', f'{field}/{i}/opacity')]
-        named = len(models) - len(bare)
-        if notes.on(key, ''):
-            named += sum(variant(models[i].get('source', 'none'))[0] in ('Extruded', 'Sphere')
-                         for i in bare)
+        named = 0
+        for i, model in enumerate(models):
+            shape = variant(model.get('source', 'none'))[0] in ('Extruded', 'Sphere')
+            named += notes.on(key, f'{field}/{i}') or (
+                shape and notes.on(key, '', f'{field}/{i}/opacity'))
         cell.differ(named >= gone, f'{label}: {gone} of its {len(models)} 3D models did not get '
                                    'into the document')
 

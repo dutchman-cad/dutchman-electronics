@@ -240,8 +240,9 @@ check cannot confirm that meaning.
 A body that tscircuit draws from a `footprinter_string` must stand at its part, with the turn of the
 part, on the part's side. A `cad_component` with neither is wrong.
 
-A model of the source board that did not get into the document needs a note at that model, or at the
-part for a body that is only a shape and no file.
+A model of the source board that did not get into the document needs a note at that model. For a body
+that is only a shape and no file, the note may also stand at the part, or at the `opacity` of the model
+when it is fully see-through. A note at the opacity of a file never says that the model is missing.
 
 ## References
 
@@ -308,6 +309,7 @@ and our reader do, so this check cannot confirm that meaning.
 | The name, the upper and lower face, and the attributes of a sheet of the stack | No element holds a sheet. We ask for a note on each of its measures, and these say nothing more about them |
 | Which paste belongs to which pad | A `pcb_solder_paste` is compared by its place and shape. The source board states the paste of a pad, and a drawing on a paste layer belongs to no pad |
 | A generated body that is missing | A `footprinter_string` is a body that tscircuit makes up from a name. The source has no such body, so none can be lost |
+| Boards with more than ten copper layers | Circuit JSON names the two outer layers and eight inner ones. The writer leaves out the copper of the others, with notes that count it, and this check does not read those counts for copper yet. Such a board comes out wrong, never right |
 | Whether tscircuit draws the elements as we understand them | We compare numbers, not pictures. `scripts/circuit-json-check` runs tscircuit's own parser on the files |
 
 ## What the board says of itself
