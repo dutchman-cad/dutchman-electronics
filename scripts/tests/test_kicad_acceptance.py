@@ -1583,6 +1583,126 @@ class ObjectTests(unittest.TestCase):
         other = '(fp_line (start 1 -7) (end 3 -7) (stroke (width 0.2)) (layer "F.Cu"))'
         self.assertEqual(tracks(other)['wrong'], ['track on F.Cu at (2, 7) is extra'])
 
+    def test_each_copper_line_of_a_part_is_compared_in_one_column(self):
+        owner = {'kind': 'component', 'id': 'c'}
+        arc = {'curve': {'type': 'arc', 'center': {'x': 10, 'y': 10}, 'radius': 2,
+                         'start_angle': 0, 'sweep': 90}}
+        triangle = [line((20, 5), (22, 5)), line((22, 5), (22, 7)), line((22, 7), (20, 5))]
+        none = {'state': 'unconnected'}
+        width = {'type': 'fixed', 'width': 0.2}
+        for name in ('R1', ''):
+            data = {**board(), 'components': {'c': {'designator': name}},
+                    'routes': {
+                        'r': {'layer': 'top', 'net': none, 'width': width, 'owner': owner,
+                              'path': [line((1, 5), (3, 5))]},
+                        'a': {'layer': 'top', 'net': none, 'width': width, 'owner': owner,
+                              'path': [arc]}},
+                    'graphics': {'g': {
+                        'layer': 'top', 'stroke': {'width': 0.2}, 'owner': owner,
+                        'geometry': {'type': 'path', 'path': [line((1, 8), (3, 8))]}}},
+                    'copper_regions': {'p': {'layer': 'top', 'net': none, 'owner': owner,
+                                             'regions': [{'outer': triangle}]}}}
+            pen = '(stroke (width 0.2)) (layer "F.Cu")'
+            route = f'(fp_line (start 1 -5) (end 3 -5) {pen})'
+            round_one = ('(fp_arc (start 12 -10) (mid 11.414214 -11.414214) (end 10 -12) '
+                         f'{pen})')
+            drawing = f'(fp_line (start 1 -8) (end 3 -8) {pen})'
+            area = ('(fp_poly (pts (xy 20 -5) (xy 22 -5) (xy 22 -7)) (stroke (width 0)) '
+                    '(fill yes) (layer "F.Cu"))')
+
+            def both(*items):
+                kept = parsed(f'(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" '
+                              f'"{name}") {" ".join(items)})')
+                strokes = check.neutral_drawings('b', data, ('.Cu',))[0]
+                routes = check.neutral_tracks('b', data)
+                alone = check.tracks_alone(check.file_tracks(kept), strokes, routes)
+                zones = check.compare_zones('b', data, [], check.filled_copper(kept), losses(),
+                                            kept)
+                return (check.compare_tracks(routes, alone, losses()).result()['wrong'],
+                        zones.result()['wrong'])
+
+            with self.subTest(name=name):
+                self.assertEqual(both(route, round_one, drawing, area), ([], []))
+                # A missing one, in the column that it belongs to.
+                self.assertEqual(both(round_one, drawing, area),
+                                 (['track r at (2, 5) is missing'], []))
+                self.assertEqual(both(route, drawing, area),
+                                 (['track a at (11.414, 11.414) is missing'], []))
+                self.assertEqual(both(route, round_one, area),
+                                 ([], ['drawing g at (2, 8) is missing']))
+                self.assertEqual(both(route, round_one, drawing),
+                                 ([], ['copper p on F.Cu at (20, 5) is missing']))
+                # A doubled one counts once.
+                self.assertEqual(both(route, route, round_one, drawing, area),
+                                 (['track on F.Cu at (2, 5) is extra'], []))
+                tracks, zones = both(route, round_one, drawing, area, area)
+                self.assertEqual((tracks, len(zones)), ([], 1))
+                self.assertIn('is extra', zones[0])
+                # Another width, on a route and on a drawing.
+                thick = pen.replace('0.2', '0.3')
+                tracks, zones = both(route.replace(pen, thick), round_one, drawing, area)
+                self.assertEqual((len(tracks), zones), (1, []))
+                self.assertIn('0.3 mm wide, expected 0.2 mm', tracks[0])
+                tracks, zones = both(route, round_one, drawing.replace(pen, thick), area)
+                self.assertEqual((tracks, len(zones)), ([], 1))
+                self.assertIn('0.3 mm wide, expected 0.2 mm', zones[0])
+
+    def test_filled_copper_has_the_part_and_the_lock_of_its_region(self):
+        triangle = [line((20, 5), (22, 5)), line((22, 5), (22, 7)), line((22, 7), (20, 5))]
+        data = {**board(), 'copper_regions': {'p': {
+            'layer': 'top', 'net': {'state': 'unconnected'}, 'locked': True,
+            'owner': {'kind': 'component', 'id': 'c'}, 'regions': [{'outer': triangle}]}}}
+        text = ('(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" "R1") '
+                '(fp_poly (pts (xy 20 -5) (xy 22 -5) (xy 22 -7)) (stroke (width 0)) (fill yes) '
+                '(locked yes) (layer "F.Cu")))')
+
+        def wrong(written, *paths):
+            cell = check.Cell()
+            left = check.compare_copper(cell, 'b', data, check.filled_copper(parsed(written)),
+                                        losses(*paths))
+            self.assertEqual(left, [])
+            return cell.wrong
+        self.assertEqual(wrong(text), [])
+        self.assertEqual(wrong(text.replace('"R1"', '"Z9"')),
+                         ['copper p on F.Cu: in Z9, expected R1'])
+        unlocked = text.replace('(locked yes) ', '')
+        self.assertEqual(wrong(unlocked), ['copper p on F.Cu: not locked'])
+        self.assertEqual(wrong(unlocked, '/boards/b/copper_regions/p/locked'), [])
+        # Of two equal shapes, the one in the right part is taken.
+        cell = check.Cell()
+        both = parsed(text.replace('"R1"', '"Z9"'), text)
+        left = check.compare_copper(cell, 'b', data, check.filled_copper(both), losses())
+        self.assertEqual((cell.wrong, [shape['part'] for shape in left]), ([], ['Z9']))
+
+    def test_a_copper_line_in_another_part_is_wrong(self):
+        data = {**board(), 'routes': {'r': {
+            'layer': 'top', 'net': {'state': 'unconnected'}, 'width': {'width': 0.2},
+            'owner': {'kind': 'component', 'id': 'c'}, 'path': [line((1, 5), (3, 5))]}}}
+        kept = parsed('(footprint "F" (layer "F.Cu") (at 0 0) (property "Reference" "Z9") '
+                      '(fp_line (start 1 -5) (end 3 -5) (stroke (width 0.2)) (layer "F.Cu")))')
+        routes = check.neutral_tracks('b', data)
+        alone = check.tracks_alone(check.file_tracks(kept), [], routes)
+        self.assertEqual(check.compare_tracks(routes, alone, losses()).result()['wrong'],
+                         ['track r at (2, 5): in Z9, expected R1'])
+
+    def test_the_decimal_sign_of_a_dimension(self):
+        def same(wanted, shown, **words):
+            words = {'prefix': '', 'suffix': '', 'override_value': None, **words}
+            return check.same_measure({'format': words}, wanted, shown)
+        self.assertTrue(same('57,15 mm', '57.15 mm'))
+        self.assertTrue(same('57,15', '57,15'))
+        self.assertTrue(same('R 5,2', 'R 5.2', prefix='R '))
+        self.assertTrue(same('2,5x 3,2 mm', '2,5x 3.2 mm', prefix='2,5x '))
+        # Another number, precision, or unit, and other words.
+        for shown in ('57.16 mm', '57.1 mm', '57.150 mm', '5715 mm', '571.5 mm', '57.15 in',
+                      '57.15', '57;15 mm'):
+            self.assertFalse(same('57,15 mm', shown), shown)
+        self.assertFalse(same('57.15 mm', '57,15 mm'))
+        self.assertFalse(same('2,5x 3,2', '2.5x 3.2', prefix='2,5x '))
+        self.assertFalse(same('1,2,3', '1.2.3'))
+        # KiCad does not touch words that stand in place of the number.
+        self.assertFalse(same('57,15', '57.15', override_value='57,15'))
+
     def test_a_dimension_stands_for_its_lines_and_text(self):
         data = {**board(), 'texts': {'t': {'text': '57.15'}, 'u': {'text': 'other'}},
                 'graphics': {'a': {}, 'b': {}, 'c': {}}}
@@ -1601,6 +1721,12 @@ class ObjectTests(unittest.TestCase):
         self.assertEqual(found(''), (['a', 'b', 'c'], ['t', 'u'], []))
         self.assertEqual(found(text.replace('57.15', '58'))[2],
                          ["dimension at (1, 2): shows ['58'], expected '57.15'"])
+        # The same number with a decimal comma, and another one.
+        data['texts']['t']['text'] = '57,15'
+        self.assertEqual(found(text)[2], [])
+        self.assertEqual(found(text.replace('57.15', '57.25'))[2],
+                         ["dimension at (1, 2): shows ['57.25'], expected '57,15'"])
+        data['texts']['t']['text'] = '57.15'
         self.assertEqual(found(text.replace('height -3', 'height -4'))[2],
                          ['dimension at (1, 2): height -4, expected -3 mm'])
         self.assertEqual(found(text + text)[2], ['dimension at (1, 2) is extra'])

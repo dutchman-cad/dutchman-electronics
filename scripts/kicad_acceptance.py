@@ -1544,6 +1544,26 @@ def compare_dimensions(document, board, board_file, user):
                       and value(d, 'layer') == layer
                       and all(math.dist(a, xy(b)) <= TOLERANCE for a, b in zip(
                           ends, children(children(d, 'pts')[0], 'xy')))), None)
+def same_measure(record, wanted, shown):
+    """Whether a dimension shows the text of the document, but for the decimal sign of its number.
+    KiCad 10 writes the number again when it opens a board, with a decimal point where the saved
+    text of the source has a decimal comma. Every digit, the unit, and the words around the number
+    must be the same. A text that replaces the number is no number, so KiCad does not touch it."""
+    if shown == wanted:
+        return True
+    words = record.get('format') or {}
+    if words.get('override_value') is not None:
+        return False
+    before, after = words.get('prefix') or '', words.get('suffix') or ''
+    if not (wanted.startswith(before) and wanted.endswith(after)
+            and len(wanted) >= len(before) + len(after)):
+        return False
+    end = len(wanted) - len(after)
+    number = wanted[len(before):end]
+    return (re.fullmatch(r'[^0-9.,]*[0-9]+,[0-9]+[^0-9.,]*', number) is not None
+            and shown == before + number.replace(',', '.') + wanted[end:])
+
+
         if found is None:
             continue
         left = [d for d in left if d is not found]
@@ -1561,7 +1581,7 @@ def compare_dimensions(document, board, board_file, user):
             texts.add(record['text'])
             wanted = board['texts'][record['text']]['text']
             shown = [text[1] for text in children(found, 'gr_text')]
-            if shown != [wanted]:
+            if len(shown) != 1 or not same_measure(record, wanted, shown[0]):
                 cell.wrong.append(f'{label}: shows {shown}, expected {wanted!r}')
     for extra in left:
         at = xy(children(children(extra, 'pts')[0], 'xy')[0])
