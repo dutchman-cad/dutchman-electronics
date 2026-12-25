@@ -39,6 +39,7 @@ README files and the Altium package checksum manifest are unchanged.
 | Macro output accumulated across primitives | `MAX_MACRO_SEGMENTS`; checked aggregate charge before extending the macro's parts; parse error becomes `ReadError` | Two inline circle primitives with a shared five-unit budget |
 | Aperture definitions and object point-cache amplification | `MAX_APERTURE_SEGMENTS` across definitions and `MAX_FLATTENED_POINTS` across objects, charged before caching/retention; parse error becomes `ReadError` | Two calls to one inline circle macro and one rectangular flash under small shared budgets |
 | Gerber boolean tessellation and reused output | `MAX_BOOLEAN_POINTS`; charge before input tessellation, check each boolean result before reuse or neutral-model conversion; existing callers return errors or report dropped geometry | A single large-radius arc under a small budget and repeated arcs exceeding the production budget |
+| GenCAD lines, words, pieces of drawings, and what parts and tracks copy | `MAX_BYTES` (64 MiB), `MAX_LINES`, `MAX_LINE_BYTES`, `MAX_NAME_BYTES`, `MAX_PIECES` for each drawing, `MAX_JOIN_TESTS` while pieces are joined, `MAX_PINS`, `MAX_SEGMENTS`, `MAX_COPPER`, and `MAX_COPIED_BYTES` over all copied names; `ReadError`. `MAX_LAYERS`, `MAX_INNER`, and `MAX_KINDS` (layers of a padstack, inner layers, kinds of notes) drop what is past them, with a note | 3,000 parts with a shape of 3,000 pins, 200 lines from one point with a small budget, and a name and a line one byte too long |
 | ODB++ root-search path iterator | `MAX_TREE_ENTRIES` and `MAX_LINE_BYTES` before inserting each entry, including duplicate entries; error returned to the caller | Three duplicate paths under a two-entry budget, an oversized path, and an infinite duplicate iterator |
 | ODB++ files read again for layers whose names differ only in case | One folder for each layer name in `matrix::parse`; `ReadError` | Two layers named `F.CU` and `f.cu` |
 | ODB++ pads, vias, hits, and protection records at one position | `MAX_PAD_TESTS` and `MAX_VIA_TESTS`, spent for each pad or via looked at; `ReadError` | 4,500 pads and 4,500 hits at one point, and 4,500 vias and 4,500 plugging records at one point |
@@ -50,6 +51,9 @@ README files and the Altium package checksum manifest are unchanged.
 | IPC-2581 dictionary polygons copied for each pad and graphic | `MAX_COPIED_SEGMENTS` over all copies, spent before each copy; `ReadError` | Three copies of a triangle with a budget of seven segments |
 | IPC-2581 polygons of one dictionary shape, walked at each use | `MAX_PARTS` (256); `ReadError`. Outlines with no stroke beside a filled area are dropped once | 20,000 pads and slots at one point, 20,000 dictionary shapes, and a shape of 257 polygons |
 | Boxes of solder mask drawings compared with each via side (ODB++ and IPC-2581) | `MAX_MASK_REACH_TESTS`; past it the sides left are not said to be tented, with a note | One line and two vias, and a budget of no comparisons |
+| LibrePCB nesting, values, and numbers of one file | `MAX_DEPTH`, `MAX_VALUES`, and `MAX_NUMBER` while the file is parsed, after `MAX_FILE_BYTES`; `ReadError` | 100,000 nested lists, 4,000,001 values, and a file one byte too long |
+| LibrePCB shapes, names, and library files repeated by each placed part | `MAX_PIECES`, `MAX_NAME_BYTES`, and `MAX_LIBRARY_BYTES`, spent before each copy; `ReadError`. `MAX_INNER` and `MAX_LAYERS` for layers, `MAX_TEXT` for a text with its fields | An inner layer count of 4,000,000,000 |
+| LibrePCB files of one folder or archive together | `MAX_INPUT_BYTES` over all files read, and `MAX_ZIP_ENTRIES`; error returned to the caller | None yet |
 | IPC-2581 vendor field names stored for each part | Spent from `MAX_COPIED_VALUE_BYTES` with the values; `ReadError` | An empty part number and a budget one byte short of its field's name |
 | IPC-2581 layers looked up for each feature group, via, and hole | One index of the layers by name; no new limit | 300 added layers with features in two places of the file |
 | STEP names and descriptions | `MAX_STEP_TEXT_BYTES` before geometry at every public writer entry; `StepError::TooLarge` | Oversized quoted name through all writer entry points; oversized descriptions; exact-limit accepted sphere name |
@@ -63,6 +67,25 @@ preflight and excessive moire-ring rejection; we do not duplicate those changes.
 At this base, moire generation still uses its existing `MAX_MOIRE_RINGS` clamp.
 Gerber job JSON remains dependent on the first-pass preflight change for its
 nesting bound; the byte cap alone does not provide that protection.
+
+## KiCad schematics
+
+The schematic reader came after this review. Paths are relative to `crates/kicad-sch/src/`; the
+text itself has the limits of `kicad-sexpr` (`MAX_NODES`, `MAX_DEPTH`, and `MAX_TOKEN_BYTES`).
+
+| Resource | Guard and failure behavior | Regression input |
+|---|---|---|
+| Bytes of the first file and all sheet files | `MAX_INPUT_BYTES` over their sum (`design.rs`); `ReadError` | None |
+| Bytes of the project file | `MAX_PROJECT_BYTES` (`folder.rs`); its variables are left out with a note | A project file that is not JSON (the byte limit has none) |
+| Uses of sheets, which double when each sheet holds two | `MAX_SHEETS` (`design.rs`); `ReadError` | 20 files that each hold the next one twice |
+| Sheets inside sheets | `MAX_SHEET_DEPTH`, and no file inside itself (`design.rs`); the sheet is left out with a note | A file that names itself, and two that name each other |
+| Symbols, lines, and labels over all uses of sheets | `MAX_ITEMS` (`design.rs`); `ReadError` | None |
+| Places compared with wires and buses | Lines found by their row or column, then `MAX_CHECKS` (`nets.rs`); `ReadError` | None |
+| Nets of bus labels | `MAX_MEMBERS` for a label and `MAX_ALIASES` for aliases in a row (`bus.rs`), and `MAX_BUS_NETS` over all (`nets.rs`); the rest is left out with a note, or `ReadError` | `D[0..4000000000]`, and an alias that lists itself twice |
+| Text variables | `MAX_DEPTH`, `MAX_LEN`, and `MAX_STEPS` (`vars.rs`); the variable stays as written, with a counted note | A variable that names itself twice |
+| References that lead from symbol to symbol inside one variable | One `:` at most (`design.rs`); the variable stays as written | `${R1:R1:...}` with 100,000 references |
+| Symbols that extend one another | `MAX_EXTENDS` (`place.rs`); the part is left out with a note | A symbol that extends itself |
+| Pins of one stacked number | `MAX_STACKED` (`place.rs`); the number is taken as written | `[0-4000000000]` |
 
 ## Altium work bounded by the size of the file
 
@@ -121,17 +144,17 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 | <a id="L15"></a>L15 | `altium-pcbdoc/shape_based.rs` | `MAX_ITEMS` (altium-pcbdoc/src/shape_based.rs:37); checked record framing at altium-pcbdoc/src/shape_based.rs:86 |
 | <a id="L16"></a>L16 | `altium-pcbdoc/special_strings.rs` | `MAX_INPUT_BYTES` (board-model/src/lib.rs:31); `MAX_EXPANDED_TEXT` (altium-pcbdoc/src/special_strings.rs:57); `MAX_NAMES` (altium-pcbdoc/src/special_strings.rs:60); checked append at altium-pcbdoc/src/special_strings.rs:196 |
 | <a id="L17"></a>L17 | `altium-pcbdoc/texts.rs` | `MAX_RECORDS` (altium-pcbdoc/src/texts.rs:67); layer indices are u8; `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
-| <a id="L18"></a>L18 | `kicad-pcb/reader.rs` | `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
-| <a id="L19"></a>L19 | `kicad-pcb/reader/layer_list.rs` | `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
-| <a id="L20"></a>L20 | `kicad-pcb/stackup.rs` | `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
-| <a id="L21"></a>L21 | `kicad-pcb/sexpr.rs` | `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
+| <a id="L18"></a>L18 | `kicad-pcb/reader.rs` | `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
+| <a id="L19"></a>L19 | `kicad-pcb/reader/layer_list.rs` | `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
+| <a id="L20"></a>L20 | `kicad-pcb/stackup.rs` | `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
+| <a id="L21"></a>L21 | `kicad-sexpr/lib.rs` | `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13); input bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
 | <a id="L22"></a>L22 | `kicad-pcb/barcode.rs` | 4096 text bytes at kicad-pcb/src/barcode.rs:40; versions 1–40 at kicad-pcb/src/barcode.rs:93; grid ≤177 × 177; three mode costs per substring; eight masks |
 | <a id="L23"></a>L23 | `kicad-pcb/embedded_models.rs` | `MAX_FILES` (kicad-pcb/src/embedded_models.rs:19); `MAX_TOTAL` (kicad-pcb/src/embedded_models.rs:21); `MAX_PACKED` (kicad-pcb/src/fonts.rs:22); `MAX_WINDOW` (kicad-pcb/src/fonts.rs:27) |
 | <a id="L24"></a>L24 | `kicad-pcb/fonts.rs` | `MAX_FILES` (kicad-pcb/src/fonts.rs:20); `MAX_PACKED` (kicad-pcb/src/fonts.rs:22); `MAX_TOTAL` (kicad-pcb/src/fonts.rs:25); `MAX_WINDOW` (kicad-pcb/src/fonts.rs:27); table/name scans capped to 256/512 at kicad-pcb/src/fonts.rs:229 and kicad-pcb/src/fonts.rs:246 |
-| <a id="L25"></a>L25 | `kicad-pcb/geom.rs` | `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13); `MAX_FILL_LOOPS` (kicad-pcb/src/geom.rs:285); `MAX_FILL_POINTS` (kicad-pcb/src/geom.rs:323); `MAX_FILL_TESTS` (kicad-pcb/src/geom.rs:326); Bezier loop ≤4096 at kicad-pcb/src/geom.rs:554; fallback depth 12 at kicad-pcb/src/geom.rs:624 |
-| <a id="L26"></a>L26 | `kicad-pcb/outline.rs` | `MAX_PIECES` (kicad-pcb/src/outline.rs:8); used flags prevent revisiting pieces; polygon helper copies only parsed/bounded points from `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13) |
-| <a id="L27"></a>L27 | `kicad-pcb/padshape.rs` | `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13); fixed rectangle/chamfer loops have four sides; custom primitives kicad-pcb/src/reader.rs:2048 |
-| <a id="L28"></a>L28 | `kicad-pcb/text_vars.rs` | `MAX_DEPTH` (kicad-pcb/src/text_vars.rs:34); `MAX_LEN` (kicad-pcb/src/text_vars.rs:37); `MAX_NAMES` (kicad-pcb/src/text_vars.rs:40); original strings and names from `MAX_NODES` (kicad-pcb/src/sexpr.rs:11); `MAX_DEPTH` (kicad-pcb/src/sexpr.rs:8); `MAX_TOKEN_BYTES` (kicad-pcb/src/sexpr.rs:13) |
+| <a id="L25"></a>L25 | `kicad-pcb/geom.rs` | `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13); `MAX_FILL_LOOPS` (kicad-pcb/src/geom.rs:285); `MAX_FILL_POINTS` (kicad-pcb/src/geom.rs:323); `MAX_FILL_TESTS` (kicad-pcb/src/geom.rs:326); Bezier loop ≤4096 at kicad-pcb/src/geom.rs:554; fallback depth 12 at kicad-pcb/src/geom.rs:624 |
+| <a id="L26"></a>L26 | `kicad-pcb/outline.rs` | `MAX_PIECES` (kicad-pcb/src/outline.rs:8); used flags prevent revisiting pieces; polygon helper copies only parsed/bounded points from `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13) |
+| <a id="L27"></a>L27 | `kicad-pcb/padshape.rs` | `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13); fixed rectangle/chamfer loops have four sides; custom primitives kicad-pcb/src/reader.rs:2048 |
+| <a id="L28"></a>L28 | `kicad-pcb/text_vars.rs` | `MAX_DEPTH` (kicad-pcb/src/text_vars.rs:34); `MAX_LEN` (kicad-pcb/src/text_vars.rs:37); `MAX_NAMES` (kicad-pcb/src/text_vars.rs:40); original strings and names from `MAX_NODES` (kicad-sexpr/src/lib.rs:11); `MAX_DEPTH` (kicad-sexpr/src/lib.rs:8); `MAX_TOKEN_BYTES` (kicad-sexpr/src/lib.rs:13) |
 | <a id="L29"></a>L29 | `gerber/aperture.rs` | `MAX_MACRO_WORDS` (gerber/src/aperture.rs:11); `MAX_EXPRESSION_DEPTH` (gerber/src/aperture.rs:15); `MAX_EXPRESSION_OPERATORS` (gerber/src/aperture.rs:18); `MAX_OUTLINE_VERTICES` (gerber/src/aperture.rs:20); `MAX_VARIABLE` (gerber/src/aperture.rs:22); `MAX_MACRO_SEGMENTS` (gerber/src/aperture.rs:13); `MAX_MOIRE_RINGS` (gerber/src/aperture.rs:24); moire ring behavior belongs to the separate first pass |
 | <a id="L30"></a>L30 | `gerber/component.rs` | `MAX_PAD_CHECKS` (gerber/src/component.rs:21); `MAX_UNREAD_NAMES` (gerber/src/component.rs:23); `MAX_COMPONENTS` (gerber/src/layer.rs:41); objects `MAX_OBJECTS` (gerber/src/layer.rs:17) |
 | <a id="L31"></a>L31 | `gerber/drill.rs` | `MAX_HOLES` (gerber/src/drill.rs:8); `MAX_TOOLS` (gerber/src/drill.rs:10); coordinate format digits 1–7 each at gerber/src/drill.rs:312; total file bytes `MAX_INPUT_BYTES` (board-model/src/lib.rs:31) |
@@ -313,9 +336,9 @@ excluded pending first-pass fix is explicitly marked unbounded in its own row.
 | `reader/layer_list.rs:complete` (kicad-pcb/src/reader/layer_list.rs:117) | S-expression children, layer lists, and emitted objects; nested joins use products of these counts | Bounded: [L19](#L19) |
 | `reader/layer_list.rs:count` (kicad-pcb/src/reader/layer_list.rs:170) | S-expression children, layer lists, and emitted objects; nested joins use products of these counts | Bounded: [L19](#L19) |
 | `reader/layer_list.rs:list` (kicad-pcb/src/reader/layer_list.rs:19) | S-expression children, layer lists, and emitted objects; nested joins use products of these counts | Bounded: [L19](#L19) |
-| `sexpr.rs:limit_numbers` (kicad-pcb/src/sexpr.rs:118) | Recursive walk/destruction of parser nodes; MAX_DEPTH bounds stack use. | Bounded: [L21](#L21) |
-| `sexpr.rs:parse_limited` (kicad-pcb/src/sexpr.rs:161) | Tokens, list nesting, parser nodes, and recursive numeric walk | Bounded: [L21](#L21) |
-| `sexpr.rs:push_token` (kicad-pcb/src/sexpr.rs:153) | Tokens, list nesting, parser nodes, and recursive numeric walk | Bounded: [L21](#L21) |
+| `lib.rs:limit_numbers` (kicad-sexpr/src/lib.rs:118) | Recursive walk/destruction of parser nodes; MAX_DEPTH bounds stack use. | Bounded: [L21](#L21) |
+| `lib.rs:parse_limited` (kicad-sexpr/src/lib.rs:161) | Tokens, list nesting, parser nodes, and recursive numeric walk | Bounded: [L21](#L21) |
+| `sexpr.rs:push_token` (kicad-sexpr/src/lib.rs:153) | Tokens, list nesting, parser nodes, and recursive numeric walk | Bounded: [L21](#L21) |
 | `stackup.rs:fields` (kicad-pcb/src/stackup.rs:39) | S-expression children, layer lists, and emitted objects; nested joins use products of these counts | Bounded: [L20](#L20) |
 | `stackup.rs:read` (kicad-pcb/src/stackup.rs:72) | S-expression children, layer lists, and emitted objects; nested joins use products of these counts | Bounded: [L20](#L20) |
 | `text_vars.rs:expand` (kicad-pcb/src/text_vars.rs:149) | Substitution nesting, generated strings, and diagnostic names | Bounded: [L28](#L28) |

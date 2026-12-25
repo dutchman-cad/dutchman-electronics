@@ -1,6 +1,6 @@
 # Reader note inventory
 
-We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations, and so were two IPC-2581 messages about holes without a pad. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations, and so were two IPC-2581 messages about holes without a pad. So were two Altium messages that count what is past a limit. So were the messages of the LibrePCB reader. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
@@ -79,6 +79,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:1921` | hidden 3D model(s) were left out, as KiCad hides them |
 | `crates/kicad-pcb/src/reader.rs:2280` | pad(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:3064` | chain(s) of Edge.Cuts lines that do not close were left out of the outline |
+| `crates/kicad-pcb/src/reader.rs` | further board(s) with an outline of their own on Edge.Cuts were read beside the biggest one |
 | `crates/kicad-pcb/src/reader.rs:3073` | closed Edge.Cuts shape(s) outside the outline were left out |
 | `crates/gerber/src/component.rs:171` | placed {} part(s) from the component layers {}, with no 3D models (a part whose  pads make a package the package writer knows gets its standard body); the layers'  outlines, pins, and other objects are not part of the board model and were not read |
 | `crates/gerber/src/component.rs:182` | {} ComponentMain flash(es) without a .C (reference designator) were left out: {} |
@@ -136,11 +137,79 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/lib.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was  omitted |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) that the layer mapping changes: their zone connection settings were omitted |
 | `crates/kicad-pcb/src/reader.rs:2883` | {count} pad(s) on a layer without a side: their solder paste was omitted |
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) have no body drawn: each footprint has one pad or none and its  name does not tell what it is: {parts} |
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) are named as bare copper or print, such as a test point, a solder  jumper, or a logo, and have no 3D body: {parts} |
+| `crates/librepcb/src/library.rs` | {n} pad function(s), such as a test pad or a fiducial: omitted; the pads are kept |
+| `crates/librepcb/src/library.rs` | {n} drawing(s) marked as a place to click on in the editor: the mark is omitted |
+| `crates/librepcb/src/library.rs` | {n} library item(s) with facts about themselves (description, keywords, author, parts to order): omitted |
+| `crates/librepcb/src/library.rs` | {n} copper clearance(s) of a package: omitted |
+| `crates/librepcb/src/circuit.rs` | {n} bus(es): omitted; their nets are kept |
+| `crates/librepcb/src/circuit.rs` | {n} more assembly variant(s): omitted; every part is kept |
+| `crates/librepcb/src/circuit.rs` | {n} rule(s) of a net class: omitted |
+| `crates/librepcb/src/circuit.rs` | {n} order part(s) of a component (part number and manufacturer): omitted |
+| `crates/librepcb/src/lib.rs` | {n} fact(s) about the project (author and date): omitted |
+| `crates/librepcb/src/texts.rs` | {n} letter spacing(s) of texts: omitted |
+| `crates/librepcb/src/board.rs` | {n} setting(s) of the editor (grid, font, preferred footprints, width of new traces): omitted |
+| `crates/librepcb/src/board.rs` | {n} group(s) of export settings: omitted |
+| `crates/librepcb/src/board.rs` | {n} group(s) of limits of the design check: omitted |
+| `crates/librepcb/src/board.rs` | {n} accepted warning(s) of the design check: omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) that the circuit does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) with a setting for glue: the setting is omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) with a 3D model in the project: the model is omitted |
+| `crates/librepcb/src/board.rs` | {n} part(s) whose device, package, or footprint is not in the project's library: their pads and drawings are omitted |
+| `crates/librepcb/src/board.rs` | {n} bent slot(s) of pads: the hole is omitted, and the pad is kept |
+| `crates/librepcb/src/board.rs` | {n} pad(s) whose outline holds no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} pad(s) with a paste setting in millimeters, which no file explains: omitted |
+| `crates/librepcb/src/board.rs` | {n} bent slot(s) without plating: omitted |
+| `crates/librepcb/src/board.rs` | {n} drawing(s) on a layer we cannot place: omitted |
+| `crates/librepcb/src/board.rs` | {n} hidden grab area(s) of the editor: omitted |
+| `crates/librepcb/src/board.rs` | {n} plated cutout(s): cut out, and the plating of the edge is omitted |
+| `crates/librepcb/src/board.rs` | {n} filled drawing(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} drawing(s) with lines of no width and no filling: omitted |
+| `crates/librepcb/src/board.rs` | {n} text(s) on the mask, on an outline, or on a layer we cannot place: omitted |
+| `crates/librepcb/src/board.rs` | {n} trace(s) on a layer the board does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} trace(s) with an end we cannot find, such as a pad of a part that is not in the library: omitted |
+| `crates/librepcb/src/board.rs` | {n} trace(s) without a length: omitted |
+| `crates/librepcb/src/board.rs` | {n} plane(s) without an area or on a layer the board does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} layer(s) of a keepout zone that the board does not have: omitted |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s) that keep mask openings out: that setting is omitted |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s) on no copper layer of the board: omitted |
+| `crates/librepcb/src/board.rs` | {n} outline(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} cutout(s) of a board without an outline: omitted |
+| `crates/librepcb/src/board.rs` | {n} outline(s) beside the board's largest one: omitted |
+| `crates/librepcb/src/board.rs` | {n} cutout(s) that hold no area: omitted |
+| `crates/librepcb/src/board.rs` | {n} lock(s) of drawings, zones, and pads against moving: omitted |
+| `crates/librepcb/src/board.rs` | {n} plane(s): the file never holds their copper, and no copper is made up, so it is omitted |
+| `crates/dutchman-electronics/src/librepcb_project.rs` | LibrePCB: {n} drawing(s) on solder paste are omitted |
+| `crates/fritzing/src/notes.rs` | Fritzing: omitted {count} {things}: {why} |
+| `crates/fritzing/src/notes.rs` | Fritzing: omitted {} more things |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the outline of {count} more board(s): we read one board of a sketch, so the largest one is used, and what lies on the others stays in its place beside it |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the ring around {count} hole(s): no sketch shows whether it is copper |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the pads of {count} part(s): they come from Fritzing's parts library, and the file does not hold their drawings |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} copper shape(s) in the drawings of parts that belong to no pin |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the silkscreen drawing of {count} part(s) on the bottom: no sketch shows where it is printed then |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} silkscreen shape(s) in the drawings of parts, on a layer that the part file does not name |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} shape(s) in the drawings of parts, on no layer that we know |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the end of {count} data field(s) of parts, or all of it: we keep 100 fields of a part, with 200 letters each |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted the printed name of {count} part(s): no sketch shows where it stands |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count} pad(s) have copper on the bottom only, because the board has one copper layer: the copper on the top is omitted, and the holes are not plated |
+| `crates/diptrace/src/read.rs` | DipTrace: omitted {count} {things}: {why} |
+| `crates/diptrace/src/read.rs` | DipTrace: the copper of plane layer {} is omitted: DipTrace does not save it |
+| `crates/diptrace/src/read.rs` | DipTrace: the filled copper of {without_copper} copper pour(s) is omitted: it is not in the file. Fill the pours in DipTrace and save the board again |
+| `crates/diptrace/src/read.rs` | DipTrace: the saved copper of the pours is not in the form we read |
+| `crates/diptrace/src/read.rs` | DipTrace: the saved copper of a pour is too large or too tangled to read |
 
 ## Assumed values
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/dutchman-electronics/src/package.rs` | {count} component(s) have a 3D body in the file that could not be built; each got a  standard {package} body (recognized from its pads): {names} |
+| `crates/dutchman-electronics/src/package/over_block.rs` | the file's body of this part could not be built ({why}), so a body of its package stands  in: the size follows the pads, and the height is {the file's or its own} |
+| `crates/gencad/src/layers.rs` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
+| `crates/gencad/src/tracks.rs` | via(s) whose padstack does not say where they end: they are read as through vias |
+| `crates/gencad/src/parts.rs` | part(s) with the name of another one: the file gives nets by the names of parts, so a pad may have the net of the other part's pad |
+| `crates/gencad/src/parts.rs` | part(s) with the value of their device: KiCad gives parts with one footprint one device, so it may be the value of another part |
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's |
 | `crates/kicad-pcb/src/reader.rs` | curve(s) past the 4,000,000 straight pieces we draw for one board (omitted) |
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) past the 500,000 straight pieces we draw in the pads of one board (omitted) |
@@ -206,6 +275,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/copper.rs:500` | vias drawn with their outer ring on inner layers too; the design rules set another size there |
 | `crates/eagle-brd/src/copper.rs:505` | vias saved with a ring smaller than their hole, drawn without a ring |
 | `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
+| `crates/gerber/src/assemble.rs` | we read {name} as the board outline: no file says that it is the outline, and the lines of this one alone run around all of the copper |
+| `crates/gerber/src/assemble.rs` | ; {inside} closed path(s) inside it were not read as cutouts |
+| `crates/gerber/src/assemble.rs` | {name} was not taken for the board outline, although its lines run around all of the copper: we could not read {files}, which could be the outline too |
 | `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
 | `crates/gerber/src/assemble.rs` | {name} states no polarity (.FilePolarity): it was read as positive, so what it draws is solder mask and the rest of the board is open |
 | `crates/gerber/src/lib.rs` | {name} states no polarity (.FilePolarity): what it draws was read as the openings of the solder mask |
@@ -216,6 +288,35 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
+| `crates/kicad-sch/src/design.rs` | {guessed} symbols do not say what they are called on their sheet; we took their first or their written reference |
+| `crates/kicad-sch/src/parts.rs` | {unnumbered} references have no number yet; the symbols that share one are listed as one part, and KiCad names their nets differently |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have two equally strong global names on different sheets; KiCad may show the other one |
+| `crates/kicad-sch/src/nets.rs` | {count} nets have the name of another net and got a number behind it; KiCad may number them the other way around |
+| `crates/kicad-sch/src/file.rs` | the schematic has bytes that are not UTF-8 text; they were replaced |
+| `crates/dutchman-electronics/src/model_map.rs` | {count} row(s) of the user's model map were used for no part of this board, at  line(s) {lines} |
+| `crates/librepcb/src/rules.rs` | {n} rule(s) for pads on outer layers that no file explains: each pad keeps its own shape |
+| `crates/librepcb/src/texts.rs` | {n} field(s) of texts and values that we cannot fill in: kept as written |
+| `crates/librepcb/src/texts.rs` | {n} text(s) too long with their fields: kept as written |
+| `crates/librepcb/src/texts.rs` | {n} text(s) that turn themselves upright, at a turn that no file proves: assumed |
+| `crates/librepcb/src/texts.rs` | {n} text(s) of several lines: the distance between the lines is assumed |
+| `crates/librepcb/src/board.rs` | {n} board thickness not in the file: 1.6 mm assumed |
+| `crates/librepcb/src/board.rs` | {n} object(s) on a net that the circuit does not have: read without a net |
+| `crates/librepcb/src/board.rs` | {n} pad(s) with a shape of their own on inner layers, which the file does not give: the outer shape is used there |
+| `crates/librepcb/src/board.rs` | {n} pad(s) of version 0.1, which says nothing of a pad's paste: paste by the board's rule is assumed |
+| `crates/librepcb/src/board.rs` | {n} outline(s) that do not end where they start: closed with a straight line |
+| `crates/librepcb/src/board.rs` | {n} drawing(s) of a documentation layer with lines of no width: drawn 0.05 mm wide |
+| `crates/librepcb/src/board.rs` | {n} square or octagonal via(s): read as round |
+| `crates/librepcb/src/board.rs` | {n} keepout zone(s): what each setting keeps out is taken from its name |
+| `crates/librepcb/src/board.rs` | {n} board without an outline: its shape is not known |
+| `crates/librepcb/src/board.rs` | {n} outline(s) inside the board's outline: read as cutouts |
+| `crates/fritzing/src/sketch.rs` | Fritzing: the sketch states no board thickness, no solder mask, and no solder paste: 1.6 mm and 0.035 mm of copper are assumed |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count shapes} inside the outline {is or are} read as cut out of the board: no sketch that we have seen shows how such a shape is meant |
+| `crates/fritzing/src/sketch.rs` | Fritzing: curves in the outline and in drawings are made of short straight lines |
+| `crates/fritzing/src/sketch.rs` | Fritzing: the font of the texts is not in the file: they are drawn in our own letters, with capitals 0.7 times as high as the font size |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count pads} on other sides in the drawing than in the part file: only the sides that both name are read |
+| `crates/diptrace/src/read.rs` | DipTrace: the file's layer stack does not name each copper layer once, from top to bottom: a board 1.6 mm thick with evenly spaced copper is assumed |
+| `crates/diptrace/src/read.rs` | DipTrace: a part has DipTrace's HorzFlip mark, which we do not know: it is placed as if it had none |
+| `crates/diptrace/src/read.rs` | DipTrace: texts in DipTrace's own line font are drawn in ours: their height and pen are the file's, the letters' widths are close to it |
 
 ## Unsupported records
 
@@ -302,6 +403,13 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs` | no component layer: {} part(s) were made from the .P attributes of the copper layers, each at the middle of its pads at rotation 0, with no footprint name or value |
 | `crates/kicad-pcb/src/reader.rs:1988` | footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained) |
 | `crates/kicad-pcb/src/reader.rs` | footprint(s) marked to pass a design check without a courtyard or with bridged mask openings (the marks are not retained) |
+| `crates/librepcb/src/notes.rs` | {n} unknown record(s) {record} in {parent}: omitted |
+| `crates/librepcb/src/notes.rs` | {n} more unknown record(s): omitted |
+| `crates/librepcb/src/board.rs` | {n} locked flag(s) (editor state is not retained) |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count} trace(s) have more data than we know, perhaps a curve, which is omitted: drawn straight |
+| `crates/fritzing/src/sketch.rs` | Fritzing: omitted {count} connection(s): the other end is not in the sketch |
+| `crates/kicad-sch/src/lib.rs` | {} text variables are not known and stay as they are written |
+| `crates/kicad-sch/src/nets.rs` | {count} sheet pins have no hierarchical label of their name on the sheet below; nothing is connected through them |
 
 ## Limits reached
 
@@ -318,11 +426,16 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
 | `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
 | `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+| `crates/kicad-sch/src/lib.rs` | {} text variables name each other without end or make a text too long; they stay as they are written |
 
 ## Retained information
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/dutchman-electronics/src/package/over_block.rs` | the file's plain block of {size} was replaced by a body of its package: the size follows  the pads, and {the height is the block's or the height stays} |
+| `crates/board-neutral/src/repair.rs` | {The board outline or A cutout of the board outline} crossed itself{near} in steps  shorter than 0.01 mm. We took {count} such step(s) out of it, and no part of it moved by  more than 0.01 mm. |
+| `crates/gencad/src/lib.rs` | file(s) with names that are not UTF-8 text: each byte we cannot read shows as {} |
+| `crates/gencad/src/parts.rs` | pad(s) drawn as polygons may differ from the board: KiCad 10 exports trapezoids upside down, and turns pads with cut corners twice |
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
 | `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take {least} mm as minimum width, less than the polygon's edge width of {width} mm, so that a refill keeps wide copper that only narrower copper joins{, and no narrower than the design rule msWidth, which we assume from its name is the board's smallest copper width}; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
@@ -457,6 +570,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2856` | board variant(s) listed twice (read once) |
 | `crates/kicad-pcb/src/reader.rs:2869` | footprint variant entr(ies) for {}, a variant the board does not list (not  read) |
 | `crates/kicad-pcb/src/reader.rs:3057` | board(s) with no closed outline on Edge.Cuts |
+| `crates/kicad-pcb/src/reader.rs:5388` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because nothing on that layer closes without that |
 | `crates/kicad-pcb/src/reader.rs:3092` | embedded font(s) ({}) that no text uses were not handed over |
 | `crates/kicad-pcb/src/stackup.rs:30` | stack-up field(s) not used by the geometry model |
 | `crates/kicad-pcb/src/stackup.rs:34` | stack-up field(s) with invalid numeric value; not used: {detail} |
@@ -601,3 +715,21 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model checksum(s) were not checked |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model(s) with no checksum, which KiCad 10 reports as an error |
+| `crates/librepcb/src/texts.rs` | {n} empty text(s): nothing to draw |
+| `crates/librepcb/src/board.rs` | {n} copper layer(s) whose depth and thickness are not in the file: 0.035 mm thick and evenly spaced |
+| `crates/librepcb/src/board.rs` | {n} further hole(s) of a pad: each is read as a pad of its own |
+| `crates/librepcb/src/board.rs` | {n} plane(s) kept without copper: they have none until you fill them |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count nets} the label or voltage of another net without a connection to it: they stay apart, with a number behind the name |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count} net(s) have more than one label: the first in the alphabet is the name, and the others are omitted |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count connected library parts} that the file does not hold may join pins inside, which would make one net of two |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count wires} to the breadboard or schematic view: only the connections were read |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count parts} the same name as another one |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count parts} at least partly outside the board |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count pieces of copper} on the top, though the sketch says that the board has copper on the bottom only: read as drawn |
+| `crates/fritzing/src/sketch.rs` | Fritzing: {count areas} copper fills out: no sketch shows whether traces, vias, or parts may be there |
+| `crates/fritzing/src/sketch.rs` | Fritzing: the sketch does not say which net a copper fill is on, or a picture made of copper |
+| `crates/dutchman-electronics/src/overlay.rs` | {name}: ink past the board edge or over a cutout is cut off, as on a finished board |
+| `crates/diptrace/src/read.rs` | DipTrace: a copper pour is filled with lines ({}): its saved copper is read, but a program that fills it again makes it solid |
+| `crates/diptrace/src/read.rs` | DipTrace: {without_copper} copper pour(s) come without their filled copper, which is not in the file: fill the zones |
+| `crates/kicad-sch/src/file.rs` | {derived} library symbols extend another one inside the file; they get its pins, which KiCad 10.0.9 leaves out of its netlist |
+| `crates/kicad-sch/src/parts.rs` | {doubled} references are on more than one symbol of the same unit |

@@ -2,15 +2,27 @@
 use board_model::*;
 mod copper;
 mod dimensions;
+mod facts;
 mod layers;
 mod mapping;
 mod mask;
 mod outline;
 mod pour;
 mod rules;
+mod schematic;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The library of each part of a board, which the board model does not hold.
+pub fn circuit_facts(bytes: &[u8]) -> Result<circuit::CircuitFacts, ReadError> {
+    facts::board(bytes)
+}
+
+/// Which pad of each part is which pin of its symbol, from a schematic (`.sch`).
+pub fn schematic_facts(bytes: &[u8]) -> Result<circuit::CircuitFacts, ReadError> {
+    schematic::read(bytes)
+}
 
 #[derive(Debug, Default)]
 pub struct Eagle;

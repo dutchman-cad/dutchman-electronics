@@ -1,0 +1,224 @@
+# Board data
+
+A board that has LEDs gets a second file beside its design: what the board's files say about
+each LED, such as its color, the net that switches it, and where its light comes from. The
+shapes are not in it. A simulation or a viewer can use it to light the LEDs of the design.
+
+The file's `schema` is `dutchman.board-data/1`, and
+[schemas/dutchman.board-data-1.schema.json](../schemas/dutchman.board-data-1.schema.json) is its
+JSON Schema.
+
+## When it is written
+
+| Command | File |
+|---|---|
+| `read <board> --out DIR` | `DIR/board-data.json`. The manifest names it: `"board_data": {"schema": "dutchman.board-data/1", "file": "board-data.json"}` |
+| `convert <board> --to … --out FILE` | `<name>.board-data.json` beside `FILE`, where `<name>` is the output's file name without its ending |
+
+An existing file of that name with exactly the same bytes is left as it is. A different one is
+replaced only with `--force`.
+
+We look for LEDs in KiCad boards (`.kicad_pcb`) and in Eagle and Fusion Electronics boards
+(`.brd`). For every other format we write no file. A board in which we find no LED gets no file
+either, and its output is what it would be without this feature.
+
+## One rule
+
+Nothing is guessed. What the files do not prove is `null` or `"unknown"`. A reference such as D7
+says nothing about a color, and neither does the usual color of anything.
+
+A version that adds a field keeps `/1`, so a reader ignores names it does not know. A field that
+is renamed or removed means `/2`. A missing section means that the version that wrote the file
+did not look for it; an empty list means that it looked and found none.
+
+## Fields
+
+### Top level
+
+| Field | Meaning |
+|---|---|
+| `schema` | `dutchman.board-data/1` |
+| `board` | The board's name |
+| `units` | `mm` |
+| `source.format` | The input format, as in the manifest (`kicad_pcb`, `eagle_brd`) |
+| `source.files` | The names of the files that were read: the board, and its schematic when it was used |
+| `led_types` | The kinds of LED on the board, by name |
+| `leds` | One entry for each LED |
+
+Coordinates are those of the design, the same as in `manifest.json`: millimeters, X to the
+right, Y up, Z up, with the bottom face of the board at z = 0.
+
+A KiCad board file counts Y down, while the places here count Y up, also beside a converted KiCad
+board.
+
+### `leds[]`
+
+| Field | Meaning |
+|---|---|
+| `body` | The name of the LED's body in the design; `null` when the design has no body for it (`--bodies none`) |
+| `ref` | The part's reference, such as `D7` |
+| `label` | The name printed beside it, when the board says which text is the LED's own; else `null` |
+| `type` | A key of `led_types` |
+| `at` | `[x, y, z]`: the center of the top of the lens, where the light comes from. For an LED on the bottom face this is its lowest point. `null` when the LED has no body or we do not know how high the body is |
+| `rotation_deg` | The part's turn, counter-clockwise |
+| `side` | `top` or `bottom` |
+| `protocol` | `null` for a plain LED; `ws2812` or `sk6812` for an addressable LED that the files name so |
+| `chain` | `null`, or an addressable LED's `data_in_net`, `data_out_net`, and `index`: its place in the chain, from 1. `index` is `null` when the chain has no start, as in a ring |
+| `channels` | One entry for each light in the part; a plain LED has one |
+
+`at` comes from the body in the design. A standard body has the typical size of its package, not
+one maker's numbers. A model file gives its own size. A plain box over a footprint has a height
+that we only assume, so `at` is then `null`, and a note says so.
+
+### `channels[]`
+
+| Field | Meaning |
+|---|---|
+| `color` | `red`, `orange`, `amber`, `yellow`, `green`, `blue`, `purple`, `pink`, `white`, or `unknown` |
+| `net` | The net whose level lights the channel; `null` if unknown, and for a channel that is always lit |
+| `rail` | The supply net; `null` if unknown |
+| `lit_when` | `low`: lit while `net` is low. `high`: lit while `net` is high. `always`: lit while the supply has power. `unknown` |
+| `series_ohm` | The sum of the resistors in series with the LED, in ohms; `null` when there is none or a value cannot be read |
+| `through` | The references of the parts between the LED and the net or supply, such as `["R3", "Q2"]` |
+| `from` | For `color`, `circuit` (`lit_when`, `net`, and `rail`), and `series_ohm`: `schematic`, `parts list`, `layout`, or `null` when the answer is unknown. This version reads no parts list |
+
+An addressable LED has the channels red, green, and blue (and white for an RGBW part), with
+`net` `null` and `lit_when` `unknown`: data drives them, not a level.
+
+### `led_types`
+
+| Field | Meaning |
+|---|---|
+| `package` | The size or package, such as `0805`, `3mm`, or `5050` |
+| `lens` | `clear` or `diffused` when a name or a value in the files says so; else `unknown` |
+| `off` | The unlit body's `color` and `opacity`, as the design draws it; `null` when the body comes from a model file or is missing |
+| `on` | For each channel color, the lit look: `color` and `strength`. A color that is not here is unknown: draw the channel unlit |
+
+A reader finds the lit look of a channel as `led_types[type].on[channel.color]`. `strength` is
+for full brightness; a simulation multiplies it by its own level from 0 to 1.
+
+The lit colors are our own choice, not a measurement of any part:
+
+| Channel color | Lit color |
+|---|---|
+| `red` | `#ff2a1a` |
+| `orange` | `#ff7a00` |
+| `amber` | `#ffae00` |
+| `yellow` | `#ffd800` |
+| `green` | `#20ff40` |
+| `blue` | `#2060ff` |
+| `purple` | `#9020ff` |
+| `pink` | `#ff40a0` |
+| `white` | `#ffffff` |
+
+## What counts as proof
+
+### Is a part an LED
+
+A part is an LED when one of these holds:
+
+- its footprint and pads are drawn as an LED body (the same decision that draws the body; the
+  letters `led` at the end of `filled`, `sealed`, `controlled`, or `pulled` do not count);
+- its reference is `LED` and a number;
+- a footprint, library, symbol, or device name, or a value, has a word that begins with `led`,
+  or holds `chipled`, `smdled`, `smtled`, `smartled`, or `rgbled`;
+- it is a `D` reference whose whole value is a color, such as `GREEN`;
+- a name or a value names a WS2812 or an SK6812.
+
+A `D` reference alone is not enough. A part with the reference letters of a resistor, a
+capacitor, a coil, a connector, a switch, a transistor, a fuse, or a test point is not an LED,
+whatever it is called, and neither is a part called a driver, a controller, an OLED, or an LCD,
+or one with fewer than two or more than eight pad numbers. `U` and `IC` parts are LEDs only when
+they are addressable.
+
+### Color and lens
+
+A color comes from a word in the value, in a footprint, library, symbol, or device name, or in a
+field whose name says color: `red`, `orange` (`org`, `orn`), `amber` (`amb`), `yellow` (`yel`,
+`ylw`), `green` (`grn`), `blue` (`blu`), `purple`, `pink`, `white` (`wht`), and `rgb` or `rgbw`.
+When two texts name different colors, we take none. A part number does not give a color: we have
+no table from a source that we could check.
+
+### Which pad is the anode
+
+A pad's name can be the pad's number in the footprint (Eagle's pads are often named `A` and
+`C`), the pin name that a KiCad board stores with the pad (`pinfunction`), or the pin name of
+the schematic's symbol. `A`, `AN`, `ANODE`, and `+` name an anode. `K`, `C`, `CATHODE`,
+`KATHODE`, and `-` name a cathode. On a part with two pads, one named end proves the other.
+`1` and `2` prove nothing, and then `lit_when` is `unknown`.
+
+For a part with several colors, the pins must name them: either an anode and a cathode for each
+(`RA` with `RK`, and `GA` with `GK`), or one common `A` or `K` and a pin for each color (`R`, `G`,
+`B`, or the color's word).
+
+### Supplies and ground
+
+A net's name tells what it is. A KiCad sheet path in front of the name (`/Power/+3V3`) is left
+off.
+
+| Net | Names |
+|---|---|
+| Ground | `GND` (also with a number or an underscore and more, such as `GND2`), `AGND`, `DGND`, `PGND`, `SGND`, `CGND`, `GNDA`, `GNDD`, `GNDPWR`, `VSS`, `AVSS`, `DVSS`, `0V` |
+| Supply | A voltage (`5V`, `3V3`, `3.3V`), the same after a `+` (`+3V3`, `+12V_MOTOR`), `+BATT`, and `VCC`, `VDD`, `AVCC`, `AVDD`, `DVDD`, `IOVDD`, `VBUS`, `VUSB`, `VIN`, `VBAT`, `VSYS`, or `VMOT`, alone, with a number, or with an underscore and a voltage (`VDD_3V3`). `VCC_EN` is a signal |
+
+A net is also a supply when a KiCad board stores a `power_out` pin on it, or when the schematic
+has a power symbol for it. A name that says ground is ground even then. A net whose name
+begins with `-`, or holds `GND`, `VSS`, `VEE`, or `EARTH`, is never taken for a supply.
+
+### What lights it
+
+From each end of the LED we go through resistors that are alone on their net, at most eight,
+until we reach a supply, ground, or a net that something drives (a chip, a connector, a
+switch). We pass no resistor twice. A diode, a coil, a fuse, a solder jumper, or a resistor
+array in the way ends the walk, and so does a second LED in series.
+
+| Anode side | Cathode side | `lit_when` | `net` | `rail` |
+|---|---|---|---|---|
+| supply | ground | `always` | `null` | the supply |
+| supply | driven net | `low` | that net | the supply |
+| driven net | ground | `high` | that net | `null` |
+| supply | transistor to ground | `high` | the net on its base or gate | the supply |
+| transistor to a supply | ground | `low` | the net on its base or gate | that supply |
+| anything else | | `unknown` | `null` | the supply, when one side reaches one |
+
+A transistor is passed only when the pin names of all its pads say which is the base or gate
+(`B`, `G`), the collector or drain (`C`, `D`), and the emitter or source (`E`, `S`). Its
+emitter or source must be on ground (on the cathode side) or on a supply (on the anode side).
+On the way to the net that drives its base or gate, resistors to ground or to a supply are taken
+to hold its level only.
+
+A logic gate or a buffer is a chip like any other: `net` is its output.
+
+### Addressable LEDs
+
+`data_in_net` and `data_out_net` are the nets of the pins named `DIN` (or `DI`, `IN`) and
+`DOUT` (or `DO`, `OUT`); `rail` is that of `VDD` (or `VCC`, `5V`, `+5V`). Without pin names they
+are `null`. The chain is followed from each data output through series resistors.
+
+### `from`
+
+`schematic` means the answer needed the schematic; `layout` means the board file alone gives
+it.
+
+## Schematics
+
+The schematic of a board is the file of the same name beside it (`board.sch` for `board.brd`).
+When it is there, `source.files` names it
+(for KiCad, `board.kicad_sch` and the sheet files below it). Without it, we answer from the board alone.
+
+From an Eagle or Fusion schematic (`.sch`) we read which pad of each part is which pin of its
+symbol, and each part's value and its library, device set, and device names. The nets are the
+board's. A part whose package differs from the board's is taken to be another part, and the
+schematic is not used for it.
+
+We do not read supply symbols from an Eagle schematic: supplies and ground go by the names of
+their nets. A connection of one pin to several pads is left out with a note. Both wait for a
+schematic of our own that has them.
+
+From a KiCad schematic (`.kicad_sch`, with its sheets, read as in
+[the schematic reader](support/kicad-schematic.md)) we read each part's value, its library and symbol
+names, its color fields, and the name and number of each pin that is on a net. The nets are the
+board's. A part whose `Footprint` field names another footprint than the board's is taken to be
+another part. A power symbol makes the net of its value a supply: on every sheet for a global
+symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
+still hold.

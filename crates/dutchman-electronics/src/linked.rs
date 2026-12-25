@@ -569,6 +569,11 @@ pub fn model_source(model: &board_model::ModelRef) -> &str {
     }
 }
 
+/// The id of the `count`th model file that the person's own model map names.
+pub(crate) fn user_model_id(count: usize, name: &str) -> String {
+    format!("{ID_PREFIX}user:map-{count}:{name}")
+}
+
 /// What was found for one linked file.
 enum Lookup {
     Used,
@@ -879,7 +884,7 @@ fn local_path(file: &str, folder: &Path, project: &Path) -> Option<PathBuf> {
 }
 
 /// The STEP file at `path`, or beside it for a link to a mesh, and its name.
-fn step_at(path: &Path, budget: &mut usize) -> Option<(String, Vec<u8>)> {
+pub(crate) fn step_at(path: &Path, budget: &mut usize) -> Option<(String, Vec<u8>)> {
     let name = path.file_name()?.to_str()?;
     let candidates = match stem_of_mesh(name) {
         Some(stem) => vec![
@@ -1364,7 +1369,7 @@ fn is_known_variable(name: &str) -> bool {
 }
 
 /// The stem of a mesh file name (`.wrl` or `.wrz`, any case), or `None`.
-fn stem_of_mesh(name: &str) -> Option<&str> {
+pub(crate) fn stem_of_mesh(name: &str) -> Option<&str> {
     let (stem, ext) = name.rsplit_once('.')?;
     (ext.eq_ignore_ascii_case("wrl")
         || ext.eq_ignore_ascii_case("wrz")
@@ -1582,10 +1587,19 @@ fn step_xyz(entity: &str, kind: &str) -> Option<[f64; 3]> {
     point.iter().all(|v| v.is_finite()).then_some(point)
 }
 
-/// Geometry bounds, in mm: vertices, edge circles and B-spline control hulls.
-/// Placement origins, unused points, directions and vectors are never bounds.
-/// Full circles conservatively bound circular arcs in their own plane.
+/// The size of a STEP model's [`step_box`].
 fn step_bounds(step: &[u8]) -> Option<[f64; 3]> {
+    step_box(step).map(|(lo, hi)| {
+        let [lx, ly, lz] = lo;
+        let [hx, hy, hz] = hi;
+        [hx - lx, hy - ly, hz - lz]
+    })
+}
+
+/// Geometry bounds, in mm, as the least and the greatest corner: vertices, edge circles and
+/// B-spline control hulls. Placement origins, unused points, directions and vectors are never
+/// bounds. Full circles conservatively bound circular arcs in their own plane.
+pub(crate) fn step_box(step: &[u8]) -> Option<([f64; 3], [f64; 3])> {
     let text = String::from_utf8_lossy(step);
     let scale = if text.contains("'INCH'") || text.contains(".INCH.") {
         25.4
@@ -1669,12 +1683,10 @@ fn step_bounds(step: &[u8]) -> Option<[f64; 3]> {
             }
         }
     }
-    let [lx, ly, lz] = lo;
-    let [hx, hy, hz] = hi;
-    let size = [hx - lx, hy - ly, hz - lz];
-    size.iter()
-        .all(|v| v.is_finite() && *v >= 0.0)
-        .then_some(size)
+    lo.iter()
+        .zip(&hi)
+        .all(|(l, h)| (h - l).is_finite() && h >= l)
+        .then_some((lo, hi))
 }
 
 fn step_size(step: &[u8]) -> Option<[f64; 2]> {

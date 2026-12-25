@@ -122,3 +122,17 @@ fn looking_for_necks_ends_at_its_limit() {
     work.comparisons.set(1);
     assert!(zone_width(&dumbbell, 1.0, 0.1, &work).is_err());
 }
+
+#[test]
+fn a_wide_part_is_found_in_the_piece_that_holds_it() {
+    // A frame, and a square in its opening: the box around the frame holds both.
+    let frame = Polygon::new(square(0.0, 10.0), vec![square(2.0, 8.0)]);
+    let left = MultiPolygon(vec![frame, solid(4.0, 6.0)]);
+    let bounds: Vec<_> = left.0.iter().map(BoundingRect::bounding_rect).collect();
+    let narrower = Polygon::new(square(0.5, 9.5), vec![square(1.5, 8.5)]);
+    assert_eq!(holder(&narrower, &left, &bounds), Some(0));
+    assert_eq!(holder(&solid(4.5, 5.5), &left, &bounds), Some(1));
+    // A part that reaches over the edge by a hair still has its piece, and one far away has none.
+    assert_eq!(holder(&solid(4.0 - 1e-9, 5.0), &left, &bounds), Some(1));
+    assert_eq!(holder(&solid(20.0, 21.0), &left, &bounds), None);
+}

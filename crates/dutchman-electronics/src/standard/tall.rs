@@ -13,7 +13,7 @@
 
 use board_step::{Axis, Solid};
 
-use super::{boxed, has, kind_of, rect, Kind, Look, Standard, StdPad, GOLD, MOLD, TIN};
+use super::{boxed, has, kind_of, names_led, rect, Kind, Look, Standard, StdPad, GOLD, MOLD, TIN};
 
 /// How far the pin tails of a through-hole part stand below the board face, mm.
 const TAIL: f64 = 3.0;
@@ -26,7 +26,7 @@ pub(super) fn through(designator: &str, name: &str, pads: &[StdPad]) -> Option<S
     usb_b(pads)
         .or_else(|| tact_right_angle(designator, pads))
         .or_else(|| screw_terminal(designator, name, pads))
-        .or_else(|| locking_header(designator, name, pads))
+        .or_else(|| locking_header(designator, &name.to_ascii_lowercase(), pads))
 }
 
 // --- A frame for a part's own directions ------------------------------------------------------
@@ -216,6 +216,7 @@ fn usb_b(pads: &[StdPad]) -> Option<Standard> {
         leads,
         leads_look: TIN,
         notes: vec!["a nominal 12.0 x 16.0 x 10.9 mm envelope, without its mouth".to_string()],
+        extras: Vec::new(),
     })
 }
 
@@ -285,6 +286,7 @@ fn tact_right_angle(designator: &str, pads: &[StdPad]) -> Option<Standard> {
              say which side it faces"
                 .to_string(),
         ],
+        extras: Vec::new(),
     })
 }
 
@@ -324,13 +326,12 @@ const TERMINALS: [Terminal; 2] = [
 /// A screw terminal of 2 or 3 positions: a line of alike round pads at a terminal pitch, with
 /// drills and pads larger than a capacitor's or a resistor's. The wire entry side is not
 /// known from the pads, so the block is a plain box.
-fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
+fn screw_terminal(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> {
+    let name = &footprint.to_ascii_lowercase();
     if !(2..=3).contains(&pads.len())
         || refused_designator(designator)
-        || has(
-            name,
-            &["cap", "cp_", "radial", "led", "res", "fuse", "relay"],
-        )
+        || has(name, &["cap", "cp_", "radial", "res", "fuse", "relay"])
+        || names_led(footprint)
     {
         return None;
     }
@@ -378,6 +379,7 @@ fn screw_terminal(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
              are not drawn",
             family.depth, family.height
         )],
+        extras: Vec::new(),
     })
 }
 
@@ -449,6 +451,7 @@ fn locking_header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
              side it is on"
                 .to_string(),
         ],
+        extras: Vec::new(),
     })
 }
 
@@ -461,11 +464,16 @@ fn locking_header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Stand
 /// The body is square, as large as the pads' outer length or width (the larger, rounded to
 /// 0.5 mm), and nominal high as typical of the Bourns SRN series: 2.0 mm up to 4.5 mm square,
 /// 3.0 mm up to 5.5 mm and 4.5 mm above that. Its terminals are the pads, 0.1 mm thick.
-pub(super) fn power_inductor(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
+pub(super) fn power_inductor(
+    designator: &str,
+    footprint: &str,
+    pads: &[StdPad],
+) -> Option<Standard> {
     let [a, b] = pads else { return None };
+    let name = &footprint.to_ascii_lowercase();
     let ferrite = designator.trim().to_ascii_uppercase().starts_with("FB");
     if ferrite
-        || kind_of(designator, name) != Some(Kind::Inductor)
+        || kind_of(designator, footprint) != Some(Kind::Inductor)
         || has(name, &["cap", "res", "diode", "tant", "ferrite"])
         || (a.w - b.w).abs() > 0.05
         || (a.h - b.h).abs() > 0.05
@@ -514,5 +522,6 @@ pub(super) fn power_inductor(designator: &str, name: &str, pads: &[StdPad]) -> O
         leads: vec![terminal(-apart / 2.0), terminal(apart / 2.0)],
         leads_look: TIN,
         notes: vec![format!("a nominal height of {height:.1} mm")],
+        extras: Vec::new(),
     })
 }

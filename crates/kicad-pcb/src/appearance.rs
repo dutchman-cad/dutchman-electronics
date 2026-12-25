@@ -160,5 +160,6 @@ pub fn read(root: &Node, notes: &mut Vec<Note>) -> Appearance {
         line_styles: Default::default(),
         default_colors: true,
         view_colors: false,
+        matte_mask: false,
     }
 }

@@ -29,6 +29,8 @@ pub const USAGE: &str =
     "usage: dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
+                                [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
+                                [--model-map FILE.csv]
        dutchman-electronics convert --help";
 
 /// What `convert --help` prints.
@@ -68,11 +70,19 @@ options:
   --strict         write nothing if anything would be lost
   --force          replace FILE, its KiCad project and custom rules files, its 3D model
                    files, and with --notes FILE.notes.json, if they already exist
-  --board NAME     which board of an Altium project or tscircuit panel to convert
+  --board NAME     which board of an Altium or LibrePCB project or tscircuit panel to convert
   --project FILE   the project whose parameters the board's texts use; for a KiCad board,
                    a .kicad_pro to take the net classes and minimums from as well.
                    A file named here that cannot be read stops the command
   --entry NAME     which file of a ZIP of Gerber files to start from
+  --mask-color COLOR
+                   the solder mask's color, whatever the board file says: green, black,
+                   matte-black, blue, red, purple, white, yellow, or numbers such as #101010
+  --silk-color COLOR
+                   the silkscreen's color, in the same way
+  --finish NAME    the finish of the bare pads: gold, tin, or copper
+  --model-map FILE.csv
+                   a table of your own that gives parts their 3D models (STEP files)
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -144,6 +154,10 @@ pub struct Request {
     pub board: Option<String>,
     pub project: Option<PathBuf>,
     pub entry: Option<String>,
+    /// The colors that win over the file's.
+    pub look: crate::look::Look,
+    /// The person's own table of the parts' 3D models.
+    pub model_map: Option<PathBuf>,
 }
 
 /// Parses the words after `convert`, or says what is wrong.
@@ -153,6 +167,8 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut input, mut target, mut out) = (None, None, None);
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
+    let mut look = crate::look::Look::default();
+    let mut model_map = None;
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match *word {
@@ -171,12 +187,18 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
             "--project" => {
                 project = Some(PathBuf::from(rest.next().ok_or("--project needs a file")?));
             }
+            "--model-map" => {
+                model_map = Some(PathBuf::from(
+                    rest.next().ok_or("--model-map needs a CSV file")?,
+                ));
+            }
             "--entry" => {
                 let name = rest
                     .next()
                     .ok_or("--entry needs a file name inside the ZIP")?;
                 entry = Some(name.to_string());
             }
+            flag if look.option(flag, || rest.next().copied())? => {}
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             file if input.is_none() => input = Some(PathBuf::from(file)),
             extra => return Err(format!("unexpected {extra}")),
@@ -201,6 +223,8 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         board,
         project,
         entry,
+        look,
+        model_map,
     })
 }
 
@@ -267,6 +291,11 @@ fn convert(
     }
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
+    request.look.apply(&mut outcome);
+    if let Some(table) = &request.model_map {
+        let name = crate::model_map::file_name(&input.path);
+        crate::model_map::ModelMap::read(table)?.apply(&name, &mut outcome)?;
+    }
     outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
     // hold them for it.
@@ -369,6 +398,20 @@ fn convert(
         );
     }
 
+    let board_data = board_data(&format, &outcome, &input);
+    if let Some(built) = &board_data {
+        if !built.notes.is_empty() {
+            losses.push_str("\nIn the board data:");
+        }
+        for message in &built.notes {
+            losses.push_str("\n        ");
+            losses.push_str(message);
+            let mut note = Note::new("legacy.unclassified", Stage::Decode, message.clone());
+            note.severity = Severity::Info;
+            notes.push(note);
+        }
+    }
+
     let mut files = Vec::new();
     // KiCad reads the rules of the file with the project's name and this ending.
     let rules_path = project.as_ref().map(|p| p.with_extension("kicad_dru"));
@@ -400,8 +443,21 @@ fn convert(
         )),
         _ => {}
     }
-    let models = model_files(request, encoded.models, &input.path)?;
+    let mut models = model_files(request, encoded.models, &input.path)?;
     files.extend(models.new);
+    if let Some(built) = board_data {
+        let path = board_data_path(&request.out);
+        let mut text = built.data.to_json().to_string().into_bytes();
+        text.push(b'\n');
+        // A file with exactly these bytes is what we would write: it stays.
+        if holds(&path, &text) {
+            models.same.push((path, text));
+        } else {
+            check_free(request, &[path.as_path()], None)?;
+            check_source(&path, opened())?;
+            files.push((path, text));
+        }
+    }
     files.push((request.out.clone(), encoded.bytes));
     if request.notes {
         let mut report = CommandReport::new("convert");
@@ -440,6 +496,64 @@ fn convert(
         return Err(error);
     }
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
+}
+
+/// The board data of a conversion's board, when it has LEDs.
+fn board_data(
+    format: &str,
+    outcome: &board_model::ReadOutcome,
+    input: &package::Input,
+) -> Option<crate::board_data::Built> {
+    let mut id = None;
+    #[cfg(feature = "kicad")]
+    if format == board_model::InputFormat::name(&kicad_pcb::KiCad) {
+        id = Some(board_model::InputFormat::id(&kicad_pcb::KiCad));
+    }
+    #[cfg(feature = "eagle")]
+    if format == board_model::InputFormat::name(&eagle_brd::Eagle) {
+        id = Some(board_model::InputFormat::id(&eagle_brd::Eagle));
+    }
+    let board = &outcome.board;
+    let planes = board
+        .stack
+        .as_ref()
+        .map(|s| s.part_plane)
+        .or(board.thickness.map(|top| [top, 0.0]));
+    crate::board_data::build(
+        &crate::board_data::Request {
+            board,
+            embedded: &outcome.models,
+            format: id?,
+            name: &board.name,
+            path: &input.path,
+            bytes: &input.bytes,
+            bodies: Default::default(),
+            planes,
+        },
+        &|index| {
+            let part = board.components.get(index)?;
+            Some(match part.designator.trim() {
+                "" => format!("Part {}", index.saturating_add(1)),
+                designator => designator.to_string(),
+            })
+        },
+    )
+}
+
+/// `board.kicad_pcb` and `board.circuit.json` give `board.board-data.json` beside them.
+fn board_data_path(out: &Path) -> PathBuf {
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let lower = name.to_ascii_lowercase();
+    let ending = [".circuit.json", ".kicad_pcb", ".json"]
+        .iter()
+        .find(|e| lower.ends_with(**e))
+        .map(|e| e.len())
+        .or_else(|| out.extension().map(|e| e.len().saturating_add(1)))
+        .unwrap_or(0);
+    let stem = name
+        .get(..name.len().saturating_sub(ending))
+        .unwrap_or(&name);
+    out.with_file_name(format!("{stem}.{}", crate::board_data::FILE))
 }
 
 /// Whether a note of the KiCad writer is only that pads get no net. A KiCad board gives a pad a
@@ -526,10 +640,7 @@ fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Resu
     for model in models {
         let mut path = beside.to_path_buf();
         path.extend(model.path.split('/'));
-        let same = std::fs::symlink_metadata(&path)
-            .is_ok_and(|m| m.is_file() && u64::try_from(model.bytes.len()) == Ok(m.len()))
-            && std::fs::read(&path).is_ok_and(|held| held == model.bytes);
-        if same {
+        if holds(&path, &model.bytes) {
             placed.same.push((path, model.bytes));
         } else {
             placed.new.push((path, model.bytes));
@@ -544,6 +655,13 @@ fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Resu
     Ok(placed)
 }
 
+/// Whether a plain file is there with exactly these bytes.
+fn holds(path: &Path, bytes: &[u8]) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.is_file() && u64::try_from(bytes.len()) == Ok(m.len()))
+        && std::fs::read(path).is_ok_and(|held| held == bytes)
+}
+
 /// Makes the folder when it is not there, and says which one it made.
 fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
     let Some(folder) = folder.filter(|folder| !folder.is_dir()) else {
@@ -556,12 +674,14 @@ fn make_folder(folder: Option<&Path>) -> Result<Option<&Path>, String> {
 /// The limits of the neutral document for one target. A neutral file must be readable again, so
 /// it holds only the 3D models that fit in the default limits. For a KiCad board or a Circuit
 /// JSON file the document between is never written, so it takes all the models that the writer
-/// can.
+/// can. It also gets more steps of work: a real board of eight layers with thousands of holes takes
+/// more than the default, and the limit is there for files that would never end.
 pub fn limits(target: Target) -> Budget {
     let mut budget = Budget::default();
     if target != Target::Neutral {
         budget.max_string_bytes = 48 << 20;
         budget.max_input_bytes = 384 << 20;
+        budget.max_work_units = 2_000_000_000;
     }
     budget
 }
@@ -587,7 +707,8 @@ fn encode(
     project: Option<&Path>,
     rules: bool,
 ) -> Result<Encoded, Refusal> {
-    let budget = Budget::default();
+    // The same limits as for the document: a board that was read can also be written.
+    let budget = limits(target);
     match target {
         Target::Kicad => {
             let (board, beside, rules, models) = match project {
@@ -769,7 +890,7 @@ struct ReadFiles<'a> {
     models: Option<(&'a Path, &'a [u8])>,
     /// The folder whose Gerber and drill files are one set.
     gerber: Option<PathBuf>,
-    /// The folder of an ODB++ job: everything in its subfolders is the job's.
+    /// The folder of an ODB++ job or a LibrePCB project: everything in its subfolders is its own.
     job: Option<PathBuf>,
     /// A tscircuit project whose imports could not be listed: no source file there is replaced.
     code: Option<PathBuf>,
@@ -790,6 +911,10 @@ impl<'a> ReadFiles<'a> {
         }
         #[cfg(feature = "odbpp")]
         if let Ok(Some(root)) = crate::odb_job::locate_dir(&input.path) {
+            read.job = root.canonicalize().ok();
+        }
+        #[cfg(feature = "librepcb")]
+        if let Some(root) = crate::librepcb_project::root_of(&input.path) {
             read.job = root.canonicalize().ok();
         }
         // A KiCad board's project and rules, whatever the board's name, and the Altium projects
@@ -1570,6 +1695,8 @@ mod tests {
                 board: Some("main".into()),
                 project: Some("q.PrjPcb".into()),
                 entry: Some("a.gbr".into()),
+                look: crate::look::Look::default(),
+                model_map: None,
             }
         );
     }

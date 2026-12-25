@@ -444,7 +444,7 @@ struct Reader {
     /// A board of KiCad 4 or 5 (see `kicad5.rs`).
     old: bool,
     /// What is left for widening the zone fills of an old board.
-    widening: crate::kicad5::Widening,
+    widening: board_model::widen::Widening,
     /// What the board's barcodes may still cost.
     barcode_budget: crate::barcode::Budget,
     /// The dimensions that can be written again.
@@ -2968,7 +2968,7 @@ impl Reader {
         let grown = half.filter(|_| !whole).and_then(|half| {
             self.widening
                 .allows(&piece.outer, &piece.holes, half)
-                .then(|| crate::kicad5::grow(&piece.outer, &piece.holes, half))?
+                .then(|| board_model::widen::grow(&piece.outer, &piece.holes, half))?
         });
         match grown {
             Some(pieces) => pieces,
@@ -5388,15 +5388,39 @@ pub(crate) fn read(
             joined.open_chains,
         );
     }
+    // A smaller gap is rounding, and says nothing about the drawing.
+    if joined.widest_gap > crate::geom::JOIN_TOLERANCE {
+        r.tally.add(
+            Severity::Warning,
+            format!(
+                "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up \
+                 to {:.3} mm, because nothing on that layer closes without that. Check the \
+                 outline in KiCad",
+                joined.widest_gap
+            ),
+        );
+    }
+    if !joined.more.is_empty() {
+        r.tally.counts.insert(
+            (
+                2,
+                "further board(s) with an outline of their own on Edge.Cuts were read beside the \
+                 biggest one"
+                    .into(),
+            ),
+            joined.more.len(),
+        );
+    }
     if joined.outside > 0 {
         let (x0, y0, x1, y1) = joined.outside_box.unwrap_or_default();
         // In KiCad's own coordinates, Y down, so that the shape can be found there.
         let message = format!(
             "closed Edge.Cuts shape(s) outside the outline were omitted, so this part of the \
-             drawing is missing from the board's outline. We read one board, the one with the \
-             biggest box; other boards of a panel are not separate results, and what is drawn on \
-             them is still read, off the board. The biggest one omitted is {:.3} by {:.3} mm, \
-             with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+             drawing is missing from the board's outline. A shape beside a board is a board of its \
+             own only when the boxes around the two do not touch, and we read at most {} boards. \
+             What is drawn on an omitted one is still read, off the board. The biggest one omitted \
+             is {:.3} by {:.3} mm, with its top left corner at X {x0:.3}, Y {:.3} in KiCad",
+            outline::MAX_MORE + 1,
             x1 - x0,
             y1 - y0,
             0.0 - y1,
@@ -5716,6 +5740,7 @@ pub(crate) fn read(
             stack: Some(stack),
             layers: r.layers,
             outline: joined.outline,
+            more_outlines: joined.more,
             copper: r.copper,
             keepouts: r.keepouts,
             unplaced_copper: Vec::new(),
