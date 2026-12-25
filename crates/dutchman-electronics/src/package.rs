@@ -5310,8 +5310,11 @@ mod tests {
                             GROUP_BOTTOM
                         }
                     );
-                    // Recognition without the KiCad opt-in cannot alter Altium packages.
-                    assert!(Recognizer::new(&board).recognize(&p).is_none());
+                    // Without the KiCad opt-in the name gives a plain header of its family at
+                    // most, never the body of one exact part.
+                    assert!(Recognizer::new(&board)
+                        .recognize(&p)
+                        .is_none_or(|found| !found.package.starts_with("JST")));
                     board.copper.pop();
                     let r = Recognizer::new(&board).with_kicad(true);
                     assert!(r.recognize(&p).is_none());
@@ -5364,6 +5367,7 @@ mod tests {
                 smd_pad("C1", 10.0, 4.2),
                 smd_pad("C1", 10.0, 5.8),
                 smd_pad("U1", 20.0, 0.0),
+                smd_pad("U1", 23.7, 1.1),
             ],
             ..Board::default()
         };

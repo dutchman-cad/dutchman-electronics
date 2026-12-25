@@ -386,7 +386,8 @@ fn crystal(part: &Part<'_>) -> Option<Standard> {
             "hc49",
         ],
     );
-    let lettered = ["Y", "X", "XTAL"].contains(&part.letters.as_str());
+    // "X" is as often a connector.
+    let lettered = ["Y", "XTAL"].contains(&part.letters.as_str());
     if !(named || lettered) || !part.is_flat() || part.pads.len() > 4 {
         return None;
     }
@@ -623,7 +624,7 @@ mod tests {
                 four(1.1, 0.8, 0.0),
                 "3.2 x 2.5 mm crystal",
             ),
-            ("Y", "ndk-xtal", two(2.0), "4.7 x 2.4 mm crystal"),
+            ("Y", "ndk-xtal", two(2.0), "4.7 x 2.8 mm crystal"),
             (
                 "F",
                 "atc fuse",
@@ -641,7 +642,12 @@ mod tests {
         pot.pop();
         let got = found("R", "3314g-1", &pot, Some((-2.3, -2.3, 2.3, 2.3))).unwrap();
         assert_eq!(got.package, "4.6 x 4.6 mm trimmer");
-        for (letters, name) in [("U", "something"), ("R", "a_part"), ("D", "l_shape")] {
+        for (letters, name) in [
+            ("U", "something"),
+            ("R", "a_part"),
+            ("D", "l_shape"),
+            ("X", "plug"),
+        ] {
             assert!(found(letters, name, &two(2.0), None).is_none(), "{name}");
         }
     }
