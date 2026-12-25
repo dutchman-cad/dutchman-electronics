@@ -4,6 +4,11 @@
 //! below. So a small document with one long ID can ask a writer for gigabytes, much of it in
 //! lists that hold nothing yet to count. This check comes before all of them.
 
+//!
+//! A note names an object by its path, as a JSON pointer (RFC 6901), and every writer makes
+//! those paths here: an ID may hold `/` or `~`, and a pad is in its footprint, not in the part
+//! that uses the footprint.
+
 use std::collections::BTreeMap;
 
 use dutchman_board_core::{Budget, BudgetExceeded};
@@ -11,6 +16,36 @@ use dutchman_board_core::{Budget, BudgetExceeded};
 use crate::design::{Component, Footprint};
 use crate::document::{Board, Document};
 use crate::pads::{Drill, Padstack};
+
+/// An ID or a name as one step of a JSON pointer: RFC 6901, section 3, writes a `~` in a step as
+/// `~0` and a `/` as `~1`.
+pub fn path_step(id: &str) -> String {
+    id.replace('~', "~0").replace('/', "~1")
+}
+
+/// The path of a board.
+pub fn board_path(board: &str) -> String {
+    format!("/boards/{}", path_step(board))
+}
+
+/// The path of the object `id` of a board's collection, such as `nets`. `board` is the path of
+/// the board.
+pub fn object_path(board: &str, collection: &str, id: &str) -> String {
+    format!("{board}/{collection}/{}", path_step(id))
+}
+
+/// The path of a pad: it is in the footprint, which several parts may use. `board` is the path of
+/// the board.
+pub fn pad_path(board: &str, footprint: &str, pad: &str) -> String {
+    let footprint = object_path(board, "footprints", footprint);
+    format!("{footprint}/pads/{}", path_step(pad))
+}
+
+/// The path of the net of a pad: that is in the part. `board` is the path of the board.
+pub fn pad_net_path(board: &str, component: &str, pad: &str) -> String {
+    let component = object_path(board, "components", component);
+    format!("{component}/pad_nets/{}", path_step(pad))
+}
 
 /// Checks that the path of every object, once each, and the paths of all entries of any one pad,
 /// via, or zone fit `max_output_bytes`. An object that is written takes about as many bytes in
@@ -178,5 +213,29 @@ impl Paths<'_> {
             own.saturating_mul(items.most)
                 .saturating_add(items.most_ids),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_holds_no_slash_and_no_bare_tilde() {
+        assert_eq!(path_step("a/b~c"), "a~1b~0c");
+        // The tilde first, or the `~1` of a slash would be taken for one of the ID.
+        assert_eq!(path_step("~1"), "~01");
+        assert_eq!(path_step("net-3V3"), "net-3V3");
+    }
+
+    #[test]
+    fn a_pad_is_in_its_footprint_and_its_net_in_the_part() {
+        let board = board_path("b/1");
+        assert_eq!(board, "/boards/b~11");
+        assert_eq!(object_path(&board, "nets", "A/B"), "/boards/b~11/nets/A~1B");
+        let pad = pad_path(&board, "f~1", "p/2");
+        assert_eq!(pad, "/boards/b~11/footprints/f~01/pads/p~12");
+        let net = pad_net_path(&board, "c/1", "p/2");
+        assert_eq!(net, "/boards/b~11/components/c~11/pad_nets/p~12");
     }
 }

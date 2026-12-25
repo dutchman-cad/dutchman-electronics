@@ -143,9 +143,9 @@ fn the_board_expansion_comes_back_on_each_pad() {
                 "{name} pad {number}: {margin:?}"
             );
         }
-        assert_eq!(written.lost("/mask/top"), 0, "{name}");
-        // Both pads follow the board's paste rule, 0 on these boards.
-        assert_eq!(written.lost("/paste"), 0, "{name}");
+        // Both pads follow the board's paste rule too, 0 on these boards. A note on a mask or a
+        // paste that the source does not state is at the margins.
+        assert_eq!(written.lost("/padstack/margins"), 0, "{name}");
         for number in ["1", "2"] {
             let (layers, margin) = written.paste(number);
             assert_eq!(layers, ["F.Paste"], "{name} pad {number}");
@@ -169,7 +169,7 @@ fn paste_follows_the_rule_and_the_pads_own_settings() {
         assert_eq!(layers, wanted, "{number}");
         assert!(same(margin, expansion), "{number}: {margin:?}");
     }
-    assert_eq!(written.lost("/paste"), 0);
+    assert_eq!(written.lost("/padstack/margins"), 0);
     // README.txt, "one-bottom-resistor": both pads are on the bottom, and the rule is 0.
     let written = write(&source("one-bottom-resistor.PcbDoc"));
     for number in ["1", "2"] {

@@ -1,8 +1,8 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{
-    check, check_paths, copper_outside_stack, name_nets, Curve, CurveUse, Document, MergedRing,
-    Point, LIBRARY_ATTRIBUTE,
+    board_path, check, check_paths, copper_outside_stack, name_nets, object_path, path_step, Curve,
+    CurveUse, Document, MergedRing, Point, LIBRARY_ATTRIBUTE,
 };
 use serde_json::Value;
 use std::borrow::Cow;
@@ -101,13 +101,10 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
 const UNKNOWN_NET: &str = "The original does not say which net this copper is on, so it has no \
      net in the KiCad board. Set one there if it needs one.";
 
-/// Notes that the object at `path` has a net that the document does not know. KiCad has no form
+/// Notes that the net at `net_path` is one that the document does not know. KiCad has no form
 /// for that: a KiCad 10 file says a net or none.
-fn unknown_net(notes: &mut Vec<Note>, path: &str) {
-    notes.push(
-        Note::new("target.feature_dropped", Stage::Encode, UNKNOWN_NET)
-            .with_path(format!("{path}/net")),
-    );
+fn unknown_net(notes: &mut Vec<Note>, net_path: String) {
+    notes.push(Note::new("target.feature_dropped", Stage::Encode, UNKNOWN_NET).with_path(net_path));
 }
 
 /// Millimeters: corners of a new outline closer than this are one corner. KiCad 10.0.9 calls an
@@ -211,10 +208,6 @@ fn cut_notes(notes: &mut Vec<Note>, path: &str, deviation: Option<f64>) {
         note.error_bound = Some(limit);
         notes.push(note);
     }
-}
-/// An ID or a name as one part of a JSON pointer.
-fn escaped(id: &str) -> String {
-    id.replace('~', "~0").replace('/', "~1")
 }
 fn meaningful(v: &Value) -> bool {
     match v {
@@ -433,7 +426,7 @@ fn outside_stack(
                 layer_label(board, id)
             ),
         )
-        .with_path(format!("{path}/layers/{id}"));
+        .with_path(object_path(path, "layers", id));
         note.count = count;
         notes.push(note);
     }
@@ -655,7 +648,7 @@ fn net_token(
         NetRef::Net { id } => board.nets.get(id)?.net_name.as_str(),
         NetRef::Unconnected => "",
         NetRef::Unknown => {
-            unknown_net(notes, path);
+            unknown_net(notes, format!("{path}/net"));
             ""
         }
     };
@@ -691,7 +684,7 @@ fn routes(
     let mut waiting: usize = 0;
     for (id, route) in in_order(&board.routes) {
         growth.report(notes)?;
-        let field = format!("{path}/routes/{id}");
+        let field = object_path(path, "routes", id);
         let layer = board
             .layers
             .get(&route.layer)
@@ -840,7 +833,7 @@ fn vias(
     let mut drawn = Vec::new();
     for (id, via) in in_order(&board.vias) {
         growth.report(notes)?;
-        let field = format!("{path}/vias/{id}");
+        let field = object_path(path, "vias", id);
         let geometry = (|| {
             let span = via.span.as_ref()?;
             let start = copper.iter().position(|(id, _)| *id == span.start)?;
@@ -1082,7 +1075,7 @@ fn footprints(
     let mut linked = std::collections::BTreeSet::<&str>::new();
     for (id, component) in in_order(&board.components) {
         growth.report(notes)?;
-        let field = format!("{path}/components/{id}");
+        let field = object_path(path, "components", id);
         let placement = &component.placement;
         let layer = match placement.side {
             Side::Top => "F.Cu",
@@ -1100,7 +1093,7 @@ fn footprints(
             && reads_as_library(footprint.name.as_deref())
             && linked.insert(&component.footprint)
         {
-            let name = format!("{path}/footprints/{}/name", escaped(&component.footprint));
+            let name = object_path(path, "footprints", &component.footprint) + "/name";
             notes.push(
                 Note::new("target.intent_flattened", Stage::Encode, LIBRARY_NAME).with_path(name),
             );
@@ -1132,7 +1125,7 @@ fn footprints(
             &footprint.net_tie_pad_groups,
             output,
             notes,
-            &format!("{path}/footprints/{}", component.footprint),
+            &object_path(path, "footprints", &component.footprint),
         );
         pad_shapes::write_pads(
             layers,
@@ -1141,7 +1134,7 @@ fn footprints(
             (&mut *growth, &mut meter),
             output,
             notes,
-            &field,
+            (path, id),
         )?;
         annotations.footprint(id, footprint, placement, output, notes)?;
         kept.write(Some(id), annotations, growth, output, notes)?;
@@ -1264,10 +1257,10 @@ fn paths_of_nul_names(document: &Document) -> Vec<String> {
     let escaped = |id: &str| id.replace('~', "~0").replace('/', "~1");
     let mut paths = Vec::new();
     for (id, board) in &document.boards {
-        let id = escaped(id);
+        let id = path_step(id);
         for (net_id, net) in &board.nets {
             if net.net_name.contains('\0') {
-                let net_id = escaped(net_id);
+                let net_id = path_step(net_id);
                 paths.push(format!("/boards/{id}/nets/{net_id}/net_name"));
             }
         }
@@ -1277,7 +1270,7 @@ fn paths_of_nul_names(document: &Document) -> Vec<String> {
                 .as_deref()
                 .is_some_and(|name| name.contains('\0'))
             {
-                let layer_id = escaped(layer_id);
+                let layer_id = path_step(layer_id);
                 paths.push(format!("/boards/{id}/layers/{layer_id}/name"));
             }
         }
@@ -1325,19 +1318,20 @@ fn write_board(
     // Report every excluded field, including metadata; no native opaque data is replayed.
     scan::document(document, &mut notes);
     losses::document(document, &mut growth, &mut notes)?;
+    let at = board_path(id);
     let copper = copper_names(board);
     for (key, value) in scan::unwritten(board) {
         let value = value.map_err(|_| refuse("Cannot inspect board"))?;
         if !meaningful(&value) {
             continue;
         }
-        let path = format!("/boards/{id}/{key}");
+        let path = format!("{at}/{key}");
         dropped(&mut notes, &path);
         // Whole objects left out are named one by one.
         match &value {
             Value::Object(objects) if NOT_WRITTEN.contains(&key) => {
                 for object in objects.keys() {
-                    dropped(&mut notes, &format!("{path}/{object}"));
+                    dropped(&mut notes, &object_path(&at, key, object));
                     growth.report(&notes)?;
                 }
             }
@@ -1350,22 +1344,22 @@ fn write_board(
             _ => {}
         }
     }
-    outside_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+    outside_stack(board, &copper, &at, &mut notes);
     growth.report(&notes)?;
     let stack_output = stack(
         board,
         &copper,
         &mut growth,
         &mut notes,
-        &format!("/boards/{id}/stackup"),
+        &format!("{at}/stackup"),
     )?;
     let stack_written = stack_output.contains("(setup (stackup\n");
     let mut finish = None;
     if stack_written {
-        let path = format!("/boards/{id}/stackup");
+        let path = format!("{at}/stackup");
         finish = losses::finish_and_heights(board, &copper, &path, &mut notes);
     } else {
-        losses::no_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+        losses::no_stack(board, &copper, &at, &mut notes);
     }
     growth.report(&notes)?;
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
@@ -1387,7 +1381,7 @@ fn write_board(
         &mut growth,
         &mut output,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let layers = pad_shapes::Layers::new(board, &copper);
     let mut marks = marks::Marks::new(board, budget)?;
@@ -1398,22 +1392,12 @@ fn write_board(
         (&mut growth, &mut marks),
         (&mut output, &mut lines),
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
-    let mut annotations = annotations::Writer::new(
-        (board, kept.layers()),
-        &copper,
-        budget,
-        format!("/boards/{id}"),
-    );
+    let mut annotations =
+        annotations::Writer::new((board, kept.layers()), &copper, budget, at.clone());
     let mut models = models::Models::new(with_models);
-    let areas = copper_areas::footprint_shapes(
-        board,
-        &copper,
-        budget,
-        &mut notes,
-        &format!("/boards/{id}"),
-    )?;
+    let areas = copper_areas::footprint_shapes(board, &copper, budget, &mut notes, &at)?;
     footprints(
         (document, board, [lines, areas]),
         &layers,
@@ -1421,22 +1405,16 @@ fn write_board(
         (&mut annotations, &variants, &mut models, &mut marks, &kept),
         &mut output,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
-    pad_shapes::write_board_drills(
-        &layers,
-        &mut growth,
-        &mut output,
-        &mut notes,
-        &format!("/boards/{id}"),
-    )?;
+    pad_shapes::write_board_drills(&layers, &mut growth, &mut output, &mut notes, &at)?;
     vias(
         board,
         (copper.as_slice(), layers.joins(), layers.mask_margin()),
         (&mut growth, &mut marks),
         &mut output,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let shapes = copper_areas::write(
         board,
@@ -1444,7 +1422,7 @@ fn write_board(
         budget,
         (&mut output, &mut marks),
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let written = dimensions::dimensions(document, board);
     annotations.board(
@@ -1459,22 +1437,21 @@ fn write_board(
     if stack_written {
         colors::list_layers(board, &mut output);
     }
-    annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
-    colors::write_materials(board, &mut output, &mut notes, &format!("/boards/{id}"));
-    colors::write(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    annotations::complete_stack(&mut output, &mut notes, &at);
+    colors::write_materials(board, &mut output, &mut notes, &at);
+    colors::write(board, &mut output, &mut notes, &at);
     // All copper is written, so we know what needs the named rings.
     let mut meter = WorkMeter::new(budget);
     let settled = distances::settle(&mut output, &growth.held, &mut notes, &mut meter)?;
     if let Some(size) = settled.narrow_via {
         growth.sizes.narrow_via(size);
     }
-    let at = format!("/boards/{id}");
     distances::note_lone_copper(&output, board, &shapes, budget, &mut notes, &at);
     growth.check(&output, &notes)?;
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);
     }
-    losses::write_marks(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    losses::write_marks(board, &mut output, &mut notes, &at);
     mask_settings::write_board_margin(&mut output, layers.mask_margin(), layers.paste_rule());
     if let Some(title) = kept::title_block(document, board) {
         // Where our boards have it: before the layer table.
@@ -1490,7 +1467,7 @@ fn write_board(
         &output,
         &mut growth,
         &mut notes,
-        &format!("/boards/{id}"),
+        &at,
     )?;
     let common_width = outline_width(board);
     let own_widths = outline_widths(board, common_width);
@@ -1531,7 +1508,7 @@ fn write_board(
                     "{joined} outline segment(s) shorter than {WELD} mm are left out and the line \
                      beside each is moved to close the gap; KiCad calls such an outline malformed"
                 );
-                let path = format!("/boards/{id}/boundary/{i}");
+                let path = format!("{at}/boundary/{i}");
                 notes.push(
                     Note::new("target.intent_flattened", Stage::Encode, message).with_path(path),
                 );
@@ -1574,7 +1551,7 @@ fn write_board(
             }
             supported &= !cut.loops.is_empty();
             if supported {
-                let path = format!("/boards/{id}/boundary/{i}/holes");
+                let path = format!("{at}/boundary/{i}/holes");
                 cut_notes(&mut notes, &path, cut.deviation);
             }
         }
@@ -1582,7 +1559,7 @@ fn write_board(
             if unmatched {
                 let message = "The own line widths of some outline pieces were omitted; they are \
                                drawn at the outline's one width";
-                let path = format!("/boards/{id}/boundary/{i}");
+                let path = format!("{at}/boundary/{i}");
                 notes.push(
                     Note::new("target.feature_dropped", Stage::Encode, message).with_path(path),
                 );
@@ -1594,18 +1571,12 @@ fn write_board(
                 ));
             }
         } else {
-            dropped(&mut notes, &format!("/boards/{id}/boundary/{i}"));
+            dropped(&mut notes, &format!("{at}/boundary/{i}"));
         }
         growth.check(&output, &notes)?;
     }
     let files = models.finish(document, &mut growth, &output, &mut notes)?;
-    marks.groups(
-        board,
-        &mut growth,
-        &mut output,
-        &mut notes,
-        &format!("/boards/{id}"),
-    )?;
+    marks.groups(board, &mut growth, &mut output, &mut notes, &at)?;
     pad_shapes::count_inherited(&mut notes);
     // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
     let nuls = output.matches('\0').count();

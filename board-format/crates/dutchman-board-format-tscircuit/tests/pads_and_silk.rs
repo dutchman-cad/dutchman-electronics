@@ -126,7 +126,7 @@ fn a_slot_across_an_oval_pad_exchanges_its_width_and_height() {
     ] {
         near(&pad[key], expected);
     }
-    let path = "/boards/b/components/c/pads/plated";
+    let path = "/boards/b/footprints/fp/pads/plated";
     assert!(!noted(&notes, "target.feature_dropped", path));
 }
 
@@ -184,7 +184,7 @@ fn one_straight_contour_is_a_polygon_pad() {
     });
     let pad = element(&elements, "pcb_smtpad_id", SURFACE).unwrap();
     corners(&pad["points"], &[(-12.0, 0.0), (-10.0, 0.0), (-11.0, 2.0)]);
-    let path = "/boards/b/components/c/pads/p";
+    let path = "/boards/b/footprints/fp/pads/p";
     assert!(!noted(&notes, "target.feature_dropped", path));
 }
 
@@ -256,7 +256,7 @@ fn two_arcs_over_the_same_half_are_not_a_circle() {
     }
 }
 
-const SURFACE_PATH: &str = "/boards/b/components/c/pads/p";
+const SURFACE_PATH: &str = "/boards/b/footprints/fp/pads/p";
 
 /// Gives the board paste layers, and the surface pad this copper and these paste margins.
 fn pasted(board: &mut Value, side: &str, copper: Value, margins: Value) {
@@ -312,7 +312,7 @@ fn a_surface_pad_may_lie_on_the_far_face() {
         assert!(!noted(
             &notes,
             "target.feature_dropped",
-            &format!("{SURFACE_PATH}/paste")
+            &format!("{SURFACE_PATH}/padstack")
         ));
     }
 }
@@ -361,7 +361,7 @@ fn paste_is_written_in_the_shapes_we_have_seen() {
             pasted(board, "top", json!({"top": shape(copper.clone())}), margins);
         })
     };
-    let lost = format!("{SURFACE_PATH}/paste");
+    let lost = format!("{SURFACE_PATH}/padstack");
     let oval = json!({"type": "oval", "width": 2, "height": 1});
     let (elements, _) = write(oval.clone(), 0.1);
     let found = paste(&elements, "b/c/pads/p").unwrap();

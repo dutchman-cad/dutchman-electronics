@@ -282,7 +282,7 @@ fn a_pad_without_a_number_keeps_its_net_on_a_generated_port() {
         assert_eq!(generated[0].disposition, Disposition::Substituted);
         assert_eq!(
             generated[0].field_paths,
-            ["/boards/b/components/c/pads/p/number"]
+            ["/boards/b/footprints/fp/pads/p/number"]
         );
         assert!(generated[0].message.contains("unnumbered-p"));
     }

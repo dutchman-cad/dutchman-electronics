@@ -708,7 +708,7 @@ fn pads_as_the_source_has_them(notes: &mut Vec<Note>) {
         }
         let known = pads.len();
         note.field_paths.retain(|path| {
-            let pad = path.contains("/pads/") && path.ends_with("/net");
+            let pad = path.contains("/pad_nets/");
             if pad {
                 pads.push(path.clone());
             }
@@ -1621,13 +1621,15 @@ impl<'a> Finder<'a> {
         }
         let (id, field) = self.split(family, tail);
         let field = field.strip_prefix("constraint/").unwrap_or(field);
-        match field.strip_prefix("pads/") {
-            Some(pad) => {
-                let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
-                self.pad(pad, field)
-            }
-            None => self.thing(family, &id, field),
+        if let Some(pad) = field.strip_prefix("pads/") {
+            let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
+            return self.pad(pad, field);
         }
+        // The part says which net each of its pads is on.
+        if let Some(pad) = field.strip_prefix("pad_nets/") {
+            return self.pad(pad, "net");
+        }
+        self.thing(family, &id, field)
     }
 
     fn thing(&self, family: &str, id: &str, field: &str) -> Found {

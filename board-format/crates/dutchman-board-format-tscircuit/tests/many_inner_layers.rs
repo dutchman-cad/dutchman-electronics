@@ -178,7 +178,7 @@ fn an_eleventh_layer_is_named_and_left_out() {
         ("1 track(s)", 1, "/boards/b/routes/last"),
         ("1 copper area(s)", 1, "/boards/b/copper_regions/area"),
         ("1 via(s) that start", 1, "/boards/b/vias/down"),
-        ("1 surface pad(s)", 1, "/boards/b/components/c/pads/deep"),
+        ("1 surface pad(s)", 1, "/boards/b/footprints/fp/pads/deep"),
     ] {
         let note = about(&notes, start);
         assert_eq!(note.count, count, "{start}");
@@ -191,7 +191,7 @@ fn an_eleventh_layer_is_named_and_left_out() {
     // The pad that is gone has no second note about its net.
     assert!(!notes
         .iter()
-        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/deep/net"))));
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pad_nets/deep"))));
     // The routed trace of the net has the same ID; the ports are on the source trace.
     let net = elements
         .iter()

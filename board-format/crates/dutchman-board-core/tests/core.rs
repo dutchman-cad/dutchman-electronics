@@ -433,7 +433,7 @@ fn what_is_left_out_is_said_in_plain_words() {
              board.",
         ),
         (
-            "/boards/b/components/c/pads/1/padstack/thermal",
+            "/boards/b/footprints/f/pads/1/padstack/thermal",
             "A pad loses its settings for how pads and zones join in the file. Check there how \
              pads and zones join.",
         ),
@@ -463,8 +463,10 @@ fn notes_that_say_the_same_are_counted_in_one() {
         lost("/a", "one"),
         lost("/b", "two"),
         lost("/c", "one"),
+        lost("/a", "one"),
     ]);
     assert_eq!(gathered.len(), 2);
+    // Two parts may use one footprint, and both say what its pad loses.
     assert_eq!(gathered[0].count, 2);
     assert_eq!(gathered[0].field_paths, ["/a", "/c"]);
     assert_eq!(gathered[1].field_paths, ["/b"]);

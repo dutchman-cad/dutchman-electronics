@@ -39,7 +39,7 @@ pub(super) fn layers(copper: &Copper, path: &str, notes: &mut Vec<Note>) {
     );
     let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
     note.field_paths
-        .extend(lost.iter().map(|id| format!("{path}/layers/{id}")));
+        .extend(lost.iter().map(|id| object_path(path, "layers", id)));
     note.count = lost.len() as u64;
     notes.push(note);
 }
@@ -87,8 +87,8 @@ impl Lost {
 pub(super) struct Tally<'a> {
     lost: BTreeMap<Lost, (u64, Vec<String>)>,
     nets: BTreeSet<&'a str>,
-    /// The paths of the pads that are left out whole.
-    pub(super) gone: BTreeSet<String>,
+    /// The part and the ID of each pad that is left out whole.
+    pub(super) gone: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Tally<'a> {
@@ -105,8 +105,8 @@ impl<'a> Tally<'a> {
     }
 
     /// Counts a surface pad that has copper on no layer of the file.
-    pub(super) fn pad(&mut self, path: String, net: Option<&'a NetRef>) {
-        self.gone.insert(path.clone());
+    pub(super) fn pad(&mut self, pad: (&'a str, &'a str), path: String, net: Option<&'a NetRef>) {
+        self.gone.insert(pad);
         self.add(Lost::Pad, path, net);
     }
 
@@ -122,7 +122,7 @@ impl<'a> Tally<'a> {
     }
 
     /// One note for each kind of loss, and one that names the nets.
-    pub(super) fn notes(&self, board: &Board, bid: &str, notes: &mut Vec<Note>) {
+    pub(super) fn notes(&self, board: &Board, bp: &str, notes: &mut Vec<Note>) {
         for (what, (count, paths)) in &self.lost {
             let mut note = Note::new("target.feature_dropped", Stage::Encode, what.says(*count));
             note.field_paths.clone_from(paths);
@@ -153,7 +153,7 @@ impl<'a> Tally<'a> {
         let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
         let paths = self.nets.iter().take(MOST);
         note.field_paths
-            .extend(paths.map(|id| format!("/boards/{}/nets/{}", step(bid), step(id))));
+            .extend(paths.map(|id| object_path(bp, "nets", id)));
         note.count = self.nets.len() as u64;
         note.omitted_examples = more as u64;
         notes.push(note);

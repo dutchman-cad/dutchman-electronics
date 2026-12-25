@@ -56,7 +56,7 @@ pub(super) fn graphics(
         if exposed.contains(id.as_str()) {
             continue;
         }
-        let path = format!("{bp}/graphics/{id}");
+        let path = object_path(bp, "graphics", id);
         let Some(on) = b.layers.get(&g.layer) else {
             counted.add(&g.layer, drawings::NO_KIND, &path);
             continue;

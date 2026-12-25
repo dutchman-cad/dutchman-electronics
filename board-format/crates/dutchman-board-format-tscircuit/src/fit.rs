@@ -2,7 +2,7 @@
 use super::growth::Growth;
 use super::loss;
 use dutchman_board_core::{Note, Refusal};
-use dutchman_board_model::{Board, Component};
+use dutchman_board_model::{object_path, Board, Component};
 use serde_json::{json, Value};
 
 /// Sets `do_not_place` on a `pcb_component` when the fitted state is known.
@@ -20,7 +20,7 @@ pub(super) fn variants(
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
     for id in board.variants.keys() {
-        loss(notes, &format!("{path}/variants/{id}"));
+        loss(notes, &object_path(path, "variants", id));
         growth.report(notes)?;
     }
     Ok(())
@@ -37,9 +37,7 @@ pub(super) fn properties(
     // An empty field, such as the data sheet that KiCad puts on every part, states nothing.
     let stated = component.properties.iter().filter(|(_, v)| !v.is_empty());
     for (name, _) in stated.filter(|(name, _)| !written.contains(&name.as_str())) {
-        // A JSON pointer escapes these two characters.
-        let key = name.replace('~', "~0").replace('/', "~1");
-        loss(notes, &format!("{path}/properties/{key}"));
+        loss(notes, &object_path(path, "properties", name));
         growth.report(notes)?;
     }
     Ok(())

@@ -102,7 +102,7 @@ pub(super) fn via(
     // `element` takes only one centered circle, on layers inside the span, all of which it lists.
     for (id, shape) in &via.padstack.layers {
         if !copper.in_stack(id) && *shape != LayerShape::NoCopper {
-            loss(notes, &format!("{path}/padstack/layers/{id}"));
+            loss(notes, &object_path(path, "padstack/layers", id));
         }
     }
     details(copper, via, &mut element, path, notes);

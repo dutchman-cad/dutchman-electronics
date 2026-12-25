@@ -1242,6 +1242,44 @@ def pads(board_id, board):
             yield path, component, pad_id, pad
 
 
+# A pad, a text, a drawing, or the name of a footprint in the path of a note, and the net of a pad.
+IN_FOOTPRINT = re.compile(r'(/boards/[^/]+)/footprints/([^/]+)/((?:pads|texts|graphics)/.+|name)')
+PAD_NET = re.compile(r'(/boards/[^/]+/components/[^/]+)/pad_nets/([^/]+)')
+
+
+def at_parts(notes, board):
+    """The notes with their paths at the parts of the board, as `pads` gives them.
+
+    A pad is in its footprint, so a note names it there, and here we compare it at each part that
+    uses the footprint. The net of a pad is in the part, and here it is a field of the pad."""
+    users = {}
+    for component_id, component in board.get('components', {}).items():
+        users.setdefault(pointer_step(component['footprint']), []).append(component_id)
+
+    def placed_paths(path):
+        if net := PAD_NET.fullmatch(path):
+            return [f'{net[1]}/pads/{net[2]}/net']
+        if not (inside := IN_FOOTPRINT.fullmatch(path)):
+            return [path]
+        root, footprint, rest = inside.groups()
+        parts = [f'{root}/components/{part}' for part in users.get(footprint, ())]
+        if rest == 'name':
+            return [path, *(f'{part}/footprint/name' for part in parts)]
+        return [f'{part}/{rest}' for part in parts] or [path]
+
+    placed_notes = []
+    for note in notes:
+        key = 'paths' if 'paths' in note else 'field_paths'
+        paths = [new for path in note.get(key, []) for new in placed_paths(path)]
+        placed_notes.append({**note, key: paths})
+    return placed_notes
+
+
+def pointer_step(name):
+    """An ID as one step of a JSON pointer."""
+    return name.replace('~', '~0').replace('/', '~1')
+
+
 # What a writer's note on renamed nets starts with, and one renaming in it. The names are JSON
 # strings, in the order of the note's paths.
 RENAMED = ('These nets had no name, or the name of another net, which would lose connections. '
@@ -1269,8 +1307,7 @@ def rename_nets(board_id, board, notes):
             return [], [f'the note on new net names cannot be read: {message}']
         stated += zip(paths, found)
     nets = board.get('nets', {})
-    ids = {'/boards/{}/nets/{}/net_name'.format(*(part.replace('~', '~0').replace('/', '~1')
-                                                   for part in (board_id, net_id))): net_id
+    ids = {'/boards/{}/nets/{}/net_name'.format(*map(pointer_step, (board_id, net_id))): net_id
            for net_id in nets}
     names = [net['net_name'] for net in nets.values()]
     new_names = [new for _, (_, new) in stated]
@@ -5698,6 +5735,7 @@ def check_board(kicad, name, source, work):
     notes = json.loads((source / f'{name}.notes.json').read_text(encoding='utf-8'))
     board_id, board = the_board(document)
     changes, misnamed = rename_nets(board_id, board, notes['kicad'])
+    notes = {stage: at_parts(own, board) for stage, own in notes.items()}
     losses = Losses(notes['kicad'])
     original = source / f'{name}.source.json'
     original = json.loads(original.read_text(encoding='utf-8')) if original.exists() else None

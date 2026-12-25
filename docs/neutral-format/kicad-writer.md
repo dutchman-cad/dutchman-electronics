@@ -127,6 +127,10 @@ value that is written, an empty value, and a value that KiCad takes without a wo
 so a board with nothing to lose has none. We use `target.feature_dropped`, stage `encode`, for
 what is left out.
 
+A pad, a drawing, or a text of a footprint is in the footprint, so its notes are at
+`/boards/b/footprints/f/pads/p`, once, however many parts use the footprint. The net of a pad is in
+the part, at `/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path.
+
 | What the document says | Board file | Note |
 |---|---|---|
 | The board's name | `(title_block (title "..."))`, before the layer table, as on `k10-all-features` | None |
@@ -871,7 +875,7 @@ tokens with the saved file.
 | Drawn mask opening | A filled `fp_poly` or `fp_circle` on the mask layer in the footprint, with a `target.intent_flattened` note |
 | Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known and not [shared](#margins-that-pads-share) |
 | Paste on a pad with a hole | The same, for each side that states it (pin in paste). The pad has one margin, so a side with another one is left out, with a note |
-| Unknown | No layer is named, and a note at `mask/top`, `mask/bottom`, or `paste` says so. KiCad then shows the pad covered, or without paste |
+| Unknown | No layer is named, and notes at `padstack/margins` say so, one for the mask of the front, one for that of the back, and one for the paste. KiCad then shows the pad covered, or without paste |
 
 `k10-mask-shapes` shows the filled polygon in a flipped footprint, and every pad of our boards
 shows the layer names, and `k10-via-mask` sets a mask margin on a pad. The paste margin token

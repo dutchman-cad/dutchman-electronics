@@ -69,8 +69,8 @@ fn copper_without_a_side_is_written_on_no_other_layer() {
         "routes/ru",
         "copper_regions/pu",
         "graphics/gu",
-        "components/c/pads/only",
-        "components/c/pads/both",
+        "footprints/f/pads/only",
+        "footprints/f/pads/both",
         "vias/vu",
     ] {
         assert!(noted(&notes, path), "{path}: {notes:?}");

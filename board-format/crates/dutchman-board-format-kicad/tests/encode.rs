@@ -159,7 +159,7 @@ fn one_note_counts_all_copper_whose_net_is_unknown() {
     ];
     for (pad, net) in &mut board.components.get_mut("c_r1").unwrap().pad_nets {
         *net = NetRef::Unknown;
-        wanted.push(format!("/boards/b1/components/c_r1/pads/{pad}/net"));
+        wanted.push(format!("/boards/b1/components/c_r1/pad_nets/{pad}"));
     }
     assert_eq!(wanted.len(), 4);
     let encoded = encode(&doc, &Budget::default(), false).unwrap();

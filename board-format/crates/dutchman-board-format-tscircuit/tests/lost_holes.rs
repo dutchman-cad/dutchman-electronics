@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 mod areas_board;
 use areas_board::{arc, circle, document, line, rectangle, value};
 
-const PAD: &str = "/boards/b/components/c/pads/all";
+const PAD: &str = "/boards/b/footprints/fp/pads/all";
+/// The ID of its hole, which belongs to one part.
+const HOLE: &str = "/boards/b/components/c/pads/all/drills/0";
 const LAYERS: [&str; 6] = ["bottom", "top", "w", "x", "y", "z"];
 
 fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
@@ -475,8 +477,7 @@ fn an_unplated_slot_is_a_hole_with_or_without_copper_around_it() {
             pad(board)["drills"][0]["plating"] = json!("unplated");
         });
         assert!(plated(&elements).is_none());
-        let id = format!("{PAD}/drills/0");
-        let hole = elements.iter().find(|e| e["pcb_hole_id"] == id.as_str());
+        let hole = elements.iter().find(|e| e["pcb_hole_id"] == HOLE);
         let hole = hole.unwrap();
         for (key, expected) in [
             ("x", -24.0),

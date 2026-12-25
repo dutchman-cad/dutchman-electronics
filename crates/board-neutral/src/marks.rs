@@ -198,7 +198,7 @@ fn objects(out: &n::Board, item: b::MarkedItem) -> Vec<n::ObjectRef> {
 /// Where the copper of the reader's board is in the document.
 pub struct CopperPaths<'a> {
     out: Option<&'a n::Board>,
-    /// The component that holds each pad, by the pad's ID.
+    /// The footprint that holds each pad, by the pad's ID.
     pads: BTreeMap<&'a str, &'a str>,
     /// The pour that each item of copper fills.
     pours: BTreeMap<usize, usize>,
@@ -211,11 +211,10 @@ impl<'a> CopperPaths<'a> {
         CopperPaths {
             out,
             pads: (out.into_iter())
-                .flat_map(|out| &out.components)
-                .flat_map(|(id, part)| {
-                    part.pad_nets
-                        .keys()
-                        .map(move |pad| (pad.as_str(), id.as_str()))
+                .flat_map(|out| &out.footprints)
+                .flat_map(|(id, footprint)| {
+                    let pads = footprint.pads.keys();
+                    pads.map(move |pad| (pad.as_str(), id.as_str()))
                 })
                 .collect(),
             pours: (board.pours.iter().enumerate())
@@ -230,8 +229,8 @@ impl<'a> CopperPaths<'a> {
         let out = self.out?;
         if let b::MarkedItem::Copper(i) = item {
             let pad = format!("pad-{i}");
-            if let Some(part) = self.pads.get(pad.as_str()) {
-                return Some(format!("/boards/board/components/{part}/pads/{pad}"));
+            if let Some(footprint) = self.pads.get(pad.as_str()) {
+                return Some(n::pad_path("/boards/board", footprint, &pad));
             }
         }
         let own = objects(out, item).into_iter().next();

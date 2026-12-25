@@ -135,8 +135,14 @@ Our board adapter sends most text on copper as copper regions, not as text: see
 
 ## Paths and counts
 
-Loss notes use the neutral document's own paths, such as
-`/boards/b/components/c/pads/p`, so each note leads to its object. `num_layers` counts
+Loss notes use the neutral document's own paths, such as `/boards/b/vias/v`, so each note leads to
+its object. A pad is in its footprint, so what is lost of it is at `/boards/b/footprints/f/pads/p`,
+once, however many parts use the footprint. The net of a pad is in the part, at
+`/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path. One helper,
+`paths.rs` of `dutchman-board-model`, makes these paths for both writers. The hole of an unplated pad
+belongs to one part, so its `pcb_hole_id` names the part: `/boards/b/components/c/pads/p/drills/0`.
+
+`num_layers` counts
 copper layers of the stack; a copper layer with the side `none` is not counted. Its side is
 not known, so we never write its copper on other layers: each route, via, pad, area, and
 graphic with copper there is written without it or left out, with a note.
@@ -254,9 +260,8 @@ must end in `F`, and an inductance in `H`. A value over 32 bytes is not read as 
 The footprint name is the source's name, as our KiCad writer also writes it. The field is
 called KiCad footprint metadata, but the name may be another program's library name. We write
 only the name in that object. A part whose document states no name, or an empty one, gets no
-`metadata`. A name over 256 bytes is not written, with a note at `footprint/name`. We write no
-footprint library: a footprint with the `library` attribute gets a note at `footprint/attributes`
-for each part that uses it.
+`metadata`. A name over 256 bytes is not written, with a note at the footprint's `name`. We write
+no footprint library: a footprint with the `library` attribute gets a note at its `attributes`.
 
 The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so
 only the name of a part with a `source_kind` goes there too. A board without an outline, and a
@@ -433,7 +438,8 @@ and `/paste`, from the vendored `src/pcb/pcb_solder_paste.ts`. An opening of its
 paste layer is the paste, at its own offset and rotation. A margin of the pad's own beside such an
 opening is not applied, and gets a note. Without an opening, the paste is the copper with the paste
 margin around it. A side with several paste layers gets the paste of each of them: the later ones end
-in `/paste/1` and so on. Two layers in a row that say the same are one paste.
+in `/paste/1` and so on. Two layers in a row that say the same are one paste. Paste that we cannot
+work out is left out, with a note at the pad's `padstack`, which holds its paste layers and margins.
 
 A plated pad with a hole (pin in paste) gets a `pcb_solder_paste` on each side that states paste, with
 the same shapes, around that side's copper. It has the ID of the pad, `/paste/`, and the side, names

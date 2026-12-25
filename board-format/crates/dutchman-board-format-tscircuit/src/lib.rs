@@ -272,13 +272,13 @@ fn transform(p: Point, place: &Placement) -> Point {
         place.position.y + p.x * sn + y * cs,
     )
 }
-/// What every part that uses a footprint repeats: the paths of its fields that are not written,
-/// and the work of copying its pads. We find both once.
+/// What we find once for all parts that use a footprint: the paths below it of its fields that are
+/// not written, and the work of copying its pads.
 fn shared(fp: &Footprint) -> (Vec<String>, u64) {
     let value = serialized(fp);
     let mut lost = Vec::new();
     // The keepouts are written with those of the board.
-    extras(&value, &["pads", "rule_areas"], "/footprint", &mut lost);
+    extras(&value, &["pads", "rule_areas"], "", &mut lost);
     let paths = lost.into_iter().flat_map(|note| note.field_paths).collect();
     (
         paths,
@@ -308,19 +308,29 @@ fn pads<'a>(
     ),
     fp: &'a Footprint,
     (cid, component): (&'a str, &'a Component),
-    (owner, source): (&str, &str),
+    // The IDs of the part's elements start with `owner` and those of its holes with `source`.
+    (owner, source, bp): (&str, &str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
     (growth, work): (&mut Growth, &mut dutchman_board_core::WorkMeter),
 ) -> Result<(), Refusal> {
     let place = &component.placement;
+    // Where the notes of each pad start.
+    let mut starts = Vec::new();
     for (id, p) in &fp.pads {
         growth.check(out, notes)?;
         let told_before = notes.len();
+        starts.push((told_before, id.as_str()));
         let id_of_pad = id.as_str();
         let element = format!("{owner}/pads/{id}");
-        let path = format!("{source}/pads/{id}");
-        if areas::copperless_pad(copper, p, place, (owner, path.as_str()), out, notes) {
+        let path = pad_path(bp, &component.footprint, id);
+        let holes = areas::part_pad(source, id);
+        let at = areas::PadPlace {
+            owner,
+            path: &path,
+            holes: &holes,
+        };
+        if areas::copperless_pad(copper, p, place, at, out, notes) {
             continue;
         }
         // The clearance check below knows the pad by the one the footprint holds.
@@ -348,7 +358,7 @@ fn pads<'a>(
         let walled = ls.is_empty() && plated::without_copper(copper, &p.padstack);
         if ls.is_empty() && !(walled && drill(&p.drills).is_some()) {
             // No copper we can write, but a hole without plating is still drilled.
-            if !areas::lost_copper_pad(copper, p, place, (owner, path.as_str()), out, notes) {
+            if !areas::lost_copper_pad(copper, p, place, at, out, notes) {
                 loss(notes, &path);
             }
             continue;
@@ -370,13 +380,13 @@ fn pads<'a>(
         // The number is the pad's port hint; a pad on a net also gets a port named by it.
         let kept = ["number", "position", "rotation", "padstack", "drills"];
         // A hole without a wall is a hole of its own, and the copper around it is surface pads.
-        let bare = areas::drill_holes(p, place, (owner, path.as_str()), out, notes);
+        let bare = areas::drill_holes(p, place, at, out, notes);
         if p.drills.is_empty() || bare {
             let net = component.pad_nets.get(id);
             let lost = |lid: &str| copper.is_beyond(copper.placed(lid, bottom));
             let gone = !bare && ls.iter().all(|(lid, _)| lost(lid));
             if gone {
-                tally.pad(path, net);
+                tally.pad((cid, id_of_pad), path, net);
                 continue;
             }
             let mut faces = Vec::new();
@@ -386,7 +396,7 @@ fn pads<'a>(
                     continue;
                 }
                 if lost(lid) {
-                    let at = format!("{path}/padstack/layers/{lid}");
+                    let at = object_path(&path, "padstack/layers", lid);
                     tally.add(beyond::Lost::Face, at, net);
                     continue;
                 }
@@ -403,7 +413,7 @@ fn pads<'a>(
                     name => (name, None),
                 };
                 let Some(layer) = layer else {
-                    loss(notes, &format!("{path}/padstack/layers/{lid}"));
+                    loss(notes, &object_path(&path, "padstack/layers", lid));
                     continue;
                 };
                 faces.push(surface::Face {
@@ -420,7 +430,7 @@ fn pads<'a>(
                 let off = matches!(drawn, LayerShape::Shape { offset, rotation, .. }
                     if *offset != Point::default() || *rotation != 0.0);
                 if off && copper.in_stack(lid) && !lost(lid) {
-                    loss(notes, &format!("{path}/padstack/layers/{lid}"));
+                    loss(notes, &object_path(&path, "padstack/layers", lid));
                 }
             }
             let masks = mask::surface(copper.board, &p.padstack, &path, notes);
@@ -429,7 +439,7 @@ fn pads<'a>(
                 let limits = (&mut *growth, &mut *work);
                 let told = (path.as_str(), &mut *notes);
                 let Some(written) = surface::copper(face, on_board, told, limits)? else {
-                    loss(notes, &format!("{path}/padstack/layers/{}", face.id));
+                    loss(notes, &object_path(&path, "padstack/layers", face.id));
                     continue;
                 };
                 // One note says that the pad has chords, on however many layers.
@@ -493,7 +503,7 @@ fn pads<'a>(
                 // No face was written, so no note says yet that this copper is gone.
                 for (lid, drawn) in &p.padstack.layers {
                     if copper.is_unsided(lid) && !areas::no_copper_left(drawn, &p.drills) {
-                        loss(notes, &format!("{path}/padstack/layers/{lid}"));
+                        loss(notes, &object_path(&path, "padstack/layers", lid));
                     }
                 }
                 continue;
@@ -635,7 +645,7 @@ fn pads<'a>(
             let limits = (&mut *growth, &mut *work);
             let told = (path.as_str(), &mut *notes);
             let Some(more) = surface::copper(face, on_board, told, limits)? else {
-                loss(notes, &format!("{path}/padstack/layers/{}", face.id));
+                loss(notes, &object_path(&path, "padstack/layers", face.id));
                 continue;
             };
             notes.extend(more.chords);
@@ -695,6 +705,18 @@ fn pads<'a>(
                 &format!("{path}/drills/{i}"),
                 notes,
             );
+        }
+    }
+    // Other parts may write the same pad of the footprint, so we keep which part lost it.
+    let ends = starts.iter().skip(1).map(|(start, _)| *start);
+    for ((start, id), end) in starts.iter().zip(ends.chain([notes.len()])) {
+        let path = pad_path(bp, &component.footprint, id);
+        let own = notes.get(*start..end).unwrap_or_default();
+        if own
+            .iter()
+            .any(|n| n.code == "target.feature_dropped" && n.field_paths.contains(&path))
+        {
+            tally.gone.insert((cid, *id));
         }
     }
     Ok(())
@@ -805,8 +827,8 @@ fn places(out: &[Value], id: impl Fn(&Value) -> Option<&Value>) -> BTreeMap<Stri
 fn connectivity(
     b: &Board,
     bid: &str,
-    // The paths of pads that are left out and counted, without a note of their own.
-    gone: BTreeSet<String>,
+    // The part and the ID of each pad that is left out. Those have their note already.
+    gone: &BTreeSet<(&str, &str)>,
     elements: &ports::Elements,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
@@ -817,20 +839,13 @@ fn connectivity(
     let none = Members::default();
     let traces = places(out, |e| e.get("pcb_trace_id"));
     let vias = places(out, |e| e.get("pcb_via_id"));
-    // The pads that are left out have their note already.
-    let omitted: BTreeSet<String> = notes
-        .iter()
-        .filter(|n| n.code == "target.feature_dropped")
-        .flat_map(|n| n.field_paths.iter().cloned())
-        .chain(gone)
-        .collect();
+    let bp = board_path(bid);
     for (nid, net) in &b.nets {
         let members = members.get(nid.as_str()).unwrap_or(&none);
         let net_id = format!("{bid}/nets/{nid}");
         let trace_id = format!("{net_id}/trace");
         let mut ports = Vec::new();
         for (cid, c, pid) in &members.pads {
-            let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
             let Some(footprint) = b.footprints.get(&c.footprint) else {
                 continue;
             };
@@ -846,8 +861,8 @@ fn connectivity(
             });
             let Some((port_id, element)) = named else {
                 // What is there without a port, such as a hole without copper, loses its net.
-                if !omitted.contains(&source) {
-                    loss(notes, &format!("{source}/net"));
+                if !gone.contains(&(*cid, *pid)) {
+                    loss(notes, &pad_net_path(&bp, cid, pid));
                     growth.report(notes)?;
                 }
                 continue;
@@ -856,7 +871,8 @@ fn connectivity(
                 Entry::Occupied(known) => known.into_mut(),
                 Entry::Vacant(new) => new.insert(ports::generated(footprint, work)?),
             };
-            let name = ports::name(generated, pid, pad, &source, notes);
+            let path = pad_path(&bp, &c.footprint, pid);
+            let name = ports::name(generated, pid, pad, &path, notes);
             element["pcb_port_id"] = json!(port_id);
             let mut layers = element
                 .get("layers")
@@ -894,19 +910,19 @@ fn connectivity(
         extras(
             &serialized(net),
             &["net_name", "pins"],
-            &format!("/boards/{net_id}"),
+            &object_path(&bp, "nets", nid),
             notes,
         );
         growth.check(out, notes)?;
         for id in &members.routes {
-            let path = format!("/boards/{bid}/routes/{id}");
+            let path = object_path(&bp, "routes", id);
             if let Some(e) = traces.get(&path).and_then(|i| out.get_mut(*i)) {
                 e["source_trace_id"] = json!(trace_id);
                 growth.add(&trace_id)?;
             }
         }
         for id in &members.vias {
-            let path = format!("/boards/{bid}/vias/{id}");
+            let path = object_path(&bp, "vias", id);
             if let Some(e) = vias.get(&path).and_then(|i| out.get_mut(*i)) {
                 e["source_net_id"] = json!(net_id);
                 e["source_trace_id"] = json!(trace_id);
@@ -949,7 +965,7 @@ fn text_elements(
 ) -> Result<(), Refusal> {
     for (id, t) in &b.texts {
         growth.check(out, notes)?;
-        let path = format!("{bp}/texts/{id}");
+        let path = object_path(bp, "texts", id);
         let on = b.layers.get(&t.layer);
         let kind = match on.map(|l| l.kind) {
             Some(LayerKind::Silkscreen) => "pcb_silkscreen_text",
@@ -1151,11 +1167,7 @@ fn write(
     let mut growth = Growth::new(budget);
     // Whole layers that are left out come before the notes about single objects.
     for (bid, b) in &doc.boards {
-        beyond::layers(
-            &areas::Copper::new(b),
-            &format!("/boards/{bid}"),
-            &mut notes,
-        );
+        beyond::layers(&areas::Copper::new(b), &board_path(bid), &mut notes);
     }
     scan::unheld_document(doc, models.is_some(), &mut notes);
     envelope::document(doc, &mut notes, &mut growth)?;
@@ -1169,7 +1181,7 @@ fn write(
     // The components that only hold pads of no part.
     let mut holders = BTreeSet::new();
     for (bid, b) in &doc.boards {
-        let bp = format!("/boards/{bid}");
+        let bp = board_path(bid);
         let mut copper = areas::Copper::new(b);
         let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
@@ -1241,11 +1253,11 @@ fn write(
         fields.notes(&copper, &bp, surface.is_some(), &mut notes, &mut growth)?;
         copper.outside_stack(&bp, &mut notes);
         growth.report(&notes)?;
-        let mut footprints: BTreeMap<&str, (Vec<String>, u64)> = BTreeMap::new();
+        let mut footprints: BTreeMap<&str, u64> = BTreeMap::new();
         for (id, c) in &b.components {
             growth.report(&notes)?;
             let owner = format!("{bid}/{id}");
-            let source = format!("{bp}/components/{id}");
+            let source = object_path(&bp, "components", id);
             let p = &c.placement;
             if p.transform.is_some() || p.mirror == Some(true) {
                 loss(&mut notes, &source);
@@ -1289,19 +1301,24 @@ fn write(
                 }
             }
             if let Some(fp) = footprint {
-                let (lost, copied) = footprints
-                    .entry(c.footprint.as_str())
-                    .or_insert_with(|| shared(fp));
+                // The fields of a footprint are lost once, however many parts use it.
+                let (lost, copied) = match footprints.entry(c.footprint.as_str()) {
+                    Entry::Occupied(known) => (Vec::new(), *known.get()),
+                    Entry::Vacant(new) => {
+                        let (lost, copied) = shared(fp);
+                        (lost, *new.insert(copied))
+                    }
+                };
                 // Each pad looks at the named copper layers, and is copied to find its losses.
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
-                work.spend(looked_at.saturating_add(*copied))?;
-                let paths = (owner.as_str(), source.as_str());
+                work.spend(looked_at.saturating_add(copied))?;
+                let paths = (owner.as_str(), source.as_str(), bp.as_str());
                 let stack = (&copper, &planes, &mut others, &mut tally, &mut elements);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, (id, c), paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter() {
-                    let path = format!("{source}{field}");
-                    if field != "/footprint/name" {
+                    let path = object_path(&bp, "footprints", &c.footprint) + field;
+                    if field != "/name" {
                         loss(&mut notes, &path);
                     } else if !named {
                         notes.push(parts::name_left_out(&path));
@@ -1334,10 +1351,7 @@ fn write(
                 .flat_map(|fp| fp.pads.keys())
                 .filter(|pad| !c.pad_nets.contains_key(*pad));
             for pad in unknown.chain(left_out) {
-                loss(
-                    &mut notes,
-                    &format!("{source}/pad_nets/{}", envelope::step(pad)),
-                );
+                loss(&mut notes, &pad_net_path(&bp, id, pad));
                 growth.report(&notes)?;
             }
             let mut kept = vec![
@@ -1368,7 +1382,7 @@ fn write(
             growth.check(&out, &notes)?;
         }
         for (id, via) in &b.vias {
-            let path = format!("{bp}/vias/{id}");
+            let path = object_path(&bp, "vias", id);
             work.spend(copper.named())?;
             let held = one_ring(&copper, via, &path, &mut notes);
             let v: &Via = &held;
@@ -1441,7 +1455,7 @@ fn write(
         }
         for (id, r) in &b.routes {
             growth.report(&notes)?;
-            let path = format!("{bp}/routes/{id}");
+            let path = object_path(&bp, "routes", id);
             if copper.is_beyond(&r.layer) {
                 tally.add(beyond::Lost::Track, path, Some(&r.net));
                 continue;
@@ -1503,7 +1517,7 @@ fn write(
         loose::traces(&copper, on, &mut tally, &mut sink, &mut counted)?;
         let limits = (&mut work, &mut growth);
         let exposed = areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
-        tally.notes(b, bid, &mut notes);
+        tally.notes(b, &bp, &mut notes);
         growth.report(&notes)?;
         let limits = (&mut work, &mut growth);
         let on = (bp.as_str(), &parts);
@@ -1519,7 +1533,7 @@ fn write(
         )?;
         growth.check(&out, &notes)?;
         let limits = (&mut work, &mut growth);
-        connectivity(b, bid, tally.gone, &elements, &mut out, &mut notes, limits)?;
+        connectivity(b, bid, &tally.gone, &elements, &mut out, &mut notes, limits)?;
         let parts = (bp.as_str(), &parts);
         text_elements(b, parts, &mut out, &mut notes, &mut growth, &mut counted)?;
         envelope::note_names(b, &bp, &out, &mut notes, &mut growth)?;
