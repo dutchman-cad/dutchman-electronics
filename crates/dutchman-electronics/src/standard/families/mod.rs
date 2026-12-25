@@ -7,12 +7,15 @@
 //! nominal: typical values of the product family, with their source in the family's comment.
 //! What they cannot say is left out and named in a note.
 
+mod bare;
 mod radial;
 
 use board_model::{Contour, Placement, Point, Segment};
 use board_step::{Axis, Solid};
 
 use super::{Standard, StdPad};
+
+pub(super) use bare::is_bare;
 
 /// A part as the families see it, in its own frame.
 pub(super) struct Part<'a> {

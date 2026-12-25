@@ -2130,6 +2130,8 @@ fn components_accepting(
     };
     let (mut no_model, mut missing, mut external, mut failed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Test points, solder jumpers, logos, and the like.
+    let mut bare = Vec::new();
     let mut bodies_placed = 0usize;
     let mut over_part = Vec::new();
     let mut total_over = 0usize;
@@ -2254,6 +2256,10 @@ fn components_accepting(
         }
         if all_external {
             if let Some((recognizer, Bodies::Standard)) = standard {
+                if p.models.is_empty() && recognizer.is_bare(p) {
+                    bare.push(name);
+                    continue;
+                }
                 if let Some(solid) = recognizer.footprint_box(p) {
                     let id = format!("model-{}", placed.models.len().saturating_add(1));
                     match board_step::solids(std::slice::from_ref(&solid), &id, "Footprint box") {
@@ -2401,6 +2407,17 @@ fn components_accepting(
             "severity": "Dropped",
             "message": format!(
                 "{total_over} bodies left out: the package holds at most {max_bodies} bodies"
+            ),
+        }));
+    }
+    if !bare.is_empty() {
+        placed.notes.push(json!({
+            "severity": "Info",
+            "message": format!(
+                "{} component(s) are only copper or print, such as a test point, a solder jumper, \
+                 or a logo, and have no 3D body: {}",
+                bare.len(),
+                named(&bare)
             ),
         }));
     }

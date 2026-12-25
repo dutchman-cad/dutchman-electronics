@@ -475,6 +475,35 @@ impl<'a> Recognizer<'a> {
         crate::tsc_bodies::body_for(&part.footprint, &part.source_kind)
     }
 
+    /// Whether a part is only copper or print, such as a test point, a fiducial, a solder jumper,
+    /// or a logo: nobody can solder anything there, so it has no body.
+    pub(crate) fn is_bare(&self, part: &Placement) -> bool {
+        // On a board whose pads name no part, a part without a pad says nothing.
+        if self.tscircuit || self.pads.is_empty() || self.shared.contains(part.designator.as_str())
+        {
+            return false;
+        }
+        families::is_bare(&families::Part::new(part, &self.pads_of(part), None))
+    }
+
+    /// The pads of a part in its own frame. Copper of one pad on several layers is one pad (the
+    /// same place to 0.01 mm).
+    fn pads_of(&self, part: &Placement) -> Vec<StdPad> {
+        let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
+        let items = self.pads.get(part.designator.as_str());
+        items
+            .into_iter()
+            .flatten()
+            .map(|item| in_part_frame(item, part))
+            .filter(|pad| {
+                seen.insert((
+                    (pad.x * 100.0).round() as i64,
+                    (pad.y * 100.0).round() as i64,
+                ))
+            })
+            .collect()
+    }
+
     /// The standard body of a part, when its pads are a package we know.
     pub fn recognize(&self, part: &Placement) -> Option<Standard> {
         // The tscircuit viewer does not infer bodies from pad spacing. Its supported
@@ -486,24 +515,12 @@ impl<'a> Recognizer<'a> {
         if designator.trim().is_empty() || self.shared.contains(designator) {
             return None;
         }
-        let items = self.pads.get(designator).cloned().unwrap_or_default();
         // No package here has this many pads; a part with more is not one.
-        if items.len() > MAX_PADS {
+        let count = self.pads.get(designator).map_or(0, Vec::len);
+        if count > MAX_PADS {
             return None;
         }
-        let mut pads: Vec<StdPad> = Vec::new();
-        let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
-        for item in items {
-            let pad = in_part_frame(item, part);
-            // Copper of one pad on several layers is one pad (the same place to 0.01 mm).
-            let key = (
-                (pad.x * 100.0).round() as i64,
-                (pad.y * 100.0).round() as i64,
-            );
-            if seen.insert(key) {
-                pads.push(pad);
-            }
-        }
+        let pads = self.pads_of(part);
         if part.footprint.to_ascii_lowercase().contains("jst") {
             if !self.kicad {
                 return None;
