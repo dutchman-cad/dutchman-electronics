@@ -542,6 +542,10 @@ fn footprints(
             {
                 said.attributes.remove("kicad.zone_connect");
             }
+            // The pad is written with this name of its layers, or with a note about its copper.
+            if super::pad_shapes::names_outer_copper(pad) {
+                said.attributes.remove("kicad.pad_layers");
+            }
             rest(
                 pad_value(said),
                 &["number", "position", "rotation", "padstack", "drills"],

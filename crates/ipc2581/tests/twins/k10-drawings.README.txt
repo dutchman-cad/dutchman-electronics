@@ -1,0 +1,28 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-drawings.kicad_pcb and its IPC-2581 export: drawings of parts and of the board on layers that are
+neither copper, mask, paste, nor silkscreen, and parts at turns that are no multiple of 90 degrees.
+
+Written by hand: 60 x 40 mm, two copper layers, no nets. Positions are KiCad's (the export writes Y
+negated). The outline runs from (100,100) to (160,140).
+
+Parts, all drawn alike in their own frame (Y down, as on the front):
+  R1 front (110,110) turn 0;  R2 front (128,110) turn 30;
+  R3 back (110,124) turn 0;   R4 back (128,124) turn 30;  R5 back (146,124) turn 90.
+  Three SMD pads, 1 x 0.6: 1 at (-2.5,0), 2 at (2.5,-1), 3 at (2.5,1.2).
+  Fab: lines (-3,-2) to (3,-2) to (3,1), an arc from (3,1) to (2,2) about (2,1), and a filled circle of
+  radius 0.4 at (-2,-1). Courtyard: the polygon (-4,-3), (4,-3), (4,2), (3,3), (-4,3), line 0.05.
+  User.Comments: a line from (-3,2.5) to (1,2.5).
+
+Drawings of the board:
+  User.Drawings: a dashed line (104,135) to (114,135); an arc from (118,136) over (120,135) to (122,136).
+  User.Comments: a circle of radius 1.5 at (128,135).
+  User.1, named "Build notes": a filled triangle (134,133), (138,133), (136,137); a rectangle (142,133) to
+  (146,136); the text "Fit R3 last".
+
+SHA-256 and size in bytes:
+  89e5e67d04bd2bcad8bb1c3cd398a7b8e16b74b07a312f28400bb2cea34184a1    6980  k10-drawings.kicad_pcb
+  4160bbbbc48cc1f9feb72ceee9eedaaea3b91a69718609aa60cca59e2481e1be   97389  k10-drawings.C.mm.xml
+
+Program:  KiCad 10.0.9 (kicad-cli version reports 10.0.9), used as a program only, without a network.
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-drawings.C.mm.xml k10-drawings.kicad_pcb

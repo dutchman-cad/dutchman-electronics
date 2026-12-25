@@ -700,6 +700,10 @@ has the paste, of its own face. KiCad lists an open connection between them; the
 them, and a `target.intent_flattened` note at `padstack/layers` says so. Where no ring reaches past
 the hole, the copper is drilled away and the pad stays one pad on `F&B.Cu`.
 
+A pad with a hole whose source names the two outer layers has the attribute `kicad.pad_layers` with
+the value `F&B.Cu`, and we write that name again. For a plated pad the name changes nothing: KiCad
+10.0.9 plots such a pad of `k10-pad-layers` on all four copper layers, and saves it as `*.Cu`.
+
 For an unplated pad that lacks copper on other layers, we asked KiCad 10.0.9 with a board written by
 hand. A pad that named `F.Cu`, `In1.Cu`, and `B.Cu`, two inner layers, one outer layer, or one outer
 and one inner layer of four kept those names when saved, was plotted on those layers only, and had
@@ -1238,7 +1242,9 @@ These stay outside the envelope, each with a note:
   breaks the lines of a text frame before this writer, where it knows the letters' widths.)
 - Line spacing other than KiCad's own 1.61 text heights on a stroke text, the name of a stroke
   font other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left
-  out, with no note for a TrueType font, whose letters have no pen.
+  out. A text in a named TrueType font always gets a `thickness`, an eighth of its size and a fifth
+  for bold when none is known: its letters have no pen, so there is no note, but KiCad 10.0.9
+  crashes when it saves a bar (`~{CS}`) without one (`k10-font-overbar`).
 - The document's size of a TrueType text is its em. We write it divided by 1.4 x 358 / 358.25,
   rounded to the nanometer, which is the size KiCad states.
 - A TrueType font is named, not embedded, so its letters look right only where it is installed.
