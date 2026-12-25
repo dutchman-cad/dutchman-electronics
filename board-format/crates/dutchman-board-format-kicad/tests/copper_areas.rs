@@ -1558,14 +1558,18 @@ fn with_a_track(pours: Value) -> Value {
     value
 }
 
-/// The count and the paths of each note about copper that touches no pad, via, or track.
+/// The number of pieces and the paths of each note about copper that touches no pad, via, or track.
 fn lone(value: &Value) -> Vec<(u64, Vec<String>)> {
     let (_, encoded) = write(value);
     encoded
         .notes
         .iter()
         .filter(|n| n.message.contains("touch no pad, via, or track"))
-        .map(|n| (n.count, n.field_paths.clone()))
+        .map(|n| {
+            assert_eq!(n.count, n.field_paths.len() as u64);
+            let pieces = n.message.split(' ').next().unwrap().parse().unwrap();
+            (pieces, n.field_paths.clone())
+        })
         .collect()
 }
 
@@ -1642,8 +1646,8 @@ fn each_of_many_nets_is_counted_by_its_own_pours() {
         .collect();
     assert_eq!(found.len(), 300);
     for note in found {
-        assert_eq!(note.count, 1);
-        assert_eq!(note.field_paths.len(), 2);
+        assert!(note.message.starts_with("1 piece(s)"), "{}", note.message);
+        assert_eq!((note.count, note.field_paths.len()), (2, 2));
         let id = note.field_paths[0].rsplit('/').next().unwrap();
         let number: u32 = id[4..7].parse().unwrap();
         let name = format!("on net N \"{number}\" touch");

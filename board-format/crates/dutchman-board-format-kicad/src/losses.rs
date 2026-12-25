@@ -4,7 +4,7 @@
 //! The forms written here (the title block, the material values of a sheet, and the copper finish)
 //! are those of our CC0 KiCad 10 boards. See `docs/neutral-format/kicad-writer.md`.
 use super::{annotations, layer_label, meaningful, quoted, refuse, via_protection, Growth};
-use dutchman_board_core::{Note, Refusal, Stage};
+use dutchman_board_core::{Listed, Note, Refusal, Stage};
 use dutchman_board_model::{
     copper_outside_stack, object_path, path_step, used_nets, Board, Document, Id, Layer, LayerKind,
     MarginOrder, Pad, Padstack, Side, Stackup, Stratum, Transform3, LIBRARY_ATTRIBUTE,
@@ -67,6 +67,38 @@ fn rest(
         }
     }
     Ok(())
+}
+
+/// The names and the texts of a board with a NUL character, by their paths, or the board itself when
+/// only an ID has one. `renamed` has those of nets and layers that lost theirs before `board`.
+pub(super) fn with_nul(board: &Board, path: &str, renamed: Vec<String>) -> Result<Listed, Refusal> {
+    let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
+    let mut found: Listed = renamed.into_iter().collect();
+    let mut waiting = vec![(path.to_string(), &value)];
+    while let Some((at, value)) = waiting.pop() {
+        match value {
+            Value::String(text) if text.contains('\0') => found.add(at),
+            Value::Array(items) => {
+                let items = items.iter().enumerate();
+                waiting.extend(items.map(|(i, item)| (format!("{at}/{i}"), item)));
+            }
+            Value::Object(fields) => {
+                for (name, field) in fields {
+                    let own = format!("{at}/{}", path_step(name));
+                    // The name of a data field of a part.
+                    if name.contains('\0') && at.ends_with("/properties") {
+                        found.add(own.clone());
+                    }
+                    waiting.push((own, field));
+                }
+            }
+            _ => {}
+        }
+    }
+    if found.is_empty() {
+        found.add(path);
+    }
+    Ok(found)
 }
 
 /// What the project and the extensions of the document say. The project's ID is an identity, as
@@ -254,10 +286,9 @@ fn layers(
     notes: &mut Vec<Note>,
     path: &str,
 ) -> Result<(), Refusal> {
-    let outside: BTreeSet<&str> = copper_outside_stack(board)
-        .into_iter()
-        .filter(|(_, count)| *count > 0 && !copper.is_empty())
-        .map(|(id, _)| id)
+    let outside: BTreeSet<&str> = copper_outside_stack(board, path)
+        .into_keys()
+        .filter(|_| !copper.is_empty())
         .collect();
     let sheets: BTreeSet<&Id> = board
         .stackup

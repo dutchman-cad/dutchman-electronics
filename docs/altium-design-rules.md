@@ -109,7 +109,8 @@ one layer, unless the rule has `IGNOREPADTOPADCLEARANCEINFOOTPRINT=TRUE`; then, 
 number cannot be read or is zero, the least clearance is unknown. When no `Clearance` rule
 becomes a neutral rule, and every one that is on states a least clearance, the adapter adds the
 neutral rule `clearance-least` for every object with the smallest of them and a
-`target.intent_flattened` note. A rule that asks for more is then not held. We do not read the
+`target.intent_flattened` note, which lists the records of those rules. A rule that asks for more is
+then not held. We do not read the
 entries of `OBJECTCLEARANCES`, so a pair of object types that the table names may need more or
 less than this number. Without this rule, a program that checks the converted board uses a
 number of its own, such as KiCad's 0.2 mm.
@@ -149,8 +150,9 @@ width as its track width. The [KiCad writer](neutral-format/kicad-writer.md#rule
 says what reaches KiCad.
 
 Every rule, read or not, keeps its record in the document extension
-`board_neutral.source_rules`. A `rule.opaque_retained` note counts and names those without a
-neutral rule. It is `Degraded` when the same kind also has a neutral board-wide rule, because
+`board_neutral.source_rules`. A `rule.opaque_retained` note counts those without a neutral rule and
+lists the record of each, such as `/extensions/board_neutral.source_rules/value/rules/4`. It names
+the first 64. It is `Degraded` when the same kind also has a neutral board-wide rule, because
 the board-wide values may not hold where the other rule applies.
 
 The board reader itself adds no note about rules, so package manifests do not change.

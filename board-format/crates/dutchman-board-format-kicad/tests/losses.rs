@@ -493,8 +493,10 @@ fn a_nul_in_a_name_does_not_cut_it_off() {
     assert!(!text.contains('\0'), "{text}");
     assert!(text.contains("(net \"G\u{fffd}D\")"), "{text}");
     let note = notes.iter().find(|n| n.message.contains("NUL character"));
-    // One on the track and one on the via.
-    assert_eq!(note.map(|n| n.count), Some(2), "{notes:?}");
+    // It is on a track and on a via, and one net has the name.
+    let note = note.unwrap();
+    assert_eq!(note.count, 1);
+    assert_eq!(note.field_paths, ["/boards/b/nets/n/net_name"]);
 }
 
 #[test]

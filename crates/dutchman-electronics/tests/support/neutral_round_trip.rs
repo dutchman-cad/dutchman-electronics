@@ -2654,7 +2654,7 @@ impl Trip {
                 self.label
             );
         }
-        // The notes of a layer name its first drawings and count the rest.
+        // A note of a layer that counts very many openings says how many it does not list.
         let mut unnamed: u64 = self
             .notes
             .iter()

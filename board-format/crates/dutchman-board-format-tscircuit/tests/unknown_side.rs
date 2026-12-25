@@ -91,7 +91,11 @@ fn copper_outside_the_stack_is_left_out_with_a_note() {
     let traces = elements.iter().filter(|e| e["type"] == "pcb_trace").count();
     assert_eq!(traces, 1);
     assert!(noted(&notes, "routes/rs"));
-    assert!(noted(&notes, "layers/spare"));
+    // The note on the layer names what was on it.
+    let own = notes
+        .iter()
+        .find(|n| n.message.contains("copper layer \"spare\""));
+    assert_eq!(own.unwrap().field_paths, ["/boards/b/routes/rs"]);
 }
 
 #[test]

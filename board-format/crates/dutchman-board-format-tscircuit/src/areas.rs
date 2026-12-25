@@ -46,8 +46,8 @@ pub(super) struct Copper<'a> {
     /// The inner copper layers of the stack below `inner8`, from the top down. The target has no
     /// name for them.
     beyond: Vec<&'a str>,
-    /// The inner copper layers that the stack does not have, with the number of objects on each.
-    outside: BTreeMap<&'a str, u64>,
+    /// The inner copper layers that the stack does not have.
+    outside: BTreeSet<&'a str>,
     /// Whether the board element says that vias are plugged, which every via of the board is.
     pub(super) plugged: bool,
 }
@@ -92,9 +92,9 @@ impl<'a> Copper<'a> {
         let first = |side: &str| names.iter().find(|(_, name)| *name == side).map(|n| n.0);
         let outer = [first("top"), first("bottom")];
         let outside = if order.is_empty() {
-            BTreeMap::new()
+            BTreeSet::new()
         } else {
-            copper_outside_stack(board)
+            layers_outside_stack(board)
         };
         Copper {
             board,
@@ -168,7 +168,7 @@ impl<'a> Copper<'a> {
 
     /// Whether this is an inner copper layer that the stack does not have.
     pub(super) fn is_outside(&self, id: &str) -> bool {
-        self.outside.contains_key(id)
+        self.outside.contains(id)
     }
 
     /// How many copper layers one pad or via may look at.
@@ -189,26 +189,25 @@ impl<'a> Copper<'a> {
             .count()
     }
 
-    /// Notes each inner copper layer that has copper and is not in the stack, with the number of
-    /// objects on it.
+    /// Notes each inner copper layer that has copper and is not in the stack, with the objects
+    /// on it.
     pub(super) fn outside_stack(&self, path: &str, notes: &mut Vec<Note>) {
-        for (&id, &count) in &self.outside {
-            if count == 0 {
-                continue;
-            }
+        if self.outside.is_empty() {
+            return;
+        }
+        for (id, objects) in copper_outside_stack(self.board, path) {
+            let count = objects.count();
             let layer = self.board.layers.get(id);
             let name = layer.and_then(|l| l.name.as_deref()).unwrap_or(id);
-            let mut note = Note::new(
+            let note = Note::new(
                 "target.feature_dropped",
                 Stage::Encode,
                 format!(
                     "The stack of the board does not have the inner copper layer {name:?}, so the \
                      copper of {count} object(s) on it is left out"
                 ),
-            )
-            .with_path(object_path(path, "layers", id));
-            note.count = count;
-            notes.push(note);
+            );
+            notes.push(objects.note(note));
         }
     }
 
@@ -239,7 +238,7 @@ impl<'a> Copper<'a> {
 
     /// Whether a layer is copper with a known side, and not one that the stack does not have.
     pub(super) fn in_stack(&self, id: &str) -> bool {
-        self.is_copper(id) && !self.outside.contains_key(id) && !self.is_unsided(id)
+        self.is_copper(id) && !self.outside.contains(id) && !self.is_unsided(id)
     }
 
     /// Whether a layer is copper whose side is not known. Its copper is written nowhere else.

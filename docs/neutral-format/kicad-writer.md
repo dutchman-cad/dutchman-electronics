@@ -131,6 +131,9 @@ A pad, a drawing, or a text of a footprint is in the footprint, so its notes are
 `/boards/b/footprints/f/pads/p`, once, however many parts use the footprint. The net of a pad is in
 the part, at `/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0` or `~1` in a path.
 
+A note that counts objects, such as the copper on a layer that the stack does not have, or the 3D
+models of a board written alone, [lists each of them](tscircuit-writer.md#notes-that-count-objects).
+
 | What the document says | Board file | Note |
 |---|---|---|
 | The board's name | `(title_block (title "..."))`, before the layer table, as on `k10-all-features` | None |
@@ -143,7 +146,7 @@ the part, at `/boards/b/components/c/pad_nets/p`. A `~` or a `/` in an ID is `~0
 | A layer that the layer table does not get | Not there | `layers/ID`, one note that lists those that an object of the board names; a layer that holds nothing is no loss |
 | A second layer of one kind on one side | One KiCad layer | `layers/ID` |
 | A net that no written object is on | KiCad 10 keeps names only on objects | `nets/ID/net_name` |
-| A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B). Of two nets whose names would then be one, the later one gets a new name, as above | The nets and layers by name, and the board for the rest, counted, `target.intent_flattened` |
+| A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B). Of two nets whose names would then be one, the later one gets a new name, as above | Each name and text that has one, counted, `target.intent_flattened` |
 | Spaces around the name of a layer | The name without them | `layers/ID/name` |
 | A footprint that no written part places | Not there | `footprints/ID` |
 | A colon in the name of a footprint that has no `library` | The whole name. KiCad's syntax page defines the ID as `LIBRARY_NICKNAME:ENTRY_NAME`, so what is before a colon is read as the name of a library. Our reader takes what is before the last colon as the library | `footprints/ID/name`, `target.intent_flattened`, once for each footprint |
@@ -783,7 +786,7 @@ gets a footprint. Its name `neutral:board_drill` is ours, its reference stays em
 A pour can hold saved copper that no pad, via, or track of its net reaches. Written as a filled
 shape, each such piece is one more open connection, which KiCad's design rule check lists. We keep
 the copper on its net, and add one `target.intent_flattened` note for each net: the number of pieces,
-and the paths of their pours. Pieces that touch each other are one, as KiCad counts them. A net with
+and the paths of their pours. The note counts the pours that it lists. Pieces that touch each other are one, as KiCad counts them. A net with
 nothing but such copper needs one connection less than it has pieces. Saved copper inside a KiCad
 zone needs no connection and gets no note. Where the board has too much copper to compare within the
 work limit, one note says that this is unknown.

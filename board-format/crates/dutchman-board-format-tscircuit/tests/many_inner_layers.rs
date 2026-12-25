@@ -219,7 +219,7 @@ fn a_net_with_a_slash_in_its_id_has_a_path_that_finds_it() {
 }
 
 #[test]
-fn eighteen_layers_leave_out_eight_with_bounded_notes() {
+fn eighteen_layers_leave_out_eight_with_one_note_for_each_kind() {
     let (elements, notes) = written(16, |board| {
         let route = board["routes"]["last"].clone();
         for i in 0..30 {
@@ -239,8 +239,8 @@ fn eighteen_layers_leave_out_eight_with_bounded_notes() {
     assert_eq!(first.count, 8);
     let tracks = about(&notes, "31 track(s)");
     assert_eq!(tracks.count, 31);
-    assert_eq!(tracks.field_paths.len(), 10);
-    assert_eq!(tracks.omitted_examples, 21);
+    assert_eq!(tracks.field_paths.len(), 31);
+    assert_eq!(tracks.omitted_examples, 0);
     for element in &elements {
         let text = element.to_string();
         for i in 9..=16 {

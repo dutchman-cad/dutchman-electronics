@@ -402,8 +402,8 @@ fn layer_label(board: &dutchman_board_model::Board, id: &str) -> String {
     format!("{:?}", own.unwrap_or(id))
 }
 
-/// Notes each inner copper layer that has copper and is not in the stack, with the number of
-/// objects on it. Without a stack KiCad can have, every inner object has its own note.
+/// Notes each inner copper layer that has copper and is not in the stack, with the objects on
+/// it. Without a stack KiCad can have, every inner object has its own note.
 fn outside_stack(
     board: &dutchman_board_model::Board,
     copper: &[(String, String)],
@@ -413,11 +413,9 @@ fn outside_stack(
     if copper.is_empty() {
         return;
     }
-    for (id, count) in copper_outside_stack(board) {
-        if count == 0 {
-            continue;
-        }
-        let mut note = Note::new(
+    for (id, objects) in copper_outside_stack(board, path) {
+        let count = objects.count();
+        let note = Note::new(
             "target.feature_dropped",
             Stage::Encode,
             format!(
@@ -425,10 +423,8 @@ fn outside_stack(
                  {count} object(s) on it is left out",
                 layer_label(board, id)
             ),
-        )
-        .with_path(object_path(path, "layers", id));
-        note.count = count;
-        notes.push(note);
+        );
+        notes.push(objects.note(note));
     }
 }
 
@@ -1578,20 +1574,15 @@ fn write_board(
     marks.groups(board, &mut growth, &mut output, &mut notes, &at)?;
     pad_shapes::count_inherited(&mut notes);
     // KiCad 10.0.9 ends a net name at a NUL, which can join two nets.
-    let nuls = output.matches('\0').count();
-    if nuls > 0 {
+    if output.contains('\0') {
         output = output.replace('\0', "\u{fffd}");
-        let mut note = Note::new(
+        let note = Note::new(
             "target.intent_flattened",
             Stage::Encode,
             "KiCad 10.0.9 cuts a name off at a NUL character, so each one in a name or a text is \
              written as the replacement character U+FFFD",
         );
-        note.count = nuls as u64;
-        // The nets and layers by name, and the board for what stands elsewhere.
-        let elsewhere = (nuls > nul_names.len()).then(|| format!("/boards/{id}"));
-        note.field_paths = elsewhere.into_iter().chain(nul_names).collect();
-        notes.push(note);
+        notes.push(losses::with_nul(board, &at, nul_names)?.note(note));
     }
     if strict
         && (notes

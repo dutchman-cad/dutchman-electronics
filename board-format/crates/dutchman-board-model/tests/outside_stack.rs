@@ -1,4 +1,4 @@
-//! The count of objects with copper on an inner layer that the stack does not list. The board is
+//! The objects with copper on an inner layer that the stack does not list. The board is
 //! made by hand: its stack has the inner layer `mid`, and `spare` has the same name but no place.
 #![allow(
     clippy::unwrap_used,
@@ -7,7 +7,8 @@
     clippy::panic,
     clippy::unreachable
 )]
-use dutchman_board_model::{copper_outside_stack, Document};
+use dutchman_board_core::{Note, Stage};
+use dutchman_board_model::{copper_outside_stack, layers_outside_stack, Document};
 use serde_json::{json, Value};
 
 fn board() -> Value {
@@ -31,27 +32,35 @@ fn board() -> Value {
     })
 }
 
-/// Each layer outside the stack with its count.
-fn counts(value: Value) -> Vec<(String, u64)> {
+/// The layers outside the stack, and each of them that has copper, with the paths of that.
+fn outside(value: Value) -> (Vec<String>, Vec<(String, Vec<String>)>) {
     let doc: Document = serde_json::from_value(value).unwrap();
-    let found = copper_outside_stack(&doc.boards["b"]);
-    found.iter().map(|(id, n)| (id.to_string(), *n)).collect()
+    let board = &doc.boards["b"];
+    let layers = layers_outside_stack(board);
+    let copper = copper_outside_stack(board, "/boards/b");
+    let paths = copper.into_iter().map(|(id, listed)| {
+        let note = listed.note(Note::new("target.feature_dropped", Stage::Encode, "x"));
+        assert_eq!(note.count, note.field_paths.len() as u64);
+        (id.to_string(), note.field_paths)
+    });
+    let layers = layers.into_iter().map(String::from).collect();
+    (layers, paths.collect())
 }
 
 #[test]
 fn a_layer_without_copper_counts_nothing() {
-    assert_eq!(counts(board()), [("spare".to_string(), 0)]);
+    assert_eq!(outside(board()), (vec!["spare".to_string()], vec![]));
 }
 
 #[test]
 fn a_stack_without_copper_leaves_no_layer_out() {
     let mut value = board();
     value["boards"]["b"]["stackup"]["strata"] = json!([]);
-    assert!(counts(value).is_empty());
+    assert_eq!(outside(value), (vec![], vec![]));
     let mut value = board();
     let b = value["boards"]["b"].as_object_mut().unwrap();
     b.remove("stackup");
-    assert!(counts(value).is_empty());
+    assert_eq!(outside(value), (vec![], vec![]));
 }
 
 #[test]
@@ -80,6 +89,18 @@ fn every_object_with_copper_there_counts_once() {
     b["footprints"] = json!({"fp":{"pads":{"1":{"position":{"x":0,"y":0},
         "padstack":{"layers":{"top":ring,"spare":ring}},"drills":drill}}}});
     b["components"] = json!({"r1": part(1), "r2": part(2)});
-    // One track, one via, and the pad of two parts.
-    assert_eq!(counts(value), [("spare".to_string(), 4)]);
+    // One track, one via, and the pad that two parts have.
+    let (_, copper) = outside(value);
+    let [(layer, paths)] = copper.as_slice() else {
+        panic!("{copper:?}")
+    };
+    assert_eq!(layer, "spare");
+    assert_eq!(
+        paths,
+        &[
+            "/boards/b/routes/off",
+            "/boards/b/vias/ring/padstack/layers/spare",
+            "/boards/b/footprints/fp/pads/1/padstack/layers/spare",
+        ]
+    );
 }

@@ -3,7 +3,7 @@
 //! neutral rule; we never guess a value.
 use crate::{dropped, Limits, MAX_NAMED_RULES};
 use board_model as b;
-use dutchman_board_core::{BudgetExceeded, Note, Severity, Stage};
+use dutchman_board_core::{BudgetExceeded, Listed, Note, Severity, Stage};
 use dutchman_board_model as n;
 use std::collections::BTreeSet;
 
@@ -51,24 +51,25 @@ pub(crate) fn net_classes(
         }
     }
     let quoted = quoted_names(board, out);
-    let named: Vec<&str> = (board.net_classes.iter())
-        .map(|class| class.name.as_str())
-        .filter(|name| quoted.contains(name))
+    let named: Vec<(usize, &str)> = (board.net_classes.iter().enumerate())
+        .map(|(i, class)| (i, class.name.as_str()))
+        .filter(|(_, name)| quoted.contains(name))
         .collect();
     if !named.is_empty() {
-        let mut note = Note::new(
+        let note = Note::new(
             "rule.opaque_retained",
             Stage::Encode,
             "Some design rules pick the parts of the board they cover by these net class names. \
              We cannot carry such a rule over, so its values are omitted. Set them again in your \
              design program.",
-        )
-        .with_path("/boards/board/netclasses");
+        );
+        let classes: Listed = (named.iter())
+            .map(|(i, _)| format!("/boards/board/netclasses/netclass-{i}"))
+            .collect();
+        let mut note = classes.note(note);
         note.severity = Severity::Degraded;
-        note.count = named.len() as u64;
-        note.omitted_examples = named.len().saturating_sub(MAX_NAMED_RULES) as u64;
         note.objects = (named.iter().take(MAX_NAMED_RULES))
-            .map(|name| name.to_string())
+            .map(|(_, name)| name.to_string())
             .collect();
         doc.notes.push(note);
     }

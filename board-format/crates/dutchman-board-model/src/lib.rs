@@ -31,7 +31,7 @@ pub use merge::{merge_contours, MergedPiece, MergedRing};
 pub use model_files::{ModelFile, ModelFiles, NoModelFile, MODEL_FOLDER};
 pub use nearby::{contours_meet, holes_leave_outline, Bounds, BoxIndex};
 pub use net_names::{name_net_classes, name_nets, used_nets};
-pub use outside_stack::copper_outside_stack;
+pub use outside_stack::{copper_outside_stack, layers_outside_stack};
 pub use pads::*;
 pub use paths::{board_path, check_paths, object_path, pad_net_path, pad_path, path_step};
 pub use routing::*;

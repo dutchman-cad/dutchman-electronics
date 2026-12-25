@@ -1731,20 +1731,7 @@ fn summary(document: &Document, notes: &[Note], request: &Request) -> String {
         } else {
             note.omitted_examples.max(beyond)
         };
-        // A layer the target's stack lacks is named once, for all the copper on it.
-        let on_layer = match note.field_paths.as_slice() {
-            [path] if lost && note.count > 1 && !path.contains("/padstack/") => {
-                let mut parts = path.rsplit('/');
-                parts.next().is_some() && parts.next() == Some("layers")
-            }
-            _ => false,
-        };
-        for (path, mut found) in places {
-            if on_layer {
-                found.kind = "objects on layers the target lacks".into();
-                found.whole = false;
-                unlisted = note.count.saturating_sub(1);
-            }
+        for (path, found) in places {
             // A writer's new name for a net or a net class, not a simpler one.
             let renamed = (path.contains("/nets/") && path.ends_with("/net_name"))
                 || (path.contains("/netclasses/") && path.ends_with("/name"));
@@ -2077,9 +2064,6 @@ mod tests {
             .collect();
         drawings.count = 500;
         drawings.omitted_examples = 490;
-        let mut inner = Note::new("target.feature_dropped", Stage::Encode, "x")
-            .with_path("/boards/board/layers/In9");
-        inner.count = 300;
         // Nor does such a note have to say how many it does not list.
         let mut pads = Note::new("target.feature_dropped", Stage::Encode, "x");
         pads.field_paths = vec![
@@ -2089,16 +2073,12 @@ mod tests {
         pads.count = 7;
         let said = summary(
             &document,
-            &[drawings, inner, pads],
+            &[drawings, pads],
             &request(&["a", "--to", "tscircuit", "--out", "b"]),
         );
-        assert!(said.starts_with("807 things"), "{said}");
+        assert!(said.starts_with("507 things"), "{said}");
         assert!(said.contains("     7  zones"), "{said}");
         assert!(said.contains("   500  drawings"), "{said}");
-        assert!(
-            said.contains("   300  objects on layers the target lacks"),
-            "{said}"
-        );
     }
 
     /// One path to a list stands for all that is in it, and nothing is counted twice.

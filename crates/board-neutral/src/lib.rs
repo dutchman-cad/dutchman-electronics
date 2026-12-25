@@ -1,7 +1,7 @@
 //! Conversion from reader geometry to a validated neutral document.
 use board_model as b;
 use dutchman_board_core::{
-    Budget, BudgetExceeded, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter,
+    Budget, BudgetExceeded, Listed, Note, NoteMeter, Refusal, RefusalKind, Stage, WorkMeter,
 };
 use dutchman_board_model as n;
 use serde_json::json;
@@ -790,16 +790,23 @@ pub const SOURCE_RULES: &str = "board_neutral.source_rules";
 /// The most rules one note names; its count is exact, and it says how many names it left out.
 const MAX_NAMED_RULES: usize = 64;
 
-/// One note for the rules in `names`, all kept as source records for the reason `message` gives.
-fn retained(message: &str, names: Vec<String>) -> Option<Note> {
-    if names.is_empty() {
+/// The path of the source record of a design rule, by the rule's place in the source.
+fn rule_record(rule: usize) -> String {
+    format!("/extensions/{SOURCE_RULES}/value/rules/{rule}")
+}
+
+/// One note for these rules, all kept as source records for the reason `message` gives. Each is
+/// given by its place in the source and its name. The note lists the record of each, and the
+/// first names.
+fn retained(message: &str, rules: Vec<(usize, String)>) -> Option<Note> {
+    if rules.is_empty() {
         return None;
     }
-    let mut note = Note::new("rule.opaque_retained", Stage::Encode, message)
-        .with_path(format!("/extensions/{SOURCE_RULES}"));
-    note.count = names.len() as u64;
-    note.omitted_examples = names.len().saturating_sub(MAX_NAMED_RULES) as u64;
-    note.objects = names.into_iter().take(MAX_NAMED_RULES).collect();
+    let records: Listed = rules.iter().map(|(rule, _)| rule_record(*rule)).collect();
+    let note = Note::new("rule.opaque_retained", Stage::Encode, message);
+    let mut note = records.note(note);
+    let names = rules.into_iter().map(|(_, name)| name);
+    note.objects = names.take(MAX_NAMED_RULES).collect();
     Some(note)
 }
 
@@ -894,7 +901,7 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
             "fields": rule.fields,
         });
         let scopes = rule.scopes.join("; ");
-        let label = format!("{} ({}): {scopes}", rule.name, rule.kind);
+        let label = (i, format!("{} ({}): {scopes}", rule.name, rule.kind));
         let below = rule.board_wide
             && matches!(
                 rule.constraint,
@@ -1050,21 +1057,25 @@ const LEAST_CLEARANCE: &str = "clearance-least";
 /// clearance rule that is on states a general number, no rule asks for less than the smallest of
 /// them, so that one becomes a board-wide rule, with a note.
 fn least_clearance(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
-    let on = || board.design_rules.iter().filter(|r| r.enabled);
-    if on()
-        .any(|r| r.board_wide && matches!(r.constraint, Some(b::RuleConstraint::Clearance { .. })))
-    {
+    let on = || {
+        let rules = board.design_rules.iter().enumerate();
+        rules.filter(|(_, r)| r.enabled)
+    };
+    if on().any(|(_, r)| {
+        r.board_wide && matches!(r.constraint, Some(b::RuleConstraint::Clearance { .. }))
+    }) {
         return;
     }
     let mut least: Option<f64> = None;
-    let mut rules: u64 = 0;
-    for rule in on() {
+    // The records of the rules whose own distances the new file does not have.
+    let mut rules = Listed::default();
+    for (i, rule) in on() {
         match rule.least_clearance {
             None => continue,
             Some(b::LeastClearance::Unknown) => return,
             Some(b::LeastClearance::Stated(min)) => {
                 least = Some(least.map_or(min, |least| least.min(min)));
-                rules = rules.saturating_add(1);
+                rules.add(rule_record(i));
             }
         }
     }
@@ -1091,7 +1102,7 @@ fn least_clearance(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) 
             constraint: n::Constraint::Clearance { min },
         },
     );
-    let mut note = Note::new(
+    let note = Note::new(
         "target.intent_flattened",
         Stage::Encode,
         format!(
@@ -1100,10 +1111,8 @@ fn least_clearance(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) 
              not ask for the larger distances that some rules or tables ask for. Check the \
              design rules there"
         ),
-    )
-    .with_path(format!("/boards/board/rules/{LEAST_CLEARANCE}"));
-    note.count = rules;
-    doc.notes.push(note);
+    );
+    doc.notes.push(rules.note(note));
 }
 
 /// Converts a reader board and its decode notes into a valid document.

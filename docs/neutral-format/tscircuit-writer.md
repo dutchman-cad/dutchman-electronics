@@ -345,9 +345,9 @@ makes the layers past `inner8`, which hold nothing.
 | Blind, buried, or micro via with an end on such a layer | Nothing: the file cannot name its span |
 | Blind via whose two ends have names, such as `inner8` to `bottom` | The via with that span. `layers` lists the named layers only |
 
-The report does not grow with the number of objects: there is one note for each kind of loss,
-with the number of objects and the first ten of their paths. One more note names the first ten
-nets that lose copper this way, and counts the rest. Those nets may not join all their pads in the
+There is one note for each kind of loss, with the number of objects and
+[their paths](#notes-that-count-objects). One more note lists the nets that lose copper this way,
+and its sentence names the first ten. Those nets may not join all their pads in the
 file. The file's `source_trace` still lists the ports of each net.
 
 A part on the bottom side mirrors its inner layers over the whole stack, so what its footprint has
@@ -742,6 +742,13 @@ are written whole and have no note, and objects with one real loss that keep the
 boards and reads tenting, margins, rounded corners, turned slots, and a bare hole back within
 0.001 mm.
 
+### Notes that count objects
+
+One note can stand for many objects, such as the copper on a layer that the stack does not have, or
+the drawings of a layer that has no element. Its `field_paths` lists every object that its `count`
+counts, each once. After 10,000 objects the list stops: then `omitted_examples` says how many it
+leaves out, and the sentence says that the list is cut.
+
 ## Keepouts
 
 The element comes from the vendored `src/pcb/pcb_keepout.ts`. A `pcb_keepout` keeps out tracks,
@@ -840,7 +847,7 @@ its lines, with a note at its `fill_rule`. A paste area with one is left out, as
 
 Drawings and texts that are left out, and text fields such as the font and the pen width, share one note
 for each layer and reason, with drawings and texts apart. It names the layer, the count, and which of the
-two they are, and lists the first ten paths. Drawn solder mask openings, paste drawings that no shape
+two they are, and [lists them](#notes-that-count-objects). Drawn solder mask openings, paste drawings that no shape
 holds, drawings on outline and unclassified layers, and drawings on copper layers without a name in the
 file, are counted the same way.
 
