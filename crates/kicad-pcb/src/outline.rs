@@ -29,7 +29,7 @@ pub struct Joined {
 
 /// The widest gap between the ends of two pieces that still counts as a slip of the pen, in mm:
 /// when nothing on `Edge.Cuts` closes otherwise, we join across it, and say so.
-const SLIP: f64 = 0.05;
+const SLIP: f64 = 0.1;
 
 /// The widest gap that later steps take as no gap at all, in mm.
 const CLOSED: f64 = 0.001;
@@ -239,8 +239,8 @@ mod tests {
             (0.0, true),
             (0.0009, true),
             (0.0042, true),
-            (0.049, true),
-            (0.06, false),
+            (0.095, true),
+            (0.11, false),
         ] {
             let joined = join(
                 vec![
