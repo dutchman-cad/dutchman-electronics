@@ -208,6 +208,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "diptrace"
+version = "0.5.0"
+dependencies = [
+ "board-model",
+ "miniz_oxide 0.9.1",
+ "quick-xml",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -292,6 +301,7 @@ dependencies = [
  "board-neutral",
  "board-step",
  "board-text",
+ "diptrace",
  "dutchman-board-core",
  "dutchman-board-format-kicad",
  "dutchman-board-format-neutral",
@@ -703,7 +713,6 @@ name = "kicad-pcb"
 version = "0.5.0"
 dependencies = [
  "board-model",
- "geo",
  "qrcodegen",
  "ruzstd",
  "serde_json",
