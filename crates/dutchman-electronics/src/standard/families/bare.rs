@@ -116,6 +116,7 @@ mod tests {
             bare(&Part {
                 letters: String::new(),
                 footprint: footprint.into(),
+                led: crate::standard::names_led(footprint),
                 pads,
                 drawn: None,
             })
