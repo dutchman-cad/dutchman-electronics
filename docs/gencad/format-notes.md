@@ -74,6 +74,7 @@ These are faults of the file, so no reader can undo them. A note says so for the
 
 - **Trapezoids are upside down.** `k10-pad-shapes` pad 2 is 2 mm wide at the top; the export is 4 mm wide there. All trapezoids of one size are one pad in the file, whichever side is the short one.
 - **Pads with cut corners are turned twice** when the pad or its part is turned: the drawing has the turn already, and `PIN` or `ROTATION` adds it again (`k10-pad-shapes-turned`: pad 4 of U1; pad 3 of U2).
+- **`TEXT` puts texts on the silkscreen that are not there.** On `k10-one-resistor` the value `10k` is on `F.Fab`; the export says `SILKSCREEN_TOP` for it, as for the name. So we do not draw `TEXT`, and count it in a note.
 - **A slot has only one size**, along the pad's own X axis (`k10-oval-drills`), so it reads as a round hole.
 - **A pad has one shape for all layers**, the front one (`k10-padstack`). In the same file the pad of U2, a rectangle of 3 x 1.5 mm on the front, uses the drawing of U1's pad 4, a rounded rectangle of 2 x 1.6 mm.
 - Copper pours, copper graphics, silkscreen, solder mask, paste, plating, the thickness, and the stack are not in the file.

@@ -54,4 +54,4 @@ One step per pull request, each tested against a paired KiCad and GenCAD export 
 
 ## Dropped, and said so
 
-Text (`TEXT` records), `SHEET` lines, artworks, and any record the reader does not model become `Note`s with the section name and a count. Copper pours are not in the sections observed; if an export shows them (**to confirm**), that is a new step.
+Text (`TEXT` records, whose layer KiCad writes wrong), `SHEET` lines that KiCad did not write, artworks, and any record the reader does not model become `Note`s with the section name and a count. Copper pours are not in the sections observed; if an export shows them (**to confirm**), that is a new step.
