@@ -21,6 +21,8 @@ mod families;
 mod jst;
 mod tall;
 
+pub(crate) use families::Bare;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{Board, Contour, CopperItem, Placement, Point, Segment, Side};
@@ -475,18 +477,18 @@ impl<'a> Recognizer<'a> {
         crate::tsc_bodies::body_for(&part.footprint, &part.source_kind)
     }
 
-    /// Whether a part is only copper or print, such as a test point, a fiducial, a solder jumper,
-    /// or a logo: nobody can solder anything there, so it has no body.
-    pub(crate) fn is_bare(&self, part: &Placement) -> bool {
+    /// Why a part gets no body and no box, `None` when it gets one.
+    pub(crate) fn bare(&self, part: &Placement) -> Option<Bare> {
         // On a board whose pads name no part, a part without a pad says nothing.
         if self.tscircuit || self.pads.is_empty() {
-            return false;
+            return None;
         }
         // Parts that share a designator share their pads too, so only the name can say it.
         if self.shared.contains(part.designator.as_str()) {
-            return families::is_named_bare(&families::Part::new(part, &[], None));
+            let named = families::is_named_bare(&families::Part::new(part, &[], None));
+            return named.then_some(Bare::Named);
         }
-        families::is_bare(&families::Part::new(part, &self.pads_of(part), None))
+        families::bare(&families::Part::new(part, &self.pads_of(part), None))
     }
 
     /// The pads of a part in its own frame. Copper of one pad on several layers is one pad (the

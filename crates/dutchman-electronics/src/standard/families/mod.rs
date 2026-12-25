@@ -19,7 +19,8 @@ use board_step::{Axis, Solid};
 
 use super::{boxed, Extra, Look, Standard, StdPad};
 
-pub(super) use bare::{is_bare, is_named_bare};
+pub(crate) use bare::Bare;
+pub(super) use bare::{bare, is_named_bare};
 
 /// A part as the families see it, in its own frame.
 pub(super) struct Part<'a> {

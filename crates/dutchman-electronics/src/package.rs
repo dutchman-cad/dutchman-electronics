@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
 pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
-use crate::standard::{Recognizer, Standard};
+use crate::standard::{Bare, Recognizer, Standard};
 
 /// Schema of the package manifest.
 pub const PARTS_SCHEMA: &str = "dutchman.parts/1";
@@ -2132,6 +2132,8 @@ fn components_accepting(
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // Test points, solder jumpers, logos, and the like.
     let mut bare = Vec::new();
+    // Parts with one pad or none whose names tell nothing.
+    let mut untold = Vec::new();
     let mut bodies_placed = 0usize;
     let mut over_part = Vec::new();
     let mut total_over = 0usize;
@@ -2256,9 +2258,17 @@ fn components_accepting(
         }
         if all_external {
             if let Some((recognizer, Bodies::Standard)) = standard {
-                if p.models.is_empty() && recognizer.is_bare(p) {
-                    bare.push(name);
-                    continue;
+                match recognizer.bare(p).filter(|_| p.models.is_empty()) {
+                    Some(Bare::Named) => {
+                        bare.push(name);
+                        continue;
+                    }
+                    Some(Bare::FewPads) => {
+                        untold.push(name);
+                        record_component(&mut placed, p, None);
+                        continue;
+                    }
+                    None => {}
                 }
                 if let Some(solid) = recognizer.footprint_box(p) {
                     let id = format!("model-{}", placed.models.len().saturating_add(1));
@@ -2414,10 +2424,21 @@ fn components_accepting(
         placed.notes.push(json!({
             "severity": "Info",
             "message": format!(
-                "{} component(s) are only copper or print, such as a test point, a solder jumper, \
-                 or a logo, and have no 3D body: {}",
+                "{} component(s) are named as bare copper or print, such as a test point, a solder \
+                 jumper, or a logo, and have no 3D body: {}",
                 bare.len(),
                 named(&bare)
+            ),
+        }));
+    }
+    if !untold.is_empty() {
+        placed.notes.push(json!({
+            "severity": "Degraded",
+            "message": format!(
+                "{} component(s) have no body drawn: each footprint has one pad or none and its \
+                 name does not tell what it is: {}",
+                untold.len(),
+                named(&untold)
             ),
         }));
     }
@@ -6389,8 +6410,16 @@ mod model_resolution_tests {
                 &[],
                 Some((&recognizer, mode)),
             );
-            // J1 has a single pad: nobody can solder a part there, so it gets no box.
+            // J1 has a single pad and a name that tells nothing: it gets no body, and we say so.
             assert!(placed.parts.is_empty(), "{:?}", placed.parts);
+            assert_eq!(placed.without_model.len(), 1);
+            assert_eq!(placed.without_model[0]["body"], "none");
+            let notes = serde_json::Value::from(placed.notes.clone()).to_string();
+            assert_eq!(
+                notes.contains("has one pad or none"),
+                mode == Bodies::Standard,
+                "{notes}"
+            );
         }
     }
 
