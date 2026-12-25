@@ -22,7 +22,7 @@ pub(crate) struct Nets {
     signal: Option<Rc<str>>,
     /// By the name of the part, then by that of the pin.
     nodes: BTreeMap<String, BTreeMap<String, Node>>,
-    /// Whether a pin came under two nets.
+    /// Whether a pin came under two nets, or two parts have the name of one.
     conflict: bool,
 }
 
@@ -62,6 +62,16 @@ impl Nets {
             other => tally.unread(other, "SIGNALS"),
         }
         Ok(())
+    }
+
+    /// Whether the section names a part.
+    pub(crate) fn names_part(&self, part: &str) -> bool {
+        self.nodes.contains_key(part)
+    }
+
+    /// Two parts have one name, so a pin's net may be that of the other part's pin.
+    pub(crate) fn doubt(&mut self) {
+        self.conflict = true;
     }
 
     /// The net of a pin.

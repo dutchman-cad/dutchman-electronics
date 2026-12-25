@@ -12,7 +12,8 @@ recognized by its first lines and not by its name, because other formats use `.c
   outline; round holes, and whether they are plated when the copper shows it;
 - tracks, track arcs, and vias, with the layers a blind or buried via joins;
 - parts: name, footprint, value, place, turn, and side;
-- the net of each pad, track, and via.
+- the net of each pad, track, and via. The file gives the nets of pads by the names of parts, so
+  when two parts have one name, a note says that their nets may be mixed up.
 
 `layers` lists the copper layers that pads and tracks use, and the outline.
 
@@ -31,7 +32,10 @@ KiCad 10 also writes some things wrong, and no reader can undo that:
 
 ## What we leave out, with a note
 
-- The texts of parts (`TEXT`), and any record that no export of ours shows.
+- The texts of parts (`TEXT`), the revision, and any record that no export of ours shows.
+- The `SHEET` text of a part, unless KiCad wrote the file: only there we know what it says.
+- Pads of a part whose `SHAPE` line does not say whether it is mirrored; the part itself is kept.
+- A hole inside a pad's copper that a contour of its own draws: we read each contour as copper.
 - Units other than `INCH`, and versions other than 1.4: we refuse such a file.
 - The places of the inner copper layers in a file that KiCad did not write, when there are two or
   more: we do not know their order.

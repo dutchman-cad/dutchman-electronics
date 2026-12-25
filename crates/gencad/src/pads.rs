@@ -26,7 +26,7 @@ pub(crate) enum Copper {
 const FURTHER: &str = "further drawing(s) of a pad omitted: the first one is kept";
 
 /// One `PAD` of `$PADS` while its drawing is read.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Draft {
     copper: Option<Copper>,
     pieces: Vec<Segment>,
@@ -48,7 +48,15 @@ impl Draft {
         Ok(match &contours[..] {
             [] => None,
             [one] => Some(plain(one).unwrap_or(Copper::Drawn(contours))),
-            _ => Some(Copper::Drawn(contours)),
+            _ => {
+                tally.add(
+                    Severity::Warning,
+                    "pad(s) drawn with more than one contour: each is read as copper, so a hole \
+                     that one of them stands for is omitted",
+                    1,
+                );
+                Some(Copper::Drawn(contours))
+            }
         })
     }
 }
@@ -160,8 +168,11 @@ pub(crate) struct Stack {
 #[derive(Default)]
 pub(crate) struct Records {
     drafts: BTreeMap<String, Draft>,
-    /// The pad the lines after its `PAD` line draw. `None` while a repeated pad is skipped.
-    pad: Option<String>,
+    /// The pads whose name comes once more, with what the later record draws.
+    drafts_again: Vec<(String, Draft)>,
+    /// The pad the lines after its `PAD` line draw, and whether it is the last one of
+    /// `drafts_again`.
+    pad: Option<(String, bool)>,
     stacks: BTreeMap<String, Stack>,
     /// The padstacks whose name comes once more, with what the later record says.
     again: Vec<(String, Stack)>,
@@ -191,22 +202,29 @@ impl Records {
         if keyword == "PAD" {
             // `PAD name shape drill`. The shape is told by the lines that follow, and the
             // padstacks that use the pad have the drill again.
-            let name = line.word(0)?;
-            self.pad = if self.drafts.contains_key(name) {
-                // Vias of one size and different protection share a name in `k10-all-features`,
-                // each time with the same drawing.
-                None
+            let name = line.word(0)?.to_string();
+            // Vias of one size and different protection share a name in `k10-all-features`, each
+            // time with the same drawing.
+            let again = self.drafts.contains_key(&name);
+            if again {
+                self.drafts_again.push((name.clone(), Draft::default()));
             } else {
-                self.drafts.insert(name.to_string(), Draft::default());
-                Some(name.to_string())
-            };
+                self.drafts.insert(name.clone(), Draft::default());
+            }
+            self.pad = Some((name, again));
             return Ok(());
         }
         if !matches!(keyword, "CIRCLE" | "RECTANGLE" | "LINE" | "ARC") {
             tally.unread(keyword, "PADS");
             return Ok(());
         }
-        let Some(draft) = self.pad.as_ref().and_then(|n| self.drafts.get_mut(n)) else {
+        let draft = match &self.pad {
+            Some((_, true)) => self.drafts_again.last_mut().map(|(_, d)| d),
+            Some((name, false)) => self.drafts.get_mut(name),
+            None => None,
+        };
+        let Some(draft) = draft else {
+            tally.unread(keyword, "PADS");
             return Ok(());
         };
         let copper = match keyword {
@@ -341,6 +359,17 @@ impl Records {
             Severity::Warning,
             "padstack(s) with the name of another one and other contents omitted: the first one \
              is kept",
+            differ,
+        );
+        let differ = self
+            .drafts_again
+            .iter()
+            .filter(|(name, draft)| self.drafts.get(name) != Some(draft))
+            .count();
+        tally.add(
+            Severity::Warning,
+            "pad(s) with the name of another one and another drawing omitted: the first one is \
+             kept",
             differ,
         );
         let mut pads = Pads {

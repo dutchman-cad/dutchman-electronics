@@ -137,6 +137,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 |---|---|
 | `crates/gencad/src/layers.rs` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
 | `crates/gencad/src/tracks.rs` | via(s) whose padstack does not say where they end: they are read as through vias |
+| `crates/gencad/src/parts.rs` | part(s) with the name of another one: the file gives nets by the names of parts, so a pad may have the net of the other part's pad |
 | `crates/gencad/src/parts.rs` | part(s) with the value of their device: KiCad gives parts with one footprint one device, so it may be the value of another part |
 | `crates/kicad-pcb/src/reader.rs` | custom pad curve(s) drawn as chords, with copper at most 0.002 mm outside the curve's |
 | `crates/kicad-pcb/src/reader.rs` | curve(s) past the 4,000,000 straight pieces we draw for one board (omitted) |

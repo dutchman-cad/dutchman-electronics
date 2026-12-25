@@ -299,3 +299,83 @@ fn many_parts_with_many_pins_stop_at_a_limit() {
         .to_string();
     assert!(error.contains("too many pins"), "{error}");
 }
+
+fn said(text: &str, note: &str) -> bool {
+    read(text).notes.iter().any(|n| n.message.starts_with(note))
+}
+
+#[test]
+fn a_shape_without_its_mirror_words_omits_the_pads_only() {
+    let text = RESISTOR.replacen("SHAPE \"test:R_0603\" 0 0", "SHAPE \"test:R_0603\"", 1);
+    let out = read(&text);
+    assert_eq!(out.board.components.len(), 1);
+    assert!(pads(&out.board).is_empty());
+    assert!(said(&text, "1 part(s) without a SHAPE, or mirrored"));
+}
+
+#[test]
+fn what_a_sheet_and_a_missing_device_lose_is_said() {
+    let sheet = "1 SHEET text(s) of parts omitted";
+    assert!(!said(RESISTOR, sheet));
+    assert!(said(&RESISTOR.replacen("KiCad 10.0.9", "Other", 1), sheet));
+    assert!(said(&RESISTOR.replacen("RefDes: R1, ", "", 1), sheet));
+    let device = "1 part(s) whose DEVICE is not in $DEVICES";
+    assert!(!said(RESISTOR, device));
+    let shapes = include_str!("boards/k10-one-bottom-resistor.shapes.cad");
+    assert!(said(shapes, device));
+}
+
+/// A second pad with the name of the first one: the same drawing is no loss, another one is.
+#[test]
+fn a_repeated_pad_keeps_the_first_drawing() {
+    let end = "\n$ENDPADS";
+    let note = "1 pad(s) with the name of another one and another drawing omitted";
+    let plain = read(RESISTOR).board;
+    let same = "PAD P1 RECTANGULAR 0\nRECTANGLE -0.017716535433070866 -0.018700787401574805 \
+                0.03543307086614173 0.03740157480314961\n$ENDPADS";
+    let same = RESISTOR.replacen(end, same, 1);
+    assert_eq!(read(&same).board, plain);
+    assert!(!said(&same, note));
+    let other = RESISTOR.replacen(end, "PAD P1 ROUND 0\nCIRCLE 0 0 0.01\n$ENDPADS", 1);
+    assert_eq!(read(&other).board, plain);
+    assert!(said(&other, note));
+}
+
+#[test]
+fn a_hole_keeps_its_place_when_its_pad_draws_nothing() {
+    let text = include_str!("boards/k10-one-thru-hole-pads.cad").replacen(
+        "CIRCLE 0 0 0.03543307086614173\n",
+        "",
+        1,
+    );
+    let board = read(&text).board;
+    let pad = pads(&board).into_iter().find(|p| p.number == "1").unwrap();
+    let (_, diameter, plated) = pad.hole.unwrap();
+    assert!((diameter - 1.0).abs() < 1e-9 && !plated);
+    assert!(said(&text, "1 pad(s) with a hole whose drawing is missing"));
+}
+
+/// A square of 2 x 2 units of 0.01 inch with a smaller one inside it.
+#[test]
+fn a_pad_with_two_contours_is_said() {
+    let square = |r: f64| {
+        format!(
+            "LINE -{r} -{r} {r} -{r}\nLINE {r} -{r} {r} {r}\n\
+             LINE {r} {r} -{r} {r}\nLINE -{r} {r} -{r} -{r}\n"
+        )
+    };
+    let rectangle = "RECTANGLE -0.017716535433070866 -0.018700787401574805 \
+                     0.03543307086614173 0.03740157480314961\n";
+    assert!(RESISTOR.contains(rectangle));
+    let two = format!("{}{}", square(0.01), square(0.005));
+    let text = RESISTOR.replacen(rectangle, &two, 1);
+    let board = read(&text).board;
+    assert_eq!(board.copper.len(), 2);
+    for item in &board.copper {
+        let CopperItem::PolygonPad { shapes, .. } = item else {
+            panic!("a polygon: {item:?}");
+        };
+        assert_eq!(shapes.len(), 2);
+    }
+    assert!(said(&text, "1 pad(s) drawn with more than one contour"));
+}

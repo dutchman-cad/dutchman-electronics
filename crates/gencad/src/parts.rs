@@ -39,7 +39,7 @@ struct Component {
     turn_deg: f64,
     shape: Option<String>,
     /// Whether the two words after the shape's name are `MIRRORX FLIP`; `None` when they are
-    /// others than that and `0 0`.
+    /// missing, or others than that and `0 0`.
     mirrored: Option<bool>,
     /// The text of `SHEET`.
     sheet: Option<String>,
@@ -90,6 +90,7 @@ impl Records {
                 };
             }
             // `PIN name padstack x y TOP turn 0`.
+            "PIN" if self.shapes.is_empty() => tally.unread("PIN", "SHAPES"),
             "PIN" => {
                 let pin = Pin {
                     name: line.word(0)?.to_string(),
@@ -146,13 +147,15 @@ impl Records {
             "ROTATION" => part.turn_deg = line.number(0)?.rem_euclid(360.0),
             "SHAPE" => {
                 part.shape = Some(line.word(0)?.to_string());
-                part.mirrored = match (line.word(1)?, line.word(2)?) {
-                    ("0", "0") => Some(false),
-                    ("MIRRORX", "FLIP") => Some(true),
+                part.mirrored = match (line.get(1), line.get(2)) {
+                    (Some("0"), Some("0")) => Some(false),
+                    (Some("MIRRORX"), Some("FLIP")) => Some(true),
                     _ => None,
                 };
             }
-            "SHEET" => part.sheet = line.quoted().map(str::to_string),
+            "SHEET" => {
+                part.sheet = line.quoted().or_else(|| line.get(0)).map(str::to_string);
+            }
             other => tally.unread(other, "COMPONENTS"),
         }
         Ok(())
@@ -175,7 +178,8 @@ impl Records {
             };
             return Ok(());
         }
-        if !matches!(line.keyword(), "PART" | "PACKAGE") {
+        // A line before the first `DEVICE` belongs to none.
+        if !matches!(line.keyword(), "PART" | "PACKAGE") || self.devices.is_empty() {
             tally.unread(line.keyword(), "DEVICES");
             return Ok(());
         }
@@ -213,6 +217,7 @@ impl Records {
             segments: Budget::new(MAX_SEGMENTS, "the pads have too many lines and arcs"),
         };
         let mut looked = Budget::new(MAX_PINS, "the parts have too many pins");
+        let mut seen = BTreeSet::new();
         for part in &self.components {
             let (Some(at), Some(side)) = (part.at, part.side) else {
                 writer.tally.add(
@@ -222,7 +227,24 @@ impl Records {
                 );
                 continue;
             };
+            if !seen.insert(part.name.as_str()) && writer.nets.names_part(&part.name) {
+                writer.nets.doubt();
+                writer.tally.add(
+                    Severity::Warning,
+                    "part(s) with the name of another one: the file gives nets by the names of \
+                     parts, so a pad may have the net of the other part's pad",
+                    1,
+                );
+            }
             let device = part.device.as_ref().and_then(|d| self.devices.get(d));
+            if part.device.is_some() && device.is_none() {
+                writer.tally.add(
+                    Severity::Warning,
+                    "part(s) whose DEVICE is not in $DEVICES: what it says is omitted, and the \
+                     footprint has the name of the SHAPE",
+                    1,
+                );
+            }
             let placement = writer.placement(part, device, at, side)?;
             writer.board.components.push(placement);
             // Only these two pairs are in our exports: a part on the top as drawn, and one on the
@@ -303,6 +325,14 @@ impl Writer<'_> {
             .as_deref()
             .filter(|_| self.kicad)
             .and_then(|sheet| sheet_value(&part.name, sheet));
+        if own.is_none() && part.sheet.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            self.tally.add(
+                Severity::Dropped,
+                "SHEET text(s) of parts omitted: we know only the one that KiCad writes, with the \
+                 part's name and value",
+                1,
+            );
+        }
         let shared = device.and_then(|d| d.value.as_deref());
         if own.is_none() && shared.is_some() && self.kicad {
             self.tally.add(
@@ -377,7 +407,15 @@ impl Writer<'_> {
         let copper = match pads.copper(stack) {
             _ if drill > 0.0 && found.is_empty() => &bare,
             Some(copper) => copper,
-            None if drill > 0.0 => &bare,
+            None if drill > 0.0 => {
+                self.tally.add(
+                    Severity::Dropped,
+                    "pad(s) with a hole whose drawing is missing or empty: the copper is omitted, \
+                     and the hole is kept",
+                    1,
+                );
+                &bare
+            }
             None => {
                 self.tally.add(
                     Severity::Dropped,

@@ -1,6 +1,7 @@
 //! `$TRACKS` and `$ROUTES`: tracks, track arcs, and vias, with their nets.
 use crate::{
     bad,
+    geometry::{distance, JOIN},
     header::Header,
     layers::Layers,
     outline::piece,
@@ -249,7 +250,13 @@ fn via(
         );
         return None;
     };
-    let Copper::Plain { shape, x, y, .. } = copper else {
+    let Copper::Plain {
+        center,
+        shape,
+        x,
+        y,
+    } = copper
+    else {
         tally.add(
             Severity::Dropped,
             "via(s) with a pad drawn as a polygon omitted",
@@ -262,6 +269,14 @@ fn via(
             Severity::Warning,
             "via(s) with a pad that is not round: a ring as wide as its narrow side stands there, \
              and the rest is omitted",
+            1,
+        );
+    }
+    if distance(*center, Point::default()) > JOIN {
+        tally.add(
+            Severity::Warning,
+            "via(s) with a pad set off from the hole: that distance is omitted, and the ring \
+             stands about the hole",
             1,
         );
     }

@@ -48,8 +48,9 @@ impl Header {
                     y: line.number(1)?,
                 }
             }
-            // Bookkeeping: `REVISION " "` and `INTERTRACK 0` in every export of ours.
-            "REVISION" => {}
+            // Bookkeeping: `REVISION " "`, but `"C1 "` for the one board of ours that has a
+            // revision (`k10-all-features`), and `INTERTRACK 0` in every export of ours.
+            "REVISION" if line.get(0).is_none_or(|r| r.trim().is_empty()) => {}
             "INTERTRACK" if line.get(0) == Some("0") => {}
             other => tally.unread(other, "HEADER"),
         }

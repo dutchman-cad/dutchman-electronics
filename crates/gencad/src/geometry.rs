@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn a_crowd_of_pieces_at_one_point_stops_at_the_limit() {
         let pieces = (1..200)
-            .map(|i| line(p(0.0, 0.0), p(f64::from(i), 1.0)).unwrap())
+            .map(|i| line(p(f64::from(i), 1.0), p(0.0, 0.0)).unwrap())
             .collect();
         assert!(chain(pieces, &mut work()).is_err());
     }

@@ -115,3 +115,46 @@ fn a_file_past_the_size_limit_is_refused_before_it_is_read() {
     let big = vec![b' '; 64 * 1024 * 1024 + 1];
     assert!(matches!(Gencad.read(&big), Err(ReadError::TooLarge { .. })));
 }
+
+/// The board has the revision C1 in its title block.
+#[test]
+fn a_revision_is_said_and_an_empty_one_is_not() {
+    let said = |text: &str| {
+        let out = Gencad.read(text.as_bytes()).unwrap();
+        out.notes.iter().any(|n| {
+            n.message
+                .starts_with("1 REVISION record(s) in $HEADER omitted")
+        })
+    };
+    assert!(said(include_str!("boards/k10-all-features.cad")));
+    assert!(!said(RESISTOR));
+}
+
+/// Lines that need a line before them, in a section that starts without it.
+#[test]
+fn records_that_belong_to_nothing_are_counted() {
+    let lost = RESISTOR
+        .replacen("$PADS\n", "$PADS\nCIRCLE 0 0 1\n", 1)
+        .replacen("$PADSTACKS\n", "$PADSTACKS\nPAD P1 TOP 0 0\n", 1)
+        .replacen("$SHAPES\n", "$SHAPES\nPIN \"9\" PAD1 0 0 TOP 0 0\n", 1)
+        .replacen("$COMPONENTS\n", "$COMPONENTS\nROTATION 90\n", 1)
+        .replacen("$DEVICES\n", "$DEVICES\nPART \"22k\"\n", 1)
+        .replacen("$SIGNALS\n", "$SIGNALS\nNODE \"R1\" \"1\"\n", 1);
+    let out = Gencad.read(lost.as_bytes()).unwrap();
+    for expected in [
+        "1 CIRCLE record(s) in $PADS omitted",
+        "1 PAD record(s) in $PADSTACKS omitted",
+        "1 PIN record(s) in $SHAPES omitted",
+        "1 ROTATION record(s) in $COMPONENTS omitted",
+        "1 PART record(s) in $DEVICES omitted",
+        "1 NODE record(s) in $SIGNALS omitted",
+    ] {
+        assert!(
+            out.notes.iter().any(|n| n.message.starts_with(expected)),
+            "{expected}: {:?}",
+            out.notes
+        );
+    }
+    let plain = Gencad.read(RESISTOR.as_bytes()).unwrap();
+    assert_eq!(out.board, plain.board);
+}

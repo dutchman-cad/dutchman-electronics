@@ -78,3 +78,21 @@ fn a_net_with_no_copper_is_said() {
         .iter()
         .any(|n| n.message == "1 net(s) with no copper in the file omitted"));
 }
+
+/// The file gives a net to a part's name, so two parts of one name cannot be told apart.
+#[test]
+fn two_parts_with_one_name_leave_their_nets_in_doubt() {
+    let twin = "COMPONENT \"U1\"\nPLACE 4 -4\nLAYER TOP\nROTATION 0\n\
+                SHAPE \"test:TwoPads\" 0 0\n$ENDCOMPONENTS";
+    let out = read(&NETS.replacen("$ENDCOMPONENTS", twin, 1));
+    assert_eq!(out.board.components.len(), 2);
+    assert!(!out.board.nets_stated);
+    let doubt = |out: &board_model::ReadOutcome| {
+        out.notes.iter().any(|n| {
+            n.message
+                .starts_with("1 part(s) with the name of another one")
+        })
+    };
+    assert!(doubt(&out));
+    assert!(!doubt(&read(NETS)));
+}

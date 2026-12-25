@@ -201,3 +201,14 @@ fn origin_moves_tracks_and_vias() {
     let (a, b) = (at(&read(TRACKS).board), at(&moved));
     assert!((a.x - b.x - 25.4).abs() < 1e-9 && (a.y - b.y + 50.8).abs() < 1e-9);
 }
+
+#[test]
+fn a_via_ring_set_off_from_its_hole_is_said() {
+    let round = "CIRCLE 0 0 0.015748031496062992";
+    assert!(TRACKS.contains(round));
+    let out = read(&TRACKS.replacen(round, "CIRCLE 0.01 0 0.015748031496062992", 1));
+    assert_eq!(drawn(&out.board), drawn(&read(TRACKS).board));
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .starts_with("1 via(s) with a pad set off from the hole")));
+}
