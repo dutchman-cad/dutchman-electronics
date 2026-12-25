@@ -2725,6 +2725,7 @@ fn overlays_with_system_fonts_and_budget(
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
             let mut slivers = Vec::new();
+            let mut past_edge = Vec::new();
             // The top side stacks up from the face at z = thickness, the bottom down from z = 0.
             let base = if sign > 0.0 { thickness } else { 0.0 };
             let at = |lift: f64| base + sign * lift;
@@ -2934,6 +2935,15 @@ fn overlays_with_system_fonts_and_budget(
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
             } else {
                 silk.difference_fast(&drilled).difference_fast(&opening_all)
+            };
+            // A board is cut out after its ink is printed, so no ink is past its edge or over
+            // a cutout. Ink wholly on the board keeps its coordinates as drawn.
+            let silk = match face.as_ref().filter(|_| !kicad) {
+                Some(face) if silk.difference_fast(face).unsigned_area() > thin::MIN_AREA => {
+                    past_edge.push(format!("Silkscreen {side}"));
+                    silk.intersection_fast(face)
+                }
+                _ => silk,
             };
             let (silk, after) = thin_silk(
                 &silk,
@@ -3196,11 +3206,11 @@ fn overlays_with_system_fonts_and_budget(
                     });
                 }
             }
-            (built, slivers)
+            (built, slivers, past_edge)
         };
         // The two faces read shared inputs and produce independent, ordered results.
         // Failure to start a worker uses the same serial calculation.
-        let ((mut built, mut slivers), (bottom_built, bottom_slivers)) =
+        let ((mut built, mut slivers, mut past_edge), (bottom_built, bottom_slivers, bottom_past)) =
             std::thread::scope(|scope| {
                 let worker = std::thread::Builder::new()
                     .stack_size(16 << 20)
@@ -3226,6 +3236,7 @@ fn overlays_with_system_fonts_and_budget(
             });
         built.extend(bottom_built);
         slivers.extend(bottom_slivers);
+        past_edge.extend(bottom_past);
         // Each inner layer at its height in the stack, drills and via holes cut out.
         for ((&i, pile), via_drills) in inner_layers.iter().zip(&inner_piles).zip(&inner_via_drills)
         {
@@ -3287,7 +3298,7 @@ fn overlays_with_system_fonts_and_budget(
                 slivers.push((b.name.clone(), n));
             }
         }
-        (built, slivers)
+        (built, slivers, past_edge)
     }));
     let (mut arc_sources, arc_limit) = arc_scope.finish();
     if altium {
@@ -3300,7 +3311,16 @@ fn overlays_with_system_fonts_and_budget(
         notes.push(json!({"severity": "Degraded", "message": "overlay arc annotations past the source circle budget are omitted; polygon geometry is retained"}));
     }
     match built {
-        Ok((mut built, slivers)) => {
+        Ok((mut built, slivers, past_edge)) => {
+            for name in past_edge {
+                notes.push(json!({
+                    "severity": "Info",
+                    "message": format!(
+                        "{name}: ink past the board edge or over a cutout is cut off, as on a \
+                         finished board"
+                    ),
+                }));
+            }
             for (name, n) in slivers {
                 notes.push(json!({
                     "severity": "Info",
