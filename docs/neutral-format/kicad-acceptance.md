@@ -509,7 +509,8 @@ points, height, and text (but for [the decimal sign](#what-is-accepted-and-why))
 compared by its place, layer, sizes, lines, and cells, and stands for what draws it in the same way.
 
 - [Shorts](#shorts) of copper texts beyond what KiCad reports.
-- Rule areas owned by a footprint and paste drawings on layers other than paste.
+- The texts and drawings that the document has in a footprint, and paste drawings on other layers
+  than paste.
 - Project settings beyond the net classes, minimums, severities, and custom rules listed above.
 - A cut-out that the writer merged with another one or with the outline: its note makes every
   difference of the outline `noted`.
