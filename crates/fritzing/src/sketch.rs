@@ -59,8 +59,12 @@ const DRAWING: Kind = ("text or picture", "texts or pictures");
 const SHAPE: Kind = ("shape of a picture", "shapes of pictures");
 const PART_SHAPE: Kind = ("silkscreen shape of a part", "silkscreen shapes of parts");
 const LABEL: Kind = ("text", "texts");
+const FIELD: Kind = ("data field", "data fields");
 const EDGE: Kind = ("piece of the outline", "pieces of the outline");
 const OTHER: Kind = ("item", "items");
+
+/// Points closer than this are one point, in millimeters: only rounding keeps them apart.
+const SAME_POINT: f64 = 1e-7;
 
 const NO_PLACE: &str = "its place is unreadable";
 
@@ -122,6 +126,11 @@ fn place(node: &Node, name: &str) -> Option<f64> {
 /// Names and values, cut to a length that no real one reaches.
 fn words(text: &str) -> String {
     text.trim().chars().take(MAX_WORDS).collect()
+}
+
+/// Whether [`words`] cuts this text.
+fn is_long(text: &str) -> bool {
+    text.trim().chars().nth(MAX_WORDS).is_some()
 }
 
 impl<'t> Item<'t> {
@@ -242,9 +251,11 @@ fn hole_size(text: &str) -> Option<(f64, f64)> {
 }
 
 fn lines(points: &[Point], closed: bool) -> Vec<Segment> {
+    let same = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y) < SAME_POINT;
     let mut points: Vec<Point> = points.to_vec();
-    points.dedup();
-    if closed && points.len() > 1 && points.first() == points.last() {
+    points.dedup_by(|b, a| same(*a, *b));
+    let ends = points.first().copied().zip(points.last().copied());
+    if closed && points.len() > 1 && ends.is_some_and(|(a, b)| same(a, b)) {
         points.pop();
     }
     let next = points
@@ -389,7 +400,11 @@ impl<'t> Reader<'t> {
         for item in items.iter().filter(|item| item.layer == "board") {
             match self.edges(item) {
                 Ok(Some(edges)) => found.push((item, edges)),
-                Ok(None) => {}
+                // A text gets its note with the other texts.
+                Ok(None) if is_label(item.module) => {}
+                Ok(None) => self
+                    .notes
+                    .omit(OTHER, "nothing shows what it is on the board"),
                 Err(reason) => {
                     why = reason;
                     unreadable.push(reason);
@@ -501,19 +516,27 @@ impl<'t> Reader<'t> {
             .map_err(|_| "the drawing of the board's shape is unreadable")?;
         let mut edges: Vec<Vec<Point>> = Vec::new();
         let mut is_board = false;
+        let mut others = picture.labels.len();
         for shape in &picture.shapes {
             if !shape.ids().any(|id| parts::is_layer(id, "board")) {
+                others = others.saturating_add(usize::from(shape.is_drawn()));
                 continue;
             }
             is_board = true;
             let chains = match shape.flaw {
-                None => shape.chains(&mut self.budget),
-                Some(flaw) => {
-                    self.notes.omit(EDGE, flaw);
+                None => shape
+                    .chains(&mut self.budget)
+                    .ok_or("its shape is unreadable"),
+                Some(flaw) => Err(flaw),
+            };
+            let chains = match chains {
+                Ok(chains) => chains,
+                Err(why) => {
+                    self.notes.omit(EDGE, why);
                     continue;
                 }
             };
-            for chain in chains.unwrap_or_default() {
+            for chain in chains {
                 let ends_meet =
                     chain.points.len() > 3 && chain.points.first() == chain.points.last();
                 if !(chain.closed || ends_meet || shape.filled) {
@@ -529,6 +552,12 @@ impl<'t> Reader<'t> {
         }
         if !is_board {
             return Ok(None);
+        }
+        for _ in 0..others {
+            self.notes.omit(
+                ("shape in a board's drawing", "shapes in a board's drawing"),
+                "it is no part of the outline, and no sketch shows whether it is printed",
+            );
         }
         edges.retain(|edge| geom::doubled_area(edge) != 0.0);
         edges.sort_by(|a, b| {
@@ -577,7 +606,14 @@ impl<'t> Reader<'t> {
                     .omit(("part file", "part files"), "it is unreadable");
                 continue;
             };
-            if !used.contains(part.module.as_str()) || self.parts.contains_key(&part.module) {
+            if !used.contains(part.module.as_str()) {
+                continue;
+            }
+            if self.parts.contains_key(&part.module) {
+                self.notes.omit(
+                    ("part file", "part files"),
+                    "another one is for the same kind of part",
+                );
                 continue;
             }
             let drawing = match part.drawing.as_deref().filter(|name| archive.has(name)) {
@@ -948,6 +984,7 @@ impl<'t> Reader<'t> {
         let mut low_silk = 0_usize;
         let mut loose_silk = 0_usize;
         let mut elsewhere = 0_usize;
+        let mut cut = 0_usize;
         // Taken out for the time that the pads are made, and not needed afterward.
         let parts = std::mem::take(&mut self.parts);
         for item in items.iter().filter(|item| item.is_part()) {
@@ -969,12 +1006,20 @@ impl<'t> Reader<'t> {
             let at = total.apply(Point::default());
             // Seen from the top, a part on the bottom has its own right side on the left.
             let turned = if item.on_bottom { 180.0 } else { 0.0 };
-            let properties = self
-                .tree
-                .all(item.node, "property")
-                .filter_map(|p| Some((words(p.attribute("name")?), words(p.attribute("value")?))))
-                .take(MAX_PROPERTIES)
-                .collect();
+            let mut properties = BTreeMap::new();
+            for field in self.tree.all(item.node, "property") {
+                let Some((name, value)) = field.attribute("name").zip(field.attribute("value"))
+                else {
+                    continue;
+                };
+                let is_full = properties.len() >= MAX_PROPERTIES;
+                if is_full || is_long(name) || is_long(value) {
+                    cut = cut.saturating_add(1);
+                }
+                if !is_full {
+                    properties.insert(words(name), words(value));
+                }
+            }
             self.board.components.push(Placement {
                 designator: designator.clone(),
                 footprint: words(item.module),
@@ -1081,6 +1126,13 @@ impl<'t> Reader<'t> {
             Severity::Dropped,
             ("shape", "shapes"),
             "omitted {} in the drawings of parts, on no layer that we know",
+        );
+        say(
+            cut,
+            Severity::Dropped,
+            FIELD,
+            "omitted the end of {} of parts, or all of it: we keep 100 fields of a part, with 200 \
+             letters each",
         );
         say(
             one_sided,
@@ -1397,6 +1449,30 @@ impl<'t> Reader<'t> {
             self.notes.add(
                 Severity::Info,
                 "curves in the outline and in drawings are made of short straight lines",
+            );
+        }
+        let on_top = self
+            .board
+            .copper
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    CopperItem::Track { layer: TOP, .. }
+                        | CopperItem::Pad { layer: TOP, .. }
+                        | CopperItem::PolygonPad { layer: TOP, .. }
+                        | CopperItem::Region { layer: TOP, .. }
+                )
+            })
+            .count();
+        if self.one_layer && on_top > 0 {
+            self.notes.add(
+                Severity::Warning,
+                format!(
+                    "{} on the top, though the sketch says that the board has copper on the bottom \
+                     only: read as drawn",
+                    counted(on_top, ("piece of copper lies", "pieces of copper lie"))
+                ),
             );
         }
         if !self.board.texts.is_empty() {

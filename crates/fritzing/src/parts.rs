@@ -233,7 +233,10 @@ impl PartFile {
                 found.entry(id).or_default().push((shape, sides));
                 is_pin = true;
             }
-            if !is_pin && sides.contains(&true) && (shape.filled || shape.line.is_some()) {
+            if !is_pin && !shape.is_drawn() {
+                continue;
+            }
+            if !is_pin && sides.contains(&true) {
                 loose_copper = loose_copper.saturating_add(1);
             }
             if is_pin || sides.contains(&true) {
@@ -647,6 +650,15 @@ mod tests {
         assert_eq!((top.shapes.len(), top.labels.len()), (1, 1));
         assert!(bottom.is_empty());
         assert_eq!((part.loose_silkscreen, part.elsewhere), (1, 0));
+    }
+
+    #[test]
+    fn a_shape_on_no_layer_counts_only_when_it_shows() {
+        let part = part(
+            "<rect width='9' height='9'/><rect width='9' height='9' fill='none'/>\
+             <g id='copper0'><circle r='1' fill='none'/></g><g id='notes'><text>A</text></g>",
+        );
+        assert_eq!((part.elsewhere, part.loose_copper), (2, 0));
     }
 
     #[test]

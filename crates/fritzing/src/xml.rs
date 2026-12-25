@@ -22,7 +22,7 @@ pub(crate) struct Node {
     pub name: String,
     attributes: Vec<(String, String)>,
     pub children: Vec<usize>,
-    /// The element's own text, kept for `title`, `text`, and `tspan` only.
+    /// The element's own text, kept for `title`, `text`, `tspan`, and `style` only.
     pub text: String,
 }
 
@@ -145,7 +145,7 @@ impl Tree {
         let Some(node) = open.last().and_then(|n| self.nodes.get_mut(*n)) else {
             return;
         };
-        let kept = matches!(node.name.as_str(), "title" | "text" | "tspan");
+        let kept = matches!(node.name.as_str(), "title" | "text" | "tspan" | "style");
         if kept && node.text.len().saturating_add(text.len()) <= MAX_TEXT_BYTES {
             node.text.push_str(text);
         }
@@ -160,9 +160,9 @@ impl Tree {
         self.nodes.len()
     }
 
-    /// Whether an element with this name is anywhere in the document.
-    pub fn has(&self, name: &str) -> bool {
-        self.nodes.iter().any(|node| node.name == name)
+    /// All the elements with this name, anywhere in the document.
+    pub fn named<'t>(&'t self, name: &'t str) -> impl Iterator<Item = &'t Node> {
+        self.nodes.iter().filter(move |node| node.name == name)
     }
 
     pub fn node(&self, id: usize) -> Option<&Node> {

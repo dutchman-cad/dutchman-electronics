@@ -64,6 +64,11 @@ impl Shape {
         ids(self.inside.as_deref())
     }
 
+    /// Whether it shows anything, or may do so: a shape with a flaw may.
+    pub fn is_drawn(&self) -> bool {
+        self.filled || self.line.is_some() || self.flaw.is_some()
+    }
+
     /// Whether its edges have curves, which become short straight pieces in [`Self::chains`].
     pub fn is_curved(&self) -> bool {
         match &self.geometry {
@@ -167,6 +172,7 @@ struct State {
     inside: Option<Rc<Group>>,
 }
 
+const STYLED: &str = "a style sheet sets its paint";
 const NO_SIZE: &str = "the drawing's size has no unit that we know";
 
 impl Picture {
@@ -183,7 +189,7 @@ impl Picture {
             .ok_or("the drawing is not SVG")?;
         let (matrix, width) = base(root).ok_or(NO_SIZE)?;
         let mut reader = Reading {
-            has_css: tree.has("style"),
+            has_css: tree.named("style").next().is_some(),
             tree: &tree,
             budget,
             picture: Self {
@@ -191,6 +197,8 @@ impl Picture {
                 ..Self::default()
             },
         };
+        // A rule for more than a class may paint any shape, so none of them is sure.
+        let is_plain = tree.named("style").all(|sheet| only_classes(&sheet.text));
         let start = State {
             matrix,
             filled: true,
@@ -200,12 +208,39 @@ impl Picture {
             hidden: false,
             font_size: None,
             anchor: HorizontalAnchor::Left,
-            flaw: None,
+            flaw: (!is_plain).then_some(STYLED),
             inside: None,
         };
         reader.element(root, &start, true);
         Ok(reader.picture)
     }
+}
+
+/// Whether each rule of a style sheet is for one class of elements (`.a, .b { ... }`; CSS 2.1,
+/// 5.2 and 5.8.3).
+fn only_classes(sheet: &str) -> bool {
+    let mut plain = String::new();
+    let mut rest = sheet;
+    while let Some((before, after)) = rest.split_once("/*") {
+        plain.push_str(before);
+        rest = after.split_once("*/").map_or("", |(_, rest)| rest);
+    }
+    plain.push_str(rest);
+    plain
+        .split('}')
+        .filter_map(|rule| rule.split_once('{'))
+        .flat_map(|(names, _)| names.split(','))
+        .map(str::trim)
+        // Rules such as `@font-face` select no element.
+        .filter(|name| !name.starts_with('@'))
+        .all(|name| {
+            name.strip_prefix('.').is_some_and(|class| {
+                !class.is_empty()
+                    && class
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            })
+        })
 }
 
 /// A length with a unit, in units of the board view (SVG 1.1, 7.10; CSS 2.1, 4.3.2).
@@ -344,7 +379,7 @@ impl State {
             }
         }
         if has_css && node.attribute("class").is_some() {
-            s.flaw = Some("a style sheet sets its paint");
+            s.flaw = Some(STYLED);
         }
         s
     }
@@ -610,6 +645,61 @@ mod tests {
         .unwrap();
         assert_eq!(p.shapes.len(), 5);
         assert!(p.shapes.iter().all(|s| s.flaw.is_some()));
+    }
+
+    #[test]
+    fn a_style_sheet_for_all_shapes_leaves_none_of_them_sure() {
+        let with = |sheet: &str| {
+            let inside = format!(
+                "<style>{sheet}</style><circle r='1'/><circle class='a' r='1' fill='none'/>"
+            );
+            let picture = read(INCH, &inside).unwrap();
+            picture
+                .shapes
+                .iter()
+                .map(|s| s.flaw.is_some())
+                .collect::<Vec<_>>()
+        };
+        for sheet in [
+            "",
+            ".a{fill:red}",
+            "/* x{ */ .a, .b-1 {fill:red} @font-face{}",
+        ] {
+            assert_eq!(with(sheet), [false, true], "{sheet}");
+        }
+        for sheet in ["circle{fill:none}", ".a circle{fill:none}", "#b{}", "*{}"] {
+            assert_eq!(with(sheet), [true, true], "{sheet}");
+        }
+    }
+
+    #[test]
+    fn the_edges_of_shapes_run_around_them() {
+        let p = read(
+            INCH,
+            "<rect x='10' y='20' width='30' height='40' rx='5'/><circle cx='9' cy='9' r='2'/>\
+             <path d='M0 0H9V9z'/>",
+        )
+        .unwrap();
+        let budget = &mut Budget::new(1_000);
+        let corners = p.shapes[0].chains(budget).unwrap();
+        let points = &corners[0].points;
+        for (x, y) in [(15.0, 20.0), (40.0, 25.0), (35.0, 60.0), (10.0, 55.0)] {
+            assert!(
+                points.iter().any(|p| (p.x - x).hypot(p.y - y) < 1e-9),
+                "{x} {y}"
+            );
+        }
+        assert!(points
+            .iter()
+            .all(|p| (10.0..=40.0 + 1e-9).contains(&p.x) && (20.0..=60.0 + 1e-9).contains(&p.y)));
+        let round = p.shapes[1].chains(budget).unwrap();
+        assert!(round[0]
+            .points
+            .iter()
+            .all(|p| ((p.x - 9.0).hypot(p.y - 9.0) - 2.0).abs() < 1e-9));
+        // A copy of a path counts against the limit too.
+        assert!(p.shapes[2].chains(&mut Budget::new(3)).is_none());
+        assert!(p.shapes[2].chains(&mut Budget::new(4)).is_some());
     }
 
     #[test]

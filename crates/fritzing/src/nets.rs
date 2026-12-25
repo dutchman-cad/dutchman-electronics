@@ -78,8 +78,10 @@ impl Group {
         }
     }
 
+    /// A single pin is a net too when the sketch names it.
     fn is_net(&self) -> bool {
-        self.has_trace || self.pins >= 2
+        let is_named = !(self.labels.is_empty() && self.voltages.is_empty());
+        self.has_trace || self.pins >= 2 || (self.pins == 1 && is_named)
     }
 }
 
@@ -150,10 +152,15 @@ mod tests {
             has_trace: true,
             ..Group::default()
         };
-        let groups = [labeled(), labeled(), pins, lonely, two, power];
+        let mut one = Group {
+            labels: BTreeSet::from(["RST".to_owned()]),
+            ..Group::default()
+        };
+        one.add_pin("U1", "4");
+        let groups = [labeled(), labeled(), pins, lonely, two, power, one];
         let (names, shared) = names(&groups.into_iter().enumerate().collect());
         let all: Vec<_> = names.values().map(String::as_str).collect();
-        assert_eq!(all, ["SDA", "SDA_2", "Net-(R1-2)", "5V"]);
+        assert_eq!(all, ["SDA", "SDA_2", "Net-(R1-2)", "5V", "RST"]);
         assert_eq!(shared, 1);
     }
 }
