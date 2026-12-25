@@ -103,6 +103,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
 | `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
 | `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
+| `crates/eagle-brd/src/copper.rs` | {} hatched copper polygon(s) of no signal drawn solid: their hatch was omitted. The design asks for a grid of copper lines there, and the new board has copper in its gaps too. We do not know at what angle the lines run or where the grid starts. Compare these places with the original: {}{more} |
 | `crates/eagle-brd/src/silk.rs` | {n} {tag} on {place} omitted: {reason} |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: it is a keepout layer. What it keeps out is not written in any source we have, so nothing is checked there. |
 | `crates/eagle-brd/src/silk.rs` | {n} drawings on {layer} omitted: they may cut the board, and we cut nothing there. Compare the slots and cutouts of the new board with the original. |
@@ -226,6 +227,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/models.rs:335` | {} component 3D bod(ies) not read: {why}; of {} |
 | `crates/altium-pcbdoc/src/project.rs:230` | variant \"{}\" has a variation of {designator} of kind {}, not read |
 | `crates/kicad-pcb/src/reader.rs:93` | locked flag(s) (editor state is not retained) |
+| `crates/eagle-brd/src/copper.rs` | {locks} locked flag(s) (editor state is not retained) |
 | `crates/kicad-pcb/src/reader.rs:100` | net-tie pad group(s) (electrical grouping is not retained) |
 | `crates/kicad-pcb/src/reader.rs:119` | {} field(s) (source metadata is not retained) |
 | `crates/kicad-pcb/src/reader.rs:129` | {} footprint setting(s) (source metadata is not retained) |
@@ -316,6 +318,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | Source | Message or dynamic fragment |
 |---|---|
 | `crates/eagle-brd/src/silk.rs` | {n} texts have an empty value in the file, such as the value of a part that has none. They are not written, and nothing is missing. |
+| `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take the polygon's edge width, {width} mm, as minimum width; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
+| `crates/eagle-brd/src/pour.rs` | The copper zone(s) of net {net} on {layer} take {least} mm as minimum width, less than the polygon's edge width of {width} mm, so that a refill keeps wide copper that only narrower copper joins{, and no narrower than the design rule msWidth, which we assume from its name is the board's smallest copper width}; KiCad leaves out copper narrower than that when it fills them again, and the wide copper that only such narrow copper joins to the rest; the saved fill keeps it |
 | `crates/board-model/src/source_shorts.rs` | Nets {a} and {b} touch on {layer} at ({x}, {y}) mm{and at {n} more places} in  the source file itself; kept as it is. Please check this place before making the board |
 | `crates/board-model/src/source_shorts.rs` | Copper without a net joins nets {a} and {b} on {layer} at ({x}, {y}) mm{and at {n}  more places} in the source file itself; kept as it is. Please check this place before making the board |
 | `crates/board-model/src/source_shorts.rs` | The source file joins nets {a} and {b} within one part on {layer} at ({x}, {y}) mm{and at {n} more places}, as net ties, solder jumpers, and antennas do by design; kept as it is |
@@ -589,3 +593,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs` | {count} zone(s) of footprints are written as zones of the board; moving a footprint  does not move them |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) with no copper and no hole were read as openings in the paste and mask layers they name; a number they have is not kept |
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |
+| `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model checksum(s) were not checked |
+| `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model(s) with no checksum, which KiCad 10 reports as an error |

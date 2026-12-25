@@ -2,9 +2,12 @@
 //! `(embedded_files (file (name "box.step") (type model) (data |..|)))`, linked from a footprint
 //! as `(model "kicad-embed://box.step" ...)`.
 //!
-//! The file-format documentation says only that a `data` token holds the file. The data is held
-//! the way an embedded font's is (zstd, then base64 between two `|` characters), so we unpack it
-//! with the same bounded code ([`crate::fonts::unpack`]). The data is untrusted: at most
+//! KiCad 10.0.9 saved this on `tests/boards/k10-embedded-models`: the board's list holds each
+//! file's name, type `model`, data, and checksum, and a footprint's list names a file with no
+//! data. The data is zstd, then base64 between two `|` characters, as an embedded font's is, so
+//! we unpack it with the same bounded code ([`crate::fonts::unpack`]). The checksum is 32
+//! hexadecimal digits of a kind we have not worked out, so it is not checked; a note says so.
+//! `docs/kicad-models.md` has what KiCad does with it. The data is untrusted: at most
 //! [`MAX_FILES`] files per list and [`MAX_TOTAL`] unpacked bytes for the whole board, shared by
 //! the board's list and every footprint's list. A file that cannot be read gets a note and is
 //! left out; the footprint's link then stays an unresolved link.
@@ -62,6 +65,17 @@ pub fn read(node: &Node, held: &[File], budget: &mut usize, notes: &mut Vec<Note
         match crate::fonts::unpack(data, *budget) {
             Ok(bytes) => {
                 *budget = budget.saturating_sub(bytes.len());
+                notes.push(match file.child("checksum") {
+                    Some(_) => note(
+                        Severity::Info,
+                        "embedded 3D model checksum(s) were not checked".into(),
+                    ),
+                    None => note(
+                        Severity::Warning,
+                        "embedded 3D model(s) with no checksum, which KiCad 10 reports as an error"
+                            .into(),
+                    ),
+                });
                 out.push(File {
                     name: name.to_string(),
                     data: bytes,

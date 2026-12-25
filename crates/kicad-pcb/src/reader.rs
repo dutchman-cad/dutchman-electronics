@@ -3619,21 +3619,29 @@ impl Reader {
         })
     }
 
-    /// The model a `kicad-embed://` link names, from the footprint's own list first and then the
-    /// board's. A footprint's model gets an id of its own, since two footprints may hold
-    /// different files under one name. `None` (with a note) when no list holds it.
+    /// The model a `kicad-embed://` link names, from the board's list first and then the
+    /// footprint's own, which is what KiCad 10.0.9 does (`docs/kicad-models.md`). A footprint's
+    /// model gets an id of its own, since two footprints may hold different files under one
+    /// name. `None` (with a note) when no list holds it.
     fn embedded_model(
         &mut self,
         wanted: &str,
         local: &[crate::embedded_models::File],
         footprint_index: usize,
     ) -> Option<ModelSource> {
-        let (id, file) = match local.iter().find(|f| f.name == wanted) {
-            Some(f) => (format!("fp{footprint_index}:{wanted}"), f),
-            None => (
-                format!("board:{wanted}"),
-                self.board_models.iter().find(|f| f.name == wanted)?,
-            ),
+        let own = local.iter().find(|f| f.name == wanted);
+        let (id, file) = match self.board_models.iter().find(|f| f.name == wanted) {
+            Some(f) => {
+                if own.is_some_and(|own| own.data != f.data) {
+                    self.tally.add(
+                        Severity::Dropped,
+                        "3D model file(s) of footprints omitted: the board holds another file of \
+                         the same name, which KiCad 10 uses",
+                    );
+                }
+                (format!("board:{wanted}"), f)
+            }
+            None => (format!("fp{footprint_index}:{wanted}"), own?),
         };
         if !self.models_used.iter().any(|m| m.id == id) {
             let step = file.data.clone();
@@ -5667,6 +5675,7 @@ pub(crate) fn read(
                 pads: r.pad_zones,
                 unfilled_read_notes: unfilled_read,
                 unfilled_kept_notes: unfilled_kept,
+                notes: BTreeMap::new(),
             },
             shown_names,
             dimensions: r.dimensions,

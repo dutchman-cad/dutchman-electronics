@@ -98,6 +98,22 @@ fn the_measured_pour_is_listed_with_its_outer_edge() {
         .pour_notes
         .iter()
         .any(|n| n.message.contains("thermal reliefs")));
+    // The note is of this pour, with its net, layer, and width. The words about KiCad are those
+    // that `REFILL_NOTE` of scripts/kicad_acceptance.py looks for.
+    let notes: Vec<_> = out.board.zone_settings.notes.iter().collect();
+    let [(0, notes)] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
+    let [note] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
+    for words in [
+        "net GND on Top",
+        "0.200 mm",
+        "KiCad leaves out copper narrower than that when it fills them again",
+    ] {
+        assert!(note.message.contains(words), "{words}: {}", note.message);
+    }
 }
 
 #[test]
@@ -108,6 +124,7 @@ fn a_mapping_keeps_the_pour_only_while_the_copper_stays() {
     let away = LayerMap::parse("Bottom=silkscreen-bottom").unwrap();
     let out = Eagle.read_mapped(F06, &away).unwrap();
     assert!(out.board.pours.is_empty());
+    assert!(out.board.zone_settings.notes.is_empty());
     assert!(said(&out, "a layer mapping changes the copper"));
 }
 
@@ -227,6 +244,88 @@ fn fills_of_two_nets_with_one_rank_that_come_too_close_are_noted() {
             "{:?}",
             out.notes
         );
+    }
+}
+
+#[test]
+fn a_polygon_closer_to_another_than_its_clearance_stays_fixed_copper() {
+    // 0.4 mm apart: less than the 0.5 mm of A, which a refill would cut, and more than the
+    // 0.3 mm of B.
+    let out = neighbors(10.6, "1");
+    let zones: Vec<_> = out.board.pours.iter().map(|p| p.net.as_deref()).collect();
+    assert_eq!(zones, [Some("B")], "{:?}", out.notes);
+    assert!(
+        said(&out, "a refill would cut them back"),
+        "{:?}",
+        out.notes
+    );
+    assert_eq!(copper_of(&out, "A").len(), 1);
+    // 0.6 mm apart: both keep their clearance.
+    let apart = neighbors(10.8, "1");
+    assert_eq!(apart.board.pours.len(), 2, "{:?}", apart.notes);
+    assert!(!said(&apart, "fixed copper"));
+}
+
+/// Two 5 mm squares of copper joined by a neck 0.3 mm wide, as one polygon with a pen of 0.4 mm
+/// between tracks of another net, on a board whose design rules state `least` as the smallest
+/// width.
+fn necked(least: &str) -> ReadOutcome {
+    neck_under(&format!(r#"<param name="msWidth" value="{least}"/>"#))
+}
+
+/// The board of `necked` with these design rules.
+fn neck_under(rules: &str) -> ReadOutcome {
+    // Each track keeps 0.5 + 0.3 mm from its round end, so the neck is 0.3 mm.
+    let pour = square(0.0, r#"width="0.4" isolate="0.3" thermals="no""#);
+    let xml = format!(
+        r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><designrules>{rules}</designrules><signals><signal name="GND">{pour}</signal><signal name="SIG"><wire x1="5" y1="-2" x2="5" y2="4.05" width="1" layer="1"/><wire x1="5" y1="12" x2="5" y2="5.95" width="1" layer="1"/></signal></signals></board></drawing></eagle>"#
+    );
+    Eagle.read(xml.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_zone_takes_a_smaller_minimum_width_to_keep_wide_copper_together() {
+    let out = necked("0.1mm");
+    let [pour] = out.board.pours.as_slice() else {
+        panic!("{:?} {:?}", out.board.pours, out.notes);
+    };
+    // 0.01 mm under the neck of 0.3 mm.
+    let least = pour.min_width.unwrap();
+    assert!((0.28..=0.29).contains(&least), "{least}");
+    // The pen's rounded corners, not sharp ones.
+    assert!(pour.outline.segments.len() > 4, "{:?}", pour.outline);
+    let notes: Vec<_> = out.board.zone_settings.notes.values().flatten().collect();
+    assert!(
+        notes[0]
+            .message
+            .contains("less than the polygon's edge width of 0.400 mm"),
+        "{notes:?}"
+    );
+    assert!(
+        notes[0].message.contains("msWidth, which we assume"),
+        "{notes:?}"
+    );
+    // A board whose smallest width is the pen's keeps it.
+    for out in [necked("0.4mm"), necked("0.5mm")] {
+        for pour in &out.board.pours {
+            assert!(near(pour.min_width.unwrap(), 0.4));
+        }
+    }
+}
+
+#[test]
+fn a_smallest_width_that_we_cannot_read_is_not_used() {
+    // No unit that we know, and no value: the board still reads, and its narrowest track, 1 mm,
+    // is wider than the pen, so a zone keeps the pen's 0.4 mm.
+    for rules in [
+        r#"<param name="msWidth" value="6"/>"#,
+        r#"<param name="msWidth"/>"#,
+    ] {
+        let out = neck_under(rules);
+        assert!(!out.board.copper.is_empty(), "{rules}");
+        for pour in &out.board.pours {
+            assert!(near(pour.min_width.unwrap(), 0.4), "{rules}");
+        }
     }
 }
 

@@ -18,6 +18,7 @@ mod fit;
 mod keepouts;
 mod letters;
 mod marks;
+pub use marks::CopperPaths;
 mod mask;
 mod models;
 mod paste;
@@ -249,6 +250,20 @@ fn region(c: &b::Contour, holes: &[b::Contour]) -> n::Region {
 fn dropped(doc: &mut n::Document, field: &str, message: impl Into<String>) {
     doc.notes
         .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(field));
+}
+
+/// A note of the reader as a note of the document.
+fn reader_note(note: &b::Note) -> Note {
+    let code = match note.severity {
+        b::Severity::Dropped => "source.unsupported_dropped",
+        _ => "legacy.unclassified",
+    };
+    let mut converted = Note::new(code, Stage::Decode, note.message.clone());
+    if note.severity == b::Severity::Warning {
+        converted.severity = dutchman_board_core::Severity::Degraded;
+        converted.disposition = dutchman_board_core::Disposition::Unresolved;
+    }
+    converted
 }
 
 /// The path of a text of the reader's board.
@@ -1819,22 +1834,14 @@ fn build(
         if stackup::kept_field_answers(&note.message) {
             continue;
         }
-        let code = match note.severity {
-            b::Severity::Dropped => "source.unsupported_dropped",
-            _ => "legacy.unclassified",
-        };
-        let mut converted = Note::new(code, Stage::Decode, note.message.clone());
-        if note.severity == b::Severity::Warning {
-            converted.severity = dutchman_board_core::Severity::Degraded;
-            converted.disposition = dutchman_board_core::Disposition::Unresolved;
-        }
-        doc.notes.push(converted);
+        doc.notes.push(reader_note(note));
         limits.check(1, &doc)?;
     }
     doc.boards.insert("board".into(), out);
     limits.check(0, &doc)?;
     repair::settle(&mut doc, board, &mut limits)?;
     marks::write(board, &mut doc);
+    pours::notes(board, &mut doc);
     doc.notes = dutchman_board_core::gather(std::mem::take(&mut doc.notes));
     Ok(doc)
 }

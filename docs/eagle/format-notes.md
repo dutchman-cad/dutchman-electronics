@@ -549,7 +549,14 @@ What a zone says, and where each value comes from:
   Fusion's STEP solid.
 - Minimum width: the saved `width`. The f06 comparison shows the copper's edge drawn
   with a round pen of that width. No test board shows what Eagle or Fusion does with a
-  neck narrower than it.
+  neck narrower than it. KiCad 10.0.9 cuts such a neck when it fills the zone again,
+  and on openly licensed boards it also left out wide copper that only the neck joined.
+  Where our fill has such a neck, the zone takes 0.01 mm less than the narrowest one,
+  but no less than `msWidth`, or without that rule, or when we cannot read it, the narrowest
+  track. That `msWidth` is the board's smallest copper width is an assumption from its name: no
+  test board of ours shows what it does, and the zone's note says that we assume it. Such a zone's
+  boundary is the pen's rounded edge, so that the smaller width adds no copper at the
+  corners. The zone's note says both widths.
 - Clearance: the larger of the saved `isolate` and the largest saved copper clearance,
   as in our fill.
 - Pad connections: solid, as in our fill, also when the polygon asks for thermal
@@ -561,6 +568,12 @@ What a zone says, and where each value comes from:
 A polygon stays fixed copper when it asks for a hatch, its width is under 0.0254 mm,
 no clearance is saved for it, its moved-out edge is not one boundary without holes, or
 it overlaps a polygon of another net with the same rank.
+
+It also stays fixed copper when our fill of it lies closer to a polygon of another net
+than its own clearance. KiCad 10.0.9 keeps a zone's clearance from fixed copper, and the
+larger clearance of two zones from the one of lower priority, so a refill would cut one
+of them back. Our fill can lie that close where two polygons of one rank do not
+overlap, or where the one of the smaller rank states the larger clearance.
 
 It also stays fixed copper when filling it again could lose a connection. A refill in
 KiCad 10.0.9 keeps at least 0.2 mm from other copper (its default net class clearance,
@@ -579,7 +592,9 @@ custom rules file written beside the board (see
 [Zones that are filled again](../neutral-format/kicad-writer.md#zones-that-are-filled-again)).
 It still leaves out copper narrower than the minimum width, which our fill keeps: our fill is the
 polygon less its obstacles, with no least width. None of our test boards shows what Fusion does with
-such a neck, so we keep both and the zones' note says so.
+such a neck, so we keep both and say so: one note for each net and layer, with the width, and with
+the path of each zone in the `--notes` file. The note names every zone that a refill may change this
+way; it does not work out which of them have such a neck.
 
 ### Thermal and hatch evidence audit
 
@@ -650,6 +665,33 @@ Synthetic XML tests check fallback disclosure and contact detection only;
 they are not independent evidence of Eagle's rendered geometry. A measured
 Fusion export with a connected pad/via and a hatch variant is needed before
 these fallbacks can be replaced.
+
+### Hatched copper of no signal
+
+A `polygon` in a `package` or in `plain`, on a copper layer, can save `pour="hatch"` too. Openly
+licensed boards hold such polygons inside packages, with `width` and `spacing` and no other
+attribute about the grid. None of our own boards has one. The file therefore gives two numbers
+and leaves open:
+
+- the angle of the lines, and whether they turn and mirror with the part;
+- where the grid starts: the board's origin, the part's origin, or a corner of the polygon;
+- whether `spacing` is measured between the middles of two lines or is the gap between them;
+- whether a line runs along the polygon's edge.
+
+So we draw no grid. The polygon stays solid, and one Warning says what the design asks for and, for
+the first ten, the part or the board, the layer, the range of the corners on the board, the line
+width, and the spacing. A polygon that is not drawn (its layer is not in the stack, or its shape is
+broken) is not counted there; it has its own note.
+
+One more Fusion board would settle this, `f14-hatch`, with its Gerber files and STEP export:
+
+1. In `plain` on the top layer, two hatched 10 x 10 mm squares with width 0.2 and spacing 1. The
+   first has its corner at (5, 5) mm and the second at (20.3, 5.4) mm: the grid's offset in each
+   shows where it starts.
+2. The same square in a package, placed four times: turned by 0 and by 30 degrees on the top, and
+   by 0 and by 30 degrees on the bottom.
+3. A square with width 0.3 and spacing 1: the step between the lines shows what `spacing` measures.
+4. The first square again as a signal's polygon, for the pours above.
 
 ## Additional Fusion exports f08–f12
 
@@ -760,4 +802,12 @@ field of the part (`Placement::properties`), and `display` rules its silkscreen 
 have seen no name twice on one part; a second value under a name takes a number. Attributes of
 a library's device sets are not in a board file, and `variant` children of an `element` are not
 read.
+
+## Locked parts
+
+An `element` can save `locked="yes"`. An openly licensed board outside the pinned set has it on
+some parts and no `locked` at all on the others; our Fusion boards have it nowhere. We take `yes`
+as the lock of the part (`Marks::locked`), and `no` and an absent attribute as no lock. Any other
+value is noted as not interpreted. We have not made a board with a locked part ourselves, so the
+meaning rests on the attribute's name and value.
 

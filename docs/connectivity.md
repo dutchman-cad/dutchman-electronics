@@ -83,7 +83,10 @@ stay within the budget.
 `convert` compares the copper of the source file and names what is already shorted there, with
 the layer and a place in millimeters, Y up (for a KiCad board Y down, as KiCad shows it). There is
 one note for each pair of nets, for at most 20 pairs; the rest are counted. The notes go into the
-report and the `--notes` file, not into the converted board.
+report and the `--notes` file, not into the converted board. In the `--notes` file, each note about
+a pair of nets also has the paths of the tracks, vias, pads, zones, and copper drawings that touch,
+at every place and not only the one in its text: up to 100 pieces of copper, and the number of
+those past that.
 
 - Compared: tracks, vias, pads, plated holes, copper drawings, and the fills that the file stores
   (Altium pours, KiCad zones). Copper closer than 0.0001 mm touches.

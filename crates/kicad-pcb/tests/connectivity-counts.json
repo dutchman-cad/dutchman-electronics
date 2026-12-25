@@ -240,6 +240,12 @@
     "notes": [],
     "shorts": []
   },
+  "k10-embedded-models.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
   "k10-empty-outline.kicad_pcb": {
     "complete": true,
     "isolated": {},
@@ -342,6 +348,12 @@
     "shorts": []
   },
   "k10-mask-shapes.kicad_pcb": {
+    "complete": true,
+    "isolated": {},
+    "notes": [],
+    "shorts": []
+  },
+  "k10-model-opacity.kicad_pcb": {
     "complete": true,
     "isolated": {},
     "notes": [],

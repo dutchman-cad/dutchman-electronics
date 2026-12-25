@@ -1,4 +1,6 @@
-use board_model::{CopperItem, Graphic, Hole, InputFormat, PadShape, Segment, Side};
+use board_model::{
+    CopperItem, Graphic, Hole, InputFormat, MarkedItem, PadShape, Segment, Severity, Side,
+};
 use eagle_brd::Eagle;
 
 #[test]
@@ -410,22 +412,92 @@ fn package_circles_are_read_and_cutouts_are_not_copper() {
     }
 }
 
-/// We draw a hatched polygon of no signal solid, and say so.
+/// `locked="yes"` locks the part. Any other value but `no` is one we do not know.
+#[test]
+fn a_locked_element_is_a_locked_part() {
+    let element = |name: &str, locked: &str| {
+        format!(r#"<element name="{name}" library="L" package="P" x="1" y="2"{locked}/>"#)
+    };
+    let xml = format!(
+        concat!(
+            r#"<eagle version="9"><drawing><layers>"#,
+            r#"<layer number="1" name="Top" active="yes"/></layers><board><libraries>"#,
+            r#"<library name="L"><packages><package name="P"/></packages></library>"#,
+            r#"</libraries><elements><element name="bad" x="oops" locked="yes"/>{}{}{}{}"#,
+            r#"</elements></board></drawing></eagle>"#
+        ),
+        element("U1", ""),
+        element("U2", r#" locked="yes""#),
+        element("U3", r#" locked="no""#),
+        element("U4", r#" locked="maybe""#),
+    );
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    assert_eq!(r.board.components[1].designator, "U2");
+    let locked: Vec<_> = r.board.marks.locked.iter().copied().collect();
+    assert_eq!(locked, [MarkedItem::Part(1)]);
+    // An output without marks loses the lock and says so; one with marks leaves the note out.
+    let lost = "1 locked flag(s) (editor state is not retained)";
+    assert!(r.notes.iter().any(|n| n.message == lost));
+    assert!(r.board.marks.read_notes.contains(lost));
+    // Only the value we do not know.
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.message == "1 element locked attributes not interpreted"));
+}
+
+/// We draw a hatched polygon of no signal solid, and say where and what it should be.
 #[test]
 fn a_hatched_polygon_of_no_signal_is_noted() {
     let plain = concat!(
         r#"<polygon width="0.2" layer="1" pour="hatch" spacing="1"><vertex x="30" y="2"/>"#,
         r#"<vertex x="32" y="2"/><vertex x="30" y="4"/></polygon>"#,
     );
-    let xml = include_str!("boards/fusion/f02-track-via/f02-track-via.brd").replacen(
-        "<plain>",
-        &format!("<plain>{plain}"),
-        1,
+    // The one on layer 2, which the board does not have, is not drawn, so it is not counted here.
+    let library = concat!(
+        r#"<library name="L"><packages><package name="P">"#,
+        r#"<polygon width="0.127" layer="1" pour="hatch"><vertex x="1" y="2"/>"#,
+        r#"<vertex x="3" y="2"/><vertex x="1" y="4"/></polygon>"#,
+        r#"<polygon width="0.127" layer="2" pour="hatch"><vertex x="1" y="2"/>"#,
+        r#"<vertex x="3" y="2"/><vertex x="1" y="4"/></polygon>"#,
+        r#"</package></packages></library>"#,
     );
-    let r = Eagle.read(xml.as_bytes()).unwrap();
-    assert!(r.notes.iter().any(|n| n
-        .message
-        .contains("1 hatched copper polygon(s) of no signal")));
+    let element =
+        r#"<element name="U1" library="L" package="P" value="v" x="10" y="20" rot="MR90"/>"#;
+    let read = |plain: &str| {
+        let xml = include_str!("boards/fusion/f02-track-via/f02-track-via.brd")
+            .replacen("<plain>", &format!("<plain>{plain}"), 1)
+            .replacen("<libraries>", &format!("<libraries>{library}"), 1)
+            .replacen("<elements>", &format!("<elements>{element}"), 1);
+        let r = Eagle.read(xml.as_bytes()).unwrap();
+        let mut found: Vec<_> = r
+            .notes
+            .into_iter()
+            .filter(|n| n.message.contains("hatched copper polygon(s)"))
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.remove(0)
+    };
+    let note = read(plain);
+    assert_eq!(note.severity, Severity::Warning);
+    let text = &note.message;
+    assert!(
+        text.starts_with("2 hatched copper polygon(s) of no signal drawn solid"),
+        "{text}"
+    );
+    // R90(1,2)=(-2,1), R90(3,2)=(-2,3), and R90(1,4)=(-4,1); mirror X, then move by (10,20).
+    assert!(
+        text.ends_with(concat!(
+            "a drawing of the board on layer 1 (Top), corners from x 30 to 32 and y 2 to 4 mm ",
+            "(line width 0.2 mm, spacing 1 mm); U1 on layer 16 (Bottom), corners from x 12 to 14 ",
+            "and y 21 to 23 mm (line width 0.127 mm, spacing not stated)",
+        )),
+        "{text}"
+    );
+    // Ten are named, the others counted.
+    let text = read(&plain.repeat(12)).message;
+    assert!(text.starts_with("13 hatched"), "{text}");
+    assert!(text.ends_with("spacing 1 mm); and 3 more"), "{text}");
 }
 
 #[test]
