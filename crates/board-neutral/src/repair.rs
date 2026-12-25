@@ -426,28 +426,51 @@ impl Repair<'_> {
             if !self.crossing.contains(path.as_str()) {
                 continue;
             }
-            let Some(smooth) = steps::without(contour) else {
+            let Some(smooth) = self.without_steps(contour, &path)? else {
                 continue;
             };
-            let points = self.sampled(&smooth)?;
+            *contour = smooth;
+            self.crossing.remove(path.as_str());
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// The contour without the tiniest steps, with a note, when it then no longer crosses itself.
+    fn without_steps(
+        &mut self,
+        contour: &[n::CurveUse],
+        path: &str,
+    ) -> Result<Option<n::Path>, BudgetExceeded> {
+        // Only the steps that turn back at first, and all of them when that is not enough.
+        for any in [false, true] {
+            self.work.spend(contour.len() as u64)?;
+            let Some(found) = steps::without(contour, any) else {
+                continue;
+            };
+            let points = self.sampled(&found)?;
             if points.len() < 3 || n::crossing_place(&points, self.work)?.is_some() {
                 continue;
             }
             let place = sampled_place(contour, self.work)?;
-            let gone = contour.len().saturating_sub(smooth.len());
-            *contour = smooth;
-            self.crossing.remove(path.as_str());
-            changed = true;
+            let gone = contour.len().saturating_sub(found.len());
+            let what = if path.contains("/holes/") {
+                "A cutout of the board outline"
+            } else {
+                "The board outline"
+            };
             let message = format!(
-                "The board outline crossed itself{} in steps shorter than {} mm. We took {gone} \
-                 such step(s) out of it, and its shape stays the same.",
+                "{what} crossed itself{} in steps shorter than {} mm. We took {gone} such \
+                 step(s) out of it, and no part of it moved by more than {} mm.",
                 near(place),
+                steps::LONGEST,
                 steps::LONGEST
             );
             let note = Note::new("target.setting_derived", Stage::Encode, message);
             self.notes.push(note.with_path(path));
+            return Ok(Some(found));
         }
-        Ok(changed)
+        Ok(None)
     }
 
     /// A filled copper area. Its holes are joined where they meet, and that step takes every
@@ -675,7 +698,18 @@ impl Repair<'_> {
         path: &str,
     ) -> Result<Attempt<Vec<n::Path>>, BudgetExceeded> {
         let open = |areas: &[Area]| areas.iter().all(|(_, islands)| islands.is_empty());
-        Ok(match self.apart(hole, path, open)? {
+        let before = self.notes.len();
+        let taken = self.apart(hole, path, open)?;
+        // A cutout of the board that does not come out as one hole may only have steps that
+        // nobody drew. Taking it apart would leave each of them as a hole of its own.
+        if self.outline && !matches!(&taken, Ok(areas) if areas.len() <= 1) {
+            let apart = self.notes.split_off(before);
+            if let Some(smooth) = self.without_steps(hole, path)? {
+                return Ok(Ok(vec![smooth]));
+            }
+            self.notes.extend(apart);
+        }
+        Ok(match taken {
             Ok(areas) => Ok(areas.iter().map(|(cut, _)| turned(cut)).collect()),
             Err(Some(stuck)) if !self.outline => {
                 let message = format!(

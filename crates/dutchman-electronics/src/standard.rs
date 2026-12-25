@@ -17,8 +17,16 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
+mod families;
 mod jst;
 mod tall;
+
+pub(crate) use families::Bare;
+
+/// The box (x0, y0, x1, y1) that the solids of a standard body cover on the board.
+pub(crate) fn seen_from_above(solids: &[Solid]) -> (f64, f64, f64, f64) {
+    families::footprint(solids)
+}
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,6 +82,15 @@ pub struct Look {
     pub roughness: f64,
 }
 
+/// A piece of a package that is neither its body nor its leads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Extra {
+    /// What it is, in one or two words: it names the part "<designator> <name>".
+    pub name: &'static str,
+    pub solids: Vec<Solid>,
+    pub look: Look,
+}
+
 /// The body of a recognized package, in the part's own frame (z up from the board face).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Standard {
@@ -84,16 +101,24 @@ pub struct Standard {
     /// Leads, terminations or pins: a second model, since a part has one color.
     pub leads: Vec<Solid>,
     pub leads_look: Look,
+    /// Further pieces of another color, such as the metal can over a capacitor's plastic base.
+    pub extras: Vec<Extra>,
     /// Things left out or assumed, for an Info note on the parts.
     pub notes: Vec<String>,
 }
 
 impl Standard {
-    /// How high the body stands: the top of its highest solid above the board face, in mm.
+    /// How high the body stands: the top of its highest solid above the board face, in mm. The
+    /// pieces of another color count too.
     pub fn height(&self) -> f64 {
+        let extras = self.extras.iter().flat_map(|e| &e.solids);
         self.body
             .iter()
-            .map(|s| s.from.max(s.to))
+            .chain(extras)
+            .map(|s| match s.axis {
+                Axis::Z => s.from.max(s.to),
+                _ => sideways_top(s),
+            })
             .fold(0.0, f64::max)
     }
 
@@ -106,6 +131,9 @@ impl Standard {
     pub fn with_height(&self, height: f64) -> Result<Standard, String> {
         if !height.is_finite() || height <= 0.0 {
             return Err(format!("{height} mm is not a height"));
+        }
+        if !self.extras.is_empty() {
+            return Err("the body is made of several pieces".into());
         }
         if self.body.is_empty() || self.body.iter().any(|s| s.axis != Axis::Z) {
             return Err("the body is not drawn upward from the board".into());
@@ -454,8 +482,52 @@ impl<'a> Recognizer<'a> {
         crate::tsc_bodies::body_for(&part.footprint, &part.source_kind)
     }
 
-    /// The standard body of a part, when its pads are a package we know.
+    /// Why a part gets no body and no box, `None` when it gets one.
+    pub(crate) fn bare(&self, part: &Placement) -> Option<Bare> {
+        // On a board whose pads name no part, a part without a pad says nothing.
+        if self.tscircuit || self.pads.is_empty() {
+            return None;
+        }
+        // Parts that share a designator share their pads too, so only the name can say it.
+        if self.shared.contains(part.designator.as_str()) {
+            let named = families::is_named_bare(&families::Part::new(part, &[], None));
+            return named.then_some(Bare::Named);
+        }
+        families::bare(&families::Part::new(part, &self.pads_of(part), None))
+    }
+
+    /// The pads of a part in its own frame. Copper of one pad on several layers is one pad (the
+    /// same place to 0.01 mm).
+    fn pads_of(&self, part: &Placement) -> Vec<StdPad> {
+        let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
+        let items = self.pads.get(part.designator.as_str());
+        items
+            .into_iter()
+            .flatten()
+            .map(|item| in_part_frame(item, part))
+            .filter(|pad| {
+                seen.insert((
+                    (pad.x * 100.0).round() as i64,
+                    (pad.y * 100.0).round() as i64,
+                ))
+            })
+            .collect()
+    }
+
+    /// The standard body of a part that the file has no body for, when its pads or its name are
+    /// a package we know.
     pub fn recognize(&self, part: &Placement) -> Option<Standard> {
+        self.recognize_with(part, true)
+    }
+
+    /// The standard body that replaces a part's plain extruded body, when its pads are a package
+    /// we know. The families, which give typical bodies, are not among these: where this finds
+    /// none, the package writer weighs a family's body against the file's.
+    pub fn recognize_over_body(&self, part: &Placement) -> Option<Standard> {
+        self.recognize_with(part, false)
+    }
+
+    fn recognize_with(&self, part: &Placement, families: bool) -> Option<Standard> {
         // The tscircuit viewer does not infer bodies from pad spacing. Its supported
         // footprint bodies are handled by generic(); guessing here adds invisible parts.
         if self.tscircuit {
@@ -465,33 +537,28 @@ impl<'a> Recognizer<'a> {
         if designator.trim().is_empty() || self.shared.contains(designator) {
             return None;
         }
-        let items = self.pads.get(designator).cloned().unwrap_or_default();
         // No package here has this many pads; a part with more is not one.
-        if items.len() > MAX_PADS {
+        let count = self.pads.get(designator).map_or(0, Vec::len);
+        if count > MAX_PADS {
             return None;
         }
-        let mut pads: Vec<StdPad> = Vec::new();
-        let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
-        for item in items {
-            let pad = in_part_frame(item, part);
-            // Copper of one pad on several layers is one pad (the same place to 0.01 mm).
-            let key = (
-                (pad.x * 100.0).round() as i64,
-                (pad.y * 100.0).round() as i64,
-            );
-            if seen.insert(key) {
-                pads.push(pad);
-            }
-        }
-        if part.footprint.to_ascii_lowercase().contains("jst") {
-            if !self.kicad {
+        let pads = self.pads_of(part);
+        let family = || {
+            if !families {
                 return None;
             }
-            let header = jst::Header::parse(&part.footprint)?;
-            header.check(&pads).ok()?;
-            return Some(header.body());
+            let drawn = self.footprint_box(part).and_then(|b| extent(&b.outline));
+            families::recognize(&families::Part::new(part, &pads, drawn))
+        };
+        if part.footprint.to_ascii_lowercase().contains("jst") {
+            // A name that says exactly which header it is gives its exact body.
+            if let Some(header) = jst::Header::parse(&part.footprint).filter(|_| self.kicad) {
+                header.check(&pads).ok()?;
+                return Some(header.body());
+            }
+            return family();
         }
-        recognize(&part.designator, &part.footprint, &pads)
+        recognize(&part.designator, &part.footprint, &pads).or_else(family)
     }
 }
 
@@ -595,6 +662,21 @@ fn in_part_frame_exact(item: &CopperItem, part: &Placement) -> StdPad {
 // ---------------------------------------------------------------------------------------------
 // Solids
 // ---------------------------------------------------------------------------------------------
+
+/// The corners (x0, y0, x1, y1) of the box around a contour of straight lines.
+fn extent(contour: &Contour) -> Option<(f64, f64, f64, f64)> {
+    let mut out: Option<(f64, f64, f64, f64)> = None;
+    for segment in &contour.segments {
+        let Segment::Line { from, to } = segment else {
+            return None;
+        };
+        for p in [from, to] {
+            let (x0, y0, x1, y1) = out.unwrap_or((p.x, p.y, p.x, p.y));
+            out = Some((x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)));
+        }
+    }
+    out
+}
 
 fn pt(x: f64, y: f64) -> Point {
     Point { x, y }
@@ -795,6 +877,17 @@ fn has(name: &str, words: &[&str]) -> bool {
     words.iter().any(|w| name.contains(w))
 }
 
+/// Whether a name says that its part is a light-emitting diode: a word of it starts with "led",
+/// as "led3" and "ledchip" do, or with a usual compound such as "chipled". The letters inside a
+/// word say nothing: "filled", "sealed", "controlled", "pulled", and "oled" name no LED.
+pub(crate) fn names_led(name: &str) -> bool {
+    const STARTS: [&str; 6] = ["led", "chipled", "smdled", "smtled", "smartled", "rgbled"];
+    let lower = name.to_ascii_lowercase();
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| STARTS.iter().any(|start| word.starts_with(start)))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Recognition
 // ---------------------------------------------------------------------------------------------
@@ -878,7 +971,7 @@ fn kind_of(designator: &str, name: &str) -> Option<Kind> {
         .filter(|w| !w.is_empty())
         .collect();
     let word = |prefix: &str| words.iter().any(|w| w.starts_with(prefix));
-    let led = word("led") || letters == "LED";
+    let led = names_led(&lower) || letters == "LED";
     if numbered {
         match letters.as_str() {
             "CN" | "CON" | "J" | "P" | "SW" | "TP" | "Y" | "X" | "U" | "Q" | "T" => return None,
@@ -1075,6 +1168,7 @@ fn chip(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
         leads: vec![end_a, end_b],
         leads_look: TIN,
         notes: Vec::new(),
+        extras: Vec::new(),
     })
 }
 
@@ -1162,6 +1256,7 @@ fn sot23(pads: &[StdPad]) -> Option<Standard> {
             leads,
             leads_look: TIN,
             notes: Vec::new(),
+            extras: Vec::new(),
         });
     }
     None
@@ -1286,6 +1381,7 @@ fn dual(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
                 } else {
                     Vec::new()
                 },
+                extras: Vec::new(),
             });
         }
         // A DFN: short pads, fine pitch, rows close together; or a name that says so.
@@ -1343,6 +1439,7 @@ fn dual(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
             leads,
             leads_look: TIN,
             notes: Vec::new(),
+            extras: Vec::new(),
         });
     }
     None
@@ -1519,6 +1616,7 @@ fn quad(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
             leads,
             leads_look: TIN,
             notes: Vec::new(),
+            extras: Vec::new(),
         });
     }
     if !(0.3..=1.0).contains(&p) || n < 8 || length > 1.2 {
@@ -1563,6 +1661,7 @@ fn quad(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
         leads,
         leads_look: TIN,
         notes: Vec::new(),
+        extras: Vec::new(),
     })
 }
 
@@ -1622,7 +1721,8 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
         .any(|p| d.starts_with(p));
     let by_name = has(name, &["header", "hdr", "pin", "conn", "socket"]);
     if !(by_designator || by_name)
-        || has(name, &["dip", "led", "cap", "res", "xtal"])
+        || has(name, &["dip", "cap", "res", "xtal"])
+        || names_led(name)
         || HEADER_LOOKALIKES.iter().any(|family| name.contains(family))
     {
         return None;
@@ -1724,6 +1824,7 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
             leads: pins,
             leads_look: GOLD,
             notes,
+            extras: Vec::new(),
         });
     }
     None
@@ -2328,6 +2429,32 @@ pub(crate) mod tests {
         // A letter prefix needs its digit: "RN" and "CAL" are not R and C.
         assert!(recognize("RN", "", &pads).is_none());
         // "led" counts as a word's start, not inside a word.
+        for name in [
+            "led",
+            "LED3",
+            "ledchip",
+            "D_LED_0603",
+            "Package:led-0805",
+            "chipled_1206",
+            "SMDLED",
+            "smtled0603",
+            "x_smartled",
+            "RGBLED-5050",
+        ] {
+            assert!(names_led(name), "{name}");
+        }
+        for name in [
+            "D_0603_Filled",
+            "sealed",
+            "controlled",
+            "pulled_up",
+            "OLED_128x64",
+            "SOLEDAD",
+            "angled",
+            "",
+        ] {
+            assert!(!names_led(name), "{name}");
+        }
         assert_eq!(
             recognize("D1", "LED_0603", &pads).unwrap().package,
             "0603 chip LED"

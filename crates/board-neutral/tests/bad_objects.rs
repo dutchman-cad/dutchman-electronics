@@ -540,8 +540,9 @@ fn a_cutout_around_the_whole_board_is_not_left_out() {
     assert!(refusal.message.contains("region.hole_outside"), "{refusal}");
 }
 
-#[test]
-fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
+/// An outline with steps shorter than a hair, which crosses itself because of them. It is a
+/// rectangle of 12 by 8 mm with a quarter circle and a cut corner.
+fn hairs() -> Vec<Segment> {
     let arc = |start_deg: f64, end_deg: f64| Segment::Arc {
         center: p(1.0, 1.0),
         radius: 1.0,
@@ -555,21 +556,24 @@ fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
     // that comes next crosses that one.
     let stop = 270.0 - f64::to_degrees(a);
     let low = p(1.0 - f64::sin(a), 1.0 - f64::cos(a));
+    vec![
+        arc(180.0, stop),
+        arc(stop, 270.0),
+        line(p(1.0, 0.0), low),
+        arc(stop, 270.0),
+        line(p(1.0, 0.0), p(9.0, 0.0)),
+        line(p(9.0, 0.0), p(9.0 - 0.9 * a, -0.8 * a)),
+        line(p(9.0 - 0.9 * a, -0.8 * a), p(12.0, 4.0 - a)),
+        line(p(12.0, 4.0 - a), p(12.0, 8.0)),
+        line(p(12.0, 8.0), p(0.0, 8.0)),
+        line(p(0.0, 8.0), p(0.0, 1.0)),
+    ]
+}
+
+#[test]
+fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
     let mut source = board(vec![track(0, 0.2)]);
-    source.outline.outer = Contour {
-        segments: vec![
-            arc(180.0, stop),
-            arc(stop, 270.0),
-            line(p(1.0, 0.0), low),
-            arc(stop, 270.0),
-            line(p(1.0, 0.0), p(9.0, 0.0)),
-            line(p(9.0, 0.0), p(9.0 - 0.9 * a, -0.8 * a)),
-            line(p(9.0 - 0.9 * a, -0.8 * a), p(12.0, 4.0 - a)),
-            line(p(12.0, 4.0 - a), p(12.0, 8.0)),
-            line(p(12.0, 8.0), p(0.0, 8.0)),
-            line(p(0.0, 8.0), p(0.0, 1.0)),
-        ],
-    };
+    source.outline.outer = Contour { segments: hairs() };
     let doc = converted(&source);
     let outer = &doc.boards["board"].boundary[0].outer;
     assert!(outer.len() < 10, "{outer:?}");
@@ -582,7 +586,56 @@ fn steps_shorter_than_a_hair_leave_an_outline_that_crosses_itself() {
         &doc,
         "/boards/board/boundary/0",
         "target.setting_derived",
-        &["crossed itself", "0.01 mm", "stays the same"],
+        &["crossed itself", "0.01 mm", "moved by more than"],
+    );
+}
+
+/// The same outline with its upper right corner rounded by 181 lines of 0.0087 mm. Those lines
+/// are what was drawn, so they stay.
+#[test]
+fn a_corner_drawn_as_short_lines_keeps_them_when_steps_are_taken_out() {
+    let count = 181;
+    let corner: Vec<_> = (0..=count)
+        .map(|i| {
+            let turn = std::f64::consts::FRAC_PI_2 * f64::from(i) / f64::from(count);
+            p(11.0 + turn.cos(), 7.0 + turn.sin())
+        })
+        .collect();
+    let mut segments = hairs();
+    // The last three lines are the right, the upper, and the left edge.
+    segments.truncate(segments.len() - 3);
+    segments.push(line(p(12.0, 4.0 - 0.0008), corner[0]));
+    segments.extend(corner.windows(2).map(|w| line(w[0], w[1])));
+    segments.push(line(corner[corner.len() - 1], p(0.0, 8.0)));
+    segments.push(line(p(0.0, 8.0), p(0.0, 1.0)));
+    let mut source = board(vec![track(0, 0.2)]);
+    source.outline.outer = Contour { segments };
+    let doc = converted(&source);
+    let outer = &doc.boards["board"].boundary[0].outer;
+    assert!(outer.len() >= 181 + 3, "{}", outer.len());
+    says(
+        &doc,
+        "/boards/board/boundary/0",
+        "target.setting_derived",
+        &["crossed itself", "moved by more than"],
+    );
+}
+
+#[test]
+fn steps_shorter_than_a_hair_are_taken_out_of_a_cutout() {
+    let mut source = board(Vec::new());
+    source.outline.outer = rectangle(-5.0, -5.0, 20.0, 15.0);
+    source.outline.cutouts = vec![Contour { segments: hairs() }];
+    let doc = converted(&source);
+    let (_, holes) = areas(&doc.boards["board"].boundary[0]);
+    assert_eq!(holes.len(), 1);
+    let wanted = 96.0 - 6.0 - (1.0 - std::f64::consts::FRAC_PI_4);
+    assert!((holes[0].abs() - wanted).abs() < 0.02, "{holes:?}");
+    says(
+        &doc,
+        "/boards/board/boundary/0/holes/0",
+        "target.setting_derived",
+        &["A cutout of the board outline", "moved by more than"],
     );
 }
 

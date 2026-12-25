@@ -1001,7 +1001,7 @@ pub(super) fn holes(
 }
 
 /// Whether a pad has no copper left on this layer: it says so, or its one unplated hole takes away
-/// the whole shape. That is a circle in a round hole, or a circle or an oval in a slot.
+/// the whole shape. That is a circle or an oval, in a round hole or in a slot.
 pub(super) fn no_copper_left(drawn: &LayerShape, drills: &[Drill]) -> bool {
     let LayerShape::Shape {
         shape,
@@ -1018,6 +1018,9 @@ pub(super) fn no_copper_left(drawn: &LayerShape, drills: &[Drill]) -> bool {
     let inside = match (&drill.profile, shape) {
         (DrillProfile::Round { diameter: hole }, Shape::Circle { diameter }) => {
             fits(*diameter, *hole)
+        }
+        (DrillProfile::Round { diameter: hole }, Shape::Oval { width, height }) => {
+            fits(width.max(*height), *hole)
         }
         (DrillProfile::Slot { width: hole, .. }, Shape::Circle { diameter }) => {
             fits(*diameter, *hole)

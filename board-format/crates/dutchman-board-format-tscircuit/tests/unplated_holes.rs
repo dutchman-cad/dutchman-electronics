@@ -117,6 +117,27 @@ fn a_ring_on_the_outer_layers_only_is_pads_around_a_hole() {
 }
 
 #[test]
+fn an_oval_inside_a_round_hole_is_only_the_hole() {
+    // The hole takes away all copper of the first oval, and leaves both ends of the second one.
+    for (width, pads) in [(2.4, 0), (3.0, 2)] {
+        let oval = json!({"state":"shape","shape":{"type":"oval","width":width,"height":1}});
+        let (elements, _) = written(|board| {
+            let pad = pad(board);
+            pad["drills"][0]["profile"] = json!({"type":"round","diameter":2.4});
+            pad["padstack"]["layers"]["top"] = oval.clone();
+            pad["padstack"]["layers"]["bottom"] = oval.clone();
+        });
+        let hole = hole(&elements).expect("the pad's hole is written");
+        assert_eq!(hole["hole_shape"], "circle");
+        let copper = elements
+            .iter()
+            .filter_map(|e| e["pcb_smtpad_id"].as_str())
+            .filter(|id| id.contains("slot"));
+        assert_eq!(copper.count(), pads, "{width}");
+    }
+}
+
+#[test]
 fn an_opening_beside_the_copper_of_an_unplated_pad_is_named() {
     let disk = json!({"state":"shape","shape":{"type":"circle","diameter":4}});
     let margin = json!({"absolute":0.1,"inherited_from":"board_rule"});
