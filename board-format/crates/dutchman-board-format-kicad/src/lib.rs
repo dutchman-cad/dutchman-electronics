@@ -1033,6 +1033,17 @@ fn vias(
     Ok(())
 }
 
+/// The note of a footprint whose name KiCad takes apart.
+const LIBRARY_NAME: &str = "This footprint has a colon in its name. The new file holds the whole \
+    name, but KiCad reads what is before the colon as the name of a library, so only the rest is \
+    the name of the footprint there. Rename it there if you need the whole name";
+
+/// Whether KiCad reads the start of a footprint's name as the name of a library. Our own KiCad
+/// boards, such as `k10-one-resistor`, name each footprint by its library, a colon, and its name.
+fn reads_as_library(name: Option<&str>) -> bool {
+    name.is_some_and(|name| name.contains(':'))
+}
+
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
     // `held` has the copper lines and shapes that each part holds in its footprint.
@@ -1067,6 +1078,8 @@ fn footprints(
             }
         }
     }
+    // The footprints whose name has a note already: more than one part may use one.
+    let mut linked = std::collections::BTreeSet::<&str>::new();
     for (id, component) in in_order(&board.components) {
         growth.report(notes)?;
         let field = format!("{path}/components/{id}");
@@ -1082,6 +1095,16 @@ fn footprints(
         let Some(footprint) = board.footprints.get(&component.footprint) else {
             continue;
         };
+        // A name that follows its own library is read whole.
+        if !footprint.attributes.contains_key(LIBRARY_ATTRIBUTE)
+            && reads_as_library(footprint.name.as_deref())
+            && linked.insert(&component.footprint)
+        {
+            let name = format!("{path}/footprints/{}/name", escaped(&component.footprint));
+            notes.push(
+                Note::new("target.intent_flattened", Stage::Encode, LIBRARY_NAME).with_path(name),
+            );
+        }
         let from = output.len();
         let name = footprint.name.as_ref().unwrap_or(&component.footprint);
         let lib_id = match footprint.attributes.get(LIBRARY_ATTRIBUTE) {

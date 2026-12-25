@@ -142,6 +142,7 @@ what is left out.
 | A NUL character in a name or a text | U+FFFD: KiCad 10.0.9 ends a net name at a NUL (measured; it keeps U+0001 and U+000B). Of two nets whose names would then be one, the later one gets a new name, as above | The nets and layers by name, and the board for the rest, counted, `target.intent_flattened` |
 | Spaces around the name of a layer | The name without them | `layers/ID/name` |
 | A footprint that no written part places | Not there | `footprints/ID` |
+| A colon in the name of a footprint that has no `library` | The whole name. KiCad's syntax page defines the ID as `LIBRARY_NICKNAME:ENTRY_NAME`, so what is before a colon is read as the name of a library. Our reader takes what is before the last colon as the library | `footprints/ID/name`, `target.intent_flattened`, once for each footprint |
 | Any other field of a layer, net, footprint, pad, part, via, or hole | Not there | The field |
 | Barcodes, bodies, dimensions, frames, and tables | Not there | The collection and each object |
 | Appearance, net classes, differential pairs, resources, and source fidelity | Not there | The collection |
