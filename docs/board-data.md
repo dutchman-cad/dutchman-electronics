@@ -104,3 +104,95 @@ The lit colors are our own choice, not a measurement of any part:
 | `purple` | `#9020ff` |
 | `pink` | `#ff40a0` |
 | `white` | `#ffffff` |
+
+## What counts as proof
+
+### Is a part an LED
+
+A part is an LED when one of these holds:
+
+- its footprint and pads are drawn as an LED body (the same decision that draws the body);
+- its reference is `LED` and a number;
+- a footprint, library, symbol, or device name, or a value, has a word that begins with `led`,
+  or holds `chipled`, `smdled`, `smtled`, `smartled`, or `rgbled`;
+- it is a `D` reference whose whole value is a color, such as `GREEN`;
+- a name or a value names a WS2812 or an SK6812.
+
+A `D` reference alone is not enough. A part with the reference letters of a resistor, a
+capacitor, a coil, a connector, a switch, a transistor, a fuse, or a test point is not an LED,
+whatever it is called, and neither is a part called a driver, a controller, an OLED, or an LCD,
+or one with fewer than two or more than eight pad numbers. `U` and `IC` parts are LEDs only when
+they are addressable.
+
+### Color and lens
+
+A color comes from a word in the value, in a footprint, library, symbol, or device name, or in a
+field whose name says color: `red`, `orange` (`org`, `orn`), `amber` (`amb`), `yellow` (`yel`,
+`ylw`), `green` (`grn`), `blue` (`blu`), `purple`, `pink`, `white` (`wht`), and `rgb` or `rgbw`.
+When two texts name different colors, we take none. A part number does not give a color: we have
+no table from a source that we could check.
+
+### Which pad is the anode
+
+A pad's name can be the pad's number in the footprint (Eagle's pads are often named `A` and
+`C`), the pin name that a KiCad board stores with the pad (`pinfunction`), or the pin name of
+the schematic's symbol. `A`, `AN`, `ANODE`, and `+` name an anode. `K`, `C`, `CATHODE`,
+`KATHODE`, and `-` name a cathode. On a part with two pads, one named end proves the other.
+`1` and `2` prove nothing, and then `lit_when` is `unknown`.
+
+For a part with several colors, the pins must name them: either an anode and a cathode for each
+(`RA` with `RK`, and `GA` with `GK`), or one common `A` or `K` and a pin for each color (`R`, `G`,
+`B`, or the color's word).
+
+### Supplies and ground
+
+A net's name tells what it is. A KiCad sheet path in front of the name (`/Power/+3V3`) is left
+off.
+
+| Net | Names |
+|---|---|
+| Ground | `GND` (also with a number or an underscore and more, such as `GND2`), `AGND`, `DGND`, `PGND`, `SGND`, `CGND`, `GNDA`, `GNDD`, `GNDPWR`, `VSS`, `AVSS`, `DVSS`, `0V` |
+| Supply | A voltage (`5V`, `3V3`, `3.3V`), the same after a `+` (`+3V3`, `+12V_MOTOR`), `+BATT`, and `VCC`, `VDD`, `AVCC`, `AVDD`, `DVDD`, `IOVDD`, `VBUS`, `VUSB`, `VIN`, `VBAT`, `VSYS`, or `VMOT`, alone, with a number, or with an underscore and a voltage (`VDD_3V3`). `VCC_EN` is a signal |
+
+A net is also a supply when a KiCad board stores a `power_out` pin on it, or when the schematic
+has a power symbol for it. A name that says ground is ground even then. Negative supplies are
+not taken for supplies.
+
+### What lights it
+
+From each end of the LED we go through resistors that are alone on their net, at most eight,
+until we reach a supply, ground, or a net that something drives (a chip, a connector, a
+switch). We pass no resistor twice. A diode, a coil, a fuse, a solder jumper, or a resistor
+array in the way ends the walk, and so does a second LED in series.
+
+| Anode side | Cathode side | `lit_when` | `net` | `rail` |
+|---|---|---|---|---|
+| supply | ground | `always` | `null` | the supply |
+| supply | driven net | `low` | that net | the supply |
+| driven net | ground | `high` | that net | `null` |
+| supply | transistor to ground | `high` | the net on its base or gate | the supply |
+| transistor to a supply | ground | `low` | the net on its base or gate | that supply |
+| anything else | | `unknown` | `null` | the supply, when one side reaches one |
+
+A transistor is passed only when the pin names of all its pads say which is the base or gate
+(`B`, `G`), the collector or drain (`C`, `D`), and the emitter or source (`E`, `S`). Its
+emitter or source must be on ground (on the cathode side) or on a supply (on the anode side).
+On the way to the net that drives its base or gate, resistors to ground or to a supply are taken
+to hold its level only.
+
+A logic gate or a buffer is a chip like any other: `net` is its output.
+
+### Addressable LEDs
+
+`data_in_net` and `data_out_net` are the nets of the pins named `DIN` (or `DI`, `IN`) and
+`DOUT` (or `DO`, `OUT`); `rail` is that of `VDD` (or `VCC`, `5V`, `+5V`). Without pin names they
+are `null`. The chain is followed from each data output through series resistors.
+
+### `from`
+
+`schematic` means the answer needed the schematic; `layout` means the board file alone gives
+it.
+
+## Schematics
+
+This version reads the board file only, and no schematic.
