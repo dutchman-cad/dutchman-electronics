@@ -266,6 +266,7 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "ipc2581",
             "gerber_x2",
             "odbpp",
+            "librepcb",
             "altium_prjpcb"
         ])
     );

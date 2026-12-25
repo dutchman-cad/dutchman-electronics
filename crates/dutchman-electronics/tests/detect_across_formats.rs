@@ -47,7 +47,8 @@ fn expected_format(path: &Path) -> Option<&'static str> {
         Some("tgz" | "zip" | "gz" | "tar") => Some("gerber_x2"),
         // A drill file alone is not a board: Gerber detection deliberately says No to it,
         // and the drill is read as part of its set.
-        // ODB++ members are not standalone boards: their detector deliberately returns No.
+        // ODB++ members are not standalone boards: their detector deliberately returns No. Nor are
+        // the files of a LibrePCB project.
         _ => None,
     }
 }
