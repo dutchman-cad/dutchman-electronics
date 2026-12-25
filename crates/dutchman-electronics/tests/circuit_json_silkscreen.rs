@@ -211,8 +211,7 @@ fn a_knockout_text_does_not_grow_on_the_way_through_convert() {
         folder.join("board.kicad_pcb"),
         folder.join("board.circuit.json"),
     );
-    let kicad =
-        dutchman_board_format_kicad::encode(&first.doc, &Budget::default(), false).unwrap();
+    let kicad = dutchman_board_format_kicad::encode(&first.doc, &Budget::default(), false).unwrap();
     std::fs::write(&input, &kicad.bytes).unwrap();
     let done = std::process::Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
         .arg("convert")

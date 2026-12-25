@@ -8,8 +8,8 @@
     clippy::unreachable
 )]
 use board_model::{
-    Board, Contour, CopperItem, DesignRule, Graphic, Hole, Layer, LayerKind, Outline, PadPaste,
-    PadShape, Placement, Point, RuleConstraint, Segment, Side, StackPosition, Variant,
+    Board, Contour, CopperItem, DesignRule, Graphic, Hole, Keepout, Layer, LayerKind, Outline,
+    PadPaste, PadShape, Placement, Point, RuleConstraint, Segment, Side, StackPosition, Variant,
     ViaProtection,
 };
 use board_neutral::{convert, convert_within, SOURCE_RULES};
@@ -632,8 +632,27 @@ fn a_part_that_is_not_valid_goes_with_its_pads_and_variant_entries() {
         not_fitted: vec!["J1".into()],
         ..Variant::default()
     }];
+    // Its keepout stays, without it.
+    source.keepouts = vec![Keepout {
+        contour: rectangle(8.0, 2.0, 10.0, 4.0),
+        layers: vec![0],
+        tracks: Some(true),
+        vias: Some(true),
+        pads: Some(true),
+        pours: Some(true),
+        parts: Some(true),
+        owner: Some("J1".into()),
+        ..Keepout::default()
+    }];
     let doc = converted(&source);
     let out = &doc.boards["board"];
+    assert_eq!(out.keepouts["keepout-0"].owner, None);
+    says(
+        &doc,
+        "/boards/board/keepouts/keepout-0/owner",
+        DROPPED,
+        &["The part this belongs to was left out"],
+    );
     assert!(out.components.is_empty() && out.footprints.is_empty());
     assert_eq!(out.routes.len(), 1);
     assert_eq!(out.variants.len(), 1);
