@@ -1016,6 +1016,43 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(cells(board, elements[:-1], *paths)['tracks']['result'], 'noted')
         self.assertEqual(cells(board, elements[:-1], '/copper')['tracks']['result'], 'wrong')
 
+    def test_a_line_that_is_found_by_its_place_alone_is_wrong_only_when_it_differs(self):
+        line = {'layer': 'top', 'width': 0.2, 'net': None, 'points': [(0, 0), (3, 0)]}
+        edge = ((0, 0), (3, 0), 'top', 0.2, [])
+        self.assertIsNone(check.loose_text(line, [edge]))
+        self.assertEqual(check.loose_text(line, [edge, (*edge[:3], 0.3, [])]),
+                         '0.3 mm wide, expected 0.2 mm wide')
+        board, elements = self.fixture()
+        match, calls = check.match_edges, []
+
+        def nothing_at_first(lines, edges, same, matched=None):
+            calls.append(len(lines))
+            if len(calls) == 1:
+                return [(line, 'missing') for line in lines], list(range(len(edges)))
+            return match(lines, edges, same, matched)
+        for width, wrong in ((0.5, []), (0.6, [
+                f'track on top from ({x}, 2) to (4, {y}), 0.5 mm wide, on net GND: 0.6 mm wide, '
+                'expected 0.5 mm wide' for x, y in ((1, 2), (4, 5))])):
+            calls.clear()
+            for point in elements[-1]['route']:
+                point['width'] = width
+            with mock.patch.object(check, 'match_edges', nothing_at_first):
+                cell = check.compare_tracks(check.source_board(board)['tracks'], elements,
+                                            check.Notes([], True))
+            self.assertEqual((sorted(cell.wrong), calls), (wrong, [2, 2]))
+
+    def test_the_style_of_a_line_on_copper_needs_its_note(self):
+        line = {'key': '/graphics/0', 'layer': 'top', 'net': None, 'known': True, 'width': 0.5,
+                'points': [(1, 2), (4, 2)], 'style': 'dotted'}
+        trace = {'type': 'pcb_trace', 'route': [
+            {'route_type': 'wire', 'x': x, 'y': 2, 'layer': 'top', 'width': 0.5} for x in (1, 4)]}
+        for path, wrong in (
+                ('/graphics/0/stroke/style', []),
+                ('/graphics/0/owner', ['track on top from (1, 2) to (4, 2), 0.5 mm wide, on net '
+                                       'none: solid, expected dotted lines'])):
+            notes = check.Notes([('target.feature_dropped', path)], True)
+            self.assertEqual(check.compare_tracks([line], [trace], notes).wrong, wrong)
+
 
 class SilkscreenTests(unittest.TestCase):
     """The shapes are those of our CC0 board `overlay-region-fill` on the top, with the numbers of
@@ -2103,6 +2140,16 @@ class KeepoutTests(unittest.TestCase):
         self.assertEqual(self.result(document, [], self.KEY), 'noted')
         self.assertEqual(self.result(document, [self.element()], self.KEY), 'wrong')
 
+    def test_a_keepout_that_the_document_lacks_needs_its_note(self):
+        document = self.document()
+        raw = {'board': {'keepouts': [{'contour': lines(corners(6, 2, 8, 6)), 'holes': []}]}}
+        for path, wrong in (
+                ('/keepouts/0', []), ('/boards/board/keepouts/keepout-0', []),
+                ('/keepouts/1', ['keepout 0 at (7, 4): not in the document'])):
+            notes = check.Notes([('target.feature_dropped', path)], True)
+            cell = check.compare_keepouts(document, [self.element()], notes, raw)
+            self.assertEqual(cell.wrong, wrong, path)
+
 
 class ModelTests(unittest.TestCase):
     """A board 1.6 mm thick with two parts, each with one STEP file. U1 is on the top at
@@ -2202,7 +2249,12 @@ class ModelTests(unittest.TestCase):
                   "'https://example.com/one.step' does not lead into the folder of the file"]),
                 (change(model_step_url='./3dmodels/gone.step'),
                  ["3D model of part U1 on top at (10, 6, 1.3): no file './3dmodels/gone.step' "
-                  'beside the Circuit JSON file'])):
+                  'beside the Circuit JSON file']),
+                (change(model_stl_url='./3dmodels/one.stl'),
+                 ['3D model of part U1 on top at (10, 6, 1.3): links a file in model_stl_url, '
+                  'expected only STEP files']),
+                (lambda elements: elements.append({**elements[-2], 'model_step_url': None}),
+                 ['3D model of part U1 on top at (10, 6, 1.3): has no model'])):
             self.assertEqual(self.compare(fault).wrong, words)
         found = self.compare(swap).wrong
         self.assertEqual(len(found), 2, found)
@@ -2256,6 +2308,8 @@ class ModelTests(unittest.TestCase):
         up = {**right, 'rotation': {'x': 0, 'y': 0, 'z': 0}}
         [found] = self.compare(generated(**up), document=document).wrong
         self.assertIn('generated body of part U2 on bottom: at (20, 5, -0.8)', found)
+        found = self.compare(generated(**right, pcb_component_id='gone'), document=document).wrong
+        self.assertEqual(found, ['generated body of part U2: on no part of the file'])
 
     def test_a_model_that_the_document_lacks_needs_its_note(self):
         def raw(*sources, **more):
@@ -2277,6 +2331,11 @@ class ModelTests(unittest.TestCase):
         # A note at the part stands for a body that is only drawn, not for a file.
         self.assertEqual(wrong([file, drawn], '/components/0'), [])
         self.assertEqual(len(wrong([file, file], '/components/0')), 1)
+        # A body that nobody can see is left out with a note at its opacity. A file loses only its
+        # opacity, so such a note says nothing about a model that is missing.
+        self.assertEqual(wrong([file, drawn], '/components/0/models/1/opacity'), [])
+        self.assertEqual(len(wrong([file, file], '/components/0/models/0/opacity')), 1)
+        self.assertEqual(len(wrong([file, file], '/components/0/models/1/opacity')), 1)
         self.assertEqual(len(wrong([file], models_hidden=True)), 1)
         self.assertEqual(wrong([file], '/components/0', models_hidden=True), [])
 
@@ -2468,9 +2527,9 @@ class PartTests(unittest.TestCase):
 class SilkWidthTests(unittest.TestCase):
     """A drawing without a width is drawn as wide as the note on it says, and no other way."""
 
-    def compare(self, kind, drawn, source_width=0, *notes):
+    def compare(self, kind, drawn, source_width=0, *notes, **more):
         circle = kind == 'circle'
-        source = [{'key': '/graphics/0', 'side': 'top', 'width': source_width, 'part': '', 'group': 1,
+        source = [{**more, 'key': '/graphics/0', 'side': 'top', 'width': source_width, 'part': '', 'group': 1,
                    'circle': (5.0, 5.0, 0.2) if circle else None, 'area': None,
                    'lines': [{'points': [(1, 1), (3, 1)], 'fields': ['/geometry/path/0']}]}]
         element = ({'type': 'pcb_silkscreen_circle', 'layer': 'top', 'radius': 0.2,
@@ -2490,6 +2549,22 @@ class SilkWidthTests(unittest.TestCase):
                 self.assertEqual(self.compare(kind, 0.1, 0.2, note)['result'], 'wrong')
                 other = ('geometry.approximated', '/graphics/1', 0.1)
                 self.assertEqual(self.compare(kind, 0.1, 0, other)['result'], 'wrong')
+
+    def test_the_note_decides_and_not_the_document(self):
+        # The document gives the drawing 0.15 mm, and the note says 0.1 mm.
+        note = ('geometry.approximated', '/graphics/0', 0.1)
+        for kind in ('circle', 'line'):
+            for drawn, word in ((0.1, 'noted'), (0.15, 'wrong')):
+                with self.subTest(kind, drawn=drawn):
+                    found = self.compare(kind, drawn, 0.15, note, widened=True)
+                    self.assertEqual(found['result'], word, found)
+            self.assertEqual(self.compare(kind, 0.15, 0.15, widened=True)['result'], 'wrong')
+
+    def test_a_dashed_line_that_is_solid_needs_its_note(self):
+        lost = ('target.feature_dropped', '/graphics/0/stroke/style', None)
+        self.assertEqual(self.compare('line', 0.2, 0.2, style='dashed')['wrong'],
+                         ['line on top at (1, 1): solid, expected dashed lines'])
+        self.assertEqual(self.compare('line', 0.2, 0.2, lost, style='dashed')['result'], 'noted')
 
 
 class SilkPartTests(unittest.TestCase):
@@ -2844,6 +2919,23 @@ class StricterDrawingTests(unittest.TestCase):
         self.assertEqual(self.compare([item], [element]).wrong,
                          ['drawing on the top mechanical layer at (1, 2): 0.1 mm wide, and the '
                           'source states a width of zero'])
+        # Its note says how wide it is, and explains no other width.
+        for code, bound, count in (('geometry.approximated', 0.1, 1),
+                                   ('geometry.approximated', 0.2, 0),
+                                   ('target.intent_flattened', None, 0)):
+            notes = check.Notes([(code, '/graphics/0', bound)], True)
+            cell = check.compare_drawings([item], [], [element], notes)
+            self.assertEqual((len(cell.noted), len(cell.wrong)), (count, 1 - count), code)
+
+    def test_a_line_that_is_found_by_its_place_alone_is_there(self):
+        def nothing(lines, edges, tests, matched=None):
+            return [(line, 'missing') for line in lines], list(range(len(edges)))
+        with mock.patch.object(check, 'match_in_turn', nothing):
+            for width, wrong in ((0.2, []), (0.3, ['drawing on the top mechanical layer at '
+                                                   '(1, 2): 0.3 mm wide, expected 0.2 mm wide'])):
+                cell = self.compare([self.drawn('mechanical')],
+                                    [{**self.LINE, 'stroke_width': width}])
+                self.assertEqual(cell.wrong, wrong)
 
     def test_drawings_on_a_layer_without_an_element_are_counted(self):
         document = {'boards': {'board': {
