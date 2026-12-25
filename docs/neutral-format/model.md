@@ -202,6 +202,24 @@ Vias have net, placement, a per-layer padstack, drill operations, type
 mask margins, plugging/filling/capping when supplied. Stacked microvias remain
 separate connected objects or an explicit stack, not one fictitious long drill.
 
+The `protection` of a via says how it is protected:
+
+| Field | It says |
+|---|---|
+| `filled` | Whether material fills the barrel over the whole span |
+| `capped` | Whether metal caps close the ends of the barrel |
+| `plugged` | Whether a plug closes the barrel, for `top` and `bottom` apart |
+| `covered` | Whether a protective cover lies over the via, for `top` and `bottom` apart |
+
+Each value is `true`, `false`, or absent, and absent means unknown, never no. So a document
+without the field stays valid and says nothing. No value follows from another one, from the
+tenting of the padstack, or from a setting of the board: a source whose vias follow a default of
+the board leaves them unknown, with a note where that default is a yes.
+
+The older `fill` is one word: `filled`, `capped`, or `plugged`, which names no side. It may stand
+beside `protection`. A `fill` that `protection` denies is the finding `via.fill_conflict`; for
+`plugged` that takes a no on both sides.
+
 A zone stores the **as-designed** boundary and holes, net, layer set, priority,
 clearance, minimum feature width, thermal rules, island removal, hatch
 pitch/angle/width, and fill style. Preserve explicit precedence and source tie

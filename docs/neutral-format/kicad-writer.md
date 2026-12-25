@@ -982,6 +982,42 @@ We measured this with `kicad-cli pcb export gerbers` on a hand-written board: ov
 that is tented on both sides, a circle of radius 0.45 mm on `F.Mask` opened a disc of that radius
 and one of radius 0.2 mm on `B.Mask` a disc of that radius, and nothing else opened there.
 
+### Protection of vias
+
+We write what the document knows, after `tenting`, in the order in which KiCad saves it:
+
+| Neutral value | Written form | Board that shows it |
+|---|---|---|
+| `capped` | `(capping yes)` or `(capping no)` | `k10-via-protection`, `k10-via-fill` |
+| `covered` | `(covering (front yes) (back no))` | The same |
+| `plugged` | `(plugging (front yes) (back no))` | The same |
+| `filled` | `(filling yes)` or `(filling no)` | The same |
+| Known on one side only | The other side is `none` | Probe |
+| Unknown | Nothing | `k10-via-protection`, whose vias each have one setting or none |
+
+For the probe we wrote vias by hand and had KiCad 10.0.9 load and save them with
+`kicad-cli pcb upgrade --force`:
+
+- `(covering (front yes))` came back as `(covering (front yes) (back none))`, and the same held for
+  `plugging` and for the other side.
+- `(filling none)`, `(capping none)`, and a `covering` or `plugging` with `none` on both sides came
+  back as nothing.
+- Settings in another order came back in the order of the table. Through, blind, buried, and micro
+  vias all kept theirs.
+
+A via without a setting follows the board's own, in `setup`. We write none of the four there. The
+probe had none either, once without a `setup` and once with one that holds a stack and
+`pad_to_mask_clearance`, and KiCad saved both with `no` for all four. So a via whose filling is
+unknown opens in KiCad as one that is not filled, and never as one that is. Our reader still reads
+it as unknown.
+
+The older `fill` of the document is written as `(filling yes)` or `(capping yes)`. The word
+`plugged` names no side, which KiCad asks for, so it gets a `target.feature_dropped` note unless
+`protection` names one. Tests:
+[`via_protection.rs`](../../board-format/crates/dutchman-board-format-kicad/tests/via_protection.rs),
+and [`kicad_via_protection.rs`](../../crates/board-neutral/tests/kicad_via_protection.rs), which
+sends both boards through the document and back.
+
 ### What KiCad 10.0.9 opens
 
 We plotted the mask and paste layers of boards written by hand with `kicad-cli pcb export gerbers`.
