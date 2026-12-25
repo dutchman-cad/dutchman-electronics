@@ -415,13 +415,29 @@ fn sheets(
 }
 
 /// The copper of a board whose file states no stack: its order, with no thickness, because the
-/// reader's thicknesses are its own defaults.
+/// reader's thicknesses are its own defaults. The rows of the layer table say nothing about the
+/// order, and the depths do.
 fn unstated(board: &b::Board) -> Result<Vec<n::Stratum>, Refusal> {
-    let mut strata: Vec<n::Stratum> = Vec::new();
-    for (i, l) in board.layers.iter().enumerate() {
-        if l.position.is_some() {
-            strata.push(serde_json::from_value(json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}")})).map_err(invalid)?);
-        }
+    let mut placed: Vec<(f64, u8, usize)> = (board.layers.iter().enumerate())
+        .filter_map(|(i, l)| {
+            // At one depth, the layer of the top face comes first and that of the bottom last.
+            let side = match l.side {
+                Some(b::Side::Top) => 0,
+                None => 1,
+                Some(b::Side::Bottom) => 2,
+            };
+            Some((l.position?.depth, side, i))
+        })
+        .collect();
+    placed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut strata: Vec<n::Stratum> = Vec::with_capacity(placed.len().saturating_add(1));
+    for (_, _, i) in placed {
+        strata.push(
+            serde_json::from_value(
+                json!({"id":format!("stratum-{i}"),"attributes":{},"layer":format!("layer-{i}")}),
+            )
+            .map_err(invalid)?,
+        );
     }
     if !strata.is_empty() {
         strata.push(
@@ -455,4 +471,64 @@ fn copper_only(board: &b::Board, doc: &mut n::Document) -> Result<Vec<n::Stratum
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(strata)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn layer(side: Option<b::Side>, depth: f64) -> b::Layer {
+        b::Layer {
+            name: format!("at {depth}"),
+            kind: b::LayerKind::Copper,
+            side,
+            position: Some(b::StackPosition {
+                depth,
+                thickness: 0.035,
+            }),
+            purpose: None,
+            pair: None,
+            counts: None,
+        }
+    }
+
+    /// The bottom row comes first in the table, then the top, then the two inner layers from the
+    /// lower to the upper one.
+    #[test]
+    fn copper_without_a_stated_stack_is_in_the_order_of_its_depths() {
+        let board = b::Board {
+            layers: vec![
+                layer(Some(b::Side::Bottom), 1.5),
+                layer(Some(b::Side::Top), 0.0),
+                layer(None, 1.0),
+                layer(None, 0.5),
+            ],
+            ..b::Board::default()
+        };
+        let strata = unstated(&board).unwrap();
+        let ids: Vec<Option<&str>> = strata.iter().map(|s| s.layer.as_deref()).collect();
+        let wanted = ["layer-1", "layer-3", "layer-2", "layer-0"].map(Some);
+        assert_eq!(ids, [&wanted[..], &[None]].concat());
+        // The depths are the reader's own defaults, so no number of them is stated.
+        assert!(strata
+            .iter()
+            .all(|s| s.thickness.is_none() && s.z_top.is_none() && s.z_bottom.is_none()));
+    }
+
+    /// Layers that a reader puts at one depth still have the top first and the bottom last.
+    #[test]
+    fn copper_at_one_depth_is_in_the_order_of_its_sides() {
+        let board = b::Board {
+            layers: vec![
+                layer(Some(b::Side::Bottom), 0.0),
+                layer(None, 0.0),
+                layer(Some(b::Side::Top), 0.0),
+            ],
+            ..b::Board::default()
+        };
+        let strata = unstated(&board).unwrap();
+        let ids: Vec<&str> = strata.iter().filter_map(|s| s.layer.as_deref()).collect();
+        assert_eq!(ids, ["layer-2", "layer-1", "layer-0"]);
+    }
 }

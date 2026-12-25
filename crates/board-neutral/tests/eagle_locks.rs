@@ -40,7 +40,7 @@ fn a_locked_eagle_part_is_a_locked_kicad_footprint() {
         let text = String::from_utf8(written.bytes).unwrap();
         assert_eq!(
             footprints(&text),
-            [("J1", j1), ("R1", false), ("loose-pad-4", false)]
+            [("J1", j1), ("R1", false), ("loose-pad-1", false)]
                 .map(|(name, locked)| (name.to_string(), locked))
         );
         // Nothing is lost, so no note says so.

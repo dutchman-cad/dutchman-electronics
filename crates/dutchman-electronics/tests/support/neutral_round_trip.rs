@@ -930,6 +930,9 @@ impl Trip {
                     continue;
                 }
                 let opening = self.unplated_opening(item);
+                if opening.is_none() && self.repeats_a_hole(i, item) {
+                    continue;
+                }
                 if let Some(opening) = opening.or_else(|| self.hole_in_copper(i, item)) {
                     assert!(
                         take(&mut left, |c| same_contour(&opening, c)),
@@ -1433,6 +1436,34 @@ impl Trip {
             }
             Hole::Square { .. } => false,
         }
+    }
+
+    /// Whether an earlier item is this pad on another layer, with the same hole. A KiCad pad on
+    /// `F&B.Cu` has copper on the front and the back, and one hole. A second pad on the same
+    /// layer is a pad of its own.
+    fn repeats_a_hole(&self, i: usize, item: &CopperItem) -> bool {
+        let moved = |c: &CopperItem, to: usize| {
+            let mut c = c.clone();
+            if let CopperItem::Pad { layer, .. } = &mut c {
+                *layer = to;
+            }
+            c
+        };
+        let CopperItem::Pad {
+            layer,
+            hole: Some(_),
+            ..
+        } = item
+        else {
+            return false;
+        };
+        let wanted = moved(item, 0);
+        let mut earlier = self.source.copper[..i]
+            .iter()
+            .filter(|c| moved(c, 0) == wanted)
+            .peekable();
+        earlier.peek().is_some()
+            && earlier.all(|c| !matches!(c, CopperItem::Pad { layer: on, .. } if on == layer))
     }
 
     /// The edge of an unplated hole that leaves copper of its pad. Our Circuit JSON writer makes a
