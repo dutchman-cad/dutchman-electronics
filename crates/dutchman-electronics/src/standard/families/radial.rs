@@ -120,7 +120,18 @@ fn mounted(part: &Part<'_>, at: (f64, f64), gap: f64, span: f64) -> Option<Stand
     let name = part.footprint.as_str();
     if !has(
         name,
-        &["cp_elec", "elec", "panasonic", "clv", "cpol", "smd_can"],
+        &[
+            "cp_elec",
+            "elec",
+            "panasonic",
+            "clv",
+            "cpol",
+            "smd_can",
+            "capae",
+            "nichicon",
+            "oscon",
+            "rvt",
+        ],
     ) {
         return None;
     }
@@ -237,6 +248,9 @@ mod tests {
         assert_eq!(found.body.len(), 1);
         assert_eq!(found.extras[0].name, "can");
         assert_eq!(found.height(), 5.4);
+        for name in ["capae-6.6x6.6h5.7", "ud-6,3x7,7_nichicon", "rvt4x5.5"] {
+            assert!(recognize(&part("C", name, &pads, 4.0)).is_some(), "{name}");
+        }
     }
 
     #[test]

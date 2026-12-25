@@ -19,11 +19,12 @@ use board_step::{Axis, Solid};
 
 use super::{boxed, Extra, Look, Standard, StdPad};
 
-pub(super) use bare::is_bare;
+pub(super) use bare::{is_bare, is_named_bare};
 
 /// A part as the families see it, in its own frame.
 pub(super) struct Part<'a> {
-    /// The letters that the designator starts with, in upper case: "C" for "C12".
+    /// The letters that the designator starts with, in upper case: "C" for "C12". Empty for a
+    /// designator of words, such as "Y-MOT" or "D-EXT1", whose first letter names no kind of part.
     pub letters: String,
     /// The footprint's name in lower case, without the library in front of it.
     pub footprint: String,
@@ -41,13 +42,7 @@ impl<'a> Part<'a> {
     ) -> Part<'a> {
         let name = part.footprint.to_lowercase();
         Part {
-            letters: part
-                .designator
-                .trim()
-                .chars()
-                .take_while(char::is_ascii_alphabetic)
-                .map(|c| c.to_ascii_uppercase())
-                .collect(),
+            letters: letters(&part.designator),
             footprint: name.rsplit(':').next().unwrap_or_default().to_string(),
             pads,
             drawn,
@@ -75,6 +70,24 @@ impl<'a> Part<'a> {
         }
         out.extend(text.parse::<f64>());
         out
+    }
+}
+
+/// The letters in front of a designator's number, in upper case. A sign and a word after them say
+/// that it is a phrase: "Y-MOT" is the connector of a motor, not a crystal.
+fn letters(designator: &str) -> String {
+    let text = designator.trim();
+    let end = text
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let (letters, rest) = text.split_at(end);
+    let mut rest = rest.chars();
+    let phrase = matches!(rest.next(), Some('-' | '_' | ' '))
+        && rest.next().is_some_and(|c| c.is_ascii_alphabetic());
+    if phrase {
+        String::new()
+    } else {
+        letters.to_ascii_uppercase()
     }
 }
 
@@ -500,6 +513,23 @@ mod tests {
                 let (u, v) = place.seen(x, y);
                 assert!((u - 1.5).abs() < 1e-9 && (v + 0.5).abs() < 1e-9);
             }
+        }
+    }
+
+    #[test]
+    fn a_designator_of_words_names_no_kind_of_part() {
+        for (designator, want) in [
+            ("C12", "C"),
+            ("led3", "LED"),
+            ("Y1", "Y"),
+            ("U", "U"),
+            ("Y-MOT", ""),
+            ("D-EXT1", ""),
+            ("Y_MIN", ""),
+            ("C-12", "C"),
+            ("", ""),
+        ] {
+            assert_eq!(letters(designator), want, "{designator}");
         }
     }
 

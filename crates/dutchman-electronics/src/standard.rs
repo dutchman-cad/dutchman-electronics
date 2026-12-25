@@ -479,9 +479,12 @@ impl<'a> Recognizer<'a> {
     /// or a logo: nobody can solder anything there, so it has no body.
     pub(crate) fn is_bare(&self, part: &Placement) -> bool {
         // On a board whose pads name no part, a part without a pad says nothing.
-        if self.tscircuit || self.pads.is_empty() || self.shared.contains(part.designator.as_str())
-        {
+        if self.tscircuit || self.pads.is_empty() {
             return false;
+        }
+        // Parts that share a designator share their pads too, so only the name can say it.
+        if self.shared.contains(part.designator.as_str()) {
+            return families::is_named_bare(&families::Part::new(part, &[], None));
         }
         families::is_bare(&families::Part::new(part, &self.pads_of(part), None))
     }

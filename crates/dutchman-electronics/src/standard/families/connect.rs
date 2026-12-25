@@ -16,7 +16,7 @@ const TAIL: f64 = 3.0;
 
 pub(super) fn recognize(part: &Part<'_>) -> Option<Standard> {
     let holes: Vec<StdPad> = part.pads.iter().filter(|p| p.through).copied().collect();
-    if holes.len() < 2 || ["R", "C", "L", "D", "Y", "SW", "F"].contains(&part.letters.as_str()) {
+    if holes.len() < 2 || ["R", "C", "L", "D", "F"].contains(&part.letters.as_str()) {
         return None;
     }
     module(part, &holes)
@@ -56,7 +56,7 @@ fn grid(view: &View) -> (Vec<f64>, Vec<f64>) {
 
 // --- Pin headers -----------------------------------------------------------------------------
 
-/// Whether the name is one of a plain pin header, such as "1x04", "ma05-2", "jp7q", and
+/// Whether the name is one of a plain pin header, such as "1x04", "ma05-2", "jp7q", "p4", and
 /// "pinheader_1x04".
 fn is_header(part: &Part<'_>) -> bool {
     let name = part.footprint.as_str();
@@ -71,7 +71,12 @@ fn is_header(part: &Part<'_>) -> bool {
         name.strip_prefix(prefix)
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
     };
-    name.split(['_', '-', ' ', '/']).any(sized)
+    // "p4", "h6", and "08p": a letter and the number of pins.
+    let digits = |s: &str| !s.is_empty() && s.len() <= 2 && s.chars().all(|c| c.is_ascii_digit());
+    let counted = name.strip_prefix(['p', 'h']).is_some_and(digits)
+        || name.strip_suffix('p').is_some_and(digits);
+    counted
+        || name.split(['_', '-', ' ', '/']).any(sized)
         || numbered("ma0")
         || numbered("ma1")
         || numbered("jp")
@@ -809,6 +814,8 @@ mod tests {
             ("1x04", (4, 1), 2.54, "1x4 pin header, 2.54 mm"),
             ("ma05-2", (5, 2), 2.54, "2x5 pin header, 2.54 mm"),
             ("jp7q", (7, 2), 2.54, "2x7 pin header, 2.54 mm"),
+            ("p4", (4, 1), 2.54, "1x4 pin header, 2.54 mm"),
+            ("08p", (8, 1), 2.54, "1x8 pin header, 2.54 mm"),
             ("micro_5x2", (5, 2), 1.27, "2x5 pin header, 1.27 mm"),
             (
                 "1x04_90",

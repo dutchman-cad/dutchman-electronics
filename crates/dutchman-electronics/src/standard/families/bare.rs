@@ -4,7 +4,8 @@
 use super::Part;
 
 /// Names that say it, whatever the pads are.
-const NAMES: [&str; 16] = [
+const NAMES: [&str; 17] = [
+    "barcode",
     "fiducial",
     "logo",
     "mount-hole",
@@ -23,16 +24,29 @@ const NAMES: [&str; 16] = [
     "oshw",
 ];
 
+/// Whether the name alone says it: one of the names above, or "tp", "tp_via", and "tpx3".
+pub(in super::super) fn is_named_bare(part: &Part<'_>) -> bool {
+    let name = part.footprint.as_str();
+    let point = name.strip_prefix("tp").is_some_and(|rest| {
+        rest.is_empty()
+            || rest.starts_with(['_', '-'])
+            || rest
+                .strip_prefix('x')
+                .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+    });
+    point || NAMES.iter().any(|n| name.contains(n))
+}
+
 /// Whether nobody can solder a part here: the footprint has no pad or a single one, or its name
 /// says that it is a mark, a hole, or a joint of solder.
 pub(in super::super) fn is_bare(part: &Part<'_>) -> bool {
     if part.pads.len() <= 1 {
         return true;
     }
-    let name = part.footprint.as_str();
-    if NAMES.iter().any(|n| name.contains(n)) {
+    if is_named_bare(part) {
         return true;
     }
+    let name = part.footprint.as_str();
     // "jumper2-0402_nc", "pad-jumper-3", and "jump_3way": flat pads with nothing on them.
     let flat = part.pads.iter().all(|p| !p.through);
     if flat && (name.contains("jumper") || name.starts_with("jump_")) {
@@ -84,7 +98,8 @@ mod tests {
         }
         assert!(bare("anything", &flat[..1]) && bare("anything", &[]));
         assert!(bare("mountinghole_4.3mm_m4_pad_via", &holes));
-        for name in ["sja1000", "d_sma", "r_0603"] {
+        assert!(bare("tpx3", &holes) && bare("tp_via", &holes));
+        for name in ["sja1000", "d_sma", "r_0603", "tps62", "tpd4e"] {
             assert!(!bare(name, &flat), "{name}");
         }
         assert!(!bare("sj_2pin", &holes) && !bare("jumper2", &holes));
