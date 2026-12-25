@@ -28,14 +28,46 @@ pub struct Connectivity {
     pub complete: bool,
 }
 
+/// The first ten names, and how many more there are.
+fn first_names(names: &[&str]) -> String {
+    const NAMED: usize = 10;
+    let mut list: Vec<String> = names.iter().take(NAMED).map(|n| n.to_string()).collect();
+    let more = names.len().saturating_sub(NAMED);
+    if more > 0 {
+        list.push(format!("{more} more"));
+    }
+    let list: Vec<&str> = list.iter().map(String::as_str).collect();
+    english_list(&list, Conjunction::And)
+}
+
 /// Checks all copper, independent of the rendering policy. Findings are advisory.
 /// A failed check adds a note and returns no partial counts or findings.
 pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
     match analyze(board) {
         Ok(result) => {
             let mut notes = Vec::new();
+            // Many nets can be open for one reason: their zones have no fill in the file.
+            let unfilled = &board.zone_settings.unfilled_nets;
+            let waiting: Vec<&str> = result
+                .nets
+                .iter()
+                .filter(|(net, count)| **count > 1 && unfilled.contains(*net))
+                .map(|(net, _)| net.as_str())
+                .collect();
+            if !waiting.is_empty() {
+                notes.push(Note {
+                    severity: Severity::Warning,
+                    message: format!(
+                        "OPEN for want of a fill: {} net(s) are in separate copper islands, and \
+                         the file holds no fill for their zones ({}). Fill the zones in your \
+                         design program, save, and read the file again",
+                        waiting.len(),
+                        first_names(&waiting)
+                    ),
+                });
+            }
             for (net, count) in &result.nets {
-                if *count > 1 {
+                if *count > 1 && !unfilled.contains(net) {
                     notes.push(Note {
                         severity: Severity::Warning,
                         message: format!("OPEN: net {net} has {count} copper islands"),
