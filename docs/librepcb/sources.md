@@ -47,7 +47,7 @@ Each repository's own license file states the license in the table. We do not co
 
 Archive form: `https://codeload.github.com/<repository>/tar.gz/<commit>`. From these repositories we opened the LibrePCB project files and the Gerber and drill files that the projects publish beside them, no firmware and no scripts. The other boards of the `DRC` project were used only to count records.
 
-`librepcb-test-data` is the project's published test data. It holds data only, its license file is CC0 1.0, and nothing in it is program source.
+`librepcb-test-data` is the project's published test data. It holds data only, its license file is CC0 1.0, and nothing in it is program source. The README of each of its projects says "No license set.", the line that the program puts into the README of a new project. We go by the `LICENSE.txt` at the root of the repository, which puts all that is in it under CC0 1.0, and we commit none of the files.
 
 ### Why three of them matter most
 

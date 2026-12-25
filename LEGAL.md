@@ -34,7 +34,7 @@ The planned ODB++ reader is derived only from ODB++ exports we make ourselves fr
 
 ### LibrePCB
 
-The LibrePCB reader (`crates/librepcb`) is derived only from projects that their makers publish under CC0 1.0, CC BY 4.0, or CC BY-SA 4.0, with the Gerber and drill files published beside them, and from the Layers page of the LibrePCB user manual (CC0 1.0). [docs/librepcb/sources.md](docs/librepcb/sources.md) lists each board with its license, commit, and SHA-256; we commit none of them. Never from LibrePCB's source code, which is GPL, nor from the developer documentation generated from it, nor from another reader of the format.
+The LibrePCB reader (`crates/librepcb`) is derived only from projects that their makers publish under CC0 1.0, CC BY 4.0, or CC BY-SA 4.0, with the Gerber and drill files published beside them, including the sample projects that LibrePCB publishes separately under CC0 1.0 (`librepcb-test-data`), and from the Layers page of the LibrePCB user manual (CC0 1.0). [docs/librepcb/sources.md](docs/librepcb/sources.md) lists each board with its license, commit, and SHA-256; we commit none of them. Never from LibrePCB's source code, which is GPL, nor from the developer documentation generated from it, nor from another reader of the format.
 
 ### Gerber and XNC
 
