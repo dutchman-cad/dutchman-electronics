@@ -14,7 +14,7 @@ use board_model::{
     PourIslands, PourThermal, Segment, TextFont,
 };
 use dutchman_board_core::Note;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
 /// Millimeters, square millimeters, and degrees.
@@ -240,9 +240,13 @@ pub fn layer_name(board: &Board, layer: usize) -> String {
     format!("copper {above}")
 }
 
-fn part_name(board: &Board, part: Option<usize>) -> String {
-    let part = part.and_then(|i| board.components.get(i));
-    part.map(|p| p.designator.clone()).unwrap_or_default()
+/// The designator of each part. A designator names one part of a written file, and a note names
+/// each later part that loses it, so only the first part of a name has it here.
+fn part_names(board: &Board) -> Vec<&str> {
+    let mut used = BTreeSet::new();
+    let own = board.components.iter().map(|part| part.designator.as_str());
+    own.map(|name| if used.insert(name) { name } else { "" })
+        .collect()
 }
 
 fn stroke_segments(contour: &Contour) -> impl Iterator<Item = Fact> + '_ {
@@ -259,11 +263,16 @@ fn stroke_segments(contour: &Contour) -> impl Iterator<Item = Fact> + '_ {
 
 /// Everything a board says, by what it is about.
 fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
-    let mut all = BTreeMap::new();
+    let mut all: BTreeMap<&'static str, Vec<Fact>> = BTreeMap::new();
     let mut say = |what: &'static str, fact: Fact| {
-        all.entry(what).or_insert_with(Vec::new).push(fact);
+        all.entry(what).or_default().push(fact);
     };
     let layer = |i: usize| layer_name(board, i);
+    let names = part_names(board);
+    let part_name = |part: Option<usize>| {
+        let name = part.and_then(|i| names.get(i).copied());
+        name.unwrap_or_default().to_string()
+    };
 
     say("name", Fact::new("").word(&board.name));
     say("thickness", Fact::new("").maybe(board.thickness));
@@ -289,10 +298,13 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
     say("layer names", Fact::new("").word(&board.shown_names));
     for sheet in &board.strata {
         let on = sheet.layer.map(layer);
+        // That a copper sheet is of copper is no news, and the writers leave it out.
+        let own = sheet.material.as_deref();
+        let own = own.filter(|m| on.is_none() || !m.eq_ignore_ascii_case("copper"));
         let fact = Fact::new("")
             .word(sheet.kind)
             .word(on)
-            .word(&sheet.material)
+            .word(own)
             .word(&sheet.dielectric_type)
             .word(&sheet.finish)
             .word(&sheet.color)
@@ -314,7 +326,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
 
     for (i, item) in board.copper.iter().enumerate() {
         let part = board.marks.part_copper.get(&i).copied();
-        let part = part_name(board, part);
+        let part = part_name(part);
         match item {
             CopperItem::Track {
                 layer: on,
@@ -481,14 +493,14 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
             "mask openings",
             Fact::new("")
                 .word(opening.side)
-                .word(part_name(board, part))
+                .word(part_name(part))
                 .contour(&opening.contour)
                 .contours(&opening.holes),
         );
     }
     for (i, graphic) in board.graphics.iter().enumerate() {
         let style = board.appearance.line_styles.get(&i);
-        let part = part_name(board, board.marks.part_graphics.get(&i).copied());
+        let part = part_name(board.marks.part_graphics.get(&i).copied());
         let end = |fact: Fact, on: usize, owner: &Option<String>| {
             fact.word(layer(on))
                 .word(owner.as_deref().unwrap_or_default())
@@ -545,7 +557,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
         let fact = Fact::new("")
             .word(&text.content)
             .word(layer(text.layer))
-            .word(part_name(board, text.component))
+            .word(part_name(text.component))
             .word(text.mirrored)
             .word(text.anchor)
             .word(text.knockout)
@@ -564,7 +576,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
     }
 
     for (i, part) in board.components.iter().enumerate() {
-        let named = || Fact::new("").word(&part.designator).at(part.at);
+        let named = || Fact::new("").word(part_name(Some(i))).at(part.at);
         say(
             "parts",
             named()
@@ -575,7 +587,8 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
                 .maybe(part.height)
                 .turn(part.rotation_deg),
         );
-        for (name, value) in &part.properties {
+        // A field without a value says nothing, and Circuit JSON has no place for it.
+        for (name, value) in part.properties.iter().filter(|(_, v)| !v.is_empty()) {
             say("part fields", named().word(name).word(value));
         }
         for model in &part.models {
@@ -677,7 +690,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
     }
 
     let kind = |item: &MarkedItem| match *item {
-        MarkedItem::Part(i) => format!("part {}", part_name(board, Some(i))),
+        MarkedItem::Part(i) => format!("part {}", part_name(Some(i))),
         MarkedItem::Copper(i) => match board.copper.get(i) {
             Some(CopperItem::Via { .. }) => "via".into(),
             Some(CopperItem::Region { .. }) => "copper area".into(),
@@ -714,7 +727,7 @@ fn facts(board: &Board) -> BTreeMap<&'static str, Vec<Fact>> {
         let mut parts: Vec<_> = class
             .parts
             .iter()
-            .map(|p| part_name(board, Some(*p)))
+            .map(|p| part_name(Some(*p)))
             .collect();
         parts.sort();
         say("classes", Fact::new("parts").word(&class.name).word(parts));
@@ -778,7 +791,11 @@ fn places(what: &str) -> &'static [(&'static str, &'static str)] {
         "outline" | "outline width" => &[("/boards/board/boundary", ""), ("/outline", "")],
         "copper layers" | "layer names" => &[("/boards/board/layers", ""), ("/layers", "")],
         "look" => &[("/boards/board/appearance", ""), ("/appearance", "")],
-        "tracks" => &[("/boards/board/routes/", ""), ("/boards/board/graphics/", "")],
+        "tracks" => &[
+            ("/boards/board/routes/", ""),
+            ("/boards/board/graphics/", ""),
+            ("/copper/", ""),
+        ],
         "vias" => &[("/boards/board/vias/", "")],
         "via protection" => &[("/copper/", "/protection"), ("/boards/board/vias/", "")],
         "via mask" => &[
@@ -787,28 +804,41 @@ fn places(what: &str) -> &'static [(&'static str, &'static str)] {
         ],
         "via rings" => &[("/boards/board/vias/", "/padstack")],
         "pads" => &[(COMPONENTS, "/pads/"), ("/copper/", "")],
-        "pad mask" | "pad paste" | "pad zone settings" => &[(COMPONENTS, "/padstack")],
+        "board mask margin" => &[("/solder_mask_expansion", "")],
+        "pad mask" => &[(COMPONENTS, "/padstack"), ("/solder_mask_expansion", "")],
+        "pad paste" => &[
+            (COMPONENTS, "/padstack"),
+            (COMPONENTS, "/paste"),
+            ("/pad_paste", ""),
+        ],
+        "pad zone settings" => &[(COMPONENTS, "/padstack")],
         "copper areas" => &[
             ("/boards/board/copper_regions/", ""),
             ("/boards/board/zones/", "/fill"),
+            ("/copper/", ""),
         ],
         "mask openings" => &[("/boards/board/graphics/mask-opening-", "")],
-        "drawings" => &[("/boards/board/graphics/", "")],
+        "drawings" => &[("/boards/board/graphics/", ""), ("/graphics/", "")],
         "texts" => &[("/boards/board/texts/", ""), ("/texts/", "")],
         "parts" | "part marks" => &[(COMPONENTS, ""), ("/components/", "")],
         "part fields" => &[(COMPONENTS, "/properties"), ("/components/", "/properties")],
-        "part models" => &[(COMPONENTS, ""), ("/components/", ""), ("/resources", "")],
+        "part models" => &[
+            (COMPONENTS, ""),
+            ("/components/", ""),
+            ("/resources", ""),
+            ("/free_models", ""),
+        ],
         "variants" => &[("/boards/board/variants", "")],
         "keepouts" => &[("/boards/board/keepouts", ""), ("/keepouts", "")],
         "zones" => &[("/boards/board/zones/", ""), ("/pours", "")],
-        "zone clearances" => &[("/boards/board/zones/", "/clearance")],
-        "zone widths" => &[("/boards/board/zones/", "/min_width")],
+        "zone clearances" => &[("/boards/board/zones/", "/clearance"), ("/pours", "")],
+        "zone widths" => &[("/boards/board/zones/", "/min_width"), ("/pours", "")],
         "zone fills" => &[
             ("/boards/board/zones/", "/fill"),
             ("/boards/board/zones/", "/priority"),
             ("/pours", ""),
         ],
-        "zone settings" => &[("/boards/board/zones/", "")],
+        "zone settings" => &[("/boards/board/zones/", ""), ("/pours", "")],
         "dimensions" => &[
             ("/dimensions", ""),
             ("/extensions/board_neutral.dimensions", ""),
@@ -830,11 +860,27 @@ fn places(what: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// Whether a path is that of one whole object of the board, such as `/boards/board/zones/pour-0`.
+fn is_an_object(path: &str) -> bool {
+    path.starts_with("/boards/board/") && path.split('/').count() == 5
+}
+
 fn explained(what: &str, notes: &[Note]) -> bool {
-    notes.iter().flat_map(|n| &n.field_paths).any(|path| {
-        places(what)
-            .iter()
-            .any(|(start, inside)| path.starts_with(start) && path.contains(inside))
+    let of_a_part = matches!(what, "parts" | "part marks" | "part models");
+    notes.iter().any(|note| {
+        // An object that is left out takes all that it says with it, and so does a zone that is
+        // only copper now.
+        let gone = note.code == "target.feature_dropped";
+        note.field_paths.iter().any(|path| {
+            // What a note says of a pad does not explain its part.
+            if of_a_part && path.contains("/pads/") {
+                return false;
+            }
+            places(what).iter().any(|(start, inside)| {
+                let whole = is_an_object(path) && (gone || start.contains("/zones/"));
+                path.starts_with(start) && (path.contains(inside) || whole)
+            })
+        })
     })
 }
 
@@ -896,16 +942,50 @@ const BESIDE_THE_SHARED_CHECKS: [&str; 13] = [
     "keepouts",
 ];
 
+/// The board with its part fields under the names that a target gives them, which is no loss:
+/// Circuit JSON has one name for the manufacturer part number, and KiCad has its own spelling of
+/// the data sheet and the description.
+pub fn with_the_names_of(board: &Board, target: Target) -> Board {
+    let mut board = board.clone();
+    for part in &mut board.components {
+        let fields = &mut part.properties;
+        let renamed: Vec<(String, &str)> = match target {
+            Target::Circuit => {
+                let own = "manufacturer_part_number";
+                let stated = [own, "MANUFACTURER_PART_NUMBER", "MPN"]
+                    .into_iter()
+                    .find(|name| fields.get(*name).is_some_and(|value| !value.is_empty()));
+                let renamed = stated.map(|name| (name.to_string(), own));
+                renamed.into_iter().collect()
+            }
+            Target::Kicad => ["Datasheet", "Description"]
+                .into_iter()
+                .filter(|own| !fields.contains_key(*own))
+                .filter_map(|own| {
+                    let name = fields.keys().find(|name| name.eq_ignore_ascii_case(own))?;
+                    Some((name.clone(), own))
+                })
+                .collect(),
+        };
+        for (name, own) in renamed {
+            if let Some(value) = fields.remove(&name) {
+                fields.insert(own.to_string(), value);
+            }
+        }
+    }
+    board
+}
+
 /// Checks what the shared checks leave out: the part fields, stack sheets, zones, rules, and the
 /// others of the list above came back, or a note names what did not.
 pub fn check_the_rest(there: &Trip) {
     let mut kinds = BESIDE_THE_SHARED_CHECKS.to_vec();
     // The KiCad reader names no path when it says that a dimension is now only lines and a text.
-    let drawn = |n: &Note| n.message.contains("dimension(s)");
-    if there.notes.iter().any(drawn) {
+    if there.dimensions_are_drawings {
         kinds.retain(|kind| *kind != "dimensions");
     }
-    let found = unexplained(&there.source, &there.reread().board, &there.notes, &kinds);
+    let source = with_the_names_of(&there.source, there.target());
+    let found = unexplained(&source, &there.reread().board, &there.notes, &kinds);
     assert!(found.is_empty(), "{}: {found:#?}", there.label);
 }
 

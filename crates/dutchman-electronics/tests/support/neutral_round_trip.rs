@@ -47,6 +47,10 @@ pub struct Trip {
     generated: BTreeSet<String>,
     /// Every note of the reader, the adapter, and the writer.
     pub notes: Vec<Note>,
+    /// Whether the dimensions of the source are only lines and texts in the written file, as a
+    /// note of its reader says.
+    #[allow(dead_code)]
+    pub dimensions_are_drawings: bool,
     /// The written file.
     #[allow(dead_code)]
     bytes: Vec<u8>,
@@ -247,6 +251,12 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             .flat_map(|n| n.field_paths.iter().cloned())
             .collect::<BTreeSet<_>>()
     };
+    let dimensions_are_drawings = doc.notes.iter().any(|note| {
+        let said = "dimension(s) are drawn as lines, arrows, and text that do not follow";
+        note.message.contains(said)
+            && (target == Target::Circuit
+                || !dutchman_board_format_kicad::keeps_shared_setting(&doc, note))
+    });
     let poured: BTreeSet<usize> = read
         .board
         .pours
@@ -282,6 +292,7 @@ pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
             .collect(),
         poured,
         joined: BTreeSet::new(),
+        dimensions_are_drawings,
         bytes,
         source: read.board,
         back,
