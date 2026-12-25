@@ -2446,9 +2446,9 @@ def match_loosely(found, edges, left):
 
 
 def loose_text(line, edges):
-    """How edges at the place of a line differ from it."""
+    """How edges at the place of a line differ from it, or None when they draw it as it is."""
     changes = next(filter(None, (pen_changes(line, edge) for edge in edges)), None)
-    return before_and_after(changes) if changes else 'drawn in another order'
+    return before_and_after(changes) if changes else None
 
 
 def draw_lines(source, lines, edges, same):
@@ -2470,8 +2470,11 @@ def draw_lines(source, lines, edges, same):
         drawn_as = objects.setdefault(line['of'], {
             'edges': own.get(line['of'], []), 'lost': [], 'missing': True, 'changes': []})
         if n in loose:
-            text = loose_text(line, [edges[i] for i in loose[n]])
-            if text not in drawn_as['changes']:
+            there = [edges[i] for i in loose[n]]
+            text = loose_text(line, there)
+            if text is None:
+                drawn_as['edges'] += there
+            elif text not in drawn_as['changes']:
                 drawn_as['changes'].append(text)
         elif state != 'whole':
             drawn_as['lost'].append(line)
@@ -2658,9 +2661,10 @@ def compare_tracks(source, elements, notes):
     for n, (track, state) in enumerate(found):
         points = track['points']
         label = track_text(points[0], points[-1], track['layer'], track['width'], track['net'])
-        if n in loose:
-            cell.wrong.append(f'{label}: {loose_text(track, [edges[i] for i in loose[n]])}')
-        elif state != 'whole':
+        differs = n in loose and loose_text(track, [edges[i] for i in loose[n]])
+        if differs:
+            cell.wrong.append(f'{label}: {differs}')
+        elif state != 'whole' and n not in loose:
             cell.differ(state == 'missing' and notes.left_out(track['key'], ''),
                         f'{label} is missing' if state == 'missing' else
                         f'{label}: only a part of it is there')
