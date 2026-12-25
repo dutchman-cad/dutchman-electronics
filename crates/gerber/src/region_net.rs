@@ -229,6 +229,8 @@ mod tests {
             areas: vec![Area::solid(rectangle(pt(x, y), 1.0, 1.0))],
             path: None,
             net: net.map(Into::into),
+            pen: None,
+            part: None,
         }
     }
 

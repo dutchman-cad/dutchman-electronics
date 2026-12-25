@@ -72,6 +72,36 @@ fn areas(board: &Board, wanted: impl Fn(&board_model::Layer) -> bool) -> Vec<f64
     out
 }
 
+/// The two ends and the width of each line on the layers `wanted` picks, which hold nothing else.
+fn lines(
+    board: &Board,
+    wanted: impl Fn(&board_model::Layer) -> bool,
+) -> Vec<((f64, f64), (f64, f64), f64)> {
+    assert!(areas(board, &wanted).is_empty());
+    let mut out = Vec::new();
+    for g in &board.graphics {
+        let Graphic::Path {
+            layer,
+            contour,
+            width,
+            ..
+        } = g
+        else {
+            continue;
+        };
+        if !wanted(&board.layers[*layer]) {
+            continue;
+        }
+        for s in &contour.segments {
+            let Segment::Line { from, to } = s else {
+                panic!("{s:?}");
+            };
+            out.push(((from.x, from.y), (to.x, to.y), *width));
+        }
+    }
+    out
+}
+
 fn assert_areas(actual: &[f64], expected: &[f64]) {
     assert_eq!(actual.len(), expected.len(), "{actual:?}");
     for (a, e) in actual.iter().zip(expected) {
@@ -127,12 +157,12 @@ fn assembly_and_fabrication_drawings_keep_their_purpose() {
             && l.side == Some(Side::Top)
             && l.purpose == Some(LayerPurpose::Assembly)
     };
-    assert_areas(&areas(&board, assembly), &[0.407854]);
+    assert_eq!(lines(&board, assembly), [((4.0, 7.0), (8.0, 7.0), 0.1)]);
     let fabrication = |l: &board_model::Layer| {
         l.side.is_none()
             && l.purpose == Some(LayerPurpose::Other("fabrication drawing".to_string()))
     };
-    assert_areas(&areas(&board, fabrication), &[0.207854]);
+    assert_eq!(lines(&board, fabrication), [((1.0, 9.0), (3.0, 9.0), 0.1)]);
 }
 
 #[test]
