@@ -437,10 +437,7 @@ fn a_pour_has_the_copper_that_diptrace_draws() {
 fn a_pour_without_saved_copper_says_so() {
     let out = read("06-pour/b6u.dipxml");
     assert!(out.board.pours[0].copper.is_empty());
-    assert!(said(
-        &out,
-        "filled copper of 1 copper pour(s) is not in the file"
-    ));
+    assert!(said(&out, "filled copper of 1 copper pour(s) is omitted"));
     // A packed text that is no fill is a note, not a crash.
     let from = "<CopperPourFillsZ>";
     let out = changed("06-pour/b6.dipxml", from, "<CopperPourFillsZ>AAAA").unwrap();

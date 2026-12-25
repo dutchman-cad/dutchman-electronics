@@ -306,7 +306,7 @@ impl<'t> Reader<'t> {
                 self.notes.add(
                     Severity::Dropped,
                     format!(
-                        "the copper of plane layer {} is left out: DipTrace does not save it",
+                        "the copper of plane layer {} is omitted: DipTrace does not save it",
                         self.text(lay, "Name")
                     ),
                 );
@@ -1028,8 +1028,8 @@ impl<'t> Reader<'t> {
         }
         if without_copper > 0 {
             let left_out = format!(
-                "the filled copper of {without_copper} copper pour(s) is not in the file: fill \
-                 the pours in DipTrace and save the board again"
+                "the filled copper of {without_copper} copper pour(s) is omitted: it is not in the \
+                 file. Fill the pours in DipTrace and save the board again"
             );
             let kept = format!(
                 "DipTrace: {without_copper} copper pour(s) come without their filled copper, \
@@ -1379,7 +1379,7 @@ impl<'t> Reader<'t> {
         if !self.out.components.is_empty() {
             self.notes.add(
                 Severity::Dropped,
-                "the names and values that DipTrace prints beside its parts are not drawn",
+                "the names and values that DipTrace prints beside its parts are omitted",
             );
         }
         let texts = self.out.texts.iter();

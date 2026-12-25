@@ -23,6 +23,7 @@ class FuzzSeeds(unittest.TestCase):
                 "eagle-brd/tests/boards/fusion/a/board.brd": b"fusion",
                 "eagle-brd/tests/boards/b/board.brd": b"eagle",
                 "ipc2581/tests/boards/board.xml": b"ipc",
+                "diptrace/tests/boards/a/board.dipxml": b"dip",
                 "odbpp/tests/boards/job/misc/info": b"info",
                 "odbpp/tests/boards/job/matrix/matrix": b"matrix",
                 "odbpp/tests/boards/job/steps/pcb/profile": b"profile",
@@ -36,6 +37,7 @@ class FuzzSeeds(unittest.TestCase):
             SEEDS.seed(root, out, 200000)
             self.assertEqual(len(list((out / "eagle_brd").iterdir())), 2)
             self.assertEqual((out / "ipc2581/boards_board.xml").read_bytes(), b"ipc")
+            self.assertEqual((out / "diptrace/boards_a_board.dipxml").read_bytes(), b"dip")
             self.assertEqual((out / "odbpp/boards_archive.tgz").read_bytes(), b"archive bytes")
             frame = (out / "odbpp/boards_job.files").read_bytes()
             count, = struct.unpack_from("<H", frame)

@@ -135,6 +135,12 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/lib.rs` | {lost} pad(s) that the layer mapping changes: their solder paste was  omitted |
 | `crates/kicad-pcb/src/reader.rs` | {count} pad(s) that the layer mapping changes: their zone connection settings were omitted |
 | `crates/kicad-pcb/src/reader.rs:2883` | {count} pad(s) on a layer without a side: their solder paste was omitted |
+| `crates/diptrace/src/read.rs` | DipTrace: omitted {count} {things}: {why} |
+| `crates/diptrace/src/read.rs` | DipTrace: the copper of plane layer {} is omitted: DipTrace does not save it |
+| `crates/diptrace/src/read.rs` | DipTrace: the filled copper of {without_copper} copper pour(s) is omitted: it is not in the file. Fill the pours in DipTrace and save the board again |
+| `crates/diptrace/src/read.rs` | DipTrace: the names and values that DipTrace prints beside its parts are omitted |
+| `crates/diptrace/src/read.rs` | DipTrace: the saved copper of the pours is not in the form we read |
+| `crates/diptrace/src/read.rs` | DipTrace: the saved copper of a pour is too large or too tangled to read |
 
 ## Assumed values
 
@@ -215,6 +221,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/dutchman-electronics/src/overlay/fit.rs` | The letters of Circuit JSON are wider than the original's. To hold the length of these texts, we made their letters lower than on the original board, by up to {short:.3} mm. |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the widths of all the letters of this text, so its letters in Circuit JSON are as high as on the original board and it can be longer than there |
 | `crates/dutchman-electronics/src/overlay/fit.rs` | We do not have the letter shapes of this text's font, so we kept the size we wrote before. Its letters in Circuit JSON can be lower than on the original board |
+| `crates/diptrace/src/read.rs` | DipTrace: the file's layer stack does not name each copper layer once, from top to bottom: a board 1.6 mm thick with evenly spaced copper is assumed |
+| `crates/diptrace/src/read.rs` | DipTrace: a part has DipTrace's HorzFlip mark, which we do not know: it is placed as if it had none |
+| `crates/diptrace/src/read.rs` | DipTrace: texts in DipTrace's own line font are drawn in ours: their height and pen are the file's, the letters' widths are close to it |
 
 ## Unsupported records
 
@@ -600,3 +609,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/board-model/src/part_fields.rs` | {} part field(s) numbered: their part has the name already, with another value |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model checksum(s) were not checked |
 | `crates/kicad-pcb/src/embedded_models.rs` | embedded 3D model(s) with no checksum, which KiCad 10 reports as an error |
+| `crates/diptrace/src/read.rs` | DipTrace: a copper pour is filled with lines ({}): its saved copper is read, but a program that fills it again makes it solid |
+| `crates/diptrace/src/read.rs` | DipTrace: {without_copper} copper pour(s) come without their filled copper, which is not in the file: fill the zones |
