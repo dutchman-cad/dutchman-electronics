@@ -168,7 +168,9 @@ impl Tree {
 
     /// The children of a node.
     pub fn children<'t>(&'t self, node: &'t Node) -> impl Iterator<Item = &'t Node> {
-        node.children.iter().filter_map(move |id| self.nodes.get(*id))
+        node.children
+            .iter()
+            .filter_map(move |id| self.nodes.get(*id))
     }
 
     /// The children of a node with this name.
