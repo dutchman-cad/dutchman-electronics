@@ -309,7 +309,7 @@ and our reader do, so this check cannot confirm that meaning.
 | The name, the upper and lower face, and the attributes of a sheet of the stack | No element holds a sheet. We ask for a note on each of its measures, and these say nothing more about them |
 | Which paste belongs to which pad | A `pcb_solder_paste` is compared by its place and shape. The source board states the paste of a pad, and a drawing on a paste layer belongs to no pad |
 | A generated body that is missing | A `footprinter_string` is a body that tscircuit makes up from a name. The source has no such body, so none can be lost |
-| Boards with more than ten copper layers | Circuit JSON names the two outer layers and eight inner ones. The writer leaves out the copper of the others, with notes that count it, and this check does not read those counts for copper yet. Such a board comes out wrong, never right |
+| Boards with more than ten copper layers | Circuit JSON names the two outer layers and eight inner ones. The writer leaves out the copper of the others, with notes that count it, and this check does not read those counts for copper yet. So such a board can come out wrong although its notes are right |
 | Whether tscircuit draws the elements as we understand them | We compare numbers, not pictures. `scripts/circuit-json-check` runs tscircuit's own parser on the files |
 
 ## What the board says of itself
