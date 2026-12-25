@@ -49,7 +49,7 @@ one net without a name takes the new name.
 | drills | For each hole: its place, its size, its turn, whether it is plated, and its first and last layer |
 | pads | For each pad on each layer, and for the ring of each via: place, shape, size, corner radius, turn, and layers |
 | areas | For each net on each layer: the area that only one of the two files covers, and every corner of the edge, which must lie on an edge of the other file. Text on copper is looked for by its place, and its size, turn, mirroring, knockout, and anchor are compared |
-| outline | The edge of the board, its width, height, center, and thickness, the number of copper layers, and every cutout |
+| outline | The edge of the board, its width, height, center, and thickness, the number of copper layers, and every cutout. With the neutral document also what [the board says of itself](#what-the-board-says-of-itself) |
 | tracks | See [Tracks](#tracks) |
 | silkscreen | See [Silkscreen](#silkscreen) |
 | drawings | See [Other drawings](#other-drawings). Also each drawing or text on a layer for which Circuit JSON has no element |
@@ -304,10 +304,35 @@ and our reader do, so this check cannot confirm that meaning.
 |---|---|
 | The letters of text on copper that became areas | The areas are the letters of the board's own font, and the source board holds only the text. We check that they are near the place of their text and no larger than its letters can be |
 | The font of a text, and the width, thickness, or bold and italic shape of its letters | Circuit JSON has one font: `pcb/pcb_silkscreen_text.ts` line 17, `font: z.literal("tscircuit2024").default("tscircuit2024"),`. No element holds another, so there is nothing to compare |
-| Design rules and net classes | No element of our file holds one. The notes of the document and of the writer name them |
+| What a rule for some nets, layers, or parts applies to | No element holds such a rule, so there is nothing to compare. The rule itself needs a note, see [below](#what-the-board-says-of-itself) |
+| The name, the upper and lower face, and the attributes of a sheet of the stack | No element holds a sheet. We ask for a note on each of its measures, and these say nothing more about them |
 | Which paste belongs to which pad | A `pcb_solder_paste` is compared by its place and shape. The source board states the paste of a pad, and a drawing on a paste layer belongs to no pad |
 | A generated body that is missing | A `footprinter_string` is a body that tscircuit makes up from a name. The source has no such body, so none can be lost |
 | Whether tscircuit draws the elements as we understand them | We compare numbers, not pictures. `scripts/circuit-json-check` runs tscircuit's own parser on the files |
+
+## What the board says of itself
+
+These differences stand in the column `outline`, and need the neutral document. The board element
+has room for one value of each, so everything else that the document states needs a note at its own
+path. A note on the board, or on all its rules, explains none of them. A value in the file that the
+document does not state is wrong.
+
+| Field of `pcb_board` | Must be | Otherwise |
+|---|---|---|
+| `solder_mask_color`, `silkscreen_color` | The color of each side, as `#rrggbb`, or `#rrggbbaa` when it is not opaque, or else the word of the source | A note at `appearance/solder_mask/SIDE` or `appearance/silkscreen/SIDE` |
+| `material` | The material of each sheet of the substrate, when it is FR-4, FR-1, or flex | A note at `stackup/strata/N/material` |
+| `default_via_plugged` | True only when every via is plugged | A note at `vias/ID/fill` for each via that is filled |
+| `default_nominal_trace_width` | The preferred width of the only track width rule for all objects | A note at `rules/ID` |
+| None | The surface finish, the color of the board edge, the thickness, weight, finish, and electrical values of each sheet, and the smallest and largest width of the rule above | A note at the field |
+| None | Every other design rule | A note at `rules/ID` |
+| None | Net classes and differential pairs | One note at `netclasses` or `differential_pairs`, which stands for the whole list |
+
+The fields are those of `third_party/circuit-json/src/pcb/pcb_board.ts` (Measured: repository source):
+line 28: `default_via_plugged: z.boolean().optional(),`; line 29: `default_nominal_trace_width: length`;
+line 59: `material: z.enum(["fr4", "fr1", "flex"]).default("fr4"),`; line 60:
+`solder_mask_color: z.string().optional(),`; line 61: `silkscreen_color: z.string().optional(),`. The
+type does not say how a color is written. The form with `#` is the choice of our writer, and we compare
+with that.
 
 ## Tracks
 

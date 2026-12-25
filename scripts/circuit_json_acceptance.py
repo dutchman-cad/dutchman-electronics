@@ -3263,6 +3263,144 @@ def compare_outline(source, written, notes):
     return cell
 
 
+# --- What the board element says beside its outline -----------------------------------------
+
+# What a rule of the document is about, in words. Others go by their own name.
+RULES = {'track_width': 'track widths', 'edge_clearance': 'the distance from copper to the edge',
+         'clearance': 'clearance', 'hole_size': 'hole sizes', 'via': 'via sizes',
+         'differential_pair': 'differential pairs', 'length': 'track lengths'}
+# The fields of a sheet of the stack. `pcb_board.ts` has a field only for a material.
+SHEET_FIELDS = ('dielectric_type', 'dielectric_constant', 'loss_tangent', 'thickness',
+                'copper_weight_oz', 'finish')
+
+
+def color_text(color):
+    """A color as `solder_mask_color` and `silkscreen_color` have it, which are plain texts:
+    #rrggbb, #rrggbbaa for one that shows what is below it, or else the word of the source."""
+    if color.get('rgba') is None:
+        word = color.get('source')
+        return word if word and word.strip() else None
+    steps_of = [math.floor(min(max(v, 0.0), 1.0) * 255 + 0.5) for v in color['rgba']]
+    if steps_of[3] == 255:
+        steps_of.pop()
+    return '#' + ''.join(f'{v:02x}' for v in steps_of)
+
+
+def board_material(material):
+    """The name of a material in `material` of `pcb_board.ts`, line 59, or None."""
+    plain = re.sub('[-_ ]', '', material).lower()
+    return plain if plain in ('fr4', 'fr1', 'flex') else None
+
+
+def compare_settings(cell, document, elements, notes):
+    """The colors, the material, the plugged vias, the sheets of the stack, and the design rules.
+    The board element holds one color for both sides, one material, and one track width. The notes
+    must name everything else that the document states."""
+    board_id, board = the_board(document)
+    root = f'/boards/{board_id}'
+    element = next((e for e in elements if e['type'] == 'pcb_board'), {})
+
+    def lost(paths, text):
+        """Something the file does not hold, at these paths of the document."""
+        cell.differ(said_of(paths, notes) >= len(set(paths)), text)
+
+    look = board.get('appearance') or {}
+    for field, name, what in (('solder_mask', 'solder_mask_color', 'solder mask'),
+                              ('silkscreen', 'silkscreen_color', 'silkscreen')):
+        stated = {side: color_text(color) for side, color in (look.get(field) or {}).items()}
+        stated = {side: text for side, text in stated.items() if text is not None}
+        value = element.get(name)
+        cell.compared += len(stated)
+        for side, text in stated.items():
+            if value != text:
+                lost([f'{root}/appearance/{field}/{side}'],
+                     f'the color of the {what} on side {side} is {value or "not in the file"}, '
+                     f'expected {text}')
+        if value is not None and value not in stated.values():
+            cell.wrong.append(f'the color of the {what} is {value}, which the board does not state')
+    for field, what in (('surface_finish', 'surface finish'),
+                        ('board_edge', "color of the board's edge")):
+        if any(v is not None for v in (look.get(field) or {}).values()):
+            cell.compared += 1
+            lost([f'{root}/appearance/{field}'], f'the {what} is not in the file')
+
+    value, materials = element.get('material'), []
+    for i, sheet in enumerate((board.get('stackup') or {}).get('strata') or []):
+        at = f'{root}/stackup/strata/{i}'
+        kind = (board.get('layers') or {}).get(sheet.get('layer'), {}).get('kind')
+        called = f'sheet {i + 1} of the stack'
+        material = sheet.get('material')
+        if material is not None and not (kind == 'copper' and material.lower() == 'copper'):
+            cell.compared += 1
+            own = board_material(material) if kind in (None, 'dielectric') else None
+            materials.append(own)
+            if own is None or own != value:
+                lost([f'{at}/material'], f'the material of {called} is {material!r}, and the file '
+                     f'has {value or "none"}')
+        stated = [field for field in SHEET_FIELDS if sheet.get(field) is not None]
+        cell.compared += len(stated)
+        silent = [field for field in stated if f'{at}/{field}' not in notes.document]
+        if stated:
+            lost([f'{at}/{field}' for field in stated],
+                 f'{called}: ' + ', '.join(f'{field.replace("_", " ")} {sheet[field]}'
+                                           for field in silent or stated) + ' not in the file')
+    if value is not None and value not in materials:
+        cell.wrong.append(f'the material of the board is {value}, which no sheet of its stack '
+                          'states')
+
+    vias = board.get('vias') or {}
+    filled = {f'{root}/vias/{key}': via for key, via in vias.items() if via.get('fill')}
+    all_plugged = bool(vias) and all(via.get('fill') == 'plugged' for via in vias.values())
+    cell.compared += len(filled)
+    if element.get('default_via_plugged'):
+        if not all_plugged:
+            open_one = next((via for via in vias.values() if via.get('fill') != 'plugged'), None)
+            cell.wrong.append('the file says that every via is plugged, and ' + (
+                f'the one at {where(*xy(open_one["position"]))} is not' if open_one else
+                'the board has none'))
+    elif filled:
+        # A note on a whole via stands for its filling too.
+        fills = [f'{at}/fill' for at in filled if at not in notes.document]
+        silent = next((via for at, via in filled.items()
+                       if at not in notes.document and f'{at}/fill' not in notes.document),
+                      next(iter(filled.values())))
+        lost(fills, f'{len(filled)} via(s) are filled, one at {where(*xy(silent["position"]))} is '
+             f'{silent["fill"]}: not in the file')
+
+    width, left, holders = element.get('default_nominal_trace_width'), {}, 0
+    for key, rule in (board.get('rules') or {}).items():
+        cell.compared += 1
+        limit, at = rule['constraint'], f'{root}/rules/{key}'
+        preferred = limit.get('preferred') if limit['type'] == 'track_width' else None
+        if (width is None or preferred is None or not near(width, preferred)
+                or {'type': 'all'} not in rule['scope'] or at in notes.document):
+            left.setdefault(limit['type'], {})[at] = limit
+            continue
+        holders += 1
+        for field in ('min', 'max'):
+            if limit.get(field) is not None:
+                lost([f'{at}/constraint/{field}'], f'the rule {rule.get("name") or key} for track '
+                     f'widths: {field} {limit[field]:.3f} mm not in the file')
+    for kind, rules in left.items():
+        silent = next((at for at in rules if at not in notes.document), next(iter(rules)))
+        numbers = ', '.join(f'{field} {value:.3f} mm' for field, value in rules[silent].items()
+                            if isinstance(value, (int, float)) and not isinstance(value, bool))
+        name = silent.rpartition('/')[2]
+        lost(rules, f'{len(rules)} rule(s) for {RULES.get(kind, kind)}, one is {name}'
+             + (f' ({numbers})' if numbers else '') + ': not in the file')
+    if width is not None and holders != 1:
+        cell.wrong.append(f'the usual track width is {width:.3f} mm, and '
+                          + (f'{holders} rules state it' if holders else
+                             'no rule for all tracks states it alone'))
+    for field, what in (('netclasses', 'net class(es)'),
+                        ('differential_pairs', 'differential pair(s)')):
+        if board.get(field):
+            cell.compared += len(board[field])
+            # One note stands for the whole list.
+            lost([f'{root}/{field}'], f'{len(board[field])} {what}, one is '
+                 f'{next(iter(board[field]))}: not in the file')
+
+
 # --- Solder mask ----------------------------------------------------------------------------
 
 def mask_fields(e, face, board):
@@ -4459,6 +4597,8 @@ def compare(source, elements, notes, misnamed=()):
         'paste': compare_paste(source['paste'], elements, notes),
         'parts': compare_parts(source.get('parts'), written['parts'], notes),
     }
+    if document:
+        compare_settings(cells['outline'], document, elements, notes)
     cells['nets'].wrong += misnamed
     for name, column in (('mask', compare_mask), ('connections', compare_connections)):
         cells[name] = column(document, elements, notes) if document else Cell()

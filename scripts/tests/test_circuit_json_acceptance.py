@@ -753,6 +753,125 @@ class OutlineTests(unittest.TestCase):
         self.assertIn('(30.5, 3.5)', cell['wrong'][0])
 
 
+class SettingTests(unittest.TestCase):
+    """The colors, material, plugged vias, stack, and rules of a board with a document."""
+
+    AT = '/boards/b'
+
+    def document(self):
+        def color(*rgba):
+            return {'rgba': [*rgba, 1.0]}
+        via = {'position': xy(3, 4), 'fill': 'plugged'}
+        return {'boards': {'b': {
+            'layers': {'top': {'kind': 'copper', 'side': 'top'}, 'core': {'kind': 'dielectric'}},
+            'appearance': {'solder_mask': {'top': color(0, 0.5, 0), 'bottom': color(0, 0.5, 0)},
+                           'silkscreen': {'top': {'source': 'White'}}},
+            'stackup': {'strata': [{'layer': 'top', 'material': 'Copper'},
+                                   {'layer': 'core', 'material': 'FR-4'}]},
+            'vias': {'v1': via, 'v2': {**via, 'position': xy(6, 4)}},
+            'rules': {'usual': {'scope': [{'type': 'all'}],
+                                'constraint': {'type': 'track_width', 'preferred': 0.2}}}}}}
+
+    @staticmethod
+    def element(**more):
+        # 0.5 of 255 steps is 127.5, and the half goes up to 128, which is 80 in hex.
+        return {'type': 'pcb_board', 'solder_mask_color': '#008000', 'silkscreen_color': 'White',
+                'material': 'fr4', 'default_via_plugged': True,
+                'default_nominal_trace_width': 0.2, **more}
+
+    def cell(self, document=None, element=None, *paths):
+        cell = check.Cell()
+        check.compare_settings(cell, document or self.document(),
+                               [self.element() if element is None else element], noted(*paths))
+        return cell
+
+    def test_a_board_that_says_the_same(self):
+        cell = self.cell()
+        self.assertEqual((cell.wrong, cell.noted), ([], []))
+        # Three colors, one material, two vias, and one rule.
+        self.assertEqual(cell.compared, 7)
+
+    def test_each_wrong_field_is_told_with_both_values(self):
+        for field, value, text in (
+                ('solder_mask_color', '#ff0000', 'the color of the solder mask on side top is '
+                 '#ff0000, expected #008000'),
+                ('silkscreen_color', None, 'the color of the silkscreen on side top is not in the '
+                 'file, expected White'),
+                ('material', 'flex', "the material of sheet 2 of the stack is 'FR-4', and the "
+                 'file has flex'),
+                ('default_via_plugged', None, '2 via(s) are filled, one at (3, 4) is plugged: not '
+                 'in the file'),
+                ('default_nominal_trace_width', 0.3, '1 rule(s) for track widths, one is usual '
+                 '(preferred 0.200 mm): not in the file')):
+            with self.subTest(field):
+                self.assertIn(text, self.cell(None, self.element(**{field: value})).wrong)
+
+    def test_a_field_that_the_board_does_not_state_is_wrong(self):
+        bare = {'boards': {'b': {'layers': {}}}}
+        self.assertEqual(self.cell(bare).wrong, [
+            'the color of the solder mask is #008000, which the board does not state',
+            'the color of the silkscreen is White, which the board does not state',
+            'the material of the board is fr4, which no sheet of its stack states',
+            'the file says that every via is plugged, and the board has none',
+            'the usual track width is 0.200 mm, and no rule for all tracks states it alone'])
+        self.assertEqual(self.cell(bare, {'type': 'pcb_board'}).wrong, [])
+
+    def test_a_note_explains_only_what_it_names(self):
+        document = self.document()
+        board = document['boards']['b']
+        board['appearance']['solder_mask']['bottom'] = {'rgba': [0, 0, 1, 0.5]}
+        board['appearance']['surface_finish'] = {'source': 'ENIG'}
+        board['stackup']['strata'][1].update(thickness=1.5, dielectric_constant=4.5)
+        board['rules']['gap'] = {'scope': [{'type': 'all'}],
+                                 'constraint': {'type': 'clearance', 'min': 0.15}}
+        board['rules']['usual']['constraint']['min'] = 0.1
+        board['netclasses'] = {'power': {'track_width': 1.0}}
+        board['differential_pairs'] = {'usb': {'positive': 'p', 'negative': 'n'}}
+        losses = {
+            'appearance/solder_mask/bottom': 'the color of the solder mask on side bottom is '
+                                             '#008000, expected #0000ff80',
+            'appearance/surface_finish': 'the surface finish is not in the file',
+            'stackup/strata/1/thickness': 'sheet 2 of the stack: thickness 1.5 not in the file',
+            'stackup/strata/1/dielectric_constant': 'sheet 2 of the stack: dielectric constant 4.5 '
+                                                    'not in the file',
+            'rules/gap': '1 rule(s) for clearance, one is gap (min 0.150 mm): not in the file',
+            'rules/usual/constraint/min': 'the rule usual for track widths: min 0.100 mm not in '
+                                          'the file',
+            'netclasses': '1 net class(es), one is power: not in the file',
+            'differential_pairs': '1 differential pair(s), one is usb: not in the file'}
+        every = [f'{self.AT}/{path}' for path in losses]
+        cell = self.cell(document, None, *every)
+        # The two fields of the sheet are one difference.
+        self.assertEqual((cell.wrong, len(cell.noted)), ([], 7), cell.noted)
+        for path, text in losses.items():
+            with self.subTest(path):
+                rest = [p for p in every if p != f'{self.AT}/{path}']
+                self.assertEqual(self.cell(document, None, *rest).wrong, [text])
+        # A note on the whole board, its rules, or its look names none of them.
+        broad = [self.AT, f'{self.AT}/rules', f'{self.AT}/appearance', f'{self.AT}/stackup']
+        self.assertEqual(len(self.cell(document, None, *broad).wrong), 7)
+
+    def test_vias_that_are_not_all_plugged(self):
+        document = self.document()
+        vias = document['boards']['b']['vias']
+        del vias['v2']['fill']
+        self.assertEqual(self.cell(document).wrong, [
+            'the file says that every via is plugged, and the one at (6, 4) is not'])
+        silent = self.element(default_via_plugged=None)
+        self.assertEqual(self.cell(document, silent).wrong, [
+            '1 via(s) are filled, one at (3, 4) is plugged: not in the file'])
+        for path in ('vias/v1/fill', 'vias/v1'):
+            cell = self.cell(document, silent, f'{self.AT}/{path}')
+            self.assertEqual((cell.wrong, len(cell.noted)), ([], 1), path)
+
+    def test_two_rules_for_the_usual_width(self):
+        document = self.document()
+        rules = document['boards']['b']['rules']
+        rules['other'] = rules['usual']
+        self.assertEqual(self.cell(document).wrong, [
+            'the usual track width is 0.200 mm, and 2 rules state it'])
+
+
 class TrackTests(unittest.TestCase):
     def fixture(self):
         # CC0: this original test board is dedicated to the public domain.
