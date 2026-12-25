@@ -417,6 +417,18 @@ const STATED_NETS_VERSION: &str = "20260206";
 /// What KiCad 10 draws for a width of 0 on a custom pad primitive that it does not fill: its own
 /// gerber export of `k10-pad-strokes` (see its README.txt).
 const PAD_ZERO_WIDTH: f64 = 0.1;
+/// What KiCad 10.0.9 gives a board's own drawing that states a stroke of width 0 and no fill:
+/// `k10-zero-strokes` was written with 0 and saved by KiCad with 0.1.
+const DRAWN_ZERO_WIDTH: f64 = 0.1;
+/// The layers on which `k10-zero-strokes` proves [`DRAWN_ZERO_WIDTH`].
+const DRAWN_ZERO_LAYERS: [&str; 6] = [
+    "F.Cu",
+    "F.SilkS",
+    "F.Mask",
+    "F.Paste",
+    "Cmts.User",
+    "Edge.Cuts",
+];
 /// KiCad 10.0.9 keeps the width 0 of a track and plots it with an aperture of 0
 /// (`k10-zero-strokes`): it makes no copper.
 const NO_WIDTH: &str =
@@ -945,6 +957,27 @@ impl Reader {
         }
     }
 
+    /// The width of a drawing's line on a layer: what it states, or [`DRAWN_ZERO_WIDTH`] where our
+    /// board proves that KiCad gives it. A circle or a rectangle has to state that it is not
+    /// filled: KiCad fills an older circle that has a width of 0 and says nothing (`k5-text`).
+    fn drawn_width(kind: &str, n: &Node, layer: &str, board_drawing: bool) -> Option<f64> {
+        let width = Self::stroke_width(n)?;
+        let unfilled = match kind {
+            "line" | "arc" => true,
+            "circle" | "rect" => n.child("fill").is_some_and(|x| x.str_at(0) == Some("no")),
+            _ => false,
+        };
+        let stated = n
+            .child("stroke")
+            .is_some_and(|s| s.child("width").is_some());
+        let given = width == 0.0
+            && board_drawing
+            && unfilled
+            && stated
+            && DRAWN_ZERO_LAYERS.contains(&layer);
+        Some(if given { DRAWN_ZERO_WIDTH } else { width })
+    }
+
     /// Whether the item's line width is below zero by no more than a few of KiCad's steps of
     /// one nanometer.
     fn width_is_rounding(n: &Node) -> bool {
@@ -1038,8 +1071,9 @@ impl Reader {
             if pattern.is_some() {
                 self.tally.add(Severity::Warning, DRAWN_SOLID);
             }
-            let own_width = Self::stroke_width(n).unwrap_or(0.0);
-            if let Some(width) = Self::stroke_width(n).filter(|w| *w > 0.0) {
+            let stated = Self::drawn_width(kind, n, layer_name, board_drawing);
+            let own_width = stated.unwrap_or(0.0);
+            if let Some(width) = stated.filter(|w| *w > 0.0) {
                 // In whole nanometers, KiCad's own unit, so that equal widths are one.
                 let count = self
                     .edge_widths
@@ -1076,8 +1110,8 @@ impl Reader {
         // Some boards give a filled shape a width a nanometer below zero. Its area is stated in
         // full all the same, so it has no border; any other such item cannot be drawn.
         let area = filled && matches!(shape, Shape::Circle(..) | Shape::Poly(_));
-        let Some(width) =
-            Self::stroke_width(n).or_else(|| (area && Self::width_is_rounding(n)).then_some(0.0))
+        let Some(width) = Self::drawn_width(kind, n, layer_name, board_drawing)
+            .or_else(|| (area && Self::width_is_rounding(n)).then_some(0.0))
         else {
             self.tally
                 .add(Severity::Dropped, "drawing item(s) with unreadable numbers");

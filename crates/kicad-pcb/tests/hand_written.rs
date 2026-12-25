@@ -10,7 +10,7 @@
     clippy::indexing_slicing
 )]
 
-use board_model::{InputFormat, ReadError, Severity};
+use board_model::{Graphic, InputFormat, ReadError, Severity};
 use kicad_pcb::KiCad;
 
 fn read(text: &str) -> Result<board_model::ReadOutcome, ReadError> {
@@ -1144,20 +1144,64 @@ fn legacy_via_overrides_remain_covered_in_step() {
     }
 }
 
+/// A board with one drawing, whose stroke is written with a width of 0.
+fn zero_width_drawing(shape: &str, layer: &str) -> board_model::ReadOutcome {
+    read(&format!(
+        "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")\n\
+         (general (thickness 1.6))\n\
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user) \
+         (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user) (7 \"B.SilkS\" user))\n\
+         ({shape} (layer \"{layer}\")))"
+    ))
+    .unwrap()
+}
+
+/// Our board `k10-zero-strokes` proves KiCad's width of 0.1 for F.Mask, not for B.Mask.
 #[test]
-fn a_mask_line_of_width_zero_is_omitted_with_a_note() {
-    let text = "(kicad_pcb (version 20241229) (generator \"pcbnew\") (generator_version \"9.0\")\n\
-        (general (thickness 1.6))\n\
-        (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user) (1 \"F.Mask\" user))\n\
-        (gr_line (start 1 1) (end 5 1) (stroke (width 0) (type solid)) (layer \"F.Mask\")))";
-    let o = read(text).unwrap();
-    assert!(o.board.mask_openings.is_empty());
-    let note = "1 drawing item(s) of zero width on the Top solder mask omitted";
+fn a_mask_line_of_width_zero_opens_or_is_noted() {
+    let line = "gr_line (start 1 1) (end 5 1) (stroke (width 0) (type solid))";
+    let front = zero_width_drawing(line, "F.Mask");
+    assert_eq!(front.board.mask_openings.len(), 1);
+    assert!(!front.notes.iter().any(|n| n.message.contains("zero width")));
+
+    let back = zero_width_drawing(line, "B.Mask");
+    assert!(back.board.mask_openings.is_empty());
+    let note = "1 drawing item(s) of zero width on the Bottom solder mask omitted";
     assert!(
-        o.notes
+        back.notes
             .iter()
             .any(|n| n.severity == Severity::Dropped && n.message == note),
         "{:?}",
-        o.notes
+        back.notes
     );
+}
+
+/// The width that KiCad gives goes only to the kinds and layers that our board proves, and to a
+/// circle only when it says that it is not filled.
+#[test]
+fn a_drawing_of_width_zero_gets_the_width_that_kicad_gives() {
+    let width = |shape: &str, layer: &str| {
+        let out = zero_width_drawing(shape, layer);
+        match out.board.graphics.as_slice() {
+            [Graphic::Line { width, .. } | Graphic::Arc { width, .. }] => *width,
+            other => panic!("{shape}: {other:?}"),
+        }
+    };
+    let stroke = "(stroke (width 0) (type solid))";
+    let line = format!("gr_line (start 1 1) (end 5 1) {stroke}");
+    let arc = format!("gr_arc (start 1 1) (mid 2 2) (end 3 1) {stroke}");
+    let circle = format!("gr_circle (center 5 5) (end 6 5) {stroke}");
+    assert_eq!(width(&line, "F.SilkS"), 0.1);
+    assert_eq!(width(&arc, "F.SilkS"), 0.1);
+    assert_eq!(width(&format!("{circle} (fill no)"), "F.SilkS"), 0.1);
+    assert_eq!(width(&circle, "F.SilkS"), 0.0);
+    assert_eq!(width(&line, "B.SilkS"), 0.0);
+}
+
+/// The board's own outline is drawn 0.1 wide too.
+#[test]
+fn an_outline_of_width_zero_is_drawn_as_kicad_draws_it() {
+    let shape = "gr_rect (start 0 0) (end 9 5) (stroke (width 0) (type solid)) (fill no)";
+    let out = zero_width_drawing(shape, "Edge.Cuts");
+    assert_eq!(out.board.outline_width, Some(0.1));
 }
