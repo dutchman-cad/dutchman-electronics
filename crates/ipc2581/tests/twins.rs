@@ -1,7 +1,7 @@
 //! One board written in millimeters and in inches must read as one board.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use board_model::{Board, InputFormat, ReadOutcome};
+use board_model::{Board, Contour, CopperItem, Graphic, InputFormat, ReadOutcome, Segment};
 use ipc2581::Ipc2581;
 
 const BOARDS: [&str; 7] = [
@@ -25,6 +25,30 @@ fn read(xml: &str) -> ReadOutcome {
     Ipc2581.read(xml.as_bytes()).unwrap()
 }
 
+/// A poured shape has corners less than 0.001 mm apart, which six decimals of an inch write as one
+/// point (`k10-one-zone`): such sides go from both boards.
+fn without_specks(mut board: Board) -> Board {
+    let clean = |c: &mut Contour| {
+        c.segments.retain(|s| {
+            !matches!(s, Segment::Line { from, to }
+                if (from.x - to.x).hypot(from.y - to.y) < 0.001)
+        });
+    };
+    for item in &mut board.copper {
+        if let CopperItem::Region { contour, holes, .. } = item {
+            clean(contour);
+            holes.iter_mut().for_each(clean);
+        }
+    }
+    for graphic in &mut board.graphics {
+        if let Graphic::Area { contour, holes, .. } = graphic {
+            clean(contour);
+            holes.iter_mut().for_each(clean);
+        }
+    }
+    board
+}
+
 /// Every field of a board, one to a line.
 fn lines(board: &Board) -> Vec<String> {
     format!("{board:#?}").lines().map(str::to_string).collect()
@@ -40,7 +64,7 @@ fn number(line: &str) -> Option<(&str, f64)> {
 /// Every length agrees within 0.001 mm, every angle within 0.02 degrees (0.001 mm on an arc of 3 mm),
 /// and everything else is the same.
 fn same(what: &str, a: &Board, b: &Board) {
-    let (a, b) = (lines(a), lines(b));
+    let [a, b] = [a, b].map(|board| lines(&without_specks(board.clone())));
     assert_eq!(a.len(), b.len(), "{what}");
     for (i, (a, b)) in a.iter().zip(&b).enumerate() {
         match (number(a), number(b)) {

@@ -1,8 +1,10 @@
 //! Each export in inches (`tests/inches/README.txt`) gives the board of its twin in millimeters:
-//! the same objects, names, and nets in the same order, and every length within 0.001 mm.
+//! the same objects, names, and nets, and every length within 0.001 mm. KiCad does not always write
+//! the parts of a board in one order (`k10-model-placements`), so the order is not compared.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use board_model::{Board, Contour, CopperItem, Graphic, ReadError, ReadOutcome, Segment};
 use odbpp::{read_job, Tree, Units, INFO_PATH, MATRIX_PATH};
+use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
 struct Folder(PathBuf);
@@ -74,7 +76,7 @@ fn without_specks(board: &mut Board) {
 
 /// The words and the numbers of a board's `Debug` text, in order. Each number has the name of its
 /// field, or of the last field before it.
-fn parts(board: &Board) -> (String, Vec<(String, f64)>) {
+fn parts(board: &impl Debug) -> (String, Vec<(String, f64)>) {
     let text = format!("{board:?}");
     let (mut words, mut numbers) = (String::new(), Vec::new());
     let mut field = String::new();
@@ -114,6 +116,28 @@ fn same(name: &str, a: f64, b: f64) -> bool {
     (a - b).abs() < 0.001
 }
 
+/// Whether two things have the same words and the same numbers.
+fn alike(a: &impl Debug, b: &impl Debug) -> bool {
+    let ((words_a, numbers_a), (words_b, numbers_b)) = (parts(a), parts(b));
+    words_a == words_b
+        && numbers_a.len() == numbers_b.len()
+        && numbers_a
+            .iter()
+            .zip(&numbers_b)
+            .all(|((field, x), (_, y))| same(field, *x, *y))
+}
+
+/// Puts `items` in the order of `others`. What has no match comes last, for the comparison to find.
+fn put_in_order_of<T: Debug>(items: &mut Vec<T>, others: &[T]) {
+    let mut left = std::mem::take(items);
+    for other in others {
+        if let Some(at) = left.iter().position(|item| alike(item, other)) {
+            items.push(left.remove(at));
+        }
+    }
+    items.append(&mut left);
+}
+
 #[test]
 fn an_export_in_inches_is_the_board_of_its_twin() {
     for (name, folder) in PAIRS {
@@ -124,6 +148,10 @@ fn an_export_in_inches_is_the_board_of_its_twin() {
         let [mut a, mut b] = [inches.board, millimeters.board];
         without_specks(&mut a);
         without_specks(&mut b);
+        put_in_order_of(&mut a.copper, &b.copper);
+        put_in_order_of(&mut a.components, &b.components);
+        put_in_order_of(&mut a.mask_openings, &b.mask_openings);
+        put_in_order_of(&mut a.graphics, &b.graphics);
         let ((words_a, numbers_a), (words_b, numbers_b)) = (parts(&a), parts(&b));
         assert_eq!(words_a, words_b, "{name}");
         assert_eq!(numbers_a.len(), numbers_b.len(), "{name}");
