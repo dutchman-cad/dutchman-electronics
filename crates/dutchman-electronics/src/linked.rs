@@ -569,6 +569,11 @@ pub fn model_source(model: &board_model::ModelRef) -> &str {
     }
 }
 
+/// The id of the `count`th model file that the person's own model map names.
+pub(crate) fn user_model_id(count: usize, name: &str) -> String {
+    format!("{ID_PREFIX}user:map-{count}:{name}")
+}
+
 /// What was found for one linked file.
 enum Lookup {
     Used,
@@ -879,7 +884,7 @@ fn local_path(file: &str, folder: &Path, project: &Path) -> Option<PathBuf> {
 }
 
 /// The STEP file at `path`, or beside it for a link to a mesh, and its name.
-fn step_at(path: &Path, budget: &mut usize) -> Option<(String, Vec<u8>)> {
+pub(crate) fn step_at(path: &Path, budget: &mut usize) -> Option<(String, Vec<u8>)> {
     let name = path.file_name()?.to_str()?;
     let candidates = match stem_of_mesh(name) {
         Some(stem) => vec![

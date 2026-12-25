@@ -307,6 +307,7 @@ fn only_the_note_with_a_size_stays_for_a_moved_text() {
         project: None,
         entry: None,
         look: Default::default(),
+        model_map: None,
     };
     let mut notes = Vec::new();
     let outcome = convert::run_seen(&request, &mut |made| notes = made.notes.to_vec());

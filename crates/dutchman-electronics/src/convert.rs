@@ -30,6 +30,7 @@ pub const USAGE: &str =
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
+                                [--model-map FILE.csv]
        dutchman-electronics convert --help";
 
 /// What `convert --help` prints.
@@ -80,6 +81,8 @@ options:
   --silk-color COLOR
                    the silkscreen's color, in the same way
   --finish NAME    the finish of the bare pads: gold, tin, or copper
+  --model-map FILE.csv
+                   a table of your own that gives parts their 3D models (STEP files)
   --help           print this help
 
 exit codes: 0 converted, 1 could not convert (nothing is written), 2 a mistake in the command";
@@ -153,6 +156,8 @@ pub struct Request {
     pub entry: Option<String>,
     /// The colors that win over the file's.
     pub look: crate::look::Look,
+    /// The person's own table of the parts' 3D models.
+    pub model_map: Option<PathBuf>,
 }
 
 /// Parses the words after `convert`, or says what is wrong.
@@ -163,6 +168,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
     let (mut notes, mut strict, mut force) = (false, false, false);
     let (mut board, mut project, mut entry) = (None, None, None);
     let mut look = crate::look::Look::default();
+    let mut model_map = None;
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match *word {
@@ -180,6 +186,11 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
             "--board" => board = Some(rest.next().ok_or("--board needs a name")?.to_string()),
             "--project" => {
                 project = Some(PathBuf::from(rest.next().ok_or("--project needs a file")?));
+            }
+            "--model-map" => {
+                model_map = Some(PathBuf::from(
+                    rest.next().ok_or("--model-map needs a CSV file")?,
+                ));
             }
             "--entry" => {
                 let name = rest
@@ -213,6 +224,7 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
         project,
         entry,
         look,
+        model_map,
     })
 }
 
@@ -280,6 +292,10 @@ fn convert(
     let (format, mut outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
     request.look.apply(&mut outcome);
+    if let Some(table) = &request.model_map {
+        let name = crate::model_map::file_name(&input.path);
+        crate::model_map::ModelMap::read(table)?.apply(&name, &mut outcome)?;
+    }
     outcome.keep_zone_notes(matches!(request.target, Target::Kicad | Target::Neutral));
     // The links of a KiCad board to model files mean something to KiCad, and a neutral file can
     // hold them for it.
@@ -1584,6 +1600,7 @@ mod tests {
                 project: Some("q.PrjPcb".into()),
                 entry: Some("a.gbr".into()),
                 look: crate::look::Look::default(),
+                model_map: None,
             }
         );
     }

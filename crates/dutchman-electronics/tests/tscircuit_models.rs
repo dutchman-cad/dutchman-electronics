@@ -64,6 +64,7 @@ fn convert(board: &str, folder: &Path) -> (Document, PathBuf) {
         project: None,
         entry: None,
         look: Default::default(),
+        model_map: None,
     };
     let mut document = None;
     let outcome = convert::run_seen(&request, &mut |made| document = Some(made.document.clone()));

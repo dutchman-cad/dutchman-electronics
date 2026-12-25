@@ -46,6 +46,7 @@ fn notes(text: &str, name: &str) -> Vec<Note> {
         project: None,
         entry: None,
         look: Default::default(),
+        model_map: None,
     };
     let mut seen = Vec::new();
     let outcome = convert::run_seen(&request, &mut |made| seen = made.notes.to_vec());

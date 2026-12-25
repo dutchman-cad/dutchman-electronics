@@ -1,0 +1,491 @@
+//! `--model-map FILE.csv`: a person's own table of which STEP file each part gets.
+//!
+//! The first line names the columns, in any order: `board`, `reference`, `footprint`, `value`,
+//! `model`, `dx`, `dy`, `dz`, `rx`, `ry`, and `rz`. An empty cell in the first four matches every
+//! part; `*` stands for any text, and case does not count. The first row that matches a part
+//! gives its model, whatever the board file says. `model` is a STEP file, looked up from the
+//! table's own folder, or `none` for a part that has no body, such as a logo. The model is turned
+//! about its X, then Y, then Z axis (degrees, counter-clockwise), and then moved (mm), in the
+//! part's own frame: Z points away from the board.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use board_model::{EmbeddedModel, ModelRef, ModelSource, Note, ReadOutcome, Severity};
+
+/// The largest table, the most rows, and the most characters of a pattern.
+const MOST_BYTES: u64 = 4 << 20;
+const MOST_ROWS: usize = 20_000;
+const MOST_PATTERN: usize = 200;
+/// The most names a note lists.
+const MOST_NAMES: usize = 20;
+/// Moves farther than this (mm) are taken for a mistake.
+const MOST_MOVE: f64 = 1000.0;
+
+const PLACES: [&str; 6] = ["dx", "dy", "dz", "rx", "ry", "rz"];
+
+/// A cell to compare with: texts between the `*`s, in lower case. `None` matches everything.
+#[derive(Clone, Debug, PartialEq)]
+struct Pattern(Option<Vec<String>>);
+
+impl Pattern {
+    fn new(cell: &str) -> Result<Self, String> {
+        let cell = cell.trim().to_lowercase();
+        if cell.chars().count() > MOST_PATTERN {
+            return Err(format!("a cell is longer than {MOST_PATTERN} characters"));
+        }
+        Ok(Pattern(
+            (!cell.is_empty()).then(|| cell.split('*').map(str::to_string).collect()),
+        ))
+    }
+
+    /// `text` is in lower case.
+    fn matches(&self, text: &str) -> bool {
+        let Some(parts) = &self.0 else {
+            return true;
+        };
+        let Some((first, rest)) = parts.split_first() else {
+            return true;
+        };
+        let Some((last, middle)) = rest.split_last() else {
+            return text == first;
+        };
+        let Some(mut left) = text
+            .strip_prefix(first.as_str())
+            .and_then(|t| t.strip_suffix(last.as_str()))
+        else {
+            return false;
+        };
+        for part in middle {
+            let Some((_, after)) = left.split_once(part.as_str()) else {
+                return false;
+            };
+            left = after;
+        }
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    /// The line of the table it starts on.
+    line: usize,
+    board: Pattern,
+    reference: Pattern,
+    footprint: Pattern,
+    value: Pattern,
+    /// `None` for a part without a body.
+    model: Option<PathBuf>,
+    offset: [f64; 3],
+    turn: [f64; 3],
+}
+
+/// The rows of a table.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelMap {
+    rows: Vec<Row>,
+    /// Columns we do not use, as the table names them.
+    unused: Vec<String>,
+}
+
+/// Splits a table into records of cells, each with the line it starts on. A cell in quotes may
+/// hold commas, line ends, and doubled quotes.
+fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
+    let mut out = Vec::new();
+    let (mut line, mut start) = (1_usize, 1_usize);
+    let (mut cells, mut cell) = (Vec::new(), String::new());
+    let mut quoted = false;
+    let mut letters = text.chars().peekable();
+    while let Some(c) = letters.next() {
+        if c == '\n' {
+            line = line.saturating_add(1);
+        }
+        match c {
+            '"' if quoted && letters.peek() == Some(&'"') => {
+                cell.push('"');
+                letters.next();
+            }
+            '"' if quoted => quoted = false,
+            _ if quoted => cell.push(c),
+            '"' if cell.trim().is_empty() => {
+                cell.clear();
+                quoted = true;
+            }
+            ',' => cells.push(std::mem::take(&mut cell)),
+            '\r' if letters.peek() == Some(&'\n') => {}
+            '\n' => {
+                cells.push(std::mem::take(&mut cell));
+                out.push((start, std::mem::take(&mut cells)));
+                start = line;
+                if out.len() > MOST_ROWS {
+                    return Err(format!("it has more than {MOST_ROWS} lines"));
+                }
+            }
+            _ => cell.push(c),
+        }
+    }
+    if quoted {
+        return Err(format!("line {start}: a quote is not closed"));
+    }
+    if !cell.is_empty() || !cells.is_empty() {
+        cells.push(cell);
+        out.push((start, cells));
+    }
+    // An empty line, and a line that starts with #, says nothing.
+    out.retain(|(_, cells)| {
+        cells.iter().any(|c| !c.trim().is_empty())
+            && !cells
+                .first()
+                .is_some_and(|c| c.trim_start().starts_with('#'))
+    });
+    Ok(out)
+}
+
+impl ModelMap {
+    /// Reads a table from a file.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let mut text = String::new();
+        std::fs::File::open(path)
+            .and_then(|f| {
+                f.take(MOST_BYTES.saturating_add(1))
+                    .read_to_string(&mut text)
+            })
+            .map_err(|e| format!("model map {}: {e}", path.display()))?;
+        if text.len() as u64 > MOST_BYTES {
+            return Err(format!(
+                "model map {}: it is larger than {MOST_BYTES} bytes",
+                path.display()
+            ));
+        }
+        let folder = path.parent().unwrap_or(Path::new(""));
+        Self::parse(&text, folder).map_err(|e| format!("model map {}: {e}", path.display()))
+    }
+
+    fn parse(text: &str, folder: &Path) -> Result<Self, String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let mut lines = records(text)?.into_iter();
+        let (_, header) = lines.next().ok_or("it is empty")?;
+        let header: Vec<String> = header.iter().map(|c| c.trim().to_lowercase()).collect();
+        let known = |name: &str| {
+            ["board", "reference", "footprint", "value", "model"].contains(&name)
+                || PLACES.contains(&name)
+        };
+        let mut seen = BTreeSet::new();
+        for name in header.iter().filter(|n| known(n)) {
+            if !seen.insert(name.as_str()) {
+                return Err(format!("it has two columns named {name:?}"));
+            }
+        }
+        if !seen.contains("model") {
+            return Err("its first line names no column \"model\"".into());
+        }
+        if !["reference", "footprint", "value"]
+            .iter()
+            .any(|n| seen.contains(n))
+        {
+            return Err(
+                "its first line names none of the columns \"reference\", \"footprint\", and \
+                 \"value\""
+                    .into(),
+            );
+        }
+        let unused = header
+            .iter()
+            .filter(|n| !n.is_empty() && !known(n))
+            .cloned()
+            .collect();
+        let mut rows = Vec::new();
+        for (line, cells) in lines {
+            let row = row(line, &header, &cells, folder);
+            rows.push(row.map_err(|e| format!("line {line}: {e}"))?);
+        }
+        Ok(ModelMap { rows, unused })
+    }
+
+    /// Gives each part of the board the model of the first row that matches it. `file` is the
+    /// board file's own name, for the column `board`. A file that cannot be read is an error:
+    /// the person asked for it by name.
+    pub fn apply(&self, file: &str, outcome: &mut ReadOutcome) -> Result<(), String> {
+        let file = file.to_lowercase();
+        let rows: Vec<&Row> = self
+            .rows
+            .iter()
+            .filter(|r| r.board.matches(&file))
+            .collect();
+        let mut budget = board_model::MAX_INPUT_BYTES;
+        // The id and name of each file, so that it is read once.
+        let mut files: BTreeMap<&Path, (String, String)> = BTreeMap::new();
+        let (mut given, mut bare) = (Vec::new(), Vec::new());
+        for part in &mut outcome.board.components {
+            let [reference, footprint, value] =
+                [&part.designator, &part.footprint, &part.comment].map(|t| t.trim().to_lowercase());
+            let found = rows.iter().find(|r| {
+                r.reference.matches(&reference)
+                    && r.footprint.matches(&footprint)
+                    && r.value.matches(&value)
+            });
+            let Some(row) = found else {
+                continue;
+            };
+            part.hidden_models.clear();
+            let Some(path) = row.model.as_deref() else {
+                part.models.clear();
+                part.models_hidden = true;
+                bare.push(part.designator.clone());
+                continue;
+            };
+            let (id, name) = match files.get(path) {
+                Some(known) => known.clone(),
+                None => {
+                    let (name, step) = crate::linked::step_at(path, &mut budget)
+                        .filter(|(_, step)| crate::linked::is_step(step))
+                        .ok_or_else(|| {
+                            format!(
+                                "model map line {}: {} is not a STEP file that can be read",
+                                row.line,
+                                path.display()
+                            )
+                        })?;
+                    let id = crate::linked::user_model_id(files.len(), &name);
+                    outcome.models.push(EmbeddedModel {
+                        id: id.clone(),
+                        name: name.clone(),
+                        step,
+                    });
+                    files.insert(path, (id.clone(), name.clone()));
+                    (id, name)
+                }
+            };
+            part.models_hidden = false;
+            part.models = vec![ModelRef {
+                scale: [1.0; 3],
+                name,
+                source: ModelSource::Embedded { id },
+                offset: row.offset,
+                rotation_deg: row.turn,
+                color: None,
+                opacity: None,
+            }];
+            given.push(part.designator.clone());
+        }
+        let mut say = |message: String| {
+            outcome.notes.push(Note {
+                severity: Severity::Info,
+                message,
+            });
+        };
+        if !given.is_empty() {
+            say(format!(
+                "{} part(s) got their 3D model from the user's model map: {}",
+                given.len(),
+                named(&given)
+            ));
+        }
+        if !bare.is_empty() {
+            say(format!(
+                "{} part(s) have no 3D body, as the user's model map says: {}",
+                bare.len(),
+                named(&bare)
+            ));
+        }
+        if given.is_empty() && bare.is_empty() {
+            say("No row of the user's model map matches a part of this board".into());
+        }
+        if !self.unused.is_empty() {
+            say(format!(
+                "Columns of the user's model map that we do not use: {}",
+                named(&self.unused)
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The board file's own name, for the column `board`.
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn named(names: &[String]) -> String {
+    let mut shown: Vec<String> = names.iter().take(MOST_NAMES).cloned().collect();
+    let more = names.len().saturating_sub(MOST_NAMES);
+    if more > 0 {
+        shown.push(format!("{more} more"));
+    }
+    board_model::english_list(&shown, board_model::Conjunction::And)
+}
+
+fn row(line: usize, header: &[String], cells: &[String], folder: &Path) -> Result<Row, String> {
+    if cells.len() > header.len() {
+        return Err(format!(
+            "it has {} cells, and the first line names {} columns",
+            cells.len(),
+            header.len()
+        ));
+    }
+    let cell = |name: &str| {
+        header
+            .iter()
+            .position(|h| h == name)
+            .and_then(|i| cells.get(i))
+            .map_or("", |c| c.trim())
+    };
+    let number = |name: &str| -> Result<f64, String> {
+        let text = cell(name);
+        if text.is_empty() {
+            return Ok(0.0);
+        }
+        text.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && v.abs() <= MOST_MOVE)
+            .ok_or_else(|| {
+                let short: String = text.chars().take(40).collect();
+                format!("{name} is {short:?}, not a number from -{MOST_MOVE} to {MOST_MOVE}")
+            })
+    };
+    if ["reference", "footprint", "value"]
+        .iter()
+        .all(|n| cell(n).is_empty())
+    {
+        return Err("it names no reference, footprint, or value".into());
+    }
+    let model = match cell("model") {
+        "" => return Err("it names no model; write none for a part without a body".into()),
+        none if none.eq_ignore_ascii_case("none") => None,
+        file => Some(folder.join(file)),
+    };
+    let [dx, dy, dz, rx, ry, rz] = PLACES;
+    Ok(Row {
+        line,
+        board: Pattern::new(cell("board"))?,
+        reference: Pattern::new(cell("reference"))?,
+        footprint: Pattern::new(cell("footprint"))?,
+        value: Pattern::new(cell("value"))?,
+        model,
+        offset: [number(dx)?, number(dy)?, number(dz)?],
+        turn: [number(rx)?, number(ry)?, number(rz)?],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use board_model::{Placement, Point, Side};
+
+    fn map(text: &str) -> Result<ModelMap, String> {
+        ModelMap::parse(text, Path::new("lib"))
+    }
+
+    fn matches(pattern: &str, text: &str) -> bool {
+        Pattern::new(pattern).unwrap().matches(text)
+    }
+
+    #[test]
+    fn a_star_stands_for_any_text() {
+        assert!(matches("", "anything"));
+        assert!(matches("1X04", "1x04"));
+        assert!(!matches("1X04", "1x04-s"));
+        assert!(matches("1x0*", "1x04-s"));
+        assert!(matches("*usb*b*", "conn-usb-mini-b-smd"));
+        assert!(!matches("*usb*b", "conn-usb-mini"));
+        // The text before and after the star may not be the same letters.
+        assert!(!matches("aba*aba", "aba"));
+        assert!(matches("*", ""));
+    }
+
+    #[test]
+    fn a_table_is_read_with_quotes_comments_and_any_order_of_columns() {
+        let text = "\u{feff}Model,Footprint,VALUE,rz,maker\r\n\
+                    # my parts\r\n\
+                    \r\n\
+                    \"a, b.step\",\"say \"\"hi\"\"\",,90\r\n\
+                    none,LOGO*\r\n";
+        let map = map(text).unwrap();
+        assert_eq!(map.unused, ["maker"]);
+        let [first, second] = map.rows.as_slice() else {
+            panic!("{map:?}")
+        };
+        assert_eq!(first.model, Some(Path::new("lib").join("a, b.step")));
+        assert!(first.footprint.matches("say \"hi\""));
+        assert_eq!((first.turn, first.offset), ([0.0, 0.0, 90.0], [0.0; 3]));
+        assert_eq!((second.model.as_ref(), second.line), (None, 5));
+    }
+
+    #[test]
+    fn a_wrong_table_is_refused_with_its_line() {
+        for (text, wanted) in [
+            ("", "it is empty"),
+            ("footprint,value\n", "no column \"model\""),
+            ("model,dx\n", "names none of the columns"),
+            ("model,value,value\n", "two columns named \"value\""),
+            ("model,value\na.step\n", "line 2: it names no reference"),
+            ("model,value\n,10k\n", "line 2: it names no model"),
+            ("model,value,dx\na.step,x,far\n", "line 2: dx is \"far\""),
+            ("model,value,dx\na.step,x,NaN\n", "line 2: dx is"),
+            ("model,value,dx\na.step,x,1e9\n", "line 2: dx is"),
+            ("model,value\na.step,x,1\n", "line 2: it has 3 cells"),
+            ("model,value\n\"a.step,x\n", "line 2: a quote is not closed"),
+        ] {
+            let error = map(text).unwrap_err();
+            assert!(error.contains(wanted), "{text:?}: {error}");
+        }
+    }
+
+    fn part(designator: &str, footprint: &str, value: &str) -> Placement {
+        Placement {
+            designator: designator.into(),
+            footprint: footprint.into(),
+            comment: value.into(),
+            at: Point::default(),
+            rotation_deg: 0.0,
+            side: Side::Top,
+            models: Vec::new(),
+            models_hidden: false,
+            hidden_models: Vec::new(),
+            source_kind: String::new(),
+            fitted: true,
+            height: None,
+            properties: Default::default(),
+        }
+    }
+
+    #[test]
+    fn the_first_row_that_matches_gives_the_model() {
+        let folder = std::env::temp_dir().join(format!("model-map-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let step = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+        std::fs::write(folder.join("plug.step"), step).unwrap();
+        let table = "board,reference,footprint,value,model,dx,rz\n\
+                     other.brd,,,*,missing.step,,\n\
+                     ,J1,,,none,,\n\
+                     mine.*,,1X04*,,plug.step,1.5,90\n";
+        std::fs::write(folder.join("parts.csv"), table).unwrap();
+        let map = ModelMap::read(&folder.join("parts.csv")).unwrap();
+        let mut outcome = ReadOutcome::default();
+        outcome.board.components = vec![
+            part("J1", "1X04", ""),
+            part("J2", "1x04-S", ""),
+            part("J3", "1X04", ""),
+            part("R1", "0603", "10k"),
+        ];
+        map.apply("Mine.brd", &mut outcome).unwrap();
+        let [j1, j2, j3, r1] = outcome.board.components.as_slice() else {
+            panic!("four parts")
+        };
+        assert!(j1.models_hidden && j1.models.is_empty());
+        assert_eq!(j2.models, j3.models);
+        assert_eq!(j2.models[0].offset, [1.5, 0.0, 0.0]);
+        assert_eq!(j2.models[0].rotation_deg, [0.0, 0.0, 90.0]);
+        assert_eq!(crate::linked::model_source(&j2.models[0]), "user");
+        assert!(r1.models.is_empty() && !r1.models_hidden);
+        assert_eq!(outcome.models.len(), 1);
+        assert_eq!(outcome.notes.len(), 2);
+        // For the other board, the file is asked for by name and is not there.
+        let error = map.apply("other.brd", &mut outcome).unwrap_err();
+        assert!(error.contains("line 2"), "{error}");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

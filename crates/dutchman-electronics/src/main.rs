@@ -51,11 +51,13 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
+                                [--model-map FILE.csv] [--fail-on-boxes]
        dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics convert <board> --to kicad|tscircuit|neutral --out FILE
                                 [--notes] [--strict] [--force]
                                 [--board NAME] [--project FILE] [--entry NAME]
                                 [--mask-color COLOR] [--silk-color COLOR] [--finish gold|tin|copper]
+                                [--model-map FILE.csv]
        dutchman-electronics convert --help
        dutchman-electronics --version
        dutchman-electronics formats
@@ -273,6 +275,10 @@ struct ReadArgs {
     variant: Option<String>,
     /// The colors that win over the file's.
     look: dutchman_electronics::look::Look,
+    /// The person's own table of the parts' 3D models.
+    model_map: Option<String>,
+    /// Refuse a board with a part that has no real 3D body.
+    fail_on_boxes: bool,
     tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
     /// Do not download the 3D models a tscircuit board links by URL (the cache is still read).
     no_downloads: bool,
@@ -322,6 +328,14 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
             "--variant" => {
                 args.variant = Some(rest.next().ok_or("--variant needs a name")?.to_string());
             }
+            "--model-map" => {
+                args.model_map = Some(
+                    rest.next()
+                        .ok_or("--model-map needs a CSV file")?
+                        .to_string(),
+                );
+            }
+            "--fail-on-boxes" => args.fail_on_boxes = true,
             "--entry" => {
                 let name = rest
                     .next()
@@ -423,7 +437,13 @@ fn read(args: &ReadArgs) -> ExitCode {
     let downloader = dutchman_electronics::download::Downloader::system(
         !args.no_downloads && !dutchman_electronics::download::disabled_by_environment(),
     );
+    let mut without_model = Vec::new();
     let built = package::open(path, &with).and_then(|input| {
+        let model_map = args
+            .model_map
+            .as_deref()
+            .map(|file| dutchman_electronics::model_map::ModelMap::read(std::path::Path::new(file)))
+            .transpose()?;
         let opened = input.notes.clone();
         let mut built = package::build_selected(
             &input.path,
@@ -443,6 +463,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
                 look: Some(&args.look),
+                model_map: model_map.as_ref(),
                 system_paths: system.as_ref(),
                 #[cfg(feature = "tscircuit")]
                 downloads: Some(&downloader),
@@ -454,6 +475,10 @@ fn read(args: &ReadArgs) -> ExitCode {
             map.insert("circuit_json_source".into(), source);
         }
         built.add_notes(opened);
+        if args.fail_on_boxes && !built.without_model.is_empty() {
+            without_model = std::mem::take(&mut built.without_model);
+            return Err(boxes_message(&without_model));
+        }
         Ok(built)
     });
     let written = built.and_then(|p| package::write(std::path::Path::new(out), &p).map(|()| p));
@@ -482,7 +507,11 @@ fn read(args: &ReadArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         (Err(e), true) => {
-            let _ = print_json(&package::error(&e));
+            let mut reply = package::error(&e);
+            if let (Some(map), false) = (reply.as_object_mut(), without_model.is_empty()) {
+                map.insert("without_model".into(), without_model.into());
+            }
+            let _ = print_json(&reply);
             ExitCode::FAILURE
         }
         (Err(e), false) => {
@@ -490,6 +519,29 @@ fn read(args: &ReadArgs) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Says which parts have no real 3D body, for `--fail-on-boxes`.
+fn boxes_message(parts: &[serde_json::Value]) -> String {
+    const MOST: usize = 20;
+    let mut names: Vec<String> = parts
+        .iter()
+        .take(MOST)
+        .map(|p| {
+            let (name, footprint) = (text(p, "designator", "?"), text(p, "footprint", "?"));
+            format!("{name} ({footprint})")
+        })
+        .collect();
+    if parts.len() > MOST {
+        names.push(format!("{} more", parts.len().saturating_sub(MOST)));
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    format!(
+        "{} part(s) have no 3D model, only a plain box or nothing; nothing was written \
+         (--fail-on-boxes): {}",
+        parts.len(),
+        board_model::english_list(&names, board_model::Conjunction::And)
+    )
 }
 
 /// What `layers` was asked for: the file, `--board` and `--json`.
@@ -834,6 +886,8 @@ mod tests {
                 project: Some("q.PrjPcb".into()),
                 variant: Some("Lite".into()),
                 look: dutchman_electronics::look::Look::default(),
+                model_map: None,
+                fail_on_boxes: false,
                 tscircuit_mode: None,
                 no_downloads: false,
                 models: vec!["lib".into(), "more".into()],

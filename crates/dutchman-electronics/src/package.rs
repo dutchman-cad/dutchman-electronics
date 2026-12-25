@@ -75,6 +75,10 @@ pub struct Package {
     pub manifest: Value,
     /// (file name relative to the package folder, contents)
     pub files: Vec<(String, Vec<u8>)>,
+    /// The parts without a real 3D body: each `{designator, footprint, value, body}`, where
+    /// `body` is `box` for a plain box over the footprint and `none` for no body at all. They
+    /// are not in the manifest, whose notes say the same in words.
+    pub without_model: Vec<Value>,
 }
 
 impl Package {
@@ -838,6 +842,8 @@ pub struct Selection<'a> {
     pub variants: &'a [board_model::Variant],
     /// The colors the person asks for, which win over the file's.
     pub look: Option<&'a crate::look::Look>,
+    /// The person's own table of the parts' 3D models, which wins over the file's.
+    pub model_map: Option<&'a crate::model_map::ModelMap>,
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
     /// and reads no cache: such a model keeps its generic body.
     #[cfg(feature = "tscircuit")]
@@ -1090,6 +1096,9 @@ pub fn build_selected(
     outcome.notes.extend(selected_notes);
     if let Some(look) = selection.look {
         look.apply(&mut outcome);
+    }
+    if let Some(map) = selection.model_map {
+        map.apply(&crate::model_map::file_name(path), &mut outcome)?;
     }
     #[cfg(feature = "altium")]
     if format.id() == board_model::InputFormat::id(&altium_pcbdoc::Altium) {
@@ -1450,7 +1459,11 @@ fn build_outcome_selected(
             map.insert("overlays".into(), Value::Array(overlays));
             map.insert("notes".into(), Value::Array(notes));
         }
-        Ok(Package { manifest, files })
+        Ok(Package {
+            manifest,
+            files,
+            without_model: placed.without_model,
+        })
     })
 }
 
@@ -1985,6 +1998,7 @@ struct Placed {
     missing_models: Vec<Value>,
     missing_more: usize,
     kicad_version: Option<String>,
+    without_model: Vec<Value>,
 }
 
 fn saved_version(head: &[u8]) -> Option<String> {
@@ -1992,6 +2006,11 @@ fn saved_version(head: &[u8]) -> Option<String> {
         .split_once("(generator_version")
         .and_then(|(_, s)| s.split(')').next())
         .map(|s| s.trim().trim_matches('"').to_string())
+}
+
+/// A part without a real 3D body, for [`Package::without_model`].
+fn bare_part(p: &Placement, body: &str) -> Value {
+    json!({"designator": p.designator, "footprint": p.footprint, "value": p.comment, "body": body})
 }
 
 fn record_component(placed: &mut Placed, p: &Placement, source: Option<&str>) {
@@ -2011,6 +2030,9 @@ fn record_component_status(
     }
     let label = source.split('/').next().unwrap_or(source);
     *placed.sources.entry(label.into()).or_default() += 1;
+    if label == "missing" {
+        placed.without_model.push(bare_part(p, "none"));
+    }
     let links: Vec<_> = p
         .models
         .iter()
@@ -2244,6 +2266,7 @@ fn components_accepting(
                                 "color": "#26262a", "notes": [{ "severity": "Degraded",
                                     "message": format!("footprint box of assumed height {:.3} mm", solid.to) }],
                             }));
+                            placed.without_model.push(bare_part(p, "box"));
                             record_component_status(&mut placed, p, Some("standard"), false, !p.models.is_empty());
                             continue;
                         }
@@ -2959,11 +2982,13 @@ mod tests {
         let bad = Package {
             manifest: Value::Null,
             files: vec![("../escape.step".into(), b"x".to_vec())],
+            without_model: Vec::new(),
         };
         let result = write(&dir, &bad);
         let clash = Package {
             manifest: Value::Null,
             files: vec![(MANIFEST_FILE.into(), b"x".to_vec())],
+            without_model: Vec::new(),
         };
         let clashed = write(&dir, &clash);
         std::fs::remove_dir_all(&dir).ok();
@@ -2980,6 +3005,7 @@ mod tests {
         let good = Package {
             manifest: Value::Null,
             files: vec![("board.step".into(), b"ISO".to_vec())],
+            without_model: Vec::new(),
         };
         let result = write(&dir, &good);
         let written = std::fs::read(dir.join("board.step"));
@@ -7145,6 +7171,7 @@ mod streaming_tests {
         let package = Package {
             manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
             files: vec![("board.step".into(), b"test solid".to_vec())],
+            without_model: Vec::new(),
         };
         let expected = serde_json::to_vec(&package.manifest)?;
         let result = write(&dir, &package).and_then(|()| {
