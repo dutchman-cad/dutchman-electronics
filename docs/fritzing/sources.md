@@ -26,6 +26,7 @@ That is CC BY-SA 3.0. CONTRIBUTING.md accepts CC BY-SA 4.0 for third-party board
 |---|---|---|
 | Pages on `fritzing.org` | The site answered every request with status 403, so we could not read the pages or their terms | Not used |
 | [SVG 1.1 (Second Edition)](https://www.w3.org/TR/SVG11/), W3C | [W3C Document License](https://www.w3.org/copyright/document-license-2023/): "To facilitate implementation of the technical specifications set forth in this document, anyone may prepare and distribute derivative works and portions of this document in software" | Used for the part drawings, which are plain SVG |
+| [CSS 2.1](https://www.w3.org/TR/CSS2/), W3C | Its copyright line links to the W3C's document use rules, as for SVG 1.1 | Used for units of length and for style sheets in part drawings |
 | PKWARE's APPNOTE.TXT 6.3.10 (ZIP) | See [LEGAL.md](../../LEGAL.md#zip-archives) | Used for the `.fzz` container, under the terms recorded there |
 
 What we took from SVG 1.1:
@@ -38,6 +39,13 @@ What we took from SVG 1.1:
 | [11.3 and 11.4, painting](https://www.w3.org/TR/SVG11/painting.html) | `fill`: "Initial: black"; `stroke`: "Initial: none"; `stroke-width`: "Initial: 1"; `fill-rule`: "Initial: nonzero" | What a shape without these attributes covers |
 | [8.3, path data](https://www.w3.org/TR/SVG11/paths.html) and [F.6, arcs](https://www.w3.org/TR/SVG11/implnote.html#ArcImplementationNotes) | "uppercase means absolute coordinates, lowercase means relative coordinates" | Paths |
 | [10.9, text-anchor](https://www.w3.org/TR/SVG11/text.html) | "Value: start \| middle \| end \| inherit Initial: start" | Anchor of a text |
+
+What we took from CSS 2.1:
+
+| Section | Quoted words | Used for |
+|---|---|---|
+| [4.3.2, lengths](https://www.w3.org/TR/CSS2/syndata.html#length-units) | "1in is equal to 2.54cm"; "the points used by CSS are equal to 1/72nd of 1in" | Sizes of drawings |
+| [5.8.3, class selectors](https://www.w3.org/TR/CSS2/selector.html#class-html) and [5.2.1, grouping](https://www.w3.org/TR/CSS2/selector.html#grouping) | "When several selectors share the same declarations, they may be grouped into a comma-separated list" | Which shapes a style sheet paints. We leave those shapes out and don't apply the sheet |
 
 ## Published sketches
 

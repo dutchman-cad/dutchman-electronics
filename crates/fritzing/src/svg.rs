@@ -217,7 +217,7 @@ impl Picture {
 }
 
 /// Whether each rule of a style sheet is for one class of elements (`.a, .b { ... }`; CSS 2.1,
-/// 5.2 and 5.8.3).
+/// 5.2.1 and 5.8.3).
 fn only_classes(sheet: &str) -> bool {
     let mut plain = String::new();
     let mut rest = sheet;
