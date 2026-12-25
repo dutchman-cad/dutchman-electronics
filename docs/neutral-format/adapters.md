@@ -178,8 +178,9 @@ know (`unknown`). Our readers give both as a missing net name, with one field fo
 board: `Board::nets_stated` is true when the file says of every piece of copper which net it is
 on. The adapter then writes `unconnected` for each missing name, on routes, vias, pads, and
 regions alike, and neither writer has a loss to note. When the field is false, a missing name
-stays `unknown`, and the writers note it. One piece of copper whose net we cannot resolve makes
-the field false for the whole board. The field is not written to JSON. A board read with a layer
+stays `unknown`, and the writers note it. When a KiCad board becomes a KiCad board, the pads are
+named in an Info note: the new file says of them what the source said. One piece of copper whose
+net we cannot resolve makes the field false for the whole board. The field is not written to JSON. A board read with a layer
 mapping never has it, because mapped artwork has no net of its own.
 
 These readers set it, each only as far as our own test boards show:

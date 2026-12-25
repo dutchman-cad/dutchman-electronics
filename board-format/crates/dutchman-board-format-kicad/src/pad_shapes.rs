@@ -475,7 +475,7 @@ pub(super) fn write_pads(
                 .map(|net| format!(" (net {})", quoted(&net.net_name))),
             Some(NetRef::Unconnected) => None,
             _ => {
-                dropped(notes, &format!("{path}/net"));
+                super::unknown_net(notes, &path);
                 None
             }
         }
