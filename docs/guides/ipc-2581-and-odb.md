@@ -13,7 +13,7 @@ Open the board in KiCad's PCB editor.
 **IPC-2581**
 
 1. Choose File → Fabrication Outputs → IPC-2581 File (.xml).
-2. Set Units to millimeters.
+2. Leave Units as it is: we read millimeters and inches.
 3. Set Version to C.
 4. Turn Compress output off.
 5. Export.
@@ -21,14 +21,15 @@ Open the board in KiCad's PCB editor.
 **ODB++**
 
 1. Choose File → Fabrication Outputs → ODB++ Output File.
-2. Set Units to millimeters.
+2. Leave Units as it is: we read millimeters and inches.
 3. Choose none, ZIP, or TGZ as the compression format. With none, the result is a folder.
 4. Export.
 
 The KiCad manual shows both windows: [IPC-2581](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#ipc-2581-export)
 and [ODB++](https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#odb-export).
 
-We refuse files in inches, and IPC-2581 files of version B.
+We refuse IPC-2581 files of version B. Version 0.5.0 also refuses both formats in inches: update the
+program, or export in millimeters.
 
 ## Convert them
 

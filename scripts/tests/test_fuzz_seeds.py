@@ -27,10 +27,13 @@ class FuzzSeeds(unittest.TestCase):
                 "fritzing/tests/boards/one/part.a.fzp": b"part",
                 "fritzing/tests/boards/one/README.txt": b"words",
                 "ipc2581/tests/boards/board.xml": b"ipc",
+                "gencad/tests/boards/board.cad": b"cad",
                 "odbpp/tests/boards/job/misc/info": b"info",
                 "odbpp/tests/boards/job/matrix/matrix": b"matrix",
                 "odbpp/tests/boards/job/steps/pcb/profile": b"profile",
                 "odbpp/tests/boards/archive.tgz": b"archive bytes",
+                "librepcb/tests/boards/one/.librepcb-project": b"2",
+                "librepcb/tests/boards/one/boards/a/board.lp": b"(librepcb_board)",
             }
             for name, data in fixtures.items():
                 path = root / "crates" / name
@@ -44,6 +47,7 @@ class FuzzSeeds(unittest.TestCase):
                 packed = {name: archive.read(name) for name in archive.namelist()}
             self.assertEqual(packed, {"part.a.fzp": b"part", "sketch.fz": b"sketch"})
             self.assertEqual((out / "ipc2581/boards_board.xml").read_bytes(), b"ipc")
+            self.assertEqual((out / "gencad/boards_board.cad").read_bytes(), b"cad")
             self.assertEqual((out / "odbpp/boards_archive.tgz").read_bytes(), b"archive bytes")
             frame = (out / "odbpp/boards_job.files").read_bytes()
             count, = struct.unpack_from("<H", frame)
@@ -63,6 +67,12 @@ class FuzzSeeds(unittest.TestCase):
             self.assertEqual(gzip.decompress((out / "odbpp/boards_job.tar.gz").read_bytes()), tar)
             with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
                 self.assertEqual({entry.name: archive.extractfile(entry).read() for entry in archive}, files)
+            frame_of_project = (out / "librepcb/one.files").read_bytes()
+            self.assertEqual(struct.unpack_from("<H", frame_of_project), (2,))
+            self.assertTrue(frame_of_project.endswith(b"(librepcb_board)"))
+            with zipfile.ZipFile(out / "librepcb/one.lppz") as packed:
+                self.assertEqual({name: packed.read(name) for name in packed.namelist()},
+                                 {".librepcb-project": b"2", "boards/a/board.lp": b"(librepcb_board)"})
             # The framing overhead counts toward the cap; skip a whole job,
             # rather than silently omitting files or truncating their bytes.
             small = root / "small"

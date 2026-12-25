@@ -1,5 +1,5 @@
 //! The physical stack: the board-context signal, dielectric and solder mask layers of the matrix,
-//! top to bottom, each with its thickness in the layer's `attrlist` (`.layer_dielectric`, in mm).
+//! top to bottom, each with its thickness in the layer's `attrlist` (`.layer_dielectric`, in the job's unit: the file states none).
 //! See docs/odbpp/format-notes.md.
 use super::*;
 use board_model::{Layer, LayerKind, Side, Stack, StackPosition};
@@ -26,7 +26,7 @@ fn note(severity: Severity, message: String) -> Note {
 }
 
 /// The thickness a layer's `attrlist` gives, and how many of its other attributes we leave out.
-fn read_thickness(bytes: &[u8]) -> Result<(f64, usize), ReadError> {
+fn read_thickness(bytes: &[u8], units: Units) -> Result<(f64, usize), ReadError> {
     let all = text_lines(bytes, MAX_ATTRLIST_BYTES, "an attrlist")?;
     if all.len() > MAX_ATTRIBUTES {
         return Err(bad("an attrlist has too many lines"));
@@ -39,6 +39,7 @@ fn read_thickness(bytes: &[u8]) -> Result<(f64, usize), ReadError> {
                 let v = v
                     .parse::<f64>()
                     .ok()
+                    .map(|v| units.length(v))
                     .filter(|v| v.is_finite() && (0.0..=MAX_LAYER_MM).contains(v))
                     .ok_or_else(|| bad("a layer thickness is not a number from 0 to 100 mm"))?;
                 if thickness.replace(v).is_some() {
@@ -70,6 +71,7 @@ fn stack_rows(matrix: &Matrix) -> Vec<&MatrixLayer> {
 fn thicknesses(
     tree: &dyn Tree,
     step: &str,
+    units: Units,
     rows: &[&MatrixLayer],
 ) -> Result<(Vec<f64>, usize), ReadError> {
     let mut out = Vec::with_capacity(rows.len());
@@ -84,8 +86,8 @@ fn thicknesses(
         let bytes = tree
             .file(&path, MAX_ATTRLIST_BYTES)?
             .ok_or_else(|| bad(format!("layer {} has no attrlist", l.name)))?;
-        let (t, o) =
-            read_thickness(&bytes).map_err(|e| bad(format!("layer {}: {}", l.name, reason(&e))))?;
+        let (t, o) = read_thickness(&bytes, units)
+            .map_err(|e| bad(format!("layer {}: {}", l.name, reason(&e))))?;
         out.push(t);
         other = other.saturating_add(o);
     }
@@ -102,8 +104,8 @@ fn reason(e: &ReadError) -> String {
 /// Reads the stack. A stack that cannot be read (a missing or unreadable thickness, fewer than two
 /// signal layers) gives the default one, 1.6 mm with 0.035 mm outer copper and 0.01 mm mask, and
 /// a warning that says why.
-pub(super) fn read(tree: &dyn Tree, step: &str, matrix: &Matrix) -> Built {
-    let rows = stack_rows(matrix);
+pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Built {
+    let rows = stack_rows(&job.matrix);
     let signals: Vec<&&MatrixLayer> = rows.iter().filter(|l| l.kind == "SIGNAL").collect();
     let measured = if signals.len() < 2 {
         Err(format!(
@@ -111,7 +113,7 @@ pub(super) fn read(tree: &dyn Tree, step: &str, matrix: &Matrix) -> Built {
             signals.len()
         ))
     } else {
-        thicknesses(tree, step, &rows).map_err(|e| reason(&e))
+        thicknesses(tree, step, job.info.units, &rows).map_err(|e| reason(&e))
     };
     match measured {
         Ok((t, other)) => measured_stack(&rows, &t, other),

@@ -1,0 +1,28 @@
+UNITS=INCH
+#
+#Num Features
+#
+F 4
+
+#
+#Feature symbol names
+#
+$0 rect39.370079x39.370079
+$1 rect59.055118x31.496063
+
+#
+#Feature attribute names
+#
+@0 .pad_usage
+@1 .smd
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+P 4.389764 -4.606299 0 P 0 9 90.0 ;0=0,1
+P 4.468504 -4.488189 1 P 0 9 90.0 ;0=0,1
+P 4.940945 -4.448819 0 P 0 9 270.0 ;0=0,1
+P 4.862205 -4.566929 1 P 0 9 270.0 ;0=0,1

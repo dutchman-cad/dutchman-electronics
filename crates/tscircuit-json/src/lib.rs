@@ -1558,6 +1558,7 @@ impl Reader {
                         line_styles: Default::default(),
                         default_colors: true,
                         view_colors: false,
+                        matte_mask: false,
                     }
                 },
                 // tscircuit's view opens the mask exactly over an uncovered pad or via.

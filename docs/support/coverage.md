@@ -23,26 +23,26 @@ The compact inventories on the linked pages are checked against this table.
 The detailed support descriptions qualify every read cell; none promises full
 format compliance or exact rendered output.
 
-| Neutral-model item | [Altium](altium.md) | [KiCad](kicad.md) | [Gerber](gerber.md) | [tscircuit](tscircuit.md) | [Eagle](eagle.md) | [IPC-2581](ipc2581.md) | [ODB++](odbpp.md) | [Fritzing](fritzing.md) |
-|---|---|---|---|---|---|---|---|---|
-| Outline | read | read | read | read | read | read | read | read |
-| Cutouts | read | read | read | read | read | read | read | read |
-| Thickness | read | read | read | read | read | read | read | not in the format |
-| Stack | read | read | read | read | read | read | read | not in the format |
-| Track | read | read | read | read | read | read | read | read |
-| TrackArc | read | read | read | noted | read | read | read | noted |
-| Via | read | read | read | read | read | read | read | read |
-| Pad | read | read | read | read | read | read | read | read |
-| PolygonPad | read | read | read | read | read | read | read | read |
-| Region | read | read | read | read | read | read | read | read |
-| Pours | read | read | read | read | noted | read | read | read |
-| Holes | read | read | read | read | read | read | read | read |
-| Slots | read | read | read | read | noted | read | read | noted |
-| Mask | read | read | read | read | read | read | read | not in the format |
-| Paste | noted | read | read | noted | noted | noted | read | not in the format |
-| Silkscreen | read | read | read | read | read | read | read | read |
-| Courtyards | noted | noted | not in the format | noted | noted | noted | noted | not in the format |
-| Components | read | read | read | read | read | read | read | read |
-| Nets | read | read | read | read | read | read | read | read |
-| Text | read | read | not in the format | read | read | noted | noted | read |
-| Dimensions | noted | noted | not in the format | noted | noted | noted | noted | not in the format |
+| Neutral-model item | [Altium](altium.md) | [KiCad](kicad.md) | [Gerber](gerber.md) | [tscircuit](tscircuit.md) | [Eagle](eagle.md) | [IPC-2581](ipc2581.md) | [ODB++](odbpp.md) | [LibrePCB](librepcb.md) | [GenCAD](gencad.md) | [Fritzing](fritzing.md) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Outline | read | read | read | read | read | read | read | read | read | read |
+| Cutouts | read | read | read | read | read | read | read | read | read | read |
+| Thickness | read | read | read | read | read | read | read | read | not in the format | not in the format |
+| Stack | read | read | read | read | read | read | read | read | not in the format | not in the format |
+| Track | read | read | read | read | read | read | read | read | read |
+| TrackArc | read | read | read | noted | read | read | read | read | noted |
+| Via | read | read | read | read | read | read | read | read | read |
+| Pad | read | read | read | read | read | read | read | read | read |
+| PolygonPad | read | read | read | read | read | read | read | read | read |
+| Region | read | read | read | read | read | read | read | read | noted | read |
+| Pours | read | read | read | read | noted | read | read | noted | noted | read |
+| Holes | read | read | read | read | read | read | read | read | read | read |
+| Slots | read | read | read | read | noted | read | read | read | noted | noted |
+| Mask | read | read | read | read | read | read | read | read | noted | not in the format |
+| Paste | noted | read | read | noted | noted | noted | read | read | noted | not in the format |
+| Silkscreen | read | read | read | read | read | read | read | read | noted | read |
+| Courtyards | noted | noted | not in the format | noted | noted | noted | noted | read | noted | not in the format |
+| Components | read | read | read | read | read | read | read | read | read | read |
+| Nets | read | read | read | read | read | read | read | read | read | read |
+| Text | read | read | not in the format | read | read | noted | noted | read | noted | read |
+| Dimensions | noted | noted | not in the format | noted | noted | noted | noted | not in the format | noted | not in the format |

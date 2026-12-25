@@ -2238,3 +2238,80 @@ fn a_cutout_as_an_arc_and_as_short_lines_is_one() {
     let cutouts = with_profile(&body).board.outline.cutouts;
     assert_eq!(cutouts.len(), 1);
 }
+
+/// A set whose outline has a name that says nothing: `top.gtl` holds a 10 mm track, and each
+/// further file is given with its commands.
+fn unnamed(files: &[(&str, &str)]) -> ReadOutcome {
+    let head = "%FSLAX24Y24*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\n";
+    let file = |name: &str, body: &str| SetFile {
+        name: name.to_string(),
+        bytes: format!("{head}{body}M02*\n").into_bytes(),
+    };
+    let mut set = vec![file("top.gtl", "X50000Y30000D02*\nX150000Y70000D01*\n")];
+    set.extend(files.iter().map(|(name, body)| file(name, body)));
+    read_set("top.gtl", &set).unwrap_or_else(|e| panic!("{e}"))
+}
+
+const EDGE: &str = "X20000Y20000D02*\nX180000Y20000D01*\nX180000Y80000D01*\n\
+                    X20000Y80000D01*\nX20000Y20000D01*\n";
+
+#[test]
+fn the_only_drawing_around_the_copper_is_the_outline() {
+    let out = unnamed(&[
+        ("board.xyz", EDGE),
+        // A drawing beside the copper.
+        ("notes.xyz", "X20000Y90000D02*\nX180000Y90000D01*\n"),
+    ]);
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    let said = |words: &str| out.notes.iter().any(|n| n.message.contains(words));
+    assert!(said("we read board.xyz as the board outline"));
+    assert!(said("say what they are for: notes.xyz"));
+}
+
+/// A drawing without a role can hold the outlines of parts beside the board's edge.
+#[test]
+fn only_the_edge_is_taken_from_a_drawing_without_a_role() {
+    let part = "X50000Y40000D02*\nX70000Y40000D01*\nX70000Y50000D01*\nX50000Y50000D01*\n\
+                X50000Y40000D01*\n";
+    let drawing = format!("{EDGE}{part}");
+    let out = unnamed(&[("board.xyz", drawing.as_str())]);
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    assert!(out.board.outline.cutouts.is_empty());
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "1 closed path(s) inside it were not read as cutouts"
+    ));
+}
+
+/// A file that cannot be read could be the outline as well as the other one.
+#[test]
+fn no_outline_is_chosen_beside_a_file_that_cannot_be_read() {
+    // A macro that is none is found only when the file is read in full.
+    let out = unnamed(&[("board.xyz", EDGE), ("other.xyz", "%AMBAD*nonsense*%\n")]);
+    assert!(out.board.outline.outer.segments.is_empty());
+    assert!(has_note(&out, Severity::Warning, "other.xyz was omitted"));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "board.xyz was not taken for the board outline"
+    ));
+}
+
+#[test]
+fn an_outline_that_is_not_certain_stays_unread() {
+    let frame = "X0Y0D02*\nX990000Y0D01*\nX990000Y990000D01*\nX0Y990000D01*\nX0Y0D01*\n";
+    let area = format!("G36*\n{EDGE}G37*\n");
+    let flash = format!("{EDGE}X30000Y30000D03*\n");
+    for files in [
+        // Two files have the same right to it.
+        vec![("one.xyz", EDGE), ("two.xyz", EDGE)],
+        // The frame of a sheet, a filled area such as a copper plane, and pads.
+        vec![("one.xyz", frame)],
+        vec![("one.xyz", area.as_str())],
+        vec![("one.xyz", flash.as_str())],
+    ] {
+        let out = unnamed(&files);
+        assert!(out.board.outline.outer.segments.is_empty(), "{files:?}");
+    }
+}

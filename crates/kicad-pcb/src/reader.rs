@@ -535,6 +535,8 @@ struct Reader {
     zones_left: zones::Left,
     /// Copper zones without copper, by what and where they are and whether they are kept.
     unfilled: BTreeMap<(String, bool, bool), usize>,
+    /// The nets of the zones whose fill is not in the file.
+    unfilled_nets: BTreeSet<String>,
     footprint_pours: usize,
 }
 
@@ -2916,11 +2918,16 @@ impl Reader {
         if filled == 0 && !copper.is_empty() {
             // KiCad 10.0.9 saves a zone it never filled as `(fill …)`, and a zone it filled as
             // `(fill yes …)`, also when nothing was left (`k10-zone-unfilled`).
+            let left_empty =
+                !lost_fill && !self.old && n.child("fill").is_some_and(|f| f.has_flag("yes"));
+            if !left_empty {
+                self.unfilled_nets.extend(net.clone());
+            }
             let why = if lost_fill {
                 ""
             } else if self.old {
                 ", saved without a fill"
-            } else if n.child("fill").is_some_and(|f| f.has_flag("yes")) {
+            } else if left_empty {
                 ", left empty by KiCad's fill, for lack of room or of anything of the net to reach"
             } else {
                 ", never filled"
@@ -5209,6 +5216,7 @@ pub(crate) fn read(
         pad_zones: BTreeMap::new(),
         zones_left: zones::Left::new(),
         unfilled: BTreeMap::new(),
+        unfilled_nets: BTreeSet::new(),
         footprint_pours: 0,
         part_fields: PartFields::default(),
         step,
@@ -5378,6 +5386,18 @@ pub(crate) fn read(
                     .into(),
             ),
             joined.open_chains,
+        );
+    }
+    // A smaller gap is rounding, and says nothing about the drawing.
+    if joined.widest_gap > crate::geom::JOIN_TOLERANCE {
+        r.tally.add(
+            Severity::Warning,
+            format!(
+                "board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up \
+                 to {:.3} mm, because nothing on that layer closes without that. Check the \
+                 outline in KiCad",
+                joined.widest_gap
+            ),
         );
     }
     if joined.outside > 0 {
@@ -5741,6 +5761,7 @@ pub(crate) fn read(
                 pads: r.pad_zones,
                 unfilled_read_notes: unfilled_read,
                 unfilled_kept_notes: unfilled_kept,
+                unfilled_nets: r.unfilled_nets,
                 notes: BTreeMap::new(),
             },
             shown_names,

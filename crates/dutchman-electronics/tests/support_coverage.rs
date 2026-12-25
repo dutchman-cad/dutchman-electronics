@@ -22,6 +22,8 @@ const READERS: &[(&str, &str)] = &[
     ("Eagle", "eagle"),
     ("IPC-2581", "ipc2581"),
     ("ODB++", "odbpp"),
+    ("LibrePCB", "librepcb"),
+    ("GenCAD", "gencad"),
     ("Fritzing", "fritzing"),
 ];
 

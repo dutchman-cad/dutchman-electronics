@@ -94,6 +94,10 @@
       "diameters": [
         0.9,
         0.9
+      ],
+      "diameters_in_fusion_step": [
+        0.02285625,
+        0.02285625
       ]
     }
   },

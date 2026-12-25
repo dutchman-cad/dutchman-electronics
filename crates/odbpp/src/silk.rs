@@ -138,10 +138,11 @@ pub(super) fn read(
             left.missing = left.missing.saturating_add(1);
             continue;
         };
-        let parsed = copper::parse_as(&bytes, true, false).map_err(|e| match e {
-            ReadError::Invalid(s) => bad(format!("{}: {s}", matrix_layer.name)),
-            other => other,
-        })?;
+        let parsed =
+            copper::parse_as(&bytes, job.info.units, true, false).map_err(|e| match e {
+                ReadError::Invalid(s) => bad(format!("{}: {s}", matrix_layer.name)),
+                other => other,
+            })?;
         let index = board.layers.len();
         board.layers.push(Layer {
             name: matrix_layer.name.clone(),

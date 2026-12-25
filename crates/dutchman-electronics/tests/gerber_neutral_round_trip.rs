@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+#[path = "support/board_difference.rs"]
+mod board_difference;
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
 use neutral_round_trip::{close, files, near, same_angle, same_contour, Target, Trip};
@@ -139,6 +141,24 @@ fn every_set_survives_kicad_or_says_what_it_lost() {
 #[test]
 fn every_set_survives_circuit_json_or_says_what_it_lost() {
     every_set(Target::Circuit, &[("objects", Trip::check)]);
+}
+
+#[test]
+fn what_the_shared_checks_leave_out_is_kept_or_named_too() {
+    for target in BOTH {
+        every_set(target, &[("the rest", board_difference::check_the_rest)]);
+    }
+}
+
+/// Circuit JSON goes on to KiCad, and KiCad to Circuit JSON and to KiCad a second time.
+#[test]
+fn what_comes_back_goes_on_without_a_silent_loss() {
+    for target in BOTH {
+        every_set(
+            target,
+            &[("the next trip", board_difference::check_the_next_trip)],
+        );
+    }
 }
 
 #[test]
