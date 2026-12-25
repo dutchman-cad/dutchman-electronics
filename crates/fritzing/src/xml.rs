@@ -24,6 +24,8 @@ pub(crate) struct Node {
     pub children: Vec<usize>,
     /// The element's own text, kept for `title`, `text`, `tspan`, and `style` only.
     pub text: String,
+    /// Whether some of that text is left out, because it is too long.
+    pub is_cut: bool,
 }
 
 impl Node {
@@ -146,8 +148,13 @@ impl Tree {
             return;
         };
         let kept = matches!(node.name.as_str(), "title" | "text" | "tspan" | "style");
-        if kept && node.text.len().saturating_add(text.len()) <= MAX_TEXT_BYTES {
+        if !kept {
+            return;
+        }
+        if node.text.len().saturating_add(text.len()) <= MAX_TEXT_BYTES {
             node.text.push_str(text);
+        } else {
+            node.is_cut = true;
         }
     }
 

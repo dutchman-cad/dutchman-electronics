@@ -197,8 +197,11 @@ impl Picture {
                 ..Self::default()
             },
         };
-        // A rule for more than a class may paint any shape, so none of them is sure.
-        let is_plain = tree.named("style").all(|sheet| only_classes(&sheet.text));
+        // A rule for more than a class may paint any shape, so none of them is sure. The same
+        // holds for a sheet that is too long to be kept whole.
+        let is_plain = tree
+            .named("style")
+            .all(|sheet| !sheet.is_cut && only_classes(&sheet.text));
         let start = State {
             matrix,
             filled: true,
@@ -670,6 +673,9 @@ mod tests {
         for sheet in ["circle{fill:none}", ".a circle{fill:none}", "#b{}", "*{}"] {
             assert_eq!(with(sheet), [true, true], "{sheet}");
         }
+        // We keep 10,000 bytes of a sheet, and a longer one may say anything.
+        let long = ".a{fill:red}".repeat(1_000);
+        assert_eq!(with(&long), [true, true]);
     }
 
     #[test]
