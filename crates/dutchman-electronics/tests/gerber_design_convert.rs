@@ -37,7 +37,14 @@ fn a_converted_board_has_the_paste_the_drawings_and_the_part_fields() {
         text.lines().filter(|l| l.contains(&end)).count()
     };
     assert_eq!(drawn("F.Paste"), 3, "drawn paste openings");
-    assert_eq!(drawn("F.Fab"), 1, "the assembly drawing");
+    // The assembly drawing is a line of 0.1 from (4, 7) to (8, 7), as it is in the set.
+    assert_eq!(drawn("F.Fab"), 0, "filled shapes on F.Fab");
+    let line = "(gr_line (start 4 -7) (end 8 -7) (stroke (width 0.1)";
+    let lines = text
+        .lines()
+        .filter(|l| l.contains(line) && l.contains("(layer \"F.Fab\")"))
+        .count();
+    assert_eq!(lines, 1, "the assembly drawing");
     for wanted in ["Manufacturer part number", "R-10K", "Mount type"] {
         assert!(text.contains(wanted), "{wanted}");
     }
