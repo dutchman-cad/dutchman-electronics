@@ -2322,21 +2322,7 @@ fn components_accepting(
                     .notes
                     .push(json!({"severity": "Degraded", "message": message}));
             }
-            // Sized once, so that the extra bodies below sit on the body as written. A body
-            // comes with what its note says about its size, and whether it stands in for one
-            // that could not be built.
-            let older = |found| {
-                let (found, note) = sized(p, found);
-                (found, note, false)
-            };
-            let found = if extruded_body {
-                recognizer.recognize_over_body(p).map(older).or_else(|| {
-                    let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
-                    Some((chosen.found, Some(chosen.note), chosen.stands_in))
-                })
-            } else {
-                recognizer.recognize(p).map(older)
-            };
+            let found = standard_body(recognizer, p, extruded_body);
             if let Some((found, height_note, stands_in)) = found {
                 let origin = if stands_in {
                     "standing in for the board's extruded body, which could not be built"
@@ -2858,9 +2844,30 @@ fn retained_body(
     kept
 }
 
+/// The standard body that the package writes for a part, with what its note says about its size,
+/// and whether it stands in for an extruded body of the file that could not be built. Sized once,
+/// so that extra bodies sit on the body as written.
+pub(crate) fn standard_body(
+    recognizer: &Recognizer<'_>,
+    p: &Placement,
+    extruded_body: bool,
+) -> Option<(Standard, Option<Value>, bool)> {
+    let older = |found| {
+        let (found, note) = sized(p, found);
+        (found, note, false)
+    };
+    if !extruded_body {
+        return recognizer.recognize(p).map(older);
+    }
+    recognizer.recognize_over_body(p).map(older).or_else(|| {
+        let chosen = over_block::choose(p, recognizer.recognize(p)?)?;
+        Some((chosen.found, Some(chosen.note), chosen.stands_in))
+    })
+}
+
 /// A recognized package sized to the part's height, when its file gives one (a Gerber set's
 /// `.CHgt`), with the note for the body saying so, or why the standard height stays.
-pub(crate) fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
+fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
     let Some(height) = p.height else {
         return (found, None);
     };

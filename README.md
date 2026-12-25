@@ -231,7 +231,8 @@ see-through is hidden. Keep that folder with the board.
 We replace a different file of the same name only with `--force`. Even then we never replace a file
 that the conversion reads, a 3D model file that a KiCad or Circuit JSON board names, in whatever
 way it writes the path, or a project or rules file beside `--out` when the board itself is not
-there, and a conversion that fails leaves the old files as they were.
+there, and a conversion that fails leaves the old files as they were. A board-data or model file
+that already holds exactly what we would write stays as it is, without `--force`.
 
 A tscircuit Circuit JSON file gets the same folder, and links each file by a path from its own
 folder, so keep them together. A tool has to be told that folder, or run in it, to load them.

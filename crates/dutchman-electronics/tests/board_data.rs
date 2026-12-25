@@ -279,6 +279,45 @@ fn convert_writes_the_file_beside_its_output() {
 }
 
 #[test]
+fn convert_keeps_the_same_data_file_and_refuses_a_different_one() {
+    let folder = std::env::temp_dir().join(format!("board-data-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let data = folder.join("out.board-data.json");
+    let request = |target, name: &str| convert::Request {
+        input: board("leds.kicad_pcb"),
+        target,
+        out: folder.join(name),
+        notes: false,
+        strict: false,
+        force: false,
+        board: None,
+        project: None,
+        entry: None,
+        look: Default::default(),
+        model_map: None,
+    };
+    let first = convert::run(&request(Target::Kicad, "out.kicad_pcb"));
+    assert!(first.written.unwrap().contains(&data));
+    let held = std::fs::read(&data).unwrap();
+
+    // The same board to another target gives the same bytes, so the file is no obstacle.
+    let second = convert::run(&request(Target::Tscircuit, "out.circuit.json"));
+    assert!(!second.written.unwrap().contains(&data));
+    assert_eq!(std::fs::read(&data).unwrap(), held);
+
+    std::fs::write(&data, b"mine\n").unwrap();
+    let third = convert::run(&request(Target::Neutral, "out.json"));
+    let why = third.written.unwrap_err();
+    assert!(
+        why.contains("out.board-data.json") && why.contains("--force"),
+        "{why}"
+    );
+    assert_eq!(std::fs::read(&data).unwrap(), b"mine\n");
+    assert!(!folder.join("out.json").exists());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
 fn a_net_with_very_many_leds_and_resistors_is_bounded() {
     let mut text = String::from(
         "(kicad_pcb (version 20260206) (generator \"pcbnew\") (general (thickness 1.6))\n\
