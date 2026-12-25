@@ -79,6 +79,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:1921` | hidden 3D model(s) were left out, as KiCad hides them |
 | `crates/kicad-pcb/src/reader.rs:2280` | pad(s) with unreadable numbers |
 | `crates/kicad-pcb/src/reader.rs:3064` | chain(s) of Edge.Cuts lines that do not close were left out of the outline |
+| `crates/kicad-pcb/src/reader.rs` | further board(s) with an outline of their own on Edge.Cuts were read beside the biggest one |
 | `crates/kicad-pcb/src/reader.rs:3073` | closed Edge.Cuts shape(s) outside the outline were left out |
 | `crates/gerber/src/component.rs:171` | placed {} part(s) from the component layers {}, with no 3D models (a part whose  pads make a package the package writer knows gets its standard body); the layers'  outlines, pins, and other objects are not part of the board model and were not read |
 | `crates/gerber/src/component.rs:182` | {} ComponentMain flash(es) without a .C (reference designator) were left out: {} |

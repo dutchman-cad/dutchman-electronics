@@ -26,16 +26,55 @@ fn line(a: &str, b: &str) -> String {
 }
 
 #[test]
-fn a_second_board_is_named_with_its_size_and_place() {
+fn shapes_beside_the_board_are_boards_with_their_own_cutouts() {
+    // The smaller board comes first in the file, and the cutout before its board.
     let out = read(
-        "(gr_rect (start 40 5) (end 52 13) (layer \"Edge.Cuts\"))
-  (gr_rect (start 60 5) (end 62 7) (layer \"Edge.Cuts\"))",
+        "(gr_rect (start 60 5) (end 62 7) (layer \"Edge.Cuts\"))
+  (gr_rect (start 42 7) (end 44 9) (layer \"Edge.Cuts\"))
+  (gr_rect (start 3 3) (end 5 5) (layer \"Edge.Cuts\"))
+  (gr_rect (start 40 5) (end 52 13) (layer \"Edge.Cuts\"))",
+    );
+    let said = note(&out, "outline of their own").unwrap();
+    assert!(said.starts_with("2 further board(s)"), "{said}");
+    assert_eq!(note(&out, "omitted"), None);
+    let cutouts: Vec<usize> = out.board.outlines().map(|o| o.cutouts.len()).collect();
+    assert_eq!(cutouts, [1, 1, 0]);
+    let left = |o: &board_model::Outline| match o.outer.segments[0] {
+        board_model::Segment::Line { from, to } => from.x.min(to.x),
+        ref other => panic!("{other:?}"),
+    };
+    assert_eq!(left(&out.board.more_outlines[1]), 60.0);
+}
+
+#[test]
+fn only_so_many_boards_are_read() {
+    let items: String = (0..70)
+        .map(|i| {
+            let x = 40 + 3 * i;
+            format!(
+                "(gr_rect (start {x} 5) (end {} 7) (layer \"Edge.Cuts\"))",
+                x + 2
+            )
+        })
+        .collect();
+    let out = read(&items);
+    assert_eq!(out.board.outlines().count(), 64);
+    let said = note(&out, "outside the outline were omitted").unwrap();
+    assert!(said.starts_with("7 closed"), "{said}");
+}
+
+#[test]
+fn a_shape_across_the_edge_is_named_with_its_size_and_place() {
+    // The first reaches over the board's edge, the second over the first.
+    let out = read(
+        "(gr_rect (start 28 5) (end 40 13) (layer \"Edge.Cuts\"))
+  (gr_rect (start 29 6) (end 31 8) (layer \"Edge.Cuts\"))",
     );
     let said = note(&out, "outside the outline were omitted").unwrap();
     assert!(said.starts_with("2 closed"), "{said}");
     assert!(said.contains("missing"), "{said}");
     assert!(said.contains("12.000 by 8.000 mm"), "{said}");
-    assert!(said.contains("X 40.000, Y 5.000"), "{said}");
+    assert!(said.contains("X 28.000, Y 5.000"), "{said}");
     assert_eq!(out.board.outline.outer.segments.len(), 4);
     assert!(out.board.outline.cutouts.is_empty());
 }
