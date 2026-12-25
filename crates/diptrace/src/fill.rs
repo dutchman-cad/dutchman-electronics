@@ -91,10 +91,7 @@ fn parse(text: &str, pours: usize) -> Option<Vec<Fill>> {
         }
         let point = |x: &f64, y: &f64| Point { x: *x, y: *y };
         if kind == "P" {
-            let points = numbers.chunks_exact(2).filter_map(|n| match n {
-                [x, y] => Some(point(x, y)),
-                _ => None,
-            });
+            let points = numbers.as_chunks::<2>().0.iter().map(|[x, y]| point(x, y));
             fill.edges.push(points.collect());
             continue;
         }

@@ -302,7 +302,7 @@ fn only_the_vias_in_the_drill_files_are_holes() {
     // The drill files have the through holes (42, 14), (42, 4), and (30, 26), and the one from
     // the top to the plane at (46, 14). Three marks of the file are no holes.
     let board = read("10-via-marks/b10.dipxml").board;
-    let mut found: Vec<(i64, i64, Option<(usize, usize)>)> = (board.copper.iter())
+    let mut found: Vec<_> = (board.copper.iter())
         .filter_map(|item| match item {
             CopperItem::Via { at, layers, .. } => {
                 Some((at.x.round() as i64, at.y.round() as i64, *layers))
