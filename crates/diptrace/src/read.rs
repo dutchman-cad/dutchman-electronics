@@ -1219,7 +1219,7 @@ impl<'t> Reader<'t> {
             return Ok(());
         }
         // A drawing without a width of its own has the width of its layer.
-        let width = self.size(shape, "LineWidth").or_else(|| match target {
+        let width = self.size(shape, "LineWidth").or(match target {
             Target::Silk(_) => self.silk_pen,
             _ => None,
         });
