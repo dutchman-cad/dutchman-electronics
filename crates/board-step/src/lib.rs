@@ -1343,6 +1343,7 @@ fn profile_with_filter(
     // Cutouts first, as the file gives them.
     let mut openings: Vec<Vec<Edge2>> = Vec::new();
     let mut opening_polys: Vec<(Vec<Point>, (Point, Point))> = Vec::new();
+    let mut outside: Vec<usize> = Vec::new();
     for (index, cutout) in board.outline.cutouts.iter().enumerate() {
         let mut edges = match contour_edges(cutout) {
             Ok(edges) => edges,
@@ -1358,24 +1359,17 @@ fn profile_with_filter(
         let inside_outer = notch::internal(&outer, &edges);
         if !inside_outer {
             if let Some(notched) = notch::subtract(&outer, &edges) {
-                notes.push(Note {
-                    severity: if notched == outer {
-                        Severity::Dropped
-                    } else {
-                        Severity::Info
-                    },
-                    message: if notched == outer {
-                        format!(
-                            "cutout {} lies outside the board and was not cut",
-                            index.saturating_add(1)
-                        )
-                    } else {
-                        format!(
+                if notched == outer {
+                    outside.push(index.saturating_add(1));
+                } else {
+                    notes.push(Note {
+                        severity: Severity::Info,
+                        message: format!(
                             "cutout {} was subtracted from the board edge as an exact notch",
                             index.saturating_add(1)
-                        )
-                    },
-                });
+                        ),
+                    });
+                }
                 outer = notched;
                 outer_poly = polygon(&outer);
                 continue;
@@ -1396,6 +1390,20 @@ fn profile_with_filter(
         opening_polys.push((poly, b));
         openings.push(edges);
     }
+    match outside.as_slice() {
+        [] => {}
+        [index] => notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("cutout {index} lies outside the board and was not cut"),
+        }),
+        several => notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{} cutouts lie outside the board and were not cut",
+                several.len()
+            ),
+        }),
+    }
 
     // Then drilled holes, skipping any that would touch the edge or a cutout. Holes that overlap
     // are cut as one opening. Point contacts retain separate exact loops; overlaps of
@@ -1404,7 +1412,9 @@ fn profile_with_filter(
     holes.sort_by(|a, b| (a.at.x - a.radius).total_cmp(&(b.at.x - b.radius)));
     let mut index: RTree<DrillEntry> = RTree::new();
     let mut kept: Vec<Drill> = Vec::new();
-    let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
+    let (mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize);
+    // Holes beside the board, and the box around them.
+    let mut beside: Option<(usize, Point, Point)> = None;
     let mut crowded = 0usize;
     let mut edge_holes = Vec::new();
     for mut hole in holes {
@@ -1424,6 +1434,25 @@ fn profile_with_filter(
                 .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE))
             || (hole.shape.is_some() && shape_clear(hole, &outer, &outer_poly, true));
         if !clear_of_edge {
+            let far = !inside(&outer_poly, hole.at)
+                && outer
+                    .iter()
+                    .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE);
+            if far {
+                let (count, low, high) = beside.unwrap_or((0, hole.at, hole.at));
+                beside = Some((
+                    count.saturating_add(1),
+                    Point {
+                        x: low.x.min(hole.at.x),
+                        y: low.y.min(hole.at.y),
+                    },
+                    Point {
+                        x: high.x.max(hole.at.x),
+                        y: high.y.max(hole.at.y),
+                    },
+                ));
+                continue;
+            }
             let clear = opening_polys
                 .iter()
                 .zip(&openings)
@@ -1457,7 +1486,7 @@ fn profile_with_filter(
             } else if !clear {
                 "the edge drill interacts with a cutout or another drill, or exceeds the neighboring-hole limit"
             } else {
-                "the round edge drill does not form an isolated two-crossing notch (tangent, curved-wall, and wholly outside cases are not supported)"
+                "the round edge drill does not form an isolated two-crossing notch (tangent and curved-wall cases are not supported)"
             };
             notes.push(Note {
                 severity: Severity::Dropped,
@@ -1466,7 +1495,6 @@ fn profile_with_filter(
                     hole.at.x, hole.at.y
                 ),
             });
-            at_edge = at_edge.saturating_add(1);
             continue;
         }
         let clear_of_cutouts = opening_polys
@@ -1521,12 +1549,21 @@ fn profile_with_filter(
         ));
         kept.push(hole);
     }
+    if let Some((count, low, high)) = beside {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{count} drilled hole(s) lie wholly outside the board, between ({}, {}) and \
+                 ({}, {}), and were not cut",
+                low.x, low.y, high.x, high.y
+            ),
+        });
+    }
     for (count, why) in [
         (
             crowded,
             "exceed the bounded neighboring-hole comparison limit",
         ),
-        (at_edge, "touch or cross the board edge with unsupported geometry (non-round or partial-depth drill, tangency, curved wall, interacting opening, or other than two crossings)"),
         (in_cutout, "touch or fall inside a cutout"),
         (mixed, "overlap a hole with a different layer span"),
     ] {

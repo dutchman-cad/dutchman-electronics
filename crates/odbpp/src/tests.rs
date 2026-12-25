@@ -43,7 +43,11 @@ fn info_refuses_what_it_cannot_trust() {
         Err(ReadError::TooLarge { .. })
     ));
     assert!(matches!(
-        info::parse(b"UNITS=INCH\n"),
+        info::parse(b"UNITS=MICRON\n"),
+        Err(ReadError::NotYet(why)) if why.contains("MICRON")
+    ));
+    assert!(matches!(
+        info::parse(b"UNITS=\n"),
         Err(ReadError::NotYet(_))
     ));
 }
@@ -341,7 +345,7 @@ fn hostile_profiles_are_refused_not_crashed_on() {
         (format!("{SQUARE}S P 0\nSE\n"), "several surfaces"),
         (SQUARE.replace("S P 0", "S P 0\nS P 0"), "inside a surface"),
         (SQUARE.replace("OE\n", "OE\nOC 1 2 3\n"), "not understood"),
-        (SQUARE.replace("UNITS=MM", "UNITS=INCH"), "INCH"),
+        (SQUARE.replace("UNITS=MM", "UNITS=MICRON"), "MICRON"),
         (
             SQUARE.replace("SE\n", "OB 1 1 I\nOS 1 1\nOS 2 1\nOS 2 2\nOS 1 1\nOE\nSE\n"),
             "several board contours",
@@ -394,7 +398,7 @@ fn profile_and_edge_counts_are_bounded() {
     assert!(read_err(&job, &t3).contains("too many symbols"));
     t3.0.insert(
         "steps/pcb/layers/edge.cuts/features".into(),
-        b"UNITS=INCH\n".to_vec(),
+        b"UNITS=MICRON\n".to_vec(),
     );
     assert!(matches!(job.read(&t3), Err(ReadError::NotYet(_))));
 }
@@ -681,7 +685,7 @@ fn net_names_follow_the_feature_position() {
 
 #[test]
 fn hostile_copper_is_refused_not_crashed_on() {
-    assert!(copper_err("UNITS=INCH\nF 0\n").contains("INCH"));
+    assert!(copper_err("UNITS=MICRON\nF 0\n").contains("MICRON"));
     assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\n").contains("not closed"));
     assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\nOB 1 1 I\n").contains("not closed"));
     assert!(copper_err("UNITS=MM\nS P 0\nS P 0\n").contains("not closed"));
@@ -743,7 +747,7 @@ fn hostile_drill_features_are_refused() {
         b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n".to_vec(),
     );
     for text in [
-        "UNITS=INCH".to_string(),
+        "UNITS=MICRON".to_string(),
         "F 100001".to_string(),
         "x".repeat(4097),
         "$0 r400\n$0 r400".to_string(),
@@ -1115,7 +1119,7 @@ fn copper_and_silkscreen_layers_without_a_features_file_are_counted() {
 }
 
 #[test]
-fn parts_in_other_units_are_refused_not_misplaced() {
+fn parts_follow_the_unit_of_their_own_file() {
     let (job, mut t) = part_job("R1");
     let at = job.read(&t).expect("reads").board.components[0].at;
     assert_eq!((at.x, at.y), (1.0, 2.0));
@@ -1123,7 +1127,11 @@ fn parts_in_other_units_are_refused_not_misplaced() {
     let text = String::from_utf8(t.0[path].clone()).expect("text");
     let inches = text.replace("UNITS=MM", "UNITS=INCH");
     t.0.insert(path.into(), inches.into_bytes());
-    assert!(matches!(job.read(&t), Err(ReadError::NotYet(why)) if why.contains("INCH")));
+    let at = job.read(&t).expect("reads").board.components[0].at;
+    assert!((at.x - 25.4).abs() < 1e-9 && (at.y - 50.8).abs() < 1e-9);
+    let microns = text.replace("UNITS=MM", "UNITS=MICRON");
+    t.0.insert(path.into(), microns.into_bytes());
+    assert!(matches!(job.read(&t), Err(ReadError::NotYet(why)) if why.contains("MICRON")));
 }
 
 #[test]
@@ -1273,4 +1281,106 @@ fn an_unreadable_netlist_or_document_layer_does_not_refuse_the_board() {
     ] {
         assert!(notes.iter().any(|n| n.contains(what)), "{notes:?}");
     }
+}
+
+// ---- Units -----------------------------------------------------------------------------------
+
+/// The small job, its files without a unit line of their own, in a job of the unit `units`.
+fn unsaid(units: &str) -> (Job, MemTree) {
+    let (_, mut t) = copper_job(&format!(
+        "{SYMBOLS}L 1 2 3 4 0 P 0\nP 5 5 1 P 0 8 30.0 ;0=0,1\n"
+    ));
+    for bytes in t.0.values_mut() {
+        let text = String::from_utf8(std::mem::take(bytes)).expect("text");
+        *bytes = text.replace("UNITS=MM\n", "").into_bytes();
+    }
+    let info = format!("UNITS={units}\n");
+    let job = read_job(info.as_bytes(), STACK_MATRIX.as_bytes()).expect("job");
+    (job, t)
+}
+
+/// The track's end and width, the pad's place, size, and turn, and the outline's area.
+fn measures(job: &Job, t: &MemTree) -> [f64; 7] {
+    let board = job.read(t).expect("reads").board;
+    let mut out = [0.0; 7];
+    for item in &board.copper {
+        match item {
+            CopperItem::Track { to, width, .. } => {
+                out[0] = to.y;
+                out[1] = *width;
+            }
+            CopperItem::Pad {
+                at,
+                size_x,
+                rotation_deg,
+                ..
+            } => {
+                out[2] = at.x;
+                out[3] = *size_x;
+                out[4] = *rotation_deg;
+            }
+            _ => {}
+        }
+    }
+    out[5] = signed_area(&board.outline.outer);
+    out[6] = board.thickness.unwrap_or_default();
+    out
+}
+
+fn same(a: [f64; 7], b: [f64; 7]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9)
+}
+
+#[test]
+fn a_file_without_a_unit_line_is_in_the_unit_of_its_job() {
+    let mm = [4.0, 0.5, 5.0, 0.9, 330.0, 100.0, 1.6];
+    let (job, t) = unsaid("MM");
+    assert!(same(measures(&job, &t), mm), "{:?}", measures(&job, &t));
+    // The same numbers in inches: lengths grow 25.4 times, an angle stays.
+    let (job, t) = unsaid("INCH");
+    let inch = [101.6, 12.7, 127.0, 22.86, 330.0, 64516.0, 40.64];
+    assert!(same(measures(&job, &t), inch), "{:?}", measures(&job, &t));
+}
+
+#[test]
+fn a_file_that_states_its_unit_uses_that_one() {
+    // The job is in inches; its copper file says millimeters.
+    let (job, mut t) = unsaid("INCH");
+    let path = "steps/pcb/layers/f.cu/features";
+    let text = String::from_utf8(t.0[path].clone()).expect("text");
+    t.0.insert(path.into(), format!("UNITS=MM\n{text}").into_bytes());
+    let mixed = [4.0, 0.5, 5.0, 0.9, 330.0, 64516.0, 40.64];
+    assert!(same(measures(&job, &t), mixed), "{:?}", measures(&job, &t));
+    // The unit line counts wherever it stands, and twice the same unit is one unit.
+    t.0.insert(
+        path.into(),
+        format!("UNITS=MM\n{text}UNITS=MM\n").into_bytes(),
+    );
+    assert!(same(measures(&job, &t), mixed));
+    t.0.insert(
+        path.into(),
+        format!("UNITS=MM\n{text}UNITS=INCH\n").into_bytes(),
+    );
+    assert!(read_err(&job, &t).contains("two different units"));
+}
+
+#[test]
+fn a_length_is_bounded_after_it_is_in_millimeters() {
+    // 100,000 mm is the limit: 3,900 inches are under it, 4,000 are over it.
+    let copper = |x: &str| {
+        let (job, t) = copper_job(&format!(
+            "UNITS=INCH\n$0 r10.0\nL {x} 0 1 1 0 P 0\nL 0 0 1 1 0 P 0\n"
+        ));
+        job.read(&t).expect("reads").board.copper.len()
+    };
+    assert_eq!(copper("3900"), 2);
+    for x in ["4000", "1e300", "1.7e308", "inf", "NaN"] {
+        assert_eq!(copper(x), 1, "{x}");
+    }
+    // A symbol of 100 mm is the largest: 3,900 mils are 99.06 mm.
+    let symbol = |name: &str| {
+        let (job, t) = copper_job(&format!("UNITS=INCH\n$0 {name}\nL 0 0 1 1 0 P 0\n"));
+        job.read(&t).expect("reads").board.copper.len()
+    };
+    assert_eq!((symbol("r3900"), symbol("r4000")), (1, 0));
 }

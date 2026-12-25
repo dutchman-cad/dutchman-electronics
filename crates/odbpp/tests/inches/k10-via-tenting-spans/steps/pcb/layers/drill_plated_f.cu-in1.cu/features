@@ -1,0 +1,25 @@
+UNITS=INCH
+#
+#Num Features
+#
+F 1
+
+#
+#Feature symbol names
+#
+$0 r15.748031
+
+#
+#Feature attribute names
+#
+@0 .drill
+@1 .geometry
+
+#
+#Feature attribute text strings
+#
+&0 VIA_ROUNDD800000
+#
+#Layer features
+#
+P 5.118110 -4.527559 0 P 0 8 0.0 ;0=2,1=0

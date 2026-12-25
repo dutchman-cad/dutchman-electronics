@@ -1390,6 +1390,9 @@ pub struct ZoneSettings {
     /// The messages of the [`Board::pour_notes`] about zones without copper, which hold only for
     /// an output that keeps zones.
     pub unfilled_kept_notes: std::collections::BTreeSet<String>,
+    /// Nets with a zone whose fill is not in the file, so that the copper that joins their parts
+    /// is missing here. A zone that was filled and stayed empty does not count.
+    pub unfilled_nets: std::collections::BTreeSet<String>,
     /// What the reader says about one pour, by index into [`Board::pours`]. As for
     /// [`Board::pour_notes`], only a conversion that keeps the pour as a zone reports these.
     pub notes: std::collections::BTreeMap<usize, Vec<Note>>,

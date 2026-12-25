@@ -76,29 +76,92 @@ struct HoleHit {
     layer: usize,
 }
 
-fn number(s: &str) -> Result<f64, ReadError> {
-    s.parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && v.abs() <= 100_000.0)
-        .ok_or_else(|| bad("drills: invalid or excessive number"))
+/// Sizes this close, in mm, are the same size.
+const SAME_SIZE: f64 = 0.000001;
+
+/// A size of a tool: in mm, and how far it can be from the true size, because the file rounds it
+/// to its last digit. The hits name the same size with three more digits, since a symbol's unit is
+/// a thousandth of the file's (`tests/inches`: the tool `0.015748` and the symbol `r15.748031`).
+#[derive(Clone, Copy)]
+struct Size {
+    mm: f64,
+    rounding: f64,
 }
+
+impl Size {
+    fn parse(text: &str, units: Units) -> Option<Self> {
+        let mm = units.number(text).filter(|v| *v > 0.0)?;
+        // An exponent is in none of our exports; its digits say nothing of the rounding.
+        let decimals = match text.split_once('.') {
+            Some((_, digits)) if digits.bytes().all(|b| b.is_ascii_digit()) => digits.len(),
+            _ => 0,
+        };
+        // A whole number is exact: every size of our exports has a decimal point.
+        let rounding = match i32::try_from(decimals) {
+            Ok(n) if n > 0 => units.length(0.5 * 10f64.powi(-n.min(12))),
+            _ => 0.0,
+        };
+        Some(Self {
+            mm,
+            rounding: rounding.min(MAX_ROUNDING),
+        })
+    }
+
+    /// How far `size` is from this one, when it can be this one.
+    fn distance(self, size: f64) -> Option<f64> {
+        let off = (self.mm - size).abs();
+        (off < self.rounding + SAME_SIZE).then_some(off)
+    }
+}
+
+/// The most a tool's written size can be off, in mm: half the last digit of a size with two
+/// decimals in millimeters or four in inches is less.
+const MAX_ROUNDING: f64 = 0.005;
 
 struct Tool {
     /// The finished size, which the hole gets.
-    finish: f64,
+    finish: Size,
     /// The drill's own size, when the file gives another one: a hit may name either.
-    drill: Option<f64>,
+    drill: Option<Size>,
     /// `None` for a tool without a type, which cannot be used.
     kind: Option<String>,
 }
 
 impl Tool {
-    fn has_size(&self, size: f64) -> bool {
+    /// How far `size` is from the nearer of the tool's sizes, when it can be one of them.
+    fn distance(&self, size: f64) -> Option<f64> {
         [Some(self.finish), self.drill]
             .into_iter()
             .flatten()
-            .any(|own| (own - size).abs() < 0.000001)
+            .filter_map(|own| own.distance(size))
+            .min_by(f64::total_cmp)
     }
+
+    /// The size of the hole of a hit that names `size`: the finished one. Where the hit names that
+    /// one with more digits, it is the hit's.
+    fn hole(&self, size: f64) -> f64 {
+        let off = |own: Option<Size>| own.and_then(|own| own.distance(size));
+        match (off(Some(self.finish)), off(self.drill)) {
+            // The hit names the drill's own size.
+            (Some(finish), Some(drill)) if drill < finish => self.finish.mm,
+            (Some(finish), _) if finish > SAME_SIZE => size,
+            _ => self.finish.mm,
+        }
+    }
+}
+
+/// The tools a hit of `size` can mean: those whose size is nearest to it.
+fn nearest(tools: &[Tool], size: f64) -> Vec<&Tool> {
+    let distances = || tools.iter().map(|tool| tool.distance(size));
+    let Some(least) = distances().flatten().min_by(f64::total_cmp) else {
+        return Vec::new();
+    };
+    tools
+        .iter()
+        .zip(distances())
+        .filter(|(_, off)| off.is_some_and(|off| off < least + SAME_SIZE))
+        .map(|(tool, _)| tool)
+        .collect()
 }
 
 /// A drill layer's tools.
@@ -113,11 +176,13 @@ struct Tools {
     settings: usize,
 }
 
-fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
+fn tools(bytes: &[u8], job: Units) -> Result<Tools, ReadError> {
+    let all = text_lines(bytes, MAX_FEATURE_BYTES, "drill tools")?;
+    let units = Units::of_file(&all, job, "a drill layer's tools file")?;
     let mut out = Tools::default();
     let mut blocks = 0usize;
     let mut block = None::<BTreeMap<&str, &str>>;
-    for line in text_lines(bytes, MAX_FEATURE_BYTES, "drill tools")? {
+    for line in all {
         match line {
             "TOOLS {" if block.is_none() => block = Some(BTreeMap::new()),
             "}" => {
@@ -128,7 +193,7 @@ fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
                 if blocks > 4096 {
                     return Err(bad("drills: tool count limit"));
                 }
-                let size = |key: &str| b.get(key).and_then(|v| number(v).ok()).filter(|v| *v > 0.0);
+                let size = |key: &str| b.get(key).and_then(|v| Size::parse(v, units));
                 let d = size("FINISH_SIZE");
                 let kind = b
                     .get("TYPE")
@@ -141,7 +206,7 @@ fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
                     // In our exports the two are equal. The file names the finished one, so that
                     // is the hole.
                     let own = size("DRILL_SIZE");
-                    let drill = own.filter(|own| (own - finish).abs() > 0.000001);
+                    let drill = own.filter(|own| (own.mm - finish.mm).abs() > SAME_SIZE);
                     if kind.is_some() && (own.is_none() || drill.is_some()) {
                         out.two_sizes = out.two_sizes.saturating_add(1);
                     }
@@ -177,9 +242,9 @@ fn tools(bytes: &[u8]) -> Result<Tools, ReadError> {
                     {
                         out.settings = out.settings.saturating_add(1);
                     }
-                } else if line.starts_with("UNITS=") && line != "UNITS=MM" {
-                    return Err(bad("drills: unmeasured tools units"));
-                } else if !["UNITS=MM", "THICKNESS=0", "USER_PARAMS="].contains(&line) {
+                } else if !line.starts_with("UNITS=")
+                    && !["THICKNESS=0", "USER_PARAMS="].contains(&line)
+                {
                     out.settings = out.settings.saturating_add(1);
                 }
             }
@@ -201,21 +266,23 @@ fn hole_of(size: (f64, f64), turn: f64, pad_turn: f64) -> Hole {
 }
 
 /// The sizes of an `oval<width>x<height>` symbol in mm.
-fn oval(name: &str) -> Option<(f64, f64)> {
+fn oval(name: &str, units: Units) -> Option<(f64, f64)> {
     let (w, h) = name.strip_prefix("oval")?.split_once('x')?;
-    let um = |s: &str| number(s).ok().filter(|v| *v > 0.0).map(|v| v / 1000.0);
-    Some((um(w)?, um(h)?))
+    Some((
+        copper::symbol_size(w, units)?,
+        copper::symbol_size(h, units)?,
+    ))
 }
 
 /// True when the drill layer's tools are all unplated (`NON_PLATED`), for the `layers` listing.
-pub(super) fn all_unplated(tree: &dyn Tree, step: &str, name: &str) -> bool {
+pub(super) fn all_unplated(tree: &dyn Tree, step: &str, name: &str, job: Units) -> bool {
     let Some(path) = layer_path(step, name, "tools") else {
         return false;
     };
     let Ok(Some(bytes)) = tree.file(&path, MAX_FEATURE_BYTES) else {
         return false;
     };
-    let Ok(found) = tools(&bytes) else {
+    let Ok(found) = tools(&bytes, job) else {
         return false;
     };
     !found.tools.is_empty()
@@ -238,16 +305,16 @@ pub(super) fn counts(tree: &dyn Tree, step: &str, name: &str) -> Option<LayerCou
 }
 
 pub(super) fn read(
+    job: &Job,
     tree: &dyn Tree,
     step: &str,
-    matrix: &Matrix,
     board: &mut Board,
     vias: &Vias,
     notes: &mut Vec<Note>,
 ) -> Result<(), ReadError> {
     let mut via_hits: Vec<ViaHit> = Vec::new();
     let mut hole_hits: Vec<HoleHit> = Vec::new();
-    for layer in matrix.layers.iter().filter(|l| l.kind == "DRILL") {
+    for layer in job.matrix.layers.iter().filter(|l| l.kind == "DRILL") {
         let path = |file| {
             layer_path(step, &layer.name, file).ok_or_else(|| bad("drills: invalid layer folder"))
         };
@@ -259,7 +326,7 @@ pub(super) fn read(
             unusable,
             two_sizes,
             settings,
-        } = tools(&bytes)?;
+        } = tools(&bytes, job.info.units)?;
         for (count, what) in [
             (
                 unusable,
@@ -303,11 +370,11 @@ pub(super) fn read(
         // The attribute `.drill` says what a hit is: 0 plated, 1 unplated, 2 via.
         let mut drill_attribute = None;
         let mut no_tool = 0usize;
-        for line in text_lines(&bytes, MAX_FEATURE_BYTES, "drill features")? {
-            if let Some(units) = line.strip_prefix("UNITS=") {
-                if units != "MM" {
-                    return Err(bad("drills: unmeasured feature units"));
-                }
+        let all = text_lines(&bytes, MAX_FEATURE_BYTES, "drill features")?;
+        let units = Units::of_file(&all, job.info.units, "a drill layer's features file")?;
+        for line in all {
+            if line.starts_with("UNITS=") {
+                // Read above.
             } else if let Some(count) = line.strip_prefix("F ") {
                 if count
                     .parse::<usize>()
@@ -352,19 +419,18 @@ pub(super) fn read(
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
-                let (Ok(x), Ok(y)) = (number(x), number(y)) else {
+                let Some(at) = units.point(x, y) else {
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
-                let at = Point { x, y };
-                let Ok(angle) = number(angle) else {
+                let Some(angle) = outline::number(angle) else {
                     dropped = dropped.saturating_add(1);
                     continue;
                 };
                 let turn = (360.0 - angle.rem_euclid(360.0)).rem_euclid(360.0);
                 let name = symbols.get(symbol).copied().unwrap_or_default();
                 // A slot has no tool: its sizes are the symbol's, its plating the attribute's.
-                let (size, kind) = if let Some(size) = oval(name) {
+                let (size, kind) = if let Some(size) = oval(name, units) {
                     match meant {
                         Some(kind @ ("PLATED" | "NON_PLATED")) => (size, kind),
                         _ => {
@@ -373,20 +439,15 @@ pub(super) fn read(
                         }
                     }
                 } else {
-                    let Some(size) = name.strip_prefix('r') else {
+                    let size = name.strip_prefix('r');
+                    let Some(d) = size.and_then(|size| copper::symbol_size(size, units)) else {
                         dropped = dropped.saturating_add(1);
                         continue;
                     };
-                    let Ok(size) = number(size) else {
-                        dropped = dropped.saturating_add(1);
-                        continue;
-                    };
-                    let d = size / 1000.0;
-                    let mut matches: Vec<_> =
-                        tools.iter().filter(|tool| tool.has_size(d)).collect();
+                    let mut matches = nearest(&tools, d);
                     let agree = |found: &[&Tool]| {
                         found.windows(2).all(|pair| {
-                            matches!(pair, [a, b] if a.kind == b.kind && a.finish == b.finish)
+                            matches!(pair, [a, b] if a.kind == b.kind && a.finish.mm == b.finish.mm)
                         })
                     };
                     // A via and a pad may be drilled with one size, each by its own tool: the
@@ -396,7 +457,7 @@ pub(super) fn read(
                     }
                     let known = matches.first().copied().filter(|_| agree(&matches));
                     let Some((diameter, kind)) =
-                        known.and_then(|tool| Some((tool.finish, tool.kind.as_deref()?)))
+                        known.and_then(|tool| Some((tool.hole(d), tool.kind.as_deref()?)))
                     else {
                         no_tool = no_tool.saturating_add(1);
                         continue;
@@ -437,10 +498,7 @@ pub(super) fn read(
                 line.strip_prefix('@').and_then(|a| a.split_once(' '))
             {
                 drill_attribute = Some(id);
-            } else if !(line.starts_with(['#', '@', '&'])
-                || line.starts_with("F ")
-                || line == "UNITS=MM")
-            {
+            } else if !(line.starts_with(['#', '@', '&']) || line.starts_with("F ")) {
                 dropped = dropped.saturating_add(1);
             }
         }
@@ -617,19 +675,41 @@ mod tests {
         for text in [
             "TOOLS {",
             "}",
-            "UNITS=INCH",
+            "UNITS=MICRON",
+            "UNITS=MM\nUNITS=INCH",
             "TOOLS {\nTYPE=VIA\nTYPE=VIA\n}",
         ] {
-            assert!(tools(text.as_bytes()).is_err(), "{text}");
+            assert!(tools(text.as_bytes(), Units::Mm).is_err(), "{text}");
         }
         for size in ["NaN", "-1"] {
             let text = format!("TOOLS {{\nFINISH_SIZE={size}\nTYPE=VIA\n}}");
-            let found = tools(text.as_bytes()).unwrap_or_default();
+            let found = tools(text.as_bytes(), Units::Mm).unwrap_or_default();
             assert_eq!((found.tools.len(), found.unusable), (0, 1), "{text}");
         }
-        assert!(tools("x".repeat(4097).as_bytes()).is_err());
-        assert!(tools(&[255]).is_err());
-        assert!(number("1e200").is_err());
-        assert!(number("inf").is_err());
+        assert!(tools("x".repeat(4097).as_bytes(), Units::Mm).is_err());
+        assert!(tools(&[255], Units::Mm).is_err());
+        for units in [Units::Mm, Units::Inch] {
+            assert!(Size::parse("1e200", units).is_none());
+            assert!(Size::parse("inf", units).is_none());
+        }
+    }
+
+    /// Two inch drills 0.0118 and 0.0120, as four decimals write 0.3 mm and 0.305 mm: a hit names
+    /// its size with more digits and takes the nearest tool, and the hole keeps those digits.
+    #[test]
+    fn a_hit_finds_the_tool_whose_size_is_rounded() {
+        let text = "UNITS=INCH\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.0118\nDRILL_SIZE=0.0118\n}\n\
+                    TOOLS {\nTYPE=PLATED\nFINISH_SIZE=0.0120\nDRILL_SIZE=0.0120\n}\n";
+        let found = tools(text.as_bytes(), Units::Mm).unwrap();
+        assert_eq!((found.unusable, found.two_sizes, found.settings), (0, 0, 0));
+        for (size, kind) in [("11.811", "VIA"), ("12.008", "PLATED")] {
+            let d = copper::symbol_size(size, Units::Inch).unwrap();
+            let near = nearest(&found.tools, d);
+            assert_eq!(near.len(), 1, "{size}");
+            assert_eq!(near[0].kind.as_deref(), Some(kind));
+            assert!((near[0].hole(d) - d).abs() < 1e-12);
+        }
+        // 0.32 mm is neither.
+        assert!(nearest(&found.tools, 0.32).is_empty());
     }
 }

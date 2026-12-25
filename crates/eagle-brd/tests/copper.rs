@@ -669,3 +669,69 @@ fn skipped_polygons_do_not_use_up_the_pour_limit() {
     assert!(!r.notes.iter().any(|n| n.message.contains("limit exceeded")));
     assert!(r.notes.iter().any(|n| n.message.contains("fixed copper")));
 }
+
+/// The marks and settings of pads that no source of ours explains, and the line distance of a
+/// text, are counted. The pads keep their copper.
+#[test]
+fn settings_of_pads_and_texts_that_we_do_not_read_are_counted() {
+    let s = xml(
+        r#"<plain><text x="0" y="0" size="1" layer="21" distance="70">A</text><text x="0" y="5" size="1" layer="21">B</text></plain><libraries><library name="L"><packages><package name="P"><pad name="1" x="0" y="0" drill="0.8" diameter="1.6" first="yes"/><pad name="2" x="5" y="0" drill="0.8" diameter="1.6" thermals="no"/><smd name="3" x="10" y="0" dx="1" dy="1" layer="1" thermals="no"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="10" y="20"/></elements>"#,
+    );
+    let r = Eagle.read(s.as_bytes()).unwrap();
+    let pads = |c: &&CopperItem| matches!(c, CopperItem::Pad { .. });
+    assert_eq!(r.board.copper.iter().filter(pads).count(), 3);
+    for wanted in [
+        "1 pad(s) saved with a first mark: the mark was omitted",
+        "2 pad(s) with a thermal setting of their own: the setting was omitted",
+        "1 text(s) with a saved line distance: the distance was omitted",
+    ] {
+        let found = r.notes.iter().filter(|n| n.message == wanted).count();
+        assert_eq!(found, 1, "{wanted}: {:?}", r.notes);
+    }
+}
+
+/// The board model has a net only where copper is on it, so a signal without any is named.
+#[test]
+fn a_signal_without_copper_is_named() {
+    let s = xml(
+        r#"<signals><signal name="GND"><wire x1="0" y1="0" x2="2" y2="0" width="0.2" layer="1"/></signal><signal name="SPARE"/><signal name="LOST"><contactref element="U9" pad="1"/></signal></signals>"#,
+    );
+    let r = Eagle.read(s.as_bytes()).unwrap();
+    let named: Vec<_> = r
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("signal(s) omitted"))
+        .collect();
+    assert_eq!(named.len(), 1, "{:?}", r.notes);
+    assert_eq!(
+        named[0].message,
+        "2 signal(s) omitted, because no copper that we read is on them: LOST, SPARE"
+    );
+    assert_eq!(named[0].severity, board_model::Severity::Dropped);
+}
+
+/// The copper of a pour is copper of its signal, and a long list of unused signals is cut short.
+#[test]
+fn a_signal_with_a_pour_is_used_and_ten_unused_ones_are_named() {
+    let signals = |count: usize| -> String {
+        (1..=count)
+            .map(|i| format!(r#"<signal name="S{i:02}"/>"#))
+            .collect()
+    };
+    let said = |count: usize| -> Vec<String> {
+        let r = Eagle
+            .read(pour_board("thermals=\"no\"", &signals(count)).as_bytes())
+            .unwrap();
+        assert!(pour_area(&r) > 100.0);
+        r.notes
+            .into_iter()
+            .map(|n| n.message)
+            .filter(|m| m.contains("signal(s) omitted"))
+            .collect()
+    };
+    assert_eq!(said(0), Vec::<String>::new());
+    let ten = "S01, S02, S03, S04, S05, S06, S07, S08, S09, S10";
+    let why = "signal(s) omitted, because no copper that we read is on them";
+    assert_eq!(said(10), [format!("10 {why}: {ten}")]);
+    assert_eq!(said(12), [format!("12 {why}: {ten}, and 2 more")]);
+}

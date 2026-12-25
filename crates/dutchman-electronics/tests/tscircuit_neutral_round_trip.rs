@@ -14,6 +14,8 @@ use dutchman_board_core::Note;
 use std::path::{Path, PathBuf};
 use tscircuit_json::CircuitJson;
 
+#[path = "support/board_difference.rs"]
+mod board_difference;
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
 use neutral_round_trip::{
@@ -215,6 +217,25 @@ fn every_board_survives_circuit_json_or_says_what_it_lost() {
     for trip in every(Target::Circuit) {
         trip.check();
         check_ink(&trip);
+    }
+}
+
+#[test]
+fn what_the_shared_checks_leave_out_is_kept_or_named_too() {
+    for target in BOTH {
+        for trip in every(target) {
+            board_difference::check_the_rest(&trip);
+        }
+    }
+}
+
+/// Circuit JSON goes on to KiCad, and KiCad to Circuit JSON and to KiCad a second time.
+#[test]
+fn what_comes_back_goes_on_without_a_silent_loss() {
+    for target in BOTH {
+        for trip in every(target) {
+            board_difference::check_the_next_trip(&trip);
+        }
     }
 }
 
@@ -565,17 +586,14 @@ fn pours_keep_their_recorded_layer_and_size() {
             let found = trip.back.copper.iter().filter(same).count();
             assert_eq!(found, 1, "{target:?}: {layer}");
         }
-        // Our KiCad reader does not read the net of a filled shape.
-        if target == Target::Circuit {
-            let nets: Vec<_> = trip
-                .back
-                .copper
-                .iter()
-                .filter(|c| matches!(c, CopperItem::Region { .. }))
-                .map(CopperItem::net)
-                .collect();
-            assert_eq!(nets, [Some("GND"); 2]);
-        }
+        let nets: Vec<_> = trip
+            .back
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .map(CopperItem::net)
+            .collect();
+        assert_eq!(nets, [Some("GND"); 2], "{target:?}");
     }
 }
 
