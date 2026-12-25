@@ -4,9 +4,10 @@
 //! The elements and attributes are those of our own Fusion schematics
 //! (`tests/boards/fusion/f11-schematic`): under `eagle/drawing/schematic`, the libraries'
 //! `symbol`s with their `pin`s, their `deviceset`s with `gate`s, `device`s, and `connect`s, and
-//! the `part`s that name a library, a device set, and a device.
+//! the `part`s that name a library, a device set, and a device. `docs/eagle/sources.md` lists each
+//! attribute we use and what f11 does not show.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::circuit::{CircuitFacts, PartFacts, PinFact, MAX_FACT_PARTS, MAX_FACT_PINS};
 use board_model::{Note, ReadError, Severity};
@@ -34,8 +35,8 @@ struct Libraries {
     symbol: String,
     set: String,
     device: String,
-    /// Each pin's direction, by library, symbol, and pin.
-    pins: BTreeMap<(Key, String), String>,
+    /// Each pin, by library, symbol, and name.
+    pins: BTreeSet<(Key, String)>,
     /// Each gate's symbol, by library, device set, and gate.
     gates: BTreeMap<(Key, String), String>,
     devices: BTreeMap<(Key, String), Device>,
@@ -60,7 +61,7 @@ impl Libraries {
             (["libraries", "library", "symbols"], "symbol") => self.symbol = get("name"),
             (["libraries", "library", "symbols", "symbol"], "pin") => {
                 let symbol = (self.library.clone(), self.symbol.clone());
-                self.pins.insert((symbol, get("name")), get("direction"));
+                self.pins.insert((symbol, get("name")));
             }
             (["libraries", "library", "devicesets"], "deviceset") => self.set = get("name"),
             (["libraries", "library", "devicesets", "deviceset", "gates"], "gate") => {
@@ -117,14 +118,14 @@ impl Libraries {
                     continue;
                 };
                 let symbol = (set.0.clone(), symbol.clone());
-                let Some(direction) = self.pins.get(&(symbol, pin.clone())) else {
+                if !self.pins.contains(&(symbol, pin.clone())) {
                     continue;
-                };
+                }
                 part.pins.insert(
                     pad.clone(),
                     PinFact {
                         name: pin.clone(),
-                        kind: direction.clone(),
+                        kind: String::new(),
                     },
                 );
             }

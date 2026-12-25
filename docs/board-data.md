@@ -45,6 +45,9 @@ did not look for it; an empty list means that it looked and found none.
 Coordinates are those of the design, the same as in `manifest.json`: millimeters, X to the
 right, Y up, Z up, with the bottom face of the board at z = 0.
 
+A KiCad board file counts Y down, while the places here count Y up, also beside a converted KiCad
+board.
+
 ### `leds[]`
 
 | Field | Meaning |
@@ -111,7 +114,8 @@ The lit colors are our own choice, not a measurement of any part:
 
 A part is an LED when one of these holds:
 
-- its footprint and pads are drawn as an LED body (the same decision that draws the body);
+- its footprint and pads are drawn as an LED body (the same decision that draws the body; the
+  letters `led` at the end of `filled`, `sealed`, `controlled`, or `pulled` do not count);
 - its reference is `LED` and a number;
 - a footprint, library, symbol, or device name, or a value, has a word that begins with `led`,
   or holds `chipled`, `smdled`, `smtled`, `smartled`, or `rgbled`;

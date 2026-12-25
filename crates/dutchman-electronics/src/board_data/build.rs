@@ -662,7 +662,9 @@ pub(crate) fn build(
     // Looked up once a part: recognizing a body goes over the board's drawings.
     let cache: RefCell<BTreeMap<String, Option<Standard>>> = RefCell::default();
     let drawn = |part: &Placement| {
-        if !part.footprint.to_ascii_lowercase().contains("led") {
+        if !part.footprint.to_ascii_lowercase().contains("led")
+            || detect::only_inside_other_words(&part.footprint)
+        {
             return None;
         }
         cache
