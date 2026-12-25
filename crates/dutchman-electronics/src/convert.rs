@@ -618,7 +618,8 @@ fn encode(
     project: Option<&Path>,
     rules: bool,
 ) -> Result<Encoded, Refusal> {
-    let budget = Budget::default();
+    // The same limits as for the document: a board that was read can also be written.
+    let budget = limits(target);
     match target {
         Target::Kicad => {
             let (board, beside, rules, models) = match project {
