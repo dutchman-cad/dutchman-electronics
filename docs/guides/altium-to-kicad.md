@@ -115,7 +115,7 @@ A board with 3D models has a line for each model file too. If you see no line th
 
 | It says | Do this |
 |---|---|
-| `already exists; add --force to replace it` | A file from an earlier try is there. Add ` --force` to the end of the command to replace it. This also throws away changes that you made to that file in KiCad. |
+| `already exists` or `already exist`, and `add --force` | Files from an earlier try are there. Add ` --force` to the end of the command to replace them. This also throws away changes that you made to them in KiCad. |
 | `cannot read` and a file name | The name is typed wrong, or the board is in another folder. |
 | `not a board file this module reads` | The file isn't a board we know. A schematic (`.SchDoc`) can't be converted. |
 
