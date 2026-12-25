@@ -252,8 +252,8 @@ pub(super) fn parse(bytes: &[u8], job: Units) -> Result<Layer, ReadError> {
     parse_as(bytes, job, false, false)
 }
 
-/// Reads one layer's features file. Its unit is its own, or the job's when it states none. With `rings`, a `donut_r<outer>x<inner>` pad is a ring. With
-/// `mask` a pad marked as a via's is an ordinary pad (a solder mask opens over a via like over any
+/// Reads one layer's features file. Its unit is its own, or the job's when it states none. With
+/// `rings`, a `donut_r<outer>x<inner>` pad is a ring. With `mask` a pad marked as a via's is an ordinary pad (a solder mask opens over a via like over any
 /// pad) instead of being handed to the drill layers.
 pub(super) fn parse_as(
     bytes: &[u8],

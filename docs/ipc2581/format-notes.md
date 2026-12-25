@@ -304,7 +304,7 @@ the same `PinRef`:
 
 ## Units: millimeters and inches
 
-Read from 38 pairs of exports of 19 of our boards (KiCad 10.0.9, `--units mm` and `--units in`, both
+Read from 38 pairs of exports of 19 of our boards (KiCad 10.0.9 with `--units mm`, then `--units in`; both
 revisions), six boards of which are in `crates/ipc2581/tests/twins`. The two files of a pair have the
 same elements and attributes. They differ in the word (`MILLIMETER`, `INCH`) and in these numbers, each
 the one in mm divided by 25.4 and rounded to six decimals (0.000013 mm at most): `x`, `y`, `startX`,

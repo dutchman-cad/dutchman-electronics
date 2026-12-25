@@ -88,7 +88,7 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
 
 ## Units
 
-We exported 24 of our boards twice with KiCad 10.0.9, `--units mm` and `--units in`, and compared the two
+We exported 24 of our boards twice with KiCad 10.0.9 (`--units mm` once, `--units in` once), and compared the two
 jobs number by number: the files, lines, and words are the same, and every number that differs is a
 scaled one. Nine pairs are fixtures (`crates/odbpp/tests/inches/README.txt`).
 
