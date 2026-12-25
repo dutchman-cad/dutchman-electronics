@@ -1,0 +1,27 @@
+UNITS=INCH
+#
+#Num Features
+#
+F 2
+
+#
+#Feature symbol names
+#
+$0 r15.748031
+$1 r31.496063
+
+#
+#Feature attribute names
+#
+@0 .pad_usage
+@1 .geometry
+
+#
+#Feature attribute text strings
+#
+&0 VIA_ROUNDD800000
+#
+#Layer features
+#
+L 4.330709 -4.724409 5.118110 -4.724409 0 P 0 
+P 5.511811 -4.724409 1 P 0 8 0.0 ;0=1,1=0

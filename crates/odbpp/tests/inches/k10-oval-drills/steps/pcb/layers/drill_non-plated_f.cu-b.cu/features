@@ -1,0 +1,23 @@
+UNITS=INCH
+#
+#Num Features
+#
+F 1
+
+#
+#Feature symbol names
+#
+$0 oval94.488189x39.370079
+
+#
+#Feature attribute names
+#
+@0 .drill
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+P 5.551181 -4.330709 0 P 0 8 0.0 ;0=1

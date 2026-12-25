@@ -271,7 +271,7 @@ pub(super) fn read(
             unplaced = unplaced.saturating_add(1);
             continue;
         };
-        let read = parse_as(&bytes, true, true).map_err(|e| match e {
+        let read = parse_as(&bytes, job.info.units, true, true).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", layer.name)),
             other => other,
         })?;
@@ -705,7 +705,7 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
             read(&job, &Mem(files), "pcb", &mut board, &mut Vec::new())
         };
         assert!(one(b"UNITS=MM\n$0 r1000.0\nP 1 1 0 P 0 8 0.0\n\xff\n".to_vec()).is_err());
-        assert!(one(b"UNITS=INCH\n".to_vec()).is_err());
+        assert!(one(b"UNITS=MICRON\n".to_vec()).is_err());
         assert!(one(format!(
             "UNITS=MM\n$0 r1000.0\nP {} 1 0 P 0 8 0.0\n",
             "9".repeat(5000)
