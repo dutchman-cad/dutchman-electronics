@@ -634,8 +634,10 @@ fn a_silkscreen_has_lines_in_a_design_and_areas_in_a_package() {
         let index = index.unwrap();
         assert_eq!(out.board.layers[index].kind, LayerKind::Silkscreen);
         let graphics = out.board.graphics.iter();
-        let own: Vec<Graphic> = graphics.filter(|g| layer_of(g) == index).cloned().collect();
-        own
+        graphics
+            .filter(|g| layer_of(g) == index)
+            .cloned()
+            .collect::<Vec<Graphic>>()
     };
     let found = own(&design);
     assert_eq!((lines(&found), found.len()), (1, 3), "{found:#?}");
