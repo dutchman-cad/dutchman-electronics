@@ -1,0 +1,17 @@
+[package]
+name = "diptrace"
+description = "Reads a DipTrace XML board (.dipxml) into the neutral board model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+board-model = { path = "../board-model" }
+# Generic streaming XML tokenizer, MIT (verified in 0.41.0 Cargo metadata), as in eagle-brd.
+quick-xml = { version = "=0.41.0", default-features = false }
+
+[lints]
+workspace = true
