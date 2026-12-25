@@ -2579,7 +2579,7 @@ impl Reader {
             self.tally.add(Severity::Dropped, NO_WIDTH);
             return;
         }
-        if arc.is_none() && !(s == m && m == e) {
+        if arc.is_none() && (s != m || m != e) {
             self.tally.add(
                 Severity::Warning,
                 "track arc(s) with all three points on one line were read as straight tracks",
