@@ -33,10 +33,13 @@ fn off(at: Point, track: (Point, Point, f64)) -> f64 {
     ((at.x - a.x) * dy - (at.y - a.y) * dx).abs() / dx.hypot(dy)
 }
 
+/// A track's net, layer, and width, and its points.
+type Path<'a> = (&'a str, &'a str, f64, &'a [(f64, f64)]);
+
 #[test]
 fn each_track_of_a_pair_is_where_kicad_saved_it() {
     let out = design(BOARD);
-    let paths: [(&str, &str, f64, &[(f64, f64)]); 4] = [
+    let paths: [Path<'_>; 4] = [
         (
             "USB_P",
             "F.Cu",

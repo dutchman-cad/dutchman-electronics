@@ -150,12 +150,15 @@ fn plain_pads_keep_their_shape_their_turn_and_their_hole() {
     }
 }
 
+/// A pad's place, its turn, and its corners.
+type Wanted<'a> = (Point, f64, &'a [(f64, f64)]);
+
 #[test]
 fn trapezoids_and_custom_pads_are_areas_where_kicad_drew_them() {
     let out = read("k10-pad-kinds");
     for side in [Side::Top, Side::Bottom] {
         let layer = copper(&out, side);
-        let mut wanted: Vec<(Point, f64, &[(f64, f64)])> = Vec::new();
+        let mut wanted: Vec<Wanted<'_>> = Vec::new();
         for y in [-111.0, -117.0, -123.0, -129.0] {
             wanted.push((Point { x: 137.0, y }, 0.0, &TRAPEZOID));
             wanted.push((Point { x: 143.0, y }, 0.0, &CUSTOM));
