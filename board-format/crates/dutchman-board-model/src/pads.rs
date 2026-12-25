@@ -335,13 +335,62 @@ pub enum ViaType {
     Unknown,
 }
 
-/// How a via is filled.
+/// How a via is filled, in one word. [`ViaProtection`] says it property by property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ViaFill {
     Plugged,
     Filled,
     Capped,
+}
+
+/// One property of a via for each side of the board. Absent means unknown, not no.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViaSides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<bool>,
+}
+
+impl ViaSides {
+    /// Whether neither side says anything.
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether both sides say this.
+    pub fn both(&self, value: bool) -> bool {
+        self.top == Some(value) && self.bottom == Some(value)
+    }
+}
+
+/// How a via is protected: each property is yes, no, or unknown, on its own. None of them follows
+/// from another, from the padstack's tenting, or from a setting of the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViaProtection {
+    /// Whether material fills the barrel over the whole span of the via.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    /// Whether metal caps close the ends of the barrel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capped: Option<bool>,
+    /// Whether a plug closes the barrel from this side.
+    #[serde(default, skip_serializing_if = "ViaSides::is_unknown")]
+    pub plugged: ViaSides,
+    /// Whether a protective cover lies over the via on this side. Tenting with solder mask is a
+    /// setting of the padstack.
+    #[serde(default, skip_serializing_if = "ViaSides::is_unknown")]
+    pub covered: ViaSides,
+}
+
+impl ViaProtection {
+    /// Whether every property is unknown.
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A connected span between two layers.
@@ -367,6 +416,9 @@ object! {
         pub span: Option<LayerSpan>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fill: Option<ViaFill>,
+        /// Whether the via is filled, capped, plugged, and covered. Absent means unknown.
+        #[serde(default, skip_serializing_if = "ViaProtection::is_unknown")]
+        pub protection: ViaProtection,
         /// Via IDs of an explicit stack of microvias, bottom to top, when this via is one.
         #[serde(default)]
         pub stack: Vec<Id>,

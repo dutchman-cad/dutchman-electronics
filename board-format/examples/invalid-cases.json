@@ -55,6 +55,7 @@
   {"name": "group-member-missing", "family": "groups", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "add", "path": "/boards/b1/groups/g_inner/members/-", "value": {"kind": "zone", "id": "nope"}}]},
   {"name": "via-stacked-on-itself", "family": "vias", "expect": "ref.cycle", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/vias/via2/stack", "value": ["via2"]}]},
   {"name": "via-stack-names-no-via", "family": "vias", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/vias/via2/stack", "value": ["nope"]}]},
+  {"name": "via-plugged-and-not-plugged", "family": "vias", "expect": "via.fill_conflict", "base": "two-layer-board", "ops": [{"op": "add", "path": "/boards/b1/vias/via1/protection", "value": {"plugged": {"top": false, "bottom": false}}}]},
   {"name": "saved-fill-on-other-layer", "family": "zones", "expect": "ref.missing", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/zones/z1/fill/regions", "value": {"top_cu": []}}]},
   {"name": "zone-without-layers", "family": "zones", "expect": "path.empty", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/zones/z1/layers", "value": []}]},
   {"name": "zone-on-mask-layer", "family": "zones", "expect": "layer.kind_mismatch", "base": "two-layer-board", "ops": [{"op": "replace", "path": "/boards/b1/zones/z1/layers", "value": ["top_mask"]}]},
