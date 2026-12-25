@@ -462,7 +462,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:2856` | board variant(s) listed twice (read once) |
 | `crates/kicad-pcb/src/reader.rs:2869` | footprint variant entr(ies) for {}, a variant the board does not list (not  read) |
 | `crates/kicad-pcb/src/reader.rs:3057` | board(s) with no closed outline on Edge.Cuts |
-| `crates/kicad-pcb/src/reader.rs:5388` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because nothing on that layer closes without that |
+| `crates/kicad-pcb/src/reader.rs:5388` | board outline(s) on Edge.Cuts with ends that do not meet: we closed gaps of up to {gap} mm, because the outline does not close without that |
 | `crates/kicad-pcb/src/reader.rs:3092` | embedded font(s) ({}) that no text uses were not handed over |
 | `crates/kicad-pcb/src/stackup.rs:30` | stack-up field(s) not used by the geometry model |
 | `crates/kicad-pcb/src/stackup.rs:34` | stack-up field(s) with invalid numeric value; not used: {detail} |

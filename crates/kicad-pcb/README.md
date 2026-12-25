@@ -83,6 +83,9 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
 - Outline pieces are joined within 5 micrometers (our choice: KiCad gives an arc by three
   rounded points, which leave its ends about a micrometer off). Only the first 5000 loose
   Edge.Cuts pieces are joined; the rest are dropped with a note.
+- A gap of up to 0.1 mm in the outline is closed, with a warning, when nothing closes without
+  that, or when the pieces joined across such gaps go around everything that does close, such
+  as a round hole.
 - Numbers beyond 100 m for a position or 10 m for a size make the item holding them unreadable
   (dropped with a note). A file may hold at most 4 million nodes (about 100 bytes each once
   read).
