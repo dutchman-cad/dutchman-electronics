@@ -10,6 +10,8 @@ pub(super) struct Saved {
     library: String,
     package: String,
     net: String,
+    /// The name of every signal.
+    signals: BTreeSet<String>,
     packages: BTreeMap<(String, String), Vec<PackageShape>>,
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
@@ -28,7 +30,7 @@ pub(super) struct Saved {
 }
 /// Styles of the shapes we draw that the model has no place for, counted by what was lost.
 pub(super) type Unkept = BTreeMap<&'static str, usize>;
-/// Counts what a drawn shape loses. A hatched polygon on copper has its own notes.
+/// Counts what a drawn shape or a pad loses. A hatched polygon on copper has its own notes.
 pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
     let mut lost = |what| {
         let count: &mut usize = unkept.entry(what).or_default();
@@ -42,6 +44,18 @@ pub(super) fn count_unkept(tag: &str, a: &Attrs, unkept: &mut Unkept) {
         if a.contains_key("style") {
             lost("line(s) with a saved line style drawn solid: the line style was omitted");
         }
+    }
+    // Nor does one explain these three. A pour joins its pads solidly, whatever they save.
+    if matches!(tag, "pad" | "smd") {
+        if a.contains_key("first") {
+            lost("pad(s) saved with a first mark: the mark was omitted");
+        }
+        if a.contains_key("thermals") {
+            lost("pad(s) with a thermal setting of their own: the setting was omitted");
+        }
+    }
+    if tag == "text" && a.contains_key("distance") {
+        lost("text(s) with a saved line distance: the distance was omitted");
     }
     let copper = a
         .get("layer")
@@ -284,6 +298,7 @@ impl Saved {
         }
         if tag == "signal" && parent == Some("signals") {
             self.net = get(a, "name")?.into();
+            self.signals.insert(self.net.clone());
         }
         // What is kept below takes the name of the signal or package around it along.
         if path.iter().any(|p| p == "signal") {
@@ -1165,6 +1180,7 @@ impl Saved {
                             .entry("SMD paste openings without a layer side".into())
                             .or_default() += 1;
                     }
+                    count_unkept(tag, a, &mut unkept);
                     out.board.copper.push(item);
                 }
             }
@@ -1241,8 +1257,42 @@ impl Saved {
             );
         }
         super::pour::draw(self.pours, ids, rules, &mut copied, out)?;
+        unused_signals(&self.signals, out);
         Ok(())
     }
+}
+
+/// Names the signals that no copper and no pour is on: the board model has a net only where
+/// something is on it.
+fn unused_signals(signals: &BTreeSet<String>, out: &mut ReadOutcome) {
+    /// How many the note names, and how much of each name.
+    const NAMED: usize = 10;
+    const LETTERS: usize = 100;
+    let copper = out.board.copper.iter().filter_map(CopperItem::net);
+    let pours = out.board.pours.iter().filter_map(|p| p.net.as_deref());
+    let used: BTreeSet<&str> = copper.chain(pours).collect();
+    let unused: Vec<&String> = signals
+        .iter()
+        .filter(|name| !used.contains(name.as_str()))
+        .collect();
+    if unused.is_empty() {
+        return;
+    }
+    let names: Vec<String> = unused
+        .iter()
+        .take(NAMED)
+        .map(|name| name.chars().take(LETTERS).collect())
+        .collect();
+    let more = match unused.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    let message = format!(
+        "{} signal(s) omitted, because no copper that we read is on them: {}{more}",
+        unused.len(),
+        names.join(", ")
+    );
+    note(&mut out.notes, Severity::Dropped, message);
 }
 
 pub(super) fn rule_length(s: &str) -> Result<f64, ReadError> {
