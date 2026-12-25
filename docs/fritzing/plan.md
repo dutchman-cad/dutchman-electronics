@@ -33,6 +33,7 @@ We put the origin at the lower left corner of the board, turn Y upward, and use 
 | The property `layers` is 1 or 2. On the board with 1, every trace is on `copper0` | Observed | `connector` |
 | The board edge runs on the drawn path itself, not on the outer edge of its line | To confirm | `driver-board` draws its outline with a line of 0.35 mm |
 | Shapes inside the largest one are cutouts | To confirm | No sketch has one |
+| Shapes and texts of the board's drawing in other groups than `board` | To confirm: we leave them out, with a note | No sketch has one |
 
 ## Copper sides
 
@@ -93,6 +94,15 @@ A `GroundPlaneModuleID` instance on `groundplane` (bottom) or `groundplane1` (to
 - Small circles in a group `connector0pad` lie inside the copper of the same fill. We read them as copper too, which changes nothing.
 - A fill states no net and no connection, so its net stays unknown.
 
+## Areas that keep copper out
+
+| Fact | Status | Where |
+|---|---|---|
+| `Copper0BlockerModuleID` (bottom) and `Copper1BlockerModuleID` (top) are rectangles. `x` and `y` give the upper left corner, and the properties `width` and `height` the size in millimeters, as for a board | Observed | `controller-small` has 11 of them, and we tried 361 points in each: none lies on the saved fill of its side. In one on the bottom, all 361 lie on the fill of the top, and the fill of the bottom ends 0.8 to 4.8 units beside its four edges |
+| The side comes from the kind and the layer, which agree in all 46 areas of four sketches. `bottom="true"` also stands on some areas of the top, so we don't use it | Observed | `controller-small`, `controller-pcb`, `controller-auto`, `controller-all` |
+| Whether an area keeps out traces, vias, or parts too | To confirm: we state only the fills | No sketch shows it |
+| The property `connect`, always `center` | Not read | The same sketches |
+
 ## Texts
 
 `LogoTextModuleID` (top) and `Silkscreen0LogoTextModuleID` (bottom) hold SVG with one `text`. On the bottom, the SVG's own transform mirrors it. Observed: `driver-board`. The letters' font is not in the file, so we draw our stroke letters, with a capital 0.7 times as high as the font size. That ratio is to confirm.
@@ -109,7 +119,7 @@ A picture on copper states no net.
 
 ## Nets
 
-A `connector` of an instance lists `connect` entries with the `modelIndex` and `connectorId` of what it touches. We join all of them, the two ends of each wire, and the pins of each carried `<bus>`. Net labels (`NetLabelModuleID`, property `label`) name the net. Observed: in `controller-small` each label is on one net. The other names are ours.
+A `connector` of an instance lists `connect` entries with the `modelIndex` and `connectorId` of what it touches. We join all of them, the two ends of each wire, and the pins of each carried `<bus>`. Net labels (`NetLabelModuleID`, property `label`) name the net. Observed: in `controller-small` each label is on one net. Power and ground symbols (`PowerLabelModuleID`, `GroundModuleID`) state a `voltage`, `5` and `0` in the sketches, and we call their nets `5V` and `0V` when no label names them. The other names are ours. A single pin with a label or a voltage is a net too.
 
 We don't join two nets that have the same label. To confirm: whether Fritzing does.
 
@@ -121,7 +131,6 @@ We have no proof for these, so nothing is read, and a note names what is there:
 - The place of the parts' labels (`titleGeometry`).
 - The silkscreen of a carried part on the bottom: no sketch shows where it is printed then.
 - A picture or text of the top silkscreen that is marked as on the bottom.
-- Areas that keep copper out (`Copper0BlockerModuleID`, `Copper1BlockerModuleID`).
 - Solder mask, solder paste, and board thickness: the sketches state none.
 - The breadboard and schematic views.
 
@@ -129,4 +138,5 @@ We have no proof for these, so nothing is read, and a note names what is there:
 
 1. Container, outline, traces, vias, holes, parts, fills, texts, pads, and nets, with tests on sketches written by hand: this change.
 2. A sketch saved from Fritzing by us, with a curved wire, a one-sided part on the bottom, and a part whose hole size we set, to settle the "to confirm" rows.
-3. Areas that keep copper out, and the silkscreen of parts on the bottom.
+3. Areas that keep copper out: done, for fills.
+4. The silkscreen of parts on the bottom, once the sketch of step 2 shows where it is printed.

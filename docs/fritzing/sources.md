@@ -6,6 +6,8 @@ We read Fritzing sketches (`.fzz` and `.fz`). This page records which descriptio
 
 We searched the public code-hosting site on December 24, 2026 for repositories that hold sketches and state a license that we accept.
 
+On December 25, 2026 we downloaded the 18 sketches that the plan cites once more, for the areas that keep copper out. All 18 had the SHA-256 below.
+
 ### What we never read
 
 - **Fritzing's program code.** It is GPL, so [LEGAL.md](../../LEGAL.md) forbids it. We opened no file, page, or wiki of its repository, and no documentation generated from its code. One search result was such a documentation copy; we did not open it.
