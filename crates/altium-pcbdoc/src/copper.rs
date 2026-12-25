@@ -2667,12 +2667,12 @@ pub(crate) fn regions(
                         .or_else(|| layers.off_stack_label(region.layer))
                         .unwrap_or_else(|| layers.name(region.layer))
                 );
-                match not_copper.get_mut(&what) {
-                    Some(count) => *count += 1,
-                    None if not_copper.len() < MAX_NAMED_KINDS => {
-                        not_copper.insert(what, 1);
-                    }
-                    None => other_kinds = other_kinds.saturating_add(1),
+                if let Some(count) = not_copper.get_mut(&what) {
+                    *count += 1;
+                } else if not_copper.len() < MAX_NAMED_KINDS {
+                    not_copper.insert(what, 1);
+                } else {
+                    other_kinds = other_kinds.saturating_add(1);
                 }
             }
         }
