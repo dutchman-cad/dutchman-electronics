@@ -6,6 +6,7 @@
 
 pub use board_model;
 
+pub mod board_data;
 pub mod colors;
 pub mod convert;
 #[cfg(feature = "tscircuit")]
