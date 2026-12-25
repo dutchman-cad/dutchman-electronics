@@ -2851,10 +2851,20 @@ class StricterDrawingTests(unittest.TestCase):
             "text 'A' on the layer Paste at (5, 6): not in the document"])
         cell = self.compare([], [], '/graphics/0', '/texts/0', document=document, raw=raw)
         self.assertEqual((cell.wrong, len(cell.noted)), ([], 2))
+        own = '/boards/board/graphics/graphic-0', '/boards/board/texts/text-0'
+        cell = self.compare([], [], *own, document=document, raw=raw)
+        self.assertEqual((cell.wrong, len(cell.noted)), ([], 2))
         raw['board'].update(graphics=[], texts=[], mask_openings=[
             {'contour': lines(corners(0, 0, 2, 2)), 'holes': []}])
         cell = self.compare([], [], '/graphics/0', document=document, raw=raw)
         self.assertEqual(cell.wrong, ['opening of the solder mask at (1, 1): not in the document'])
+        # A note about another opening does not count, and one that names this one does.
+        cell = self.compare([], [], '/boards/board/graphics/mask-opening-1', document=document,
+                            raw=raw)
+        self.assertEqual(len(cell.wrong), 1)
+        cell = self.compare([], [], '/boards/board/graphics/mask-opening-0', document=document,
+                            raw=raw)
+        self.assertEqual((cell.wrong, len(cell.noted)), ([], 1))
 
     def test_paste_drawings_without_a_shape_need_a_note(self):
         layers = [layer('Paste', 'Top')]

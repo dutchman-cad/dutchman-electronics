@@ -3131,7 +3131,8 @@ def compare_carried(cell, raw, board, notes):
                 'graphics', {}):
             spots = ([contour_of(g['contour'])] if 'contour' in g else
                      [[xy(g.get('from') or g['center'])]])
-            cell.differ(notes.left_out(f'/graphics/{i}', '', '/parts/'),
+            cell.differ(notes.left_out(f'/graphics/{i}', '', '/parts/')
+                        or notes.left_out(f'/boards/board/graphics/graphic-{i}', ''),
                         f'drawing {i} on the layer {layer.get("name") or g["layer"]} at '
                         f'{where(*center(spots))}: not in the document')
     for i, text in enumerate(raw.get('texts', [])):
@@ -3145,9 +3146,10 @@ def compare_carried(cell, raw, board, notes):
                         'the document')
     for i, opening in enumerate(raw.get('mask_openings') or []):
         if f'mask-opening-{i}' not in board.get('graphics', {}):
-            cell.wrong.append(f'opening of the solder mask at '
-                              f'{where(*center([contour_of(opening["contour"])]))}: not in the '
-                              'document')
+            cell.differ(notes.left_out(f'/boards/board/graphics/mask-opening-{i}', ''),
+                        f'opening of the solder mask at '
+                        f'{where(*center([contour_of(opening["contour"])]))}: not in the '
+                        'document')
 
 
 def compare_paste(source, elements, notes):
