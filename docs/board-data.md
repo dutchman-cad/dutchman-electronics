@@ -196,7 +196,8 @@ it.
 ## Schematics
 
 The schematic of a board is the file of the same name beside it (`board.sch` for `board.brd`).
-When it is there, `source.files` names it. Without it, we answer from the board alone.
+When it is there, `source.files` names it
+(for KiCad, `board.kicad_sch` and the sheet files below it). Without it, we answer from the board alone.
 
 From an Eagle or Fusion schematic (`.sch`) we read which pad of each part is which pin of its
 symbol, and each part's value and its library, device set, and device names. The nets are the
@@ -207,4 +208,10 @@ We do not read supply symbols from an Eagle schematic: supplies and ground go by
 their nets. A connection of one pin to several pads is left out with a note. Both wait for a
 schematic of our own that has them.
 
-We do not read KiCad schematics yet.
+From a KiCad schematic (`.kicad_sch`, with its sheets, read as in
+[the schematic reader](support/kicad-schematic.md)) we read each part's value, library and symbol
+names, color fields, and the name and number of each pin that is on a net. The nets are the
+board's. A part whose `Footprint` field names another footprint than the board's is taken to be
+another part. A power symbol makes the net of its value a supply: on every sheet for a global
+symbol, and on its own sheet for a local one. The name rules for ground and for negative supplies
+still hold.

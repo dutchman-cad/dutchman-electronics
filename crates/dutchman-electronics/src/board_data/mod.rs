@@ -4,6 +4,8 @@
 
 mod build;
 mod detect;
+#[cfg(feature = "kicad")]
+mod kicad;
 mod lens;
 mod model;
 mod nets;

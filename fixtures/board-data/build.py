@@ -82,6 +82,70 @@ NO_LEDS = [
 ]
 
 
+# A board without pin names or resistor values, and the schematic that has them.
+SCH_LIT = [
+    chip_led('D1', 'LED', 110, 110, '/SIG', 'N1', names=('', '')),
+    resistor('R1', '', 114, 110, 'N1', 'MAIN'),
+    part('U1', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'MCU', 125, 110, [('1', '/SIG', '')]),
+]
+# Reference: (symbol, value, x, extra fields, {pin number: net}). Every part sits at y = 25.4.
+SCH_SYMBOLS = {
+    'D1': ('LED', 'LED', 25.4, [('Color', 'Green')], {'1': 'SIG', '2': 'N1'}),
+    'R1': ('R', '330', 50.8, [], {'1': 'N1', '2': None}),
+}
+
+
+def kicad_schematic():
+    root = '00000001-0000-4000-8000-000000000001'
+    font = '(effects (font (size 1.27 1.27)))'
+    count = [1]
+
+    def uuid():
+        count[0] += 1
+        return f'00000001-0000-4000-8000-{count[0]:012d}'
+
+    def fields(reference, value, x, y, extra=()):
+        return ' '.join(
+            f'(property "{name}" "{text}" (at {x} {y} 0) {font})'
+            for name, text in [('Reference', reference), ('Value', value), ('Footprint', ''),
+                               ('Datasheet', ''), ('Description', ''), *extra])
+
+    def library(name, reference, pins, power=''):
+        drawn = ' '.join(
+            f'(pin {kind} line (at 0 {y} {turn}) (length 1.27) (name "{pin}" {font})'
+            f' (number "{number}" {font}))'
+            for number, pin, kind, y, turn in pins)
+        return (f'(symbol "test:{name}" {power} (exclude_from_sim no) (in_bom yes)'
+                f' (on_board yes) {fields(reference, name, 0, 0)} (symbol "{name}_1_1" {drawn}))')
+
+    def placed(symbol, reference, value, x, y, extra=()):
+        return (f'(symbol (lib_id "test:{symbol}") (at {x} {y} 0) (unit 1) (body_style 1)'
+                f' (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "{uuid()}")'
+                f' {fields(reference, value, x, y, extra)} (instances (project "kicad-sch"'
+                f' (path "/{root}" (reference "{reference}") (unit 1)))))')
+
+    two = [('1', '', 'passive', 3.81, 270), ('2', '', 'passive', -3.81, 90)]
+    led = [('1', 'K', 'passive', 3.81, 270), ('2', 'A', 'passive', -3.81, 90)]
+    out = ['(kicad_sch (version 20260306) (generator "dutchman_test")'
+           f' (generator_version "10.0") (uuid "{root}") (paper "A4")',
+           '(lib_symbols',
+           library('LED', 'D', led),
+           library('R', 'R', two),
+           library('MAIN', '#PWR', [('1', '', 'power_in', 0, 90)], '(power global)'),
+           ')']
+    for reference, (symbol, value, x, extra, pins) in SCH_SYMBOLS.items():
+        out.append(placed(symbol, reference, value, x, 25.4, extra))
+        for number, net in pins.items():
+            y = 21.59 if number == '1' else 29.21
+            if net is None:
+                out.append(placed('MAIN', '#PWR01', 'MAIN', x, y))
+            else:
+                out.append(f'(global_label "{net}" (shape input) (at {x} {y} 0) {font}'
+                           f' (uuid "{uuid()}"))')
+    out.append('(sheet_instances (path "/" (page "1"))))')
+    return '\n'.join(out) + '\n'
+
+
 def kicad(parts):
     out = ['(kicad_pcb', '\t(version 20260206)', '\t(generator "pcbnew")',
            '\t(generator_version "10.0")', '\t(general (thickness 1.6))', '\t(paper "A4")',
@@ -234,6 +298,8 @@ def eagle_schematic():
 if __name__ == '__main__':
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'leds.kicad_pcb').write_text(kicad(LIT), encoding='utf-8')
+    (OUT / 'kicad-sch.kicad_pcb').write_text(kicad(SCH_LIT), encoding='utf-8')
+    (OUT / 'kicad-sch.kicad_sch').write_text(kicad_schematic(), encoding='utf-8')
     (OUT / 'no-leds.kicad_pcb').write_text(kicad(NO_LEDS), encoding='utf-8')
     (OUT / 'eagle-leds.brd').write_text(eagle_board(EAGLE_PARTS, EAGLE_NETS), encoding='utf-8')
     (OUT / 'eagle-sch.brd').write_text(eagle_board(SCH_PARTS, SCH_NETS), encoding='utf-8')
