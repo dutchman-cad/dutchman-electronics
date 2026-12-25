@@ -155,8 +155,8 @@ off.
 | Supply | A voltage (`5V`, `3V3`, `3.3V`), the same after a `+` (`+3V3`, `+12V_MOTOR`), `+BATT`, and `VCC`, `VDD`, `AVCC`, `AVDD`, `DVDD`, `IOVDD`, `VBUS`, `VUSB`, `VIN`, `VBAT`, `VSYS`, or `VMOT`, alone, with a number, or with an underscore and a voltage (`VDD_3V3`). `VCC_EN` is a signal |
 
 A net is also a supply when a KiCad board stores a `power_out` pin on it, or when the schematic
-has a power symbol for it. A name that says ground is ground even then. Negative supplies are
-not taken for supplies.
+has a power symbol for it. A name that says ground is ground even then. A net whose name
+begins with `-`, or holds `GND`, `VSS`, `VEE`, or `EARTH`, is never taken for a supply.
 
 ### What lights it
 
