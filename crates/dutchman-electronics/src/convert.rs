@@ -443,15 +443,20 @@ fn convert(
         )),
         _ => {}
     }
-    let models = model_files(request, encoded.models, &input.path)?;
+    let mut models = model_files(request, encoded.models, &input.path)?;
     files.extend(models.new);
     if let Some(built) = board_data {
         let path = board_data_path(&request.out);
-        check_free(request, &[path.as_path()], None)?;
-        check_source(&path, opened())?;
         let mut text = built.data.to_json().to_string().into_bytes();
         text.push(b'\n');
-        files.push((path, text));
+        // A file with exactly these bytes is what we would write: it stays.
+        if holds(&path, &text) {
+            models.same.push((path, text));
+        } else {
+            check_free(request, &[path.as_path()], None)?;
+            check_source(&path, opened())?;
+            files.push((path, text));
+        }
     }
     files.push((request.out.clone(), encoded.bytes));
     if request.notes {
@@ -635,10 +640,7 @@ fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Resu
     for model in models {
         let mut path = beside.to_path_buf();
         path.extend(model.path.split('/'));
-        let same = std::fs::symlink_metadata(&path)
-            .is_ok_and(|m| m.is_file() && u64::try_from(model.bytes.len()) == Ok(m.len()))
-            && std::fs::read(&path).is_ok_and(|held| held == model.bytes);
-        if same {
+        if holds(&path, &model.bytes) {
             placed.same.push((path, model.bytes));
         } else {
             placed.new.push((path, model.bytes));
@@ -651,6 +653,13 @@ fn model_files(request: &Request, models: Vec<ModelFile>, source: &Path) -> Resu
     }
     placed.folder = (!placed.new.is_empty()).then_some(folder);
     Ok(placed)
+}
+
+/// Whether a plain file is there with exactly these bytes.
+fn holds(path: &Path, bytes: &[u8]) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.is_file() && u64::try_from(bytes.len()) == Ok(m.len()))
+        && std::fs::read(path).is_ok_and(|held| held == bytes)
 }
 
 /// Makes the folder when it is not there, and says which one it made.

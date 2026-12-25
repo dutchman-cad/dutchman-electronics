@@ -16,7 +16,7 @@ use super::pins::{self, Light, Pad, PadNames};
 use super::{BoardData, Chain, Channel, Led, LedColor, LedType, LitWhen, Source};
 use crate::model_format::AcceptModels;
 use crate::package::Bodies;
-use crate::standard::{Recognizer, Standard};
+use crate::standard::{names_led, Recognizer, Standard};
 
 /// The most LEDs the file lists.
 const MAX_LEDS: usize = 10_000;
@@ -662,9 +662,7 @@ pub(crate) fn build(
     // Looked up once a part: recognizing a body goes over the board's drawings.
     let cache: RefCell<BTreeMap<String, Option<Standard>>> = RefCell::default();
     let drawn = |part: &Placement| {
-        if !part.footprint.to_ascii_lowercase().contains("led")
-            || detect::only_inside_other_words(&part.footprint)
-        {
+        if !names_led(&part.footprint) {
             return None;
         }
         cache
@@ -681,12 +679,7 @@ pub(crate) fn build(
             pads_of(part).len()
         };
         !part.designator.trim().is_empty()
-            && detect::is_led(
-                &part.designator,
-                &words(part, facts),
-                drawn(part).is_some_and(|p| p.ends_with(" LED")),
-                count,
-            )
+            && detect::is_led(&part.designator, &words(part, facts), count)
     };
     let mut lines = Vec::new();
     let none = Facts::default();
